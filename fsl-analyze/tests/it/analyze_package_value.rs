@@ -189,6 +189,25 @@ fn a_package_value_union_parameter_equals_the_source() {
     assert_eq!(label(&item), "proved", "{item}");
 }
 
+#[test]
+#[trace("FR-940-AC-13")]
+fn a_package_value_record_parameter_has_the_source_domain_refusal() {
+    let result = function_only_both(
+        "package-value-record-parameter",
+        "record Rec { bit: Boolean; }\nfunction RecordHolds using v(p: Rec): Boolean pure { p.bit or not p.bit }\n",
+        json!([{"claim":"RecordHolds","kind":"value-validity"}]),
+    );
+    assert_eq!(result.1, 21, "{}", result.0);
+    let item = assert_result_parity(result);
+    assert_eq!(label(&item), "unsupported", "{item}");
+    assert_eq!(item["record"]["cause"]["code"], "unsupported_projection", "{item}");
+    assert_eq!(
+        item["record"]["cause"]["refusal"],
+        "parameter-domain-not-enumerable",
+        "{item}"
+    );
+}
+
 /// FR-940-AC-13: value items mixed with a temporal clause keep the request's
 /// item order and every record.
 #[trace("TC-2410", "FR-940-AC-13")]

@@ -583,6 +583,7 @@ fn tc235_m20_json_acceptance_reports_specialization_cycle() {
 /// their authored relationship, the clause and populations stay typed, and
 /// invalid target/owner meanings retain their FR-208 refusal boundary.
 #[trace("FSpec-TC-235")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
     let relationship = |owner: &str, name: &str, target: &str| {
@@ -704,27 +705,24 @@ fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
         type_named_mut(document, "Fulfilment")["relationships"] =
             json!([relationship("Fulfilment", "store", "OrderStore")]);
     });
-    let refusals = normalized_refusals(&bad_target, 22);
-    assert_eq!(refusals.len(), 1);
-    assert_malformed_at(
-        &refusals[0],
-        &id("relationship/Fulfilment-store-OrderStore"),
-        "Relationship.target",
+    relationship_intake_refusals(
+        &bad_target,
+        &[(
+            "relationship/Fulfilment-store-OrderStore",
+            "TypeDefinition.relationships[0].targetEnd.type",
+        )],
     );
 
     let bad_owner = mutate_k2(|document| {
         type_named_mut(document, "Money")["relationships"] =
             json!([relationship("Money", "owner", "Order")]);
     });
-    let refusals = normalized_refusals(&bad_owner, 22);
-    assert_eq!(refusals.len(), 1);
-    // FSpec M10 runs 7-8 spell their relationship nodes the same way
-    // (`Order/scope`, `OrderLifecycle/next`); the divergence is carried by
-    // FSpec PR #240, which this test code does not wait on.
-    assert_malformed_at(
-        &refusals[0],
-        &id("relationship/Money-owner-Order"),
-        "TypeDefinition.relationships[0]",
+    relationship_intake_refusals(
+        &bad_owner,
+        &[(
+            "relationship/Money-owner-Order",
+            "TypeDefinition.relationships[0].sourceEnd.type",
+        )],
     );
 
     // Each refused relationship names its own position in the owner's array.
@@ -734,19 +732,19 @@ fn tc235_m21_relationship_sources_and_owner_rules_are_retained() {
             relationship("Money", "payer", "Order"),
         ]);
     });
-    let refusals = normalized_refusals(&two_bad, 23);
-    assert_eq!(refusals.len(), 2, "{refusals:?}");
-    for (name, position) in [("Money-owner-Order", 0), ("Money-payer-Order", 1)] {
-        let refusal = refusals
-            .iter()
-            .find(|refusal| refusal.detail.contains(name))
-            .expect("one refusal per relationship");
-        assert_malformed_at(
-            refusal,
-            &id(&format!("relationship/{name}")),
-            &format!("TypeDefinition.relationships[{position}]"),
-        );
-    }
+    relationship_intake_refusals(
+        &two_bad,
+        &[
+            (
+                "relationship/Money-owner-Order",
+                "TypeDefinition.relationships[0].sourceEnd.type",
+            ),
+            (
+                "relationship/Money-payer-Order",
+                "TypeDefinition.relationships[1].sourceEnd.type",
+            ),
+        ],
+    );
 }
 
 /// A record value type's or event type's operations are each refused at their

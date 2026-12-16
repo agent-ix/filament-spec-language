@@ -100,18 +100,15 @@ fn artifact(name: &str, declarations: &str) -> DependencyArtifact {
     let equality =
         fsl_package_read::source_read::equality_witness(&emission, &package, &mut budget)
             .expect("equality rows");
-    DependencyArtifact {
-        identity: package.name().to_owned(),
-        bytes: emission.package().bytes().into(),
-        identity_bytes: identities
-            .to_bytes(&package)
-            .expect("identity bytes")
-            .into(),
-        equality_bytes: equality.to_bytes(&package).expect("equality bytes").into(),
-        package: Arc::new(package),
-        identities,
-        equality,
-    }
+    let identity_bytes = identities.to_bytes(&package).expect("identity bytes");
+    let equality_bytes = equality.to_bytes(&package).expect("equality bytes");
+    DependencyArtifact::from_transport(
+        package.name().to_owned(),
+        Arc::new(package),
+        emission.package().bytes().into(),
+        (identity_bytes.into(), identities),
+        (equality_bytes.into(), equality),
+    )
 }
 
 /// Library `dep`, whose one source difference between calls is the ratio of

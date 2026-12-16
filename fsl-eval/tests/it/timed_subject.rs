@@ -1522,18 +1522,25 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
     });
 }
 
-/// FR-106 AC-72: a Bare package built without the `Call` model selection
-/// (`with_call_model`) refuses transported clock data as
-/// `unknown_required_feature`/`unsupported-feature`, naming
-/// `missing-type-representation`.
+/// FR-106 AC-72: simulation reconstructs the selected Call representation
+/// from the supplied model package. Direct Bare snapshot admission without
+/// that representation still refuses `missing-type-representation`.
 #[trace("FR-106-AC-72")]
 #[test]
-fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
+fn bare_clock_reference_simulation_reconstructs_the_selected_call_representation() {
     let world = transported_clock_world();
-    with_bare_system(&world, false, |system| {
-        let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
+    with_bare(&world, |bare| {
+        let admission = bare.admit_protocol_observation(
+            &bare.model_selections()[0],
+            &world.packages,
+            ModelNormalizationLimits::default(),
+            &world.snapshots,
+            &world.initial,
+            ObservationLimits::default(),
+        );
+        let filament_semantic_value::admission::ObservationAdmission::Refused(record) = admission
         else {
-            panic!("a Bare package without a call model refuses");
+            panic!("direct Bare admission without its Call representation refuses");
         };
         assert_eq!(record.catalog.code(), "unknown_required_feature");
         assert_eq!(record.catalog.cause(), "unsupported-feature");
@@ -1541,6 +1548,13 @@ fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_repre
             record.fields.get("reason").map(String::as_str),
             Some("missing-type-representation")
         );
+    });
+    with_bare_system(&world, false, |system| {
+        let system = system.expect("simulation retains the supplied normalized Call owner");
+        let initial = &system
+            .initial_states()
+            .expect("the reconstructed domain constructs")[0];
+        assert_transported_clock_values(initial.state());
     });
 }
 

@@ -9,6 +9,8 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
+mod refinement_history;
+pub(crate) use refinement_history::evaluate_bare_history_update;
 #[cfg(feature = "test-support")]
 pub(super) mod funded_state;
 use super::population::{self, Preflight};

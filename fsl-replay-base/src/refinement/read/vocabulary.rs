@@ -6,7 +6,6 @@ use crate::refinement::package::vocabulary::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::refinement::CheckedFieldRow;
-use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_checked::model::refinement::CheckedObjectRow;
 use filament_checked::model::refinement::CheckedPopulationRow;
 use filament_checked::model::refinement::CheckedRow;
@@ -21,8 +20,11 @@ use fsl_semantics::check::{AbstractSide, AbstractStepClass};
 use fsl_semantics::source::SourceRefinement;
 use ix_trace_rs::implements;
 
+mod history;
 mod package;
 mod source;
+
+pub use history::{HistoryRow, HistoryRows, HistoryUpdate};
 
 mod sealed {
     pub trait Sealed {}
@@ -144,8 +146,8 @@ pub trait RefinementRead: sealed::Sealed {
     fn steps(&self) -> Box<dyn Iterator<Item = &dyn StepMapping> + '_>;
     /// Actual generated step-simulation occurrences in their stored order.
     fn step_simulation_occurrences(&self) -> Box<dyn Iterator<Item = (&str, u64)> + '_>;
-    /// Original history rows; unsupported package histories are refused at admission.
-    fn history(&self) -> &[CheckedHistoryRow];
+    /// Original history rows in the canonical evaluation order.
+    fn history_rows(&self) -> HistoryRows<'_>;
     /// The original abstract internal classes.
     fn abstract_internal(&self) -> &[AbstractStepClass];
     /// Original internal class names from the selected native representation.

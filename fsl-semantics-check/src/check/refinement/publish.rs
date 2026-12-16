@@ -232,6 +232,12 @@ impl RefinementDraft {
             failure,
             concrete_object_types,
         );
+        let history = refinement.history();
+        let mut history_order: Vec<_> = (0..history.len()).collect();
+        history_order.sort_unstable_by_key(|&index| {
+            let row = &history[index];
+            crate::check::history_row_order_key(row.object_type(), row.field())
+        });
         let facts = RefinementFacts {
             profile,
             abstract_model_selection,
@@ -254,6 +260,7 @@ impl RefinementDraft {
             simulations,
             rows: rows.facts,
             steps: step_facts,
+            history_order,
             v2_emittable,
             proof_eligible,
         };

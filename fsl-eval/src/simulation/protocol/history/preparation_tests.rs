@@ -778,6 +778,63 @@ fn paid_unit_equality_copy_preserves_native_affine_and_compound_tables_at_bounds
     use filament_checked::node::NodeKind;
     use filament_semantic_value::declaration::EqualitySchedule;
 
+    fn required_graph_work(bare: &BarePackage<'_>) -> (u64, u64) {
+        use filament_contract_model::CheckedNodePathSegment;
+        use filament_exact::PathSegmentView;
+
+        let nodes = &bare.package().resolved_graph().nodes;
+        let paths: usize = nodes.iter().map(|node| node.node_id.path.len()).sum();
+        let copied_nodes: usize = nodes
+            .iter()
+            .flat_map(|node| &node.node_id.path)
+            .filter(|segment| matches!(segment, CheckedNodePathSegment::Node(_)))
+            .count();
+        assert_eq!((nodes.len(), paths, copied_nodes), (39, 225, 0));
+        // All held IDs are rebuilt before graph index insertion. Each rebuild
+        // owes one setup plus five bounded steps per direct segment. The new
+        // work for direct Node copies is zero for this fixture.
+        let added = u64::try_from(nodes.len() + 5 * paths + copied_nodes).unwrap();
+        assert_eq!(added, 1_164);
+
+        // These original native keys establish the map's actual entry count;
+        // neither raw position alone nor equal-looking unit data implies it.
+        let mut preceding = Vec::new();
+        for node in nodes.iter().take(22) {
+            let key = bare
+                .node_key(&node.node_id)
+                .expect("original fixture native key");
+            assert!(!preceding.contains(&key));
+            preceding.push(key);
+        }
+        let key = bare
+            .node_key(&nodes[22].node_id)
+            .expect("original refused index key");
+        assert!(!preceding.contains(&key));
+        assert_eq!(preceding.len(), 22);
+        let mut pending = vec![key.view()];
+        let (mut heads, mut segments, mut text) = (0_usize, 0_usize, 0_usize);
+        while let Some(view) = pending.pop() {
+            heads += 1;
+            text += view.package().len();
+            for segment in view.path() {
+                segments += 1;
+                match segment {
+                    PathSegmentView::Text(value) => text += value.len(),
+                    PathSegmentView::Node(child) => pending.push(child),
+                }
+            }
+        }
+        assert_eq!((heads, segments, text), (29, 104, 1093));
+        // One head visit and one terminal visit per expanded node, plus each
+        // path segment, give 162 visits. Native comparison bounds use twice
+        // that structure count and the original UTF8 text bytes per entry.
+        let structure = 2 * (2 * heads + segments);
+        let next = u64::try_from(preceding.len() * structure * (structure + text)).unwrap();
+        assert_eq!(next, 10_100_376);
+        assert!(next > LIMITS.work_units);
+        (added, next)
+    }
+
     // These native checked functions exercise a selected affine conversion and
     // a genuine compound UnitId. Parsing, checking, emission and strict reading
     // produce the original admitted decisions; this fixture does not mint them.
@@ -868,7 +925,13 @@ protocol Frames using p over (c: M::ConfigVersion) on origin {
                     assert!(cause.next_charge > filament_exact::Integer::zero());
                     assert_eq!(cause.charge_point, filament_exact::ChargePoint::GraphEdge);
                     if capture == 0 {
-                        assert_eq!(cause.consumed, 5_372_691);
+                        // Inspect original fixture facts only AFTER the paid
+                        // call: setup/cache warming cannot alter its ledger.
+                        let (added, next) = required_graph_work(bare);
+                        // The fixed native/equality work and the independently
+                        // derived held-ID rebuild work make up this paid prefix.
+                        assert_eq!(cause.consumed, 5_372_691 + added);
+                        assert_eq!(cause.next_charge, filament_exact::Integer::from(next));
                         assert_eq!(
                             cause.next_charge,
                             filament_exact::Integer::from(10_100_376_i64)

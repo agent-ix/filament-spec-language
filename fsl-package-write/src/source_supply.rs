@@ -8,6 +8,7 @@ use crate::{
     IdentityFileRefusal, NativeJoinFailure, ReadEqualityRows, ReadIdentityRows,
 };
 use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use ix_trace_rs::implements;
 use std::sync::Arc;
 
 /// Why the source acquisition's witnesses could not be supplied.
@@ -67,6 +68,7 @@ fn rows(
     /// [`SourceSupplyRefusal::Native`] for the first unpaid charge or row
     /// refusal; [`SourceSupplyRefusal::Incomplete`] when the acquisition
     /// retained no emission or admission for a library its lock selects.
+#[implements("FR-1051-AC-43")]
 pub fn source_supply(
         read: &AdmittedPackageRead<'_>,
         budget: &mut NativeJoinBudget,
@@ -74,33 +76,31 @@ pub fn source_supply(
         let root = read.source();
         let mut dependencies = Vec::new();
         for selected in root.dependency_selections().keys() {
-            let (Some(emission), Some(package)) = (
-                crate::dependency_emission(root, selected),
-                read.admitted_packages().shared_package(selected),
-            ) else {
+            let Some((dependency, emission)) =
+                fsl_package_read::dependency_artifact::AdmittedDependencyPackage::from_source_read(
+                    read, selected,
+                )
+            else {
                 return Err(SourceSupplyRefusal::Incomplete(
                     "a selected library's emission and admission",
                 ));
             };
-            let (identities, equality) = rows(emission, &package, budget)?;
+            let package = dependency.package();
+            let (identities, equality) = rows(emission, package, budget)?;
             let serialize = "a library witness serializes";
             let identity_bytes: Arc<[u8]> = identities
-                .to_bytes(&package)
+                .to_bytes(package)
                 .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
                 .into();
             let equality_bytes: Arc<[u8]> = equality
-                .to_bytes(&package)
+                .to_bytes(package)
                 .map_err(|_| SourceSupplyRefusal::Incomplete(serialize))?
                 .into();
-            dependencies.push(DependencyArtifact {
-                identity: selected.to_string(),
-                package,
-                bytes: emission.package().bytes().into(),
-                identity_bytes,
-                equality_bytes,
-                identities,
-                equality,
-            });
+            dependencies.push(DependencyArtifact::from_admission(
+                dependency,
+                (identity_bytes, identities),
+                (equality_bytes, equality),
+            ));
         }
         let (identities, equality) = rows(read.emission(), read.admitted(), budget)?;
         let identity_bytes = identities

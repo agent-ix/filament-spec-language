@@ -22,10 +22,10 @@ mod package_preparation;
 #[cfg(test)]
 mod policy_tests;
 mod prepared_facts;
+mod refinement_history;
 mod source_models;
 mod task_selection;
 use source_models::UnavailableSourceModels;
-
 use filament_checked::model::probabilistic::{
     CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
 };

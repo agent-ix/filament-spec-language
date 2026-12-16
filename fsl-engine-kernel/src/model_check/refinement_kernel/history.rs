@@ -18,12 +18,9 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::model::refinement::CheckedHistoryRow;
 use filament_exact::{ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{
-    operation_identity_text, ModelSimState, ModelSystem, ResolvedStep, RowReading,
-};
+use fsl_eval::simulation::model::{ModelSimState, ModelSystem, ResolvedStep, RowReading};
 use fsl_replay_base::refinement::read::vocabulary::RefinementRead;
 use fsl_semantics::model::state::ModelState;
 
@@ -81,16 +78,16 @@ fn carried(
     state: &ModelState,
 ) -> HistoryValues {
     let mut entries = BTreeMap::new();
-    for (population, objects) in &state.populations {
-        for (key, object) in objects.iter() {
-            let at = ObjectKey {
-                population: population.clone(),
-                key: key.to_string(),
-            };
-            for row in super::read::refinement_history(refinement) {
+    for row in refinement.history_rows() {
+        for (population, objects) in &state.populations {
+            for (key, object) in objects.iter() {
                 if !system.type_conforms(&object.type_identity, row.object_type()) {
                     continue;
                 }
+                let at = ObjectKey {
+                    population: population.clone(),
+                    key: key.to_string(),
+                };
                 let value = kept
                     .entries
                     .get(&(at.clone(), row.field().to_owned()))
@@ -105,23 +102,6 @@ fn carried(
 
 type Advanced = (HistoryValues, Outcomes);
 
-/// The operation `transition` applies is the one `row` has an update for.
-fn update_of<'r>(
-    row: &'r CheckedHistoryRow,
-    transition: &ModelTransition,
-) -> Result<
-    Option<&'r filament_checked::model::refinement::CheckedHistoryUpdate>,
-    filament_semantic_value::catalog::CatalogCode,
-> {
-    for update in row.updates() {
-        let text = operation_identity_text(update.operation()).map_err(|stop| stop.cause)?;
-        if text == transition.operation() {
-            return Ok(Some(update));
-        }
-    }
-    Ok(None)
-}
-
 /// Whether some history row has an update for the operation `transition`
 /// applies, which is when a step must be resolved to its receiver and
 /// arguments.
@@ -129,8 +109,8 @@ pub(super) fn has_update(
     refinement: &dyn RefinementRead,
     transition: &ModelTransition,
 ) -> Result<bool, filament_semantic_value::catalog::CatalogCode> {
-    for row in super::read::refinement_history(refinement) {
-        if update_of(row, transition)?.is_some() {
+    for row in refinement.history_rows() {
+        if row.update(transition.operation())?.is_some() {
             return Ok(true);
         }
     }
@@ -150,7 +130,7 @@ pub(super) fn has_update(
     clippy::result_large_err,
     reason = "FR-140 fixes MappingFailure's shape: a row, an object and the evaluator's cause"
 )]
-#[implements("FR-138-AC-8")]
+#[implements("FR-138-AC-8", "FR-138-AC-10")]
 pub(super) fn advance(
     refinement: &dyn RefinementRead,
     system: &ModelSystem<'_>,
@@ -195,11 +175,14 @@ pub(super) fn advance(
     // Every update reads the values the step started from; the writes land
     // together.
     let mut written = Vec::new();
-    for row in super::read::refinement_history(refinement) {
+    for row in refinement.history_rows() {
         if !system.type_conforms(&receiver_type, row.object_type()) {
             continue;
         }
-        let Some(update) = update_of(row, transition).map_err(MappingFailure::Fault)? else {
+        let Some(update) = row
+            .update(transition.operation())
+            .map_err(MappingFailure::Fault)?
+        else {
             continue;
         };
         let at = MappingRowRef::History {
@@ -207,13 +190,8 @@ pub(super) fn advance(
             field: row.field().to_owned(),
             operation: update.operation().clone(),
         };
-        let evaluator_expression = update.expression();
-        let reading = system
-            .read_history_update(
-                evaluator_expression,
-                (&observed_pre, &observed_post),
-                bindings.clone(),
-            )
+        let reading = update
+            .read(system, (&observed_pre, &observed_post), &bindings)
             .map_err(fault)?;
         match reading {
             RowReading::Value(value) => {

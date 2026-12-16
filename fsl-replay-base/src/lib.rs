@@ -269,6 +269,8 @@ pub mod refinement {
         pub mod vocabulary;
     }
     pub mod package {
+        mod history;
+        pub use history::{prepare_package_history, PreparedPackageHistory};
         pub mod vocabulary;
     }
     pub mod protocol_system {

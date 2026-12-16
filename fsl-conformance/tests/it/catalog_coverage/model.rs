@@ -16,7 +16,7 @@ use filament_semantic_value::relationship_extent::{
 };
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package::{AnalysisView, BarePackage, BareSupply, CheckedPackage, RefinementViewCode};
+use fsl_package::{AnalysisView, BarePackage, BareSupply, CheckedPackage};
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::observation::{
@@ -494,7 +494,7 @@ fn missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body() {
 
 #[test]
 #[trace("FR-390-AC-41")]
-fn history_projects_the_exact_member_before_execution_refuses_history() {
+fn history_projects_the_exact_member_of_an_executable_refinement() {
     with_model("refinement-rows", str::to_owned, |checked, bare| {
         let package = bare.package();
         let (declaration, term) = package
@@ -527,9 +527,8 @@ fn history_projects_the_exact_member_before_execution_refuses_history() {
         };
         assert_eq!(object_type, &owner(checked, "M::ConfigVersion"));
         assert_eq!(field, "last");
-        // QSL-4826 owns the enclosing execution form.
-        let refusal = bare.refinement(declaration).err().unwrap();
-        assert_eq!(refusal.code, RefinementViewCode::History);
-        assert_eq!(refusal.fact, "history");
+        let view = bare.refinement(declaration).unwrap();
+        assert_eq!(view.node(), declaration);
+        assert_eq!(view.histories().len(), 1);
     });
 }

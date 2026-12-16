@@ -53,6 +53,7 @@ use ix_trace_rs::implements;
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
 mod model;
+mod refinement;
 pub(crate) mod operation;
 mod scalar;
 #[cfg(feature = "test-support")]
@@ -6867,6 +6868,7 @@ fn step_identity_carrier_type(
 /// this does not read is unsupported, never widened to its base.
 #[implements("FR-740-AC-6", "FR-940-AC-78")]
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
+#[implements("FR-940-AC-28")]
 pub(crate) fn declared_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
@@ -6891,6 +6893,9 @@ pub(crate) fn declared_value_type(
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
             integer_range_type_with_reader(index, leaf)?
+        }
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange)) => {
+            rational_range_type_with_reader(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::TextBounds)) => {
             text_bounds_type(index, leaf)?

@@ -4514,7 +4514,7 @@ fn source_and_package_record_a_complete_ra_stream_when_there_are_no_endpoints() 
 
 /// Release/acquire uses the same package protocol, effective memory model
 /// and bytes-only counterexample replay as the source route.
-#[trace("TC-2958", "FR-940-AC-6")]
+#[trace("TC-2958", "FR-940-AC-6", "FR-226-AC-13")]
 #[test]
 fn the_ra_litmus_claim_has_source_and_package_route_parity() {
     let body = sb_unit(&sb_run("", "release", "acquire"));
@@ -4529,11 +4529,18 @@ fn the_ra_litmus_claim_has_source_and_package_route_parity() {
 
     let package = package_run(&ws, &source_request);
     assert_eq!(label(&package.item(0)), "refuted", "{}", package.document());
+    let item = package.item(0);
+    let diagnostic = &item["load_buffering_diagnostics"];
+    assert_eq!(diagnostic["owner"], "memory.load-buffering-shape");
+    assert_eq!(diagnostic["status"], "incomplete");
+    assert_eq!(diagnostic["cause"]["setting"], "analysis.retained_bytes");
+    assert_eq!(diagnostic["cause"]["value"], "0");
+    assert_eq!(diagnostic["warnings"], json!([]));
     assert_eq!(
         item_diagnostics(&source.item(0)),
         item_diagnostics(&package.item(0))
     );
-    assert_eq!(package.item(0), source.item(0));
+    assert_eq!(item, source.item(0));
     assert_eq!(package.exit, source.exit);
 }
 

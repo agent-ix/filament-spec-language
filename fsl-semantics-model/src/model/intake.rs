@@ -38,7 +38,7 @@
 )]
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use serde_json::Value;
 
@@ -300,6 +300,11 @@ pub mod meaning {
         SYSTEMS_ALLOCATION,
     ];
 }
+
+static PERSISTENCE_INTERFACE_SUPERTYPES: LazyLock<String> =
+    LazyLock::new(|| format!("{}:supertypes", meaning::PERSISTENCE_INTERFACE));
+static NAMESPACE_SUPERTYPES: LazyLock<String> =
+    LazyLock::new(|| format!("{}:supertypes", meaning::NAMESPACE));
 
 /// A `typeRef` naming one of FSL's own native value types rather than a
 /// node of any package: `ix://filament/native/<Name>`, declaring no node
@@ -1653,7 +1658,7 @@ pub(super) fn read_persistence_interface(
             ctx.value,
             &ctx.at,
             MemberPath::from_document_location(&ctx.at).child("supertypes"),
-            format!("{}:supertypes", meaning::PERSISTENCE_INTERFACE),
+            PERSISTENCE_INTERFACE_SUPERTYPES.as_str().to_owned(),
         ));
     }
     for forbidden in ["fields", "relationships", "identityFields"] {
@@ -2564,7 +2569,7 @@ pub(super) fn read_namespace(
             ctx.value,
             &ctx.at,
             MemberPath::from_document_location(&ctx.at).child("supertypes"),
-            format!("{}:supertypes", meaning::NAMESPACE),
+            NAMESPACE_SUPERTYPES.as_str().to_owned(),
         ));
     }
     for forbidden in ["fields", "operations", "relationships"] {
@@ -5486,7 +5491,8 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
             true
         }
         ModelRefusalCause::UnsupportedDeclarationForm { what, .. }
-            if what.ends_with(":supertypes") =>
+            if what == PERSISTENCE_INTERFACE_SUPERTYPES.as_str()
+                || what == NAMESPACE_SUPERTYPES.as_str() =>
         {
             true
         }
