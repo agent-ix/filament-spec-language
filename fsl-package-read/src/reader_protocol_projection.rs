@@ -7113,7 +7113,7 @@ pub(crate) fn hybrid_range_type_native(
     rational: bool,
     native: &dyn preparation::native_type::NativeTypeProvision,
 ) -> Result<ValueType, TypeError> {
-    let interval = |lower, upper| {
+    let interval = |lower: &str, upper: &str| {
         let CheckedTerm::Aggregate { members, .. } = &node.body else {
             return Ok(None);
         };

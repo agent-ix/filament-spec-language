@@ -373,7 +373,7 @@ impl<'a> NativeTypePreparation<'a> {
         &self,
         result: Result<T, filament_exact::ValueFundingError<TypeError>>,
     ) -> Result<T, TypeError> {
-        use filament_exact::ValueFundingError::*;
+        use filament_exact::IdentityCopyError::*;
         match result {
             Ok(value) => Ok(value),
             Err(Policy(original)) => Err(original),
