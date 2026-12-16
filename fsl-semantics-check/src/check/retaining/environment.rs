@@ -567,6 +567,7 @@ fn later_declarations(
     timed_drafts: TimedDrafts,
 ) -> (Declarations, FunctionInputs, ClauseInputs) {
     let PackageDeclarations {
+        authoring: _,
         pending_types: _,
         model_inputs: _,
         selected_rows,
@@ -724,7 +725,7 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
     // Carry that selection into S3 so the inherited-edge rule is
     // confined to a package with an admitted model.
     let complete_model = !declarations.models.is_empty();
-    let scope = Scope::new(
+    let mut scope = Scope::new(
         std::mem::take(&mut declarations.types),
         std::mem::take(&mut declarations.operations),
         std::mem::take(&mut declarations.enums),
@@ -779,6 +780,7 @@ fn scope(declarations: &mut PackageDeclarations) -> Scope {
             .iter()
             .map(|protocol| protocol.name.name.as_str()),
     );
+    scope.authoring = declarations.authoring.take();
     let symmetric_objects = declarations
         .models
         .iter()

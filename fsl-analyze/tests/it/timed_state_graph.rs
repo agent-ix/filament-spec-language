@@ -85,6 +85,11 @@ fn digital_graph_search_preserves_traps_and_counts_all_discoveries() {
         if fp.is_some() {
             let cause = &disk[0]["record"]["cause"];
             assert_eq!(label(&disk[0]), "inconclusive");
+            assert!(
+                disk[0]["instance"].is_null(),
+                "a clean search has no deciding instance: {}",
+                disk[0]
+            );
             assert_eq!(cause["kind"], "fingerprint-collision-bound");
             let attempts = cause["fingerprint_key_inputs"].as_u64().unwrap();
             // This subject has one initial state. Every edge presents a
@@ -121,6 +126,7 @@ fn rpc_empty_snapshot() -> Vec<u8> {
 /// replayed, certified witness `send` then `reply`; `Late` is unreachable
 /// within the server deadline and refutes.
 #[trace("TC-2412", "FR-852-AC-1")]
+#[trace("FR-289-AC-3")]
 #[trace("TC-2412", "FSpec-FR-712-AC-1")]
 #[trace("FR-621-AC-37")]
 #[test]
@@ -283,7 +289,7 @@ fn a_timed_unique_path_counts_step_sequences() {
 /// FR-852-AC-4, FSpec FR-712-AC-4 (negative): EN-1 is no candidate for a
 /// timed state-graph item, and a state budget settles `incomplete`.
 #[trace("TC-2412", "FR-852-AC-4")]
-#[trace("TC-2412", "FSpec-FR-712-AC-4")]
+#[trace("TC-2412", "FSpec-FR-712-AC-4", "FR-289-AC-3")]
 #[trace("FR-621-AC-37")]
 #[test]
 fn en_1_is_no_candidate_and_a_budget_stops_the_zone_search() {
@@ -343,6 +349,7 @@ fn en_6_advertises_the_state_graph_forms() {
 /// subject's state-graph items settle on `en-1` over the digitized subject,
 /// the proof with basis `exhaustive`; EN-1 lists the forms.
 #[trace("TC-2412", "FR-852-AC-6")]
+#[trace("FR-289-AC-3")]
 #[trace("TC-2412", "FSpec-FR-712-AC-4")]
 #[test]
 fn digital_clocks_decide_timed_state_graph_items_on_en_1() {
@@ -358,6 +365,7 @@ fn digital_clocks_decide_timed_state_graph_items_on_en_1() {
     assert_eq!(label(&proved), "proved", "{proved}");
     assert_eq!(proved["record"]["backend"], "en-1", "{proved}");
     assert_eq!(proved["record"]["basis"]["type"], "exhaustive", "{proved}");
+    assert_eq!(proved["record"]["certification"], "uncertified", "{proved}");
     let evidence = &proved["record"]["evidence"];
     assert_eq!(evidence["arm"], "witness", "{proved}");
     let paths = evidence["paths"].as_array().expect("witness paths");
@@ -944,6 +952,73 @@ fn digital_clocks_decline_a_strict_timed_subject() {
         item["record"]
             .to_string()
             .contains("strict-clock-constraint"),
+        "{item}"
+    );
+    assert!(item.get("exploration").is_none(), "no search runs: {item}");
+}
+
+#[trace("TC-2412", "FR-243-AC-4", "FR-230-AC-69")]
+#[test]
+fn digital_clocks_name_the_whole_selected_strict_constraint() {
+    use crate::timed_world::{ident, timers_document, unit_text, PACKAGE};
+
+    const CONSTRAINT: &str = "self.ts[0].ys[1] > 1 ms";
+    let unit = unit_text(
+        PACKAGE,
+        crate::zone_search::TIMED,
+        &format!(
+            "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n\
+             pre Ready using v on M::Call::advance {{ size(self.ts) >= 1 and \
+                 size(self.ts[0].ys) >= 2 and {CONSTRAINT} }}\n\
+             possible Reaches using v over (c: M::Call) {{ c.phase = 1 }}\n"
+        ),
+    );
+    let mut domain: Value = serde_json::from_slice(&timers_document(3, &[("advance", &["phase"])]))
+        .expect("the Timer domain");
+    let timer = &ident("Timer");
+    let fields = domain["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == *timer)
+        .expect("the Timer declaration")["fields"]
+        .as_array_mut()
+        .unwrap();
+    let mut ys = fields[0].clone();
+    let ys_id = ident("Timer/ys");
+    ys["name"] = json!("ys");
+    ys["identity"] = json!(ys_id);
+    ys["origin"]["generated"]["generatorIdentity"] = json!(ys_id);
+    ys["origin"]["generated"]["inputIdentities"] = json!([ys_id]);
+    ys["multiplicity"] = json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+    fields.push(ys);
+
+    let mut snapshot: Value =
+        serde_json::from_slice(&rpc_snapshot()).expect("the initial snapshot");
+    let shell = json!({"tuple": {"type": "ix://filament/native/Clock", "components": []}});
+    snapshot["populations"][0]["objects"][0]["fields"]["ts"] = json!({
+        "sequence": [{"record": {"type": timer, "fields": {
+            "n": {"integer": "0"}, "ys": {"sequence": [shell, shell]}
+        }}}]
+    });
+    let ws = Workspace::new("timed-sg-digital-strict-selection");
+    let request_path = request_over(
+        &ws,
+        &unit,
+        &serde_json::to_vec(&domain).unwrap(),
+        &[serde_json::to_vec(&snapshot).unwrap()],
+        json!({"items": [{"claim": "Reaches", "options": {"method": "digital-clocks"}}]}),
+    );
+    let item = analyze(&request_path).item(0);
+    let start = unit.find(CONSTRAINT).expect("the authored comparison");
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["backend"], "en-1", "{item}");
+    assert_eq!(item["record"]["settled_by"], "result", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"],
+        json!({"code": "invalid_runtime_input", "cause": "strict-clock-constraint",
+            "detail": {"strict_constraint": {"start": start, "end": start + CONSTRAINT.len()}}}),
         "{item}"
     );
     assert!(item.get("exploration").is_none(), "no search runs: {item}");
@@ -1872,6 +1947,7 @@ fn decide_listing(
         },
         &Cancel::new(),
     )
+    .map(|checked| checked.into_observations())
     .expect("a checked certificate")
 }
 
@@ -2524,9 +2600,9 @@ impl NativeFr852Facts {
                 .state_graph
                 .as_ref()
                 .map(|graph| NativeFr852GraphFacts {
-                    label: graph.record.label,
-                    basis: graph.record.basis,
-                    execution: graph.record.execution,
+                    label: graph.record.label(),
+                    basis: graph.record.basis(),
+                    execution: graph.record.execution(),
                     has_counterexample: graph.counterexample.is_some(),
                 }),
         }

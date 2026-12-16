@@ -631,6 +631,14 @@ pub struct OperationContractClause {
     pub span: Option<fsl_foundation::SourceCoordinates>,
 }
 
+impl OperationContractClause {
+    /// Whether the contract is authored in the native clause language.
+    #[ix_trace_rs::string_edge]
+    pub fn is_filament(&self) -> bool {
+        self.language == "filament"
+    }
+}
+
 /// One kept `requires` or `ensures` clause of a domain-package operation,
 /// parsed by the compile driver (FR-103).
 #[derive(Clone, Debug)]

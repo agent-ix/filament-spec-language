@@ -1,17 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native temporal clause readings for model behaviours and operation plans.
 
-#[cfg(feature = "test-support")]
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{Meter, Value};
 use ix_trace_rs::implements;
 
-#[cfg(feature = "test-support")]
 use super::{read_temporal_target, ClauseReading, ModelBasedTestError, TemporalTarget};
-use crate::simulation::model::{ClauseLetters, ModelSimState};
-#[cfg(feature = "test-support")]
-use crate::simulation::model::ModelSystem;
-
+use crate::simulation::model::{ClauseLetters, ModelSimState, ModelSystem};
 
 /// Read `node` over `states`, which is a prefix of an unknown continuation
 /// when `closed` is false and a plan ending in its last state, read with that
@@ -23,7 +18,6 @@ use crate::simulation::model::ModelSystem;
 /// # Errors
 /// [`ModelBasedTestError`] when an instance cannot be listed or the clause
 /// cannot be evaluated.
-#[cfg(feature = "test-support")]
 pub fn read_clause(
     system: &ModelSystem<'_>,
     node: &CheckedTemporalClauseNode,

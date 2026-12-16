@@ -9,8 +9,6 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
-mod plan;
-pub(super) use plan::evaluate_bare_plan_node;
 mod refinement_history;
 pub(crate) use refinement_history::evaluate_bare_history_update;
 #[cfg(feature = "test-support")]
@@ -1861,6 +1859,18 @@ pub fn evaluate_frame(
                 "checked-identity-not-resolved-by-package",
             ))
         })?;
+    evaluate_bound_frame(frame, effect, invocation)
+}
+
+/// Evaluate a frame already resolved through an admitted operation anchor.
+pub(crate) fn evaluate_bound_frame(
+    frame: &NodeKey,
+    effect: &filament_checked::model::domain_package::OperationEffect,
+    invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+) -> Result<FrameEvaluation, CallFailure> {
+    if invocation.frame != *frame {
+        return Err(InputRefusal::ObservationsMismatch.into());
+    }
     let (outcome, witness) = super::s6a::protocol_clause::frame_outcome(invocation, effect)
         .map_err(CallFailure::Fault)?;
     Ok(FrameEvaluation {

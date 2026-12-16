@@ -11,7 +11,7 @@ use super::records::{RecordedProtocols, RecordedStage};
 use super::{graph_parts, Budget, CheckRun};
 use crate::check::model_spelling::ModelSpellings;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_exact::Meter;
+use filament_exact::{InvalidNodeKey, Meter, NodeKey};
 use fsl_foundation::source::provenance::RawSourceRef;
 use ix_trace_rs::implements;
 
@@ -65,7 +65,8 @@ pub(in crate::check) fn assemble(
         protocols,
         claims,
     } = recorded;
-    let scope = environment.scope.into_scope();
+    let mut scope = environment.scope.into_scope();
+    let authoring = scope.authoring.take();
     let tables = environment.model_tables;
     let roots = environment.model_roots;
     let time_sources = time_sources.into_time_sources();
@@ -336,7 +337,11 @@ pub(in crate::check) fn assemble(
         lowered.lowered_relations,
         run,
         &mut budget.contract_meter,
+        authoring.as_ref(),
     )?;
+    if let Some(authoring) = authoring {
+        authoring.settle(&graph);
+    }
     Ok(retain_emission_keys(graph))
 }
 
@@ -358,11 +363,7 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
     graph.time_source_root_keys = graph
         .time_sources
         .iter()
-        .map(|source| {
-            crate::value::node_path::timed_root_path(source.model_node.package()).and_then(
-                |path| crate::value::node_path::node_key(graph.checked.package_name(), path, 0),
-            )
-        })
+        .map(|source| timed_root_key(&graph, source))
         .collect();
     graph
 }
@@ -382,6 +383,36 @@ fn bind_plan_time_sources(
         }
     }
     syntheses
+}
+
+#[implements("FR-850-AC-9", "FR-850-AC-18")]
+fn timed_root_key(
+    graph: &SourceCheckedGraph,
+    source: &ModelTimeSource,
+) -> Option<Result<NodeKey, InvalidNodeKey>> {
+    use crate::value::identity::Owner;
+    use crate::value::node_path::{declared_path, node_key, timed_root_name, timed_root_path};
+
+    let model = graph.semantic_graph().node(source.model_node.clone())?;
+    let path = match model.owner()? {
+        Owner::Model(owner) => timed_root_path(owner.identity()),
+        Owner::Source(owner) => (|| {
+            let (authority, identity) = graph
+                .mapped_original_source()
+                .filter(|_| {
+                    owner.authority() == graph.source().authority()
+                        && owner.identity() == graph.source().identity()
+                })
+                .map_or((owner.authority(), owner.identity()), |original| {
+                    (original.authority(), original.identity())
+                });
+            let authority = fsl_foundation::identifier_mangling::try_module_name(authority)?;
+            let [identity, timed] = timed_root_name(identity)?;
+            declared_path([authority, identity, timed])
+        })(),
+        Owner::ModelRoot(_) => return None,
+    };
+    Some(path.and_then(|path| node_key(graph.checked.package_name(), path, 0)))
 }
 
 /// The checked function of each draft lowering gave an identity, in
@@ -704,6 +735,7 @@ fn finish(
     lowered_relations: Vec<lowering::LoweredStepRelation>,
     run: &CheckRun<'_>,
     meter: &mut Meter,
+    authoring: Option<&super::AuthoringObservation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     graph.check_clock_declaration_table()?;
     // FR-304: the unit's `abstraction` declarations check to the one
@@ -770,7 +802,7 @@ fn finish(
     }
     graph.step_relation_lowerings = lowered_relations;
     let lowered_relations = graph.step_relation_lowerings.clone();
-    finish_step_relations(graph, checked_relations, lowered_relations)?;
+    finish_step_relations(graph, checked_relations, lowered_relations, authoring)?;
     // FSpec FR-746 admits no empty checked graph. A type alias is a
     // name for another node and does not itself populate the wire graph,
     // so refuse it here at S3 rather than letting E4 report an empty

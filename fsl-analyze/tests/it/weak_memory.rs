@@ -355,7 +355,7 @@ fn unset_bounds_default_to_four_and_stay_out_of_the_obligation() {
         let selection = [select("SB::Both", model)];
         let outcome = case.claim(&selection, None);
         case.settle(&selection, outcome, false, None, &mut output_owner)
-            .memory_bound
+            .memory_bound()
     };
     let default = |member| {
         Some(StatedMemoryBound {
@@ -1253,7 +1253,7 @@ fn seq_cst_fences_or_accesses_forbid_store_buffering_under_tso() {
             "{run}: {outcome:?}"
         );
         let record = case.settle(&tso, outcome, false, None, &mut output_owner);
-        assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+        assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     }
 }
 
@@ -1520,7 +1520,7 @@ fn a_store_buffer_bound_cuts_stores_and_settles_memory_bound_reached() {
     assert!(*states >= 1);
     let (bound, states) = (*bound, *states);
     let record = two.settle(&tso, bounded, true, Some(1), &mut output_owner);
-    assert!(matches!(record.value.native_value(),
+    assert!(matches!(record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
             bound: actual_bound, states: actual_states,
         }) if *actual_bound == bound && *actual_states == states
@@ -1779,7 +1779,7 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
         (MemoryModelName::Tso, "flush", &thread)
     );
     let record = never_one.settle(&tso, outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
     // `holds(c1.r = 0)` reads `left`'s register: `always holds(not
     // (k.r1 = 0))` is refuted right after `left`'s `Ly` (after its `Sx`),
     // which loads `y`'s 0 into the register that starts at 3.
@@ -1801,7 +1801,7 @@ fn a_flush_is_a_position_with_a_memory_anchor_and_atoms_read_memory() {
         [Some("Both"), Some("Both/left/L/Sx"), Some("Both/left/L/Ly")]
     );
     let record = register.settle(&tso, outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
 
     let sees = contracts()
         + "pre SeesX3 using v on M::Core::read3 { c.v = 1 }\n\
@@ -1993,7 +1993,7 @@ fn a_tso_counterexample_replays_only_under_tso() {
         None,
         &mut output_owner,
     );
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
     let replayed = case
         .replay(&tso, counterexample.as_ref().clone())
         .expect("replays");
@@ -2051,9 +2051,9 @@ fn a_refuted_run_that_cut_a_store_states_its_bound_reached() {
         };
         assert_eq!(stats.bound_limited > 0, reached, "{stats:?}");
         let record = two.settle(&tso, outcome, false, max_store_buffer, &mut output_owner);
-        assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+        assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
         assert_eq!(
-            record.memory_bound,
+            record.memory_bound(),
             Some(StatedMemoryBound {
                 bound: bound(value),
                 reached,
@@ -2121,9 +2121,9 @@ fn three_unfenced_stores_are_cut_at_bound_two_and_whole_at_bound_three() {
         "{whole:?}"
     );
     let record = case.settle(&tso, whole, false, Some(3), &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     assert_eq!(
-        record.memory_bound,
+        record.memory_bound(),
         Some(StatedMemoryBound {
             bound: MemoryBound {
                 member: MemoryBoundMember::MaxStoreBuffer,
@@ -2249,14 +2249,14 @@ fn assert_candidate_stop(
         assert_eq!(*limit, reached);
         assert_eq!(stats.product_states, 0);
     });
-    assert!(matches!(record.value.native_value(),
+    assert!(matches!(record.value().native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxCandidates,
             value,
             required: None,
         }) if *value == bound
     ));
-    assert_eq!(record.limit_reached, Some(reached));
+    assert_eq!(record.limit_reached(), Some(reached));
     assert_eq!(reached.limit.setting(), "expansion.max_candidates");
 }
 
@@ -2566,9 +2566,9 @@ fn tso_forbids_the_weak_outcomes_of_mp_lb_iriw_2_2w_and_corr() {
             "{name}: {outcome:?}"
         );
         let record = case.settle(&tso, outcome, false, None, &mut output_owner);
-        assert_eq!(record.label, ResultLabel::Proved, "{name}: {record:?}");
+        assert_eq!(record.label(), ResultLabel::Proved, "{name}: {record:?}");
         assert_eq!(
-            record.memory_bound,
+            record.memory_bound(),
             Some(StatedMemoryBound {
                 bound: MemoryBound {
                     member: MemoryBoundMember::MaxStoreBuffer,
@@ -2579,8 +2579,8 @@ fn tso_forbids_the_weak_outcomes_of_mp_lb_iriw_2_2w_and_corr() {
             "{name}"
         );
         let sc = case.settle(&[], case.claim(&[], None), false, None, &mut output_owner);
-        assert_eq!(sc.label, ResultLabel::Proved, "{name}: {sc:?}");
-        assert_eq!(sc.memory_bound, None, "{name}");
+        assert_eq!(sc.label(), ResultLabel::Proved, "{name}: {sc:?}");
+        assert_eq!(sc.memory_bound(), None, "{name}");
     }
 }
 
@@ -2919,7 +2919,7 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
     assert_eq!(*stats, source_stats);
     let cut = bounded.record();
     assert!(
-        matches!(cut.value.native_value(),
+        matches!(cut.value().native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
                 bound: actual_bound, states: actual_states,
             }) if *actual_bound == bound(1) && *actual_states == states
@@ -2927,7 +2927,7 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
         "{cut:?}"
     );
     assert_eq!(
-        cut.memory_bound,
+        cut.memory_bound(),
         Some(StatedMemoryBound {
             bound: bound(1),
             reached: true,
@@ -2946,9 +2946,9 @@ fn a_closure_certificate_closed_only_under_a_cutting_bound_is_not_proved() {
     assert_eq!(*stats, source_stats);
     let unbounded = two.settle_holding_source(&tso, original, None, &mut output_owner, &cancel);
     let proved = unbounded.record();
-    assert_eq!(proved.label, ResultLabel::Proved, "{proved:?}");
+    assert_eq!(proved.label(), ResultLabel::Proved, "{proved:?}");
     assert_eq!(
-        proved.memory_bound,
+        proved.memory_bound(),
         Some(StatedMemoryBound {
             bound: bound(4),
             reached: false,
@@ -3078,33 +3078,33 @@ fn the_memory_bound_settles_before_the_instance_bound() {
     let memory_record = two.settle(&tso, both, true, Some(1), &mut output_owner);
     assert!(
         matches!(
-            memory_record.value.native_value(),
+            memory_record.value().native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
         ),
         "{memory_record:?}"
     );
-    assert!(memory_record.counterexample.is_none());
+    assert!(memory_record.counterexample().is_none());
     for outcome in [instances, instance_and_horizon] {
         let record = two.settle(&tso, outcome, true, None, &mut output_owner);
         assert!(
             matches!(
-                record.value.native_value(),
+                record.value().native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::InstanceBoundReached { .. })
             ),
             "{record:?}"
         );
-        assert!(record.counterexample.is_none());
+        assert!(record.counterexample().is_none());
     }
     for outcome in [horizon_only, shallow] {
         let record = two.settle(&tso, outcome, true, None, &mut output_owner);
         assert!(
             matches!(
-                record.value.native_value(),
+                record.value().native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::BoundReached { .. })
             ),
             "{record:?}"
         );
-        assert!(record.counterexample.is_none());
+        assert!(record.counterexample().is_none());
     }
 }
 
@@ -3153,13 +3153,13 @@ fn ra_message_bound_is_a_request_member_and_settles_memory_bound_reached() {
     assert!(*states >= 1);
     let (bound, states) = (*bound, *states);
     let record = sb.settle_with_messages(&ra, outcome, false, None, Some(1), &mut output_owner);
-    assert!(matches!(record.value.native_value(),
+    assert!(matches!(record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached {
             bound: actual_bound, states: actual_states,
         }) if *actual_bound == bound && *actual_states == states
     ));
     assert_eq!(
-        record.memory_bound,
+        record.memory_bound(),
         Some(StatedMemoryBound {
             bound,
             reached: true,

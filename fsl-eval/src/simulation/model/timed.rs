@@ -76,7 +76,7 @@ struct TimedCandidateInput<'v, 'i> {
 }
 
 use filament_checked::key::DeclarationKey;
-use fsl_semantics::model::object_environment::PlacePresences;
+use fsl_semantics::model::object_environment::{ClockSlotKey, ClockSlotObservation, PlacePresences};
 use fsl_semantics::model::state::ModelState;
 
 use super::encode::declaration_text;
@@ -91,14 +91,17 @@ use crate::value::Provenance;
 
 mod carry;
 mod guarded_memo;
-mod initial_nested;
+pub(super) mod initial_nested;
 mod layout;
 mod plan_regions;
 pub use plan_regions::{advance_native_plan_frontier, native_plan_regions, PlanRegionFailure};
 mod weighted_plan_regions;
-pub use weighted_plan_regions::{weighted_plan_regions, NativeWeightedPlanHistory, NativeWeightedPlanScenario};
+pub use weighted_plan_regions::{
+    native_weighted_draw_regions, weighted_plan_regions, NativeWeightedPlanHistory,
+    NativeWeightedPlanScenario,
+};
 use layout::Layout;
-mod local_admission;
+pub(super) mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};
 use local_admission::{map_entry, text_copy, visit};
 mod over_time;
@@ -1205,6 +1208,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             else {
                 continue;
             };
+            if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+                live = live.saturating_add(super::clock_size::held_clock_count(shape, policy)?);
+                continue;
+            }
+            if let Some(map) = self.system.selected_clock_map(field, stored, policy)? {
+                for (_, occupancy) in map.entries() {
+                    visit(policy, 1)?;
+                    if !matches!(occupancy, filament_exact::Value::Boolean(true)) {
+                        return Err(stop(BROKEN));
+                    }
+                    live = live.saturating_add(1);
+                    if stop_at_excess && live > self.max_clocks.get() {
+                        break;
+                    }
+                }
+                continue;
+            }
             // The steps through the innermost collection: the clock below
             // it is no data component to read.
             let mut through = 0;
@@ -1616,8 +1636,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
             super::key_budget::admit_reference_clone(&holder.object, policy)?;
             let name = text_copy(name, policy)?;
-            map_entry::<(ObjectReference, String), Vec<bool>>(policy, slots.len())?;
-            slots.insert((holder.object.clone(), name), present);
+            map_entry::<ClockSlotKey, ClockSlotObservation>(policy, slots.len())?;
+            slots.insert(
+                ClockSlotKey::Member(holder.object.clone(), name),
+                ClockSlotObservation::OptionalBits(present),
+            );
         }
         let mut places = std::collections::BTreeMap::new();
         for place in &self.places {
@@ -1644,6 +1667,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             places.insert(
                 (place.object.clone(), name, case),
                 self.live_in_policy(place, state, policy)?,
+            );
+        }
+        if let Some(observations) = self.system.clock_size_observations(state, slots.len(), policy)? {
+            slots.insert(
+                ClockSlotKey::SelectedSizes,
+                ClockSlotObservation::Sizes(observations),
             );
         }
         Ok(PlacePresences { places, slots })
@@ -1862,6 +1891,20 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
             return Ok(false);
         };
+        if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+            return super::clock_size::held_clock_at(shape, &place.slots, policy);
+        }
+        if let Some(map) = self.system.selected_clock_map(field, stored, policy)? {
+            let [coordinate] = place.slots.as_slice() else {
+                return Ok(false);
+            };
+            // A coordinate addresses a held typed entry. It never supplies
+            // the key of a Map or makes an absent key live.
+            visit(policy, 1)?;
+            return Ok(map.entries().get(*coordinate).is_some_and(|(_key, occupancy)| {
+                matches!(occupancy, filament_exact::Value::Boolean(true))
+            }));
+        }
         // An `Option<Clock>` place is live while its presence bit is set
         // (FR-230 "Presence bit").
         if field.presence_bit() && place.slots.is_empty() {
@@ -2061,7 +2104,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 if let Some(policy) = policy {
                     policy.work(1)?;
                 }
-                if max.is_some() {
+                if max.is_some()
+                    || super::clock_size::selected_map(&self.system.clock_size_places, &field.key)
+                {
                     continue;
                 }
                 for (population, objects) in &state.state().populations {

@@ -1464,8 +1464,12 @@ pub(super) fn finish(
         }
         filament_contract_model::ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
+    let mut protocol_requirements = super::protocol_requirements::carried_rows(base, use_budget)?;
+    if let Some(rows) = &mut protocol_requirements {
+        super::protocol_requirements::rekey(rows, changes, use_budget)?;
+    }
     let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
-        filament_contract_model::encode_checked_package_v2_with_path_condition_frames(
+        filament_contract_model::encode_checked_package_v2_with_protocol_requirement_occurrences(
             name,
             &lock,
             &semantic_graph,
@@ -1485,6 +1489,8 @@ pub(super) fn finish(
             (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
             correlation_rows.as_deref(),
             (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+            None,
+            protocol_requirements.as_deref(),
             &capability_report,
             &diagnostics,
             fsl_package_base::internal::canonical_limits(limits),

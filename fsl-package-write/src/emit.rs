@@ -19,7 +19,7 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2_with_type_invariant_forms, ApplicationOperator,
+    encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
     CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionObject,
     CheckedAbstractionParameter, CheckedAbstractionPopulation, CheckedArtifactRef,
     CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
@@ -7654,17 +7654,12 @@ pub fn emit_timed_models(
             if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::TimedModel) {
                 return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
             }
-            // Equal declarations share one node (FR-322), so each model
-            // writes its copy; a repeat is accepted only when it equals the
-            // node already held.
             match timed.entry(node.node_id.clone()) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert(node);
                 }
                 std::collections::btree_map::Entry::Occupied(held) => {
-                    if *held.get() != node {
-                        return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
-                    }
+                    timed_model::check_repeated_node(held.get(), &node)?;
                 }
             }
         }
@@ -7694,6 +7689,7 @@ pub fn emit_timed_models(
     if !timed.is_empty() {
         return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
     }
+    time_source_lookup::refuse_unsupported_clock_map_selectors(&nodes)?;
 
     let lock = base.lock().clone();
     let mut source_map = base.source_map().to_vec();
@@ -7784,8 +7780,9 @@ pub fn emit_timed_models(
         ),
         ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
+    let protocol_requirements = protocol_requirements::carried_rows(base, &mut use_budget)?;
     let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
-        encode_checked_package_v2_with_type_invariant_forms(
+        encode_checked_package_v2_with_protocol_requirement_occurrences(
             name,
             &lock,
             &semantic_graph,
@@ -7806,6 +7803,7 @@ pub fn emit_timed_models(
             correlation_rows.as_deref(),
             (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
             type_invariant_forms.as_deref(),
+            protocol_requirements.as_deref(),
             &capability_report,
             &diagnostics,
             fsl_package_base::internal::canonical_limits(limits),
@@ -8266,6 +8264,7 @@ fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode,
     "NFR-141-AC-29"
 )]
 #[implements("FR-530-AC-11")]
+#[implements("FR-531-AC-84")]
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 #[implements("FSpec-FR-322-AC-120")]
 fn emit_package_nodes(
@@ -8391,6 +8390,7 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
+    time_source_lookup::refuse_unsupported_clock_map_selectors(&nodes)?;
     induction::append(
         ids,
         graph,
@@ -8792,6 +8792,10 @@ fn emit_package_nodes(
         .and_then(|frames| operation_effect_rows(frames, &nodes));
     let operation_body_rows = operation_body_rows(graph, &emitted_node_ids, &nodes);
     let correlation_rows = protocol_correlation_rows(graph, &producer_node_ids, &source_map)?;
+    let protocol_requirements = protocol_requirements::rows(graph, &producer_node_ids, use_budget)?;
+    if !protocol_requirements.is_empty() {
+        meter.charge(&protocol_requirements)?;
+    }
     let streaming_views = nodes
         .iter()
         .map(|node| correspondence_views_by_id.get(&node.node_id).copied())
@@ -8866,7 +8870,7 @@ fn emit_package_nodes(
         graph.checked().package_name(),
         &lock,
         |name| {
-            encode_checked_package_v2_with_type_invariant_forms(
+            encode_checked_package_v2_with_protocol_requirement_occurrences(
                 name,
                 &lock,
                 &semantic_graph,
@@ -8890,6 +8894,7 @@ fn emit_package_nodes(
                 Some(&correlation_rows),
                 (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
                 type_invariant_forms.as_deref(),
+                (!protocol_requirements.is_empty()).then_some(protocol_requirements.as_slice()),
                 &capability_report,
                 &diagnostics,
                 fsl_package_base::internal::canonical_limits(limits),
@@ -8957,12 +8962,15 @@ fn emit_package_nodes(
         capability_report.to_vec(),
         Arc::new(inspection_source_map),
     )
+    .with_model_aliases(model_aliases::retain(graph, use_budget)?)
     .selected_rows(selected_rows)
     .identity_row_selection(IdentityRowSelection::default())
     .equality_rows(equality_producer_identity_rows, equality_fact_witness_rows)
     .retained_nodes(retained_nodes)
     .temporal_rows(temporal_binding_rows, temporal_rows);
     let emission = fsl_package_base::internal::emission(parts);
+    let (use_work, use_storage) = use_budget.consumed();
+    probe.use_location_spend(use_work, use_storage);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,
     ));
@@ -9563,6 +9571,7 @@ fn write_time_source(
     for node in timed_model::write_nodes(&model).map_err(|error| {
         fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
     })? {
+        // The first timed pass already wrote and checked the declared roots.
         // A clock place is S3's node, emitted with the graph.
         let key = admitted_key(keys, &node.node_id)?;
         if existing_node_ids.contains(&key) {
@@ -13693,6 +13702,7 @@ mod original_roots;
 mod source_operation;
 mod timed_model;
 mod use_budget;
+mod model_aliases;
 pub use use_budget::UseEmissionBudget;
 
 /// Supply only the immutable dependency snapshots selected at link time.
@@ -13899,6 +13909,7 @@ pub use request::{
 };
 use request::{emit_placed, purpose};
 mod reference_sets;
+mod protocol_requirements;
 mod time_source_lookup;
 mod time_source_nodes;
 mod timed_order;

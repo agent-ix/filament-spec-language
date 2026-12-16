@@ -97,7 +97,7 @@ On the source route a request may name a model by the alias its unit
 imports it under (`M` for the Counter's model) or by its package identity
 (FR-626, its Inputs). An alias belongs to the source that declares it: two units that
 import the same domain package as `M` and as `N` record the same model
-selection by identity. A timed model's qualified name is
+selection by identity. A selected domain package's timed root qualified name is
 `[module_name(domain package identity), "Timed"]`, where FSpec FR-814's
 `module_name` applies the `M_` prefix and injective ASCII name encoding.
 The literal model selection remains the identity authority. Changing only the source alias while
@@ -110,6 +110,15 @@ package cannot resolve is told apart from an unknown claim by the cause
 moving a request from source to package fixes it from the diagnostic
 alone. The item is settled, not the request refused, because the defect
 is that one item's spelling, as with `unknown-claim`.
+
+A unit can time its own source model once (FR-230) and can time selected
+domain packages independently. The source timed root's qualified name SHALL
+be `[module_name(SourceOwner authority), module_name(SourceOwner identity),
+"Timed"]`, using the source owner of the root's checked object declaration.
+The qualified name SHALL equal the root's declared node path at ordinal zero.
+Each root SHALL retain its exact checked object and time source bindings. If two
+model bindings would emit the same timed root key, emission SHALL refuse with a
+typed conflict naming both bindings.
 
 ## Inputs
 
@@ -452,6 +461,7 @@ The Counter fixture is FR-620's.
 | FR-850-AC-15 | For AC-12's handoff, compute `B` as the bytes of exactly the root, manifest, unique dependency package/witness files and selected model/runtime files read. At `dependent_bytes = B` intake completes; at `B - 1` it settles `incomplete`, `resource_exhausted`, exit `22`, naming `dependent_bytes` and its configured bound. A handoff whose manifest expands the selected-file total from 64 to 65 stops at the same phase naming the shared file limit before opening file 65. A diamond charges its shared triple once. For strict-read/native-join work and storage, an allowance equal to the completed closure pass succeeds and one below its next charge refuses under the original `i2.work_units` or `i2.native_join_storage` setting without restarting an allowance at a dependency boundary. The transitive replay in supplemental AC-15 tests the existing encoded-request `replay.input_bytes` baseline separately for each route, then that baseline plus the same unique consumed external dependency package bytes, with exact attempted totals, item-local refusal and unaffected siblings. | Test |
 | FR-850-AC-16 | A library in AC-12's closure selects domain document `test/library-domain`, which the root does not select, and the request supplies both that document and the root's domain documents. Admission binds each document to the selecting package and completes without an extraneous-model refusal. Removing the library-only document refuses `missing_import`/`missing-selection` naming its identity; replacing it by content the library selection refuses preserves that reader refusal at the dependency package. No witness from the root is substituted. | Test |
 | FR-850-AC-17 | Compile each authored-order variant of FR-941's worked two-refuting-requirements example into its own handoff; the source request and the corresponding package request after source deletion select the same canonical requirement, with equal temporal disposition, counterexample, diagnostic, replay and exit code, subject to this requirement's existing request-selection and replay-byte-budget exceptions only. Reversing the authored requirements does not select another deciding clause or its evidence; no authored-order field or source-region inference is used. | Test |
+| FR-850-AC-18 | A package with timed source models in two linked units retains both roots at their own `SourceOwner` qualified paths. Each root names its exact checked object type and resolved time unit. A unit that times its source model and a selected domain package emits both roots at distinct paths, with the selected root named as in AC-9, and the strict reader admits the emitted package. A repeated timed root key refuses emission with a typed conflict naming both model bindings. | Test |
 
 ### FR-850-AC-13
 

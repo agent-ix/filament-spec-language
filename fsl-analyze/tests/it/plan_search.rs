@@ -827,8 +827,7 @@ fn search_source_for_populations<R: PlanRules>(
         &world.package,
         &world.package.checker_record().syntheses()[0],
         &policies,
-    )
-    .expect("the original source checker selection");
+    );
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         fsl_replay::checked_subject(
             &world
@@ -1761,6 +1760,63 @@ fn source_policy_world(start: &[(&str, serde_json::Value)]) -> World {
         }],
         start,
     )
+}
+
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-15")]
+fn source_plan_policy_selection_stops_before_copying_request() {
+    use std::convert::Infallible;
+    use std::mem::size_of;
+
+    use filament_checked::model::temporal::CheckedTemporalClauseNode;
+    use filament_exact::{CancelCause, ChargePoint, Integer, LimitKind};
+    use fsl_analyze::plan_adapter::{
+        execute_plan_with, PlanAdapterError, PlanExecutionError, PlanExecutionInput, PlanRenderFailure,
+    };
+    use fsl_eval::automaton::PolicyStateError;
+
+    let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
+    let synthesis = &world.package.checker_record().syntheses()[0];
+    let name = world.package.checked().temporal_clauses()[0].clause().name();
+    let policies = vec![name.to_owned(); 32];
+    let run = |scalar, cancel: &Cancel| {
+        let failure = execute_plan_with(
+            PlanExecutionInput::new(
+                &world.package,
+                synthesis,
+                world.subject(&["c"], UNLIMITED).simulation,
+                &policies,
+                PlanLengths::new(0, 0).unwrap(),
+                scalar,
+                PlanSearchLimits::default(),
+                cancel,
+                None,
+            ),
+            |_, _, _| -> Result<(), Infallible> { panic!("policy selection stopped before rendering") },
+        ).expect_err("the original policy-selection stop must reach the command");
+        let PlanRenderFailure::Analysis(failure) = failure else {
+            panic!("unexpected render failure: {failure:?}");
+        };
+        let PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(stop))) = *failure else {
+            panic!("unexpected policy-selection refusal: {failure:?}");
+        };
+        *stop
+    };
+    for (scalar, counter, amount) in [
+        (ScalarLimits { work_units: 0, ..UNLIMITED }, LimitKind::WorkUnits, 1),
+        (ScalarLimits { result_units: 0, ..UNLIMITED }, LimitKind::ResultUnits,
+            policies.len().saturating_mul(size_of::<&CheckedTemporalClauseNode>())),
+    ] {
+        let cause = run(scalar, &Cancel::new());
+        assert!(matches!(cause, RuleStop::NativePolicy(PolicyStateError::Accounting(ref original))
+            if original.limit_kind == counter && original.limit == 0 && original.consumed == 0
+                && original.charge_point == ChargePoint::ModelCandidate
+                && original.next_charge == Integer::from(amount)), "{cause:?}");
+    }
+    let deadline = Cancel::new();
+    deadline.cancel(CancelCause::Deadline);
+    assert!(matches!(run(UNLIMITED, &deadline),
+        RuleStop::NativePolicy(PolicyStateError::Cancelled(CancelCause::Deadline))));
 }
 
 /// Policy prefixes, separate policies and terminal reads all use the
@@ -3659,22 +3715,18 @@ impl<'a> PlanRules for CancelPotentialAdd<'a, '_> {
 }
 
 fn lambda_objective_world(objective: &str, types: &str) -> World {
-    lambda_objective_world_for_goal(objective, types, "Reach.length >= 1")
+    lambda_objective_world_for_goal(objective, types, "Reach.length >= 1", (0, 3))
 }
 
-fn lambda_objective_world_for_goal(objective: &str, types: &str, goal: &str) -> World {
-    lambda_objective_world_for_domain(objective, types, goal, "Int[0,3]")
-}
-
-fn lambda_objective_world_for_domain(
+fn lambda_objective_world_for_goal(
     objective: &str,
     types: &str,
     goal: &str,
-    domain: &str,
+    length_interval: (u64, u64),
 ) -> World {
     native_plan_world(
         "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; type Amount = Int[0,3]; object Counter { number: Amount; operation inc() modifies self.number; } population counters: Counter;",
-        &format!("{types}\npost Inc using v on M::Counter::inc {{ (pre(self.number) = 0 and self.number = 1) or (pre(self.number) = 1 and self.number = 2) or (pre(self.number) = 2 and self.number = 3) }}\ntype Lengths = {domain}; synthesis Reach using v grammar M::Counter domain Lengths {objective} satisfies {{ {goal} }};"),
+        &format!("{types}\npost Inc using v on M::Counter::inc {{ (pre(self.number) = 0 and self.number = 1) or (pre(self.number) = 1 and self.number = 2) or (pre(self.number) = 2 and self.number = 3) }}\ntype Lengths = Int[{},{}]; synthesis Reach using v grammar M::Counter domain Lengths {objective} satisfies {{ {goal} }};", length_interval.0, length_interval.1),
         &[("c",json!({"number":{"integer":"0"}}))],
     )
 }
@@ -3739,11 +3791,11 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
 fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
     use fsl_engine_plan::plan_search::StepTotal;
     use fsl_replay::plan_certificate::CheckedPlanReader;
-    let world = lambda_objective_world_for_domain(
+    let world = lambda_objective_world_for_goal(
         "minimize Reach.steps.sum(s => convert<Cost>(0.10)) + 0.05",
         "type Cost = Decimal[0,10000;2,2;exact];",
         "Reach.length >= 1",
-        "Int[2,2]",
+        (2, 2),
     );
     let system = world_system(&world);
     let synthesis = &world.package.checker_record().syntheses()[0];
@@ -3754,7 +3806,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         &system,
         &mut rules,
         PlanSearchRequest {
-            lengths: PlanLengths::new(2, 2).unwrap(),
+            lengths: fsl_analyze::plan_adapter::plan_lengths(synthesis).unwrap(),
             limits: PlanSearchLimits::default(),
             cancel: &Cancel::new(),
             fault: None,
@@ -3846,6 +3898,7 @@ fn lambda_objective_arithmetic_distinguishes_cancellation_from_accounting() {
         "minimize Reach.steps.sum(s => convert<Cost>(0.10)) + 0.05",
         "type Cost = Decimal[0,10000;2,2;exact];",
         "Reach.final.number = 3",
+        (0, 3),
     );
     let system = world_system(&world);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
@@ -4773,14 +4826,13 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
                 Control::Continue
             })
             .unwrap_err();
-        let NativeCandidateError::Expansion(stopped) = stopped else {
-            panic!("expected the original cancellation stop: {stopped:?}");
-        };
+        assert!(
+            matches!(stopped, NativeCandidateError::Cancelled(original) if original == cause),
+            "expected the original cancellation stop: {stopped:?}"
+        );
         assert_eq!(
-            stopped.limit,
-            Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
-                filament_exact::LimitKind::WorkUnits
-            ))
+            system.evaluation_meter().consumed(LimitKind::WorkUnits),
+            at_operation
         );
         assert_eq!(system.plan_cancel_cause(), Some(cause));
     }
@@ -5403,6 +5455,37 @@ fn preparation_totals(system: &ModelSystem<'_>) -> (u64, u64) {
         meter.consumed(LimitKind::WorkUnits),
         meter.consumed(LimitKind::ResultUnits),
     )
+}
+
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-21")]
+fn refused_legacy_plan_reader_keeps_the_existing_session_prefix() {
+    use filament_exact::{Charge, ChargePoint};
+    use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
+
+    let world = plan_tail_world(
+        model_world::BOUNDED,
+        false,
+        "always[0,2] holds(c.number >= 0) and eventually[0,2] holds(c.number = 2)",
+    );
+    let system = world_system(&world);
+    system.share_evaluation_meter(UNLIMITED);
+    system.evaluation_meter().charge(
+        Charge::new(ChargePoint::ModelCandidate).work(Integer::one()).results(1),
+    ).unwrap();
+    let original = preparation_totals(&system);
+    assert_eq!(original, (1, 1));
+
+    let refused = CheckedPlanReader::new(
+        &world.package,
+        &world.package.checker_record().syntheses()[0],
+        &system,
+        vec![&world.package.checked().temporal_clauses()[0]],
+        ScalarLimits { work_units: 1, ..UNLIMITED },
+    );
+    assert!(matches!(refused, Err(PlanReaderError::UnsupportedForm { .. })));
+    assert_eq!(preparation_totals(&system), original);
+    assert_eq!(system.meter_limits(), UNLIMITED);
 }
 
 /// Prepared identities survive reuse, but observations never survive a read scope.

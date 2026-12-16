@@ -4206,7 +4206,7 @@ mod tests {
         cas_refines_counter, failing_compensation, key, World, SPEC, UNLIMITED,
     };
     use super::*;
-    use fsl_engine_kernel::model_check::refinement_kernel::ClosureSearch;
+    use fsl_replay_engine::contract_execution::refinement_kernel::ClosureSearch;
 
     fn request(world: &World) -> RefinementCheckRequest<'_> {
         RefinementCheckRequest {

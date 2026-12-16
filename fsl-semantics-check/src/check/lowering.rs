@@ -662,6 +662,8 @@ pub struct SemanticGraph {
     /// Each lowered collection type's facts by its final node, set when
     /// lowering finishes.
     collection_nodes: BTreeMap<NodeKey, SourceCollection>,
+    /// Checked clock places that a `size` application reads live.
+    clock_size_places: BTreeSet<NodeKey>,
     /// `nodes`' keys ascending, once ranked.
     order: Vec<NodeKey>,
 }
@@ -803,6 +805,12 @@ impl SemanticGraph {
     /// Every node, ascending by key.
     pub fn nodes(&self) -> impl Iterator<Item = &SemanticNode> {
         self.order.iter().filter_map(|key| self.nodes.get(key))
+    }
+
+    /// Places selected by a direct clock-collection size operand.
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+    pub fn clock_size_places(&self) -> &BTreeSet<NodeKey> {
+        &self.clock_size_places
     }
 
     /// Rank every node's key: lowering's nodes enter unranked.
@@ -2474,7 +2482,7 @@ impl<'a> Lowering<'a> {
             .collect();
         // Only each node's own occurrences' order decides which one a site's
         // span goes to, so the nodes may come in any order.
-        let parameter_spans = self
+        let parameter_spans: BTreeMap<_, _> = self
             .occurrences
             .iter_any_order()
             .filter_map(|(key, origin, location)| {
@@ -2485,6 +2493,59 @@ impl<'a> Lowering<'a> {
                     .map(|span| ((key, origin), span))
             })
             .collect();
+        if let Some(query) = &self.scope.authoring {
+            query.with_state(|state| {
+                for (body, (node, site, role)) in std::mem::take(&mut state.owner_sites) {
+                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                        return;
+                    }
+                    let node = match node {
+                        NodeRef::Admitted(key) => key,
+                        NodeRef::Pending(handle) => {
+                            let Some(key) = self.settled_placeholders.get(&handle) else { continue; };
+                            key.clone()
+                        }
+                    };
+                    if let Some(origin) = self.occurrences.first_origin(&node, role, |at| at == &site) {
+                        state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node, origin));
+                    }
+                }
+                for (body, index) in std::mem::take(&mut state.owner_records) {
+                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                        return;
+                    }
+                    let Some(record) = self.use_captures.records.get(index) else { continue; };
+                    let (Some(node), Some(origin)) = (record.node.admitted(), record.origin.clone()) else { continue; };
+                    state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node.clone(), origin));
+                }
+                for (binder, key) in &self.binders {
+                    if !state.charge(
+                        1,
+                        core::mem::size_of::<(
+                            BinderSite,
+                            filament_semantic_value::provenance::OccurrenceKey,
+                        )>(),
+                    ) {
+                        return;
+                    }
+                    let Some(origin) = self.occurrences.first_origin(key, OccurrenceRole::Expression, |location| location == &binder.binder) else { continue };
+                    state.binders.insert(
+                        binder.clone(),
+                        filament_semantic_value::provenance::OccurrenceKey::new(key.clone(), origin),
+                    );
+                    if self.parameter_spans.contains_key(binder) {
+                        if let filament_semantic_value::location::ExpressionOwner::Body { index, .. } = &binder.binder.origin {
+                            if let Some(span) = state.formal_tokens.get(&(*index, binder.slot)).copied() {
+                                if !state.charge(1, core::mem::size_of::<(super::authoring::Target, fsl_foundation::Span)>()) {
+                                    return;
+                                }
+                                state.definitions.insert(super::authoring::Target::Binder(binder.clone()), span);
+                            }
+                        }
+                    }
+                }
+            });
+        }
         let protocol_members = self
             .protocol_members
             .into_iter()
@@ -2770,6 +2831,57 @@ impl<'a> Lowering<'a> {
             .record(frame, OccurrenceRole::Generated, location.clone());
         self.frame_origins.insert(key, origin.clone());
         Ok(origin)
+    }
+
+    fn authoring_bound_parameter(&self, declaration: BinderSite, site: &Location, node: &NodeKey) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            use filament_semantic_value::provenance::OccurrenceKey;
+            if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey)>()) {
+                return;
+            }
+            if let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) {
+                state.binders.insert(declaration, OccurrenceKey::new(node.clone(), origin));
+            }
+        });
+    }
+
+    fn authoring_owner_site(&self, body: &Location, site: &Location, node: &NodeRef, role: OccurrenceRole) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            if state.charge(1, core::mem::size_of::<(Origin, NodeRef, Location, OccurrenceRole)>()) {
+                state.owner_sites.insert(body.origin.clone(), (node.clone(), site.clone(), role));
+            }
+        });
+    }
+
+    fn authoring_formal(&self, site: &Location, slot: usize, node: &NodeKey, owner: usize) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            use filament_semantic_value::provenance::OccurrenceKey;
+            if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey, Origin, usize)>()) {
+                return;
+            }
+            let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) else { return; };
+            state.binders.insert(super::authoring::binding_site(site, slot), OccurrenceKey::new(node.clone(), origin));
+            state.owner_records.insert(site.origin.clone(), owner);
+        });
+    }
+
+    fn authoring_body(&self, body: &Location, owner: usize, formals: impl Iterator<Item = BinderSite>) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            if !state.charge(1, core::mem::size_of::<(Origin, usize)>()) {
+                return;
+            }
+            state.owner_records.insert(body.origin.clone(), owner);
+            for (slot, declaration) in formals.enumerate() {
+                if !state.charge(1, core::mem::size_of::<(BinderSite, BinderSite)>()) {
+                    return;
+                }
+                state.binder_aliases.insert(super::authoring::binding_site(body, slot), declaration);
+            }
+        });
     }
 
     /// Record `key` as the parameter node of the binder at `site`: a
@@ -6013,6 +6125,23 @@ impl<'a> Lowering<'a> {
                     Operands::One(operand),
                 ),
                 None => {
+                    let source = node.at(*operand);
+                    if let ValueType::Collection(collection) = source.value_type() {
+                        let place = match source.kind() {
+                            NodeKind::PlaceReference { place, .. } => Some(place.clone()),
+                            NodeKind::Field { operand, field, .. }
+                                if matches!(collection.element(), ValueType::ClockReference)
+                                    && matches!(source.at(*operand).value_type(), ValueType::Reference(_)) =>
+                            {
+                                Some(field.declaration())
+                            }
+                            _ => None,
+                        };
+                        if let Some(place) = place {
+                            self.charge(1, node.location())?;
+                            self.graph.clock_size_places.insert(place);
+                        }
+                    }
                     let member = self.type_argument(node.value_type(), node.location())?;
                     (
                         Keyed::Application(
@@ -7574,6 +7703,7 @@ impl<'a> Lowering<'a> {
                 Ok(LowerStep::Lowered(term))
             }
             LowerFrame::Operands(mut frame) => {
+                let term = self.lower_slot_selector(&frame, term)?;
                 frame.terms.push(term);
                 self.next_operand(frame, frames)
             }
@@ -7799,6 +7929,54 @@ impl<'a> Lowering<'a> {
                 .map(LowerStep::Lowered)
             }
         }
+    }
+
+    /// The positional slot domain's selector type is the Integer scalar.
+    /// Preserve the checked range proof on the source Index and convert its
+    /// bounded operand only when writing the admitted selector term.
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+    fn lower_slot_selector(
+        &mut self,
+        frame: &OperandsFrame<'_>,
+        term: CapturedLeaf,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
+        let node = frame.node;
+        if frame.next <= 1
+            || !matches!(node.kind(), NodeKind::PlaceReference { .. })
+            || !matches!(node.value_type(), ValueType::Collection(_))
+        {
+            return Ok(term);
+        }
+        let Some(slot) = frame.operands.get(frame.next - 1) else {
+            return Ok(term);
+        };
+        let NodeKind::Index {
+            index,
+            kind: filament_checked::node::IndexedKind::Sequence
+                | filament_checked::node::IndexedKind::OrderedSet,
+            ..
+        } = node.at(slot).kind()
+        else {
+            return Ok(term);
+        };
+        let selector = node.at(*index);
+        if !matches!(self.scope.facts.lowered_value_type(selector).as_ref(), ValueType::Int(_)) {
+            return Ok(term);
+        }
+        let location = selector.location();
+        let integer = self.type_ref(&ValueType::Integer, location)?;
+        let member = self.type_argument(&ValueType::Integer, location)?;
+        self.captured_typed_application(
+            location,
+            integer,
+            Operator::Convert,
+            Operation {
+                member: Some(member),
+                ..Operation::plain("filament.op.numeric.convert")
+            },
+            vec![MemberTerm::Leaf(term.term)],
+            term.edge.into_iter().collect(),
+        )
     }
 
     /// The slot-domain application of the clock collection `field` of the

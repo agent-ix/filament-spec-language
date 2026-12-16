@@ -398,7 +398,7 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     assert_eq!(source_delayed.clocks(), bytes_delayed.clocks());
     // Evaluation's table holds the source-free reference of the package
     // reader's time source; spans and nominal nodes stay on the reader's.
-    let (_, read_sources) = {
+    let (_, read_sources, _) = {
         let caller_cancel = filament_exact::Cancel::new();
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
             None,
@@ -527,7 +527,7 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
         assert_eq!(source.model().guards().len(), 1);
         assert_eq!(bytes.model().guards().len(), 1);
         // The reader's time source is the checker's.
-        let (_, read_sources) = {
+        let (_, read_sources, _) = {
             let cancel = filament_exact::Cancel::new();
             let mut preparation = fsl_package::input_preparation::InputPreparation::new(
                 None,
@@ -1940,37 +1940,40 @@ fn deadlock_parity_with_terminal_variant(
         panic!("source and package routes both retain their model-check records");
     };
     assert_eq!(
-        matches!(&source_check.value, fsl_replay::TerminalValue::Refuted),
+        matches!(&source_check.value(), fsl_replay::TerminalValue::Refuted),
         expects_refuted
     );
     assert_eq!(
-        matches!(&package_check.value, fsl_replay::TerminalValue::Refuted),
+        matches!(&package_check.value(), fsl_replay::TerminalValue::Refuted),
         expects_refuted
     );
     assert_eq!(
         matches!(
-            &source_check.value,
+            &source_check.value(),
             fsl_replay::TerminalValue::Proved { .. }
         ),
         !expects_refuted
     );
     assert_eq!(
         matches!(
-            &package_check.value,
+            &package_check.value(),
             fsl_replay::TerminalValue::Proved { .. }
         ),
         !expects_refuted
     );
-    assert_eq!(source_check.label, package_check.label);
-    assert_eq!(source_check.basis, package_check.basis);
-    assert_eq!(source_check.execution, package_check.execution);
-    assert_eq!(source_check.truth, package_check.truth);
-    assert_eq!(source_check.method, package_check.method);
-    assert_eq!(source_check.depth, package_check.depth);
-    assert_eq!(source_check.limits, package_check.limits);
-    assert_eq!(source_check.limit_reached, package_check.limit_reached);
-    assert_eq!(source_check.counterexample, package_check.counterexample);
-    assert_eq!(source_check.exploration, package_check.exploration);
+    assert_eq!(source_check.label(), package_check.label());
+    assert_eq!(source_check.basis(), package_check.basis());
+    assert_eq!(source_check.execution(), package_check.execution());
+    assert_eq!(source_check.truth(), package_check.truth());
+    assert_eq!(source_check.method(), package_check.method());
+    assert_eq!(source_check.depth(), package_check.depth());
+    assert_eq!(source_check.limits(), package_check.limits());
+    assert_eq!(source_check.limit_reached(), package_check.limit_reached());
+    assert_eq!(
+        source_check.counterexample(),
+        package_check.counterexample()
+    );
+    assert_eq!(source_check.exploration(), package_check.exploration());
 
     let outcome = fsl_analyze::model_check::check_model(source_item().request, &Cancel::new())
         .expect("checked");
@@ -1983,13 +1986,21 @@ fn deadlock_parity_with_terminal_variant(
     };
     let replay_cancel = filament_exact::Cancel::new();
     let mut source_output_owner = fixture_output_admission();
-    let source_replay =
-        crate::model_settle_support::replay_model_item(source_item(), &counterexample, &replay_cancel, &mut source_output_owner)
-            .expect("the source replays");
+    let source_replay = crate::model_settle_support::replay_model_item(
+        source_item(),
+        &counterexample,
+        &replay_cancel,
+        &mut source_output_owner,
+    )
+    .expect("the source replays");
     let mut package_output_owner = fixture_output_admission();
-    let package_replay =
-        crate::model_settle_support::replay_model_item(package_item(), &counterexample, &replay_cancel, &mut package_output_owner)
-            .expect("the bytes replay");
+    let package_replay = crate::model_settle_support::replay_model_item(
+        package_item(),
+        &counterexample,
+        &replay_cancel,
+        &mut package_output_owner,
+    )
+    .expect("the bytes replay");
     let (
         fsl_replay::ModelTraceObservation::Reproduced {
             value: source_value,
@@ -2003,14 +2014,17 @@ fn deadlock_parity_with_terminal_variant(
     else {
         panic!(
             "source and package replays settle as reproduced: {:?} vs {:?}",
-            source_replay.settlement(), package_replay.settlement()
+            source_replay.settlement(),
+            package_replay.settlement()
         );
     };
     assert_eq!(source_value, package_value);
     assert_eq!(source_position, package_position);
     assert_eq!(package_replay.hints(), source_replay.hints());
     assert_eq!(
-        source_replay.terminals().mismatch(package_replay.terminals()),
+        source_replay
+            .terminals()
+            .mismatch(package_replay.terminals()),
         None
     );
     if let Some(terminal_world) = terminal_variant {
@@ -2041,9 +2055,13 @@ fn deadlock_parity_with_terminal_variant(
         )
         .model_item();
         let mut terminal_output_owner = fixture_output_admission();
-        let terminal_replay =
-            crate::model_settle_support::replay_model_item(terminal_item, &counterexample, &replay_cancel, &mut terminal_output_owner)
-                .expect("the typed package route replays the same model trace");
+        let terminal_replay = crate::model_settle_support::replay_model_item(
+            terminal_item,
+            &counterexample,
+            &replay_cancel,
+            &mut terminal_output_owner,
+        )
+        .expect("the typed package route replays the same model trace");
         let violated = fsl_replay::ReplayResultVerdict::from_category(
             filament_semantic_value::catalog::Category::Violation,
         );
@@ -2066,13 +2084,21 @@ fn deadlock_parity_with_terminal_variant(
             .pop()
             .expect("the deadlock trace reaches terminal value 3 via inc");
         let mut source_output_owner = fixture_output_admission();
-        let source_prefix =
-            crate::model_settle_support::replay_model_item(source_item(), &enabled_inc, &replay_cancel, &mut source_output_owner)
-                .expect("the source prefix replays");
+        let source_prefix = crate::model_settle_support::replay_model_item(
+            source_item(),
+            &enabled_inc,
+            &replay_cancel,
+            &mut source_output_owner,
+        )
+        .expect("the source prefix replays");
         let mut package_output_owner = fixture_output_admission();
-        let package_prefix =
-            crate::model_settle_support::replay_model_item(package_item(), &enabled_inc, &replay_cancel, &mut package_output_owner)
-                .expect("the package prefix replays");
+        let package_prefix = crate::model_settle_support::replay_model_item(
+            package_item(),
+            &enabled_inc,
+            &replay_cancel,
+            &mut package_output_owner,
+        )
+        .expect("the package prefix replays");
         for replay in [source_prefix, package_prefix] {
             assert!(matches!(
                 replay.into_observations().0,
@@ -2085,7 +2111,8 @@ fn deadlock_parity_with_terminal_variant(
             ));
         }
     }
-    let fsl_replay::ModelTraceObservation::Reproduced { value, .. } = source_replay.into_observations().0
+    let fsl_replay::ModelTraceObservation::Reproduced { value, .. } =
+        source_replay.into_observations().0
     else {
         panic!("the source replay reproduces its counterexample");
     };

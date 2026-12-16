@@ -21,6 +21,103 @@ fn document(outcome: &command::CheckOutcome) -> Value {
 }
 
 #[test]
+#[trace("TC-2457", "FR-866-AC-11")]
+fn in_memory_check_uses_configured_paths_limits_and_cancellation() {
+    use filament_exact::{Cancel, CancelCause};
+    use std::collections::BTreeMap;
+
+    let primary = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        import \"test/geometry\" as g;\n\
+        function useIt using v(x: Boolean): Boolean pure { g::choose(x) }";
+    let library = "language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function choose using v(x: Boolean): Boolean pure { x }";
+    let (directory, path) = source(primary);
+    let library_path = directory.path().join("geometry.fsl");
+    std::fs::write(&library_path, library).unwrap();
+    let inputs = CheckInputs {
+        libraries: vec![("test/geometry".to_owned(), library_path.clone())],
+        ..CheckInputs::default()
+    };
+    let encode = |outcome: &command::CheckOutcome| {
+        fsl_command::outcome_format::outcome_document_bytes(outcome.document()).unwrap()
+    };
+    let cancel = Cancel::new();
+    let disk = command::check_outcome(&path, &inputs);
+    let same = command::check_outcome_with_source(
+        &path,
+        &inputs,
+        Some(primary.as_bytes()),
+        &BTreeMap::new(),
+        &cancel,
+    );
+    let disk_document = document(&disk);
+    assert_eq!(disk_document["category"], "success", "{disk_document}");
+    assert_eq!(encode(&disk), encode(&same));
+    assert_eq!(disk.sources().len(), same.sources().len());
+    for (disk, same) in disk
+        .sources()
+        .as_slice()
+        .iter()
+        .zip(same.sources().as_slice())
+    {
+        assert_eq!(disk.identity(), same.identity());
+        assert_eq!(disk.path(), same.path());
+        assert_eq!(disk.text(), same.text());
+    }
+
+    let unsaved = format!("// unsaved λ\r\n{primary}");
+    let overlaid = format!("// edited library λ\r\n{library}");
+    let overlays = BTreeMap::from([(library_path.clone(), overlaid.as_bytes().to_vec())]);
+    let inputs = CheckInputs {
+        dependent_bytes: overlaid.len(),
+        ..inputs
+    };
+    let check = |inputs: &CheckInputs, cancel: &Cancel| {
+        command::check_outcome_with_source(
+            &path,
+            inputs,
+            Some(unsaved.as_bytes()),
+            &overlays,
+            cancel,
+        )
+    };
+    let edited = check(&inputs, &cancel);
+    let edited_document = document(&edited);
+    assert_eq!(edited_document["category"], "success", "{edited_document}");
+    let [actual_source, actual_library] = edited.sources().as_slice() else {
+        panic!("the check admits the primary and the configured library");
+    };
+    assert_eq!(actual_source.path(), path.to_string_lossy());
+    assert_eq!(actual_source.text(), unsaved);
+    assert_eq!(actual_library.path(), library_path.to_string_lossy());
+    assert_eq!(actual_library.text(), overlaid);
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), primary);
+    assert_eq!(std::fs::read_to_string(&library_path).unwrap(), library);
+
+    let below = CheckInputs {
+        dependent_bytes: overlaid.len() - 1,
+        ..inputs.clone()
+    };
+    let below = document(&check(&below, &cancel));
+    assert_eq!(below["category"], "incomplete");
+    assert_eq!(below["diagnostics"][0]["code"], "resource_exhausted");
+    let no_configuration = check(&CheckInputs::default(), &cancel);
+    assert_eq!(
+        document(&no_configuration)["diagnostics"][0]["code"],
+        "missing_import"
+    );
+    assert_eq!(no_configuration.sources().len(), 1);
+
+    cancel.cancel(CancelCause::Deadline);
+    let cancelled = document(&check(&inputs, &cancel));
+    assert_eq!(cancelled["category"], "incomplete");
+    assert_eq!(cancelled["diagnostics"][0]["code"], "cancelled");
+    assert_eq!(cancelled["diagnostics"][0]["cause"], "deadline");
+}
+
+#[test]
 #[trace("TC-2457", "FR-866-AC-1", "FR-865-AC-5")]
 fn check_outcome_admits_model_and_retains_source() {
     let text = "language \"ix:native\" edition \"1-draft\";\n\

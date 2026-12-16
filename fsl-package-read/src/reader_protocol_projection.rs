@@ -30,7 +30,7 @@ mod callable;
 use crate::wire_id::WireGraph;
 use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
-    NodeKind, OrderedKind, RecordSlot, Visit,
+    NodeKind, OrderedKind, Visit,
 };
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
@@ -55,6 +55,7 @@ use ix_trace_rs::implements;
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
 mod model;
+mod record;
 mod record_projection;
 mod refinement;
 pub(crate) mod operation;
@@ -736,6 +737,7 @@ impl ReaderProtocolProjection {
 
     #[implements("FR-226-AC-13")]
     #[implements("FR-752-AC-26")]
+    #[implements("FSpec-FR-322-AC-678", "FR-390-AC-41")]
     fn locate_function_bodies_using(
         &mut self,
         admitted: &CheckedPackageV2,
@@ -1119,6 +1121,8 @@ impl ViewLocus {
 pub enum UnsupportedReason {
     /// An admitted type without a kernel representation.
     MissingTypeRepresentation,
+    /// A function result needs the source record's exact identity row.
+    MissingSourceRecordWitness,
     /// An admitted literal without a kernel value.
     MissingLiteralProjection,
     /// An admitted expression form or operation without a `NodeKind`.
@@ -1149,6 +1153,7 @@ impl UnsupportedReason {
     pub fn name(&self) -> String {
         match self {
             Self::MissingTypeRepresentation => "missing-type-representation".to_owned(),
+            Self::MissingSourceRecordWitness => "missing-source-record-witness".to_owned(),
             Self::MissingLiteralProjection => "missing-literal-projection".to_owned(),
             Self::MissingOperationProjection { operation } => {
                 format!("missing-operation-projection:{operation}")
@@ -1167,7 +1172,7 @@ impl UnsupportedReason {
     /// the order view creation reports the first unsupported projection by.
     fn rank(&self) -> u8 {
         match self {
-            Self::MissingTypeRepresentation => 0,
+            Self::MissingTypeRepresentation | Self::MissingSourceRecordWitness => 0,
             Self::MissingIdentityWitness => 1,
             Self::UnknownIdentityWitness => 2,
             Self::ForeignIdentityWitness => 3,
@@ -2023,7 +2028,6 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, funding)?;
         }
-        projection.retain_dispatch_locations(self.admitted.name(), funding)?;
         Ok(projection)
     }
 
@@ -2098,7 +2102,6 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, funding)?;
         }
-        projection.retain_dispatch_locations(self.admitted.name(), funding)?;
         Ok(projection)
     }
 }
@@ -2691,7 +2694,7 @@ impl<'wire> BareWalker<'wire> {
     /// Read the checked result type of a selected pure function without
     /// projecting its body. This lets callers reject an unrepresentable
     /// result before a body operation can produce an earlier refusal.
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-945-AC-3")]
     pub(crate) fn function_result_type(
         &self,
         function: FunctionSelector<'_>,
@@ -2709,14 +2712,24 @@ impl<'wire> BareWalker<'wire> {
             )));
         };
         let result_node = self.index.key(target).map_err(WalkFailure::Fault)?;
+        let types = self.index.types();
         let value_type =
-            node_value_type(&self.index.types(), target).map_err(|error| match error {
+            node_value_type(&types, target).map_err(|error| match error {
                 TypeError::Unsupported => WalkFailure::FunctionResultType {
                     function,
                     view: Box::new(UnsupportedView {
                         package: self.index.admitted.name().to_owned(),
                         locus: ViewLocus::node(result_node),
-                        reason: UnsupportedReason::MissingTypeRepresentation,
+                        reason: match types.projection(target).and_then(|row| row.as_ref().err()) {
+                            Some(error)
+                                if error.code == filament_contract_model::ExactTypeProjectionErrorCode::UnavailableIdentityWitness
+                                    && error.at.as_deref().and_then(|node| self.index.admitted.node_kind(node))
+                                        == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Record)) =>
+                            {
+                                UnsupportedReason::MissingSourceRecordWitness
+                            }
+                            _ => UnsupportedReason::MissingTypeRepresentation,
+                        },
                     }),
                 },
                 TypeError::Fault(fault) => WalkFailure::Fault(fault),
@@ -3857,7 +3870,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 key: self.key(id)?,
                 body: usize::MAX,
                 body_location: None,
-                dispatch_refusal: None,
                 slots: parameter_count,
                 parameters: projected,
                 result_type: None,
@@ -4608,47 +4620,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             },
             children,
         ))
-    }
-
-    #[implements("FR-226-AC-13")]
-    fn record_value(
-        &mut self,
-        id: &CheckedNodeId,
-        members: &[CheckedTerm],
-        context: Context,
-        locals: &NodeMap<usize>,
-    ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
-        let descriptor = self.value_type(id)?;
-        let ValueType::Composite(declaration) = &descriptor else {
-            return Err(fault("reader-aggregate-has-checked-record-type").into());
-        };
-        self.admit_type_copy(&descriptor)?;
-        let declaration = declaration.clone();
-
-        let mut values = Vec::new();
-        for member in members {
-            let CheckedTerm::Binding { name, value, .. } = member else {
-                return Err(fault("reader-record-value-has-checked-field-binding").into());
-            };
-            if !matches!(
-                name.kind(),
-                filament_contract_model::CheckedBindingNameKind::Other(_)
-            ) {
-                return Err(fault("reader-record-value-has-declared-field-names").into());
-            }
-            self.room(&mut values)?;
-            values.push(value.as_ref());
-        }
-        let projected = self.project_terms(id, values.iter().copied(), context, locals)?;
-        let mut slots = Vec::new();
-        let mut children = Vec::new();
-        for child in projected {
-            self.room(&mut slots)?;
-            slots.push(RecordSlot::Present(child));
-            self.room(&mut children)?;
-            children.push(child);
-        }
-        Ok((NodeKind::Record { declaration, slots }, children))
     }
 
     /// `#[string_edge]`: operation names are the admitted wire's fixed
@@ -8021,7 +7992,6 @@ impl ReaderProjectedNode {
 }
 
 struct ReaderFunction {
-    dispatch_refusal: Option<model::DispatchRefusal>,
     node: CheckedNodeId,
     name: String,
     key: NodeKey,

@@ -579,7 +579,7 @@ impl SelectedModel {
             ] {
                 for clause in clauses
                     .iter()
-                    .filter(|clause| clause.language == "filament")
+                    .filter(|clause| clause.is_filament())
                 {
                     let form = parse(&clause.text).map_err(|cause| OperationClauseFailure {
                         operation: operation.key.clone(),

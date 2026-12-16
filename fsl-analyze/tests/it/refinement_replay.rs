@@ -372,9 +372,9 @@ fn a_violated_half_settles_refuted_once_it_replays() {
     let world = World::with(Variant::LOST_UPDATE, &lost_update_refinement());
     let subject = cas(&world);
     let record = settle(&subject, check(&subject));
-    assert!(matches!(&record.value, TerminalValue::Refuted));
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-    assert!(record.counterexample.is_some());
+    assert!(matches!(record.value(), TerminalValue::Refuted));
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+    assert!(record.counterexample().is_some());
 
     let only = RingWorld::variant(RingVariant {
         only_ring: true,
@@ -383,8 +383,8 @@ fn a_violated_half_settles_refuted_once_it_replays() {
     let subject = ring(&only);
     let outcome = check(&subject);
     let record = settle(&subject, outcome);
-    assert!(matches!(&record.value, TerminalValue::Refuted));
-    let Some(counterexample) = record.counterexample else {
+    assert!(matches!(record.value(), TerminalValue::Refuted));
+    let Some(counterexample) = record.into_counterexample() else {
         panic!("a refutation carries its counterexample");
     };
     assert!(matches!(
@@ -407,8 +407,8 @@ fn an_undefined_step_row_argument_settles_refuted_once_it_replays() {
     let subject = ring(&world);
     let outcome = check(&subject);
     let record = settle(&subject, outcome);
-    assert!(matches!(&record.value, TerminalValue::Refuted));
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
+    assert!(matches!(record.value(), TerminalValue::Refuted));
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
 }
 
 /// FR-144-AC-4 (TC-549 step 4): a counterexample whose recorded failure was
@@ -438,13 +438,13 @@ fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
         },
     );
     assert!(matches!(
-        &record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(source))
             if matches!(source.cause(), fsl_replay::DisagreementCause::Failure { expected, recomputed }
                 if expected.failure == (RefinementFailure::NoAbstractMatch { position: 4 })
                     && Some(&recomputed.failure) == payload.refinement.as_ref())
     ));
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 
     let mut moved = *payload;
     moved.initial_state = 1;
@@ -456,7 +456,7 @@ fn a_counterexample_that_replay_does_not_reproduce_never_settles_refuted() {
         },
     );
     assert!(matches!(
-        &record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
     ));
 }
@@ -473,19 +473,19 @@ fn an_incomplete_row_settles_inconclusive_and_a_fault_settles_failed() {
     let outcome = check(&starved);
     let record = settle(&starved, outcome);
     assert!(matches!(
-        &record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::MappingUndetermined)
     ));
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 
     let faulted = SafetyOutcome::Fault {
         fault: InternalFault::new("refinement-step", "mapping-evaluation"),
         stats: RunStats::default(),
     };
     let record = settle(&starved, faulted);
-    assert!(matches!(&record.value, TerminalValue::Failed));
-    assert_eq!(record.label, ResultLabel::Failed);
+    assert!(matches!(record.value(), TerminalValue::Failed));
+    assert_eq!(record.label(), ResultLabel::Failed);
 }
 
 fn settle_item(subject: &Subject<'_>, outcome: RefinementOutcome) -> RefinementRecord {
@@ -538,8 +538,8 @@ fn protocol_refinement_replay_disagreement_retains_target_assumptions_and_failur
         &mut owner,
     )
     .expect("the original settlement is retained");
-    assert_eq!(record.record.label, ResultLabel::Inconclusive);
-    assert!(record.record.counterexample.is_none());
+    assert_eq!(record.record.label(), ResultLabel::Inconclusive);
+    assert!(record.record.counterexample().is_none());
     let retained = record.replay_settlement.expect("an actual replay");
     assert_eq!(retained.fairness, fairness);
     let RefinementTraceSettlement::Inconclusive(fsl_replay::DisagreementCause::Failure {
@@ -658,11 +658,11 @@ fn a_lasso_of_another_kind_disagrees_and_an_unfair_lasso_is_refused() {
         },
     );
     assert!(matches!(
-        &settled.record.value,
+        settled.record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(_))
     ));
     assert!(matches!(
-        (settled.liveness(), &settled.record.value),
+        (settled.liveness(), settled.record.value()),
         (
             Some(TerminalValue::Inconclusive(
                 InconclusiveCause::RetainedRefinementReplayParity(_)
@@ -807,15 +807,15 @@ fn a_proved_liveness_half_is_uncertified_and_a_replayed_lasso_refutes() {
     let subject = cas(&world);
     let settled = settle_item(&subject, outcome(&subject));
     assert!(matches!(
-        &settled.record.value,
+        settled.record.value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,
         }
     ));
-    assert_eq!(settled.record.label, ResultLabel::Proved);
-    assert_eq!(settled.record.basis, SettlementBasis::ClosedScope);
-    assert_eq!(settled.record.method, "explicit-state");
+    assert_eq!(settled.record.label(), ResultLabel::Proved);
+    assert_eq!(settled.record.basis(), SettlementBasis::ClosedScope);
+    assert_eq!(settled.record.method(), "explicit-state");
     assert!(matches!(
         settled.safety(),
         Some(TerminalValue::Proved {
@@ -839,7 +839,7 @@ fn a_proved_liveness_half_is_uncertified_and_a_replayed_lasso_refutes() {
     let subject = cas(&safety_only);
     let settled = settle_item(&subject, outcome(&subject));
     assert!(matches!(
-        &settled.record.value,
+        settled.record.value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -857,13 +857,13 @@ fn a_proved_liveness_half_is_uncertified_and_a_replayed_lasso_refutes() {
     let world = World::new(&divergence_refinement());
     let subject = cas(&world);
     let settled = settle_item(&subject, outcome(&subject));
-    assert!(matches!(&settled.record.value, TerminalValue::Refuted));
-    assert_eq!(settled.record.label, ResultLabel::Refuted);
+    assert!(matches!(settled.record.value(), TerminalValue::Refuted));
+    assert_eq!(settled.record.label(), ResultLabel::Refuted);
     assert_eq!(
-        settled.record.basis,
+        settled.record.basis(),
         SettlementBasis::DecisiveCounterexample
     );
-    assert!(settled.record.counterexample.is_some());
+    assert!(settled.record.counterexample().is_some());
     assert!(matches!(
         settled.safety(),
         Some(TerminalValue::Proved {
@@ -909,7 +909,7 @@ fn composite_nested_reference_refinements_receive_checked_certificates() {
         let settled = settle_item(&subject, checked);
         assert!(
             matches!(
-                &settled.record.value,
+                settled.record.value(),
                 TerminalValue::Proved {
                     basis: ProofBasis::Exhaustive,
                     certification: Certification::Certified,
@@ -918,7 +918,7 @@ fn composite_nested_reference_refinements_receive_checked_certificates() {
             "{name}: {:?}",
             settled.record
         );
-        assert_eq!(settled.record.label, ResultLabel::Proved, "{name}");
+        assert_eq!(settled.record.label(), ResultLabel::Proved, "{name}");
         assert!(
             matches!(
                 settled.safety(),
@@ -947,13 +947,13 @@ fn assert_mapped_composite_refinement(
     let checked = outcome(&subject);
     let settled = settle_item(&subject, checked);
     assert!(matches!(
-        &settled.record.value,
+        settled.record.value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         }
     ));
-    assert_eq!(settled.record.label, ResultLabel::Proved);
+    assert_eq!(settled.record.label(), ResultLabel::Proved);
 
     let systems = open_systems(
         &subject.refinement,
@@ -1115,10 +1115,10 @@ fn a_hidden_unfair_peek_lasso_replays_and_settles_refuted() {
     let (failure, _) = reproduced(replay(&subject, &payload));
     assert_eq!(Some(failure), payload.refinement);
     let settled = settle_item(&subject, outcome(&subject));
-    assert!(matches!(&settled.record.value, TerminalValue::Refuted));
-    assert_eq!(settled.record.label, ResultLabel::Refuted);
+    assert!(matches!(settled.record.value(), TerminalValue::Refuted));
+    assert_eq!(settled.record.label(), ResultLabel::Refuted);
     assert_eq!(
-        settled.record.basis,
+        settled.record.basis(),
         SettlementBasis::DecisiveCounterexample
     );
     assert!(matches!(
@@ -1654,18 +1654,18 @@ fn a_stopped_or_undecided_liveness_half_settles_by_its_cause() {
         }),
     );
     assert!(matches!(
-        &settled.record.value,
+        settled.record.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxTransitions,
             value: 7,
             required: None,
         })
     ));
-    assert_eq!(settled.record.label, ResultLabel::Failed);
-    assert_eq!(settled.record.execution, Execution::ResourceIncomplete);
-    assert_eq!(settled.record.limit_reached, Some(reached));
+    assert_eq!(settled.record.label(), ResultLabel::Failed);
+    assert_eq!(settled.record.execution(), Execution::ResourceIncomplete);
+    assert_eq!(settled.record.limit_reached(), Some(reached));
     assert!(matches!(
-        (settled.liveness(), &settled.record.value),
+        (settled.liveness(), settled.record.value()),
         (
             Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
                 limit: ModelCheckLimit::MaxTransitions,
@@ -1688,7 +1688,7 @@ fn a_stopped_or_undecided_liveness_half_settles_by_its_cause() {
         }),
     );
     assert!(matches!(
-        &settled.record.value,
+        settled.record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)
     ));
     assert!(matches!(
@@ -1719,11 +1719,11 @@ fn an_unsupported_liveness_half_does_not_replace_a_safety_half_that_is_not_prove
         },
     );
     assert!(matches!(
-        &settled.record.value,
+        settled.record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
     assert!(matches!(
-        (settled.safety(), &settled.record.value),
+        (settled.safety(), settled.record.value()),
         (
             Some(TerminalValue::Inconclusive(
                 InconclusiveCause::NoInitialState
@@ -1767,9 +1767,9 @@ fn a_second_phase_fault_settles_the_item_failed_with_no_half_value() {
     );
 
     let settled = settle_refinement_refusal(&fault, &ModelCheckLimits::default());
-    assert!(matches!(&settled.record.value, TerminalValue::Failed));
-    assert_eq!(settled.record.label, ResultLabel::Failed);
-    assert_eq!(settled.record.execution, Execution::Failed);
+    assert!(matches!(settled.record.value(), TerminalValue::Failed));
+    assert_eq!(settled.record.label(), ResultLabel::Failed);
+    assert_eq!(settled.record.execution(), Execution::Failed);
     assert!(settled.safety().is_none());
     assert!(settled.liveness().is_none());
     assert_eq!(settled.fault, Some(fault));
@@ -1831,10 +1831,10 @@ fn an_undefined_contract_replays_and_settles_refuted() {
         );
         let record = settle(&subject, outcome);
         assert!(
-            matches!(&record.value, TerminalValue::Refuted),
+            matches!(record.value(), TerminalValue::Refuted),
             "{clause}: {record:?}"
         );
-        assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
+        assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
     }
 }
 
@@ -1878,7 +1878,7 @@ fn an_undefined_abstract_guard_under_an_any_row_replays_and_settles_refuted() {
         "{settlement:?}"
     );
     assert!(matches!(
-        settle(&subject, outcome).value,
+        settle(&subject, outcome).value(),
         TerminalValue::Refuted
     ));
 }

@@ -52,6 +52,7 @@ use crate::reader_protocol_projection::{
 mod aggregate;
 mod declaration;
 pub(crate) use declaration::{declaration_index, declaration_index_with};
+mod frame;
 
 mod imported;
 pub use imported::{BareImportedOperationClause, ImportedClauseFailure};

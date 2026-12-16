@@ -12,6 +12,7 @@ description = "ADR-040 layer A2: the FR-650 native plan search engine."
 filament-checked = { workspace = true }
 filament-exact = { workspace = true }
 filament-semantic-value = { workspace = true }
+fsl-engine-kernel = { path = "../fsl-engine-kernel" }
 fsl-eval = { path = "../fsl-eval" }
 fsl-foundation = { path = "../fsl-foundation" }
 fsl-package = { path = "../fsl-package" }

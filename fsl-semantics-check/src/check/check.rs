@@ -58,6 +58,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::ControlFlow;
 use std::sync::Arc;
 
+mod authoring;
 #[cfg(all(test, not(feature = "test-heavy")))]
 mod declared_type_tests;
 mod identity_read;
@@ -192,6 +193,7 @@ impl std::fmt::Debug for StagedTypes {
 /// The closed declarations of one package that expressions resolve against.
 #[derive(Debug)]
 pub struct PackageDeclarations {
+    pub(crate) authoring: Option<super::AuthoringObservation>,
     /// The staged model admission, completed once the conformance stage has
     /// judged every model redefinition.
     pub pending_types: Option<StagedTypes>,
@@ -512,6 +514,11 @@ pub struct PackageDeclarations {
 }
 
 impl PackageDeclarations {
+    /// Observe this package's ordinary check for a single authoring query.
+    pub fn with_authoring(mut self, observation: super::AuthoringObservation) -> Self {
+        self.authoring = Some(observation);
+        self
+    }
     /// These declarations, to be checked without refusing a timed model's
     /// clocks, time invariants or urgency as not emitted, so the S3 value
     /// (`SourceCheckedGraph::timed_models`) stays testable until S4 writes it
@@ -643,6 +650,7 @@ impl PackageDeclarations {
         identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Self {
         Self {
+            authoring: None,
             model_inputs: None,
             selected_rows: Default::default(),
             pending_types: None,
@@ -892,6 +900,7 @@ impl Default for DecimalLiteralLimits {
 /// Everything names resolve against, apart from function bodies.
 #[derive(Clone)]
 pub struct Scope {
+    pub(crate) authoring: Option<super::AuthoringObservation>,
     /// The limits on decimal literal scale, and the total counted so far.
     decimal_literal_limits: DecimalLiteralLimits,
     decimal_literal_total: fsl_foundation::tally::Tally,
@@ -993,6 +1002,21 @@ pub(crate) struct SourceScope<'a> {
 }
 
 impl<'a> SourceScope<'a> {
+    pub(crate) fn observe_source_reference_type(
+        &self,
+        name: &fsl_forms::NameForm,
+        object: Option<&EffectiveId>,
+    ) {
+        if let Some(query) = self.scope.authoring.as_ref() {
+            if self.domain_owner.is_none()
+                && self.source.or(self.scope.primary_source.as_ref())
+                    == Some(query.source().reference())
+            {
+                query.reference_type(name, object, &self.scope.model_spellings, self.source);
+            }
+        }
+    }
+
     fn domain_qualifier(&self, name: &str) -> Option<&'a DeclarationKey> {
         self.domain_owner.filter(|_| name.contains("::"))
     }
@@ -1349,6 +1373,7 @@ impl Scope {
             integer_division: None,
             complete_value: false,
             facts: super::source_facts::SourceFactsCell::default(),
+            authoring: None,
             known_populations: Vec::new(),
             clock_places: Vec::new(),
             clock_presence_places: Vec::new(),
@@ -1735,8 +1760,19 @@ impl Scope {
         name: &str,
         kind: UntypedKind,
     ) -> Option<&UntypedMember> {
+        self.untyped_member_while(owner, name, kind, || true)
+    }
+
+    pub(crate) fn untyped_member_while(
+        &self,
+        owner: &filament_exact::EffectiveId,
+        name: &str,
+        kind: UntypedKind,
+        mut before: impl FnMut() -> bool,
+    ) -> Option<&UntypedMember> {
         self.untyped_members
             .iter()
+            .take_while(|_| before())
             .find(|member| member.kind == kind && &member.owner == owner && member.name == name)
     }
 
@@ -2619,6 +2655,8 @@ struct Local {
 /// One typing pass over a function or standalone expression.
 pub(crate) struct Typer<'a> {
     scope: &'a Scope,
+    authoring_spans: Option<&'a fsl_forms::ExpressionSpans>,
+    authoring_source: Option<&'a RawSourceRef>,
     source_owner: Option<fsl_foundation::source::provenance::RawSourceRef>,
     domain_owner: Option<&'a DeclarationKey>,
     complete_value: bool,
@@ -3404,6 +3442,8 @@ impl<'a> Typer<'a> {
     ) -> Self {
         Self {
             scope,
+            authoring_spans: None,
+            authoring_source: None,
             source_owner: None,
             domain_owner: None,
             complete_value: scope.complete_value,
@@ -3472,7 +3512,10 @@ impl<'a> Typer<'a> {
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
         if let Some(qualifier) = self.invalid_domain_qualifier(name) {
-            return Err(refuse(location, CheckCause::MissingName(qualifier.to_owned())));
+            return Err(refuse(
+                location,
+                CheckCause::MissingName(qualifier.to_owned()),
+            ));
         }
         Ok(())
     }
@@ -3489,7 +3532,10 @@ impl<'a> Typer<'a> {
         let qualifier = self.invalid_domain_qualifier(&name.name)?;
         let start = name.span.start;
         let end = start.saturating_add(qualifier.len()).min(name.span.end);
-        Some(fsl_forms::NameForm::new(qualifier, fsl_foundation::Span { start, end }))
+        Some(fsl_forms::NameForm::new(
+            qualifier,
+            fsl_foundation::Span { start, end },
+        ))
     }
 
     pub(crate) fn is_domain_clause(&self) -> bool {
@@ -3882,6 +3928,7 @@ impl<'a> Typer<'a> {
             location: location.clone(),
             kind,
         });
+        self.observe_binder(location, slot, site);
         Ok(slot)
     }
 
@@ -4538,6 +4585,16 @@ impl<'a> Typer<'a> {
         };
         match members.as_slice() {
             [(binding, member)] => {
+                if let (Some(query), Some(spans)) = (&self.scope.authoring, self.authoring_spans) {
+                    if let Some(span) = spans.span_at(location) {
+                        query.record_use(span, || {
+                            super::authoring::Target::EnumCase(
+                                binding.declaration.key(),
+                                member.member(),
+                            )
+                        });
+                    }
+                }
                 // ADR-013 O-14/OQ-D: the literal's rank is its case's own
                 // canonical position, never a value this site invents --
                 // `member.position()` is exactly that, verified at
@@ -5965,6 +6022,7 @@ impl<'a> Typer<'a> {
     /// can compare `size(self.q)` with `self.q[i]`. PlaceReference lowering
     /// emits only the selector, so this synthetic field never becomes a
     /// package value read.
+    #[implements("FSpec-FR-772-AC-4")]
     fn clock_collection_field(
         &mut self,
         owner: NodeDraft,
@@ -5982,7 +6040,7 @@ impl<'a> Typer<'a> {
                     (self.scope.types.conforms(object.clone(), candidate.clone()))
                         .then(|| match path.as_slice() {
                             [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
-                                if name == field && !shape.is_map() =>
+                                if name == field =>
                             {
                                 key.as_ref().map(|key| (*shape, key.clone()))
                             }
@@ -5993,11 +6051,11 @@ impl<'a> Typer<'a> {
         else {
             return Ok(None);
         };
-        let kind = match (shape.ordered(), shape.unique()) {
-            (true, false) => CollectionKind::Sequence,
-            (true, true) => CollectionKind::OrderedSet,
-            (false, true) => CollectionKind::Set,
-            (false, false) => return Ok(None),
+        let kind = match (shape.ordered(), shape.unique(), shape.is_map()) {
+            (true, false, false) => CollectionKind::Sequence,
+            (true, true, false) => CollectionKind::OrderedSet,
+            (false, true, false) | (_, _, true) => CollectionKind::Set,
+            (false, false, false) => return Ok(None),
         };
         let cardinality = shape
             .max()
@@ -6232,6 +6290,7 @@ impl<'a> Typer<'a> {
         let on_self = self.state.as_ref().is_some_and(
             |state| matches!(&reference.kind, NodeKind::Local(slot) if *slot == state.self_slot),
         );
+        let query_receiver = member_span.and_then(|_| self.capture_model_receiver(&value_type));
         let reference = self.push(reference);
         let mut attribute = self.model_node(
             super::state_model::Form::Attribute {
@@ -6265,6 +6324,9 @@ impl<'a> Typer<'a> {
                     };
                 }
             }
+        }
+        if let (Some(span), Some(receiver)) = (member_span, query_receiver) {
+            self.observe_model_member(span, &receiver, reference, &attribute, derefed, field_reads);
         }
         Ok(attribute)
     }
@@ -6468,6 +6530,7 @@ impl<'a> Typer<'a> {
             if let Some(collection) = self.record_clock_collection(&operand, field, location) {
                 return Ok(collection);
             }
+            self.observe_missing_record_field(member_span);
             return Err(refuse(
                 location,
                 if key.package() == super::plan_value::PLAN_PACKAGE {
@@ -6491,11 +6554,12 @@ impl<'a> Typer<'a> {
         } else {
             declared.value_type().clone()
         };
-        let key = key.clone();
+        let field = RecordField::new(key.clone(), field);
+        self.observe_record_field(member_span, &field, fields);
         Ok(node(
             NodeKind::Field {
                 operand: self.push(operand),
-                field: RecordField::new(key, field),
+                field,
                 optional,
             },
             value_type,
@@ -6630,7 +6694,7 @@ impl<'a> Typer<'a> {
         field: &str,
         initializer: FieldInitializer,
         field_location: &Location,
-    ) -> Result<Option<(usize, &'d ValueType, ExprId)>, SemanticCheckRefusal> {
+    ) -> Result<(usize, Option<(&'d ValueType, ExprId)>), SemanticCheckRefusal> {
         let (index, declaration) = declared
             .iter()
             .enumerate()
@@ -6646,11 +6710,11 @@ impl<'a> Typer<'a> {
         match initializer {
             FieldInitializer::Null if optional => {
                 *slot = Some(RecordSlot::<NodeId>::Null);
-                Ok(None)
+                Ok((index, None))
             }
             FieldInitializer::Null => Err(mismatch(field_location)),
             FieldInitializer::Value(expression) => {
-                Ok(Some((index, declaration.value_type(), expression)))
+                Ok((index, Some((declaration.value_type(), expression))))
             }
         }
     }

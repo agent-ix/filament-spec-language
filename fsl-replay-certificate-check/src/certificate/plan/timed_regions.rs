@@ -327,6 +327,7 @@ impl JointClockZone for PlanZones<'_, '_> {
 }
 
 
+#[implements("FR-1012-AC-19", "FR-1051")]
 fn capacity() -> PlanRegionFailure {
     PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity {
         requested: usize::MAX,

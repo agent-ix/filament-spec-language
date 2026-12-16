@@ -5,6 +5,35 @@ use super::{types, RunCause, Value};
 use ix_trace_rs::implements;
 
 #[implements("FR-286-AC-43", "FR-1012-AC-19")]
+pub(super) fn original_code(cause: &RunCause) -> Option<&'static str> {
+    cause
+        .plan_timed_predicate_catalog()
+        .or_else(|| cause.plan_transition_catalog())
+        .map(|original| original.code())
+}
+
+#[implements("FR-286-AC-43", "FR-259-AC-7", "FR-1012-AC-19")]
+pub(super) fn cause(cause: &RunCause) -> Option<&str> {
+    use fsl_foundation::diagnostic::EncodingRefusal;
+
+    match cause {
+        RunCause::PlanTimedPredicate(_) => {
+            cause.plan_timed_predicate_catalog().map(|original| original.cause())
+        }
+        RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => {
+            cause.plan_transition_catalog().map(|original| original.cause())
+        }
+        RunCause::PlanEncoding(original) => Some(match original {
+            EncodingRefusal::Limit(limit) => limit.kind().catalog_cause(),
+            EncodingRefusal::Allocation { .. } => "allocation-failed",
+            EncodingRefusal::NoEncoding(_) => "invalid-value",
+        }),
+        RunCause::PlanStorageCapacity { .. } => Some("reservation-size-overflow"),
+        _ => None,
+    }
+}
+
+#[implements("FR-286-AC-43", "FR-1012-AC-19")]
 pub(super) fn details(cause: &RunCause) -> serde_json::Result<types::Details<'static>> {
     let details = match cause {
         RunCause::PlanTimedPredicate(_) => cause

@@ -83,7 +83,8 @@ pub(in crate::certificate::plan) fn schedules(
 
 use filament_exact::Cancel;
 use fsl_eval::automaton::{fund_plan_matrix, grow_policy_storage};
-use fsl_eval::simulation::model::{ModelSystem, NativeWeightedPlanScenario, PlanRegionFailure};
+use fsl_eval::simulation::model::{ModelSystem, PlanRegionFailure};
+use std::sync::Arc;
 
 use super::Regions;
 
@@ -112,39 +113,42 @@ pub(in crate::certificate::plan) fn history<'s>(
 ) -> Result<Vec<&'s ModelSimState>, PlanRegionFailure> {
     let mut result = Vec::new();
     grow_policy_storage(&mut result, states.len(), &mut system.evaluation_meter())?;
+    fund_plan_matrix(system, |admission, _| admission.work(states.len() as u64))?
+        .map_err(super::reservation_stop)?;
     result.extend(states);
     Ok(result)
 }
 
 pub(in crate::certificate::plan) fn weighted_histories<'s>(
     system: &ModelSystem<'_>,
-    support: &'s [NativeWeightedPlanScenario],
+    support: impl IntoIterator<Item = &'s [Arc<ModelSimState>]>,
 ) -> Result<Vec<Vec<&'s ModelSimState>>, PlanRegionFailure> {
     let mut histories: Vec<Vec<&ModelSimState>> = Vec::new();
-    for scenario in support {
-        for native in scenario {
-            let mut repeated = false;
+    for original in support {
+        let repeated = fund_plan_matrix(system, |admission, _| {
             for word in &histories {
-                fund_plan_matrix(system, |admission, _| admission.work(1))?
-                    .map_err(|_| fsl_eval::automaton::PolicyStateError::Invalid)?;
-                let states: &[&ModelSimState] = word;
-                if states.len() == native.states.len()
-                    && states
-                        .iter()
-                        .zip(&native.states)
-                        .all(|(&left, right)| std::ptr::eq(left, right.as_ref()))
-                {
-                    repeated = true;
-                    break;
+                admission.work(1)?;
+                if word.len() != original.len() {
+                    continue;
+                }
+                let mut same = true;
+                for (&left, right) in word.iter().zip(original) {
+                    admission.work(1)?;
+                    if !std::ptr::eq(left, right.as_ref()) {
+                        same = false;
+                        break;
+                    }
+                }
+                if same {
+                    return Ok(true);
                 }
             }
-            if !repeated {
-                grow_policy_storage(&mut histories, 1, &mut system.evaluation_meter())?;
-                histories.push(history(
-                    system,
-                    native.states.iter().map(std::sync::Arc::as_ref),
-                )?);
-            }
+            Ok::<_, filament_exact::ReservationDenied>(false)
+        })?
+        .map_err(super::reservation_stop)?;
+        if !repeated {
+            grow_policy_storage(&mut histories, 1, &mut system.evaluation_meter())?;
+            histories.push(history(system, original.iter().map(Arc::as_ref))?);
         }
     }
     Ok(histories)

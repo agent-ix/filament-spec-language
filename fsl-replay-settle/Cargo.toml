@@ -35,9 +35,18 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 
 [dev-dependencies]
+fsl-cst = { path = "../fsl-cst" }
+fsl-forms = { path = "../fsl-forms" }
+fsl-package = { path = "../fsl-package", features = ["test-support"] }
+fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
+filament-checked = { workspace = true, features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
 fsl-replay-base = { workspace = true, features = ["test-support"] }
 fsl-replay-spine = { workspace = true, features = ["test-support"] }
+
+[[test]]
+name = "it"
+path = "tests/it/main.rs"
 
 [lints.rust]
 unsafe_code = "forbid"

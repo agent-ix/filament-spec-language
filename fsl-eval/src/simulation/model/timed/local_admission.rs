@@ -39,7 +39,7 @@ pub(super) fn text_copy(
 }
 
 #[implements("FR-204-AC-45")]
-pub(super) fn map_entry<K, V>(
+pub(in crate::simulation::model) fn map_entry<K, V>(
     policy: Option<&dyn KeyPolicy>,
     previous: usize,
 ) -> Result<(), ExpansionStop> {

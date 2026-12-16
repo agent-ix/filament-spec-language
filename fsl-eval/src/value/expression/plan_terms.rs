@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Borrowed original synthesis expressions used by both plan rule owners.
 
+use super::evaluate::{Machine, World};
 use super::plan_nodes::{PlanNode, ReaderNode};
 use filament_checked::model::scope::CheckedScopeView;
 use filament_checked::{CheckedBody, CheckedNode};
@@ -8,6 +9,8 @@ use filament_eval::Evaluation;
 use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_read::BareSynthesis;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use std::collections::BTreeMap;
 
 use crate::simulation::model::PackageModelInput;
 use fsl_package_base::CheckedPackage;
@@ -102,7 +105,7 @@ impl<'a> PlanTerms<'a> for &'a BareSynthesis {
         &self,
         context: &Self::Context,
         node: Self::Node,
-        frame: Vec<Option<Value>>,
+        mut frame: Vec<Option<Value>>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         let owner = *context;
@@ -116,6 +119,18 @@ impl<'a> PlanTerms<'a> for &'a BareSynthesis {
                 "package-node-and-world-belong-to-selected-synthesis",
             ));
         }
-        super::bare::evaluate_bare_plan_node(owner.refinement_world(), node, frame, meter)
+        frame.resize(node.frame_slots(), None);
+        let objects = ObjectEnvironment::default();
+        let reads = BTreeMap::new();
+        Machine::with_world(
+            World::Bytes(owner.refinement_world()),
+            &objects,
+            None,
+            Some(&reads),
+            meter,
+            &[],
+        )
+        .for_plan_objective()
+        .run_frame(node, frame)
     }
 }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's common timestamp cells for weighted native histories.
 
-use super::plan_matrix::Matrix;
+use fsl_engine_kernel::zone_check::dbm::Dbm;
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_eval::automaton::{
@@ -32,7 +32,7 @@ pub(super) struct Timing {
 
 #[derive(Debug)]
 pub(super) struct Cell {
-    pub(super) zone: Matrix,
+    pub(super) zone: Dbm,
     pub(super) support: Vec<NativeWeightedPlanScenario>,
 }
 

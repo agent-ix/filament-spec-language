@@ -8,7 +8,7 @@
 
 use std::collections::BTreeMap;
 
-use super::refinement_kernel::AbstractClass;
+use fsl_replay_engine::contract_execution::refinement_kernel::AbstractClass;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, Strength};

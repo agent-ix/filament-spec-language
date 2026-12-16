@@ -2,17 +2,14 @@
 //! Checker-owned timestamp regions and original stochastic histories.
 
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_eval::simulation::model::plan_zone::{
-    JointClockZone,
-};
 use fsl_eval::automaton::{
-    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale, policy_states_equal,
-    policy_timed_initial, AutomatonError, PolicyStateError, StepPolicy,
+    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale,
+    policy_states_equal, policy_timed_initial, AutomatonError, PolicyStateError, StepPolicy,
 };
+use fsl_eval::simulation::model::plan_zone::JointClockZone;
 use fsl_eval::simulation::model::{
-    native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem,
-    NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure, TimedState,
-    TimedStop, TimedSystem,
+    native_plan_regions, Action, ModelSimState, ModelSystem, NativeWeightedPlanHistory,
+    NativeWeightedPlanScenario, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
 };
 use ix_trace_rs::implements;
 
@@ -20,6 +17,8 @@ use super::timed_regions::PlanZones;
 use super::types::{PlanOutcome, PlanScenario};
 use crate::certificate::zone::Zone;
 use crate::plan_certificate_transport::TimedCertificateCell;
+
+mod closure;
 
 pub(super) struct Timing {
     initial: TimedState,
@@ -112,23 +111,14 @@ impl Timing {
             cut: position,
         };
         let domain = owner.extend_timestamps(&parent.zone)?;
-        let mut cells = Vec::new();
-        weighted_plan_regions(
+        closure::successors(
             timed,
             &self.initial,
             &parent.support,
             actions,
-            position,
             &mut owner,
             domain,
-            |owner, zone, left, right| owner.membership_bound(zone, left, right),
-            |owner, zone, support| {
-                owner.reserve(&mut cells, 1)?;
-                cells.push(Cell { zone, support });
-                Ok(())
-            },
-        )?;
-        Ok(cells)
+        )
     }
 
     #[implements("FSpec-FR-809-AC-2", "FR-1012-AC-18")]
@@ -171,7 +161,9 @@ impl Timing {
         let mut rows = claimed.iter();
 
         for phase in owner.goal_cells(zone, &self.goals)? {
-            let Some(claim) = rows.next() else { return Ok(None); };
+            let Some(claim) = rows.next() else {
+                return Ok(None);
+            };
             if !owner.reads_cell(&phase, false, claim)? {
                 return Ok(None);
             }
@@ -182,22 +174,6 @@ impl Timing {
         Ok((rows.next().is_none()).then_some(schedules))
     }
 
-    pub(super) fn goal_regions(
-        &self,
-        system: &ModelSystem<'_>,
-        cancel: &Cancel,
-        cell: &Cell,
-    ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
-        let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
-        let mut owner = PlanZones { system, cancel, scale: &self.scale, cut };
-        let zone = owner.copy_zone(&cell.zone)?;
-        let phases = owner.goal_cells(zone, &self.goals)?;
-        let scale = fund_plan_matrix(system, |admission, _| {
-            admission.integer(&self.scale)?;
-            self.scale.add_reserved(&Integer::zero(), admission)
-        })?.map_err(|_| PolicyStateError::Invalid)?;
-        Ok(super::timed_regions::Regions { scale, cut, phases })
-    }
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-18")]
@@ -270,5 +246,36 @@ pub(super) fn representative_states(
 fn broken() -> AutomatonError {
     AutomatonError::Invariant {
         invariant: "checker-weighted-plan-admits-its-original-timed-cells",
+    }
+}
+// Settle additions to Core's checker-private weighted_timed module after the
+// single reviewed parent merge. There is no candidate or support filter here.
+impl Cell {
+    pub(super) fn history_words(&self) -> impl Iterator<Item = &[std::sync::Arc<ModelSimState>]> {
+        self.support
+            .iter()
+            .flatten()
+            .map(|history| history.states.as_slice())
+    }
+}
+
+impl Timing {
+    pub(super) fn goal_regions(
+        &self,
+        system: &ModelSystem<'_>,
+        cancel: &Cancel,
+        cell: &Cell,
+    ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
+        let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
+        let mut owner = PlanZones {
+            system,
+            cancel,
+            scale: &self.scale,
+            cut,
+        };
+        let zone = owner.copy_zone(&cell.zone)?;
+        let phases = owner.goal_cells(zone, &self.goals)?;
+        let scale = owner.add_dense(&self.scale, &Integer::zero())?;
+        Ok(super::timed_regions::Regions { scale, cut, phases })
     }
 }

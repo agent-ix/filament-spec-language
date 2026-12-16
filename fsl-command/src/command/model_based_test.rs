@@ -46,6 +46,7 @@ pub(super) fn refuse(member: &str, cause: &'static str) -> RunCause {
         code: Code::InvalidRuntimeInput,
         path: format!("/model_based_test/{member}"),
         cause,
+        root: None,
     }
 }
 
@@ -111,11 +112,16 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
         })
         .transpose()?;
     let max_value_bits = members
-        .contains_key("max_value_bits")
-        .then(|| {
-            scalar(members, "max_value_bits", |value| {
-                value.as_u64().and_then(|bits| u8::try_from(bits).ok())
-            })
+        .get("max_value_bits")
+        .map(|value| {
+            if !value.is_number() {
+                return Err(refuse("max_value_bits", "wrong-value-kind"));
+            }
+            value
+                .as_u64()
+                .filter(|bits| (1..=64).contains(bits))
+                .and_then(|bits| u8::try_from(bits).ok())
+                .ok_or_else(|| refuse("max_value_bits", "invalid-value"))
         })
         .transpose()?;
     let initial = members
@@ -231,6 +237,7 @@ pub(super) fn model_test_error(error: fsl_eval::simulation::model::ModelBasedTes
         code: Code::from_code(error.code).unwrap_or(Code::RuntimeInvariant),
         path: format!("/model_based_test/{}", error.member),
         cause: error.cause,
+        root: None,
     }
 }
 
@@ -240,9 +247,19 @@ pub(super) fn model_input_error(original: fsl_eval::simulation::model::ModelBase
     use fsl_eval::simulation::model::{ModelBasedTestError as E, PendingClauseForm, PendingPackageForm};
     use fsl_replay::ReferenceOutputError;
     let reference = |error| super::analyze::analyze_document_cause(AnalyzeDocumentError::ReferenceOutput(Box::new(error)));
+    let catalog = filament_semantic_value::catalog::CatalogCoded::catalog_code(&original);
     match original {
         E::Fault(original) => RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
         E::RequestRefused(original) => model_test_error(*original),
+        E::UnsupportedValueBound { node, path } => RunCause::ModelBasedTestRequest {
+            code: Code::from_code(catalog.code()).unwrap_or(Code::RuntimeInvariant),
+            path: "/model_based_test/subject".to_owned(),
+            cause: catalog.cause(),
+            root: Some(Box::new(wire::model_based_test_result::Root {
+                node: wire::model_based_test_result::WireNodeId(node),
+                path,
+            })),
+        },
         E::PackageValueInput { node, failure } => match *failure {
             PendingPackageForm::World(original) => match *original {
                 fsl_package::BareSelectionFailure::Slot(fsl_package::SlotSelectionFailure::Fault(original)) =>

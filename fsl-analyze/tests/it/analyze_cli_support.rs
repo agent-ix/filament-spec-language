@@ -512,29 +512,14 @@ pub(crate) fn request_over(
         });
         if let (Some(observation), Some(invocation)) = (observation, invocation) {
             let mut documents = request["documents"].as_array().cloned().unwrap_or_default();
-            for (index, bytes) in
+            for (name, bytes) in
                 fsl_replay::test_support::function_source_documents(&invocation, &observation)
                     .into_iter()
                     .enumerate()
             {
-                let (filename, bytes) = match index {
-                    0 => {
-                        let mut document: Value = serde_json::from_slice(&bytes)
-                            .expect("the shared invocation fixture is JSON");
-                        let identity = document["identity"]
-                            .as_object_mut()
-                            .expect("the shared invocation fixture has an identity object");
-                        identity.insert(
-                            "revision_namespace".to_owned(),
-                            json!(invocation.revision_namespace),
-                        );
-                        identity.insert("revision".to_owned(), json!(invocation.revision));
-                        (
-                            "source-invocation.json",
-                            serde_json::to_vec(&document).expect("the Analyze fixture serializes"),
-                        )
-                    }
-                    1 => ("source-pre.json", bytes),
+                let filename = match name {
+                    0 => "source-invocation.json",
+                    1 => "source-pre.json",
                     _ => unreachable!("the shared builder returns invocation and pre-snapshot"),
                 };
                 ws.write(filename, &bytes);

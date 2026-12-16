@@ -30,8 +30,10 @@ mod scripted_tests;
 #[doc(hidden)]
 pub use fsl_engine_kernel::model_check::{
     fair_summary, fair_walk, false_extension, fingerprint, graph, instance_end, product, reduce,
-    refinement_kernel, refusal, scc, spill,
+    refusal, scc, spill,
 };
+#[doc(hidden)]
+pub use fsl_replay_engine::contract_execution::refinement_kernel;
 mod hyper;
 mod initial;
 mod liveness;

@@ -210,6 +210,34 @@ impl<'a> CheckedPlanReader<'a> {
         policies: Vec<&'a CheckedTemporalClauseNode>,
         limits: ScalarLimits,
     ) -> Result<Self, PlanReaderError> {
+        Self::from_source(package, synthesis, system, policies, limits, true)
+    }
+
+    /// Open the checked plan reader on the caller's active policy selection ledger.
+    ///
+    /// # Errors
+    /// The original plan reader admission failure.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-15")]
+    pub fn with_shared_meter(
+        package: &'a CheckedPackage,
+        synthesis: &'a CheckedSynthesis,
+        system: &'a ModelSystem<'a>,
+        policies: Vec<&'a CheckedTemporalClauseNode>,
+        limits: ScalarLimits,
+    ) -> Result<Self, PlanReaderError> {
+        Self::from_source(package, synthesis, system, policies, limits, false)
+    }
+
+    #[implements("FR-1011-AC-2", "FR-1012-AC-15")]
+    #[ix_trace_rs::string_edge]
+    fn from_source(
+        package: &'a CheckedPackage,
+        synthesis: &'a CheckedSynthesis,
+        system: &'a ModelSystem<'a>,
+        policies: Vec<&'a CheckedTemporalClauseNode>,
+        limits: ScalarLimits,
+        start_new_session: bool,
+    ) -> Result<Self, PlanReaderError> {
         let plan = synthesis
             .plan()
             .ok_or_else(|| PlanReaderError::NotAPlan(synthesis.name().to_owned()))?;
@@ -232,7 +260,9 @@ impl<'a> CheckedPlanReader<'a> {
                 location: synthesis.satisfies().root().location().clone(),
             });
         }
-        system.share_evaluation_meter(limits);
+        if start_new_session {
+            system.share_evaluation_meter(limits);
+        }
         let shape = plan.shape();
         let mut operations = BTreeMap::new();
         for (declaring, name, text) in system.operations() {

@@ -434,23 +434,23 @@ fn an_unfair_en1_lasso_settles_replay_parity() {
         )
     };
     let record = settle(payload);
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
     assert!(
         matches!(
-            record.value,
+            record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
                 DisagreementCause::NoValue { .. }
             ))
         ),
         "{:?}",
-        record.value
+        record.value()
     );
-    assert!(record.counterexample.is_none());
+    assert!(record.counterexample().is_none());
 
     let record = settle(open);
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
     assert!(matches!(
-        &record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
     ));
 }
@@ -482,9 +482,9 @@ fn a_weakly_unfair_en1_lasso_settles_replay_parity() {
         },
         |value| Some(value == 3),
     );
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
     ));
 }

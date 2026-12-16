@@ -25,7 +25,6 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
                 |count| charge_dispatch_select(self.meter, count),
             )?
             .ok_or_else(|| invariant("reader-dispatch-candidate-unresolved"))?;
-            Self::enter_dispatch(node, selected.2.unwrap_or(selected.1))?;
             return Ok(selected);
         }
         let operation = self
@@ -46,17 +45,5 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
             candidate.body(),
             candidate.precondition(),
         ))
-    }
-
-    #[implements("FR-390-AC-41", "FR-940-AC-86")]
-    pub(super) fn enter_dispatch(node: N, function: usize) -> Result<(), Halt> {
-        if let Some((projection, _)) = node.reader_point() {
-            if let Some(cause) = ReaderProtocolProjection::dispatch_refusal(projection, function) {
-                return Err(Halt::Family(filament_eval::FamilyResult::Refused(
-                    Box::new(cause),
-                )));
-            }
-        }
-        Ok(())
     }
 }

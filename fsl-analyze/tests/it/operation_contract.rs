@@ -69,7 +69,6 @@ fn run_over(
     keys: &[&str],
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -89,6 +88,7 @@ fn run_over(
             &world.package,
             claim,
             request,
+            &[],
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -197,7 +197,6 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let baseline = run(&world, &claim, None);
 
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -213,7 +212,7 @@ fn an_inapplicable_request_does_not_change_the_state_clause_record() {
     let records = analyze_items(
         &Engines::fsl().expect("the linked engines register"),
         vec![
-            contract_item(RequestIndex::new(0), &world.package, &claim, request),
+            contract_item(RequestIndex::new(0), &world.package, &claim, request, &[]),
             AnalyzeItem::unadapted(
                 RequestIndex::new(1),
                 Capability::FiniteReplay,
@@ -949,6 +948,7 @@ fn a_claim_that_selects_no_form_is_declined_invalid_input() {
 }
 
 #[trace("FSpec-TC-974", "FSpec-FR-485-AC-6")]
+#[trace("FSpec-FR-331-AC-87")]
 #[test]
 fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     let world = world("", 0);
@@ -975,6 +975,36 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
     };
     assert_eq!(form.as_str(), "frame");
     assert_eq!(reason.as_str(), "no-contract-level-reading");
+    let request = fsl_replay::contract_check::ContractReplayRequest {
+        subject: fsl_replay::checked_subject(
+            &world.subject(&["a"], UNLIMITED).simulation,
+            Vec::new(),
+        )
+        .expect("the original checked frame subject"),
+        claim,
+        abstract_initial: Vec::new(),
+    };
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 0,
+            output_bytes: 0,
+        },
+    );
+    let native = fsl_replay_engine::contract_execution::check_contract_record(
+        &request,
+        None,
+        NonZeroU64::new(10).unwrap(),
+        &Cancel::new(),
+        &mut output,
+    )
+    .expect("the existing unsupported form wins before preparing a model subject");
+    assert!(
+        matches!(native.outcome(), Err(fsl_analyze::contract_check::ContractRefusal::Unsupported(
+        form, reason,
+    )) if form.as_str() == "frame" && reason.as_str() == "no-contract-level-reading")
+    );
+    assert_eq!(output.work_units(), 0);
+    assert_eq!(output.output_bytes(), 0);
 }
 
 /// The target of `name` over `world`'s system, and the counterexample the
@@ -1123,7 +1153,6 @@ mod simulation {
 
     fn run(world: &Cas, claim: &OccurrenceKey) -> AnalyzeRecord {
         let request = select_contract(world.package(), claim).map(|selected| ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(world.package()),
             input: None,
             claim: selected,
@@ -1146,6 +1175,7 @@ mod simulation {
                 world.package(),
                 claim,
                 request,
+                &[],
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1195,7 +1225,6 @@ mod simulation {
         );
         let claim = item(&world, None);
         let request = ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(world.package()),
             input: None,
             claim: select_contract(world.package(), &claim).expect("selects the initial rule"),
@@ -1397,7 +1426,6 @@ mod simulation {
             .expect("the clause Cross is checked");
         let claim = OccurrenceKey::new(clause.identity().clone(), clause.claim().clone());
         let request = select_contract(world.package(), &claim).map(|selected| ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(world.package()),
             input: None,
             claim: selected,
@@ -1417,6 +1445,7 @@ mod simulation {
                 world.package(),
                 &claim,
                 request,
+                &[],
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1758,7 +1787,6 @@ fn assert_no_per_step_reading(
     for ordinal in [0, 1] {
         let claim = OccurrenceKey::new(node.clone(), Origin::new(Role::new("generated"), ordinal));
         let request = select_contract(package, &claim).map(|selected| ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: Some(package),
             input: None,
             claim: selected,
@@ -1782,6 +1810,7 @@ fn assert_no_per_step_reading(
                 package,
                 &claim,
                 request,
+                &[],
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
@@ -1984,7 +2013,6 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
         keys: vec!["l".to_owned()],
     });
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2008,6 +2036,7 @@ fn a_source_enum_argument_and_result_are_spelled_in_a_source_operation_counterex
             &world.package,
             &claim,
             request,
+            &[],
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -2090,7 +2119,6 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
         ..world.subject(&["a"], UNLIMITED).simulation
     };
     let request = select_contract(&world.package, &claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2110,6 +2138,7 @@ fn a_recorded_argument_that_is_not_the_operations_does_not_reproduce() {
             &world.package,
             &claim,
             request,
+            &[],
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,
@@ -2226,7 +2255,6 @@ fn source_populations_record(
         keys: vec![(*key).to_owned()],
     }));
     let request = select_contract(&world.package, claim).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -2250,6 +2278,7 @@ fn source_populations_record(
             &world.package,
             claim,
             request,
+            &[],
         )],
         &Cancel::new(),
         fsl_replay::CertificationPolicy::AdmitAny,

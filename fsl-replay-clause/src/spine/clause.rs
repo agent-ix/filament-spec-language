@@ -42,6 +42,7 @@ pub(crate) mod frame_replay;
 mod late_data;
 pub(crate) mod model_trace;
 mod package_authentication;
+mod package_frame;
 mod package_state;
 mod state_clause_derivation;
 pub(crate) mod state_clause_replay;
@@ -60,6 +61,7 @@ pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
 };
+pub use package_frame::{run_package_frame, PackageFrameFailure, PackageFrameRun};
 pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
@@ -911,48 +913,7 @@ pub fn temporal_batch_exit_code<'a>(outcomes: impl IntoIterator<Item = &'a Tempo
     temporal_batch_outcome(outcomes).map_or(0, |(_, exit)| exit)
 }
 
-/// FR-109 Outputs' usage: "the admission work and the evaluation meter
-/// charges, separately" (`FR-109-run-a-state-clause-through-the-spine.
-/// md:85`).
-///
-/// **Production-safe by construction.** `filament_exact::Meter`
-/// deliberately keeps no per-charge log outside `test-support`
-/// (`filament_exact::Meter`'s own doc: "a production meter holds only
-/// fixed-size state... the meter never grows with the charge count"), and
-/// `test-support` may only be a dev-dependency. `evaluation_charges` below is
-/// therefore the meter's own fixed-size, always-available surface --
-/// `admission_count()` and one `consumed(kind)` per `LimitKind::ALL` -- never
-/// `Meter::admitted_charges()`'s per-event log. This still gives every
-/// property AC-5 needs (equal reports on a repeated run) without adding
-/// growing state to a production report.
-///
-/// Admission work is tracked by `ObservationLimits`' own four
-/// document-shape ceilings, not `filament_exact`'s `LimitKind` (admission has
-/// no analogue of `integer_bits`/`work_units`): `admission_consumed` is
-/// `fsl_semantics::model::observation::AdmissionUsage`, the amount those
-/// four ceilings actually consumed across every document admission read
-/// (SR-751 FND-002 round 2), never pretended complete by reusing a
-/// `LimitKind` that would misreport zeroes for kinds admission never
-/// touches.
-#[derive(Clone, Debug, Default)]
-pub struct ClauseRunUsage {
-    /// The admission work consumed.
-    pub admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
-    /// How many charges the evaluation meter admitted in total.
-    pub evaluation_admissions: u64,
-    /// `temporal.visit` charges made by finite-window temporal evaluation.
-    pub temporal_visits: u64,
-    /// FR-820: the trace positions the run admitted into its finite-window
-    /// trace: every position for a batch run, the new ones for a carried
-    /// clause state.
-    pub trace_positions: u64,
-    /// FR-820: the trace positions the run checked and added to the progress
-    /// ledger: every position for a batch run, the new ones for a carried
-    /// clause state.
-    pub ledger_positions: u64,
-    /// The evaluation meter's consumed total, one pair per `LimitKind::ALL`.
-    pub evaluation_consumed: Vec<(filament_exact::LimitKind, u64)>,
-}
+pub use fsl_replay_engine::clause_usage::ClauseRunUsage;
 
 /// One checked implication's consequent at its source location, with the
 /// state observed in the native clause evaluation.
@@ -1025,48 +986,6 @@ pub enum ConsequentSourceEvents {
     Refused(ConsequentEventRefusal),
 }
 
-impl ClauseRunUsage {
-    /// The usage of a run whose meter was read as `evaluation`, or none when
-    /// the run never reached evaluation.
-    pub fn from_evaluation(
-        evaluation: Option<&fsl_replay_spine::spine::EvaluationUsage>,
-        admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
-    ) -> Self {
-        Self {
-            admission_consumed,
-            evaluation_admissions: evaluation.map_or(0, |usage| usage.admissions),
-            temporal_visits: 0,
-            trace_positions: 0,
-            ledger_positions: 0,
-            evaluation_consumed: evaluation.map_or_else(
-                || {
-                    filament_exact::LimitKind::ALL
-                        .iter()
-                        .map(|kind| (*kind, 0))
-                        .collect()
-                },
-                |usage| usage.consumed.clone(),
-            ),
-        }
-    }
-
-    fn from_meter(
-        meter: &Meter,
-        admission_consumed: fsl_semantics::model::observation::AdmissionUsage,
-    ) -> Self {
-        Self {
-            admission_consumed,
-            evaluation_admissions: meter.admission_count(),
-            temporal_visits: 0,
-            trace_positions: 0,
-            ledger_positions: 0,
-            evaluation_consumed: filament_exact::LimitKind::ALL
-                .iter()
-                .map(|kind| (*kind, meter.consumed(*kind)))
-                .collect(),
-        }
-    }
-}
 
 /// FR-109's `ClauseRunReport`: the disposition, the usage and, where compile
 /// reached it.
@@ -1139,121 +1058,8 @@ pub struct AuthenticatedTemporalSelection {
     pub clock: filament_contract_model::ClockConfiguration,
 }
 
-/// FR-267 "Run identity wire": what a run binds its report to.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RunBinding {
-    /// The compiled package's `{name, lock}` identity.
-    pub package_id: filament_contract_model::ContractSourceV1,
-    /// The claim occurrence of the selected state or temporal clause.
-    pub claim: Option<OccurrenceKey>,
-}
-
-impl RunBinding {
-    /// The binding of a run of the temporal clause `name` over the admitted
-    /// `package`: its `{name, lock}` identity and, when it has a clause-name
-    /// row for `name`, that row's claim. `None` when the row's declaration is
-    /// no keyed clause node, which an admitted package does not hold.
-    #[implements("FR-267-AC-42")]
-    pub fn of_admitted(
-        package: &filament_contract_model::CheckedPackageV2,
-        name: &str,
-    ) -> Option<Self> {
-        let row = package
-            .temporal_clause_names()
-            .unwrap_or_default()
-            .iter()
-            .find(|row| *row.name == *name);
-        let claim = match row {
-            Some(row) => {
-                let key = fsl_package::checked_views::temporal_subject(package, &row.declaration)
-                    .ok()?
-                    .declaration_key()?;
-                Some(OccurrenceKey::new(
-                    key,
-                    filament_exact::Origin::new(filament_exact::Role::new("claim"), row.occurrence),
-                ))
-            }
-            None => None,
-        };
-        Some(Self {
-            package_id: filament_contract_model::ContractSourceV1 {
-                name: package.name().into(),
-                lock: package.lock().clone(),
-            },
-            claim,
-        })
-    }
-
-    /// The binding of a run that selects no clause node (a function claim):
-    /// the admitted `package`'s `{name, lock}` identity and no claim.
-    #[implements("FR-267-AC-38")]
-    pub fn of_admitted_package(package: &filament_contract_model::CheckedPackageV2) -> Self {
-        Self {
-            package_id: filament_contract_model::ContractSourceV1 {
-                name: package.name().into(),
-                lock: package.lock().clone(),
-            },
-            claim: None,
-        }
-    }
-
-    /// The binding of a run of the state clause the admitted `package` names
-    /// by `identity` and `claim`: its `{name, lock}` identity and that claim.
-    #[implements("FR-267-AC-38")]
-    pub fn of_admitted_state_clause(
-        package: &filament_contract_model::CheckedPackageV2,
-        identity: &filament_exact::NodeKey,
-        claim: &filament_exact::Origin,
-    ) -> Self {
-        Self {
-            package_id: filament_contract_model::ContractSourceV1 {
-                name: package.name().into(),
-                lock: package.lock().clone(),
-            },
-            claim: Some(OccurrenceKey::new(identity.clone(), claim.clone())),
-        }
-    }
-
-    /// The binding of a run of `selection` over the compiled `package`,
-    /// emitted as `emitted`.
-    #[implements("FR-267-AC-38", "FR-267-AC-39")]
-    fn of(
-        package: &fsl_package::CheckedPackage,
-        emitted: &fsl_package_base::EmittedPackage,
-        selection: &ClauseRunSelection,
-    ) -> Box<Self> {
-        let claim = match selection {
-            ClauseRunSelection::Clause(selection)
-            | ClauseRunSelection::ClauseWithPath { selection, .. } => package
-                .checked()
-                .state_clause(&selection.name)
-                .map(|clause| {
-                    OccurrenceKey::new(clause.identity().clone(), clause.claim().clone())
-                }),
-            ClauseRunSelection::Temporal { name, .. }
-            | ClauseRunSelection::SampledTemporal { name, .. } => temporal_claim(package, name),
-            ClauseRunSelection::Function { .. }
-            | ClauseRunSelection::CanonicalFunction { .. }
-            | ClauseRunSelection::Frame { .. } => None,
-        };
-        Box::new(Self {
-            package_id: emitted.identity().clone(),
-            claim,
-        })
-    }
-}
-
-/// The claim occurrence of the temporal clause `name`, when `package`
-/// declares one.
-#[implements("FR-267-AC-38")]
-fn temporal_claim(package: &fsl_package::CheckedPackage, name: &str) -> Option<OccurrenceKey> {
-    package
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .find(|node| node.clause().name() == name)
-        .map(|node| OccurrenceKey::new(node.identity().clone(), node.claim().clone()))
-}
+pub use fsl_replay_engine::run_binding::RunBinding;
+pub(crate) use fsl_replay_engine::run_binding::temporal_claim;
 
 impl ClauseRunReport {
     /// The run's catalog category (FR-109, FR-285), read from the
@@ -3552,12 +3358,19 @@ fn run_frame(
                 evaluate_operation_contracts(run, operation_frame, admitted, meter)
             {
                 checked.report.disposition = disposition;
-                checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
             }
+            checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
         }
     }
+    settle_frame_report(&mut checked.report, checked.admitted.as_ref());
+    checked.report
+}
+
+#[implements("FR-1039-AC-19")]
+fn settle_frame_report(report: &mut ClauseRunReport, admitted: Option<&AdmittedInvocation<'_>>) {
+    report.basis = undecided_basis(&report.disposition);
     if let (ClauseDisposition::FrameViolation(witness), Some(admitted)) =
-        (&checked.report.disposition, checked.admitted.as_ref())
+        (&report.disposition, admitted)
     {
         if let fsl_semantics::model::observation::FrameChange::FieldWrite {
             object, field, ..
@@ -3574,11 +3387,10 @@ fn run_frame(
                     .and_then(|attributes| attributes.get(field))
                     .map(frame_field_value_text)
             };
-            checked.report.frame_field_values =
+            report.frame_field_values =
                 slot(&observations.pre).zip(slot(&observations.post));
         }
     }
-    checked.report
 }
 
 fn frame_field_value_text(value: &filament_exact::FieldValue) -> String {
@@ -3624,9 +3436,7 @@ pub(crate) fn check_frame<'a>(
     operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     invocation: &DocumentRef,
 ) -> FrameCheck<'a> {
-    use filament_eval::CallFailure;
-    use filament_eval::FamilyOutcome;
-    use fsl_eval::value::{CheckedPackageEvaluation, FrameEvaluation};
+    use fsl_eval::value::CheckedPackageEvaluation;
 
     let graph = run.package.checker_record();
     let frame = operation_frame.frame();
@@ -3665,7 +3475,28 @@ pub(crate) fn check_frame<'a>(
     ];
 
     let mut meter = Meter::new(run.accounting);
-    let disposition = match run.package.evaluate_frame(frame, &admitted, &mut meter) {
+    let disposition = frame_disposition(
+        run.package.evaluate_frame(frame, &admitted, &mut meter),
+        |evaluation| convert_outcome(evaluation, graph, run.sources),
+    );
+    let mut report = run.report(disposition);
+    report.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
+    FrameCheck {
+        report,
+        documents,
+        admitted: Some(admitted),
+        meter: Some(meter),
+    }
+}
+
+fn frame_disposition(
+    evaluation: Result<fsl_eval::value::FrameEvaluation, filament_eval::CallFailure>,
+    convert: impl FnOnce(filament_eval::Evaluation) -> Result<CallOutcome, Box<RunRefusal>>,
+) -> ClauseDisposition {
+    use filament_eval::{CallFailure, FamilyOutcome};
+    use fsl_eval::value::FrameEvaluation;
+
+    match evaluation {
         Ok(FrameEvaluation {
             evaluation,
             witness: Some(witness),
@@ -3698,7 +3529,7 @@ pub(crate) fn check_frame<'a>(
         Ok(FrameEvaluation {
             evaluation,
             witness: None,
-        }) => match convert_outcome(evaluation, graph, run.sources) {
+        }) => match convert(evaluation) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
                 RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -3726,11 +3557,9 @@ pub(crate) fn check_frame<'a>(
             | CallFailure::Supplied(_)
             | CallFailure::UnsupportedHelper(_)),
         ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage)),
-        // This meter holds no `Cancel` handle, so no charge is cancelled.
-        Err(CallFailure::Cancelled(_)) => ClauseDisposition::EvaluateFault(InternalFault::new(
-            "call",
-            "cancelled-without-a-handle",
-        )),
+        Err(CallFailure::Cancelled(cause)) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+        },
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
         Err(CallFailure::Unsupported(_) | CallFailure::Limit(_)) => {
@@ -3739,14 +3568,6 @@ pub(crate) fn check_frame<'a>(
                 "interpreter-returns-no-prepare-refusal",
             ))
         }
-    };
-    let mut report = run.report(disposition);
-    report.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
-    FrameCheck {
-        report,
-        documents,
-        admitted: Some(admitted),
-        meter: Some(meter),
     }
 }
 

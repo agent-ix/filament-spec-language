@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
-use fsl_analyze::plan_adapter::PlanObjective;
-use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError};
+use fsl_analyze::plan_adapter::{PlanAdapterError, PlanExecutionError, PlanObjective, PlanRenderFailure};
+use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError, PlanStatus, PlanStopCause};
+use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem,
@@ -317,12 +318,37 @@ pub(super) fn run(
             |system, rules, result| render(Some(package.checked().scope()), system, rules, result),
         )
     })
-    .map_err(|failure| {
+    .or_else(|failure| {
         let failure = match failure {
-            fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(failure) => *failure,
-            fsl_analyze::plan_adapter::PlanRenderFailure::Render(error) => return error,
+            PlanRenderFailure::Analysis(failure) => *failure,
+            PlanRenderFailure::Render(error) => return Err(error),
         };
-        match failure {
+        let failure = match failure {
+            PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(stop))) => {
+                let cause = match *stop {
+                    RuleStop::NativePolicy(PolicyStateError::Accounting(original)) => {
+                        PlanStopCause::MeterIncomplete(original)
+                    }
+                    RuleStop::NativePolicy(PolicyStateError::Cancelled(original)) => {
+                        PlanStopCause::Cancelled(original)
+                    }
+                    _ => return Err(plan_failure(PlanSearchError::RuleStopped(stop))),
+                };
+                return Ok((PlanResult {
+                    status: PlanStatus::Incomplete,
+                    plan: None,
+                    objective: None,
+                    bound: None,
+                    certificate: None,
+                    certified: false,
+                    explored: Default::default(),
+                    cause: Some(cause),
+                    negative_step: None,
+                }, None));
+            }
+            other => other,
+        };
+        Err(match failure {
             fsl_analyze::plan_adapter::PlanExecutionError::Model(error) => match error {
                 fsl_analyze::plan_adapter::PlanModelError::MissingModelAlias => {
                     method_failure("the checked plan grammar has no model alias")
@@ -383,7 +409,7 @@ pub(super) fn run(
                 }
                 fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
             },
-        }
+        })
     })?;
 
     let objective = objective(package, package_name, checked)?;

@@ -236,6 +236,12 @@ pub enum OmissionCause {
 /// cannot be written is omitted instead ([`OmittedNode`]).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EmitRefusal {
+    /// The selected Contract IR cannot admit this Bytes-keyed clock place.
+    #[error("the checked-package writer cannot emit the Bytes-keyed clock place {place:?}")]
+    BytesClockMapNotEmitted {
+        /// The original clock place that uses the native Bytes key.
+        place: filament_contract_model::CheckedNodeId,
+    },
     /// No node of the package can be written, and FR-322 admits no empty
     /// semantic graph.
     #[error("no node of the package can be written to a checked-package/v2 graph")]
@@ -379,6 +385,14 @@ pub enum EmitRefusal {
     /// already-admitted base package.
     #[error("typed timed models do not match the admitted package's timed-node set")]
     TimedModelNodeSetMismatch,
+    /// Two declarations would publish the same timed root key.
+    #[error("timed root key is shared by {first:?} and {second:?}")]
+    DuplicateTimedRoot {
+        /// The model binding or declaration already using the key.
+        first: Box<CheckedNodeId>,
+        /// The timed model binding whose root repeats the key.
+        second: Box<CheckedNodeId>,
+    },
     /// A checked probabilistic claim has no emitted node or `claim`
     /// occurrence to write its FR-322 row from (FR-498): lowering keys every
     /// claim of an assembled package, so this is a broken invariant.
@@ -919,6 +933,7 @@ pub struct Emission {
     pub(crate) capability_report: Vec<CheckedCapability>,
     /// The exact source correspondence emitted with these package bytes.
     pub(crate) source_map: Arc<PackageSourceMap>,
+    pub(crate) model_aliases: Vec<(String, String)>,
     /// FSL's selected model-operation witnesses, keyed by the admitted anchor
     /// identities written in these bytes.
     pub(crate) selected_operation_member_rows:
@@ -1242,6 +1257,7 @@ impl EmitRefusal {
             Self::ClockSelection(_) => Code::InvalidRequest,
             Self::PerTraceClockConfigurations { .. } => Code::UnsupportedConstruct,
             Self::TimedModelNodeSetMismatch
+            | Self::DuplicateTimedRoot { .. }
             | Self::UnkeyedProbabilisticClaim { .. }
             | Self::UnresolvedClaimWorkload { .. }
             | Self::UnresolvedClaimReward { .. }
@@ -1258,7 +1274,9 @@ impl EmitRefusal {
             | Self::UnresolvedNodeReference
             | Self::OperandNotInGraph { .. }
             | Self::MissingEqualityIdentityContext { .. } => Code::RuntimeInvariant,
-            Self::ForeignDimensionOperand { .. } => Code::UnsupportedConstruct,
+            Self::ForeignDimensionOperand { .. } | Self::BytesClockMapNotEmitted { .. } => {
+                Code::UnsupportedConstruct
+            }
             Self::MissingDispatchIdentityContext { .. }
             | Self::MissingProtocolLocationContext { .. }
             | Self::UnrecordedProtocolTerm { .. } => Code::RuntimeInvariant,
@@ -1284,6 +1302,7 @@ impl EmitRefusal {
             | Self::Abstraction(_)
             | Self::Cancelled { .. }
             | Self::TimedModelNodeSetMismatch
+            | Self::DuplicateTimedRoot { .. }
             | Self::UnkeyedProbabilisticClaim { .. }
             | Self::UnresolvedClaimWorkload { .. }
             | Self::UnresolvedClaimReward { .. }
@@ -1307,7 +1326,9 @@ impl EmitRefusal {
             | Self::DuplicateTemporalClockSelection { .. }
             | Self::TemporalClockProfileMismatch { .. } => Some("timed-node-reference"),
             Self::InvalidTemporalClockValue { .. } => Some("invalid-value"),
-            Self::ForeignDimensionOperand { .. } => Some("not-yet-implemented"),
+            Self::ForeignDimensionOperand { .. } | Self::BytesClockMapNotEmitted { .. } => {
+                Some("not-yet-implemented")
+            }
             Self::MissingDispatchIdentityContext { .. }
             | Self::MissingProtocolLocationContext { .. }
             | Self::UnrecordedProtocolTerm { .. } => None,
@@ -1337,6 +1358,7 @@ impl DebugWith for Emission {
             evidence,
             capability_report,
             source_map,
+            model_aliases,
             selected_operation_member_rows,
             selected_tuple_declaration_rows,
             selected_source_unit_rows,
@@ -1370,6 +1392,7 @@ impl DebugWith for Emission {
             .field("evidence", evidence)
             .field("capability_report", capability_report)
             .field("source_map", &With(source_map, table))
+            .field("model_aliases", model_aliases)
             .field(
                 "selected_operation_member_rows",
                 selected_operation_member_rows,

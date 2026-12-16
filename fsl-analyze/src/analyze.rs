@@ -62,16 +62,18 @@ use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, term
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
+pub(crate) use operation_contract_item::read_item as read_contract_item;
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
 mod value_validity_item;
 pub(crate) use request::{analyze_bound, AnalyzeExecution};
 
+pub use fsl_replay_base::source_provision::SourceProvision;
 pub use request::{
     analyze, ClaimItem, ClaimRefusal, CompositionItem, FiniteHyperItem, HybridItem, ItemForm,
     ItemOptions, NegotiatedItem, ProbabilisticItem, ProbabilisticLimits, ProvisionRefusal,
-    SourceProvision, TemporalItem,
+    TemporalItem,
 };
 
 use filament_checked::model::capability::Capability;
@@ -86,6 +88,7 @@ use fsl_foundation::budget::{Budget, DiagnosticGrant};
 use fsl_foundation::diagnostic::exit_category_of;
 use fsl_foundation::{BackendId, RequestIndex, Setting};
 use fsl_package::CheckedPackage;
+use fsl_replay::planner::InterfaceMismatchWire;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::statistical::StatisticalRecord;
 use fsl_replay::CertificationPolicy;
@@ -110,7 +113,8 @@ use crate::engine_kernel::admission_refusal::admission_refusal;
 #[cfg(feature = "test-support")]
 pub use crate::engine_kernel::claim_identity::claim_identity;
 pub(crate) use clause_item::{
-    acquire_clock_selections, trace_replay_data, ReplayShape,
+    clock_selections, read_package, request_and_envelope, request_and_envelope_model_subject,
+    trace_replay_data, ReplayShape, WireParts,
 };
 pub use clause_item::{
     ClauseExplorationLimits, ClauseItemRefusal, ClauseSubject, PackageClauseSubject,
@@ -148,13 +152,13 @@ pub use exact::{
 pub use invariant_item::{PackageInvariantSubject, PackageItemInputs};
 pub(crate) use items::admission;
 pub(crate) use items::model_settlement_refusal;
-#[cfg(feature = "test-support")]
-pub use items::{settle_protocol_item_retaining_native, ProtocolSettlementInputs};
 pub use items::{
     derived_model_item, derived_protocol_item, derived_zone_item, hyper_form_item, model_item,
     protocol_item, statistical_item, timed_refinement_item, zone_item, DerivedItemMismatch,
     ModelItem, ProtocolItem, TimedItem, TimedRefinementItem,
 };
+#[cfg(feature = "test-support")]
+pub use items::{settle_protocol_item_retaining_native, ProtocolSettlementInputs};
 pub use operation_contract_item::contract_item;
 pub(crate) use operation_contract_item::{
     package_contract_item, package_simulation_item, package_step_relation_item,
@@ -2103,19 +2107,19 @@ impl ItemDetail {
             recording_identity: record.recording_identity.clone(),
             recording_refusal: record.recording_refusal.clone(),
             exploration: model
-                .and_then(|model| model.exploration)
-                .or_else(|| refinement.and_then(|record| record.exploration))
+                .and_then(|model| model.exploration())
+                .or_else(|| refinement.and_then(|record| record.exploration()))
                 .or_else(|| {
                     record
                         .hyper_check
                         .as_ref()
-                        .and_then(|hyper| hyper.exploration)
+                        .and_then(|hyper| hyper.exploration())
                 })
-                .or_else(|| protocol.and_then(|protocol| protocol.exploration))
+                .or_else(|| protocol.and_then(|protocol| protocol.exploration()))
                 .or_else(|| record.state_graph.as_ref().map(|graph| graph.exploration)),
             checker: model
-                .and_then(|model| model.checker)
-                .or_else(|| refinement.and_then(|record| record.checker))
+                .and_then(|model| model.checker())
+                .or_else(|| refinement.and_then(|record| record.checker()))
                 .or_else(|| {
                     record
                         .task_product
@@ -2133,12 +2137,12 @@ impl ItemDetail {
                 })
                 .or_else(|| {
                     record.hyper_check.as_ref().and_then(|hyper| {
-                        (!hyper.certificates.is_empty())
+                        (!hyper.certificates().is_empty())
                             .then_some(fsl_replay::CertificateChecker::ProductClosure)
                     })
                 })
                 .or_else(|| record.state_graph.as_ref().and_then(|graph| graph.checker))
-                .or_else(|| protocol.and_then(|protocol| protocol.checker)),
+                .or_else(|| protocol.and_then(|protocol| protocol.checker())),
             replayed_steps: record.replayed_steps,
             non_zeno: record.non_zeno.or_else(|| {
                 record
@@ -2146,7 +2150,7 @@ impl ItemDetail {
                     .as_deref()
                     .and_then(|zone| zone.non_zeno())
             }),
-            memory_bound: protocol.and_then(|protocol| protocol.memory_bound),
+            memory_bound: protocol.and_then(|protocol| protocol.memory_bound()),
             finite_replay: record.finite_replay.take().map(|detail| *detail),
             unusable_counterexample: record.unusable_counterexample,
             item_admission_diagnostic: record.item_admission_diagnostic.as_deref().cloned(),
@@ -2253,6 +2257,51 @@ pub enum AnalyzeRefusal {
     /// or result preparation; preserve the original funding fields.
     #[error("external provider output admission refused: {0:?}")]
     ProviderOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Original declaration mismatch retained when its new context is refused.
+    #[error("interface mismatch terminal retention refused: {failure}")]
+    InterfaceMismatchRetention {
+        /// The mismatch independently read from the actual checked declaration.
+        original: fsl_replay::planner::InterfaceMismatch,
+        /// The original invocation's first unpaid output charge.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// The package declaration checker keeps its original owner error and
+    /// snapshots the same cumulative ledger's first denial before releasing it.
+    #[error("package mismatch refused: {original}; original ledger: {denial:?}")]
+    InterfaceMismatchPackage {
+        /// Original typed native selection/read/identity/allocation refusal.
+        original: fsl_replay_settle::settle::mismatch::PackageMismatchRefusal,
+        /// Original first-unpaid counters, ceiling and locus, without resetting it.
+        denial: Option<fsl_package_base::NativeRowError>,
+    },
+    /// The existing shared invocation ledger cannot be borrowed after poisoning.
+    #[error("the original composition native ledger is poisoned")]
+    InterfaceMismatchLedger,
+    /// Preserve the native component issuer's exact selection or custody refusal.
+    #[error("native component refutation refused: {0:?}")]
+    ComponentRefutation(fsl_replay_settle::settle::composition::ComponentRefutationRefusal),
+    /// The original invocation refused preparing a new native contract input.
+    #[error("native contract output admission refused: {0}")]
+    ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
+    /// Preserve the native completion when its terminal context cannot be retained.
+    #[error("native contract terminal retention refused: {failure}")]
+    ContractTerminalRetention {
+        /// The actual native completion, not a caller replacement result.
+        outcome: Box<
+            Result<
+                crate::contract_check::ContractOutcome<
+                    fsl_replay::contract_check::ReproducedContractViolation,
+                >,
+                crate::contract_check::ContractRefusal,
+            >,
+        >,
+        /// The selected native operation-contract claim.
+        selected: fsl_replay::contract_check::ContractClaim,
+        /// The actual executed simulation query part, when present.
+        query: Option<fsl_replay_base::proof_result::certificate_locus::QueryPart>,
+        /// The original owner's first refusal.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
     /// The canonical hyper constructor retained its original native report and refusal.
     #[error("hyper terminal retention refused: {0:?}")]
     HyperTerminalRetention(fsl_replay::HyperTerminalRetentionError),
@@ -2345,6 +2394,11 @@ pub enum AnalyzeRefusal {
             >,
         >,
     },
+    /// A checked closed-form result belongs to a different selected occurrence.
+    #[error("closed-form settlement belongs to another claim")]
+    ClosedFormClaim(
+        Box<fsl_replay_certificate_check::certificate::closed_form::settle::ClosedFormSettlement>,
+    ),
     /// A provider returned a shared proof before the trust policy's owning phase.
     #[error("hybrid trust certification encountered a prematurely shared proof")]
     HybridCertificationPhase(Box<fsl_replay::HybridSettlement>),
@@ -2418,6 +2472,14 @@ pub enum AnalyzeRefusal {
         /// The original native rule and pointer, moved from the provider refusal.
         rejection: fsl_replay::HybridCertificateRejection,
         /// The real cumulative request-owner denial.
+        failure: fsl_foundation::budget::OutputAdmissionFailure,
+    },
+    /// Preserve the native hybrid result when its original context cannot be retained.
+    #[error("hybrid terminal context retention refused: {failure}")]
+    HybridTerminalRetention {
+        /// The same native result and its original counterexample/certificate.
+        original: Box<fsl_replay::HybridSettlement>,
+        /// The actual request owner's typed first refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
     /// A request owner refused state-graph settlement; the original native instance survives.
@@ -2722,9 +2784,34 @@ impl AnalyzeRefusal {
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-237-AC-16")]
     #[implements("FR-255-AC-68")]
+    #[implements("FR-1051-AC-43")]
     #[implements("FR-224-AC-9")]
     fn refusal_document(&self, operation: Operation) -> OutcomeDocument {
         match self {
+            Self::InterfaceMismatchPackage { denial, .. } => {
+                let code = if denial.is_some() {
+                    fsl_foundation::Code::StageLimitExceeded
+                } else {
+                    fsl_foundation::Code::RuntimeInvariant
+                };
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        None,
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
+            }
+            Self::InterfaceMismatchLedger => {
+                let code = fsl_foundation::Code::RuntimeInvariant;
+                OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        Some("established-invariant-broken"),
+                        code.as_str(),
+                        None,
+                        self.to_string(),
+                    )])
+            }
             Self::ProtocolSelection { stop, bound } => {
                 if let Some(requested) = stop.allocation_requested {
                     return OutcomeDocument::native_allocation(operation, requested, None);
@@ -2791,8 +2878,10 @@ impl AnalyzeRefusal {
                     .with_diagnostics(native.diagnostics().to_vec())
             }
             Self::HybridCertificationPhase(_)
+            | Self::ComponentRefutation(_)
             | Self::ProtocolCertificationPhase(_)
             | Self::FiniteReplaySourcePhase(_)
+            | Self::ClosedFormClaim(_)
             | Self::ClosedFormRetentionInvariant { .. } => {
                 let code = fsl_foundation::Code::RuntimeInvariant;
                 OutcomeDocument::new(operation, Some(OutcomeStage::S6c), code.category())
@@ -2804,7 +2893,11 @@ impl AnalyzeRefusal {
                     )])
             }
             Self::ProviderOutputAdmission(failure)
+            | Self::InterfaceMismatchRetention { failure, .. }
+            | Self::ContractOutputAdmission(failure)
+            | Self::ContractTerminalRetention { failure, .. }
             | Self::HybridCertificateRetention { failure, .. }
+            | Self::HybridTerminalRetention { failure, .. }
             | Self::ModelMetadataRetention { failure, .. }
             | Self::RefinementMetadataRetention { failure, .. }
             | Self::ProtocolMetadataRetention { failure, .. }
@@ -2970,7 +3063,10 @@ impl AnalyzeRefusal {
                 let (code, cause) = failure.catalog();
                 OutcomeDocument::new(operation, Some(OutcomeStage::S4), code.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
-                        cause, code.as_str(), None, failure.to_string(),
+                        cause,
+                        code.as_str(),
+                        None,
+                        failure.to_string(),
                     )])
             }
             Self::HostAllocationFailed(_failure) => {
@@ -3085,8 +3181,9 @@ impl AnalyzeOutcome {
 /// [`OutcomeItemError::MissingCounterexample`] for a `refuted` record with
 /// none in `counterexamples`, and [`OutcomeItemError::Unspelled`] for one
 /// whose counterexample has no wire spelling.
-pub fn analyze_document(
-    records: &mut [TerminalRecord],
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
+pub fn analyze_document<A>(
+    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeDocument, OutcomeItemError> {
@@ -3117,8 +3214,9 @@ pub enum ItemRoute {
 /// # Errors
 ///
 /// As [`analyze_document`].
-pub fn analyze_document_routed(
-    records: &mut [TerminalRecord],
+#[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
+pub fn analyze_document_routed<A>(
+    records: &mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &[ItemCounterexample],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -3137,8 +3235,8 @@ pub fn analyze_document_routed(
     )
 }
 
-struct RoutedRecordViews<'records, 'counterexamples, 'routes> {
-    records: &'records mut [TerminalRecord],
+struct RoutedRecordViews<'records, 'counterexamples, 'routes, A> {
+    records: &'records mut [fsl_replay_base::proof_result::TerminalStorage<A>],
     counterexamples: &'counterexamples [ItemCounterexample],
     routes: &'routes std::collections::BTreeMap<RequestIndex, ItemRoute>,
 }
@@ -3146,8 +3244,8 @@ struct RoutedRecordViews<'records, 'counterexamples, 'routes> {
 #[implements("FR-621-AC-42")]
 #[implements("FR-237-AC-16")]
 #[implements("FR-621-AC-11")]
-fn analyze_document_routed_with_conformance<'a>(
-    views: RoutedRecordViews<'_, '_, '_>,
+fn analyze_document_routed_with_conformance<'a, A>(
+    views: RoutedRecordViews<'_, '_, '_, A>,
     conformance: std::collections::BTreeMap<
         RequestIndex,
         fsl_replay::outcome::ProtocolConformanceOutput,
@@ -3172,8 +3270,8 @@ fn analyze_document_routed_with_conformance<'a>(
 }
 
 #[implements("FR-621-AC-42", "FR-237-AC-16", "FR-621-AC-11")]
-fn analyze_document_routed_with_precomputed<'a>(
-    views: RoutedRecordViews<'_, '_, '_>,
+fn analyze_document_routed_with_precomputed<'a, A>(
+    views: RoutedRecordViews<'_, '_, '_, A>,
     precomputed_outcomes: &mut std::collections::BTreeMap<
         RequestIndex,
         Result<OutcomeItem, OutcomeItemError>,
@@ -3260,8 +3358,8 @@ fn stage_rank(stage: OutcomeStage) -> u8 {
 /// `route` (none when it settled before negotiation); the document takes the
 /// greatest of `S4` and its items'.
 #[implements("FR-237-AC-16", "FR-621-AC-11")]
-fn item_stage(
-    record: &TerminalRecord,
+fn item_stage<A>(
+    record: &fsl_replay_base::proof_result::TerminalStorage<A>,
     counterexamples: &[ItemCounterexample],
     route: Option<ItemRoute>,
     readmission_entered: bool,
@@ -3323,8 +3421,8 @@ fn item_stage(
 ///
 /// As [`analyze_document`].
 #[implements("FR-621-AC-24", "FR-628-AC-4")]
-pub fn analyze_item(
-    record: &mut TerminalRecord,
+pub fn analyze_item<A>(
+    record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
     counterexamples: &[ItemCounterexample],
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<OutcomeItem, OutcomeItemError> {
@@ -3811,11 +3909,17 @@ pub(crate) enum EngineReport {
     ),
     /// The value-validity arm's finding.
     Value(Box<value_check::ValueReport>),
-    /// The operation-contract arm's finding.
+    /// The operation-contract arm's closed terminal, native witness and
+    /// unchanged native refusal retained by the actual issuing adapter.
     Contract(
-        Box<
-            contract_check::ContractReport<fsl_replay::contract_check::ReproducedContractViolation>,
-        >,
+        Box<(
+            TerminalRecord,
+            Option<(
+                fsl_replay::contract_check::ContractCounterexample,
+                crate::contract_check::ContractWire,
+            )>,
+            Option<crate::contract_check::ContractRefusal>,
+        )>,
     ),
     /// An external provider's verdict, its counterexample replayed.
     Provider(Box<ProviderReport>),
@@ -3838,14 +3942,14 @@ pub(crate) enum EngineReport {
         Box<task_product_item::TaskProductReport>,
         Option<TerminalValue>,
     ),
-    /// The protocol analysis engine's report, settled by FR-573's map.
-    ProtocolAnalysis(Box<crate::protocol_analysis::ProtocolAnalysisArtifact>),
     /// The protocol analysis engine's replay of a supplied finite trace.
     FiniteReplay(Box<crate::protocol_analysis::FiniteReplayReport>),
     /// FR-896's result with the typed FR-990 item output.
     GlobalConformance(Box<crate::protocol_analysis::conformance::ConformanceReport>),
     /// A hybrid provider's answer, settled by FR-250 and FR-450.
     Hybrid(Box<hybrid_item::HybridReport>),
+    /// A process entry admitted only as a nondecisive diagnostic result.
+    HybridObservation(TerminalValue),
     /// FR-898's finite trace-set verdict and reproduced tuple witness.
     FiniteHyper(Box<FiniteHyperReport>),
     /// The engine refused the item, and its settlement map gives the refusal
@@ -4608,6 +4712,9 @@ pub struct AnalyzeRecord<Record = Box<TerminalRecord>> {
     pub recording_identity: Option<fsl_replay::ConformanceRecordingIdentity>,
     /// The original typed recording admission refusal, without inferred lifecycle authority.
     pub recording_refusal: Option<Box<crate::protocol_analysis::recording::RecordingRefusal>>,
+    /// Native contract failure, moved with its issuing record rather than
+    /// reconstructed from the terminal's catalogue projection.
+    pub(crate) contract_refusal: Option<crate::contract_check::ContractRefusal>,
     /// Backend counterexample spelling prepared against the actual runtime.
     pub(crate) backend_counterexample: Option<fsl_replay::ReferenceOutput>,
     /// The original typed backend output refusal, when conversion stopped.
@@ -4763,6 +4870,7 @@ impl<Record> AnalyzeRecord<Record> {
             recording_owner,
             shared_recording_output,
             recording_refusal,
+            contract_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -4817,6 +4925,7 @@ impl<Record> AnalyzeRecord<Record> {
             recording_owner,
             shared_recording_output,
             recording_refusal,
+            contract_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -4884,6 +4993,7 @@ impl<Record> AnalyzeRecord<Record> {
             recording_owner,
             shared_recording_output,
             recording_refusal,
+            contract_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -4938,6 +5048,7 @@ impl<Record> AnalyzeRecord<Record> {
                             recording_owner,
                             shared_recording_output,
                             recording_refusal,
+                            contract_refusal,
                             accounting,
                             recording_identity,
                             backend_counterexample,
@@ -4992,6 +5103,7 @@ impl<Record> AnalyzeRecord<Record> {
             recording_owner,
             shared_recording_output,
             recording_refusal,
+            contract_refusal,
             accounting,
             recording_identity,
             backend_counterexample,
@@ -5065,6 +5177,7 @@ impl AnalyzeRecord {
             recording_owner: None,
             recording_identity: None,
             recording_refusal: None,
+            contract_refusal: None,
             backend_counterexample: None,
             reference_output_error: None,
             hyper_check: None,
@@ -5190,7 +5303,7 @@ impl AnalyzeRecord {
         if let Some(found) = self
             .hyper_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_ref())
+            .and_then(|record| record.counterexample())
         {
             return Some(fsl_replay::hyper_counterexample_wire(found, claim));
         }
@@ -5319,22 +5432,22 @@ impl AnalyzeRecord {
         }
         if let Some(found) = self
             .hyper_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Hyper(Box::new(found)));
         }
         if let Some(found) = self
             .refinement_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Refinement(found));
         }
         if let Some(found) = self
             .model_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             return Some(Counterexample::Temporal {
                 counterexample: found,
@@ -5356,8 +5469,8 @@ impl AnalyzeRecord {
         }
         if let Some(found) = self
             .protocol_check
-            .as_mut()
-            .and_then(|record| record.counterexample.take())
+            .take()
+            .and_then(|record| record.into_counterexample())
         {
             // Without a subject the item has no spelling; `spell` reports
             // that, and `split_records` settles the item `failed`.
@@ -5417,7 +5530,7 @@ impl AnalyzeRecord {
     pub fn counterexample(&self) -> Option<&TemporalCounterexample> {
         self.model_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
+            .and_then(|record| record.counterexample())
             .or_else(|| {
                 self.zone_check
                     .as_ref()
@@ -5432,14 +5545,14 @@ impl AnalyzeRecord {
     ) -> Option<&TemporalCounterexample<fsl_replay::ConcreteTransition>> {
         self.refinement_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
+            .and_then(|record| record.counterexample())
     }
 
     /// The counterexample a `refuted` item over a protocol subject carries.
     pub fn protocol_counterexample(&self) -> Option<&TemporalCounterexample<ProtocolTransition>> {
         self.protocol_check
             .as_ref()
-            .and_then(|record| record.counterexample.as_deref())
+            .and_then(|record| record.counterexample())
     }
 
     /// The outcome item (FR-286) this record writes, with its counterexample
@@ -5544,7 +5657,7 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
         self.resolve_diagnostic_source(
             self.model_check
                 .as_ref()
-                .and_then(|model| model.load_buffering_diagnostics.as_ref()),
+                .and_then(|model| model.load_buffering_diagnostics()),
         )
     }
     /// Borrow the protocol's original diagnostic stream from its canonical owning terminal.
@@ -5558,7 +5671,7 @@ impl<Record: std::borrow::Borrow<TerminalRecord>> AnalyzeRecord<Record> {
         self.resolve_diagnostic_source(
             self.protocol_check
                 .as_ref()
-                .and_then(|model| model.load_buffering_diagnostics.as_ref()),
+                .and_then(|model| model.load_buffering_diagnostics()),
         )
     }
 }
@@ -6229,12 +6342,20 @@ fn run(
             diagnostic_execution.filter(|_| diagnostic_route),
             output_admission,
         )?,
-        ItemWork::Provider(work) => {
-            crate::provider::finish(*work, settled.remove(&index), cancel, engine)
-        }
+        ItemWork::Provider(work) => crate::provider::finish(
+            *work,
+            settled.remove(&index),
+            cancel,
+            engine,
+            output_admission,
+        )?,
     };
     let report = match report {
-        EngineReport::Settled(record) => return Ok(*record),
+        EngineReport::Settled(mut record) => {
+            record.claim = claim;
+            record.diagnostic_route = diagnostic_route;
+            return Ok(*record);
+        }
         report => report,
     };
     let report = match (report, kind, operation_contract_finite_bound_available) {
@@ -6467,6 +6588,27 @@ fn terminal(record: TerminalRecord) -> AnalysisSettlement {
     AnalysisSettlement::Terminal(Box::new(record))
 }
 
+/// Complete accounting once for a protocol verdict already decided by its
+/// original native operation, before independently owned diagnostic output.
+#[implements("FR-621-AC-37", "FR-226-AC-13")]
+pub(crate) fn finish_protocol_analysis(
+    index: RequestIndex,
+    engine: &Engine,
+    terminal_record: TerminalRecord,
+    artifact: Option<crate::protocol_analysis::ProtocolAnalysisArtifact>,
+    accounting: Result<
+        fsl_replay::outcome::accounting::ItemAccounting,
+        fsl_replay::outcome::accounting::AccountingError,
+    >,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> EngineReport {
+    let mut record = AnalyzeRecord::of(index, terminal(terminal_record));
+    record.protocol_analysis = artifact.map(Box::new);
+    *record.accounting = accounting;
+    settlement::accounting::finish(&mut record, engine, output);
+    EngineReport::Settled(Box::new(record))
+}
+
 enum NativeModelRetention<T: fsl_eval::simulation::SubjectTransition> {
     Metadata {
         original: Box<ModelCheckRecord<T>>,
@@ -6520,8 +6662,8 @@ fn retain_model_record<T: fsl_eval::simulation::SubjectTransition>(
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<RetainedModelRecord<T>, NativeModelRetention<T>> {
     // Preserve the canonical evidence-validation precedence over materialization.
-    if matches!(model.value.native_value(), TerminalValue::Refuted)
-        && model.counterexample.is_none()
+    if matches!(model.value().native_value(), TerminalValue::Refuted)
+        && model.counterexample().is_none()
     {
         return Err(NativeModelRetention::Terminal(Box::new(
             fsl_replay::ModelCheckTerminalRetentionError::Terminal {
@@ -6678,6 +6820,7 @@ enum Overlay {
 #[implements("FR-237-AC-16")]
 #[implements("FR-144-AC-12")]
 #[implements("FR-255-AC-1")]
+#[implements("FR-289-AC-3")]
 #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
 fn settle(
     index: RequestIndex,
@@ -6797,6 +6940,7 @@ fn settle(
             if let Some(accounting) = provider.accounting {
                 *settled.accounting = Ok(accounting);
             }
+            settled.contract_refusal = provider.contract_refusal;
             match provider.counterexample {
                 Some(crate::provider::ProviderCounterexample::Assignments(found)) => {
                     settled.value_check = Some(found)
@@ -6815,8 +6959,9 @@ fn settle(
             settled
         }),
         EngineReport::Contract(report) => boxed_arm(|| {
-            let (settled_record, counterexample) = settlement::contract(*report, index, backend);
+            let (settled_record, counterexample, original_refusal) = *report;
             let mut settled = record(terminal(settled_record), None);
+            settled.contract_refusal = original_refusal;
             settled.contract_check = counterexample.map(|(found, wire)| Spelled {
                 found: Box::new(found),
                 wire,
@@ -6936,14 +7081,15 @@ fn settle(
                 }
                 FiniteReplayReport::UndefinedStep { refuted, at } => {
                     let undefined_cause =
-                        refuted.record.counterexample.as_ref().and_then(|found| {
-                            match &found.kind {
+                        refuted
+                            .record
+                            .counterexample()
+                            .and_then(|found| match &found.kind {
                                 CounterexampleKind::UndefinedEvaluation(evaluation) => {
                                     Some(evaluation.cause.clone())
                                 }
                                 _ => None,
-                            }
-                        });
+                            });
                     let (terminal, native) =
                         retain_model_record(refuted.record, index, backend, output_admission)
                             .map_err(protocol_retention_refusal)?;
@@ -6965,13 +7111,6 @@ fn settle(
                 ..record(terminal(settled_record), None)
             })
         })?,
-        EngineReport::ProtocolAnalysis(report) => boxed_arm(|| {
-            let (settled_record, artifact) =
-                crate::protocol_analysis::settle(*report, index, backend);
-            let mut settled = record(terminal(settled_record), None);
-            settled.protocol_analysis = Some(Box::new(artifact));
-            settled
-        }),
         EngineReport::GlobalConformance(report)
             if report.output.is_some() && report.shared_recording_output.is_some() =>
         {
@@ -7008,41 +7147,38 @@ fn settle(
         })?,
         EngineReport::ClosedForm(report) => boxed_arm(|| {
             let schedule_item::ClosedFormReport {
-                value,
+                terminal: settled_terminal,
                 outcome,
                 miss,
             } = *report;
-            // A refuted value without its miss evidence is an engine fault,
-            // never a verdict.
-            let settlement = terminal(
-                TerminalRecord::of_closed_form(index, backend.clone(), value, &outcome)
-                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
-            );
+            let settlement = terminal(settled_terminal);
             AnalyzeRecord {
                 closed_form: Some(Box::new(outcome)),
                 schedule_miss: miss.map(Box::new),
                 ..AnalyzeRecord::of(index, settlement)
             }
         }),
+        EngineReport::HybridObservation(value) => boxed_arm(|| {
+            let native = if matches!(
+                value.native_value(),
+                TerminalValue::Proved { .. } | TerminalValue::Refuted
+            ) {
+                TerminalRecord::failed(index, backend)
+            } else {
+                TerminalRecord::from_nonrefuting_value(index, backend.clone(), value)
+                    .unwrap_or_else(|_| TerminalRecord::failed(index, backend))
+            };
+            AnalyzeRecord::of(index, terminal(native))
+        }),
         EngineReport::Hybrid(report) => boxed_arm(|| {
             let hybrid_item::HybridReport {
-                value,
+                terminal: native_terminal,
                 counterexample,
                 wire,
                 certificate,
                 disagreement,
             } = *report;
-            // A refuted value without its replayed counterexample is an
-            // engine fault, never a verdict.
-            let settlement = terminal(
-                <TerminalRecord as TerminalRecordSettlement>::of_hybrid(
-                    index,
-                    backend.clone(),
-                    value,
-                    counterexample.as_deref(),
-                )
-                .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
-            );
+            let settlement = terminal(native_terminal);
             AnalyzeRecord {
                 hybrid_counterexample: counterexample.map(|found| Spelled { found, wire }),
                 hybrid_certificate: certificate,
@@ -7078,23 +7214,13 @@ fn settle(
             })
         })?,
         EngineReport::Zone(zone, zone_over, output) => fallible_arm(|| {
-            let (zone, terminal_value) =
-                zone.try_split_for_retention(output_admission)
-                    .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
-                        original,
-                        failure,
-                    })?;
-            // A refuted value without its reproduced counterexample is an
-            // engine fault, never a verdict.
-            let settlement = terminal(
-                TerminalRecord::of_model_settlement(
-                    index,
-                    backend.clone(),
-                    terminal_value,
-                    zone.counterexample(),
-                )
-                .unwrap_or_else(|_| TerminalRecord::failed(index, backend)),
-            );
+            let (zone, terminal_record) = zone
+                .retain_terminal(index, backend, output_admission)
+                .map_err(|(original, failure)| AnalyzeRefusal::ZoneValueRetention {
+                    original,
+                    failure,
+                })?;
+            let settlement = terminal(terminal_record);
             Ok::<_, AnalyzeRefusal>(AnalyzeRecord {
                 zone_check: Some(zone),
                 over_reference: zone_over,
@@ -7947,7 +8073,7 @@ mod host_allocation_tests {
                 "package_bytes",
                 32,
                 64,
-                "Envelope",
+                "reading the package bytes:",
             ),
             (
                 filament_contract_model::PackageReadStage::Graph,
@@ -7955,7 +8081,7 @@ mod host_allocation_tests {
                 "model_correspondence_node_ref_order",
                 128,
                 512,
-                "Graph",
+                "reading the package semantic graph:",
             ),
         ] {
             let refusal =

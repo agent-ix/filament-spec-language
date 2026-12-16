@@ -290,6 +290,16 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
     }
 }
 
+#[implements("FR-752-AC-25", "FR-753-AC-11")]
+pub(super) fn request_member_details(cause: &RunCause, path: &str) -> serde_json::Map<String, Value> {
+    let mut details =
+        serde_json::Map::from_iter([("path".to_owned(), Value::String(path.to_owned()))]);
+    if let RunCause::ModelBasedTestRequest { root: Some(root), .. } = cause {
+        details.insert("root".to_owned(), serde_json::json!(root));
+    }
+    details
+}
+
 #[implements("FR-026-AC-3")]
 #[implements("FR-026-AC-4")]
 #[implements("FR-267-AC-35")]
@@ -480,10 +490,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::SynthesisRequest { path, .. }
         | RunCause::ModelBasedTestRequest { path, .. } => (
             types::Stage::Request,
-            types::Details::Object(serde_json::Map::from_iter([(
-                "path".to_owned(),
-                Value::String(path.clone()),
-            )])),
+            types::Details::Object(request_member_details(&error.cause, path)),
         ),
         RunCause::ExportProtocolRequest { path, .. } => (
             types::Stage::Request,
@@ -792,8 +799,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     let mut failure = types::Failure {
         format: types::Format::RunResult,
         stage,
-        code: error.cause.plan_timed_predicate_catalog().or_else(|| error.cause.plan_transition_catalog())
-            .map_or_else(|| error.cause.code().as_str(), |original| original.code()),
+        code: plan::original_code(&error.cause).unwrap_or_else(|| error.cause.code().as_str()),
         cause: match &error.cause {
             _ if let Some(owner) = owner_diagnostic => owner.cause(),
             // FSpec FR-500 "One edition": every route's edition refusal has
@@ -803,20 +809,11 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
-            RunCause::PlanTimedPredicate(_) => error.cause
-                .plan_timed_predicate_catalog().map(|original| original.cause()),
-            RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => error.cause
-                .plan_transition_catalog().map(|original| original.cause()),
-            RunCause::PlanEncoding(original) => Some(match original {
-                fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
-                    limit.kind().catalog_cause()
-                }
-                fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
-                    "allocation-failed"
-                }
-                fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(_) => "invalid-value",
-            }),
-            RunCause::PlanStorageCapacity { .. } => Some("reservation-size-overflow"),
+            RunCause::PlanTimedPredicate(_)
+            | RunCause::PlanTransition(_)
+            | RunCause::PlanTransitionIdentity(_)
+            | RunCause::PlanEncoding(_)
+            | RunCause::PlanStorageCapacity { .. } => plan::cause(&error.cause),
             RunCause::NativeJoinLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),

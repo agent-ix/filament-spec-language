@@ -19,7 +19,7 @@ use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package_read::{BarePackage, BareSelectionFailure};
+use fsl_package_read::{reader_protocol_projection::UnsupportedReason, BarePackage, BareSelectionFailure};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -148,7 +148,7 @@ pub fn run_package(request: PackageRun<'_, '_>) -> PackageCallResult {
     }
 }
 
-#[implements("FR-945-AC-1")]
+#[implements("FR-945-AC-1", "FR-945-AC-3")]
 fn run_package_resolving(
     request: PackageRun<'_, '_>,
     attribution: &std::cell::RefCell<Option<PackageSourceAttributionFailure>>,
@@ -190,10 +190,15 @@ fn run_package_resolving(
         Err(BareSelectionFailure::FunctionParameterType { position, .. }) => {
             return Err(Box::new(RunRefusal::UnsupportedParameter { position }));
         }
-        Err(BareSelectionFailure::FunctionResultType { .. }) => {
+        Err(BareSelectionFailure::FunctionResultType { view, .. }) => {
             return Err(Box::new(RunRefusal::UnsupportedResult {
                 function: call.function.clone(),
-                reason: UnsupportedResultReason::PackageResultType,
+                reason: match view.reason() {
+                    UnsupportedReason::MissingSourceRecordWitness => {
+                        UnsupportedResultReason::MissingSourceRecordWitness
+                    }
+                    _ => UnsupportedResultReason::PackageResultType,
+                },
             }));
         }
         Err(

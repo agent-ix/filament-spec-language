@@ -4,7 +4,7 @@
 use crate::certificate::subject::vocabulary::CheckedSubject;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_contract_model::CheckedNodeId;
-use filament_exact::{Cancel, CancelCause, NodeKey, Rational};
+use filament_exact::{Cancel, CancelCause, Rational};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{plan_ledger::PlanLedger, ClauseOutcome, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionStop;
@@ -12,6 +12,7 @@ use fsl_foundation::budget::Budget;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::BarePackage;
 use fsl_semantics::check::CheckedSynthesis;
+use ix_trace_rs::implements;
 
 use crate::plan_certificate_transport::PlanCertificateTransport;
 
@@ -165,34 +166,23 @@ pub enum PlanCertificateSelection<'a> {
     },
 }
 
-/// The identities obtained from checked declarations of one source package.
+/// The selected checked declarations borrowed from the request.
 pub struct SourcePlanSelection<'a> {
     package: &'a CheckedPackage,
-    declaration: &'a NodeKey,
-    policies: Vec<OccurrenceKey>,
+    declaration: &'a CheckedSynthesis,
+    policies: &'a [&'a TemporalClauseNode],
 }
 
 impl<'a> SourcePlanSelection<'a> {
-    /// Bind existing checked declarations to this actual package authority.
-    /// Equal-looking declarations owned by another package do not bind.
+    /// Lend declarations to the independent checker, which verifies ownership
+    /// before copying anything from the request.
+    #[implements("FR-1011-AC-2", "FR-1051-AC-4")]
     pub fn new(
         package: &'a CheckedPackage,
-        synthesis: &CheckedSynthesis,
-        policies: &[&TemporalClauseNode],
-    ) -> Option<Self> {
-        let declaration = package
-            .checker_record()
-            .syntheses()
-            .iter()
-            .zip(package.checker_record().synthesis_claims())
-            .find_map(|(owned, claim)| std::ptr::eq(owned, synthesis).then(|| claim.node()))?;
-        for policy in policies {
-            if !package.checked().temporal_clauses().iter().any(|owned| std::ptr::eq(owned, *policy)) {
-                return None;
-            }
-        }
-        let policies = policies.iter().map(|node| crate::model_check::identity::node_occurrence(node)).collect();
-        Some(Self { package, declaration, policies })
+        declaration: &'a CheckedSynthesis,
+        policies: &'a [&'a TemporalClauseNode],
+    ) -> Self {
+        Self { package, declaration, policies }
     }
 
     /// Source authority of the already bound identities.
@@ -200,13 +190,13 @@ impl<'a> SourcePlanSelection<'a> {
         self.package
     }
 
-    /// Identity of the declared synthesis in that authority.
-    pub fn declaration(&self) -> &'a NodeKey {
+    /// The requested synthesis declaration.
+    pub fn declaration(&self) -> &'a CheckedSynthesis {
         self.declaration
     }
 
-    /// Actual source claim occurrences in the request's order.
-    pub fn policies(&self) -> &[OccurrenceKey] {
-        &self.policies
+    /// Borrowed source claim occurrences in the request's order.
+    pub fn policies(&self) -> &'a [&'a TemporalClauseNode] {
+        self.policies
     }
 }

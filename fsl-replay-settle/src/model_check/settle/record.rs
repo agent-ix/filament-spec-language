@@ -21,62 +21,186 @@ use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 /// One EN-1 item's terminal record (FR-127 Outputs). Only the settlement maps
 /// of this crate construct one, so a `refuted` record always came from a
 /// reproduced replay.
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn relabel(mut record: ModelCheckRecord) { record.value = TerminalValue::Refuted; }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn substitute(mut record: ModelCheckRecord) { record.counterexample = None; }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::model_check::settle::record::ModelCheckRecord;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe(record: &ModelCheckRecord) {
+///     let _ = (record.value(), record.counterexample(), record.label());
+/// }
+/// ```
 #[derive(Debug)]
 #[non_exhaustive]
+#[implements("FR-289-AC-3")]
 pub struct ModelCheckRecord<T: SubjectTransition = ModelTransition, D = RecordedDiagnosticStream> {
     /// Checked request and original decision, written only by settlement.
     pub(crate) transfer_context: Option<std::sync::Arc<crate::settling::TransferContext>>,
     /// Structured canonical refusal from the independent certificate checker.
-    pub canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
+    pub(crate) canonical_refusal: Option<fsl_foundation::diagnostic::EncodingRefusal>,
     /// The terminal value.
-    pub value: TerminalValue,
+    pub(crate) value: TerminalValue,
     /// Its FSpec FR-360 label.
-    pub label: ResultLabel,
+    pub(crate) label: ResultLabel,
     /// Its FSpec FR-243 basis.
-    pub basis: SettlementBasis,
+    pub(crate) basis: SettlementBasis,
     /// The execution status.
-    pub execution: Execution,
+    pub(crate) execution: Execution,
     /// The truth.
-    pub truth: Truth,
-    /// The settlement method, optionally naming the selected state constraint.
+    pub(crate) truth: Truth,
+    /// Producer display annotation, optionally naming its selected constraint.
+    /// Checkers never read this annotation as claim or verdict evidence.
     pub method: String,
     /// The search horizon a V-5 record states.
-    pub depth: Option<u64>,
+    pub(crate) depth: Option<u64>,
     /// Each limit of the run with the value it used.
-    pub limits: [(ModelCheckLimit, u64); 3],
+    pub(crate) limits: [(ModelCheckLimit, u64); 3],
     /// The limit the run reached, when one stopped it.
-    pub limit_reached: Option<ReachedLimit>,
+    pub(crate) limit_reached: Option<ReachedLimit>,
     /// The counterexample a `refuted` record carries.
-    pub counterexample: Option<Box<TemporalCounterexample<T>>>,
+    pub(crate) counterexample: Option<Box<TemporalCounterexample<T>>>,
     /// The strong constraints that would exclude a `refuted` liveness
     /// lasso (FR-133), each a warning diagnostic beside the counterexample.
     /// They are outside it, its replay identity and the obligation
     /// identity, and change no verdict.
-    pub hints: Vec<StrongFairnessHint>,
+    pub(crate) hints: Vec<StrongFairnessHint>,
     /// The warnings EN-1's pre-check raised (FR-226): each beside the
     /// value, outside the counterexample, its replay identity and the
     /// obligation identity, and changing no verdict.
-    pub warnings: RecordWarnings,
+    pub(crate) warnings: RecordWarnings,
     /// The independently owned diagnostic stream, when generated.
     /// Absence establishes neither completion nor route applicability.
-    pub load_buffering_diagnostics: Option<D>,
+    pub(crate) load_buffering_diagnostics: Option<D>,
     /// The native verdict-phase cancellation snapshot, before diagnostics.
     pub(crate) verdict_cancellation: Option<VerdictCancellation>,
     /// The memory bound the run used and whether it was reached (ADR-025
     /// MB-2, FR-225); `None` for a subject whose memory model has no bound,
     /// such as one under `sc`.
-    pub memory_bound: Option<StatedMemoryBound>,
+    pub(crate) memory_bound: Option<StatedMemoryBound>,
     /// The instance bound the run used and whether it was reached (ADR-027
     /// AE-4, FR-209); `None` for a protocol that does not activate `on each`
     /// and for a model subject.
-    pub instance_bound: Option<StatedInstanceBound>,
+    pub(crate) instance_bound: Option<StatedInstanceBound>,
     /// The run's exploration counts (FR-621 `exploration`); `None` for a
     /// record no explicit-state run produced.
-    pub exploration: Option<RunStats>,
+    pub(crate) exploration: Option<RunStats>,
     /// The qualified-core checker that accepted the proof's certificate
     /// (FR-282), present exactly on a `proved` record whose certificate a
     /// core checker accepted.
-    pub checker: Option<CertificateChecker>,
+    pub(crate) checker: Option<CertificateChecker>,
+}
+
+impl<T: SubjectTransition, D> ModelCheckRecord<T, D> {
+    /// Move only the diagnostic link, retaining this exact record's verdict,
+    /// evidence and identity. Returning the previous field allocates nothing.
+    #[implements("FR-226-AC-6", "FR-226-AC-16")]
+    pub fn replace_diagnostics(&mut self, replacement: Option<D>) -> Option<D> {
+        std::mem::replace(&mut self.load_buffering_diagnostics, replacement)
+    }
+    /// Consume the original canonical failure instead of cloning its native
+    /// fields or giving a caller mutable access to this record.
+    #[implements("FR-289-AC-3")]
+    pub fn into_canonical(mut self) -> Result<Self, fsl_foundation::diagnostic::EncodingRefusal> {
+        match self.canonical_refusal.take() {
+            Some(original) => Err(original),
+            None => Ok(self),
+        }
+    }
+    /// Consume this owner into its original reproduced counterexample.
+    /// The emptied record cannot subsequently be reused for terminal promotion.
+    #[implements("FR-289-AC-3")]
+    pub fn into_counterexample(self) -> Option<Box<TemporalCounterexample<T>>> {
+        self.counterexample
+    }
+    /// Original canonical refusal, unchanged by output projection.
+    pub fn canonical_refusal(&self) -> Option<&fsl_foundation::diagnostic::EncodingRefusal> {
+        self.canonical_refusal.as_ref()
+    }
+    /// Borrow the native terminal value without exposing replacement.
+    #[implements("FR-289-AC-3")]
+    pub fn value(&self) -> &TerminalValue {
+        &self.value
+    }
+    /// Stored result label.
+    pub fn label(&self) -> ResultLabel {
+        self.label
+    }
+    /// Stored settlement basis.
+    pub fn basis(&self) -> SettlementBasis {
+        self.basis
+    }
+    /// Stored execution status.
+    pub fn execution(&self) -> Execution {
+        self.execution
+    }
+    /// Stored truth.
+    pub fn truth(&self) -> Truth {
+        self.truth
+    }
+    /// Original method spelling.
+    pub fn method(&self) -> &str {
+        &self.method
+    }
+    /// Original search horizon.
+    pub fn depth(&self) -> Option<u64> {
+        self.depth
+    }
+    /// Original effective run ceilings.
+    pub fn limits(&self) -> [(ModelCheckLimit, u64); 3] {
+        self.limits
+    }
+    /// Original reached native ceiling.
+    pub fn limit_reached(&self) -> Option<ReachedLimit> {
+        self.limit_reached
+    }
+    /// The independently reproduced candidate, without mutable evidence access.
+    #[implements("FR-289-AC-3")]
+    pub fn counterexample(&self) -> Option<&TemporalCounterexample<T>> {
+        self.counterexample.as_deref()
+    }
+    /// Original strong fairness hints.
+    pub fn hints(&self) -> &[StrongFairnessHint] {
+        &self.hints
+    }
+    /// Original retained warning owner.
+    pub fn warnings(&self) -> &RecordWarnings {
+        &self.warnings
+    }
+    /// Original diagnostic stream, without taking its value from this owner.
+    pub fn load_buffering_diagnostics(&self) -> Option<&D> {
+        self.load_buffering_diagnostics.as_ref()
+    }
+    /// Original stated memory bound.
+    pub fn memory_bound(&self) -> Option<StatedMemoryBound> {
+        self.memory_bound
+    }
+    /// Original stated instance bound.
+    pub fn instance_bound(&self) -> Option<StatedInstanceBound> {
+        self.instance_bound
+    }
+    /// Original exploration counters.
+    pub fn exploration(&self) -> Option<RunStats> {
+        self.exploration
+    }
+    /// The checker that actually accepted the retained proof.
+    pub fn checker(&self) -> Option<CertificateChecker> {
+        self.checker
+    }
 }
 
 /// Internal operations on [`ModelCheckRecord`] used by higher replay layers.

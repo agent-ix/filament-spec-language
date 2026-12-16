@@ -50,6 +50,33 @@ impl ClosedFormSettlement {
     pub fn into_parts(self) -> (TerminalValue, Option<ClosedFormOutcome>, OccurrenceKey) {
         (self.value, self.outcome, self.claim)
     }
+
+    /// Consume the checked value while retaining a stopped outcome under the
+    /// original output owner. A denial returns this exact checked settlement.
+    #[implements("FR-289-AC-3", "FR-248-AC-6", "FSpec-FR-331-AC-87")]
+    pub fn into_retained_parts(
+        self,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        (TerminalValue, ClosedFormOutcome, OccurrenceKey),
+        (Self, fsl_foundation::budget::OutputAdmissionFailure),
+    > {
+        let Self { value, outcome, check, claim } = self;
+        if let Some(outcome) = outcome {
+            return Ok((value, outcome, claim));
+        }
+        match value.try_split_for_retention(owner) {
+            Ok((value, original)) => {
+                let outcome = match original {
+                    TerminalValue::Incomplete(cause) => ClosedFormOutcome::Stopped(cause),
+                    TerminalValue::IncompleteShared(cause) => ClosedFormOutcome::StoppedShared(cause),
+                    _ => unreachable!("only a checked stop omits its outcome"),
+                };
+                Ok((value, outcome, claim))
+            }
+            Err((value, failure)) => Err((Self { value, outcome: None, check, claim }, failure)),
+        }
+    }
 }
 
 /// The settlement of `outcome` once [`recompute`] has checked it over

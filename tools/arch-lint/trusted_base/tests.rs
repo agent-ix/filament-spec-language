@@ -82,11 +82,18 @@ fn retained_premise_findings_match_only_the_exact_entry_and_path() {
 #[trace("FR-1051-AC-9")]
 fn retained_premise_path_changes_are_named_by_spec_consistency() {
     let requirement = read(REQUIREMENT);
-    let changed = requirement.replace(
-        "`premises.0.Native.1.replay.ModelGraph.0`",
-        "`premises.new_path`",
-    );
-    let differences = spec::differences(&changed, &data::FSL);
+    assert!(!data::FSL.entries.iter().any(|entry| entry.row == "O-10"));
+    assert!(!data::FSL.exceptions.iter().any(|row| row.id == "O-10"));
+    const SYNTHETIC: &[Entry] = &[Entry {
+        row: "O-10",
+        rule: Rule::ProducerObject,
+        item: "fsl_replay_planner::planner::transfer::settle_transfer",
+        takes: "GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0",
+    }];
+    let differences = spec::differences(&requirement, &Policy {
+        entries: SYNTHETIC,
+        ..data::FSL
+    });
     assert!(has(&differences, "O-10 retained premise paths: the data has fsl_replay_planner::planner::transfer::settle_transfer GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0, FR-1051 does not"), "{differences:#?}");
 }
 
@@ -289,6 +296,9 @@ fn actual_settlement_inventory_keeps_all_required_decision_functions() {
         "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
         "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
         "fsl_replay_settle::model_check::existential_settle::settle_closed",
+        "fsl_replay_settle::settle::protocol_analysis::settle_protocol_projection",
+        "fsl_replay_settle::settle::protocol_analysis::settle_protocol_realizability",
+        "fsl_replay_settle::settle::protocol_analysis::settle_recording_native",
     ] {
         assert!(
             data::FSL.settlement_decisions.contains(&required),
@@ -902,7 +912,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .iter()
         .find(|row| row.id == "B-12")
         .expect("B-12 native interface row is present");
-    assert_eq!(b12.type_items.len(), 141);
+    assert_eq!(b12.type_items.len(), 145);
     for item in [
         "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
         "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
@@ -911,6 +921,8 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         "fsl_replay_base::model_check::subject_identity::SubjectIdentity",
         "fsl_replay_base::model_check::hyper_smt_outcome::ProductMember",
         "fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity",
+        "fsl_eval::temporal::outcome::UndefinedEvaluation",
+        "fsl_replay_base::plan_certificate_transport::TimedCertificateCell",
     ] {
         assert!(b12.type_items.contains(&item), "missing {item}");
     }
@@ -924,7 +936,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .find(|row| row.id == "B-15")
         .expect("B-15 shared task-transition data row is present");
     assert_eq!(b15.type_items.len(), 3);
-    assert_eq!(b12.type_items.len() + b15.type_items.len(), 144);
+    assert_eq!(b12.type_items.len() + b15.type_items.len(), 148);
     assert!(b15
         .type_items
         .contains(&"fsl_foundation::task_transition::TaskTransitionAction"));
@@ -2989,8 +3001,8 @@ fn plan_certificate_base_items_match_the_requirement() {
         .iter()
         .find(|row| row.id == "B-13")
         .expect("B-13 plan-certificate row is present");
-    assert_eq!(plan_evaluator.type_items.len(), 4);
-    assert_eq!(plan_evaluator.recorded.len(), 8);
+    assert_eq!(plan_evaluator.type_items.len(), 8);
+    assert_eq!(plan_evaluator.recorded.len(), 28);
     assert!(plan_evaluator
         .recorded
         .contains(&"fsl_eval::automaton::policy::StepPolicy::copy_states"));
@@ -2999,7 +3011,17 @@ fn plan_certificate_base_items_match_the_requirement() {
         .iter()
         .chain(plan_evaluator.recorded.iter())
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(all_items.len(), 12);
+    assert_eq!(all_items.len(), 36);
+    assert!(all_items.contains(
+        &"fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions"
+    ));
+    assert!(!all_items.iter().any(|item| item.contains("read_clocked_word")
+        || item.contains("with_each_activation_atom")
+        || item.contains("elapsed_objective_increases")
+        || item.contains("plan_time_boundaries")
+        || item.contains("partition_goal_comparisons")
+        || item.ends_with("::weighted_plan_regions")
+        || item.ends_with("::collect_supports")));
 
     let differences = spec::differences(&read(REQUIREMENT), &data::FSL)
         .into_iter()

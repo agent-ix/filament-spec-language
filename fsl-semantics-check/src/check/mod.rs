@@ -93,6 +93,11 @@ use filament_checked::node::NodeKind;
 use ix_trace_rs::implements;
 mod abstraction;
 mod assemble;
+mod authoring;
+pub use authoring::{
+    AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
+    CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile, ResolvedDeclarationType,
+};
 mod call_target;
 mod capability;
 #[allow(clippy::module_inception)]
@@ -1229,8 +1234,10 @@ pub struct SourceCheckedGraph {
     extension_definitions: crate::library::extension::SelectedDefinitions,
     /// FR-230: checked time sources, in source declaration order.
     time_sources: Vec<ModelTimeSource>,
-    /// Final declared timed-root keys, in time-source order.
-    time_source_root_keys: Vec<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>,
+    /// Final declared timed-root keys, in time-source order. A missing checked
+    /// model owner leaves the key absent.
+    time_source_root_keys:
+        Vec<Option<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
@@ -2495,7 +2502,7 @@ impl SourceCheckedGraph {
         })?;
         let relations = graph.retract_step_relations();
         let lowered_relations = graph.step_relation_lowerings.clone();
-        finish_step_relations(&mut graph, relations, lowered_relations).map_err(|found| {
+        finish_step_relations(&mut graph, relations, lowered_relations, None).map_err(|found| {
             found
                 .into_iter()
                 .map(|refusal| match *refusal.cause {
@@ -2548,6 +2555,7 @@ fn finish_step_relations(
     graph: &mut SourceCheckedGraph,
     checked: Vec<hyper_clause::RelationDraft>,
     lowered: Vec<lowering::LoweredStepRelation>,
+    authoring: Option<&AuthoringObservation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     if checked.len() != lowered.len() {
         return Err(vec![SemanticCheckRefusal {
@@ -2631,6 +2639,13 @@ fn finish_step_relations(
                 .occurrences
                 .record(key.clone(), family::OccurrenceRole::Claim, location.clone());
         let occurrence = OccurrenceKey::new(claims::wire(key.clone()), claim_origin);
+        if let Some(query) = authoring {
+            query.with_state(|state| {
+                if state.charge(1, core::mem::size_of::<(Origin, OccurrenceKey)>()) {
+                    state.owners.insert(relation.typed_body.root().location().origin.clone(), occurrence.clone());
+                }
+            });
+        }
         let requirements = temporal_clause::claim_requirements(
             &relation.claim,
             None,
@@ -3079,7 +3094,10 @@ impl SourceCheckedGraph {
         &self,
         index: usize,
     ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
-        self.time_source_root_keys.get(index).map(Result::as_ref)
+        self.time_source_root_keys
+            .get(index)?
+            .as_ref()
+            .map(Result::as_ref)
     }
 
     /// FR-251: the exact scale of a checked time unit to seconds, or the
@@ -3297,6 +3315,21 @@ impl SourceCheckedGraph {
     /// same order as [`Self::model_roots`].
     pub fn model_root_locations(&self) -> &[filament_semantic_value::location::ExpressionLocation] {
         &self.model_root_locations
+    }
+
+    /// The authored aliases and exact model identities of this graph's root unit.
+    ///
+    /// # Errors
+    /// The original producer's refusal, before the next inspection or copy.
+    #[implements("FR-531-AC-84")]
+    pub fn visit_root_model_aliases<'a, B: SourceUseBudget>(
+        &'a self,
+        budget: &mut B,
+        visit: impl FnMut(&'a str, &'a str, SourceUseLocus, &mut B) -> Result<(), B::Error>,
+    ) -> Result<(), B::Error> {
+        self.scope
+            .model_spellings()
+            .visit_authored_models(self.source(), budget, visit)
     }
 
     /// The correspondence key assigned to the indexed selected model root.

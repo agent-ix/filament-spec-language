@@ -25,6 +25,10 @@ pub(crate) fn replay_with_model_input(
 #[path = "../../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
 
+#[path = "../../../tests/support/input_replay_fixture.rs"]
+mod input_replay_fixture;
+pub(crate) use input_replay_fixture::settle_plugin_request;
+
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;
 

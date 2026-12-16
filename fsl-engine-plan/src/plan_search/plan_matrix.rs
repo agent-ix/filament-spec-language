@@ -3,11 +3,15 @@
 
 use std::cmp::Ordering;
 
-use filament_exact::{Integer, Rational};
+use filament_exact::{Integer, NonZeroInteger, Rational};
+use fsl_engine_kernel::zone_check::dbm::Dbm;
 use fsl_eval::automaton::{
-    fund_plan_matrix, plan_clock_ratio, policy_number, AutomatonError, PolicyStateError,
+    fund_plan_matrix, plan_clock_bound, plan_clock_ratio, policy_number, AutomatonError,
+    PolicyStateError,
 };
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
+use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
+use ix_trace_rs::implements;
 
 use super::timed_regions::PlanZones;
 
@@ -157,19 +161,23 @@ impl Matrix {
         Ok(true)
     }
 
-    pub(super) fn append_timestamp(&self, owner: &mut PlanZones<'_, '_>) -> Result<Self, Stop> {
-        let mut extended = Self::universe(owner, self.size.checked_add(1).ok_or_else(invalid)?)?;
-        for row in 0..self.size {
-            for column in 0..self.size {
-                owner.visit_units(1)?;
-                extended.bounds[row * extended.size + column] =
-                    self.bound(row, column)?.owned(owner)?;
+    pub(super) fn from_schedule(owner: &mut PlanZones<'_, '_>, zone: &Dbm) -> Result<Self, Stop> {
+        let size = zone.dim();
+        let mut bounds = Vec::new();
+        owner.reserve(&mut bounds, size.checked_mul(size).ok_or_else(invalid)?)?;
+        for left in 0..size {
+            for right in 0..size {
+                bounds.push(match owner.witness_bound(zone, left, right, false)? {
+                    Some((value, strict)) => Bound::Finite { value, strict },
+                    None => Bound::Infinite,
+                });
             }
-            owner.visit_units(1)?;
-            extended.bounds[row * extended.size + self.size] = self.bound(row, 0)?.owned(owner)?;
         }
-        extended.empty = self.empty;
-        Ok(extended)
+        Ok(Self {
+            size,
+            bounds,
+            empty: zone.is_empty(),
+        })
     }
 
     pub(super) fn elapse(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
@@ -309,5 +317,119 @@ impl PlanZones<'_, '_> {
         fund_plan_matrix(self.system, |admission, _| admission.integer(&value))?
             .map_err(PolicyStateError::from)?;
         Ok(value)
+    }
+}
+
+impl PlanZones<'_, '_> {
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(super) fn retain_dense_cell(
+        &mut self,
+        zone: &Matrix,
+        rejects: bool,
+    ) -> Result<TimedCertificateCell, PlanRegionFailure> {
+        let dim = zone.dim();
+        let mut cell = Vec::new();
+        self.reserve(&mut cell, dim.checked_mul(dim).ok_or_else(invalid)?)?;
+        for left in 0..dim {
+            for right in 0..dim {
+                self.visit()?;
+                let bound = zone.bound(left, right)?.owned(self)?;
+                cell.push(match bound {
+                    Bound::Finite { value, strict } => Some((value, strict)),
+                    Bound::Infinite => None,
+                });
+            }
+        }
+        Ok((cell, rejects))
+    }
+    /// Solve the whole retained path, fixing one exact difference at a time.
+    /// For elapsed minimization fix total time first, without extrapolating it.
+    pub(super) fn witness_dense(
+        &mut self,
+        mut zone: Matrix,
+        minimize_elapsed: bool,
+    ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
+        let mut scale = self.sum(self.scale, &Integer::zero())?;
+        let (lower, open) = self.lower(&zone, 0, self.cut)?;
+        let endpoint = self.ratio(&lower, &scale)?;
+        if minimize_elapsed && self.cut != 0 {
+            self.fix_difference(&mut zone, 0, self.cut, &mut scale)?;
+        }
+        let mut delays = Vec::new();
+        self.reserve(&mut delays, self.cut)?;
+        for position in 1..=self.cut {
+            delays.push(self.fix_difference(&mut zone, position - 1, position, &mut scale)?);
+        }
+        Ok((delays, endpoint, !open))
+    }
+
+    fn fix_difference(
+        &mut self,
+        zone: &mut Matrix,
+        earlier: usize,
+        later: usize,
+        scale: &mut Integer,
+    ) -> Result<Rational, PlanRegionFailure> {
+        self.visit()?;
+        let (low, open) = self.lower(zone, earlier, later)?;
+        let value = if open {
+            let grid = self.sum(&low, &Integer::one())?;
+            let high = match zone.bound(later, earlier)? {
+                Bound::Finite { value, .. } if self.order(value, &grid)?.is_lt() => value,
+                _ => &grid,
+            };
+            let sum = self.sum(&low, high)?;
+            let two = Integer::from(2_u64);
+            if sum.is_even() {
+                let divisor = NonZeroInteger::try_from(&two).map_err(|_| invalid())?;
+                self.scalar(|budget| sum.exact_div_reserved(divisor, budget))?
+            } else {
+                zone.double(self)?;
+                *scale = self.sum(scale, scale)?;
+                sum
+            }
+        } else {
+            low
+        };
+        let negative = self.difference(&Integer::zero(), &value)?;
+        let exact = self.ratio(&value, scale)?;
+        zone.narrow(self, later, earlier, &Bound::closed(value))?;
+        zone.narrow(self, earlier, later, &Bound::closed(negative))?;
+        if zone.is_empty() {
+            return Err(invalid());
+        }
+        Ok(exact)
+    }
+
+    fn lower(
+        &self,
+        zone: &Matrix,
+        earlier: usize,
+        later: usize,
+    ) -> Result<(Integer, bool), PlanRegionFailure> {
+        match zone.bound(earlier, later)? {
+            Bound::Finite { value, strict } => {
+                Ok((self.difference(&Integer::zero(), value)?, *strict))
+            }
+            Bound::Infinite => Err(invalid()),
+        }
+    }
+    pub(super) fn intersect_dense(
+        &mut self,
+        zone: &Matrix,
+        position: usize,
+        start: usize,
+        bound: &Rational,
+        reversed: bool,
+        strict: bool,
+    ) -> Result<Option<Matrix>, Stop> {
+        let (left, right, value) =
+            plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
+        let (left, right, value) = if reversed {
+            (right, left, self.difference(&Integer::zero(), &value)?)
+        } else {
+            (left, right, value)
+        };
+        zone.restricted(self, left, right, &Bound::Finite { value, strict })
     }
 }

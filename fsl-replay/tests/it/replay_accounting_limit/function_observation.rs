@@ -4,8 +4,10 @@
 use super::{request, ReplayLimits, ReplayRefusal, ReplayRequestWire};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
-    EvaluatedValue, InputSettlement, InvocationIdentityCause, ReplayJob, ReplayRequestRefusal,
-    ReplayResult, ReplayRoute, ReplaySource, Witness, WitnessSettlement,
+    call_site, CallSiteUnit, DependencyInput, EvaluatedValue, Identifier, InputSettlement,
+    InvocationIdentityCause, QualifiedName, ReplayJob, ReplayPackage, ReplayRequestRefusal,
+    ReplayResult, ReplayRoute, ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity,
+    Witness, WitnessSettlement,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -36,7 +38,7 @@ fn run(mut wire: ReplayRequestWire, package: bool) -> Result<ReplayResult, Repla
         return crate::replay_with_model_input(wire, limits);
     }
     // This pure scalar function has no nominal identities or dependencies.
-    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/8","model_aliases":[],"declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
     wire.byte_provision
         .retain(|(a, i, _)| a != "agent-ix" || i != "test:tc-921");
     let packages = fsl_semantics::model::intake::ModelPackageInput::new();
@@ -159,21 +161,21 @@ fn nullary_fixture() -> ReplayRequestWire {
     let mut wire = fixture();
     let (authority, identity, bytes) = &mut wire.byte_provision[0];
     *bytes = SOURCE.as_bytes().to_vec();
-    let name = super::QualifiedName::new(vec![super::Identifier::new("p").unwrap()]).unwrap();
-    let site = super::call_site(
+    let name = QualifiedName::new(vec![Identifier::new("p").unwrap()]).unwrap();
+    let site = call_site(
         &fsl_cst::ParserContext::new(),
-        super::SourceIdentity::new(authority.as_str(), identity.as_str()),
-        super::CallSiteUnit::new("fixture", "unit.native", bytes),
+        SourceIdentity::new(authority.as_str(), identity.as_str()),
+        CallSiteUnit::new("fixture", "unit.native", bytes),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &super::DependencyInput::default(),
-        &super::RequestClocks::default(),
+        &DependencyInput::default(),
+        &RequestClocks::default(),
         &name,
     )
     .unwrap();
     assert!(site.site.parameters.is_empty());
     wire.package =
-        super::ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
-    wire.replay_target = super::RequestTargetWire::function(name, site.site.declaration.clone());
+        ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
+    wire.replay_target = RequestTargetWire::function(name, site.site.declaration.clone());
     wire.obligation_identity = site.site.obligation_identity().clone();
     wire.source = ReplaySource::Input(Vec::new());
     wire

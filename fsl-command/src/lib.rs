@@ -10,6 +10,7 @@
 
 pub mod checked_handoff;
 pub mod command;
+pub mod evidence_attachment;
 pub mod formal_source;
 mod linked;
 pub use linked::linked_registry;
@@ -53,6 +54,7 @@ pub fn diagnostic_pairs() -> Vec<fsl_foundation::diagnostic::CatalogCode> {
     include(&mut pairs, fsl_replay::outcome::hint::SEMANTIC_VALUE_PAIRS);
     include(&mut pairs, fsl_analyze::CATALOG_PAIRS);
     include(&mut pairs, fsl_inspect::CATALOG_PAIRS);
+    include(&mut pairs, evidence_attachment::CATALOG_PAIRS);
     include(&mut pairs, CATALOG_PAIRS);
     #[cfg(feature = "filament-extraction")]
     include(&mut pairs, fsl_source::CATALOG_PAIRS);

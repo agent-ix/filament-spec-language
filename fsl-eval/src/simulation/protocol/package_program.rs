@@ -394,12 +394,6 @@ pub enum PackageProgramRefusal {
     /// The execution engine does not step this checked package operation yet.
     #[error("unsupported_construct/not-yet-implemented: package control {0:?}")]
     Unsupported(ControlOperation),
-    /// A selected control has correlation premises with no executable package form.
-    #[error("unsupported_construct/not-yet-implemented: package correlation at {node:?}")]
-    Correlation {
-        /// The admitted control whose `related` group is nonempty.
-        node: filament_contract_model::CheckedNodeId,
-    },
     /// Nonempty correlation lacks the producer's authored clause evidence.
     #[error(transparent)]
     CorrelationProvenance(filament_contract_model::UnavailableCorrelationProvenance),
@@ -408,16 +402,6 @@ pub enum PackageProgramRefusal {
     RepeatProof {
         /// The admitted repeat whose proof is nonempty.
         node: filament_contract_model::CheckedNodeId,
-    },
-    /// A replicated role's lifetime needs a package evaluator or scope form.
-    #[error(
-        "unsupported_construct/not-yet-implemented: package role lifetime {lifetime} at {node:?}"
-    )]
-    RoleLifetime {
-        /// The admitted role node.
-        node: filament_contract_model::CheckedNodeId,
-        /// The admitted lifetime, `scope` or `until`.
-        lifetime: String,
     },
     /// A node referenced by the control tree has no package execution entry.
     #[error("the package control tree references an absent control")]

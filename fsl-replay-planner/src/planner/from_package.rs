@@ -41,7 +41,7 @@ use super::key::{
     ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
     OperationRef, SlotKey,
 };
-use super::mismatch::interface_mismatch;
+use super::interface_mismatch;
 
 /// Why a checked package yields no planner declaration for a node.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

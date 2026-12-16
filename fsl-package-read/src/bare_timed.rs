@@ -13,7 +13,7 @@ use filament_checked::model::timed::ClockId;
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, TimedModelForm, ValueForm,
 };
-use filament_exact::{Integer, Rational, ValueType};
+use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use fsl_semantics::check::{
     package_clause_operation, package_predicate_node, ModelTimeSource, StateModelAssembly,
 };
@@ -92,6 +92,7 @@ pub enum BareTimedModelFailure {
 pub(crate) type DenseTimedTables = (
     Vec<(ProviderTimedModel, TimedModelFacts)>,
     Vec<ModelTimeSource>,
+    Vec<NodeKey>,
 );
 
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
@@ -408,7 +409,7 @@ impl BarePackage<'_> {
                     return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
                 }
             }
-            return Ok((Vec::new(), Vec::new()));
+            return Ok((Vec::new(), Vec::new(), Vec::new()));
         };
         let failure = || BareTimedModelFailure::Unread(first.clone());
         for root in roots {
@@ -460,24 +461,8 @@ impl BarePackage<'_> {
             .iter()
             .map(|node| (&node.node_id, node))
             .collect();
-        let mut graph_ids_by_key = std::collections::BTreeMap::new();
-        for node in graph_nodes.values() {
-            let key = keys
-                .try_key_native(&node.node_id, preparation)
-                .map_err(|_| {
-                    preparation
-                        .first_stop()
-                        .map(BareTimedModelFailure::Stopped)
-                        .unwrap_or_else(&failure)
-                })?;
-            preparation
-                .storage(
-                    1,
-                    std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128,
-                )
-                .map_err(BareTimedModelFailure::Stopped)?;
-            graph_ids_by_key.insert(key, node.node_id.clone());
-        }
+        let (graph_ids_by_key, clock_size_places) =
+            tables::graph_indexes(&graph_nodes, keys, preparation, failure)?;
         let mut consumed = BTreeSet::new();
         let mut consumed_source_occurrences = tables::ConsumedSourceOccurrences::default();
         let mut selections = BTreeSet::new();
@@ -540,7 +525,8 @@ impl BarePackage<'_> {
                 shared_region,
             )?;
             self.join_selected_model_clock_places(root, &graph_nodes, preparation)?;
-            let (places, place_clocks, joined) = self.timed_places(root, &model, &declarations)?;
+            let (places, place_clocks, joined) =
+                self.timed_places(root, &model, &declarations, &clock_size_places)?;
             let parameter_ranges =
                 self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
             let clauses = clauses::TimedClauses {
@@ -646,7 +632,7 @@ impl BarePackage<'_> {
                 }
             }
         }
-        Ok((models, sources))
+        Ok((models, sources, clock_size_places))
     }
 }
 

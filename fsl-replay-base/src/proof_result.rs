@@ -20,7 +20,6 @@ use crate::proof_result::bound_dimension::BoundDimension;
 use crate::proof_result::certificate_locus::CertificateLocus;
 use crate::proof_result::certificate_rule::CertificateRule;
 use crate::proof_result::claim_forms::ClosedFormAnalysis;
-use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
 use crate::proof_result::native_prefix_refusal::{
     admit_recording_read_charge, NativeProtocolPrefixRefusal,
 };
@@ -1922,7 +1921,8 @@ pub struct TerminalStorage<A, D = RecordedDiagnosticStream> {
     /// Genuine authority captured at verdict settlement; never read from wire.
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
+    protocol_analysis_key:
+        Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
     protocol_analysis_root: Option<RuntimeValuePath>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     /// The one diagnostic a `failed` record carries, when its settlement
@@ -1964,7 +1964,8 @@ pub struct TerminalStorageParts<A, D = RecordedDiagnosticStream> {
     load_buffering_diagnostics: Option<D>,
     verdict_cancellation: Option<fsl_foundation::budget::VerdictCancellation>,
     replay: Option<ReplayResult>,
-    protocol_analysis_key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
+    protocol_analysis_key:
+        Option<std::sync::Arc<crate::proof_result::protocol_key::ProtocolAnalysisKey>>,
     protocol_analysis_root: Option<RuntimeValuePath>,
     transfer_context: Option<transfer_context::TransferCustody<A>>,
     diagnostic: Option<CatalogCode>,
@@ -2331,6 +2332,27 @@ impl RecordingObservationStorage {
     }
 }
 
+impl TerminalStorage<std::convert::Infallible> {
+    test_support_public!(pub(crate),
+    /// Build fixture observations without granting settlement authority.
+    #[implements("FR-289-AC-3")]
+    fn from_value(request_index: RequestIndex, value: TerminalValue) -> Self {
+        Self::without_backend(request_index, value)
+    }
+    );
+
+    /// Store a decoded result as an observation. This storage cannot carry the
+    /// settlement owner's authority, even when the bytes describe a refutation.
+    #[implements("FR-289-AC-3")]
+    pub fn decoded_observation(
+        request_index: RequestIndex,
+        backend: BackendId,
+        value: TerminalValue,
+    ) -> Self {
+        Self::with_backend(request_index, backend, value)
+    }
+}
+
 impl<A> TerminalStorage<A> {
     /// Retain the backend transition spelling of the original native cause.
     #[must_use]
@@ -2381,8 +2403,12 @@ impl<A> TerminalStorage<A> {
         )]));
         self
     }
+}
 
-    /// Build a refuted terminal record from a replay result that reproduced
+impl TerminalStorage<core::convert::Infallible> {
+    /// Build an observational record from supplied replay observations.
+    /// This cannot construct the native settlement owner.
+    /// A replay result that reproduced
     /// a violation.  The backend identity is required evidence for the
     /// producing provider; a replay that did not settle `violation` is
     /// refused rather than being relabelled as `refuted`.
@@ -2440,7 +2466,9 @@ impl<A> TerminalStorage<A> {
             verdict_cancellation: None,
         })
     }
+}
 
+impl<A> TerminalStorage<A> {
     /// Build a proved record with the producing backend identity and the
     /// number of successful checks that established the proof.
     pub fn proved(request_index: RequestIndex, backend: BackendId, success_checks: u32) -> Self {
@@ -2500,44 +2528,6 @@ impl<A> TerminalStorage<A> {
                 certification,
             },
         )
-    }
-
-    /// FSpec FR-331, FR-492 "Interface mismatch": a `refuted` record for a
-    /// composition whose declared interface is absent or weaker than a
-    /// premise needs. The caller admits the witness only when it equals the
-    /// mismatch recomputed from the checked declaration, so the record has no
-    /// replay, no certification and no conclusion.
-    pub fn refuted_by_interface_mismatch(request_index: RequestIndex, backend: BackendId) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
-
-    /// FSpec FR-176 "Failed component check": a `refuted` record for a
-    /// native composition whose premise item settled `refuted` with a real
-    /// counterexample. The evidence is that premise item's replayed
-    /// counterexample, which the caller writes beside this record.
-    pub fn refuted_by_component(request_index: RequestIndex, backend: BackendId) -> Self {
-        Self::with_backend(request_index, backend, TerminalValue::Refuted)
-    }
-
-    /// ADR-036 PA-20 (FSL FR-573): the record of a settled protocol
-    /// analysis. The engine establishes its native counterexample before
-    /// returning `refuted`; acting-instance projection decisions are typed
-    /// witnesses and other decisive protocol results are replayed. `key`
-    /// retains the native projection or realizability key; `root` retains
-    /// its decisive witness's assessed root. Both are absent for a
-    /// global-conformance settlement. `value` is the settlement's terminal
-    /// value.
-    pub fn of_protocol_analysis(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        key: Option<crate::proof_result::protocol_key::ProtocolAnalysisKey>,
-        root: Option<RuntimeValuePath>,
-    ) -> Self {
-        let mut record = Self::with_backend(request_index, backend, value);
-        record.protocol_analysis_key = key;
-        record.protocol_analysis_root = root;
-        record
     }
 
     /// Settle a proof that is not `certified` `inconclusive`,
@@ -2895,7 +2885,7 @@ impl<A> TerminalStorage<A> {
     /// was observed only during diagnostics.
     #[implements("FR-226-AC-13", "FR-276-AC-4", "FSpec-FR-331-AC-82")]
     pub fn into_cancelled(self, source: CancelCause) -> Self {
-        let mut cancelled = Self::from_value(
+        let mut cancelled = Self::without_backend(
             self.request_index,
             TerminalValue::Incomplete(IncompleteCause::Cancelled { source }),
         );
@@ -3029,80 +3019,20 @@ impl<A> TerminalStorage<A> {
         )
     }
 
-    /// The record of a settled state-graph instance (FR-169) produced by
-    /// `backend`, retaining its original native report under the same owner.
-    ///
-    /// # Errors
-    /// Returns the original report and the actual shared-storage denial.
-    #[implements("FSpec-FR-331-AC-87")]
-    #[allow(
-        clippy::result_large_err,
-        reason = "Return the original native report on denial"
-    )]
-    pub fn of_state_graph(
-        request_index: RequestIndex,
-        backend: BackendId,
-        mut record: crate::proof_result::state_graph_record::StateGraphRecord,
-        owner: &mut fsl_foundation::budget::OutputAdmission,
-    ) -> Result<
-        (
-            Self,
-            crate::proof_result::state_graph_record::StateGraphRecord,
-        ),
-        (
-            crate::proof_result::state_graph_record::StateGraphRecord,
-            fsl_foundation::budget::OutputAdmissionFailure,
-        ),
-    > {
-        match record.value.try_split_for_retention(owner) {
-            Ok((native, terminal)) => {
-                record.value = native;
-                Ok((Self::with_backend(request_index, backend, terminal), record))
-            }
-            Err((original, failure)) => {
-                record.value = original;
-                Err((record, failure))
-            }
-        }
-    }
-
-    /// The record of `value`, a model-check settlement map's (FR-127's,
-    /// FR-235's or FR-144's), produced by `backend`: a `refuted` value only
-    /// with the counterexample `reproduced`, which its replay reproduced.
+    /// Retain a provider's nonrefuting value. A refutation requires its
+    /// native owning settlement, not a value and caller-supplied evidence.
     ///
     /// # Errors
     ///
     /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
     /// `refuted` value with no reproduced counterexample.
-    pub fn of_model_settlement<T: fsl_eval::simulation::SubjectTransition>(
+    #[implements("FR-289-AC-3")]
+    pub fn from_nonrefuting_value(
         request_index: RequestIndex,
         backend: BackendId,
         value: TerminalValue,
-        reproduced: Option<&crate::model_check::counterexample::TemporalCounterexample<T>>,
     ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value.native_value(), TerminalValue::Refuted) && reproduced.is_none() {
-            return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
-        }
-        Ok(Self::with_backend(request_index, backend, value))
-    }
-
-    /// The record of `value`, FR-248's settlement of the closed-form
-    /// `outcome` produced by `backend`: a `refuted` value only with the miss
-    /// evidence `outcome` carries.
-    ///
-    /// # Errors
-    ///
-    /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
-    /// `refuted` value whose outcome is not a miss.
-    pub fn of_closed_form(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        outcome: &ClosedFormOutcome,
-    ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value.native_value(), TerminalValue::Refuted)
-            && !matches!(outcome, ClosedFormOutcome::Miss(_))
-        {
+        if matches!(value.native_value(), TerminalValue::Refuted) {
             return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
         }
         Ok(Self::with_backend(request_index, backend, value))
@@ -3283,15 +3213,9 @@ impl<A> TerminalStorage<A> {
         }
     }
 
-    test_support_public!(pub(crate),
-    /// Build an internally settled value.  Provider-facing callers must use
-    /// [`Self::new`] so a `refuted` value is tied to replay evidence and a
-    /// producing backend.
-    #[allow(
-        dead_code,
-        reason = "used by fsl-replay's crate-local outcome fixtures"
-    )]
-    fn from_value(request_index: RequestIndex, value: TerminalValue) -> Self {
+    /// Assemble the owner's backend-free storage without exposing a raw
+    /// native constructor. Public callers use the nondecisive constructors.
+    fn without_backend(request_index: RequestIndex, value: TerminalValue) -> Self {
         let invalid_not_markov = value.invalid_not_markov();
         Self {
             authority: std::marker::PhantomData,
@@ -3325,8 +3249,6 @@ impl<A> TerminalStorage<A> {
             verdict_cancellation: None,
         }
     }
-    );
-
     /// The `request_index` of the item this record was read for.
     pub fn request_index(&self) -> RequestIndex {
         self.request_index
@@ -3337,7 +3259,7 @@ impl<A> TerminalStorage<A> {
     pub fn protocol_analysis_key(
         &self,
     ) -> Option<&crate::proof_result::protocol_key::ProtocolAnalysisKey> {
-        self.protocol_analysis_key.as_ref()
+        self.protocol_analysis_key.as_deref()
     }
 
     /// The assessed root retained from the original decisive protocol witness.
@@ -3398,21 +3320,6 @@ impl<A> TerminalStorage<A> {
     pub fn into_value(self) -> TerminalValue {
         self.value
     }
-
-    #[cfg(any(test, feature = "test-support"))]
-    test_support_public!(pub(crate),
-    /// Move the terminal value through an in-crate settlement while retaining
-    /// every other record field, including original replay and diagnostic owners.
-    /// The caller applies its existing settlement and witness-admission rules.
-    #[implements("FR-226-AC-16")]
-    #[must_use]
-    fn map_value(self, map: impl FnOnce(TerminalValue) -> TerminalValue) -> Self {
-        Self {
-            value: map(self.value),
-            ..self
-        }
-    }
-    );
 
     /// The non-semantic FR-331 warnings, including an absent cross-check.
     #[implements("FR-226-AC-6")]
@@ -3532,10 +3439,11 @@ impl<A> TerminalStorage<A> {
     /// the original resource owner. The original value and diagnostic owners
     /// stay shared; this grants no evidence or result provenance.
     #[implements("FR-621-AC-36", "FR-621-AC-42", "FR-895-AC-58")]
+    #[implements("FR-289-AC-3")]
     pub fn clone_recording_observation(
         &mut self,
         prepared: RecordingObservationStorage,
-    ) -> Result<Self, NativeProtocolPrefixRefusal> {
+    ) -> Result<TerminalRecord, NativeProtocolPrefixRefusal> {
         use NativeProtocolPrefixRefusal as P;
         let proof_box =
             match &self.value {
@@ -3614,7 +3522,7 @@ impl<A> TerminalStorage<A> {
             self.value = TerminalValue::Shared(std::sync::Arc::clone(&shared));
             TerminalValue::Shared(shared)
         };
-        Ok(Self {
+        Ok(TerminalStorage {
             authority: std::marker::PhantomData,
             request_index: self.request_index,
             backend,
@@ -4144,10 +4052,5 @@ pub use read_proof_cap::tests as read_proof_cap_fixtures;
 #[cfg(any(test, feature = "test-support"))]
 pub use warning_retention::tests as warning_retention_fixtures;
 
-#[cfg(feature = "test-support")]
-impl<A> TerminalStorage<A> {
-    /// Select the backend presence for a settlement test fixture.
-    pub fn set_fixture_backend(&mut self, backend: Option<BackendId>) {
-        self.backend = backend;
-    }
-}
+#[cfg(test)]
+mod verdict_cancellation_tests;

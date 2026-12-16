@@ -147,6 +147,14 @@ impl JsonPointer {
         Self(String::new())
     }
 
+    /// Reserve storage for an already bounded pointer before appending tokens.
+    pub fn try_reserve_exact(
+        &mut self,
+        additional: usize,
+    ) -> Result<(), alloc::collections::TryReserveError> {
+        self.0.try_reserve_exact(additional)
+    }
+
     /// This pointer extended by one object member name, escaped per RFC
     /// 6901 (`~` as `~0`, `/` as `~1`).
     #[must_use]
@@ -172,6 +180,22 @@ impl FromStr for JsonPointer {
     type Err = InvalidJsonPointer;
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::validate(text)?;
+        Ok(Self(text.to_owned()))
+    }
+}
+
+impl TryFrom<String> for JsonPointer {
+    type Error = InvalidJsonPointer;
+
+    fn try_from(text: String) -> Result<Self, Self::Error> {
+        Self::validate(&text)?;
+        Ok(Self(text))
+    }
+}
+
+impl JsonPointer {
+    fn validate(text: &str) -> Result<(), InvalidJsonPointer> {
         if !text.is_empty() && !text.starts_with('/') {
             return Err(InvalidJsonPointer::MissingLeadingSlash);
         }
@@ -181,7 +205,7 @@ impl FromStr for JsonPointer {
                 return Err(InvalidJsonPointer::BadEscape(at));
             }
         }
-        Ok(Self(text.to_owned()))
+        Ok(())
     }
 }
 

@@ -87,6 +87,15 @@ through `check` with the libraries as its dependency input, the same
 composition a compile request runs up to `package` (FR-278). The driver
 calls it and reads no model or library file itself.
 
+`check_outcome_with_source` runs that same check with a caller-owned
+cancellation handle and optional in-memory source bytes. The disk entry
+uses the same function with a disk primary source and no overlays. For each
+already configured model, library or extension file, an exact path match
+may substitute the supplied immutable overlay bytes at the ordinary
+bounded read. The same byte, file and selection rules apply. An overlay
+adds no selected dependency. Check preserves the original cancellation
+cause and returns no successful outcome when the operation is cancelled.
+
 ### The checked source's identity
 
 `check_outcome` SHALL name the checked source by the labels the driver's
@@ -181,6 +190,7 @@ FR-286's `check` outcome document, in the format `--format` selects
 | FR-866-AC-8 | `check_outcome` over FR-108's unit extended with a second declaration `model Other = "example/other"` after `model Config = "example/config-version"`, with the model selection `example:shop/model`, refuses `invalid-request`, exit 20, with message exactly `invalid clause request member --model: --model example:shop/model is not selected by the source; the source selects: example/config-version, example/other`, the same in text and in machine mode. | Test (TC-3200) |
 | FR-866-AC-9 | `check_outcome` over `tests/fixtures/spine-compile.native` (no `model` line) with the model selection `example:shop/model` refuses `invalid-request`, exit 20, with message exactly `invalid clause request member --model: --model example:shop/model is not selected by the source; the source selects no models`. | Test (TC-3200) |
 | FR-866-AC-10 | `check_outcome` over FR-108's unit with the library selection `example/none` (imported by no `import`) refuses `invalid-request`, exit 20, with message exactly `invalid clause request member --library: --library example/none is not selected by the source`. | Test (TC-3200) |
+| FR-866-AC-11 | For equal path, source and dependency bytes the disk and in-memory check entry return byte-identical encoded outcomes and equal source labels. Overlays replace configured files under the same shared dependent-byte bound, cannot satisfy unconfigured selections, and leave disk bytes untouched. A stopped check preserves the initiating cancellation cause and returns no successful result. | Test (TC-2457) |
 
 ## Dependencies
 

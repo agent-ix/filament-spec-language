@@ -3,7 +3,7 @@
 
 use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
 use filament_exact::Cancel;
-use fsl_package_read::input_preparation::InputPreparation;
+use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
 use fsl_package_read::{
     BareImportedOperationClause, BarePackage, BareWorld, ImportedClauseFailure,
 };
@@ -13,6 +13,9 @@ use ix_trace_rs::implements;
 use super::super::ModelSystem;
 use super::{ModelCheckInput, PackageModelInput, PendingPackageForm};
 use crate::value::OperationClause;
+
+#[path = "imported/frame_lookup.rs"]
+mod frame_lookup;
 
 #[implements("FR-940-AC-85")]
 pub(super) fn prepare(
@@ -33,15 +36,15 @@ pub(super) fn prepare(
     );
     package
         .imported_operation_clauses(model, world, keys, &mut preparation)
-        .map_err(|failure| match failure {
-            ImportedClauseFailure::Preparation(stop) => stop.into(),
-            ImportedClauseFailure::Selection(failure) => {
-                PendingPackageForm::World(Box::new(failure))
-            }
-            ImportedClauseFailure::Use(failure) => {
-                PendingPackageForm::ImportedUse(Box::new(failure))
-            }
-        })
+        .map_err(package_form)
+}
+
+fn package_form(failure: ImportedClauseFailure) -> PendingPackageForm {
+    match failure {
+        ImportedClauseFailure::Preparation(stop) => stop.into(),
+        ImportedClauseFailure::Selection(failure) => PendingPackageForm::World(Box::new(failure)),
+        ImportedClauseFailure::Use(failure) => PendingPackageForm::ImportedUse(Box::new(failure)),
+    }
 }
 
 impl<'a> ModelCheckInput<'a> {
@@ -65,6 +68,131 @@ impl<'a> ModelCheckInput<'a> {
             ));
         }
         Ok(owner)
+    }
+}
+
+/// An admitted native frame with its exact declaring operation and selected context.
+pub struct PackageOperationFrame<'a> {
+    context: &'a filament_exact::EffectiveId,
+    frame: filament_exact::NodeKey,
+    operation: &'a filament_checked::model::operation::OperationDeclaration,
+    owner: &'a filament_checked::key::DeclarationKey,
+    owner_form: filament_contract_model::ModelForm,
+}
+
+impl PackageOperationFrame<'_> {
+    /// The frame facts for the invocation admission owner.
+    pub fn facts(&self) -> fsl_semantics::model::observation::BorrowedFrameFacts<'_> {
+        fsl_semantics::model::observation::BorrowedFrameFacts {
+            context: self.context,
+            frame: &self.frame,
+            operation: self.operation,
+        }
+    }
+
+    /// The original declaration that owns this frame and its imported clauses.
+    pub fn owner(&self) -> &filament_checked::key::DeclarationKey {
+        self.owner
+    }
+
+    /// The admitted kind of this frame's declaring model node.
+    pub fn owner_form(&self) -> filament_contract_model::ModelForm {
+        self.owner_form
+    }
+
+    /// Evaluate the resolved frame of the admitted invocation.
+    ///
+    /// # Errors
+    /// An evaluation fault or an invocation admitted for a different frame.
+    #[implements("FR-1039-AC-19")]
+    pub fn evaluate(
+        &self,
+        invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
+    ) -> Result<crate::value::FrameEvaluation, filament_eval::CallFailure> {
+        crate::value::evaluate_bound_frame(&self.frame, self.operation.effect(), invocation)
+    }
+}
+
+impl PackageModelInput<'_> {
+    /// Resolve the effective operation in the selecting context and read its
+    /// declaring frame from the admitted package.
+    ///
+    /// # Errors
+    /// The original package selection, budget or cancellation failure.
+    #[implements("FR-1039-AC-19")]
+    pub fn operation_frame<'a>(
+        &'a self,
+        context: &'a filament_exact::EffectiveId,
+        name: &str,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Option<PackageOperationFrame<'a>>, PendingPackageForm> {
+        use filament_checked::model::operation::OperationLookup;
+
+        let resolved = frame_lookup::resolve(
+            &self.operations,
+            self.world.types(),
+            &self.model.views,
+            context,
+            name,
+            preparation,
+        )?;
+        let OperationLookup::Declared {
+            declaring,
+            operation,
+        } = resolved
+        else {
+            return Ok(None);
+        };
+        let Some(owner) = self
+            .model
+            .declaration_key_with_work(&declaring, &mut |units| preparation.work(units.into()))
+            .map_err(InputPreparationFailure::from)?
+        else {
+            return Ok(None);
+        };
+        let Some((node, owner_form)) = self
+            .package
+            .operation_frame_node(owner, name, preparation)
+            .map_err(package_form)?
+        else {
+            return Ok(None);
+        };
+        let frame = self
+            .timed_keys
+            .try_key_native(node, preparation)
+            .map_err(InputPreparationFailure::from)?;
+        Ok(Some(PackageOperationFrame {
+            owner,
+            owner_form,
+            context,
+            frame,
+            operation,
+        }))
+    }
+
+    /// The imported operation clauses prepared once from the admitted package.
+    #[implements("FR-1039-AC-19")]
+    pub fn imported_clauses(&self) -> &[BareImportedOperationClause] {
+        &self.imported_clauses
+    }
+
+    /// Evaluate an admitted operation clause with this input's world and clock table.
+    ///
+    /// # Errors
+    /// An internal fault in the invocation or its checked clause.
+    #[implements("FR-1039-AC-19")]
+    pub fn evaluate_imported_clause(
+        &self,
+        clause: &BareImportedOperationClause,
+        observations: &fsl_semantics::model::observation::OperationContractObservations,
+        meter: &mut filament_exact::Meter,
+    ) -> Result<filament_eval::Evaluation, filament_semantic_value::catalog::InternalFault> {
+        OperationClause::Package {
+            clause,
+            world: &self.world,
+            clocks: self.clock_declarations.as_ref(),
+        }
+        .evaluate(observations, meter)
     }
 }
 

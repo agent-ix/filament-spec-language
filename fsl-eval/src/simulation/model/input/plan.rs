@@ -130,16 +130,21 @@ impl PackageModelInput<'_> {
         clause: &StateClauseEntry,
         meter: &mut Meter,
     ) -> Result<fsl_package_read::BareStateClause, PendingPackageForm> {
-        self.with_plan_projection("plan-result-postcondition", |preparation| {
-            self.package.project_plan_postcondition(
-                &clause.identity,
-                &clause.name,
-                self.refinement_world(),
-                &self.timed_keys,
-                preparation,
-                meter,
-            )
-        })
+        let cancel = meter.cancel().cloned();
+        self.with_plan_projection_on(
+            "plan-result-postcondition",
+            cancel.as_ref().unwrap_or(&self.preparation_cancel),
+            |preparation| {
+                self.package.project_plan_postcondition(
+                    &clause.identity,
+                    &clause.name,
+                    self.refinement_world(),
+                    &self.timed_keys,
+                    preparation,
+                    meter,
+                )
+            },
+        )
     }
 
     fn with_plan_projection<T>(
@@ -149,6 +154,18 @@ impl PackageModelInput<'_> {
             &mut fsl_package_read::input_preparation::InputPreparation<'_>,
         )
             -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
+    ) -> Result<T, PendingPackageForm> {
+        self.with_plan_projection_on(form, &self.preparation_cancel, project)
+    }
+
+    #[implements("FSpec-FR-801-AC-3", "FR-940-AC-67")]
+    fn with_plan_projection_on<T>(
+        &self,
+        form: &'static str,
+        cancel: &filament_exact::Cancel,
+        project: impl FnOnce(
+            &mut fsl_package_read::input_preparation::InputPreparation<'_>,
+        ) -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
     ) -> Result<T, PendingPackageForm> {
         if !self.original_binding_valid() {
             return Err(PendingPackageForm::InvalidBinding);
@@ -165,7 +182,7 @@ impl PackageModelInput<'_> {
         };
         let mut preparation = InputPreparation::new(
             Some(&mut *budget),
-            &self.preparation_cancel,
+            cancel,
             filament_contract_model::NativeJoinLocus {
                 source: filament_contract_model::NativeJoinLocusSource::Package,
                 form,

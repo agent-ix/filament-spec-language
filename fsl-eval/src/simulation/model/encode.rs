@@ -365,6 +365,8 @@ pub(crate) struct Typing<'t> {
     /// The presence-bit members of the `Option<Clock>` fields, which a
     /// record writes as the field's option shell.
     clock_bits: &'t [(DeclarationKey, StateField)],
+    clock_sizes: &'t [super::clock_size::SelectedPlace<'t>],
+    record_orders: Option<&'t BTreeMap<NodeKey, Vec<String>>>,
     /// The run's map-key names, when the caller keeps them.
     names: Option<&'t KeyNames>,
     /// Effective fields retained by the model system, including synthetic clock entries.
@@ -450,6 +452,8 @@ impl<'t> Typing<'t> {
             enum_members: None,
             clock_counts: &[],
             clock_bits: &[],
+            clock_sizes: &[],
+            record_orders: None,
             names: None,
             state_fields: None,
             tuple_positions: None,
@@ -479,6 +483,8 @@ impl<'t> Typing<'t> {
             enum_members: None,
             clock_counts: &[],
             clock_bits: &[],
+            clock_sizes: &[],
+            record_orders: None,
             names: None,
             state_fields: None,
             tuple_positions: None,
@@ -522,6 +528,17 @@ impl<'t> Typing<'t> {
             names: Some(names),
             ..self
         }
+    }
+
+    /// Attach the selected shapes and the original member order they use.
+    pub(super) fn with_clock_sizes(
+        mut self,
+        selections: &'t [super::clock_size::SelectedPlace<'t>],
+        record_orders: &'t BTreeMap<NodeKey, Vec<String>>,
+    ) -> Self {
+        self.clock_sizes = selections;
+        self.record_orders = Some(record_orders);
+        self
     }
 
     /// Borrow the model system's effective fields rather than constructing

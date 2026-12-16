@@ -318,10 +318,10 @@ fn a_returned_trap_settles_from_its_real_closure_and_a_shortened_stem_names_the_
     assert_eq!(replay.closure_nodes, Some(1));
     assert!(replay.first_target.is_none());
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         fsl_replay::TerminalValue::Refuted
     ));
-    assert_eq!(record.basis, fsl_replay::SettlementBasis::ClosedScope);
+    assert_eq!(record.basis(), fsl_replay::SettlementBasis::ClosedScope);
 
     let StateGraphOutcome::Trapped { stem } = &instance.outcome else {
         panic!("the original trap is restored after settlement")
@@ -424,14 +424,14 @@ fn undefined_subject_evidence_replays_from_its_expression_locus() {
         assert_eq!(undefined.transition.is_some(), extra == UNDEFINED_GUARD);
         let record = &settled.records[0][0];
         assert!(matches!(
-            (record.value).native_value(),
+            record.value().native_value(),
             fsl_replay::TerminalValue::Refuted
         ));
         assert_eq!(
-            record.basis,
+            record.basis(),
             fsl_replay::SettlementBasis::DecisiveCounterexample
         );
-        assert_eq!(record.undefined.as_ref(), Some(undefined));
+        assert_eq!(record.undefined(), Some(undefined));
 
         let mut disagrees = |stem: &ModelPath, undefined: &fsl_replay::GraphUndefined| {
             let replayed =

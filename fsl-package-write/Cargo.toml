@@ -53,6 +53,10 @@ tempfile = "3.27.0"
 syn = { version = "2.0.119", features = ["full", "visit"] }
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 
+[[test]]
+name = "it_protocol_requirements"
+path = "tests/it/protocol_requirements.rs"
+
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(seam_probe)"] }
 unsafe_code = "forbid"

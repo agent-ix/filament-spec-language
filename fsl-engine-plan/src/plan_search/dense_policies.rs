@@ -153,8 +153,16 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
         scale: &scale,
         cut,
     };
-    let (admitted, rejected) = partition(&mut owner, ops, rules, phases, histories, state_limit)?;
     let convert = |original| ops.timed_read_stop(original);
+    let mut schedules = Vec::new();
+    owner
+        .reserve(&mut schedules, phases.len())
+        .map_err(convert)?;
+    for phase in phases {
+        schedules.push(Matrix::from_schedule(&mut owner, &phase).map_err(convert)?);
+    }
+    let (admitted, rejected) =
+        partition(&mut owner, ops, rules, schedules, histories, state_limit)?;
     let mut schedules = Vec::new();
     let mut evidence = Vec::new();
     for (cell, rejects) in rejected
@@ -162,11 +170,11 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
         .map(|phase| (phase, true))
         .chain(admitted.into_iter().map(|phase| (phase, false)))
     {
-        let row = owner.retain_cell(&cell, rejects).map_err(convert)?;
+        let row = owner.retain_dense_cell(&cell, rejects).map_err(convert)?;
         owner.reserve(&mut evidence, 1).map_err(convert)?;
         evidence.push(row);
         if !rejects {
-            let witness = owner.witness(cell, minimize).map_err(convert)?;
+            let witness = owner.witness_dense(cell, minimize).map_err(convert)?;
             owner.reserve(&mut schedules, 1).map_err(convert)?;
             schedules.push(witness);
         }
@@ -201,14 +209,14 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
         scale: &scale,
         cut,
     };
-    let mut exact = owner.universe().map_err(convert)?;
+    let mut exact = Matrix::universe(&mut owner, cut + 1).map_err(convert)?;
     for (position, stamp) in stamps.iter().enumerate() {
         exact = owner
-            .intersect(&exact, position, 0, stamp, false, false)
+            .intersect_dense(&exact, position, 0, stamp, false, false)
             .map_err(convert)?
             .ok_or_else(|| O::Stop::from(PolicyStateError::Invalid))?;
         exact = owner
-            .intersect(&exact, position, 0, stamp, true, false)
+            .intersect_dense(&exact, position, 0, stamp, true, false)
             .map_err(convert)?
             .ok_or_else(|| O::Stop::from(PolicyStateError::Invalid))?;
     }

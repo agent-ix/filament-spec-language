@@ -294,13 +294,14 @@ fn settle_model_item_inner(
                 } else {
                     fsl_replay::settle_model_check(outcome, settlement, owner)
                 };
-                let mut record = match record {
+                let record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
                 };
-                if let Some(error) = record.canonical_refusal.take() {
-                    return Ok(EngineReport::Refused(Refusal::Identity(error)));
-                }
+                let mut record = match record.into_canonical() {
+                    Ok(record) => record,
+                    Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
+                };
                 record.method = method;
                 super::accounting::update(&mut accounting, |core| {
                     super::settlement::accounting::model_parameters(core, &record, owner)?;
@@ -314,13 +315,12 @@ fn settle_model_item_inner(
                 };
                 let over = system.as_ref().and_then(|system| {
                     record
-                        .counterexample
-                        .as_ref()
+                        .counterexample()
                         .and_then(|found| found.over_binding.as_ref())
                         .zip(clause)
                         .and_then(|(instance, clause)| bound_over(system, clause, instance))
                 });
-                let output = match (system.as_ref(), record.counterexample.as_ref()) {
+                let output = match (system.as_ref(), record.counterexample()) {
                     (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
                         let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
                             Ok(wire) => wire,
@@ -647,14 +647,15 @@ where
                         outcome, settlement, owner,
                     )
                 };
-                let mut record = match record {
+                let record = match record {
                     Ok(record) => record,
                     Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
                 };
-                if let Some(error) = record.canonical_refusal.take() {
-                    return Ok(EngineReport::Refused(Refusal::Identity(error)));
-                }
-                let subject = record.counterexample.as_ref().and(native_over).map(|over| {
+                let record = match record.into_canonical() {
+                    Ok(record) => record,
+                    Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
+                };
+                let subject = record.counterexample().and(native_over).map(|over| {
                     Box::new(fsl_replay::outcome::ProtocolWire {
                         protocol,
                         over,
@@ -1139,7 +1140,7 @@ pub fn statistical_item<'a>(
                                 limit,
                                 value,
                                 ..
-                            }) = record.value.incomplete_cause()
+                            }) = record.value().incomplete_cause()
                             {
                                 super::accounting::reached(
                                     &mut accounting,

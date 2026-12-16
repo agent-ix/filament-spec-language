@@ -14,7 +14,10 @@ const DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M d
 #[trace("FR-1051-AC-43")]
 #[test]
 fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
-    use filament_contract_model::NativeJoinBudget;
+    use filament_contract_model::{
+        with_native_budget_observer, NativeBudgetEvent, NativeBudgetResource, NativeJoinBudget,
+        NativeJoinLocus, NativeJoinLocusSource,
+    };
     use filament_exact::Cancel;
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_analyze::zone_check::{
@@ -30,6 +33,7 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     };
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
     use fsl_route::reductions::{ObligationReductions, Reductions};
+    use std::cell::Cell;
     use std::sync::{Arc, Mutex};
 
     let world = crate::timed_world::world(&crate::timed_world::document(&["x"], &[]), "", DENSE);
@@ -58,7 +62,6 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         )
         .expect("original admitted witnesses");
     let cancel = Cancel::new();
-    let setup_work = budget.consumed().work;
     let prepared = PackageModelInput::of_item_inputs_cancellable(
         &bare,
         None,
@@ -69,7 +72,6 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         &mut budget,
     )
     .expect("original dense package tables");
-    let preparation_work = budget.consumed().work - setup_work;
     let prepared =
         prepared.with_reference_budget(Arc::new(Mutex::new(budget)), IdentityLimits::default());
     let PreparedTimedSource::Available(package_clock) = prepared
@@ -160,38 +162,62 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
         }),
         ..ItemSelection::default()
     }];
-    // One dispatcher charge identifies the selected item before building the
-    // already measured package input. The next operation is the selected
-    // timed-source read, with this invocation's original finite allowance.
-    let bound = preparation_work + 1;
-    let visits = std::cell::Cell::new(0);
-    let refusal = with_admitted_package_analyze(
-        PackageRun {
-            package: &bare,
-            package_bytes: bytes,
-            supply: fsl_replay::HandoffSupply {
-                dependencies: &[],
-                identities: &identity_bytes,
-                equality: Some(&equality_bytes),
-                definition_catalog: &catalog,
+    let visits = Cell::new(0);
+    let run = |budget| {
+        with_admitted_package_analyze(
+            PackageRun {
+                package: &bare,
+                package_bytes: bytes,
+                supply: fsl_replay::HandoffSupply {
+                    dependencies: &[],
+                    identities: &identity_bytes,
+                    equality: Some(&equality_bytes),
+                    definition_catalog: &catalog,
+                },
+                subject: SubjectSelection::default_over(source.snapshots),
+                binding: fsl_analyze::analyze::subject_binding(&source),
+                items: Some(&items),
+                engines: &engines,
+                limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+                budget,
+                certification: fsl_replay::CertificationPolicy::default(),
+                invocation: None,
+                source_observation: None,
             },
-            subject: SubjectSelection::default_over(source.snapshots),
-            binding: fsl_analyze::analyze::subject_binding(&source),
-            items: Some(&items),
-            engines: &engines,
-            limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-            budget: NativeJoinBudget::new(bound, u64::MAX).with_read_storage_limit(u64::MAX),
-            certification: fsl_replay::CertificationPolicy::default(),
-            invocation: None,
-            source_observation: None,
-        },
-        &crate::analyze_cli_support::Fr290,
-        &cancel,
-        |admitted| {
-            visits.set(visits.get() + 1);
-            admitted.execute().map(|_| ())
-        },
-    );
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+            |_| visits.set(visits.get() + 1),
+        )
+    };
+
+    const TIMED_SELECTION: NativeJoinLocus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "selected-timed-model-input",
+    };
+    thread_local! {
+        static FIRST_TIMED_WORK: Cell<Option<NativeBudgetEvent>> = const { Cell::new(None) };
+    }
+    fn observe(event: NativeBudgetEvent) {
+        if event.resource == NativeBudgetResource::Work && event.locus == Some(TIMED_SELECTION) {
+            FIRST_TIMED_WORK.with(|first| {
+                if first.get().is_none() {
+                    first.set(Some(event));
+                }
+            });
+        }
+    }
+    // Measure through the same route so claim selection and shared input
+    // preparation are included in the prefix that can be paid.
+    with_native_budget_observer(observe, || run(NativeJoinBudget::unlimited()))
+        .expect("funded package admission");
+    assert_eq!(visits.replace(0), 1);
+    let first = FIRST_TIMED_WORK
+        .take()
+        .expect("package admission charges the selected timed input");
+    assert!(first.admitted);
+    assert_eq!(first.amount, 1);
+    let bound = first.consumed_before;
+    let refusal = run(NativeJoinBudget::new(bound, u64::MAX).with_read_storage_limit(u64::MAX));
     assert_eq!(
         visits.get(),
         0,
@@ -208,13 +234,14 @@ fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
             denied,
             paid,
             locus,
-            ..
+            bound: reported_bound,
         },
     )) = stop.stop()
     else {
         panic!("expected a typed native first unpaid charge");
     };
-    assert_eq!(locus.form, "selected-timed-model-input");
+    assert_eq!(locus, TIMED_SELECTION);
+    assert_eq!(reported_bound, bound);
     assert_eq!(paid.work, bound);
     assert_eq!(denied.amount, 1);
 }

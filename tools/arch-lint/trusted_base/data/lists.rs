@@ -85,6 +85,8 @@ pub(super) const B11: &[&str] = &[
     "fsl_replay_spine::spine::lifecycle::select",
 ];
 pub(super) const B12_TYPE_ITEMS: &[&str] = &[
+    "fsl_replay_settle::settle::premise::TransferPremiseValue",
+    "fsl_replay_settle::settle::premise::PremiseDecision",
     "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
     "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
     "fsl_eval_kernel::automaton::capture_vector::CapturedLane",
@@ -139,6 +141,7 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::temporal::letters::UndefinedCause",
     "fsl_eval::temporal::outcome::TemporalOutcome",
     "fsl_eval::temporal::outcome::TemporalRefusal",
+    "fsl_eval::temporal::outcome::UndefinedEvaluation",
     "fsl_eval::simulation::reduction::ConstraintValue",
     "fsl_eval::simulation::protocol::ProtocolLoopProofFailure",
     "fsl_eval::smt::kind::SmtQueryKind",
@@ -236,6 +239,7 @@ pub(super) const B15_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B12: &[&str] = &[
+    "fsl_replay_engine::source_finite_subject::profile_reads",
     "fsl_replay_base::proof_result::subject_universes::bind_universes",
     "fsl_replay_base::proof_result::subject_universes::check_universes",
     "fsl_replay_base::proof_result::subject_universes::unique_source_population",
@@ -304,6 +308,7 @@ pub(super) const B13: &[&str] = &[
     "fsl_eval::automaton::policy_native::retain_complete_plan_actions",
     "fsl_eval::automaton::policy_native::retain_policy_trace",
     "fsl_eval::semantic_incomplete::snapshot",
+    "fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions",
     "fsl_eval::value::collections::ValueCollectionHalt::from",
     "fsl_eval::value::collections::retain_accumulator",
     "fsl_eval::value::collections::sum_exact",
@@ -638,6 +643,10 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::clause", "C-3"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::subjects", "C-3"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::instance", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::value", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::transfer_context", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::matches_original", "C-3"),
+    ("fsl_replay_settle::settle::premise::PremiseDecision::request_index", "C-3"),
     ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceSettlement::observation", "C-3"),
     ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceSettlement::into_observation", "C-3"),
     ("fsl_replay_certificate_check::model_check::replay::observations::ModelTraceReplayResult::settlement", "C-3"),

@@ -699,6 +699,18 @@ struct QueryFrame<'e> {
     source: Option<(NodeDraft, Slot, Arc<CollectionType>)>,
 }
 
+#[implements("FSpec-FR-772-AC-5")]
+fn clock_collection_consumer(frame: Option<&Frame<'_, '_>>) -> bool {
+    match frame {
+        Some(Frame::Unary(frame)) => matches!(frame.form, Unary::Size(_)),
+        Some(Frame::Query(frame)) => {
+            frame.source.is_none()
+                && matches!(frame.query, BinderQuery::Forall | BinderQuery::Exists)
+        }
+        _ => false,
+    }
+}
+
 /// `fold<A>(acc, x in c: step, identity: i)` or `reduce<A>(acc, x in c:
 /// step)`.
 struct AccumulateFrame<'e> {
@@ -1369,6 +1381,11 @@ impl<'a> Typer<'a> {
         let ExprNode::Field { operand, field, .. } = expression.node() else {
             return Ok(None);
         };
+        if !self.scope.clock_places.iter().any(|(_, path, _)| {
+            matches!(path.as_slice(), [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(_)] if name == field)
+        }) {
+            return Ok(None);
+        }
         let owner_expression = expression.at(*operand);
         let owner = match owner_expression.node() {
             ExprNode::SelfRef => self.self_reference(location).ok(),
@@ -1389,7 +1406,7 @@ impl<'a> Typer<'a> {
     /// The loop: descend into the next goal, or hand the node just typed to
     /// the frame below; the node no frame waits on is the root's.
     #[implements("FR-013-AC-3")]
-    #[implements("FSpec-FR-006-AC-5")]
+    #[implements("FSpec-FR-006-AC-5", "FSpec-FR-772-AC-5")]
     fn run<'e, 'r>(&mut self, goal: Goal<'e, 'r>) -> Result<NodeDraft, SemanticCheckRefusal>
     where
         'a: 'r,
@@ -1416,6 +1433,12 @@ impl<'a> Typer<'a> {
                     }
                 }
                 Step::Typed(typed) => {
+                    if matches!(typed.kind, NodeKind::PlaceReference { .. })
+                        && matches!(typed.value_type, ValueType::Collection(_))
+                        && !clock_collection_consumer(frames.last())
+                    {
+                        return Err(ineligible(&typed.location));
+                    }
                     self.admit_unit_bounds(&typed)?;
                     match frames.pop() {
                         None => return Ok(typed),
@@ -1922,6 +1945,9 @@ impl<'a> Typer<'a> {
     where
         'a: 'r,
     {
+        if self.scope.authoring.is_some() {
+            self.observe_scope(expression.node(), &location);
+        }
         let typed = match expression.node() {
             ExprNode::Boolean(value) => node(
                 NodeKind::Literal(CheckedLiteral(Value::Boolean(*value))),
@@ -2090,6 +2116,9 @@ impl<'a> Typer<'a> {
                     }
                     Err(refusal) => Err(refusal),
                 };
+                if self.scope.authoring.is_some() {
+                    self.observe_name(name, &resolved);
+                }
                 // FR-391 "Resolution": in a population position an `M::X`
                 // that names no population (a type such as `M::Counter`
                 // included) is missing at its second segment.
@@ -2387,7 +2416,8 @@ impl<'a> Typer<'a> {
                 let (key, declared) = self
                     .record_declaration(&name.name, &location)
                     .map_err(|refusal| qualified_name_refusal(refusal, name))?;
-                return Self::record_step(
+                self.observe_record_constructor(name, &key, &location);
+                return self.record_step(
                     Box::new(RecordFrame {
                         record: expression,
                         key,
@@ -2761,6 +2791,7 @@ impl<'a> Typer<'a> {
         Ok(Step::Typed(typed))
     }
 
+    #[implements("FSpec-FR-772-AC-5")]
     fn infer_field<'e, 'r>(
         &mut self,
         expression: ExprRef<'e>,
@@ -2773,6 +2804,13 @@ impl<'a> Typer<'a> {
     where
         'a: 'r,
     {
+        if !clock_collection_consumer(frames.last())
+            && self
+                .clock_collection_operand(expression, &location)?
+                .is_some()
+        {
+            return Err(ineligible(&location));
+        }
         if !self.in_state_clause() {
             if let Some(depth) = self.indexed_clock_place_selector_depth(expression) {
                 let selector = (0..depth)
@@ -2798,6 +2836,7 @@ impl<'a> Typer<'a> {
                 .and_then(|hyper| hyper.executions.get(&execution.name))
                 .and_then(|fields| fields.get(field))
             {
+                self.observe_execution_field(execution, *slot, *member_span, &location);
                 return Ok(Step::Typed(node(
                     NodeKind::Local(*slot),
                     value_type.clone(),
@@ -2812,11 +2851,18 @@ impl<'a> Typer<'a> {
                 .and_then(|hyper| hyper.finite_traces.get(&execution.name))
                 .and_then(|fields| fields.get(field))
             {
+                self.observe_finite_field(execution, field, *member_span, &location);
                 return Ok(Step::Typed(node(
                     NodeKind::Local(*slot),
                     value_type.clone(),
                     &location,
                 )));
+            }
+            if self.scope.authoring.is_some() && self.hyper.as_ref().is_some_and(|hyper|
+                hyper.finite_traces.contains_key(&execution.name)
+                    || hyper.executions.contains_key(&execution.name))
+            {
+                self.observe_missing_record_field(*member_span);
             }
         }
         if let ExprNode::Deref(reference) = operand.node() {
@@ -3012,14 +3058,26 @@ impl<'a> Typer<'a> {
                 let application = match resolve_target(self, &name.name, &location, || {
                     Application::resolve(self, &name.name, arity, hint.as_deref(), &location)
                 })
-                .map_err(|refusal| qualified_name_refusal(refusal, name))?
-                {
+                .map_err(|refusal| {
+                    if self.scope.authoring.is_some() {
+                        self.observe_missing_call(name, &refusal);
+                    }
+                    qualified_name_refusal(refusal, name)
+                })? {
                     ResolvedTarget::UnionMember(member) => {
                         member.admit_shape(Some(arity), &location)?;
                         Callee::Union(member)
                     }
                     ResolvedTarget::Value(application) => Callee::Value(application),
                 };
+                if self.scope.authoring.is_some() {
+                    self.observe_application(name, |state| match &application {
+                        Callee::Union(member) => Some(member.authoring_target()),
+                        Callee::Value(application) => {
+                            application.authoring_target(self, &name.name, state)
+                        }
+                    });
+                }
                 if let Callee::Value(application) = &application {
                     if let Some(target) = application.pending_dependency_target() {
                         self.record_dependency_reference(
@@ -3669,6 +3727,7 @@ impl<'a> Typer<'a> {
     /// value to check, or build the record once every initializer is
     /// admitted.
     fn record_step<'e, 'r>(
+        &self,
         mut frame: Box<RecordFrame<'e, 'r>>,
         frames: &mut Vec<Frame<'e, 'r>>,
     ) -> Result<Step<'e, 'r>, SemanticCheckRefusal> {
@@ -3684,14 +3743,23 @@ impl<'a> Typer<'a> {
                 }
                 FieldInitializer::Null => frame.location.clone(),
             };
-            let admitted = Self::record_field(
+            let (index, value) = Self::record_field(
                 frame.declared,
                 &mut frame.supplied,
                 field,
                 initializer,
                 &field_location,
             )?;
-            if let Some((index, value_type, value)) = admitted {
+            if self.scope.authoring.is_some() {
+                if let ExprNode::Record { name, .. } = frame.record.node() {
+                    self.observe_record_initializer(
+                        (name, &frame.key),
+                        (frame.declared, fields),
+                        (index, frame.next - 1, initializer),
+                    );
+                }
+            }
+            if let Some((value_type, value)) = value {
                 let expression = frame.record.at(value);
                 frame.awaiting = Some(index);
                 frames.push(Frame::Record(frame));
@@ -4204,7 +4272,7 @@ impl<'a> Typer<'a> {
                         *slot = Some(RecordSlot::<NodeId>::Present(self.push(typed)));
                     }
                 }
-                Self::record_step(frame, frames)
+                self.record_step(frame, frames)
             }
             Frame::Collection(mut frame) => {
                 frame.typed.push(self.push(typed));
@@ -4273,6 +4341,7 @@ impl<'a> Typer<'a> {
                 } = *frame;
                 let (operation_index, operation) =
                     self.dispatch_operation(&typed, member, arguments.len(), &location)?;
+                self.observe_dispatch(&typed.value_type, operation, arguments.len(), &location);
                 let count = arguments.len();
                 self.dispatch_arguments(
                     Box::new(DispatchArgumentsFrame {

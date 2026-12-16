@@ -27,13 +27,11 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::{model::ReferenceBudget, protocol::ProtocolTransition};
 use fsl_package::UseEmissionBudget;
 use fsl_package_base::PackageProvision;
-use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_base::{
     bounds::ReplayLimits,
     certificate::subject::vocabulary::ModelTraceSubject,
     model_check::{
-        counterexample::TemporalCounterexample,
-        replay::vocabulary::ProtocolTraceSubject,
+        counterexample::TemporalCounterexample, replay::vocabulary::ProtocolTraceSubject,
     },
     result::ReplayResult,
     target::ModelSubjectTarget,
@@ -42,6 +40,8 @@ use fsl_replay_base::{
 use fsl_replay_certificate_check::execute::recompile::{
     recompile_with_temporal_selections_and_counter, NoopParseCallCounter,
 };
+use fsl_replay_certificate_check::model_check::replay::ModelTraceReplayResult;
+use fsl_replay_certificate_check::request::ReplayRequest;
 use fsl_replay_certificate_check::{
     certificate::closed_form::{
         check::{CertificateRefusal, ClaimTriple, ClosedFormResult},
@@ -59,11 +59,10 @@ use fsl_replay_certificate_check::{
 use fsl_replay_spine::spine::{self, DependencyInput};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
-use fsl_replay_certificate_check::model_check::replay::ModelTraceReplayResult;
 use std::borrow::Borrow;
 use std::ops::ControlFlow;
 
-use crate::probability_certificate::{ProbabilityWork, ProbabilityTask};
+use crate::probability_certificate::{ProbabilityTask, ProbabilityWork};
 
 impl ProbabilityWork<'_, '_> {
     /// Execute the checker-selected operation once with the production writer.
@@ -340,6 +339,7 @@ pub fn replay_model_graph(
             NO_TEMPORAL_SELECTIONS,
             provision,
             expected,
+            None,
             reference_budget,
             identity,
             replay_limits,
@@ -372,6 +372,7 @@ pub fn replay_model_graph_with_temporal_selections(
             temporal_clock_selections,
             provision,
             expected,
+            None,
             reference_budget,
             identity,
             replay_limits,
@@ -386,6 +387,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
     evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
+    expected_over: Option<Option<&filament_exact::ObjectReference>>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
@@ -405,6 +407,7 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections(
             temporal_clock_selections,
             provision,
             expected,
+            expected_over,
             reference_budget,
             identity,
             replay_limits,
@@ -429,9 +432,10 @@ pub fn check_closed_form(
     )
 }
 
-type ProbabilityStepCheck<'a, I, E> = fn(
-    SourcePhase<I, probability::CompiledProbability<'a>>,
-) -> Result<ControlFlow<CertificateCheck, probability::ProbabilityPreparation<'a>>, E>;
+type ProbabilityStepCheck<'a, I, E> =
+    fn(
+        SourcePhase<I, probability::CompiledProbability<'a>>,
+    ) -> Result<ControlFlow<CertificateCheck, probability::ProbabilityPreparation<'a>>, E>;
 
 fn run_probability<'a, I, E: From<ProbabilitySourceError>>(
     input: I,

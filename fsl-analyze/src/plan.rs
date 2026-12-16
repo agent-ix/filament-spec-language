@@ -407,9 +407,10 @@ pub struct PlanConsumers {
     pub seed: Vec<String>,
     /// Each `model_based_test` step whose claim's subject is a state model.
     pub max_trace_length: Vec<String>,
-    /// Each `model_based_test` step with a generation root or an operation
-    /// result of no finite bound (FSpec FR-190 "Value domains").
+    /// Each tester that requires the value bound.
     pub max_value_bits: Vec<String>,
+    /// A tester whose generation domain is unsupported independently of the bound.
+    pub allows_unused_value_bits: bool,
 }
 
 /// The steps of `plan` that consume each request input, admitting each
@@ -462,14 +463,30 @@ pub fn plan_consumers(
         if !state_subject {
             continue;
         }
-        match fsl_eval::simulation::model::ModelSystem::over_model(
-            crate::analyze::request::simulation(&input, binding, limits),
-            &node.domain.package,
-        ) {
+        use fsl_eval::simulation::model::{ModelBasedTestValueBits, ModelSystem};
+        let bounded_tester = tester && node.bound.is_some();
+        let simulation = crate::analyze::request::simulation(&input, binding, limits);
+        let system = if bounded_tester {
+            ModelSystem::for_model_based_test_in_model(simulation, &node.domain.package)
+        } else {
+            ModelSystem::over_model(simulation, &node.domain.package)
+        };
+        match system {
             Ok(system) => {
                 admitted_initial |= !binding.initial.is_empty();
-                if tester && consumes_value_bits(&system)? {
-                    consumers.max_value_bits.push(node.name.clone());
+                if bounded_tester {
+                    let bound = system
+                        .model_based_test_value_bits()
+                        .map_err(StageFailure::Fault)?;
+                    match bound {
+                        ModelBasedTestValueBits::Required => {
+                            consumers.max_value_bits.push(node.name.clone());
+                        }
+                        ModelBasedTestValueBits::Unsupported => {
+                            consumers.allows_unused_value_bits = true;
+                        }
+                        ModelBasedTestValueBits::Unused => {}
+                    }
                 }
             }
             Err(cause) if !binding.initial.is_empty() => {
@@ -626,8 +643,8 @@ fn model_based_test(
     cancel: &Cancel,
 ) -> Result<PlanDisposition, StageFailure<PlanRefusal>> {
     use fsl_eval::simulation::model::{
-        run_model_based_test, ModelBasedTestEvidence, ModelBasedTestRequest, ModelBasedTestSubject,
-        NativeAdmission,
+        run_model_based_test, run_model_based_test_in_model, ModelBasedTestEvidence,
+        ModelBasedTestRequest, ModelBasedTestSubject, NativeAdmission,
     };
     let not_run = |code, cause, member| PlanDisposition {
         status: PlanStatus::Unsupported,
@@ -705,7 +722,20 @@ fn model_based_test(
         PlanPackage::Package(package) => package.model.prepare_model_based_target(&request),
         PlanPackage::Source(_) => Ok(()),
     };
-    let record = match prepared.and_then(|()| run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel)) {
+    let result = prepared.and_then(|()| {
+        if state_subject {
+            run_model_based_test_in_model(
+                plan.tester(),
+                &request,
+                &node.domain.package,
+                &NativeAdmission,
+                cancel,
+            )
+        } else {
+            run_model_based_test(plan.tester(), &request, &NativeAdmission, cancel)
+        }
+    });
+    let record = match result {
         Ok(record) => record,
         Err(fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refusal)) => {
             // The entry refused the request before any case ran: a refusal
@@ -820,6 +850,7 @@ impl Execution<'_> {
             let record = crate::analyze::document::settle_plan_step(
                 crate::analyze::document::PlanStep {
                     input: package.model, bytes: package.bytes, supply: package.supply,
+                    composition_budget: &self.plan.budget.0,
                     binding, node, claim: self.plan.selected(node).0,
                     declaring, declaration, callable,
                     index: RequestIndex::new(index), backend: inputs.backend.clone(),
@@ -1291,23 +1322,6 @@ fn simulate(
     })
 }
 
-// FR-190's class S is distinct from requires-bound: a population without
-// a maximum consumes an admitted universe, and declared finite scalar
-// domains never consume max_value_bits. This classifies inputs only; it
-// does not generate cases or implement the FR-752 tester.
-fn consumes_value_bits(
-    system: &fsl_eval::simulation::model::ModelSystem<'_>,
-) -> Result<bool, StageFailure<PlanRefusal>> {
-    types_consume_value_bits(
-        system
-            .generation_domains()
-            .into_iter()
-            .map(|(_, _, ty)| ty)
-            .collect(),
-        system.input().types,
-    )
-}
-
 fn value_clause_consumes_bits(
     package: &CheckedPackage,
     clause: &filament_exact::NodeKey,
@@ -1345,68 +1359,8 @@ fn types_consume_value_bits(
     roots: Vec<filament_exact::ValueType>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
 ) -> Result<bool, StageFailure<PlanRefusal>> {
-    use filament_exact::ValueType;
-    use filament_semantic_value::declaration::CompositeShape;
-    let mut pending: Vec<_> = roots.into_iter().map(|ty| (ty, Vec::new())).collect();
-    while let Some((ty, mut path)) = pending.pop() {
-        match &ty {
-            ValueType::Integer
-            | ValueType::Quantity(_)
-            | ValueType::String
-            | ValueType::Bytes
-            | ValueType::JsonObject => return Ok(true),
-            ValueType::Option(payload) => pending.push(((**payload).clone(), path)),
-            ValueType::Collection(collection) => {
-                if collection.bound().is_none() {
-                    return Ok(true);
-                }
-                pending.push((collection.element().clone(), path));
-            }
-            ValueType::Map(map) => {
-                if map.bound().is_none() {
-                    return Ok(true);
-                }
-                pending.push((map.key().clone(), path.clone()));
-                pending.push((map.values().clone(), path));
-            }
-            ValueType::Composite(key) => {
-                if path.contains(key) {
-                    return Ok(true);
-                }
-                path.push(key.clone());
-                let declaration = types
-                    .composite(key.clone())
-                    .ok_or_else(|| plan_fault("generation-composite-missing"))?;
-                let members: Vec<_> = match declaration.shape() {
-                    CompositeShape::Record(fields) => fields
-                        .iter()
-                        .map(|field| field.value_type().clone())
-                        .collect(),
-                    CompositeShape::Tuple(positions) => positions.clone(),
-                    CompositeShape::Union(members) => members
-                        .iter()
-                        .flat_map(|member| member.positions().iter().cloned())
-                        .collect(),
-                };
-                pending.extend(members.into_iter().map(|ty| (ty, path.clone())));
-            }
-            ValueType::Boolean
-            | ValueType::Int(_)
-            | ValueType::Rational(_)
-            | ValueType::Decimal(_)
-            | ValueType::Float(_)
-            | ValueType::Text(_)
-            | ValueType::CarriedQuantity(_)
-            | ValueType::BoundedQuantity(_)
-            | ValueType::Uuid
-            | ValueType::Timestamp
-            | ValueType::Enum(_)
-            | ValueType::Reference(_)
-            | ValueType::ClockReference
-            | ValueType::Population(_) => {}
-        }
-    }
-    Ok(false)
+    fsl_eval::simulation::model::model_based_test_types_need_value_bits(roots, types)
+        .map_err(StageFailure::Fault)
 }
 
 /// The legacy preflight cause; native execution refusals retain their typed source.
@@ -1424,6 +1378,8 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::TaskReplay(_)
         | crate::analyze::AnalyzeRefusal::TaskCounterexampleWire(_)
         | crate::analyze::AnalyzeRefusal::ProviderOutputAdmission(_)
+        | crate::analyze::AnalyzeRefusal::ContractOutputAdmission(_)
+        | crate::analyze::AnalyzeRefusal::ContractTerminalRetention { .. }
         | crate::analyze::AnalyzeRefusal::ReplayMaterialization(_)
         | crate::analyze::AnalyzeRefusal::ModelMetadataRetention { .. }
         | crate::analyze::AnalyzeRefusal::RefinementMetadataRetention { .. }
@@ -1434,6 +1390,7 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::FiniteReplayRetention { .. }
         | crate::analyze::AnalyzeRefusal::FiniteReplaySourcePhase(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetention { .. }
+        | crate::analyze::AnalyzeRefusal::ClosedFormClaim(_)
         | crate::analyze::AnalyzeRefusal::ClosedFormRetentionInvariant { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificationPhase(_)
         | crate::analyze::AnalyzeRefusal::ProtocolCertificationPhase(_)
@@ -1442,6 +1399,11 @@ fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'s
         | crate::analyze::AnalyzeRefusal::ModelSettlement(_)
         | crate::analyze::AnalyzeRefusal::CertificateRetention { .. }
         | crate::analyze::AnalyzeRefusal::HybridCertificateRetention { .. }
+        | crate::analyze::AnalyzeRefusal::HybridTerminalRetention { .. }
+        | crate::analyze::AnalyzeRefusal::InterfaceMismatchRetention { .. }
+        | crate::analyze::AnalyzeRefusal::InterfaceMismatchPackage { .. }
+        | crate::analyze::AnalyzeRefusal::ComponentRefutation(_)
+        | crate::analyze::AnalyzeRefusal::InterfaceMismatchLedger
         | crate::analyze::AnalyzeRefusal::StateGraphAdmission { .. }
         | crate::analyze::AnalyzeRefusal::GraphStopRetention { .. }
         | crate::analyze::AnalyzeRefusal::ZoneSourceKey { .. }

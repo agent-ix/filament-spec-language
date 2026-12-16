@@ -7,7 +7,8 @@ use crate::{
     ClockDeclarations, TimedNodeMetadata,
 };
 use filament_contract_model::{
-    CheckedNodeOwner, CheckedOccurrence, CheckedSourceMapEntry, CheckedSourceRegion,
+    CheckedNodeOwner, CheckedOccurrence, CheckedSemanticNodeV2, CheckedSourceMapEntry,
+    CheckedSourceRegion, CheckedTerm,
 };
 use fsl_semantics::source::TimedModelDraft;
 use ix_trace_rs::implements;
@@ -21,6 +22,74 @@ type TimedPlaceTables = (
     BTreeMap<CheckedNodeId, ClockId>,
     BTreeSet<CheckedNodeId>,
 );
+
+type TimedGraphIndexes = (BTreeMap<NodeKey, CheckedNodeId>, Vec<NodeKey>);
+
+/// Index original graph identities and the clock places selected by a size term.
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub(super) fn graph_indexes(
+    graph_nodes: &BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2>,
+    keys: &fsl_package_base::wire_id::WireGraph,
+    preparation: &mut InputPreparation<'_>,
+    failure: impl Fn() -> BareTimedModelFailure,
+) -> Result<TimedGraphIndexes, BareTimedModelFailure> {
+    let mut graph_ids_by_key = std::collections::BTreeMap::new();
+    let mut clock_size_places = Vec::new();
+    for node in graph_nodes.values() {
+        let key = keys
+            .try_key_native(&node.node_id, preparation)
+            .map_err(|_| {
+                preparation
+                    .first_stop()
+                    .map(BareTimedModelFailure::Stopped)
+                    .unwrap_or_else(&failure)
+            })?;
+        preparation
+            .storage(
+                1,
+                std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128,
+            )
+            .map_err(BareTimedModelFailure::Stopped)?;
+        graph_ids_by_key.insert(key, node.node_id.clone());
+        let CheckedTerm::Application { operation, arguments, .. } = &node.body else {
+            continue;
+        };
+        if operation.identity() != Some("filament.op.collection.size") {
+            continue;
+        }
+        let [CheckedTerm::Reference { target: operand }] = arguments.as_slice() else {
+            continue;
+        };
+        let Some(CheckedTerm::Application { operation, arguments, .. }) =
+            graph_nodes.get(operand).map(|operand| &operand.body)
+        else {
+            continue;
+        };
+        if operation.identity() != Some("filament.op.option.slots") {
+            continue;
+        }
+        preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
+        let [CheckedTerm::Reference { target: template }, ..] = arguments.as_slice() else {
+            return Err(failure());
+        };
+        let place = keys.try_key_native(template, preparation).map_err(|_| {
+            preparation.first_stop().map(BareTimedModelFailure::Stopped).unwrap_or_else(&failure)
+        })?;
+        let bytes = std::mem::size_of::<NodeKey>();
+        preparation.storage(1, bytes as u128).map_err(BareTimedModelFailure::Stopped)?;
+        filament_exact::Reservation::reserve(preparation, bytes).map_err(|_| {
+            preparation.first_stop().map(BareTimedModelFailure::Stopped).unwrap_or_else(&failure)
+        })?;
+        clock_size_places.try_reserve_exact(1).map_err(|source| {
+            let original = fsl_package_base::wire_id::NativeWireGraphError::Allocation(source);
+            BareTimedModelFailure::SourceInput(Box::new(
+                crate::input_preparation::InputPreparationFailure::from(original).into(),
+            ))
+        })?;
+        clock_size_places.push(place);
+    }
+    Ok((graph_ids_by_key, clock_size_places))
+}
 
 pub(super) fn has_shared_expressions(
     occurrences: &[CheckedOccurrence],
@@ -315,20 +384,25 @@ impl BarePackage<'_> {
         root: &TimedModelNodes,
         model: &TimedModelDraft,
         declarations: &ClockDeclarations,
+        clock_size_places: &[filament_exact::NodeKey],
     ) -> Result<TimedPlaceTables, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let mut places = Vec::new();
         let mut place_clocks = std::collections::BTreeMap::new();
         let mut joined = BTreeSet::new();
         for clock in model.clocks() {
-            let template = declarations
-                .source()
-                .clock_template_rows(clock.path(), clock.resolved_path())
-                .map_err(|_| bad())?;
-            let origin = declarations
-                .source()
-                .clock_origin_rows(clock.path(), clock.resolved_path())
-                .map_err(|_| bad())?;
+            use filament_checked::model::timed::ClockPlaceStep;
+            let mapped = clock.path().iter().any(|step| {
+                matches!(step, ClockPlaceStep::Slot(shape) if shape.is_map())
+            });
+            let normalized = if mapped {
+                None
+            } else {
+                Some((
+                    declarations.source().clock_template_rows(clock.path(), clock.resolved_path()).map_err(|_| bad())?,
+                    declarations.source().clock_origin_rows(clock.path(), clock.resolved_path()).map_err(|_| bad())?,
+                ))
+            };
             let mut matching = Vec::new();
             for place in &root.clock_places {
                 if place.model != root.model {
@@ -336,9 +410,27 @@ impl BarePackage<'_> {
                         place.metadata.node_id.clone(),
                     ));
                 }
-                if declarations.clock_template(place).map_err(|_| bad())? == template
-                    && declarations.clock_origin(place).map_err(|_| bad())? == origin
-                {
+                let place_mapped = place.path.iter().any(|step| {
+                    matches!(step, crate::ClockPathStep::Slot { collection, .. } if collection == "map")
+                });
+                if mapped != place_mapped {
+                    continue;
+                }
+                let same = if let Some((template, origin)) = &normalized {
+                    declarations.clock_template(place).map_err(|_| bad())? == *template
+                        && declarations.clock_origin(place).map_err(|_| bad())? == *origin
+                } else {
+                    // A map slot has a checked key domain and cannot use the
+                    // positional ClockReference normalization. Its selected
+                    // size joins the original path and declaring member rows.
+                    let key = self.node_key(&place.metadata.node_id).ok_or_else(bad)?;
+                    if !clock_size_places.contains(&key) {
+                        continue;
+                    }
+                    let (path, rows) = crate::clock_authority::clock_rows(place).map_err(|_| bad())?;
+                    path == clock.path() && rows == clock.resolved_path()
+                };
+                if same {
                     matching.push(place);
                 }
             }

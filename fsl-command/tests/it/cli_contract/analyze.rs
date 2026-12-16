@@ -939,7 +939,10 @@ mod persisted_analyze {
         (case, vec![source_path, package_path])
     }
 
-    fn assert_supported_facts(facts: &command::AnalyzeFacts, expected: &str) {
+    fn assert_supported_facts<A>(
+        facts: &command::AnalyzeFacts<fsl_replay_base::proof_result::TerminalStorage<A>>,
+        expected: &str,
+    ) {
         assert!(!facts.contains_wall_time);
         assert_eq!(facts.records.len(), 1);
         assert_eq!(facts.origins, [Some(fsl_route::ProviderOrigin::Linked)]);

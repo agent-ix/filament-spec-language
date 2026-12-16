@@ -174,9 +174,10 @@ pub mod normalize {
 /// Admitted object/population environments and retained reference-origin observations.
 pub mod object_environment {
     pub use fsl_semantics_model::model::object_environment::{
-        visit_reference_origin_writes, ContextOriginIndex, FieldOriginIndex, ObjectEnvironment,
-        ObservedRead, PlacePresences, PopulationConflict, PopulationProvenance, ReadLog,
-        ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginComparison,
+        visit_reference_origin_writes, ClockSizeObservation, ClockSizeShape, ClockSlotKey,
+        ClockSlotObservation, ContextOriginIndex, FieldOriginIndex, ObjectEnvironment, ObservedRead,
+        PlacePresences, PopulationConflict, PopulationProvenance,
+        ReadLog, ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginComparison,
         ReferenceOriginIndexStorageSink, ReferenceOriginIndices, ReferenceOriginLocus,
         ReferenceOriginPrefix, ReferenceOriginProjectionError, ReferenceOriginStorageSink,
         ReferenceOriginWrites, ReferenceOrigins, StepPosition, UnavailableReferenceOrigin,
@@ -184,9 +185,11 @@ pub mod object_environment {
 }
 /// Admission of state snapshots, invocations and their model-bound observation records.
 pub mod observation {
+    pub use fsl_semantics_model::model::observation::ClockSnapshotShape;
     pub use fsl_semantics_model::model::observation::{
         admit_current_snapshot, admit_current_snapshot_with_provenance,
         admit_current_snapshot_with_views, admit_frame_invocation, admit_object_environment,
+        admit_prepared_frame_invocation,
         admit_observations, admit_protocol_reference_seeds, admit_record_sample,
         admit_trace_snapshot, admit_value_invariant_selection, admit_value_invariants_snapshot,
         admitted_population_document, allocation_failed_record, check_function_source_observation,
@@ -195,7 +198,7 @@ pub mod observation {
         function_source_pre_reference, normalization_limit_record, observation_admission,
         population_universe_for, unit_id_named, unit_name_of, write_environment_document,
         AdmissionFailure, AdmissionRecord, AdmissionUsage, AdmittedInvocation,
-        AdmittedObservations, AdmittedValueOrigins, AnchorKind, BundleKey, BundlePart,
+        AdmittedObservations, AdmittedValueOrigins, AnchorKind, BorrowedFrameFacts, BundleKey, BundlePart,
         BundleRefusal, ClauseFacts, ClauseSelection, ClauseSelectionInput, ContextSide,
         DocumentProvision, DocumentRef, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
         EnvironmentPopulation, FrameChange, FrameFacts, FrameVerdict, FrameWitness, Keyed,

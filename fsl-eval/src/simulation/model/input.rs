@@ -254,6 +254,7 @@ pub struct ModelCheckInput<'a> {
     pub source_packages: &'a [DomainPackage],
     /// The timed model of each time source, in time-source order (FR-230).
     pub timed_models: &'a [CheckedTimedModel],
+    package_clock_size_places: &'a [NodeKey],
     task_sets: &'a [filament_checked::model::task::CheckedTaskSets],
     /// The authenticated declaration table of the clock places, which a
     /// `Reference<Clock>` identity is validated and enumerated against;
@@ -363,6 +364,14 @@ impl<'a> ModelCheckInput<'a> {
             .map(|(budget, identity)| (budget, *identity))
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn operation_identity_limits(
+        &self,
+    ) -> filament_semantic_value::identity_limits::IdentityLimits {
+        self.reference_budget()
+            .map_or_else(super::identity_limits, |(_, identity)| identity)
+    }
+
     /// Attach the caller's untimed model-check work probe to every system
     /// constructed from this input. Ordinary builds have no observer field.
     #[cfg(feature = "engine-probe")]
@@ -390,6 +399,7 @@ impl<'a> ModelCheckInput<'a> {
             model_selections: graph.model_selections(),
             source_packages: CheckedPackage::source_packages(package),
             timed_models: graph.timed_models(),
+            package_clock_size_places: &[],
             task_sets: std::slice::from_ref(graph.task_sets()),
             clock_declarations: Some(package.clock_declaration_table()),
             time_sources: graph.time_sources(),
@@ -600,6 +610,14 @@ impl<'a> ModelCheckInput<'a> {
     /// (the SMT encoding); `None` on the package route.
     pub fn source_package(&self) -> Option<&'a CheckedPackage> {
         self.source
+    }
+
+    /// Checked places selected by a consuming size application on this route.
+    pub(super) fn clock_size_places(&self) -> impl Iterator<Item = &'a NodeKey> + '_ {
+        self.source_package()
+            .into_iter()
+            .flat_map(CheckedPackage::clock_size_places)
+            .chain(self.package_clock_size_places)
     }
 
     /// The original operation anchor and whether its frame has an implementation binding.
@@ -1219,6 +1237,7 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
+    clock_size_places: Vec<NodeKey>,
     timed_keys: std::borrow::Cow<'p, fsl_package_base::wire_id::WireGraph>,
     dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
     preparation_cancel: filament_exact::Cancel,
@@ -1269,9 +1288,7 @@ impl<'p> PackageModelInput<'p> {
                     form: "timed-model-input",
                 },
             );
-            self.timed_keys
-                .try_key_native(declaration, &mut preparation)
-                .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)
+            self.prepare_local_node_key(declaration, &mut preparation)
         };
         match &self.reference_budget {
             Some((original, _)) => {
@@ -1281,6 +1298,18 @@ impl<'p> PackageModelInput<'p> {
             }
             None => run(None).map_err(PendingPackageForm::from),
         }
+    }
+
+    /// Resolve an admitted local node under the caller's borrowed preparation
+    /// context, returning a native stop without allocating a model refusal.
+    pub fn prepare_local_node_key(
+        &self,
+        declaration: &CheckedNodeId,
+        preparation: &mut fsl_package_read::input_preparation::InputPreparation<'_>,
+    ) -> Result<NodeKey, fsl_package_read::input_preparation::InputPreparationFailure> {
+        self.timed_keys
+            .try_key_native(declaration, preparation)
+            .map_err(fsl_package_read::input_preparation::InputPreparationFailure::from)
     }
 
     /// Read a probability form with the retained projection and original context.
@@ -1419,8 +1448,14 @@ impl<'p> PackageModelInput<'p> {
             })
     }
 
-    pub(in crate::simulation::model) fn model_test_cancel(&self) -> &filament_exact::Cancel {
+    /// The cancellation handle retained from the original package admission.
+    pub fn preparation_cancel(&self) -> &filament_exact::Cancel {
         &self.preparation_cancel
+    }
+
+    /// Borrow the actual preparation allowance after checking its original binding.
+    pub fn original_preparation_budget(&self) -> Option<&ReferenceBudget> {
+        self.reference_budget.as_ref().filter(|_| self.original_binding_valid())
     }
 
     pub(in crate::simulation::model) fn model_test_reference_budget(&self) -> Option<&ReferenceBudget> {
@@ -1905,8 +1940,8 @@ impl<'p> PackageModelInput<'p> {
         let (source_probabilistic, probability_facts) =
             package_probabilistic_model(&model, &operations, &probabilistic_nodes, claim_forms)
                 .map_err(PendingPackageForm::Probabilistic)?;
-        let (timed_models, time_sources) = if timed_trace {
-            (Vec::new(), Vec::new())
+        let (timed_models, time_sources, clock_size_places) = if timed_trace {
+            (Vec::new(), Vec::new(), Vec::new())
         } else {
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 native_budget.as_deref_mut(),
@@ -1919,10 +1954,11 @@ impl<'p> PackageModelInput<'p> {
             unavailable_sources
                 .direct_dense_tables(&model, &operations, &timed_keys, &mut preparation)
                 .map_err(pending_timed_model)
-                .map(|(tables, sources)| {
+                .map(|(tables, sources, clock_size_places)| {
                     (
                         tables.into_iter().map(|(model, _facts)| model).collect(),
                         sources,
+                        clock_size_places,
                     )
                 })?
         };
@@ -2044,6 +2080,7 @@ impl<'p> PackageModelInput<'p> {
             state_clauses,
             terminals,
             timed_models,
+            clock_size_places,
             timed_keys,
             dependency_keys: std::sync::Mutex::new(Vec::new()),
             preparation_cancel,
@@ -2486,6 +2523,7 @@ impl<'p> PackageModelInput<'p> {
                 .is_some_and(|(actual, owned)| std::sync::Arc::ptr_eq(actual, owned))
             && input.source_packages.is_empty()
             && std::ptr::eq(input.timed_models, self.timed_models.as_slice())
+            && std::ptr::eq(input.package_clock_size_places, self.clock_size_places.as_slice())
             && std::ptr::eq(input.task_sets, self.task_sets.as_slice())
             && input.clock_declarations.map(std::ptr::from_ref)
                 == self.clock_declarations.as_ref().map(std::ptr::from_ref)
@@ -2534,6 +2572,7 @@ impl<'p> PackageModelInput<'p> {
             model_selections: &self.model_selections,
             source_packages: &[],
             timed_models: &self.timed_models,
+            package_clock_size_places: &self.clock_size_places,
             task_sets: &self.task_sets,
             clock_declarations: self.clock_declarations.as_ref(),
             time_sources: &self.time_sources,

@@ -4,7 +4,7 @@
 use super::*;
 use crate::bare_term::BareStateClauseDeclaration;
 use filament_checked::model::timed::{CheckedUrgency, ClockElementBinding};
-use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm};
+use filament_contract_model::{CheckedSemanticNodeV2, CheckedTerm, StateForm};
 use fsl_semantics::source::UrgencyFacts;
 use fsl_semantics::source::{
     ConstraintEntry, GuardEntry, InvariantEntry, ResetsEntry, TimedModelDraft,
@@ -34,6 +34,48 @@ pub(super) struct TimedClauses<'a, 'p> {
     pub(super) graph_ids_by_key: &'a BTreeMap<filament_exact::NodeKey, CheckedNodeId>,
 }
 impl TimedClauses<'_, '_> {
+    /// The original clause's receiver and source index. A literal-selected
+    /// clock part already owns its exact data predicate, and the dense data
+    /// declarations needed to project the whole clause arrive later.
+    #[implements("FR-230-AC-69", "FR-940-AC-39")]
+    fn predicate_site(
+        &self,
+        clause_node: &filament_exact::NodeKey,
+        clause: &str,
+        literal_slots: bool,
+    ) -> Result<(usize, Option<&CheckedNodeId>), BareTimedModelFailure> {
+        if !literal_slots {
+            let original = self
+                .package
+                .project_state_clause(clause_node, clause)
+                .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
+            let receiver = original.binders().first().and_then(|key| self.graph_ids_by_key.get(key));
+            return Ok((original.owner_index(), receiver));
+        }
+        let bad = || BareTimedModelFailure::Unread(self.root.metadata.node_id.clone());
+        let identity = self.graph_ids_by_key.get(clause_node).ok_or_else(bad)?;
+        let declaration = self.graph_nodes.get(identity).ok_or_else(bad)?;
+        let CheckedTerm::Application { arguments, .. } = &declaration.body else {
+            return Err(bad());
+        };
+        let [CheckedTerm::Aggregate { members, .. }, ..] = arguments.as_slice() else {
+            return Err(bad());
+        };
+        let Some(CheckedTerm::Reference { target: receiver }) = members.first() else {
+            return Err(bad());
+        };
+        let index = crate::bare_term::declaration_index(
+            self.package.package(), identity, StateForm::StateClause.as_wire(),
+        )
+        .map_err(|original| {
+            BareTimedModelFailure::SourceInput(Box::new(
+                crate::input_preparation::InputPreparationFailure::from(original).into(),
+            ))
+        })?
+        .ok_or_else(bad)?;
+        Ok((index, Some(receiver)))
+    }
+
     #[implements("FR-940-AC-6", "FR-940-AC-39")]
     fn constraint(
         &self,
@@ -163,17 +205,15 @@ impl TimedClauses<'_, '_> {
         expression: &CheckedNodeId,
         clause_node: &filament_exact::NodeKey,
         clause: &str,
+        literal_slots: bool,
     ) -> Result<PredicateEntry, BareTimedModelFailure> {
         let package = self.package;
         let root = self.root;
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let graph_nodes = self.graph_nodes;
-        let graph_ids_by_key = self.graph_ids_by_key;
         let predicate = package.node_key(expression).ok_or_else(bad)?;
-        let state_clause = package
-            .project_state_clause(clause_node, clause)
-            .map_err(|error| BareTimedModelFailure::Selection(Box::new(error)))?;
-        let predicate_owner = (clause.to_owned(), state_clause.owner_index());
+        let (index, source_self) = self.predicate_site(clause_node, clause, literal_slots)?;
+        let predicate_owner = (clause.to_owned(), index);
         if !graph_nodes.contains_key(expression) {
             return Err(bad());
         }
@@ -208,11 +248,7 @@ impl TimedClauses<'_, '_> {
                     == Some("self")
         });
         if !has_self {
-            if let Some(source_self) = state_clause
-                .binders()
-                .first()
-                .and_then(|key| graph_ids_by_key.get(key))
-            {
+            if let Some(source_self) = source_self {
                 let node = graph_nodes.get(source_self).ok_or_else(bad)?;
                 let level = group_member(&node.body, "level")
                     .and_then(crate::protocol_view::integer)
@@ -293,7 +329,11 @@ impl TimedClauses<'_, '_> {
                 let data = if part.quantifier.is_some() {
                     None
                 } else {
-                    Some(self.predicate(&part.predicate, &clause_node, &clause)?)
+                    let literal_slots = root.constraints.iter().any(|constraint| {
+                        part.constraints.contains(&constraint.metadata.node_id)
+                            && matches!(&constraint.target, CheckedConstraintTarget::Place { slots, .. } if !slots.is_empty())
+                    });
+                    Some(self.predicate(&part.predicate, &clause_node, &clause, literal_slots)?)
                 };
                 let clocks = part
                     .constraints

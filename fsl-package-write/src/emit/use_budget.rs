@@ -199,6 +199,24 @@ impl UseEmissionBudget {
         })
     }
 
+    pub(super) fn traversal_refusal(
+        &mut self,
+        stop: filament_contract_model::CheckedTraversalBudgetError,
+        locus: SourceUseLocus,
+    ) -> EmitRefusal {
+        use filament_contract_model::CheckedTraversalBudgetError;
+        match stop {
+            CheckedTraversalBudgetError::Cancelled { cause, .. } => EmitRefusal::Cancelled { cause },
+            CheckedTraversalBudgetError::Exhausted { .. }
+            | CheckedTraversalBudgetError::ReadStorageExhausted { .. } => {
+                match self.with_state(|state| crate::NativeRowError::from_budget(&state.ledger)) {
+                    Some(error) => self.denied(error, locus),
+                    None => EmitRefusal::UseLocationInvariant { locus: Some(locus) },
+                }
+            }
+        }
+    }
+
     #[implements("FR-531-AC-68")]
 
     pub(super) fn consumed(&self) -> (u64, u64) {
@@ -383,6 +401,7 @@ fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
             SourceUseLocus::Record(_) => "use_locations.record",
             SourceUseLocus::SourceMap(_) => "use_locations.source_map",
             SourceUseLocus::OutputRow(_) => "use_locations.output_row",
+            SourceUseLocus::ModelAlias(_) => "identities.model_aliases",
             SourceUseLocus::CanonicalNode(_) => "use_locations.canonical_node",
         },
     }

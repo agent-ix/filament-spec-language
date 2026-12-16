@@ -620,7 +620,8 @@ pub(super) struct Walk<'s, 'a> {
     /// walk; their data and clock predicates are evaluated together there.
     pub(super) omitted_preconditions: Option<BTreeSet<filament_exact::NodeKey>>,
     pub(super) visitor_stopped: std::cell::Cell<bool>,
-    pub(super) plan_preparation_failure: RefCell<Option<super::PendingPackageForm>>,
+    /// First original native failure before the cursor returns its internal stop.
+    pub(super) plan_candidate_failure: RefCell<Option<super::NativeCandidateError>>,
     pub(super) retained_occurrences: std::cell::RefCell<filament_exact::Integer>,
 }
 
@@ -1064,7 +1065,8 @@ impl<'s, 'a> Walk<'s, 'a> {
             &clocks.values,
             &clocks.populations,
             &fund,
-        );
+        )
+        .with_tester_quantities(self.system.tester_quantities());
         let bits = match self
             .system
             .max_value_bits
@@ -2050,7 +2052,7 @@ fn walk_with_prepared_rows<'s, 'a>(
         candidate_visitor: None,
         omitted_preconditions: None,
         visitor_stopped: std::cell::Cell::new(false),
-        plan_preparation_failure: RefCell::new(None),
+        plan_candidate_failure: RefCell::new(None),
         retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
     }
 }
@@ -2071,6 +2073,13 @@ pub(super) fn visit_plan_candidates(
 ) -> Result<super::NativeCandidateVisit, super::NativeCandidateError> {
     let visitor = std::cell::RefCell::new(visitor);
     let mut walk = walk_of(system, state, None)?;
+    // Strict package replay retains the original request meter and signal.
+    let inherited_cancel = if cancel.is_none() {
+        system.plan_cancel_handle()
+    } else {
+        None
+    };
+    let cancel = cancel.or(inherited_cancel.as_ref());
     walk.cancel = system.evaluation_cancel(cancel);
     walk.candidate_visitor = Some(&visitor);
     walk.omitted_preconditions = timed_guards.map(|timed| {
@@ -2095,8 +2104,11 @@ pub(super) fn visit_plan_candidates(
     let mut budget = CandidateCount::visiting(cancel, system);
     for (declaring, name) in operations {
         let result = frames::visit_operation(&walk, declaring, name, &mut budget);
-        if let Some(original) = walk.plan_preparation_failure.borrow_mut().take() {
-            return Err(super::NativeCandidateError::Preparation(original));
+        if let Some(original) = walk.plan_candidate_failure.borrow_mut().take() {
+            return Err(original);
+        }
+        if let Some(cause) = budget.cancelled {
+            return Err(super::NativeCandidateError::Cancelled(cause));
         }
         match result {
             Ok(()) => {}
@@ -2357,6 +2369,18 @@ fn expand<'s>(
     walk.key_policy = key_policy;
     walk.post_presence = selection.post_presence;
     walk.clock_selectors = selection.clock_selectors;
+    if !system.clock_size_places.is_empty() {
+        if let Some(observations) = system.clock_size_observations(
+            state.state(),
+            walk.observation.environment.clock_slot_rows(),
+            key_policy,
+        )? {
+            walk.observation
+                .to_mut()
+                .environment
+                .set_clock_size_observations(observations);
+        }
+    }
     let mut budget = system.budget();
     budget.cancel = system
         .evaluation_cancel(cancel)

@@ -4,7 +4,7 @@
 //! clauses through FR-107.
 
 use filament_eval::{FamilyOutcome, FamilyResult};
-use filament_exact::{ObjectReference, Outcome, Value};
+use filament_exact::{Incomplete, ObjectReference, Outcome, Value};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, SelfKind};
@@ -12,9 +12,10 @@ use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, Se
 use ix_trace_rs::implements;
 
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
-use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, BROKEN};
+use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError, BROKEN};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
-use crate::value::{ClauseSetOutcome, OperationClause};
+use crate::value::{ClauseEvaluation, ClauseHost, ClauseSetOutcome, OperationClause};
+use fsl_foundation::QualifiedName;
 
 mod imported;
 pub(super) use imported::requires;
@@ -441,7 +442,9 @@ pub(super) fn operation_conjunction<
         let evaluation = clause
             .evaluate(observations, &mut walk.meter())
             .map_err(|_| stop(BROKEN))?;
-        walk.system.check_replay_evaluation(&evaluation.outcome)?;
+        if walk.candidate_visitor.is_none() {
+            walk.system.check_replay_evaluation(&evaluation.outcome)?;
+        }
         let name = || {
             format!(
                 "{:?} {:?}",
@@ -466,9 +469,7 @@ pub(super) fn operation_conjunction<
                 }
             }
             ClauseEvaluationVerdict::Undecided(ClauseOutcome::Incomplete(incomplete)) => {
-                return Err(exhausted(ExpansionLimit::EvaluationMeter(
-                    incomplete.limit_kind,
-                )));
+                return Err(contract_accounting_stop(walk, incomplete));
             }
             ClauseEvaluationVerdict::Undecided(outcome) => {
                 if let Some(stop) = outcome.allocation_stop() {
@@ -527,6 +528,20 @@ pub(super) fn conjunction(
         .zip(&observations)
         .map(|(info, observations)| (info.qualified.clone(), observations))
         .collect();
+    if walk.candidate_visitor.is_some() {
+        let package: &dyn ClauseHost = match walk.system.source_package() {
+            Some(source) => source,
+            None => walk.system.input().package_owner().ok_or_else(|| stop(BROKEN))?.package(),
+        };
+        let evaluation = crate::value::evaluate_plan_clause_set(
+            package,
+            &set,
+            walk.system.types,
+            &mut |evaluate| evaluate(&mut walk.meter()),
+        )
+        .map_err(|_| stop(BROKEN))?;
+        return conjunction_outcome(walk, clauses, evaluation.outcome, evaluation.results);
+    }
     let evaluation = walk
         .system
         .evaluator()
@@ -538,57 +553,64 @@ pub(super) fn conjunction(
             }
         })
         .map_err(|_| stop(BROKEN))?;
-    match evaluation.outcome {
+    conjunction_outcome(
+        walk,
+        clauses,
+        evaluation.outcome,
+        evaluation.results.into_iter().map(|entry| (entry.name, entry.evaluation)),
+    )
+}
+
+#[implements("FR-941-AC-16", "FR-1012-AC-19")]
+fn conjunction_outcome(
+    walk: &Walk<'_, '_>,
+    clauses: &[&ClauseInfo],
+    outcome: ClauseSetOutcome,
+    results: impl IntoIterator<Item = (QualifiedName, ClauseEvaluation)>,
+) -> Result<Conjunction, ExpansionStop> {
+    match outcome {
         ClauseSetOutcome::Incomplete => {
-            if walk.system.replay_denial.is_some() {
-                for entry in &evaluation.results {
-                    walk.system.check_replay_evaluation(&entry.evaluation.evaluation.outcome)?;
+            for (_, entry) in results {
+                if walk.candidate_visitor.is_none() && walk.system.replay_denial.is_some() {
+                    walk.system.check_replay_evaluation(&entry.evaluation.outcome)?;
+                }
+                if let FamilyOutcome::Evaluated(Outcome::Incomplete(original)) = entry.evaluation.outcome {
+                    return Err(contract_accounting_stop(walk, original));
                 }
             }
-            let counter = evaluation
-                .results
-                .iter()
-                .find_map(|entry| match &entry.evaluation.evaluation.outcome {
-                    FamilyOutcome::Evaluated(Outcome::Incomplete(incomplete)) => {
-                        Some(incomplete.limit_kind)
-                    }
-                    _ => None,
-                })
-                .ok_or_else(|| stop(BROKEN))?;
-            Err(exhausted(ExpansionLimit::EvaluationMeter(counter)))
+            Err(stop(BROKEN))
         }
         ClauseSetOutcome::True => Ok(Conjunction::True),
         ClauseSetOutcome::False => {
-            let entry = evaluation
-                .results
-                .iter()
-                .find(|entry| {
+            let (name, _) = results
+                .into_iter()
+                .find(|(_, entry)| {
                     matches!(
-                        &entry.evaluation.evaluation.outcome,
+                        &entry.evaluation.outcome,
                         FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(false)))
                     )
                 })
                 .ok_or_else(|| stop(BROKEN))?;
             let name = clauses
                 .iter()
-                .find(|info| info.qualified == entry.name)
+                .find(|info| info.qualified == name)
                 .map(|info| info.name.clone())
                 .ok_or_else(|| stop(BROKEN))?;
             Ok(Conjunction::False(name))
         }
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
-            for entry in evaluation.results {
+            for (qualified, entry) in results {
                 if let ClauseEvaluationVerdict::Undecided(outcome) = verdict(
-                    entry.evaluation.evaluation.outcome,
-                    entry.evaluation.evaluation.location.as_ref(),
+                    entry.evaluation.outcome,
+                    entry.evaluation.location.as_ref(),
                 ) {
                     if let Some(stop) = outcome.allocation_stop() {
                         return Err(stop);
                     }
                     let name = clauses
                         .iter()
-                        .find(|info| info.qualified == entry.name)
+                        .find(|info| info.qualified == qualified)
                         .map(|info| info.name.clone())
                         .ok_or_else(|| stop(BROKEN))?;
                     undecided.push((name, std::sync::Arc::new(outcome)));
@@ -597,4 +619,18 @@ pub(super) fn conjunction(
             Ok(Conjunction::Undecided(std::sync::Arc::new(undecided)))
         }
     }
+}
+
+#[implements("FR-941-AC-16", "FR-1012-AC-19")]
+fn contract_accounting_stop(walk: &Walk<'_, '_>, original: Incomplete) -> ExpansionStop {
+    let expansion = exhausted(ExpansionLimit::EvaluationMeter(original.limit_kind));
+    if walk.candidate_visitor.is_some() {
+        let cause = walk.cancel.as_ref().and_then(filament_exact::Cancel::tripped);
+        let failure = match cause {
+            Some(cause) => NativeCandidateError::Cancelled(cause),
+            None => NativeCandidateError::ContractAccounting(original),
+        };
+        walk.plan_candidate_failure.borrow_mut().get_or_insert(failure);
+    }
+    expansion
 }

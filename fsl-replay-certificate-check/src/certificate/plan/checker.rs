@@ -54,6 +54,9 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 #[implements("FR-1012-AC-19")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Cancelled(original)) => {
+            PlanStopCause::Cancelled(original)
+        }
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
             fsl_eval::automaton::AutomatonError::StateLimit { limit },
         )) => limit_reached(PlanLimit::MaxCheckWork, limit),
@@ -316,25 +319,10 @@ pub fn check_plan_certificate(
     if !std::ptr::eq(package, selection.package()) {
         return Err(invalid("plan inputs belong to another checked package"));
     }
-    let synthesis = package
-        .checker_record()
-        .syntheses()
-        .iter()
-        .zip(package.checker_record().synthesis_claims())
-        .find_map(|(synthesis, claim)| (claim.node() == selection.declaration()).then_some(synthesis))
-        .ok_or_else(|| invalid("the plan declaration is absent from its checked package"))?;
-    let policies = selection
-        .policies()
-        .iter()
-        .map(|claim| {
-            package
-                .checked()
-                .temporal_clauses()
-                .iter()
-                .find(|owned| owned.identity() == claim.node() && owned.claim() == claim.origin())
-                .ok_or_else(|| invalid("the policy occurrence is absent from its checked package"))
-        })
-        .collect::<Result<Vec<_>, _>>()?;
+    let (synthesis, policies) = {
+        let mut meter = ledger.meter();
+        checked_source_selection(package, selection, &mut meter, cancel)?
+    };
     let model = synthesis
         .grammar_model()
         .and_then(|alias| package.checked().model_package_identity(alias))
@@ -369,6 +357,72 @@ pub fn check_plan_certificate(
     check_with_rules(
         &system, &mut rules, lengths, transport, budget, cancel, plan_value,
     )
+}
+
+#[implements("FR-1051-AC-4", "FR-1011-AC-2", "FSpec-FR-806-AC-3")]
+fn checked_source_selection<'a>(
+    package: &'a fsl_package_base::CheckedPackage,
+    selection: &SourcePlanSelection<'_>,
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<(
+    &'a fsl_semantics::check::CheckedSynthesis,
+    Vec<&'a filament_checked::model::temporal::CheckedTemporalClauseNode>,
+), PlanCertificateCheckStop> {
+    let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
+    let mut synthesis = None;
+    for declared in package.checker_record().syntheses() {
+        source_selection_work(meter, cancel)?;
+        if std::ptr::eq(declared, selection.declaration()) {
+            synthesis = Some(declared);
+            break;
+        }
+    }
+    let synthesis = synthesis.ok_or_else(|| invalid("the plan declaration is absent from its checked package"))?;
+    let checked = package.checked();
+    let ValueType::Reference(grammar) = synthesis.grammar() else {
+        return Err(invalid("checked plan requires an object grammar"));
+    };
+    let grammar = checked.object_type_key(grammar)
+        .ok_or_else(|| invalid("the plan grammar has no checked model owner"))?;
+    let mut resolved = Vec::new();
+    fsl_eval::automaton::grow_policy_storage(&mut resolved, selection.policies().len(), meter)
+        .map_err(|original| stop_cause(original.into()))?;
+    for requested in selection.policies() {
+        let mut policy = None;
+        for original in checked.temporal_clauses() {
+            source_selection_work(meter, cancel)?;
+            if std::ptr::eq(original, *requested) {
+                policy = Some(original);
+                break;
+            }
+        }
+        let policy = policy.ok_or_else(|| invalid("the policy occurrence is absent from its checked package"))?;
+        let ValueType::Reference(over) = &policy.clause().over().1 else {
+            return Err(invalid("the policy over type is not an object of the plan's model"));
+        };
+        if !checked.object_type_key(over).is_some_and(|over| over.package == grammar.package) {
+            return Err(invalid("the policy over type is not an object of the plan's model"));
+        }
+        resolved.push(policy);
+    }
+    Ok((synthesis, resolved))
+}
+
+#[implements("FR-1051-AC-4", "FR-1011-AC-2")]
+fn source_selection_work(
+    meter: &mut filament_exact::Meter,
+    cancel: &Cancel,
+) -> Result<(), PlanCertificateCheckStop> {
+    use filament_exact::{Charge, ChargePoint, Integer};
+    use fsl_eval::automaton::PolicyStateError;
+    if cancel.poll() {
+        if let Some(cause) = cancel.cause() {
+            return Err(PlanStopCause::Cancelled(cause));
+        }
+    }
+    meter.charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::one()))
+        .map_err(|original| stop_cause(PolicyStateError::Accounting(original).into()))
 }
 
 /// Resolve the plan and all its claimed policy occurrences under this checker's
@@ -679,11 +733,39 @@ mod tests {
         profiles: &str,
         test: impl FnOnce(&ModelSystem<'_>, ModelSimState),
     ) {
+        with_system_packages(contract, identity, profiles, false, test);
+    }
+
+    fn with_system_packages(
+        contract: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        profiles: &str,
+        second_model: bool,
+        test: impl FnOnce(&ModelSystem<'_>, ModelSimState),
+    ) {
+        with_counter_subject(contract, identity, profiles, second_model, |_, system, initial| {
+            test(system, initial);
+        });
+    }
+
+    fn with_counter_subject(
+        contract: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        profiles: &str,
+        second_model: bool,
+        test: impl FnOnce(&ModelSimulationRequest<'_>, &ModelSystem<'_>, ModelSimState),
+    ) {
         let domain = filament_specification::published_file(
             "proposals/planning-v1/fixtures/counter/model.semantic-ir.json",
         )
         .expect("FSpec publishes the planning counter model");
-        let packages = fsl_model_intake::package_input([domain]).expect("the model package admits");
+        let other = second_model.then(|| {
+            std::str::from_utf8(domain).unwrap()
+                .replace("example/plan-counter", "example/other-counter")
+        });
+        let packages = fsl_model_intake::package_input(
+            std::iter::once(domain).chain(other.as_deref().map(str::as_bytes)),
+        ).expect("the model packages admit");
         let unit = format!(
             "language \"ix:native\" edition \"1-draft\";\n\
              profile v = \"filament.value.complete/v1\";\n\
@@ -755,7 +837,7 @@ mod tests {
         .into_bytes();
         let reference = document_reference(&snapshot).expect("snapshot reference");
         let snapshots = BTreeMap::from([(reference, snapshot)]);
-        let system = ModelSystem::new(ModelSimulationRequest {
+        let request = ModelSimulationRequest {
             input: fsl_eval::simulation::model::ModelCheckInput::source(&package),
             packages: &packages,
             snapshots: &snapshots,
@@ -791,7 +873,12 @@ mod tests {
                 },
                 emit: fsl_package_base::EmitLimits::fixture(),
             },
-        })
+        };
+        let system = if second_model {
+            ModelSystem::over_model(request.clone(), "example/plan-counter")
+        } else {
+            ModelSystem::new(request.clone())
+        }
         .expect("the model system admits")
         .with_identity_limits(identity);
         let initial = system
@@ -800,7 +887,7 @@ mod tests {
             .into_iter()
             .next()
             .expect("one initial state");
-        test(&system, initial);
+        test(&request, &system, initial);
     }
 
     fn make_rules(system: &ModelSystem<'_>) -> EmptyRules {
@@ -813,6 +900,184 @@ mod tests {
         EmptyRules {
             operations: operations.into(),
         }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-18")]
+    fn checker_weighted_cells_ignore_zero_mass_and_require_every_positive_draw() {
+        use fsl_eval::simulation::model::TimedSystem;
+
+        use super::super::weighted_timed::Timing;
+
+        with_system_identity(
+            "dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
+             post Advance using v on M::Counter::inc { self.value = 2 }",
+            Default::default(),
+            "profile timing = \"filament.temporal.complete/v1\";\n",
+            |system, initial| {
+                let cancel = Cancel::new();
+                system.cancel_plan_with(&cancel);
+                system.share_evaluation_meter(system.meter_limits());
+                let timed = TimedSystem::new(system, "M").expect("the dense subject admits");
+                let (timing, root) = Timing::initial(&timed, &cancel, &initial, Vec::new())
+                    .expect("the checker derives the native root cell");
+                let increment = fsl_eval::simulation::model::declaration_identity_text(
+                    &filament_checked::key::DeclarationKey {
+                        package: "example/plan-counter".to_owned(),
+                        node: "ix://example/plan-counter/Counter/inc".to_owned(),
+                    },
+                ).expect("the original operation identity encodes");
+                let mut action = system.actions_with_cancel(&initial, &cancel)
+                    .expect("native expansion runs")
+                    .expect("native draws decide")
+                    .into_iter()
+                    .find(|action| action.identity.operation == increment)
+                    .expect("inc is available at the original initial state");
+                assert_eq!(action.draws.len(), 1);
+                let mut missing = action.draws[0].clone();
+                missing.successors.clear();
+                missing.probability = Rational::from_integer(0_i64.into());
+                action.draws.push(missing);
+                let cells = timing.advance(&timed, &cancel, &root, 1, &[&action])
+                    .expect("the zero-weight draw needs no native successor");
+                assert_eq!(cells.len(), 1);
+                let zero = Some((filament_exact::Integer::zero(), false));
+                let nonnegative = (vec![zero.clone(), zero.clone(), None, zero], false);
+                assert!(timing.agrees(&timed, &cancel, &cells[0], &nonnegative)
+                    .expect("the checker reads the original unbounded interval"));
+                assert_eq!(cells[0].support.len(), 1);
+                let support = &cells[0].support[0];
+                assert_eq!(support.len(), 1);
+                assert_eq!(*support[0].probability, Rational::from_integer(1_i64.into()));
+                assert_eq!(support[0].predecessor, Some((0, 0)));
+                assert_eq!(support[0].states.len(), 2);
+
+                let half = Rational::new(1_i64.into(), 2_i64.into()).unwrap();
+                for draw in &mut action.draws {
+                    draw.probability = half.clone();
+                }
+                let cells = timing.advance(&timed, &cancel, &root, 1, &[&action])
+                    .expect("the checker completes the impossible support census");
+                assert!(cells.is_empty(), "a missing positive draw leaves no common cell");
+            },
+        );
+    }
+
+    #[trace("FR-1012-AC-15", "FR-327-AC-5")]
+    #[test]
+    fn independent_event_reader_preserves_undefined_before_window_and_after_truth() {
+        use fsl_eval::simulation::model::{read_prepared_plan_clause, ClauseSource};
+        use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
+        let profile = "profile positions = \"filament.temporal.event-position.false-extension/v1\";\n";
+        for (formula, expected) in [
+            ("eventually[1,1] holds(q(c.value - 1) >= 0)", Some(0)),
+            ("eventually[0,1] holds(q(c.value - 2) >= 0)", Some(1)),
+            ("always[0,1] holds(q(c.value - 2) > 0)", None),
+        ] {
+            let authored = format!(
+                "post Advance using v on M::Counter::inc {{ self.value = 2 }}\n\
+                 pre NoDouble using v on M::Counter::double {{ false }}\n\
+                 temporal P using positions over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }}\n"
+            );
+            with_system_identity(&authored, Default::default(), profile, |system, initial| {
+                let mut next_states = one_steps(system, &initial);
+                assert_eq!(next_states.len(), 1, "the authored inc post has exactly one successor");
+                let (_, next) = next_states.pop().expect("the authored inc reaches value 2");
+                let states = [initial, next];
+                let clause = &system.source_package().unwrap().checked().temporal_clauses()[0];
+                let mut meter = system.fresh_meter();
+                let instances = system.instances_with_meter(&clause.clause().over().1, &mut meter).unwrap();
+                let letters = system.prepare_plan_clause_letters(ClauseSource::Source(clause), &mut meter).unwrap();
+                let original = read_prepared_plan_clause::<RuleStop>(
+                    &letters, &instances, &states, true, &mut system.fresh_meter(),
+                ).unwrap();
+                let checked = super::super::event_window::read(
+                    &letters, &instances, &states, true, &mut system.fresh_meter(),
+                ).unwrap();
+                match (expected, original, checked) {
+                    (Some(position), TemporalOutcome::Undefined(original), TemporalOutcome::Undefined(checked)) => {
+                        assert_eq!(original.at, TemporalPosition::new(position));
+                        assert_eq!(checked, original);
+                    }
+                    (None, TemporalOutcome::Violated { at: original }, TemporalOutcome::Violated { at: checked }) => {
+                        assert_eq!(original, TemporalPosition::new(0));
+                        assert_eq!(checked, original);
+                    }
+                    other => panic!("the checker and native reader disagree for {formula}: {other:?}"),
+                }
+            });
+        }
+    }
+
+    #[trace("FR-1051-AC-4", "FR-1011-AC-2", "FSpec-FR-806-AC-3")]
+    #[test]
+    fn independent_source_selection_funds_ownership_before_copy_and_refuses_non_reference() {
+        use filament_exact::{CancelCause, ChargePoint, Integer, LimitKind, Meter};
+        use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+        use fsl_foundation::intake_limits::IntakeLimits;
+
+        use crate::certificate::subject::checked_subject;
+        let profiles = "profile t = \"filament.temporal.infinite-trace/v1\";\nprofile positions = \"filament.temporal.event-position.false-extension/v1\";\nmodel Other = \"example/other-counter\";\n";
+        let declarations = r#"type Lengths = Int[0,1];
+record Local { qty: Integer; }
+synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };
+temporal Good using t over (c: M::Counter) clock "model-steps" on origin { always holds(c.value >= 0) }
+temporal Different using t over (c: Other::Counter) clock "model-steps" on origin { always holds(c.value >= 0) }
+temporal NonReference using positions over (c: Local) clock "events" on origin { always[0,1] holds(c.qty >= 0) }
+"#;
+        with_counter_subject(declarations, Default::default(), profiles, true, |request, system, _initial| {
+            let package = system.source_package().unwrap();
+            let synthesis = &package.checker_record().syntheses()[0];
+            let policies = package.checked().temporal_clauses();
+            let policy = |name| policies.iter().find(|node| node.clause().name() == name).unwrap();
+            let subject = checked_subject(request, Vec::new()).expect("the source subject");
+            let direct = |selection: &PlanCertificateSelection<'_>, limits, cancel: &Cancel| {
+                check_plan_certificate(PlanCertificateCheckRequest {
+                    subject: &subject,
+                    selection,
+                    ledger: PlanLedger::from_original_meter(Meter::new(limits).with_cancel(cancel.clone())),
+                    transport: transport(Vec::new()),
+                    budget: Budget::from_settings(&IntakeLimits::default(), limits, cancel),
+                    cancel,
+                    plan_value: None,
+                }).expect_err("the requested selection must refuse before checking proof entries")
+            };
+            let good = [policy("Good"); 32];
+            let selected = SourcePlanSelection::new(package, synthesis, &good);
+            let limits = ScalarLimits { work_units: 0, ..system.meter_limits() };
+            let mut tiny = Meter::new(limits);
+            let stop = checked_source_selection(package, &selected, &mut tiny, &Cancel::new()).unwrap_err();
+            let PlanStopCause::NativeFailure(failure) = stop else {
+                panic!("the selection must retain its first original stop: {stop:?}");
+            };
+            let PlanSearchError::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) = *failure else {
+                panic!("the selection must retain its original charge: {failure:?}");
+            };
+            assert_eq!(original.limit_kind, LimitKind::WorkUnits);
+            assert_eq!(original.consumed, 0);
+            assert_eq!(original.next_charge, Integer::from(1_u64));
+            assert_eq!(original.charge_point, ChargePoint::ModelCandidate);
+            assert_eq!(tiny.consumed(LimitKind::ResultUnits), 0);
+
+            let cancel = Cancel::new();
+            cancel.cancel(CancelCause::Deadline);
+            let stop = checked_source_selection(package, &selected, &mut tiny, &cancel).unwrap_err();
+            assert!(matches!(stop, PlanStopCause::Cancelled(CancelCause::Deadline)));
+            let selected = PlanCertificateSelection::Source(selected);
+            assert!(matches!(direct(&selected, limits, &cancel), PlanStopCause::Cancelled(CancelCause::Deadline)));
+            assert!(matches!(direct(&selected, limits, &Cancel::new()),
+                PlanStopCause::NativeFailure(original) if matches!(&*original,
+                    PlanSearchError::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original))
+                    if original.limit_kind == LimitKind::WorkUnits && original.consumed == 0
+                        && original.charge_point == ChargePoint::ModelCandidate)));
+            for name in ["NonReference", "Different"] {
+                let refused = [policy(name)];
+                let invalid = PlanCertificateSelection::Source(SourcePlanSelection::new(package, synthesis, &refused));
+                let error = direct(&invalid, system.meter_limits(), &Cancel::new());
+                assert!(matches!(error, PlanStopCause::NativeFailure(failure)
+                    if matches!(&*failure, PlanSearchError::CheckerInput(reason) if reason.contains("over type"))), "{name}");
+            }
+        });
     }
 
     fn entry(
@@ -923,6 +1188,191 @@ mod tests {
         }
         entries[0] = root;
         transport(entries)
+    }
+
+    /// The same real native prefix leaves the goal undefined under either
+    /// window. The cut and terminal stutter calibrations carry the origin
+    /// capture across the switch from value 1 to value 2.
+    #[test]
+    #[trace("FR-1012-AC-15", "FSpec-FR-803-AC-5")]
+    fn independent_event_windows_preserve_undefined_on_both_original_routes() {
+        const DECLARATIONS: &str = r#"
+            type Lengths = Int[1,1];
+            post Advance using v on M::Counter::inc {
+                (pre(self.value) = 1 and self.value = 2)
+                or (pre(self.value) = 2 and self.value = 3)
+            }
+            pre NoDouble using v on M::Counter::double { false }
+            synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };
+            temporal Before using positions over (c: M::Counter) clock "model-steps" on origin {
+                capture start: Integer = c.value;
+                eventually[1,1] holds(q(c.value - start) = 0)
+            }
+            temporal After using positions over (c: M::Counter) clock "model-steps" on origin {
+                capture start: Integer = c.value;
+                eventually[0,2] holds(q(start + 1 - c.value) = 0)
+            }
+            temporal Stutter using positions over (c: M::Counter) clock "model-steps" on origin {
+                capture start: Integer = c.value;
+                eventually[2,2] holds(q(c.value) = 0 and c.value = 2 and start = 1)
+            }
+        "#;
+
+        for (last_enabled, terminal) in [(1, true), (2, false)] {
+            let declarations = format!(
+                "{DECLARATIONS}\npre IncEnabled using v on M::Counter::inc \
+                 {{ self.value <= {last_enabled} }}",
+            );
+            with_counter_subject(
+                &declarations,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+                "profile positions = \"filament.temporal.event-position.false-extension/v1\";\n",
+                false,
+                |request, system, initial| check_event_window_routes(request, system, initial, terminal),
+            );
+        }
+    }
+
+    fn check_event_window_routes(
+        request: &ModelSimulationRequest<'_>,
+        system: &ModelSystem<'_>,
+        initial: ModelSimState,
+        terminal: bool,
+    ) {
+        use std::sync::{Arc, Mutex};
+
+        use filament_contract_model::ClockConfiguration;
+        use filament_exact::{Origin, Role};
+        use filament_semantic_value::identity_limits::IdentityLimits;
+        use filament_semantic_value::provenance::OccurrenceKey;
+        use fsl_eval::simulation::model::{plan_ledger::PlanLedger, PackageModelInput};
+        use fsl_foundation::intake_limits::IntakeLimits;
+        use fsl_package_base::{EmitLimits, V2ReadLimits};
+        use fsl_package_read::equality_file::ReadEqualityRows;
+        use fsl_package_read::internal::package_admission::{
+            admit_checked_package_with_evidence, checked_package_evidence,
+        };
+        use fsl_package_read::source_read::{equality_witness, identity_rows};
+        use fsl_package_read::{BarePackage, BareSupply, ReadIdentityRows};
+        use fsl_package_write::{emit, temporal_clock_selection, EmitRequest};
+
+        use crate::certificate::subject::checked_subject;
+
+        let source = request.source_package().expect("the kernel-checked source unit");
+        let graph = source.checker_record();
+        let synthesis = graph.syntheses().iter().find(|item| item.name() == "Reach")
+            .expect("the checked Reach declaration");
+        let policy_nodes = source.checked().temporal_clauses();
+        let clocks: Vec<_> = graph.temporal_clause_facts().iter().map(|facts| {
+            temporal_clock_selection(
+                graph.source().clone(),
+                facts.span(),
+                ClockConfiguration::EventPosition { sequence_authority: "model-steps".into() },
+            )
+        }).collect();
+        let emission = emit(
+            source,
+            &EmitRequest {
+                temporal_selections: Some(&clocks),
+                ..EmitRequest::new(EmitLimits::fixture())
+            },
+        ).expect("the actual kernel-checked source, modulo function and policies emit");
+
+        let limits = V2ReadLimits::fixture();
+        let mut join = limits.native_join_budget();
+        let evidence = checked_package_evidence(request.packages, &BTreeMap::new())
+            .expect("the original model evidence");
+        let document = admit_checked_package_with_evidence(
+            emission.package().bytes(), &evidence, limits, &mut join,
+        ).expect("the strict package reader admits the emitted bytes");
+        let identity_bytes = identity_rows(&emission, &document, &mut join)
+            .expect("the original identity rows").to_bytes(&document).unwrap();
+        let equality_bytes = equality_witness(&emission, &document, &mut join)
+            .expect("the original equality rows").to_bytes(&document).unwrap();
+        let identities = ReadIdentityRows::read(&identity_bytes, &document, &mut join)
+            .expect("the strict package reader admits the identity file");
+        let equality = ReadEqualityRows::read(&equality_bytes, &document)
+            .expect("the strict package reader admits the equality file");
+        let bare = BarePackage::new(&document).with_supply(
+            BareSupply { identities: &identities, equality: Some(&equality) }, &mut join,
+        ).expect("the package admits its emitted witnesses");
+
+        let cancel = Cancel::new();
+        let scalar = request.limits.meter;
+        let package_owner = PackageModelInput::of_with_native_budget(
+            &bare, request.packages, request.limits.normalization, &cancel, Some(&mut join),
+        ).expect("the source-free package model input admits").with_reference_budget(
+            Arc::new(Mutex::new(join)), IdentityLimits::default(),
+        );
+        let package_request = ModelSimulationRequest {
+            input: package_owner.input(),
+            ..request.clone()
+        };
+        let source_subject = checked_subject(request, Vec::new()).expect("the source subject");
+        let package_subject = checked_subject(&package_request, Vec::new())
+            .expect("the package subject");
+        let package_synthesis = &document.claim_names().unwrap().iter()
+            .find(|row| row.name.as_ref() == "Reach").expect("the emitted Reach row").declaration;
+
+        let mut certificate = two_entry_transport(system, initial);
+        certificate.config.min_length = 1;
+        assert_eq!(certificate.entries.len(), 2, "the real first inc has one native post");
+        let last = &certificate.entries[1].state;
+        assert_eq!(
+            system.actions_with_cancel(last, &cancel).unwrap().unwrap().is_empty(),
+            terminal,
+            "the last state is terminal only in the first case",
+        );
+        let mut prefix = Vec::new();
+        let mut traces = Vec::new();
+        let mut trace_ids = Vec::new();
+        let mut meter = filament_exact::Meter::new(scalar).with_cancel(cancel.clone());
+        for entry in &mut certificate.entries {
+            prefix.push(entry.state.clone());
+            let monitor = fsl_eval::automaton::retain_policy_trace(
+                system, 0, prefix.clone(), &mut traces, &mut trace_ids, &mut meter,
+            ).expect("retain the native prefix state keys used by the monitor transport");
+            entry.monitors = vec![monitor.clone()];
+            entry.key.monitors = vec![monitor];
+        }
+
+        for (name, expected) in [
+            ("Before", PlanCertificateOutcome::Accepted),
+            ("After", PlanCertificateOutcome::Accepted),
+            ("Stutter", PlanCertificateOutcome::Rejected { rule: PlanCertificateRule::GoalFree, entry: 1 }),
+        ] {
+            let policy = policy_nodes.iter().find(|node| node.clause().name() == name).unwrap();
+            let source_policies = [policy];
+            let source_selection = PlanCertificateSelection::Source(
+                SourcePlanSelection::new(source, synthesis, &source_policies),
+            );
+            let row = document.temporal_clause_names().unwrap().iter()
+                .find(|row| row.name.as_ref() == name).expect("the emitted policy row");
+            let key = package_owner.prepare_node_key(&bare, &row.declaration)
+                .expect("the exact emitted policy declaration");
+            let occurrence = OccurrenceKey::new(key, Origin::new(Role::new("claim"), row.occurrence));
+            let package_policies = [(&row.declaration, occurrence)];
+            let package_selection = PlanCertificateSelection::Package {
+                package: &bare, declaration: package_synthesis, policies: &package_policies,
+            };
+            for (route, subject, selection) in [
+                ("source", &source_subject, &source_selection),
+                ("package", &package_subject, &package_selection),
+            ] {
+                let checked = check_plan_certificate(PlanCertificateCheckRequest {
+                    subject,
+                    selection,
+                    ledger: PlanLedger::from_original_meter(
+                        filament_exact::Meter::new(scalar).with_cancel(cancel.clone()),
+                    ),
+                    transport: certificate.clone(),
+                    budget: Budget::from_settings(&IntakeLimits::default(), scalar, &cancel),
+                    cancel: &cancel,
+                    plan_value: None,
+                }).unwrap_or_else(|stop| panic!("{route} {name}, terminal={terminal}: {stop:?}"));
+                assert_eq!(checked, expected, "{route} {name}, terminal={terminal}");
+            }
+        }
     }
 
     /// A key denial is an original native stop, not a false initial/closure
@@ -1173,12 +1623,13 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
     #[test]
     #[trace("FR-755-AC-2", "FR-1012-AC-19")]
     fn independent_checker_retains_a_reachable_native_contract_charge() {
+        use filament_exact::{CancelCause, ChargePoint, Integer, LimitKind};
         use fsl_eval::simulation::model::{
-            ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+            NativeCandidateControl as Control, NativeCandidateError, NativeCandidateEvent as Event,
         };
 
         with_system(
-            "pre CanMultiply using v on M::Counter::inc { 100 * 100 > self.value }\n",
+            "pre CanAdd using v on M::Counter::inc { not (self.value + 4095 = 4095) }\n",
             |system, initial| {
                 let scalar = ScalarLimits {
                     integer_bits: 12,
@@ -1186,22 +1637,32 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 };
                 let input = transport(vec![entry(system, initial.clone(), 0, None)]);
                 let mut rules = make_rules(system);
-                system.begin_plan_replay(scalar);
-                let mut original = None;
+                system.begin_plan_replay(ScalarLimits { integer_bits: 13, ..scalar });
+                let mut completed = false;
                 system
                     .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
-                        if let Event::Undetermined { outcome, .. } = event {
-                            if let ClauseOutcome::Incomplete(incomplete) = &*outcome {
-                                original = Some(incomplete.clone());
-                                return Control::Stop;
-                            }
-                        }
+                        completed |= matches!(event, Event::Completed { .. });
                         Control::Continue
                     })
-                    .expect("the original native provider delivers its first stop");
-                let original = original.expect("the exact product exceeds twelve bits");
-                assert_eq!(original.limit_kind, filament_exact::LimitKind::IntegerBits);
+                    .expect("the active allowance admits the native arithmetic");
+                assert!(completed);
+                assert_eq!(system.evaluation_meter().consumed(LimitKind::IntegerBits), 13);
+
+                system.begin_plan_replay(scalar);
+                let original = system
+                    .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
+                        assert!(matches!(event, Event::Begin(_)));
+                        Control::Continue
+                    })
+                    .expect_err("the active allowance denies the native arithmetic");
+                let NativeCandidateError::ContractAccounting(original) = original else {
+                    panic!("the native sum must keep its first stop: {original:?}");
+                };
+                assert_eq!(original.limit_kind, LimitKind::IntegerBits);
                 assert_eq!(original.limit, scalar.integer_bits);
+                assert_eq!(original.consumed, 12);
+                assert_eq!(original.next_charge, Integer::from(13_u64));
+                assert_eq!(original.charge_point, ChargePoint::IntegerArithmeticArithmetic);
 
                 system.begin_plan_replay(scalar);
                 let limits = default_checker_limits();
@@ -1231,6 +1692,21 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 assert_eq!(actual.consumed, original.consumed);
                 assert_eq!(actual.next_charge, original.next_charge);
                 assert_eq!(actual.charge_point, original.charge_point);
+
+                system.begin_plan_replay(scalar);
+                let cancel = Cancel::new();
+                system.cancel_plan_with(&cancel);
+                let stopped = system
+                    .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
+                        assert!(matches!(event, Event::Begin(_)));
+                        cancel.cancel(CancelCause::Deadline);
+                        Control::Continue
+                    })
+                    .expect_err("cancellation at invocation entry prevents the first clause read");
+                assert!(matches!(
+                    stopped,
+                    NativeCandidateError::Cancelled(CancelCause::Deadline)
+                ));
             },
         );
     }

@@ -3606,10 +3606,6 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     for (label, record) in [
         ("incomplete", cancelled.records.into_iter().next().unwrap()),
         (
-            "refuted",
-            fsl_replay::TerminalRecord::refuted_by_interface_mismatch(index, backend.clone()),
-        ),
-        (
             "unsupported",
             fsl_replay::TerminalRecord::disposition_unsupported(
                 index,
@@ -3656,6 +3652,48 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             assert_eq!(result.wire["cause"]["premise"], slot);
             assert_eq!(result.wire["cause"]["result"], label);
         }
+    }
+    // A byte-supplied refutation is an unproved premise observation. It
+    // cannot be promoted into a native record by choosing a backend name.
+    for slot in [0, 1] {
+        let key = if slot == 0 {
+            &refinement_key
+        } else {
+            &claim_key
+        };
+        let supplied = fsl_replay::planner::read_supplied_transfer_premise(&transfer_premise(
+            &key.to_wire().unwrap(),
+            "refuted",
+        ))
+        .unwrap();
+        let inputs = if slot == 0 {
+            [
+                supplied.as_premise(),
+                TransferPremise::native(&claim_key, &admitted.records[0]),
+            ]
+        } else {
+            [
+                TransferPremise::native(&refinement_key, &native.records[0]),
+                supplied.as_premise(),
+            ]
+        };
+        let result = settle_transfer(
+            package,
+            TransferClauseSelection {
+                refinement: refinement.identity().unwrap(),
+                clause: &claim_key.claim,
+            },
+            inputs,
+            &admitted_subjects,
+            Budget::default(),
+            fsl_replay::CertificationPolicy::AdmitAny,
+            Some(&read),
+        )
+        .unwrap();
+        assert_eq!(result.wire["value"], "inconclusive");
+        assert_eq!(result.wire["cause"]["type"], "premise-unproved");
+        assert_eq!(result.wire["cause"]["premise"], slot);
+        assert_eq!(result.wire["cause"]["result"], "refuted");
     }
     for replacement in [
         fsl_replay::TerminalRecord::proved_by_provider(
@@ -4646,7 +4684,7 @@ fn checked_transfer_fairness_cannot_be_overridden_by_proved_premises() {
 
 #[test]
 #[trace("FR-1030-AC-13")]
-fn checked_transfer_refuses_certified_records_without_original_obligation_custody() {
+fn checked_transfer_refuses_provider_records_without_original_obligation_custody() {
     use crate::support::refinement_cas::{self, Variant};
     use fsl_replay::planner::{
         read_premise_item, read_result_entry, settle_transfer, Budget, ProviderParty,
@@ -4665,6 +4703,22 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
     let records = supplied.each_ref().map(|entry| {
         read_result_entry(&entry["result"], 0, ProviderParty::FirstParty)
             .expect("the uncapped reader admits the certified spelling")
+    });
+    assert!(
+        records
+            .iter()
+            .all(|entry| entry.record.value().certification()
+                == Some(fsl_replay::Certification::Certified)),
+        "the decoded certification spelling remains observational"
+    );
+    let native = keys.each_ref().map(|item| {
+        fsl_replay::TerminalRecord::proved(
+            fsl_replay::RequestIndex::new(
+                usize::try_from(item.request_index).expect("the fixture request index fits usize"),
+            ),
+            fsl_foundation::BackendId::new("public-provider"),
+            1,
+        )
     });
     let packages = refinement_cas::packages(Variant::CAS);
     let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
@@ -4753,22 +4807,24 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
     let refused = settle_transfer(
         checked.package(),
         TransferClauseSelection {
-            refinement: refinement,
+            refinement,
             clause: &keys[1].key.claim,
         },
-        [
-            (&keys[0].key, &records[0].record),
-            (&keys[1].key, &records[1].record),
-        ]
-        .map(|(key, record)| fsl_replay::planner::TransferPremise::native(key, record)),
+        [(&keys[0].key, &native[0]), (&keys[1].key, &native[1])]
+            .map(|(key, record)| fsl_replay::planner::TransferPremise::native(key, record)),
         &admitted_subjects,
         Budget::default(),
         fsl_replay::CertificationPolicy::RequireCertified,
         None,
     );
     assert!(
-        refused.is_err(),
-        "a parsed certification label without native custody must confer no proof"
+        matches!(
+            &refused,
+            Err(fsl_replay::planner::TransferSettlementRefusal::Binding(
+                "checked premise custody"
+            ))
+        ),
+        "the actual missing-custody refusal must precede transfer: {refused:?}"
     );
 }
 

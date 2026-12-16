@@ -52,7 +52,7 @@ pub use causes::{
 #[cfg(feature = "test-support")]
 pub mod chain_oracle;
 mod clause_set;
-pub(crate) use clause_set::{evaluate_policy as evaluate_clause_set_policy, ClauseSetPolicy};
+pub(crate) use clause_set::{evaluate_plan_clause_set, evaluate_policy as evaluate_clause_set_policy, ClauseHost, ClauseSetPolicy};
 
 mod closure;
 pub(super) mod collection_write;
@@ -92,6 +92,7 @@ pub use bare::{
     BareValueInvariantFailure,
 };
 pub use bare::{evaluate_frame as bare_evaluate_frame, PackageOperations, ProjectedReward};
+pub(crate) use bare::evaluate_bound_frame;
 pub(crate) use bare::{
     evaluate_probability_predicate as evaluate_bare_probability_predicate,
     evaluate_state_graph_predicate as evaluate_bare_state_graph_predicate,

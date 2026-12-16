@@ -339,6 +339,17 @@ fn check_temporal(
         match outcome {
             Ok(staged) => {
                 let checked = staged.into_value();
+                if let Some(query) = scope.authoring.as_ref().filter(|query|
+                    unit.source_owners.get(&clause.form.name.name)
+                        .is_none_or(|owner| owner == query.source().reference())
+                ) {
+                    let profile = checked.0.profile();
+                    if let Some(provider) = unit.temporal_selections.iter().find(|selection|
+                        selection.alias == clause.form.profile.alias && selection.profile == Some(profile)
+                    ) {
+                        query.direct_context(clause.span, profile.identity(), &provider.identity);
+                    }
+                }
                 let location = lowering::temporal_location(index, lowering::TemporalSite::Claim);
                 let condition_declarations = state_clause::ClauseDeclarations {
                     unit: unit.source_owners.get(&clause.form.name.name),

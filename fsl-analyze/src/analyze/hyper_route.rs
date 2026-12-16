@@ -522,9 +522,12 @@ fn single(
                 }
             }
         }
-        let refuted = matches!(settled.record.value.native_value(), TerminalValue::Refuted);
+        let refuted = matches!(
+            settled.record.value().native_value(),
+            TerminalValue::Refuted
+        );
         let proved = matches!(
-            settled.record.value.native_value(),
+            settled.record.value().native_value(),
             TerminalValue::Proved { .. }
         );
         // FSpec FR-390: a non-proved record names its instance,
@@ -1126,7 +1129,7 @@ impl ReplayEnvelope<'_, '_> {
             certificate: None,
             package,
             profile_selections: Vec::new(),
-            dependencies: super::request::dependency_wires(self.package),
+            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(self.package),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
             invocation: None,
@@ -1161,6 +1164,7 @@ impl ReplayEnvelope<'_, '_> {
                 expected: None,
             },
             &selections,
+            None,
             super::clause_item::replay_budget(&self.simulation.input),
             self.form.limits.identity,
             self.limits.replay,

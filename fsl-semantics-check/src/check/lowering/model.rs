@@ -955,6 +955,7 @@ impl AdmittedModel {
             ValueTypeRef::Native(NativeValueType::Integer) => Some(ValueType::Integer),
             ValueTypeRef::Native(NativeValueType::Uuid) => Some(ValueType::Uuid),
             ValueTypeRef::Native(NativeValueType::Timestamp) => Some(ValueType::Timestamp),
+            ValueTypeRef::Native(NativeValueType::Bytes) => Some(ValueType::Bytes),
             ValueTypeRef::Resolved(value_type) => Some((**value_type).clone()),
             _ => None,
         }

@@ -35,7 +35,9 @@ mod item;
 mod json;
 mod key;
 mod key_build;
-mod mismatch;
+mod mismatch_wire;
+#[cfg(test)]
+mod mismatch_tests;
 mod native;
 mod request;
 mod result_pair;
@@ -49,6 +51,7 @@ use request::{read_declared, read_declared_with_budget};
 use settle::settle_declared;
 
 #[cfg(test)]
+#[path = "../../fsl-package/tests/support/composition_input.rs"]
 mod admitted_fixture;
 #[cfg(test)]
 mod composition_tests;
@@ -88,10 +91,11 @@ pub use key::{
     ClaimKind, Correspondence, CorrespondenceRole, FairnessKey, ItemKey, KeyWireError, LocalKey,
     OperationRef, PremiseKey, SlotKey, TemporalItemKind, TemporalKey,
 };
-pub use mismatch::{
+pub use fsl_replay_settle::settle::mismatch::{
     interface_mismatch, interface_mismatch_over, InterfaceMismatch, MismatchClauseFairness,
     MismatchFacts, MismatchNeed, MismatchReason, MismatchRefusal, MismatchSupply,
 };
+pub use mismatch_wire::InterfaceMismatchWire;
 pub use native::{settle_native, NativePremise, NATIVE_COMPOSITION_BACKEND};
 pub use request::{
     charge_original_json, dependency_graphs, read_context_dependency_graph,

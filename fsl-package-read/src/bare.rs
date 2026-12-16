@@ -33,6 +33,7 @@ use crate::read::wire_graph;
 
 use crate::equality_file::OriginalValueType;
 use carried::{SourceRecordJson, SourceTupleJson, SourceUnionJson};
+use model_alias::ModelAliasRow;
 use filament_exact::Presence;
 use source_enum::SourceEnumJson;
 
@@ -1019,6 +1020,7 @@ impl BareCallRequirement {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ReadIdentityRows {
     package: String,
+    model_aliases: Vec<ModelAliasRow>,
     declarations: Vec<SelectedExactDeclarationRow>,
     fields: Vec<SelectedExactFieldRow>,
     source_records: Vec<SelectedSourceRecordRow>,
@@ -1049,7 +1051,7 @@ pub enum IdentityFileRefusal {
     #[error("the identity file has format `{0}`")]
     Format(String),
     /// A row the package does not join.
-    #[error("the identity file row {index} of {member} is not a node of the package")]
+    #[error("the identity file row {index} of {member} does not join the package")]
     Unjoined {
         /// `declarations` or `fields`.
         member: IdentityMember,
@@ -1079,6 +1081,9 @@ pub enum IdentityMember {
     /// The `format` member.
     #[error("`format`")]
     Format,
+    /// The root unit's required model alias table.
+    #[error("`model_aliases`")]
+    ModelAliases,
     /// A well-shaped but unsupported format string.
     #[error("unsupported format `{0}`")]
     Version(String),
@@ -1135,6 +1140,7 @@ pub enum IdentityMember {
 #[derive(Serialize)]
 struct File {
     format: String,
+    model_aliases: Vec<ModelAliasRow>,
     declarations: Vec<DeclarationJson>,
     fields: Vec<FieldJson>,
     source_records: Vec<SourceRecordJson>,
@@ -1149,6 +1155,7 @@ struct File {
     model_tuples: Vec<model_tuple::ModelTupleJson>,
     model_unions: Vec<model_union::ModelUnionJson>,
 }
+
 
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -1599,6 +1606,7 @@ impl<'de> serde::de::Visitor<'de> for TopVisitor<'_> {
     #[ix_trace_rs::string_edge]
     fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<File, A::Error> {
         let mut format: Option<String> = None;
+        let mut model_aliases: Option<Vec<ModelAliasRow>> = None;
         let mut declarations: Option<Vec<DeclarationJson>> = None;
         let mut fields: Option<Vec<FieldJson>> = None;
         let mut source_records: Option<Vec<SourceRecordJson>> = None;
@@ -1625,6 +1633,14 @@ impl<'de> serde::de::Visitor<'de> for TopVisitor<'_> {
                         return Err(self.fail(IdentityMember::Version(value)));
                     }
                     format = Some(value);
+                }
+                "model_aliases" => {
+                    if model_aliases.is_some() {
+                        return Err(self.fail(IdentityMember::Repeated("model_aliases")));
+                    }
+                    model_aliases = Some(map.next_value().inspect_err(|_: &A::Error| {
+                        self.problem.set(Some(IdentityMember::ModelAliases));
+                    })?);
                 }
                 "declarations" => {
                     if declarations.is_some() {
@@ -1763,6 +1779,8 @@ impl<'de> serde::de::Visitor<'de> for TopVisitor<'_> {
                 Some(source_operations),
             ) => Ok(File {
                 format,
+                model_aliases: model_aliases
+                    .ok_or_else(|| self.fail(IdentityMember::ModelAliases))?,
                 declarations,
                 fields,
                 source_records,
@@ -1878,6 +1896,7 @@ enum IdentityRowsJoinError {
 }
 
 impl ReadIdentityRows {
+
     pub(crate) fn source_operation_validation_work_bound(
         &self,
         package: &CheckedPackageV2,
@@ -2130,6 +2149,7 @@ impl ReadIdentityRows {
     ///
     /// [`IdentityFileRefusal`]; `Native` carries IR's budget denial when
     /// `budget` runs out.
+    #[implements("FR-531-AC-84")]
     pub fn read(
         identities_json: &[u8],
         package: &CheckedPackageV2,
@@ -2266,6 +2286,7 @@ impl ReadIdentityRows {
         }
         let rows = Self {
             package: package.name().to_owned(),
+            model_aliases: file.model_aliases,
             declarations,
             fields,
             source_records,
@@ -2324,6 +2345,7 @@ impl ReadIdentityRows {
             }
             IdentityRowsJoinError::Rows(error) => IdentityFileRefusal::Rows(error),
         })?;
+        rows.validate_model_aliases(package, budget)?;
         rows.selected_source_objects(package)?;
         let work_bound = rows.source_operation_validation_work_bound(package);
         crate::native_row::work(
@@ -2338,6 +2360,7 @@ impl ReadIdentityRows {
         rows.selected_source_operations(package, work_limit)?;
         Ok(rows)
     }
+
 
     /// The rows of the in-process unit, for a package it was emitted as.
     pub fn of_rows(
@@ -2384,6 +2407,7 @@ impl ReadIdentityRows {
     ) -> Self {
         Self {
             package: package.name().to_owned(),
+            model_aliases: Vec::new(),
             declarations,
             fields,
             source_records,
@@ -2560,6 +2584,7 @@ impl ReadIdentityRows {
             .collect::<Result<_, _>>()?;
         let file = File {
             format: IDENTITIES_FORMAT.to_owned(),
+            model_aliases: self.model_aliases.clone(),
             declarations,
             fields,
             source_records: self
@@ -2656,6 +2681,7 @@ fn effective_id(
 }
 
 mod carried;
+mod model_alias;
 mod model_enum;
 mod model_tuple;
 mod model_union;
