@@ -173,9 +173,10 @@ fn selected_imported_body_rounding_keeps_the_original_location() {
         Twin::Model,
         "body RoundBase using P on M::Order::scaled(n) { 1 }
          body RoundOverride using P on M::Sub::scaled(m) {
-             let third: Rational[0, 2; 1, 3] = rational(1, 3) in
-             if convert<Decimal[0, 100; 2, 2; nearest-even]>(third) = decimal(33, 2)
-             then m + 1 else 0
+             let input: Decimal[0, 1000; 3, 3; exact] = decimal(335, 3) in
+             let rounded: Decimal[0, 100; 2, 2; nearest-even] =
+                 convert<Decimal[0, 100; 2, 2; nearest-even]>(input)
+             in m + 1
          }
          invariant Rounded using P on M::Order at current { self.scaled(3) = 4 }",
     );

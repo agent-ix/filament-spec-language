@@ -735,6 +735,7 @@ impl ReaderProtocolProjection {
 
     #[implements("FR-226-AC-13")]
     #[implements("FR-752-AC-26")]
+    #[implements("FSpec-FR-322-AC-678", "FR-390-AC-41")]
     fn locate_function_bodies_using(
         &mut self,
         admitted: &CheckedPackageV2,
