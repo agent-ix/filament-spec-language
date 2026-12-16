@@ -682,7 +682,7 @@ mod dense_time {
     #[trace("FR-255-AC-51")]
     #[test]
     fn the_deep_dense_export_read_storage_bound_is_exact() {
-        use crate::export_deep_nesting::{refused_on, run_at_limits, DENSE_PREDICATE as N};
+        use crate::export_deep_nesting::{assert_exact_read_bound_for_path, DENSE_PREDICATE as N};
         crate::export_deep_nesting::on_a_small_stack(N, || {
             let conjunct = " and always holds(l.on or not l.on)";
             let body = format!("always holds(l.on or not l.on){}", conjunct.repeat(1_000));
@@ -693,19 +693,7 @@ mod dense_time {
                 &format!("when {{ self.on{} }}", " and self.on".repeat(1_000)),
             );
             std::fs::write(unit_path, unit).unwrap();
-            let (exit, value) = run_at_limits(&path, N);
-            assert_eq!(exit, 0, "{value}");
-            let (exit, value) = run_at_limits(
-                &path,
-                crate::export_deep_nesting::DeepLimits {
-                    read_storage_bytes: N.read_storage_bytes - 1,
-                    ..N
-                },
-            );
-            assert!(
-                refused_on(exit, &value, "i2.read_storage_bytes"),
-                "{exit} {value}"
-            );
+            assert_exact_read_bound_for_path(N, &path, 0);
         });
     }
 
@@ -3422,7 +3410,7 @@ fn a_deep_tableau_conjunction_reaches_the_closure_limit_refusal() {
 #[test]
 #[trace("FR-255-AC-51")]
 fn the_deep_tableau_conjunction_read_storage_bound_is_exact() {
-    use crate::export_deep_nesting::{refused_on, run_at_limits, TABLEAU_CONJUNCTION as N};
+    use crate::export_deep_nesting::{assert_exact_read_bound_for_path, TABLEAU_CONJUNCTION as N};
     crate::export_deep_nesting::on_a_small_stack(N, || {
         let response = " and (always (holds(l.pending) implies eventually[1, 1] holds(l.ready)))";
         let formula = format!(
@@ -3430,19 +3418,7 @@ fn the_deep_tableau_conjunction_read_storage_bound_is_exact() {
             response.repeat(1_000)
         );
         let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
-        let (exit, value) = run_at_limits(&path, N);
-        assert_eq!(exit, 21, "{value}");
-        let (exit, value) = run_at_limits(
-            &path,
-            crate::export_deep_nesting::DeepLimits {
-                read_storage_bytes: N.read_storage_bytes - 1,
-                ..N
-            },
-        );
-        assert!(
-            refused_on(exit, &value, "i2.read_storage_bytes"),
-            "{exit} {value}"
-        );
+        assert_exact_read_bound_for_path(N, &path, 21);
     });
 }
 

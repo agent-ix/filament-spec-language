@@ -1024,6 +1024,8 @@ mod tests {
                 extension_detail: None,
                 protocol_detail: None,
                 type_argument_detail: None,
+                selected_function_name: None,
+                clause_occurrence: None,
             })
         }
 

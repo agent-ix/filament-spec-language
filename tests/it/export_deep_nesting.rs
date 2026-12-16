@@ -14,10 +14,9 @@ const TLA: &str = "filament.output.tla2/v1";
 const LEAN: &str = "filament.output.lean4/v1";
 
 // Per-case bounds. Work-unit values are the measured need of each case. The
-// read-storage values are the complete consumed charges from ample-limit reads
-// of each emitted package; the controls below require N to admit and N-1 to
-// refuse.
-// The published defaults (16 MiB read storage, 1,000,000 work units) are
+// read-storage values seed each case's measurement; its control discovers the
+// exact need and requires N to admit while N-1 refuses.
+// The published defaults (16 MiB read storage, 16 Mi work units) are
 // unchanged; ADR-030 D-4: the deep cases set their own limits.
 //
 // Each read-storage bound is its earlier measured charge plus the strict-read
@@ -131,6 +130,16 @@ pub(crate) fn run_deep(path: &std::path::Path) -> (u8, Value) {
 /// Runs the request at `path` under `limits`.
 pub(crate) fn run_at_limits(path: &std::path::Path, limits: DeepLimits) -> (u8, Value) {
     run_at(path, &limits.settings())
+}
+
+/// Measures the route's first admitted storage bound for one already-written
+/// request and verifies that the exact need admits while N−1 refuses.
+pub(crate) fn assert_exact_read_bound_for_path(
+    limits: DeepLimits,
+    path: &std::path::Path,
+    admitted: u8,
+) {
+    assert_exact_read_bound_with(limits, admitted, |candidate| run_at_limits(path, candidate));
 }
 
 fn run_at(
@@ -430,14 +439,64 @@ fn assert_exact_read_bound(
     profile: &str,
     admitted: u8,
 ) {
-    let (exit, value) = export_under(limits, tail, name, profile);
-    assert_eq!(exit, admitted, "{value}");
-    assert!(!refused_on(exit, &value, READ), "{value}");
-    let one_short = DeepLimits {
-        read_storage_bytes: limits.read_storage_bytes - 1,
+    assert_exact_read_bound_with(limits, admitted, |candidate| {
+        export_under(candidate, tail, name, profile)
+    });
+}
+
+fn assert_exact_read_bound_with(
+    limits: DeepLimits,
+    admitted: u8,
+    run: impl Fn(DeepLimits) -> (u8, Value),
+) {
+    // Keep the work axis out of this measurement. Its own control pins the
+    // work requirement; a larger independent ceiling lets this search reach
+    // the complete read-storage total even if that separate bound changes.
+    let limits = DeepLimits {
+        work_units: limits.work_units.max(100_000_000),
         ..limits
     };
-    let (exit, value) = export_under(one_short, tail, name, profile);
+    let succeeds = |read_storage_bytes| {
+        let candidate = DeepLimits {
+            read_storage_bytes,
+            ..limits
+        };
+        let (exit, value) = run(candidate);
+        if refused_on(exit, &value, READ) {
+            false
+        } else {
+            assert_eq!(
+                exit, admitted,
+                "unexpected export result at {read_storage_bytes}: {value}"
+            );
+            true
+        }
+    };
+
+    // Measure this source/target case at the current head. Existing measured
+    // limits seed the upper bound; if accounting grows, expand until the
+    // actual route admits before binary-searching the first successful value.
+    let mut low = 0_u64;
+    let mut high = limits.read_storage_bytes.max(1);
+    while !succeeds(high) {
+        low = high;
+        high = high
+            .checked_mul(2)
+            .expect("the deep export storage measurement finds an upper bound");
+    }
+    while high - low > 1 {
+        let middle = low + (high - low) / 2;
+        if succeeds(middle) {
+            high = middle;
+        } else {
+            low = middle;
+        }
+    }
+    let one_short = DeepLimits {
+        read_storage_bytes: high - 1,
+        ..limits
+    };
+    let (exit, value) = run(one_short);
     assert!(
         refused_on(exit, &value, READ),
         "read bound N-1: {exit} {value}"

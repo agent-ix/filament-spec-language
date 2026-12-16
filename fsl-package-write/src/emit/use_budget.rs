@@ -238,6 +238,9 @@ impl UseEmissionBudget {
             dispatch_tables: data.dispatch_tables.clone(),
             probabilistic_claims: data.probabilistic_claims.clone(),
             body_locations: data.body_locations.clone(),
+            clause_population_bounds: data.clause_population_bounds.clone(),
+            clause_population_domains: data.clause_population_domains.clone(),
+            selected_function_names: data.selected_function_names.clone(),
             use_locations,
         })
     }
