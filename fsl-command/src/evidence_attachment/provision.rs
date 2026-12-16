@@ -241,6 +241,19 @@ impl<'a> Provision<'a> {
         if let Some(fault) = self.first.borrow_mut().take() {
             return Err(fault);
         }
+        if let Err(Error::Limit(limit)) = &encoded {
+            if limit.kind == filament_canonical::LimitKind::CanonicalBytes {
+                let state = self.budget.borrow();
+                return Err(Fault::OutputLimit {
+                    denial: fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                        limit: state.output.output_limit(),
+                        consumed: state.output.output_bytes(),
+                        requested: limit.required,
+                    },
+                    locus: self.root(),
+                });
+            }
+        }
         encoded?;
         self.poll()?;
         Ok(sink.bytes)
