@@ -56,16 +56,19 @@ pub(super) fn retain_capture(
         let bytes = needed
             .checked_mul(std::mem::size_of::<(u64, Vec<Value>)>())
             .ok_or_else(size_failure)?;
+        let Ok(admitted_bytes) = u64::try_from(bytes) else {
+            return Err(size_failure());
+        };
         meter.charge(
             Charge::new(ChargePoint::ModelCandidate)
                 .work(Integer::zero())
-                .results(u64::try_from(bytes).map_err(|_| size_failure())?),
+                .results(admitted_bytes),
         )?;
-        values.try_reserve_exact(1).map_err(|_| {
-            LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+        if values.try_reserve_exact(1).is_err() {
+            return Err(LetterStop::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
                 requested: bytes,
-            })
-        })?;
+            }));
+        }
     }
     meter.charge(
         Charge::new(ChargePoint::ModelCandidate).work(Integer::from(values.len() - insert)),

@@ -321,10 +321,7 @@ impl<'a> ModelSystem<'a> {
         let type_key = self
             .model
             .declaration_key_with_work(parameter, &mut |units| {
-                budget.work(
-                    usize::try_from(units)
-                        .map_err(|_| crate::automaton::PolicyStateError::Invalid)?,
-                )
+                budget.work(usize::try_from(units)?)
             })?
             .ok_or(LettersRefusal::OverTypeUndeclared)?;
         let mut capture_reads = Vec::new();
@@ -354,8 +351,9 @@ impl<'a> ModelSystem<'a> {
                     .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?.package();
                 let (ledger, _) = self.input().reference_budget()
                     .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?;
-                let mut native = ledger.lock()
-                    .map_err(|_| LettersRefusal::NativeJoinBudgetUnavailable)?;
+                let Ok(mut native) = ledger.lock() else {
+                    return Err(LettersRefusal::NativeJoinBudgetUnavailable.into());
+                };
                 let mut literals = Vec::new();
                 for (position, node) in clause.formula().nodes().iter().enumerate() {
                     budget.work(1)?;

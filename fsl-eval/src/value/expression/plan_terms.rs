@@ -8,7 +8,6 @@ use filament_eval::Evaluation;
 use filament_exact::{Meter, Value};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_package_read::BareSynthesis;
-use fsl_semantics::check::CheckedSynthesis;
 
 use crate::simulation::model::PackageModelInput;
 use fsl_package_base::CheckedPackage;
@@ -26,15 +25,15 @@ pub trait PlanTerms<'a>: 'a {
     /// The original frame extent, including the candidate binding.
     fn frame_slots(&self, node: Self::Node) -> Option<usize>;
     /// The goal's original root.
-    fn goal_node(&'a self) -> Self::Node;
+    fn goal_node(&self) -> Self::Node;
     /// The optional objective's original root.
-    fn objective_node(&'a self) -> Option<Self::Node>;
+    fn objective_node(&self) -> Option<Self::Node>;
     /// Evaluate one original goal/objective node with the actual plan value.
     ///
     /// # Errors
     /// The existing evaluator's contract fault or an inconsistent native owner.
     fn evaluate(
-        &'a self,
+        &self,
         context: &Self::Context,
         node: Self::Node,
         frame: Vec<Option<Value>>,
@@ -46,7 +45,7 @@ fn invalid(check: &'static str) -> InternalFault {
     InternalFault::new("plan-terms", check)
 }
 
-impl<'a> PlanTerms<'a> for CheckedSynthesis {
+impl<'a> PlanTerms<'a> for (&'a CheckedBody, Option<&'a CheckedBody>) {
     type Node = CheckedNode<'a>;
     type Context = (&'a CheckedPackage, CheckedScopeView);
     fn candidate_slot(&self) -> usize {
@@ -55,29 +54,24 @@ impl<'a> PlanTerms<'a> for CheckedSynthesis {
     fn frame_slots(&self, node: Self::Node) -> Option<usize> {
         Some(node.body().frame_slots(1))
     }
-    fn goal_node(&'a self) -> Self::Node {
-        self.satisfies().root()
+    fn goal_node(&self) -> Self::Node {
+        self.0.root()
     }
-    fn objective_node(&'a self) -> Option<Self::Node> {
-        CheckedSynthesis::objective(self).map(CheckedBody::root)
+    fn objective_node(&self) -> Option<Self::Node> {
+        self.1.map(CheckedBody::root)
     }
     #[implements("FSpec-FR-802-AC-7")]
     fn evaluate(
-        &'a self,
+        &self,
         context: &Self::Context,
         node: Self::Node,
         frame: Vec<Option<Value>>,
         meter: &mut Meter,
     ) -> Result<Evaluation, InternalFault> {
         let (package, scope) = context;
-        if !package
-            .checker_record()
-            .syntheses()
-            .iter()
-            .any(|synthesis| std::ptr::eq(synthesis, self))
-            || !(std::ptr::eq(node.body(), self.satisfies())
-                || CheckedSynthesis::objective(self)
-                    .is_some_and(|body| std::ptr::eq(body, node.body())))
+        if !package.owns_source_plan_terms(self.0, self.1)
+            || !(std::ptr::eq(node.body(), self.0)
+                || self.1.is_some_and(|body| std::ptr::eq(body, node.body())))
         {
             return Err(invalid("source-node-belongs-to-selected-synthesis"));
         }
@@ -85,7 +79,7 @@ impl<'a> PlanTerms<'a> for CheckedSynthesis {
     }
 }
 
-impl<'a> PlanTerms<'a> for BareSynthesis {
+impl<'a> PlanTerms<'a> for &'a BareSynthesis {
     type Node = ReaderNode<'a>;
     type Context = &'a PackageModelInput<'a>;
     fn candidate_slot(&self) -> usize {
@@ -97,15 +91,15 @@ impl<'a> PlanTerms<'a> for BareSynthesis {
                 .max(self.candidate_slot().checked_add(1)?),
         )
     }
-    fn goal_node(&'a self) -> Self::Node {
+    fn goal_node(&self) -> Self::Node {
         ReaderNode::root(self.satisfies())
     }
-    fn objective_node(&'a self) -> Option<Self::Node> {
+    fn objective_node(&self) -> Option<Self::Node> {
         BareSynthesis::objective(self).map(|objective| ReaderNode::root(objective.expression()))
     }
     #[implements("FSpec-FR-802-AC-7")]
     fn evaluate(
-        &'a self,
+        &self,
         context: &Self::Context,
         node: Self::Node,
         frame: Vec<Option<Value>>,

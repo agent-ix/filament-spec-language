@@ -47,19 +47,12 @@ impl PackageModelInput<'_> {
         &self,
         projected: &fsl_package_read::BareSynthesis,
     ) -> Result<&fsl_semantics::model::normalize::EffectiveView, PendingPackageForm> {
-        use fsl_semantics::check::PackagePlanAdmissionFailure as Refusal;
         let models = self
             .model
-            .normalized_models()
-            .ok_or(PendingPackageForm::PlanShape(Refusal::Malformed(
-                "missing-model-views",
-            )))?;
+            .normalized_models();
         self.with_plan_projection("plan-model-selection", |preparation| {
             self.package.plan_model_view(projected, models, preparation)
-        })?
-        .ok_or(PendingPackageForm::PlanShape(Refusal::Malformed(
-            "plan-grammar-model",
-        )))
+        })
     }
 
     /// Select the plan model's native clock from this same prepared model owner.
@@ -125,8 +118,7 @@ impl PackageModelInput<'_> {
                 source,
                 preparation,
             )
-        })?
-        .map_err(PendingPackageForm::PlanShape)
+        })
     }
 
     /// Read an actual selected operation's state postcondition with its
@@ -166,7 +158,9 @@ impl PackageModelInput<'_> {
             )
         };
         let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
-        let mut budget = original.lock().map_err(|_| unavailable())?;
+        let Ok(mut budget) = original.lock() else {
+            return Err(unavailable());
+        };
         let mut preparation = InputPreparation::new(
             Some(&mut *budget),
             &self.preparation_cancel,

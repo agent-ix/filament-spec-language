@@ -89,8 +89,11 @@ enum Evaluated {
 }
 
 /// The `PlanRules` of one checked plan synthesis.
-pub struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
-    synthesis: &'a T,
+pub struct CheckedPlanReader<
+    'a,
+    T: PlanTerms<'a> = (&'a CheckedBody, Option<&'a CheckedBody>),
+> {
+    synthesis: T,
     context: T::Context,
     plan: Cow<'a, CheckedPlan>,
     types: &'a TypeEnvironment,
@@ -439,7 +442,7 @@ impl<'a> CheckedPlanReader<'a> {
             time_source: native_time_source,
             has_probability,
             random_parameters: Cow::Borrowed(facts.all_random_parameters()),
-            synthesis,
+            synthesis: (synthesis.satisfies(), synthesis.objective()),
             plan: Cow::Borrowed(plan),
             system,
             limits,
@@ -469,7 +472,7 @@ impl<'a> CheckedPlanReader<'a> {
     }
 }
 
-impl<'a> CheckedPlanReader<'a, fsl_package::BareSynthesis> {
+impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
     /// Bind the original projected terms, independently admitted shape and native model.
     #[allow(clippy::too_many_arguments)]
     pub fn in_package(

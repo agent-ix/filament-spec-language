@@ -43,7 +43,7 @@ impl ModelSystem<'_> {
                 admission.work(u64::try_from(compared).unwrap_or(u64::MAX))?;
                 Ok::<_, filament_exact::ReservationDenied>(left == right)
             })?
-            .map_err(|_| PolicyStateError::Invalid)
+            .map_err(PolicyStateError::from)
         };
         for (key, maximum) in bounds {
             let mut declared = None;
@@ -150,9 +150,7 @@ pub(super) fn plan_transition(
             texts,
             limits,
             &mut |requested| {
-                budget
-                    .permit_key_allocation(requested)
-                    .map_err(|_| ModelKeyError::Denied)
+                budget.permit_key_allocation(requested).map_err(ModelKeyError::from)
             },
         )
         .map_err(|original| match original {

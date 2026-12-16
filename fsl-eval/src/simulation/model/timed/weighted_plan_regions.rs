@@ -376,8 +376,7 @@ fn retain<T>(timed: &TimedSystem<'_, '_>, value: T) -> Result<Arc<T>, PolicyStat
     // boundary used by original model states. The charge is authorization to
     // construct, rather than a system allocator receipt.
     let bytes = std::alloc::Layout::new::<(usize, usize, T)>().size();
-    crate::automaton::fund_plan_matrix(timed.system(), |admission, _| admission.reserve(bytes))?
-        .map_err(|_| PolicyStateError::Invalid)?;
+    crate::automaton::fund_plan_matrix(timed.system(), |admission, _| admission.reserve(bytes))??;
     Ok(Arc::new(value))
 }
 

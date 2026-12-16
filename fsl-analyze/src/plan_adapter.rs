@@ -714,7 +714,7 @@ pub fn execute_package_plan_with<'a, T, E>(
     request: plan_search::PlanSearchRequest<'_>,
     render: impl FnOnce(
         &ModelSystem<'_>,
-        &CheckedPlanReader<'_, fsl_package::BareSynthesis>,
+        &CheckedPlanReader<'_, &fsl_package::BareSynthesis>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     ) -> Result<T, E>,
 ) -> Result<(PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, T), PlanRenderFailure<E>> {

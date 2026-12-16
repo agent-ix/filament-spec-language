@@ -35,6 +35,9 @@ pub enum PlanSynthesisReadFailure {
     /// Original world or native expression projection refusal.
     #[error("native plan projection refused: {0:?}")]
     Projection(BareProtocolPreparationError),
+    /// Original S3 shape, world or field-product refusal.
+    #[error("native plan shape refused: {0:?}")]
+    Shape(fsl_semantics::check::PackagePlanAdmissionFailure),
 }
 
 impl From<BareProtocolPreparationError> for PlanSynthesisReadFailure {
@@ -122,14 +125,18 @@ impl BarePackage<'_> {
     pub fn plan_model_view<'a>(
         &self,
         synthesis: &BareSynthesis,
-        models: &'a [fsl_semantics::model::intake::NormalizedModel],
+        models: Option<&'a [fsl_semantics::model::intake::NormalizedModel]>,
         input: &mut InputPreparation<'_>,
-    ) -> Result<Option<&'a fsl_semantics::model::normalize::EffectiveView>, PlanSynthesisReadFailure> {
+    ) -> Result<&'a fsl_semantics::model::normalize::EffectiveView, PlanSynthesisReadFailure> {
+        let malformed = |locus| PlanSynthesisReadFailure::Shape(
+            fsl_semantics::check::PackagePlanAdmissionFailure::Malformed(locus),
+        );
+        let models = models.ok_or_else(|| malformed("missing-model-views"))?;
         if !synthesis.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
         }
         let Some(grammar) = synthesis.grammar() else {
-            return Ok(None);
+            return Err(malformed("plan-grammar-model"));
         };
         input.value_with_funding(|mut fund| {
             let mut selected: Option<&fsl_semantics::model::normalize::EffectiveView> = None;
@@ -149,7 +156,9 @@ impl BarePackage<'_> {
                 }
             }
             Ok(selected)
-        }).map_err(PlanSynthesisReadFailure::Input)
+        })
+        .map_err(PlanSynthesisReadFailure::Input)?
+        .ok_or_else(|| malformed("plan-grammar-model"))
     }
 
     /// Admit the existing checked metadata through S3 on the original native input.
@@ -164,21 +173,22 @@ impl BarePackage<'_> {
         probabilities: &filament_checked::model::probabilistic::CheckedProbabilisticModel,
         source: Option<&filament_checked::model::timed::CheckedTimeSourceRef>,
         input: &mut InputPreparation<'_>,
-    ) -> Result<
-        Result<filament_checked::model::plan::CheckedPlan, fsl_semantics::check::PackagePlanAdmissionFailure>,
-        PlanSynthesisReadFailure,
-    > {
+    ) -> Result<filament_checked::model::plan::CheckedPlan, PlanSynthesisReadFailure> {
         use fsl_semantics::check::PackagePlanAdmissionFailure;
         if !synthesis.belongs_to(self) || !world.belongs_to(self) {
             return Err(BareProtocolPreparationError::ForeignWorld.into());
         }
         let (Some(grammar), Some(candidate)) = (synthesis.grammar(), synthesis.plan_type()) else {
-            return Ok(Err(PackagePlanAdmissionFailure::Malformed("missing-plan-grammar")));
+            return Err(PlanSynthesisReadFailure::Shape(PackagePlanAdmissionFailure::Malformed(
+                "missing-plan-grammar",
+            )));
         };
         input.value_with_funding(|fund| fsl_semantics::check::admit_package_plan(
             world.types(), world.enum_members(), view, operations, probabilities,
             grammar, candidate, source, field_model, fund,
-        )).map_err(PlanSynthesisReadFailure::Input)
+        ))
+        .map_err(PlanSynthesisReadFailure::Input)?
+        .map_err(PlanSynthesisReadFailure::Shape)
     }
 
     /// Project a retained state clause for the plan result-domain proof using

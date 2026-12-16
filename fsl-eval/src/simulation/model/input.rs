@@ -769,9 +769,6 @@ pub enum PendingPackageForm {
     /// The original selected package plan term refused projection.
     #[error(transparent)]
     PlanProjection(fsl_package_read::bare_synthesis::PlanSynthesisReadFailure),
-    /// The original model and projected plan metadata disagree.
-    #[error("native plan declarations do not admit: {0:?}")]
-    PlanShape(fsl_semantics::check::PackagePlanAdmissionFailure),
     /// The retained input was rebound away from its original invocation.
     #[error("the package input does not retain its original invocation binding")]
     InvalidBinding,

@@ -118,6 +118,18 @@ pub enum PolicyStateError {
     Encoding(#[from] Error),
 }
 
+impl From<filament_exact::ReservationDenied> for PolicyStateError {
+    fn from(filament_exact::ReservationDenied: filament_exact::ReservationDenied) -> Self {
+        Self::NativeKey(crate::simulation::model::ModelKeyError::Denied)
+    }
+}
+
+impl From<std::num::TryFromIntError> for PolicyStateError {
+    fn from(_: std::num::TryFromIntError) -> Self {
+        Self::NativeKey(crate::simulation::model::ModelKeyError::SizeOverflow)
+    }
+}
+
 impl PolicyBudgetFailure for PolicyStateError {
     fn invalid() -> Self {
         Self::Invalid

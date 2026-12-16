@@ -217,7 +217,7 @@ pub fn advance_native_plan_frontier(
     let mut retained: Vec<TimedState> = Vec::new();
     for valuation in current {
         fund_plan_matrix(system, |admission, _| admission.work(1))?
-            .map_err(|_| PolicyStateError::Invalid)?;
+            .map_err(PolicyStateError::from)?;
         let Some(delayed) = timed.delay(valuation, delay)? else {
             continue;
         };

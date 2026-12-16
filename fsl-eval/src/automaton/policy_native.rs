@@ -77,7 +77,7 @@ pub fn retain_complete_plan_actions(
         let action = &mut actions[index];
         fund_plan_matrix(system, |admission, _| {
             admission.work(u64::try_from(action.draws.len()).unwrap_or(u64::MAX))
-        })?.map_err(|_| PolicyStateError::Invalid)?;
+        })??;
         action.draws.retain(|draw| !draw.probability.is_zero());
         let whole = policy_number(system, |mut fund| {
             let mut total = Rational::from_integer(Integer::zero());
@@ -130,8 +130,9 @@ pub fn plan_clock_ratio(
 ) -> Result<Rational, PolicyStateError> {
     use filament_exact::{IntegerReserveError, RationalReserveError};
     let result = fund_plan_matrix(system, |admission, _| {
-        admission.integer(coordinate).map_err(|_| IntegerReserveError::Denied)?;
-        admission.integer(scale).map_err(|_| IntegerReserveError::Denied)?;
+        let unwind = |ReservationDenied| IntegerReserveError::Denied;
+        admission.integer(coordinate).map_err(unwind)?;
+        admission.integer(scale).map_err(unwind)?;
         Rational::new_reserved(coordinate, scale, admission)
     })?;
     result.map_err(|failure| match failure {
@@ -203,8 +204,7 @@ pub fn plan_clock_bound(
         admission.integer(bound.numerator())?;
         admission.integer(bound.denominator())?;
         admission.work(1)
-    })?
-    .map_err(|_| PolicyStateError::Invalid)?;
+    })??;
     let (factor, remainder) = scale.div_rem_truncating(denominator);
     if !remainder.is_zero() {
         return Err(PolicyStateError::Invalid);
@@ -216,8 +216,7 @@ pub fn plan_clock_bound(
         .numerator()
         .mul(&factor)
         .sub(&tail_position.sub(&tail_start).mul(scale));
-    fund_plan_matrix(system, |admission, _| admission.integer(&value))?
-        .map_err(|_| PolicyStateError::Invalid)?;
+    fund_plan_matrix(system, |admission, _| admission.integer(&value))??;
     Ok((position.min(cut), start.min(cut), value))
 }
 
@@ -361,7 +360,7 @@ fn monitor_bytes(
     id: usize,
     budget: &Budget<'_, PolicyStateError>,
 ) -> Result<Vec<u8>, PolicyStateError> {
-    let id = u64::try_from(id).map_err(|_| PolicyStateError::Invalid)?;
+    let id = u64::try_from(id)?;
     let mut bytes = Vec::new();
     budget.copy(&mut bytes, &id.to_le_bytes())?;
     Ok(bytes)
@@ -430,8 +429,7 @@ impl ModelKeyBudget for Admission<'_, '_> {
 
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn owned_storage(&mut self, units: u128) -> Result<(), ModelKeyError> {
-        let bytes = usize::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?;
-        self.reserve(bytes).map_err(|_| ModelKeyError::Denied)
+        self.reserve(usize::try_from(units)?).map_err(ModelKeyError::from)
     }
 }
 
@@ -550,8 +548,10 @@ pub fn copy_policy_stamps(
     let cancel = cancellation(system, meter);
     let budget = Budget::new(meter);
     budget.work(monitor.len())?;
-    let bytes = <[u8; 8]>::try_from(monitor).map_err(|_| PolicyStateError::Invalid)?;
-    let id = usize::try_from(u64::from_le_bytes(bytes)).map_err(|_| PolicyStateError::Invalid)?;
+    let Ok(bytes) = <[u8; 8]>::try_from(monitor) else {
+        return Err(PolicyStateError::Invalid);
+    };
+    let id = usize::try_from(u64::from_le_bytes(bytes))?;
     for ((stored_policy, _, stamps), stored_id) in index {
         budget.work(1)?;
         if *stored_id != id {
@@ -683,8 +683,7 @@ pub fn policy_timed_trace(
     let mut before = |event| stamp_funding(&budget, &cancel, event);
     let result = match tail_period {
         Some(period) => {
-            let start = u64::try_from(stamps.len().saturating_sub(1))
-                .map_err(|_| PolicyStateError::Invalid)?;
+            let start = u64::try_from(stamps.len().saturating_sub(1))?;
             crate::temporal::TimedTrace::lasso_with_funding(stamps, start, period, &mut before)
         }
         None => crate::temporal::TimedTrace::new_with_funding(stamps, &mut before),
@@ -777,12 +776,14 @@ pub fn plan_clock_grid<'policy, 'goal>(
     let mut include = |bound: &Rational, policy: bool| -> Result<(), PolicyStateError> {
         let denominator = bound.denominator();
         let common = scale.gcd(denominator);
-        let divisor = filament_exact::NonZeroInteger::try_from(&common)
-            .map_err(|_| PolicyStateError::Invalid)?;
+        let Ok(divisor) = filament_exact::NonZeroInteger::try_from(&common) else {
+            return Err(PolicyStateError::Invalid);
+        };
         scale = scale.exact_div(divisor).mul(denominator);
         if policy {
-            let divisor = filament_exact::NonZeroInteger::try_from(denominator)
-                .map_err(|_| PolicyStateError::Invalid)?;
+            let Ok(divisor) = filament_exact::NonZeroInteger::try_from(denominator) else {
+                return Err(PolicyStateError::Invalid);
+            };
             let floor = bound.numerator().div_mod_floor(divisor).0;
             expiry = expiry.clone().max(floor.add(&Integer::one()));
         }
@@ -791,7 +792,7 @@ pub fn plan_clock_grid<'policy, 'goal>(
             admission.integer(&scale)?;
             admission.integer(&expiry)
         })?
-        .map_err(|_| PolicyStateError::Invalid)
+        .map_err(PolicyStateError::from)
     };
     let mut parts = Vec::new();
     for guard in timed.model().guards() {

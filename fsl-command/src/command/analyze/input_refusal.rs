@@ -84,6 +84,15 @@ pub(in crate::command) fn package_input_refusal(
             use fsl_package::{BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan};
             match original {
                 Plan::Input(original) => preparation_cause(original),
+                Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(original)) => {
+                    package_input_refusal(PendingPackageForm::Model(original), package)
+                }
+                Plan::Shape(_) => RunCause::AnalyzePackage {
+                    code: fsl_foundation::Code::InvalidModelBinding,
+                    cause: Some("malformed-declaration".to_owned()),
+                    pointer: Some("/request/synthesis/declaration".to_owned()),
+                    message,
+                },
                 Plan::Projection(Projection::Identity(original)) => {
                     preparation_cause(fsl_package::input_preparation::InputPreparationFailure::Codec(original))
                 }
@@ -106,15 +115,6 @@ pub(in crate::command) fn package_input_refusal(
                 },
             }
         }
-        PendingPackageForm::PlanShape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(original)) => {
-            package_input_refusal(PendingPackageForm::Model(original), package)
-        }
-        PendingPackageForm::PlanShape(_) => RunCause::AnalyzePackage {
-            code: fsl_foundation::Code::InvalidModelBinding,
-            cause: Some("malformed-declaration".to_owned()),
-            pointer: Some("/request/synthesis/declaration".to_owned()),
-            message,
-        },
         PendingPackageForm::InvalidBinding => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidModelBinding,
             cause: Some("malformed-declaration".to_owned()),

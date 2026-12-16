@@ -74,7 +74,9 @@ where
     E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
 {
     use crate::temporal::{TemporalOutcome, TemporalRefusal};
-    let len = u64::try_from(states.len()).map_err(|_| E::from(TemporalRefusal::TraceTooLong))?;
+    let Ok(len) = u64::try_from(states.len()) else {
+        return Err(E::from(TemporalRefusal::TraceTooLong));
+    };
     let mut unsettled = None;
     for instance in instances {
         let mut letters = prepared.reader();
@@ -135,7 +137,9 @@ pub(super) fn read_clause_with_boundary(
         clause: node.clause().name().to_owned(),
         outcome,
     };
-    let len = u64::try_from(states.len()).map_err(|_| undetermined("trace length".to_owned()))?;
+    let Ok(len) = u64::try_from(states.len()) else {
+        return Err(undetermined("trace length".to_owned()));
+    };
     let instances = system.instances(&node.clause().over().1)?;
     let mut reading = ClauseReading::Holds;
     for instance in instances {
@@ -219,14 +223,14 @@ impl ModelTemporalLetters<'_, '_, '_> {
         &self,
         position: crate::temporal::TemporalPosition,
     ) -> Result<&ModelSimState, crate::temporal::LetterStop> {
-        let index = usize::try_from(position.index()).map_err(|_| {
-            crate::temporal::LetterStop::Fault(
+        let Ok(index) = usize::try_from(position.index()) else {
+            return Err(crate::temporal::LetterStop::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "model-based-test",
                     "temporal-position-fits-trace",
                 ),
-            )
-        })?;
+            ));
+        };
         let index = if self.plan_stutter {
             index.min(self.states.len().saturating_sub(1))
         } else {
