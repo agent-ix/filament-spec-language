@@ -34,6 +34,7 @@ use super::{
     HintState, ItemReads, LetterRead, ModelTraceRefusal, ModelTraceObservation, ModelTraceValue,
     Position, StrongFairnessHint, UndefinedLetter,
 };
+use crate::certificate::subject::TimedReplay;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
@@ -68,6 +69,30 @@ pub(super) fn timed_subject_in_package<'s, 'a>(
 ) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
     TimedSystem::in_package_with_max_clocks(system, model, package, max_clocks)
         .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
+}
+
+pub(super) fn settle_package_time_lock(
+    system: &ModelSystem<'_>,
+    package: &str,
+    reading: &TimedReplay,
+    payload: &TemporalCounterexample,
+    cancel: &filament_exact::Cancel,
+) -> Result<(ModelTraceObservation, Vec<StrongFairnessHint>), ReplayRefusal> {
+    let input = system.input();
+    if input.timed_model_in(&reading.model, package).is_none()
+        && input.timed_model(&reading.model).is_some()
+    {
+        return Err(ReplayRefusal::Request(
+            crate::request::ReplayRequestRefusal::AdmissionMismatch,
+        ));
+    }
+    settle(
+        &timed_subject_in_package(system, &reading.model, package, reading.max_clocks)?,
+        payload,
+        None,
+        &reading.exploration,
+        cancel,
+    )
 }
 
 /// One replayed timed position: the timed state, its time stamp, its

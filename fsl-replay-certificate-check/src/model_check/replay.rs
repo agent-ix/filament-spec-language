@@ -977,29 +977,13 @@ fn replay_model_trace_from_package_with_target<
                 }));
             }
             let (settlement, hints) = match &subject.timed {
-                Some(reading) if for_time_lock => {
-                    let package = envelope.clause_node().package();
-                    let input = system.input();
-                    if input.timed_model_in(&reading.model, package).is_none()
-                        && input.timed_model(&reading.model).is_some()
-                    {
-                        return Err(ReplayRefusal::Request(
-                            crate::request::ReplayRequestRefusal::AdmissionMismatch,
-                        ));
-                    }
-                    timed::settle(
-                        &timed::timed_subject_in_package(
-                            &system,
-                            &reading.model,
-                            package,
-                            reading.max_clocks,
-                        )?,
-                        payload,
-                        None,
-                        &reading.exploration,
-                        cancel,
-                    )?
-                }
+                Some(reading) if for_time_lock => timed::settle_package_time_lock(
+                    &system,
+                    envelope.clause_node().package(),
+                    reading,
+                    payload,
+                    cancel,
+                )?,
                 _ => settle(&system, payload, None, false)?,
             };
             return Ok(ModelTraceReplayResult {

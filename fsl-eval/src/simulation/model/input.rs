@@ -29,7 +29,7 @@ mod value_worlds;
 pub use prepared_facts::PreparedTimedSource;
 use source_models::UnavailableSourceModels;
 use filament_checked::model::probabilistic::{
-    CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
+    CheckedProbabilisticModel, CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
 };
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys};
 use std::collections::{BTreeMap, BTreeSet};
@@ -38,7 +38,6 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::{OperationDeclaration, OperationTable};
-use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_contract_model::CheckedNodeId;
