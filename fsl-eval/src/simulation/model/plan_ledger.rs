@@ -4,7 +4,7 @@
 use super::{DiagnosticAccounting, ModelSystem};
 use filament_exact::{Cancel, Meter, ScalarLimits};
 use ix_trace_rs::implements;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 
 /// Accounting only. No subject, model, state or operation travels with the charges.
 pub struct PlanLedger {
@@ -22,10 +22,11 @@ pub struct PackagePlanReplay<'s, 'a> {
 }
 
 impl Drop for PackagePlanReplay<'_, '_> {
+    #[implements("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
     fn drop(&mut self) {
         if let Some((meter, cancel)) = self.search.take() {
-            *self.system.request_cancel.lock().expect("request cancellation lock") = cancel;
-            *self.system.shared_meter.lock().expect("evaluation meter lock") = meter;
+            *self.system.plan_request_cancel() = cancel;
+            *self.system.shared_evaluation_meter() = meter;
         }
     }
 }
@@ -68,6 +69,16 @@ impl PlanLedger {
 }
 
 impl ModelSystem<'_> {
+    #[implements("FR-226-AC-13")]
+    pub(super) fn plan_request_cancel(&self) -> MutexGuard<'_, Option<Cancel>> {
+        self.request_cancel.lock().expect("request cancellation lock")
+    }
+
+    #[implements("FR-226-AC-13")]
+    pub(super) fn shared_evaluation_meter(&self) -> MutexGuard<'_, Meter> {
+        self.shared_meter.lock().expect("evaluation meter lock")
+    }
+
     /// Replay under the prescribed separate scalar allowance, returning the
     /// original package search ledger and signal intact when replay finishes.
     /// A diagnostic grant remains the owner of every evaluation it admits.
@@ -77,9 +88,8 @@ impl ModelSystem<'_> {
             return None;
         }
         let replay = Cancel::new();
-        let search_cancel = self.request_cancel.lock().expect("request cancellation lock")
-            .replace(replay.clone());
-        let mut meter = self.shared_meter.lock().expect("evaluation meter lock");
+        let search_cancel = self.plan_request_cancel().replace(replay.clone());
+        let mut meter = self.shared_evaluation_meter();
         let replay_meter = Meter::new(*meter.limits()).with_cancel(replay);
         let search_meter = std::mem::replace(&mut *meter, replay_meter);
         Some(PackagePlanReplay {

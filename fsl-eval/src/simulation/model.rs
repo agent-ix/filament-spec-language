@@ -2109,10 +2109,7 @@ impl ModelSystem<'_> {
     /// Cloning the handle neither clears its cause nor replaces its owner.
     #[implements("FR-226-AC-13")]
     pub fn plan_cancel_handle(&self) -> Option<filament_exact::Cancel> {
-        self.request_cancel
-            .lock()
-            .expect("request cancellation lock")
-            .clone()
+        self.plan_request_cancel().clone()
     }
 
     /// Share cancellation with expansion and every evaluation charge.
@@ -2137,7 +2134,7 @@ impl ModelSystem<'_> {
         if let Some(accounting) = &self.diagnostic_budget {
             EvaluationMeter::Diagnostic(Box::new(accounting.budget.meter()))
         } else if self.shares_evaluation_meter() {
-            EvaluationMeter::Shared(self.shared_meter.lock().expect("evaluation meter lock"))
+            EvaluationMeter::Shared(self.shared_evaluation_meter())
         } else {
             EvaluationMeter::Local(Box::new(self.fresh_meter()))
         }
