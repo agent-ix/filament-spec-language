@@ -2,11 +2,13 @@
 //! Route the original requirement selection to its canonical finite evaluator.
 
 use super::super::{RecordingRefusal, RequirementRoute, RequirementRun, RequirementVerdict};
+use ix_trace_rs::implements;
 
 /// Read the original source or admitted-package requirement under its caller's limits.
 ///
 /// # Errors
 /// The original route's trace refusal, evaluation failure or cancellation.
+#[implements("FR-895-AC-8", "FR-895-AC-68")]
 pub fn monitor_requirement(
     run: RequirementRun<'_, '_>,
 ) -> Result<RequirementVerdict, RecordingRefusal> {

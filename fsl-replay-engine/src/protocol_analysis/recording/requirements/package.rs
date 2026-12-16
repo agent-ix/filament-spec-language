@@ -10,7 +10,9 @@ use fsl_replay_spine::spine::call::{convert_call_failure, RunRefusal};
 use fsl_replay_spine::spine::temporal_verdict::{trace_refusal, verdict};
 use fsl_replay_spine::spine::trace_input::{sample_position, TraceInput};
 use fsl_replay_spine::spine::TemporalVerdict;
+use ix_trace_rs::implements;
 
+#[implements("FR-895-AC-68")]
 fn selection_failure(
     name: &str,
     error: PackageSelectionNotRead,
@@ -39,6 +41,7 @@ fn call_failure_text(failure: filament_eval::CallFailure) -> String {
     }
 }
 
+#[implements("FR-895-AC-67", "FR-895-AC-68", "FR-895-AC-72", "FR-895-AC-73")]
 pub(super) fn package_requirement(
     (owner, clause, key): (
         &fsl_eval::simulation::model::PackageModelInput<'_>,
