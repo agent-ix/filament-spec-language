@@ -5788,8 +5788,86 @@ fn composite_cycle_refusal(
 
 #[cfg(test)]
 mod composite_cycle_size_tests {
-    use super::checked_cycle_detail_size;
+    use super::{checked_cycle_detail_size, DomainPackageRecord, ModelPackageDocument};
     use ix_trace_rs::trace;
+
+    fn cycle_document(edges: &[(usize, usize, bool)], type_count: usize) -> ModelPackageDocument {
+        let package = "test/composite";
+        let mut relationships = vec![Vec::new(); type_count];
+        for (ordinal, (owner, target, composite)) in edges.iter().enumerate() {
+            relationships[*owner].push(serde_json::json!({
+                "category": "structural",
+                "composite": composite,
+                "direction": "source-to-target",
+                "identity": format!("ix://{package}/relationship/C{owner}-has{ordinal}-C{target}"),
+                "origin": {"generated": {
+                    "generatorIdentity": "ix://test/composite/generator",
+                    "generatorVersion": "1.0.0",
+                    "inputIdentities": ["ix://test/composite/generator"],
+                }},
+                "sourceEnd": {
+                    "role": "has",
+                    "type": format!("ix://{package}/C{owner}"),
+                    "multiplicity": {"lower": 0, "ordered": false, "unique": false},
+                },
+                "targetEnd": {
+                    "role": "part_of",
+                    "type": format!("ix://{package}/C{target}"),
+                    "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+                },
+            }));
+        }
+        let types = (0..type_count)
+            .map(|position| {
+                serde_json::json!({
+                    "identity": format!("ix://{package}/C{position}"),
+                    "displayName": "C",
+                    "kind": {"module": package, "name": "object_type"},
+                    "roles": [],
+                    "origin": {"generated": {
+                        "generatorIdentity": "ix://test/composite/generator",
+                        "generatorVersion": "1.0.0",
+                        "inputIdentities": ["ix://test/composite/generator"],
+                    }},
+                    "constraints": [],
+                    "extensions": [],
+                    "unknownPolicy": "reject",
+                    "supertypes": [],
+                    "fields": [],
+                    "operations": [],
+                    "relationships": relationships[position],
+                })
+            })
+            .collect::<Vec<_>>();
+        ModelPackageDocument::from_value(serde_json::json!({
+            "contractVersion": "2.0.0",
+            "canonicalization": {"algorithm": "rfc8785-v1"},
+            "source": {
+                "identity": "ix://test/composite/spec",
+                "version": "1.0.0",
+                "dialect": "spec-bundle",
+            },
+            "package": {
+                "identity": package,
+                "version": "1.0.0",
+                "mappingVersions": [],
+                "profileVersions": [],
+            },
+            "occurrences": [],
+            "extensions": [],
+            "constructs": [{
+                "kind": {"module": package, "name": "object_type"},
+                "moduleVersion": "1.0.0",
+                "construct": {
+                    "identity": "none",
+                    "shape": "record",
+                    "members": {},
+                    "meaning": super::meaning::OBJECT_TYPE,
+                },
+            }],
+            "types": types,
+        }))
+    }
 
     #[trace("FR-260-AC-3")]
     #[test]
@@ -5797,6 +5875,38 @@ mod composite_cycle_size_tests {
         assert_eq!(checked_cycle_detail_size(1, 2, [3, 4]), Some(14));
         assert_eq!(checked_cycle_detail_size(usize::MAX, 1, []), None);
         assert_eq!(checked_cycle_detail_size(0, 0, [usize::MAX, 1]), None);
+    }
+
+    #[trace("FR-260-AC-3")]
+    #[test]
+    fn the_typed_record_retains_ordinary_and_composite_bits() {
+        let ordinary = cycle_document(
+            &[(0, 1, false), (1, 2, false), (2, 3, false), (3, 0, false)],
+            4,
+        );
+        let records = super::read_records("test/composite", &ordinary).unwrap();
+        let bits: Vec<_> = records
+            .iter()
+            .filter_map(|record| match record {
+                DomainPackageRecord::Relationship(link) => Some(link.composite),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bits, [false, false, false, false]);
+
+        let mixed = cycle_document(
+            &[(0, 1, true), (1, 2, false), (2, 3, true), (3, 0, true)],
+            4,
+        );
+        let records = super::read_records("test/composite", &mixed).unwrap();
+        let bits: Vec<_> = records
+            .iter()
+            .filter_map(|record| match record {
+                DomainPackageRecord::Relationship(link) => Some(link.composite),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bits, [true, false, true, true]);
     }
 }
 
