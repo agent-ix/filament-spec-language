@@ -9,7 +9,10 @@ use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 #[test]
 #[trace("TC-551", "FR-146-AC-8", "FR-1051-AC-44")]
 fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_rows() {
-    let world = World::new(&cas_refines_counter());
+    let world = World::new(&format!(
+        "{}\ninvariant Hypothesis using inf on Impl::Counter at current {{ self.value >= 0 }}\n",
+        cas_refines_counter(),
+    ));
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
