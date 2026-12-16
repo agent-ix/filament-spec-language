@@ -1,7 +1,7 @@
 {
   "data": {
     "unit_source": {"from":"regex","path":"examples/config-version/spine_unit.rs","pattern":"(?s)format!\\(\\n(.*?)\",\\n    \\)"},
-    "package_identity": {"from":"regex","path":"examples/config-version/spine_unit.rs","pattern":"PACKAGE_IDENTITY: &str = \"([^\"]+)\";"},
+    "package_identity": {"from":"regex","path":"examples/config-version/spine_unit_data.rs","pattern":"PACKAGE_IDENTITY: &str = \"([^\"]+)\";"},
     "unit_body": {"from":"expr","value":"replace(replace(replace(replace(replace(unit_source, '\\\\\\n', ''), '\\\\\"', '\"'), '{{', '{'), '}}', '}'), '{PACKAGE_IDENTITY:?}', '\"' + package_identity + '\"')"},
     "unit_statements": {"from":"expr","value":"drop(rsub(squash(split(unit_body, '\\\\n')), '^\"+', ''), '^$|^//|^function')"},
     "unit_lines": {"from":"expr","value":"split(join(rsub(unit_statements, '^\\s*([^{]*?)\\s*\\{\\s*(.*?)\\s*\\}$', '$1 {\\n  $2\\n}'), '\\n'), '\\n')"},
@@ -102,7 +102,7 @@
     {
       "id": "pipeline",
       "width": 980, "height": 426,
-      "label": "FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. The package goes three ways: to the reference evaluator, to native model checking, or as checked-package/v2 bytes to Contract IR and proof backends. A counterexample from any engine is replayed through the same compiler and evaluator to confirm it.",
+      "label": "FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v2 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. A counterexample from an engine is replayed through the same compiler and evaluator to confirm it.",
       "items": [
         {"k":"box","at":[0,10,140,50],"role":"code","title":"Markdown fence","subs":["extracted bytes"]},
         {"k":"box","at":[0,116,140,56],"role":"code","title":"source","subs":["bytes + identity"]},
@@ -124,7 +124,7 @@
         {"k":"box","at":[40,256,200,56],"role":"logic","title":"reference evaluation","subs":["five outcomes"]},
         {"k":"box","at":[300,256,200,56],"role":"logic","title":"model checking","subs":["temporal · protocol"]},
         {"k":"box","at":[560,256,200,56],"role":"model","title":"Contract IR","subs":["checked-package/v2"]},
-        {"k":"box","at":[800,256,180,56],"role":"model","title":"proof backends","subs":["code · tests · proofs"]},
+        {"k":"box","at":[800,256,180,56],"role":"model","title":"Contract IR consumers","subs":["supported targets only"]},
         {"k":"line","points":[[140,214],[140,253]],"role":"model"},
         {"k":"line","points":[[400,214],[400,253]],"role":"model"},
         {"k":"line","points":[[660,214],[660,253]],"role":"model"},
@@ -144,9 +144,9 @@
       "let": {
         "names": {"SRC":"source","TYPE":"types","EXPR":"expressions","TEMP":"temporal","PROT":"protocol","RUN":"runtime","BACK":"backend","EVID":"evidence","TOOL":"tooling"}
       },
-      "label": "The complete 1-draft language is a closed list of capabilities in nine families: source, types, expressions, temporal, protocol, runtime, backend, evidence and tooling.",
+      "label": "The 1-draft capability catalog lists requirements in nine families: source, types, expressions, temporal, protocol, runtime, backend, evidence and tooling. FSL support depends on the selected profile and consumer.",
       "items": [
-        {"k":"text","at":[0,16],"text":"{capability_total} CAPABILITIES IN {len(capability_codes)} FAMILIES","role":"muted","size":12},
+        {"k":"text","at":[0,16],"text":"{capability_total} CATALOG ITEMS IN {len(capability_codes)} FAMILIES","role":"muted","size":12},
         {"k":"columns","at":[0,30,980,216],"values":"=capability_counts","labels":"=pick(names, capability_codes)","role":"logic"}
       ]
     },
