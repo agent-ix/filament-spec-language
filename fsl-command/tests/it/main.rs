@@ -19,6 +19,8 @@ mod emit_checked_v2;
 mod emit_memory;
 mod evidence_attachment;
 mod evidence_settings;
+#[path = "../../../tests/it/examples.rs"]
+mod examples;
 mod export_selection;
 mod extension_input_locus;
 mod extraction_request_refusals;
