@@ -185,6 +185,7 @@ fn assert_original_work_stop(
     assert_eq!(preparation.work(0), Err(original));
 }
 
+#[trace("FR-940-AC-67")]
 #[test]
 fn shared_time_source_pays_the_later_source_identity_comparison() {
     let (mut roots, source, mut rows) = shared_fixture();
@@ -235,6 +236,7 @@ fn shared_time_source_pays_the_later_source_identity_comparison() {
     }
 }
 
+#[trace("FR-940-AC-67")]
 #[test]
 fn shared_time_source_pays_occurrence_insertion_and_lookup_comparisons() {
     fn operation<'a>(

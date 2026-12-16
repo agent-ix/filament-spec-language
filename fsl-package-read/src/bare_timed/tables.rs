@@ -168,6 +168,7 @@ fn same_source_node(
 pub(super) struct ConsumedSourceOccurrences<'a>(BTreeSet<(&'a CheckedNodeId, u64)>);
 
 impl<'a> ConsumedSourceOccurrences<'a> {
+    #[implements("FR-940-AC-67")]
     pub(super) fn insert(
         &mut self,
         node: &'a CheckedNodeId,
@@ -190,6 +191,7 @@ impl<'a> ConsumedSourceOccurrences<'a> {
         Ok(self.0.insert((node, ordinal)))
     }
 
+    #[implements("FR-940-AC-67")]
     pub(super) fn contains(
         &self,
         node: &CheckedNodeId,
