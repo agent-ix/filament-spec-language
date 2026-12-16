@@ -26,7 +26,7 @@ use fsl_semantics::check::{
 use ix_trace_rs::implements;
 
 use super::{FormulaOperation, FORMULA_VISITS};
-use crate::bare_term::FairnessWork;
+use crate::bare_term::{checked_interval, FairnessWork};
 use crate::protocol_view::{group_member, reference, text};
 use crate::{BareClauseRefusal, BarePackage};
 
@@ -554,9 +554,16 @@ impl BarePackage<'_> {
         let mut work = vec![reference(over).ok_or_else(|| malformed(claim))?];
         for (index, entry) in uses.iter().enumerate() {
             let kind = entry.kind().ok_or_else(|| malformed(claim))?;
-            if entry.interval.is_some() {
-                return Err(pending(entry.node, "hyper-interval").into());
-            }
+            let interval = match &entry.interval {
+                None => None,
+                Some(interval @ CheckedOperationInterval::Integer { upper: Some(_), .. })
+                    if kind.direction().is_some() =>
+                {
+                    budget.visit()?;
+                    Some(checked_interval(interval).ok_or_else(|| malformed(claim))?)
+                }
+                Some(_) => return Err(pending(entry.node, "hyper-interval").into()),
+            };
             let operand = |at| {
                 entry
                     .operands
@@ -600,7 +607,7 @@ impl BarePackage<'_> {
                         FormulaOperation::Historically => UnaryTemporal::Historically,
                         _ => return Err(malformed(claim).into()),
                     },
-                    interval: None,
+                    interval,
                     operand: operand(0)?,
                 },
                 FormulaOperation::Until
@@ -614,7 +621,7 @@ impl BarePackage<'_> {
                         FormulaOperation::Triggered => BinaryTemporal::Triggered,
                         _ => return Err(malformed(claim).into()),
                     },
-                    interval: None,
+                    interval,
                     left: operand(0)?,
                     right: operand(1)?,
                 },
