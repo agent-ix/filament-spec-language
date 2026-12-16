@@ -503,7 +503,7 @@ pub(super) fn run_behaviours(
         Ok(behaviours) => ClauseDisposition::TemporalValuation(Box::new(
             super::TemporalValuation::from_node(node, graph, None, Some(behaviours)),
         )),
-        Err(refusal) => replay_refusal(refusal),
+        Err(refusal) => behaviour_valuation_refusal(refusal),
     }
 }
 
@@ -610,7 +610,17 @@ pub fn run_package_behaviours(
         max_steps,
         accounting,
     )
-    .map_err(|refusal| Box::new(replay_refusal(refusal)))
+    .map_err(|refusal| Box::new(behaviour_valuation_refusal(refusal)))
+}
+
+fn behaviour_valuation_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
+    match refusal {
+        ReplayRefusal::ObservedTemporalRefusal(refusal @ TemporalRefusal::PopulationRefused { .. }) =>
+            ClauseDisposition::TemporalRefusal(
+                fsl_replay_spine::spine::temporal_verdict::trace_refusal(refusal),
+            ),
+        other => replay_refusal(other),
+    }
 }
 
 /// The disposition of an expansion that stopped before the behaviour was

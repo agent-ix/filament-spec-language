@@ -3285,6 +3285,12 @@ pub fn letters_valuation<L: TemporalLetters>(
     for index in 0..unrolled {
         let position = TemporalPosition::new(index);
         if index < len {
+            super::letters::enter_position(letters, position, meter).map_err(|stop| match stop {
+                LetterStop::PopulationRefused { at, refusal } => {
+                    ValuationStop::Refused(TemporalRefusal::PopulationRefused { at, refusal })
+                }
+                other => ValuationStop::Letter(other),
+            })?;
             let row = atoms
                 .iter()
                 .map(|atom| letters.atom(*atom, position, meter))

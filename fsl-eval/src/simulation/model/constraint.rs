@@ -170,7 +170,7 @@ mod identity_tests {
     use ix_trace_rs::trace;
 
     #[test]
-    #[trace("FR-158-AC-1", "FR-380-AC-7", "FSpec-FR-322-AC-677")]
+    #[trace("FR-380-AC-7", "FSpec-FR-322-AC-677", "FSpec-FR-341-AC-30")]
     fn a_context_bound_stops_model_constraint_evaluation_on_both_routes() {
         for maximum in [0, 1] {
             let source = format!(

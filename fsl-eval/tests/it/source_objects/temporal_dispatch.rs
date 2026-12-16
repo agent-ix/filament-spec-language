@@ -5,7 +5,7 @@ use super::*;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{
     evaluate_observed, evaluate_package_positions_decisive, PackagePositions, TemporalOutcome,
-    TemporalTrace,
+    TemporalRefusal, TemporalTrace,
 };
 
 #[test]
@@ -91,6 +91,9 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
          }\n\
          temporal EarlierViolation using inf over (o: M::Order) clock \"model-steps\" on origin {\n\
              always holds(false)\n\
+         }\n\
+         temporal LiteralFalse using inf over (o: M::Order) clock \"model-steps\" on origin {\n\
+             false\n\
          }",
         crate::TEST_PACKAGE_NAME,
     );
@@ -115,6 +118,52 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
     let key = source.identity();
     let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
     let expected_bound = filament_exact::CardinalityBound::new(0, 1).unwrap();
+    let lasso = TemporalTrace::Lasso {
+        prefix: 0,
+        loop_len: 1,
+    };
+    let mut valuation_meter = Meter::new(ScalarLimits {
+        work_units: 0,
+        ..UNLIMITED
+    });
+    let valuation = fsl_eval::temporal::observed_valuation(
+        &unit.package,
+        source,
+        ObservedPositions::Objects {
+            environments: &environments[1..],
+            over,
+        },
+        lasso,
+        &mut valuation_meter,
+    );
+    let requested = fsl_eval::temporal::evaluate_observed_at(
+        &unit.package,
+        temporal("LiteralFalse"),
+        &environments[1..],
+        lasso,
+        over,
+        TemporalPosition::new(0),
+        &mut Meter::new(UNLIMITED),
+    );
+    for result in [
+        valuation.map(|_| ()).map_err(|stop| match stop {
+            fsl_eval::temporal::ValuationStop::Refused(refusal) => refusal,
+            other => panic!("unexpected valuation stop: {other:?}"),
+        }),
+        requested.result.map(|_| ()),
+    ] {
+        assert!(
+            matches!(&result, Err(TemporalRefusal::PopulationRefused {
+            at,
+            refusal: filament_exact::Refusal::CardinalityOutOfBound { bound, count: 2, .. },
+        }) if at.index() == 0 && *bound == expected_bound),
+            "{result:?}"
+        );
+    }
+    assert_eq!(
+        valuation_meter.consumed(filament_exact::LimitKind::WorkUnits),
+        0
+    );
     reader_dispatch::with_dispatch(&unit, |bare| {
         let form = bare.temporal_clause_form(&claim).unwrap();
         let (clause, _) = fsl_semantics::source::package_clause(
@@ -286,4 +335,119 @@ fn temporal_context_bound_checks_each_live_position_before_the_letter() {
         cancelled.result
     );
     assert!(cancelled.stopped.is_none());
+}
+
+#[test]
+#[trace("FSpec-FR-370-AC-23")]
+fn temporal_population_excess_uses_carried_order_on_both_routes() {
+    let mut model: Json = serde_json::from_slice(&document()).unwrap();
+    let types = model["types"].as_array_mut().unwrap();
+    let order = types
+        .iter_mut()
+        .find(|ty| ty["identity"] == ident("Order"))
+        .unwrap();
+    let bump = order["operations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|operation| operation["name"] == "bump")
+        .unwrap();
+    bump["frame"]["creates"] = json!([ident("Order"), ident("Circle")]);
+    types.push(object_type("Circle", &["Shape"], false, vec![], vec![]));
+    let mut unit = Unit::with_model_document(
+        Twin::Model,
+        "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
+        "bound AShapes on M::shapes [2]\n\
+         bound ZOrders on M::orders [1]\n\
+         temporal Bounded using inf over (o: M::Order) clock \"model-steps\" on origin {\n\
+             always holds(true)\n\
+         }",
+        crate::TEST_PACKAGE_NAME,
+        &serde_json::to_vec(&model).unwrap(),
+    );
+    let snapshots = [
+        ("pre", 2, &[("o1", "Order", 3)][..]),
+        ("post", 3, &[("o1", "Order", 4), ("o2", "Order", 1)][..]),
+    ]
+    .map(|(phase, shapes, orders)| {
+        let snapshot = unit.snapshot(phase, phase, orders);
+        let mut value: Json = serde_json::from_slice(&unit.snapshots[&snapshot]).unwrap();
+        value["populations"][1]["objects"] = json!((0..shapes)
+            .map(|index| {
+                json!({"key": format!("c{index}"), "type": ident("Circle"), "fields": {}})
+            })
+            .collect::<Vec<_>>());
+        unit.provide(phase, value)
+    });
+    let invocation = unit.invocation("creates-two", &snapshots[0], &snapshots[1]);
+    let mut value: Json = serde_json::from_slice(&unit.invocations[&invocation]).unwrap();
+    value["created"] = json!([
+        {"population": ident("orders"), "key": "o2"},
+        {"population": ident("shapes"), "key": "c2"},
+    ]);
+    unit.invocations
+        .insert(invocation.clone(), serde_json::to_vec(&value).unwrap());
+    let admitted = unit
+        .invoked("R", &invocation)
+        .expect("admitted Before and After observations");
+    let over = admitted.self_object;
+    let environments = [
+        admitted.pre.unwrap().environment,
+        admitted.post.unwrap().environment,
+    ];
+    for (environment, (orders, shapes)) in environments.iter().zip([(1, 2), (2, 3)]) {
+        assert_eq!(
+            environment.population_size_by_declaration(&ident("orders")),
+            Some(orders)
+        );
+        assert_eq!(
+            environment.population_size_by_declaration(&ident("shapes")),
+            Some(shapes)
+        );
+    }
+    let [source] = unit.package.checked().temporal_clauses() else {
+        panic!("one clause")
+    };
+    let key = source.identity();
+    let claim = OccurrenceKey::new(key.clone(), source.claim().clone());
+    reader_dispatch::with_dispatch(&unit, |bare| {
+        let (clause, _) = fsl_semantics::source::package_clause(
+            bare.temporal_clause_form(&claim).unwrap(),
+            bare.world().unwrap().types(),
+            CheckingLimits::default().nodes(),
+        )
+        .unwrap();
+        let trace = TemporalTrace::Lasso {
+            prefix: 0,
+            loop_len: 2,
+        };
+        let source_result = evaluate_observed(
+            &unit.package,
+            source,
+            &environments,
+            trace,
+            &over,
+            &mut Meter::new(UNLIMITED),
+        );
+        let package_result = evaluate_package_positions_decisive(
+            bare,
+            &clause,
+            key,
+            PackagePositions::Objects {
+                environments: &environments,
+                over: &over,
+            },
+            trace,
+            &mut Meter::new(UNLIMITED),
+        );
+        for run in [source_result, package_result] {
+            assert!(
+                matches!(&run.result, Err(TemporalRefusal::PopulationRefused {
+                at, refusal: filament_exact::Refusal::CardinalityOutOfBound { bound, count: 3, .. },
+            }) if at.index() == 1 && *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()),
+                "the carried Shapes bound is first, although Orders sorts first by key: {:?}",
+                run.result
+            );
+        }
+    });
 }
