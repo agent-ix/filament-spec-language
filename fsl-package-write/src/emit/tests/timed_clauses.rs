@@ -1214,6 +1214,37 @@ fn slot_presence_map_document() -> Vec<u8> {
     crate::emit::tests::wire_bytes(&document).expect("JSON")
 }
 
+#[test]
+#[trace("FSpec-FR-772-AC-4", "FSpec-FR-772-AC-5")]
+fn clock_map_slots_admit_size_as_the_only_executable_collection_use() {
+    let document = slot_presence_map_document();
+    let source = |body: &str| {
+        format!("pre Count using v on Config::ConfigVersion::attemptUpdate {{ {body} }}\n")
+    };
+    let (_, checked) = checked(&document, &source("size(self.q) = 1"));
+    let emission = emit_checked(&CheckedPackage::link(checked.expect("unary map size checks")))
+        .expect("map size emits");
+    let wire = wire(&emission);
+    let size = nodes(&wire).iter().find(|node| {
+        node["body"]["operation"]["identity"] == "filament.op.collection.size"
+    }).expect("ordinary collection size");
+    let [operand] = size["body"]["arguments"].as_array().unwrap().as_slice() else {
+        panic!("unary size");
+    };
+    let slots = target(&wire, operand);
+    assert_eq!(slots["body"]["operation"]["identity"], "filament.op.option.slots");
+    read_presence_package(&document, emission.package().bytes(), &wire).unwrap();
+
+    for body in [
+        "count(e in self.q where true) = 1",
+        "size(self.q) = 1 and count(e in self.q where true) = 1",
+    ] {
+        let (_, checked) = self::checked(&document, &source(body));
+        let refusal = checked.expect_err("count cannot consume the same place");
+        assert!(format!("{refusal:?}").contains("OperatorIneligible"), "{body}: {refusal:?}");
+    }
+}
+
 /// FSpec FR-322-AC-267 `SD-02`: `forall(e in self.q: present(e) implies e
 /// = 0 ms)` over `q: Sequence<Option<Clock>>[0, 2]` is one `clock_reset`
 /// of `q`'s element place whose one binder `e` is its slot term and whose

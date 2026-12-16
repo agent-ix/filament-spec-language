@@ -2022,7 +2022,6 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, funding)?;
         }
-        projection.retain_dispatch_locations(self.admitted.name(), funding)?;
         Ok(projection)
     }
 
@@ -2097,7 +2096,6 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, funding)?;
         }
-        projection.retain_dispatch_locations(self.admitted.name(), funding)?;
         Ok(projection)
     }
 }
@@ -3837,7 +3835,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 key: self.key(id)?,
                 body: usize::MAX,
                 body_location: None,
-                dispatch_refusal: None,
                 slots: parameter_count,
                 parameters: projected,
                 result_type: None,
@@ -4458,6 +4455,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let key = self.key(id)?;
         self.push(ReaderProjectedNode {
             population_bound: self.project_population_bound(id, &node.body)?,
+            clock_size_path: self.project_clock_size_path(&node.body)?,
             kind,
             value_type,
             location: None,
@@ -8212,6 +8210,7 @@ impl From<PackageRefusal> for RouteTypesRefusal {
 #[allow(missing_docs)]
 pub struct ReaderProjectedNode {
     population_bound: Option<Box<model::PopulationBound>>,
+    clock_size_path: Option<Vec<fsl_semantics::model::object_environment::ClockCollectionStep>>,
     pub kind: NodeKind<usize, CheckedLiteral>,
     value_type: ValueType,
     /// Set from the paired row for a slot-walk application; `None` for any
@@ -8248,6 +8247,7 @@ impl ReaderProjectedNode {
     fn leaf(kind: NodeKind<usize, CheckedLiteral>, value_type: ValueType) -> Self {
         Self {
             population_bound: None,
+            clock_size_path: None,
             kind,
             value_type,
             location: None,
@@ -8273,7 +8273,6 @@ impl ReaderProjectedNode {
 }
 
 struct ReaderFunction {
-    dispatch_refusal: Option<model::DispatchRefusal>,
     node: CheckedNodeId,
     name: String,
     key: NodeKey,

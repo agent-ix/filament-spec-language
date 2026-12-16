@@ -12,7 +12,7 @@ use filament_exact::EffectiveId;
 use operation::Model;
 
 mod dispatch;
-pub(super) use dispatch::{Dispatch, DispatchRefusal};
+pub(super) use dispatch::Dispatch;
 mod population;
 pub(super) use population::PopulationBound;
 

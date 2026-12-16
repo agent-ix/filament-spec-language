@@ -3,8 +3,8 @@
 
 use super::*;
 use filament_eval::{Evaluation, FamilyResult};
-use filament_exact::{Cancel, ChargePoint};
-use fsl_foundation::budget::{BudgetStop, DiagnosticBudget};
+use filament_exact::Cancel;
+use fsl_foundation::budget::DiagnosticBudget;
 use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
 use fsl_semantics::library::LibraryName;
 
@@ -53,83 +53,6 @@ fn both(
     );
 }
 
-fn assert_refusal(
-    unit: &Unit,
-    bare: &BarePackage<'_>,
-    observations: &AdmittedObservations,
-    name: &str,
-    receiver: &str,
-    guard: bool,
-) {
-    let mut source = Meter::new(UNLIMITED);
-    source.enable_charge_capture(256, 256);
-    unit.package
-        .evaluate_clause(
-            &QualifiedName::unqualified(name).unwrap(),
-            observations,
-            &mut source,
-        )
-        .unwrap();
-    let source = source.take_charge_capture().unwrap().unwrap();
-    let select = source
-        .events()
-        .iter()
-        .position(|c| c.point == ChargePoint::DispatchSelect)
-        .unwrap();
-    both(bare, name, observations, |clause, result, meter| {
-        let projection = clause.projection();
-        let call = projection
-            .nodes
-            .iter()
-            .position(|n| matches!(n.kind, filament_checked::NodeKind::Dispatch { .. }))
-            .unwrap();
-        assert!(result.location.is_some());
-        assert_eq!(result.location.as_ref(), projection.location(call));
-        let occurrence = projection.occurrence(call).unwrap();
-        let data = bare.package().checked_term_data().unwrap();
-        let table = data
-            .dispatch_tables
-            .iter()
-            .find(|row| {
-                row.occurrence.ordinal == occurrence.origin().ordinal()
-                    && bare.node_key(&row.application).as_ref() == Some(occurrence.node())
-            })
-            .unwrap();
-        let target = table
-            .candidates
-            .iter()
-            .find(|row| row.selection_key.original.node.as_ref() == ident(receiver))
-            .unwrap();
-        let function = if guard {
-            target.effective_precondition.as_ref().unwrap()
-        } else {
-            &target.operation_body
-        };
-        let key = bare.node_key(function).unwrap();
-        let FamilyOutcome::FamilyEvaluated(FamilyResult::Refused(cause)) = result.outcome else {
-            panic!("expected dispatch refusal: {:?}", result.outcome);
-        };
-        let code = cause.catalog_code();
-        assert_eq!(
-            (code.code(), code.cause()),
-            ("unknown_required_feature", "unsupported-feature")
-        );
-        assert_eq!(
-            cause.catalog_fields().unwrap(),
-            BTreeMap::from([
-                ("feature", "filament.op.model.dispatch_call".to_owned()),
-                ("package", bare.package().name().to_owned()),
-                (
-                    "node",
-                    fsl_foundation::node_wire::node_key_to_text(&key).unwrap()
-                ),
-            ])
-        );
-        let capture = meter.take_charge_capture().unwrap().unwrap();
-        assert_eq!(capture.events(), &source.events()[..=select]);
-    });
-}
-
 pub(super) fn with_dispatch(unit: &Unit, inspect: impl FnOnce(&BarePackage<'_>)) {
     let limits = V2ReadLimits::fixture();
     let emission = fsl_package::emit(&unit.package, &EmitRequest::new(EmitLimits::fixture()))
@@ -160,58 +83,6 @@ pub(super) fn with_dispatch(unit: &Unit, inspect: impl FnOnce(&BarePackage<'_>))
     inspect(&bare);
 }
 
-#[test]
-#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-096-AC-7", "FR-226-AC-13")]
-fn a_foreign_model_guard_without_its_body_locations_refuses_dispatch() {
-    // QSL-4832 owns foreign model function body locations.
-    let mut unit = Unit::new(Twin::Model, "");
-    let current = unit.snapshot("current", "current", &POPULATION);
-    with_dispatch(&unit, |bare| {
-        let observations = unit.current("V5", &current, "o1").unwrap();
-        assert_refusal(&unit, bare, &observations, "V5", "Order", true);
-        let owner = preparation(1 << 30, u64::MAX);
-        let run = |owner: &DiagnosticBudget| {
-            fsl_eval::value::evaluate_funded_state_clause(
-                bare,
-                "V5",
-                &observations,
-                owner,
-                &mut Meter::new(UNLIMITED),
-            )
-        };
-        let (before, bytes) =
-            fsl_package::ReaderProtocolProjection::dispatch_retention(&owner, || {
-                run(&owner).unwrap();
-            });
-        let required = owner.usage();
-        let exact = preparation(required.retained_bytes, required.work_units);
-        run(&exact).unwrap();
-        assert_eq!(exact.usage(), required);
-        let work_short = preparation(required.retained_bytes, required.work_units - 1);
-        let Err(BudgetStop::Accounting(original)) = run(&work_short) else {
-            panic!("the first unpaid preparation work charge must survive");
-        };
-        assert_eq!(original.limit_kind, filament_exact::LimitKind::WorkUnits);
-        assert_eq!(original.limit, required.work_units - 1);
-        assert_eq!(original.consumed, work_short.usage().work_units);
-        assert_eq!(
-            original.next_charge,
-            filament_exact::Integer::from(required.work_units - original.consumed)
-        );
-        let short = preparation(before, required.work_units);
-        let Err(BudgetStop::Limit(limit)) = run(&short) else {
-            panic!("original key retention denial must survive preparation");
-        };
-        assert_eq!(
-            limit.setting(),
-            fsl_foundation::setting::Setting::AnalysisRetainedBytes
-        );
-        assert_eq!(limit.configured_bound(), before);
-        assert_eq!(limit.actual(), u128::from(before) + bytes as u128);
-        assert_eq!(short.usage().retained_bytes, before);
-    });
-}
-
 const MIXED: &str = "
 body First using P on M::Order::scaled(n) { 1 }
 body Second using P on M::Sub::scaled(m) { m + 1 }
@@ -219,8 +90,8 @@ invariant Mixed using P on M::Order at current { self.scaled(3) = 1 }
 ";
 
 #[test]
-#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-096-AC-7")]
-fn dispatch_refuses_only_on_entry_to_the_selected_body() {
+#[trace("FR-940-AC-86", "FR-390-AC-41", "FSpec-FR-322-AC-678")]
+fn dispatch_executes_the_selected_foreign_body() {
     let mut unit = Unit::new(Twin::Model, MIXED);
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
@@ -229,13 +100,15 @@ fn dispatch_refuses_only_on_entry_to_the_selected_body() {
             assert!(holds(&result.outcome))
         });
         let child = unit.current("Mixed", &current, "o2").unwrap();
-        assert_refusal(&unit, bare, &child, "Mixed", "Sub", false);
+        both(bare, "Mixed", &child, |_, result, _| {
+            assert!(!holds(&result.outcome));
+        });
     });
 }
 
 #[test]
 #[trace("FR-940-AC-86", "FR-390-AC-41")]
-fn a_false_guard_prevents_entry_to_the_unavailable_body() {
+fn a_false_guard_prevents_entry_to_the_foreign_body() {
     // Select Order itself. Sub redefines scaled and would supply its own
     // implicit true guard in the absence of a Sub precondition.
     const BODY: &str = "
@@ -247,7 +120,9 @@ fn a_false_guard_prevents_entry_to_the_unavailable_body() {
     let current = unguarded.snapshot("current", "current", &POPULATION);
     with_dispatch(&unguarded, |bare| {
         let order = unguarded.current("Mixed", &current, "o1").unwrap();
-        assert_refusal(&unguarded, bare, &order, "Mixed", "Order", false);
+        both(bare, "Mixed", &order, |_, result, _| {
+            assert!(!holds(&result.outcome));
+        });
     });
     let mut unit = Unit::new(
         Twin::Model,
@@ -286,12 +161,10 @@ fn a_false_guard_prevents_entry_to_the_unavailable_body() {
 #[test]
 #[trace("FR-940-AC-86", "FR-390-AC-11", "FR-390-AC-41")]
 fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
-    // FR-531-AC-39's local model function captures the guard's body rows.
-    let mut unit = Unit::in_package(
+    let mut unit = Unit::new(
         Twin::Model,
         "invariant Base using P on M::Order at current { self.size() = 1 }
          invariant Twice using P on M::Order at current { self.size() = 7 and self.size() = 7 }",
-        MODEL,
     );
     let current = unit.snapshot("current", "current", &POPULATION);
     with_dispatch(&unit, |bare| {
@@ -365,5 +238,82 @@ fn admitted_dispatch_selects_override_or_base_by_runtime_receiver() {
                 assert_eq!(actual, charges, "{clause} for {key}");
             });
         }
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-678", "FR-940-AC-86")]
+fn deleting_foreign_guard_locations_refuses_with_its_checker_name() {
+    use filament_contract_model::{CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2, CheckedPackageV2ReadResult};
+    let unit = Unit::new(Twin::Model, "");
+    let emission = fsl_package::emit(&unit.package, &EmitRequest::new(EmitLimits::fixture()))
+        .expect("the selected model bodies emit");
+    let mut wire: serde_json::Value = serde_json::from_slice(emission.package().bytes()).unwrap();
+    let data = &mut wire["checked_term_data"];
+    let selected = data["selected_function_names"].as_array().unwrap();
+    let target = data["dispatch_tables"].as_array().unwrap().iter()
+        .flat_map(|table| table["candidates"].as_array().unwrap())
+        .filter_map(|candidate| candidate.get("effective_precondition"))
+        .find(|guard| data["body_locations"].as_array().unwrap().iter().any(|row| {
+            row["location"]["origin"]["function"] == **guard
+        })).expect("a selected guard has captured terms").clone();
+    let name = selected.iter().find(|row| row["function"] == target).unwrap()["name"]
+        .as_str().unwrap().to_owned();
+    let locations = data["body_locations"].as_array_mut().unwrap();
+    locations.retain(|row| row["location"]["origin"]["function"] != target);
+    let mut previous = None;
+    let mut ordinal = 0;
+    for row in locations {
+        let key = (row["application"].clone(), row["occurrence"].clone());
+        if previous.as_ref() != Some(&key) {
+            ordinal = 0;
+            previous = Some(key);
+        }
+        row["term_ordinal"] = serde_json::json!(ordinal);
+        ordinal += 1;
+    }
+    let limits = V2ReadLimits::fixture();
+    let CheckedPackageV2ReadResult::Refused(refusal) = CheckedPackageV2::read(
+        &serde_json::to_vec(&wire).unwrap(), limits.for_ir(), emission.evidence(),
+    ) else {
+        panic!("the selected guard's location coverage is required");
+    };
+    assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
+    assert_eq!(refusal.cause, Some(CheckedPackageRefusalCause::InvalidValue));
+    assert_eq!(refusal.selected_function_name.as_deref(), Some(name.as_str()));
+    assert_eq!(refusal.loci[0].path.as_ref().map(|path| path.as_str()), Some("/checked_term_data/body_locations"));
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-678", "FR-940-AC-86")]
+fn rounding_loss_in_the_selected_foreign_body_keeps_its_location() {
+    let mut unit = Unit::new(
+        Twin::Model,
+        "body RoundBase using P on M::Order::scaled(n) { 1 }
+         body RoundOverride using P on M::Sub::scaled(m) {
+             if convert<Decimal[0, 100; 2, 2; nearest-even]>(rational(1, 3)) = decimal(33, 2)
+             then m + 1 else 0
+         }
+         invariant Rounded using P on M::Order at current { self.scaled(3) = 4 }",
+    );
+    let current = unit.snapshot("current", "current", &POPULATION);
+    let observations = unit.current("Rounded", &current, "o2").unwrap();
+    let expected = unit.package.evaluate_clause(
+        &QualifiedName::unqualified("Rounded").unwrap(),
+        &observations,
+        &mut Meter::new(UNLIMITED),
+    ).unwrap().evaluation;
+    let [loss] = expected.losses.as_slice() else {
+        panic!("the source records its rounding loss");
+    };
+    with_dispatch(&unit, |bare| {
+        both(bare, "Rounded", &observations, |_, result, _| {
+            assert_eq!(holds(&result.outcome), holds(&expected.outcome));
+            let [actual] = result.losses.as_slice() else {
+                panic!("the package records its rounding loss");
+            };
+            assert_eq!(actual.location, loss.location);
+            assert_eq!(actual.loss, loss.loss);
+        });
     });
 }

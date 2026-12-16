@@ -8869,3 +8869,46 @@ fn domain_texts(
             other => format!("{other:?}"),
         })
 }
+
+/// The clock-count carrier stores each initial size independently of its
+/// declared upper bound. Only states selecting size 1 take the operation.
+#[test]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+fn a_clock_collection_size_guards_both_checked_routes() {
+    let timer = json!({"record": {"type": ident("Timer"), "fields": {"n": {"integer": "0"}}}});
+    let world = world_holding(
+        cells_document(
+            vec![],
+            vec![("m", "ix://filament/native/Clock".into(), Some(shape(Some(2), true, false)))],
+            &[],
+            &[],
+        ),
+        "",
+        &only(&["work"], "pre SizeOne using v on M::Call::work { size(self.m) = 1 }"),
+        json!({"t": timer}),
+    );
+    let check = |system: &ModelSystem<'_>| {
+        let timed = TimedSystem::new(system, "M").expect("the timed subject admits");
+        let mut decisions: Vec<_> = timed.initial().unwrap().iter().map(|state| {
+            let filament_exact::Value::Integer(count) = field_of(state, "c", "m") else {
+                panic!("the initial state holds the clock-count carrier");
+            };
+            let enabled = timed.guarded_steps(state.discrete()).unwrap().into_iter()
+                .any(|step| step.operation().contains("Call/work"));
+            (count.to_u64().unwrap(), enabled)
+        }).collect();
+        decisions.sort_unstable();
+        assert_eq!(decisions, [(0, false), (1, true), (2, false)]);
+    };
+    check(&system(&world));
+    with_bare(&world, |bare| {
+        let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
+            &bare, &world.packages, ModelNormalizationLimits::default(),
+        ).expect("the actual emitted input admits");
+        let request = ModelSimulationRequest {
+            input: input.input(),
+            ..model_request(&world, &["c"], 1_000_000, METER)
+        };
+        check(&ModelSystem::new(request).expect("the emitted model system admits"));
+    });
+}

@@ -641,6 +641,31 @@ pub struct PlacePresences {
     pub slots: BTreeMap<(ObjectReference, String), Vec<bool>>,
 }
 
+/// One checked step from a clock owner to a collection's slots.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ClockCollectionStep<S = String> {
+    /// A field of the current object or record.
+    Field(S),
+    /// A position of the current tuple.
+    Tuple(usize),
+    /// The payload of the active case of a union.
+    Union(S),
+    /// Select an outer element, or count the slots at the final step.
+    Slot,
+}
+
+impl ClockCollectionStep {
+    /// Borrow the checked step's name while reading one observation.
+    pub fn borrowed(&self) -> ClockCollectionStep<&str> {
+        match self {
+            Self::Field(name) => ClockCollectionStep::Field(name),
+            Self::Tuple(index) => ClockCollectionStep::Tuple(*index),
+            Self::Union(case) => ClockCollectionStep::Union(case),
+            Self::Slot => ClockCollectionStep::Slot,
+        }
+    }
+}
+
 /// Original immutable root policy: one entry/header and one outgoing reference.
 /// Payload entries already belong to the moved constructor input.
 #[implements("FR-226-AC-13")]
@@ -860,6 +885,103 @@ impl ObjectEnvironment {
             .slots
             .get(&(object.clone(), field.to_owned()))
             .map(Vec::as_slice)
+    }
+
+    /// Read the cardinality along an admitted clock collection path. The final
+    /// slot is the collection's live extent; only the earlier slots consume
+    /// selectors. A missing or out-of-range selection has no element.
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+    pub fn clock_collection_size<'s>(
+        &self,
+        types: &TypeEnvironment,
+        owner: &ObjectReference,
+        path: impl IntoIterator<Item = ClockCollectionStep<&'s str>>,
+        selectors: &[Value],
+        compare_map_keys: fn(&Value, &Value) -> Option<std::cmp::Ordering>,
+    ) -> Option<filament_exact::Integer> {
+        use filament_exact::Integer;
+        use filament_semantic_value::declaration::CompositeShape;
+        let mut steps = path.into_iter().peekable();
+        let ClockCollectionStep::Field(field) = steps.next()? else {
+            return None;
+        };
+        let root = self.objects.object(owner)?;
+        let field_value = self
+            .field_override(owner, field)
+            .or_else(|| root.get(field));
+        let FieldValue::Present(value) = field_value? else {
+            return None;
+        };
+        let mut value = value;
+        let mut selectors = selectors.iter();
+        while let Some(step) = steps.next() {
+            value = match step {
+                ClockCollectionStep::Field(name) => {
+                    let Value::Composite(record) = value else {
+                        return None;
+                    };
+                    let shape = types.composite(record.declaration().clone())?.shape();
+                    let position = match shape {
+                        CompositeShape::Record(fields) => {
+                            fields.iter().position(|field| field.name() == name)?
+                        }
+                        CompositeShape::Tuple(_) => name.parse().ok()?,
+                        _ => return None,
+                    };
+                    let FieldValue::Present(member) = record.slots().get(position)? else {
+                        return None;
+                    };
+                    member
+                }
+                ClockCollectionStep::Tuple(position) => {
+                    let Value::Composite(tuple) = value else {
+                        return None;
+                    };
+                    let FieldValue::Present(member) = tuple.slots().get(position)? else {
+                        return None;
+                    };
+                    member
+                }
+                ClockCollectionStep::Union(case) => {
+                    let Value::Union(union) = value else {
+                        return None;
+                    };
+                    let [payload] = union.payload() else {
+                        return None;
+                    };
+                    if union.member().identifier() != case {
+                        return None;
+                    }
+                    payload
+                }
+                ClockCollectionStep::Slot if steps.peek().is_none() => {
+                    if selectors.next().is_some() {
+                        return None;
+                    }
+                    return Some(match value {
+                        Value::Integer(count) => Integer::from(count.to_u64()?),
+                        Value::Collection(collection) => Integer::from(collection.elements().len()),
+                        Value::Map(map) => Integer::from(map.entries().len()),
+                        _ => return None,
+                    });
+                }
+                ClockCollectionStep::Slot => {
+                    let index = selectors.next()?;
+                    match (value, index) {
+                        (Value::Collection(collection), Value::Integer(index)) => collection
+                            .elements()
+                            .get(usize::try_from(index.to_u64()?).ok()?)?,
+                        (Value::Map(map), key) => {
+                            &map.entries().iter().find(|(held, _)| {
+                                compare_map_keys(held, key) == Some(std::cmp::Ordering::Equal)
+                            })?.1
+                        }
+                        _ => return None,
+                    }
+                }
+            };
+        }
+        None
     }
 
     /// Records the history fields a refinement keeps for these objects, so

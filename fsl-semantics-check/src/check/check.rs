@@ -5982,7 +5982,7 @@ impl<'a> Typer<'a> {
                     (self.scope.types.conforms(object.clone(), candidate.clone()))
                         .then(|| match path.as_slice() {
                             [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(shape)]
-                                if name == field && !shape.is_map() =>
+                                if name == field =>
                             {
                                 key.as_ref().map(|key| (*shape, key.clone()))
                             }
@@ -5993,11 +5993,11 @@ impl<'a> Typer<'a> {
         else {
             return Ok(None);
         };
-        let kind = match (shape.ordered(), shape.unique()) {
-            (true, false) => CollectionKind::Sequence,
-            (true, true) => CollectionKind::OrderedSet,
-            (false, true) => CollectionKind::Set,
-            (false, false) => return Ok(None),
+        let kind = match (shape.ordered(), shape.unique(), shape.is_map()) {
+            (true, false, false) => CollectionKind::Sequence,
+            (true, true, false) => CollectionKind::OrderedSet,
+            (false, true, false) | (_, _, true) => CollectionKind::Set,
+            (false, false, false) => return Ok(None),
         };
         let cardinality = shape
             .max()

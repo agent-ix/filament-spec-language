@@ -3835,7 +3835,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                         StateModelUndefined::PreconditionFalse(failure),
                     ))));
                 }
-                Self::enter_dispatch(node, body_function)?;
                 let callable = node
                     .callee(self.world.graph(), body_function)
                     .ok_or_else(|| invariant("evaluation-callable-unresolved"))?;
@@ -4087,6 +4086,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
         }
         self.observe_implication(node, None);
+        if self.queue_clock_size(node)? {
+            return Ok(());
+        }
         match node.kind() {
             NodeKind::Coerce(operand, domain)
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
@@ -5676,6 +5678,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 collections::flatten(node.value_type(), &outer, self.meter).map_err(lift)?
             }
             NodeKind::Size(_) => {
+                if let Some(value) = self.apply_clock_size(node)? {
+                    return Ok(Applied::Value(value, result_origins));
+                }
                 let operand = self.pop()?;
                 if let Value::Collection(collection) = &operand {
                     collections::size(collection, self.meter)?
@@ -8060,8 +8065,9 @@ pub fn convert_text_value(
     text_conversion::convert(types, &UnitScope::new(types.units()), target, source, meter)
 }
 
-pub(super) mod node_source;
+mod clock_size;
 mod dispatch;
+pub(super) mod node_source;
 pub(super) mod reader_source;
 mod world;
 

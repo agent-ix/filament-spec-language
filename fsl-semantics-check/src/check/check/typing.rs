@@ -699,6 +699,18 @@ struct QueryFrame<'e> {
     source: Option<(NodeDraft, Slot, Arc<CollectionType>)>,
 }
 
+#[implements("FSpec-FR-772-AC-5")]
+fn clock_collection_consumer(frame: Option<&Frame<'_, '_>>) -> bool {
+    match frame {
+        Some(Frame::Unary(frame)) => matches!(frame.form, Unary::Size(_)),
+        Some(Frame::Query(frame)) => {
+            frame.source.is_none()
+                && matches!(frame.query, BinderQuery::Forall | BinderQuery::Exists)
+        }
+        _ => false,
+    }
+}
+
 /// `fold<A>(acc, x in c: step, identity: i)` or `reduce<A>(acc, x in c:
 /// step)`.
 struct AccumulateFrame<'e> {
@@ -1369,6 +1381,11 @@ impl<'a> Typer<'a> {
         let ExprNode::Field { operand, field, .. } = expression.node() else {
             return Ok(None);
         };
+        if !self.scope.clock_places.iter().any(|(_, path, _)| {
+            matches!(path.as_slice(), [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(_)] if name == field)
+        }) {
+            return Ok(None);
+        }
         let owner_expression = expression.at(*operand);
         let owner = match owner_expression.node() {
             ExprNode::SelfRef => self.self_reference(location).ok(),
@@ -1416,6 +1433,12 @@ impl<'a> Typer<'a> {
                     }
                 }
                 Step::Typed(typed) => {
+                    if matches!(typed.kind, NodeKind::PlaceReference { .. })
+                        && matches!(typed.value_type, ValueType::Collection(_))
+                        && !clock_collection_consumer(frames.last())
+                    {
+                        return Err(ineligible(&typed.location));
+                    }
                     self.admit_unit_bounds(&typed)?;
                     match frames.pop() {
                         None => return Ok(typed),
@@ -2773,6 +2796,13 @@ impl<'a> Typer<'a> {
     where
         'a: 'r,
     {
+        if !clock_collection_consumer(frames.last())
+            && self
+                .clock_collection_operand(expression, &location)?
+                .is_some()
+        {
+            return Err(ineligible(&location));
+        }
         if !self.in_state_clause() {
             if let Some(depth) = self.indexed_clock_place_selector_depth(expression) {
                 let selector = (0..depth)

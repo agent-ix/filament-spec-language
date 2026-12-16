@@ -174,9 +174,9 @@ pub mod normalize {
 /// Admitted object/population environments and retained reference-origin observations.
 pub mod object_environment {
     pub use fsl_semantics_model::model::object_environment::{
-        visit_reference_origin_writes, ContextOriginIndex, FieldOriginIndex, ObjectEnvironment,
-        ObservedRead, PlacePresences, PopulationConflict, PopulationProvenance, ReadLog,
-        ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginComparison,
+        visit_reference_origin_writes, ClockCollectionStep, ContextOriginIndex, FieldOriginIndex,
+        ObjectEnvironment, ObservedRead, PlacePresences, PopulationConflict, PopulationProvenance,
+        ReadLog, ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginComparison,
         ReferenceOriginIndexStorageSink, ReferenceOriginIndices, ReferenceOriginLocus,
         ReferenceOriginPrefix, ReferenceOriginProjectionError, ReferenceOriginStorageSink,
         ReferenceOriginWrites, ReferenceOrigins, StepPosition, UnavailableReferenceOrigin,
