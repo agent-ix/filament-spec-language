@@ -154,14 +154,11 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
     )
     .expect("the public compile output passes the strict checked-package reader");
 
-    let wire: Value = serde_json::from_slice(outcome.package_bytes()).expect("package JSON");
+    let wire = fsl_package::wire_id::resolved_package_value(outcome.package_bytes())
+        .expect("the public compile package's node IDs resolve");
     let nodes = wire["semantic_graph"]["nodes"]
         .as_array()
         .expect("package semantic nodes");
-    let clauses: Vec<_> = nodes
-        .iter()
-        .filter(|node| node["node_tag"] == "state" && node["semantic_form"] == "state_clause")
-        .collect();
     let names = wire["claim_names"].as_array().expect("claim name rows");
     let derived = |kind: &str, first: &str, second: &str| {
         let declarations: Vec<_> = names
