@@ -813,7 +813,7 @@ fn check_declared_parts(
         &unit.temporal_clauses,
         &context.unit_declarations,
     ) {
-        Ok(found) => (checked.requirements, checked.requirement_spans) = found,
+        Ok(found) => (checked.requirements, checked.requirement_sites) = found,
         Err(requirement_refusals) => refusals.extend(requirement_refusals),
     }
     match protocol_memory::check_models(protocol, &checked.controls) {
