@@ -265,6 +265,7 @@ fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
                 refinements: None,
                 selected_tasks: None,
                 held_keys: None,
+                ordinary_item_scope: false,
             },
         )
         .unwrap();

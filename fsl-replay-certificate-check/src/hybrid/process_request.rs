@@ -14,6 +14,7 @@ use filament_contract_model::{
 use filament_exact::Cancel;
 use fsl_foundation::{BackendId, RequestIndex};
 use ix_trace_rs::implements;
+use fsl_package_read::dependency_artifact::DependencyArtifact;
 use fsl_package_read::input_preparation::{
     InputPreparation, InputPreparationFailure, InputPreparationStop,
 };
@@ -100,19 +101,6 @@ impl HybridProcessPackageContext {
         bytes: &[u8],
     ) -> Result<HybridProcessDependencyPackage, HybridProcessRequestRefusal> {
         admit_package(bytes, self).map(HybridProcessDependencyPackage)
-    }
-
-    /// Admit transport dependency bytes through the package caller's loan.
-    #[doc(hidden)]
-    pub fn read_dependency_package_funded(
-        &self,
-        bytes: &[u8],
-        budget: &mut NativeJoinBudget,
-        cancel: &Cancel,
-    ) -> Result<HybridProcessDependencyPackage, HybridProcessRequestRefusal> {
-        ProcessValidation { budget, cancel }
-            .admit(bytes, self)
-            .map(HybridProcessDependencyPackage)
     }
 
     /// Supply an already admitted dependency package selected by the checked
@@ -368,7 +356,9 @@ impl HybridProcessRequest {
         stage: &HybridProcessStage,
     ) -> Result<Self, HybridProcessRequestRefusal> {
         admit_package(package, context)?;
-        let composed = Self::compose_frame(package, deadline_ms, items, stage)?;
+        let dependencies = stage.dependencies.iter()
+            .map(|dependency| (dependency.identity.as_str(), dependency.package.as_slice()));
+        let composed = Self::compose_frame(package, deadline_ms, items, &stage.manifest, dependencies)?;
         Self::read(composed.bytes(), context)?;
         Ok(composed)
     }
@@ -380,26 +370,41 @@ impl HybridProcessRequest {
     #[allow(clippy::too_many_arguments, reason = "The frame binds the exact package, selection, and caller resource owners.")]
     pub fn compose_selected(
         package: &[u8],
-        context: &HybridProcessPackageContext,
+        context: &mut HybridProcessPackageContext,
         deadline_ms: u64,
         item: &HybridProcessItem,
-        stage: &HybridProcessStage,
+        manifest: &[Value],
+        dependencies: &[DependencyArtifact],
         selected: &SelectedHybrid,
         budget: &mut NativeJoinBudget,
         cancel: &Cancel,
     ) -> Result<Self, HybridProcessRequestRefusal> {
         let mut validation = ProcessValidation { budget, cancel };
+        for dependency in dependencies {
+            let package = validation.admit(&dependency.bytes, context)?;
+            context.insert_dependency_package(
+                dependency.identity.as_str(), HybridProcessDependencyPackage(package),
+            )?;
+        }
         let fund_payload = |input: &mut InputPreparation<'_>, len: usize| {
             let encoded = (len as u128).div_ceil(3) * 4;
             input.work(1 + len as u128)?;
             input.storage(encoded, encoded)
         };
         fund_payload(&mut validation.input(), package.len())?;
-        for dependency in &stage.dependencies {
-            fund_payload(&mut validation.input(), dependency.package.len())?;
+        for dependency in dependencies {
+            fund_payload(&mut validation.input(), dependency.bytes.len())?;
         }
-        let composed =
-            Self::compose_frame(package, deadline_ms, std::slice::from_ref(item), stage)?;
+        let dependency_index = (dependencies.len() as u128)
+            * (std::mem::size_of::<(&str, &[u8])>() as u128);
+        if dependency_index != 0 {
+            validation.input().storage(dependency_index, dependency_index)?;
+        }
+        let dependency_bytes = dependencies.iter()
+            .map(|dependency| (dependency.identity.as_str(), dependency.bytes.as_ref()));
+        let composed = Self::compose_frame(
+            package, deadline_ms, std::slice::from_ref(item), manifest, dependency_bytes,
+        )?;
         let bytes = composed.bytes();
         validation.input().work(bytes.len() as u128)?;
         validation
@@ -466,20 +471,21 @@ impl HybridProcessRequest {
         Ok(composed)
     }
 
-    fn compose_frame(
+    fn compose_frame<'a>(
         package: &[u8],
         deadline_ms: u64,
         items: &[HybridProcessItem],
-        stage: &HybridProcessStage,
+        manifest: &[Value],
+        dependencies: impl Iterator<Item = (&'a str, &'a [u8])>,
     ) -> Result<Self, HybridProcessRequestRefusal> {
-        if stage.manifest.is_empty() {
+        if manifest.is_empty() {
             return Err(HybridProcessRequestRefusal::MalformedRequest);
         }
-        let mut dependencies: Vec<&HybridProcessDependency> = stage.dependencies.iter().collect();
-        dependencies.sort_by(|left, right| left.identity.as_bytes().cmp(right.identity.as_bytes()));
+        let mut dependencies: Vec<_> = dependencies.collect();
+        dependencies.sort_by(|(left, _), (right, _)| left.as_bytes().cmp(right.as_bytes()));
         if dependencies
             .windows(2)
-            .any(|pair| pair[0].identity == pair[1].identity)
+            .any(|pair| pair[0].0 == pair[1].0)
         {
             return Err(HybridProcessRequestRefusal::MalformedRequest);
         }
@@ -511,9 +517,9 @@ impl HybridProcessRequest {
             package: URL_SAFE_NO_PAD.encode(package),
             dependencies: dependencies
                 .into_iter()
-                .map(|dependency| ProcessDependencyWire {
-                    identity: dependency.identity.clone(),
-                    package: URL_SAFE_NO_PAD.encode(&dependency.package),
+                .map(|(identity, bytes)| ProcessDependencyWire {
+                    identity: identity.to_owned(),
+                    package: URL_SAFE_NO_PAD.encode(bytes),
                 })
                 .collect(),
             deadline_ms,
@@ -524,7 +530,7 @@ impl HybridProcessRequest {
         let request = serde_json::json!({
             "contract_version": CONTRACT_VERSION,
             "capability_vocabulary": CAPABILITY_VOCABULARY,
-            "manifest": stage.manifest,
+            "manifest": manifest,
             "request": request,
         });
         let bytes = filament_canonical::to_vec(&request, Limits::new(u64::MAX))

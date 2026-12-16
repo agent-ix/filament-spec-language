@@ -1192,6 +1192,7 @@ struct TraceInputRequest<'package, 'request> {
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
     selected_tasks: Option<&'request [(&'request CheckedNodeId, u64)]>,
     held_keys: Option<&'package fsl_package_base::wire_id::WireGraph>,
+    ordinary_item_scope: bool,
 }
 
 /// The package route's model-check input, built once from a
@@ -1589,12 +1590,14 @@ impl<'p> PackageModelInput<'p> {
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
-            package, refinements, selected_tasks, packages, normalization, cancel, native_budget, None,
+            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            None, true,
         )
     }
 
     /// Prepare ordinary siblings using the exact graph already funded by the
-    /// invocation's hybrid selection, when it has one.
+    /// invocation's hybrid selection, when it has one. Whole-package
+    /// observations still require the complete package input form.
     #[doc(hidden)]
     #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
     pub fn of_item_inputs_with_hybrid_graph(
@@ -1606,10 +1609,11 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
         hybrid: &'p fsl_package_read::PackageHybridReader<'_>,
+        whole_package_observation: bool,
     ) -> Result<Self, PendingPackageForm> {
         Self::item_inputs_with_keys(
             package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
-            hybrid.wire_for(package),
+            hybrid.wire_for(package), !whole_package_observation,
         )
     }
 
@@ -1623,6 +1627,7 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
         held_keys: Option<&'p fsl_package_base::wire_id::WireGraph>,
+        ordinary_item_scope: bool,
     ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
@@ -1638,6 +1643,7 @@ impl<'p> PackageModelInput<'p> {
             refinements,
             selected_tasks: Some(selected_tasks),
             held_keys,
+            ordinary_item_scope,
         })?
         .with_model_object_attributes()
     }
@@ -1668,6 +1674,7 @@ impl<'p> PackageModelInput<'p> {
             refinements: Some(refinements),
             selected_tasks: None,
             held_keys: None,
+            ordinary_item_scope: false,
         })?;
         input.with_model_object_attributes()
     }
@@ -1762,6 +1769,7 @@ impl<'p> PackageModelInput<'p> {
             refinements: None,
             selected_tasks: None,
             held_keys: None,
+            ordinary_item_scope: false,
         })
     }
 
@@ -1785,9 +1793,9 @@ impl<'p> PackageModelInput<'p> {
             refinements,
             selected_tasks,
             held_keys,
+            ordinary_item_scope,
         } = request;
         let native_preparation_required = native_budget.is_some();
-        let item_scope = selected_tasks.is_some();
         source_objects |= package
             .supply()
             .is_some_and(|supply| !supply.identities.source_objects().is_empty());
@@ -1802,13 +1810,13 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            let unread = if item_scope {
+            let unread = if ordinary_item_scope {
                 package.first_unread_item_protocol_refinement_form(refinements, None, budget)
             } else {
                 package.first_unread_protocol_refinement_form(refinements, None, budget)
             };
             unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
-        } else if item_scope {
+        } else if ordinary_item_scope {
             package.first_unread_item_observation_form(source_objects)
         } else if source_objects {
             package.first_unread_source_object_form()
@@ -1855,7 +1863,7 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            let unread = if item_scope {
+            let unread = if ordinary_item_scope {
                 package.first_unread_item_protocol_refinement_form(refinements, Some(&model), budget)
             } else {
                 package.first_unread_protocol_refinement_form(refinements, Some(&model), budget)

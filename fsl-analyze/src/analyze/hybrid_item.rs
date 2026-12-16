@@ -252,32 +252,12 @@ fn run_item<'a>(
                     });
                     provider.solve(&request, cancel)
                 } else if let Some(exchange) = engine.hybrid_exchange() {
-                    let dependencies = match &subject {
-                        HybridSubject::Source {
-                            package, spelling, ..
-                        } => {
-                            let Some(dependencies) =
-                                super::request::dependency_packages(package, spelling.emit)
-                            else {
-                                return Ok(broken());
-                            };
-                            dependencies
-                        }
-                        HybridSubject::Package { supply, .. } => supply
-                            .dependencies
-                            .iter()
-                            .map(|dependency| fsl_replay::HybridProcessDependency {
-                                identity: dependency.identity.clone(),
-                                package: dependency.bytes.to_vec(),
-                            })
-                            .collect(),
-                    };
+                    use super::hybrid_process::ProcessPackages;
                     let call = super::hybrid_process::ProcessCall {
                         exchange,
                         backend: engine.descriptor().id(),
                         candidates: &candidates,
                         manifest: &manifest,
-                        dependencies: &dependencies,
                         package: bytes,
                         claim,
                         input,
@@ -288,12 +268,21 @@ fn run_item<'a>(
                         party: engine.descriptor().party(),
                     };
                     let composed = match &subject {
-                        HybridSubject::Source { .. } => super::hybrid_process::compose(&call, None, cancel),
-                        HybridSubject::Package { selected, native_budget, .. } => {
+                        HybridSubject::Source { package, spelling, .. } => {
+                            let Some(dependencies) = super::request::dependency_packages(package, spelling.emit) else {
+                                return Ok(broken());
+                            };
+                            super::hybrid_process::compose(&call, ProcessPackages::Source(dependencies), cancel)
+                        }
+                        HybridSubject::Package { selected, native_budget, supply, .. } => {
                             let Ok(mut budget) = native_budget.lock() else {
                                 return Ok(broken());
                             };
-                            super::hybrid_process::compose(&call, Some((selected, &mut budget)), cancel)
+                            super::hybrid_process::compose(&call, ProcessPackages::Selected {
+                                claim: selected,
+                                dependencies: supply.dependencies,
+                                budget: &mut budget,
+                            }, cancel)
                         }
                     };
                     use fsl_replay::HybridProcessRequestRefusal as Failure;
@@ -590,8 +579,15 @@ fn counterexample_wire(
     match &found.kind {
         HybridCounterexampleKind::Formula => Ok(found.to_wire(model, &|_| Value::Null)),
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
+            // The checker already reproduced this use. An unresolved authored
+            // occurrence can be reported here, while submitted evidence still
+            // needs an exact occurrence in the provider result reader.
             let locus = locate(&at.locus)
-                .filter(|locus| locus.get("occurrence").is_some_and(Value::is_object))
+                .filter(|locus| {
+                    locus.get("occurrence").is_some_and(|occurrence| {
+                        occurrence.is_object() || occurrence.as_str() == Some("ambiguous")
+                    })
+                })
                 .ok_or_else(unspelled)?;
             Ok(found.to_wire(model, &|_| locus.clone()))
         }

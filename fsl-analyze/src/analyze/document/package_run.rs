@@ -798,6 +798,7 @@ fn with_package_settlement<R>(
     let runnable = named
         .iter()
         .any(|named| !matches!(named, Named::Settled(_) | Named::Hybrid { .. }));
+    let whole_package_observation = named.iter().any(|item| matches!(item, Named::Simulation(_)));
     let mut protocol_refinements = Vec::new();
     for selected in &named {
         let Named::Refinement {
@@ -863,6 +864,7 @@ fn with_package_settlement<R>(
                 cancel,
                 &mut budget,
                 &hybrid_reader,
+                whole_package_observation,
             )
         })
         .transpose()
@@ -1581,7 +1583,13 @@ fn resolve_names<'s>(
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
         let index = RequestIndex::new(named.len());
-        let selected_hybrid = hybrid::select(hybrid_reader, budget, cancel, selection)?;
+        let selected_hybrid = if selection.kind.as_deref()
+            .is_none_or(|label| capability_from_wire(label).is_ok())
+        {
+            hybrid::select(hybrid_reader, budget, cancel, selection)?
+        } else {
+            None
+        };
         if let Some(item) =
             selection.recording_refusal(index, selection_on_each(view, selection)?, |name| {
                 resolution_helpers::temporal_declaration(view, name)

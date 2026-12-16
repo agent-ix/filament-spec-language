@@ -59,8 +59,6 @@ pub(super) struct ProcessCall<'a> {
     pub(super) manifest: &'a [Value],
     /// The emitted package's v2 bytes.
     pub(super) package: &'a [u8],
-    /// The package's dependency closure, each package by identity.
-    pub(super) dependencies: &'a [HybridProcessDependency],
     /// The item's claim occurrence in the checked package.
     pub(super) claim: &'a OccurrenceKey,
     /// The originally selected claim and model used to read the answer.
@@ -77,6 +75,15 @@ pub(super) struct ProcessCall<'a> {
     /// The registered party of the provider: it decides which certification
     /// label a `proved` entry may state (FR-290-AC-22).
     pub(super) party: ProviderParty,
+}
+
+pub(super) enum ProcessPackages<'a> {
+    Source(Vec<HybridProcessDependency>),
+    Selected {
+        claim: &'a fsl_package::SelectedHybrid,
+        dependencies: &'a [fsl_package::DependencyArtifact],
+        budget: &'a mut filament_contract_model::NativeJoinBudget,
+    },
 }
 
 /// The item's answer, or the report that settles it without one.
@@ -141,18 +148,15 @@ pub(super) fn answer(
 )]
 pub(super) fn compose(
     call: &ProcessCall<'_>,
-    mut selected: Option<(
-        &fsl_package::SelectedHybrid,
-        &mut filament_contract_model::NativeJoinBudget,
-    )>,
+    packages: ProcessPackages<'_>,
     cancel: &filament_exact::Cancel,
 ) -> Result<HybridProcessRequest, fsl_replay::HybridProcessRequestRefusal> {
     use fsl_replay::HybridProcessRequestRefusal as Failure;
-    let node = match &selected {
-        Some((selected, _)) => {
-            serde_json::to_value(selected.declaration()).map_err(|_| Failure::MalformedRequest)?
+    let node = match &packages {
+        ProcessPackages::Selected { claim, .. } => {
+            serde_json::to_value(claim.declaration()).map_err(|_| Failure::MalformedRequest)?
         }
-        None => call
+        ProcessPackages::Source(_) => call
             .wire
             .wire_value(call.claim.node())
             .map_err(|_| Failure::MalformedRequest)?,
@@ -173,31 +177,24 @@ pub(super) fn compose(
     .with_options(call.options.clone());
     let mut context = HybridProcessPackageContext::new();
     context.support_feature(SUPPORTED_FEATURE);
-    for dependency in call.dependencies {
-        let package = match selected.as_mut() {
-            Some((_, budget)) => {
-                context.read_dependency_package_funded(&dependency.package, budget, cancel)?
-            }
-            None => context.read_dependency_package(&dependency.package)?,
-        };
-        context.insert_dependency_package(dependency.identity.as_str(), package)?;
-    }
-    let stage = HybridProcessStage {
-        manifest: call.manifest.to_vec(),
-        dependencies: call.dependencies.to_vec(),
-    };
-    match selected {
-        Some((selected, budget)) => HybridProcessRequest::compose_selected(
+    match packages {
+        ProcessPackages::Selected { claim, dependencies, budget } => HybridProcessRequest::compose_selected(
             call.package,
-            &context,
+            &mut context,
             call.deadline_ms,
             &item,
-            &stage,
-            selected,
+            call.manifest,
+            dependencies,
+            claim,
             budget,
             cancel,
         ),
-        None => {
+        ProcessPackages::Source(dependencies) => {
+            for dependency in &dependencies {
+                let package = context.read_dependency_package(&dependency.package)?;
+                context.insert_dependency_package(dependency.identity.as_str(), package)?;
+            }
+            let stage = HybridProcessStage { manifest: call.manifest.to_vec(), dependencies };
             HybridProcessRequest::compose(call.package, &context, call.deadline_ms, &[item], &stage)
         }
     }
