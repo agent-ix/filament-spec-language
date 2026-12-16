@@ -2069,9 +2069,9 @@ impl RecordingHeaderStorage {
     /// Move the original closed native family's cause and diagnostic metadata
     /// from its pre-funded header. This establishes no terminal or eligibility.
     #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-895-AC-58")]
-    fn into_terminal_metadata(
+    fn into_terminal_metadata<A>(
         mut self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
     ) -> Option<(String, ItemCauseMember, Option<ItemDiagnostic>)> {
         let value = record.value();
         let mut cause_present = true;
@@ -2773,11 +2773,11 @@ impl RecordingDiagnosticStorage {
     /// Move prepared metadata into the existing prefix representation. The
     /// actual producer retains all native applicability and funding decisions.
     #[implements("FR-990-AC-19", "FR-895-AC-58")]
-    pub fn finish_prefix(
+    pub fn finish_prefix<A>(
         self,
         observations: usize,
         raw: std::sync::Arc<RecordingConformanceOutput>,
-        terminal: &TerminalRecord,
+        terminal: &fsl_replay_base::proof_result::TerminalStorage<A>,
         summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
     ) -> Option<SharedConformancePrefixOutput> {
         let (_backend_storage, cause, diagnostic) = self.header.into_terminal_metadata(terminal)?;
@@ -3048,10 +3048,10 @@ impl SharedConformancePrefixOutput {
     /// Returns `None` for summaries contradicting an actual invalid-request
     /// disposition or an incomplete-input terminal.
     #[implements("FR-990-AC-19", "FR-621-AC-42")]
-    pub fn from_terminal(
+    pub fn from_terminal<A>(
         observations: usize,
         raw: std::sync::Arc<RecordingConformanceOutput>,
-        terminal: &TerminalRecord,
+        terminal: &fsl_replay_base::proof_result::TerminalStorage<A>,
         cause: Option<Box<ItemCause>>,
         diagnostic: Option<ItemDiagnostic>,
         summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,

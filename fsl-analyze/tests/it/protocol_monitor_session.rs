@@ -276,7 +276,7 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
             fsl_replay::TerminalValue::Refuted
         ));
         assert_eq!(
-            observations.assessment().global().label,
+            observations.0.global().label,
             native.assessment().global().label
         );
         assert!(

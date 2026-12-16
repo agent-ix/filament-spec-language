@@ -35,72 +35,6 @@ use map::SettleProtocolAnalysis as _;
 
 mod map;
 
-/// Read-only recording observations and the ordered terminals of its actual retained prefixes.
-/// There is no conversion back to native execution or caller-selected row input.
-pub struct RecordingArtifact<'r, 'model, 'input> {
-    completion: fsl_replay_engine::protocol_analysis::recording::NativeRecordingCompletion<
-        'r,
-        'model,
-        'input,
-    >,
-    prefix: usize,
-}
-
-impl RecordingArtifact<'_, '_, '_> {
-    /// Share the original full assessment without copying its rows.
-    pub fn assessment(
-        &self,
-    ) -> &Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment> {
-        self.completion.assessment_handle()
-    }
-
-    /// The actual retained prefix count, if the native controller retained it.
-    pub fn prefix_count(&self) -> Option<usize> {
-        self.completion.prefixes().map(<[_]>::len)
-    }
-    /// The same ordered prefix observations, without an issuer input conversion.
-    pub fn prefixes(
-        &self,
-    ) -> Option<&[Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>]> {
-        self.completion.prefixes()
-    }
-
-    /// Consume the next actual retained prefix's terminal in its original order.
-    pub fn next_prefix(
-        &mut self,
-        backend: Option<BackendId>,
-    ) -> Option<(
-        Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>,
-        Option<TerminalRecord>,
-    )> {
-        let assessment = self.completion.prefixes()?.get(self.prefix)?;
-        if backend
-            .as_ref()
-            .is_some_and(|backend| backend.as_str() != self.completion.backend())
-        {
-            return None;
-        }
-        self.prefix += 1;
-        let terminal = backend.and_then(|backend| {
-            recording_complete_value(self.completion.request_index(), backend, assessment)
-        });
-        Some((Arc::clone(assessment), terminal))
-    }
-
-    /// Consume the original result into observations; they cannot mint standing.
-    pub fn into_observations(
-        self,
-    ) -> (
-        Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>,
-        Option<Vec<Arc<fsl_replay_engine::protocol_analysis::recording::RecordingAssessment>>>,
-        Option<
-            Arc<fsl_replay_engine::protocol_analysis::recording::CheckedRecordingCounterexample>,
-        >,
-    ) {
-        self.completion.into_observations()
-    }
-}
-
 fn recording_complete_value(
     index: RequestIndex,
     backend: BackendId,
@@ -123,6 +57,16 @@ fn recording_complete_value(
 
 /// Consume one actual native recording execution into its original terminal and observations.
 /// A stream prefix never supplies lifecycle proof standing.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::settle::protocol_analysis::settle_recording_native;
+/// use fsl_replay_engine::protocol_analysis::recording::RecordingObservations;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn republish(observations: RecordingObservations) {
+///     let _ = settle_recording_native(observations, None);
+/// }
+/// ```
 pub fn settle_recording_native<'r, 'model, 'input>(
     mut completion: fsl_replay_engine::protocol_analysis::recording::NativeRecordingCompletion<
         'r,
@@ -132,7 +76,7 @@ pub fn settle_recording_native<'r, 'model, 'input>(
     original_backend: Option<BackendId>,
 ) -> (
     Option<TerminalRecord>,
-    RecordingArtifact<'r, 'model, 'input>,
+    fsl_replay_engine::protocol_analysis::recording::RecordingObservations,
 ) {
     let index = completion.request_index();
     let backend = if completion.is_stream_prefix() {
@@ -160,12 +104,12 @@ pub fn settle_recording_native<'r, 'model, 'input>(
                     ),
                 )
             } else {
-                let value = if assessment.global().label == "refuted" {
-                    TerminalValue::Refuted
-                } else {
-                    TerminalValue::Inconclusive(
+                let value = match assessment.global().label.as_str() {
+                    "refuted" => TerminalValue::Refuted,
+                    "inconclusive" => TerminalValue::Inconclusive(
                         fsl_replay_base::proof_result::InconclusiveCause::OpenHistory,
-                    )
+                    ),
+                    _ => return TerminalRecord::failed(index, backend),
                 };
                 crate::settling::checked_record_value(index, backend, value)
             }
@@ -175,13 +119,7 @@ pub fn settle_recording_native<'r, 'model, 'input>(
     } else {
         backend.and_then(|backend| recording_complete_value(index, backend, assessment))
     };
-    (
-        terminal,
-        RecordingArtifact {
-            completion,
-            prefix: 0,
-        },
-    )
+    (terminal, completion.into_observations())
 }
 
 #[cfg(test)]

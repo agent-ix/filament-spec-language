@@ -78,6 +78,13 @@ impl<'r, 'model, 'input> NativeRecordingRequest<'r, 'model, 'input> {
         backend: &'r str,
         accounting: ScalarLimits,
     ) -> Result<Self, RecordingRefusal> {
+        if root.observation.is_none() {
+            return Err(RecordingRefusal::new(
+                "missing-member",
+                "the original assessed_root.observation is required",
+                None,
+            ));
+        }
         let object = root.object.as_ref().ok_or_else(|| {
             RecordingRefusal::new(
                 "missing-member",
@@ -197,10 +204,6 @@ impl<'r, 'model, 'input> NativeRecordingCompletion<'r, 'model, 'input> {
     pub fn assessment_handle(&self) -> &Arc<RecordingAssessment> {
         &self.assessment
     }
-    /// Actual ordered prefix observations retained by this execution.
-    pub fn prefixes(&self) -> Option<&[Arc<RecordingAssessment>]> {
-        self.prefixes.as_deref()
-    }
     /// The original retained stream limit, if that admitted transition reached one.
     pub fn stream_limit(&self) -> Option<&super::SessionLimit> {
         match &self.source {
@@ -213,13 +216,7 @@ impl<'r, 'model, 'input> NativeRecordingCompletion<'r, 'model, 'input> {
         self.counterexample.is_some()
     }
     /// Consume standing into observations; no issuer accepts those data back.
-    pub fn into_observations(
-        self,
-    ) -> (
-        Arc<RecordingAssessment>,
-        Option<Vec<Arc<RecordingAssessment>>>,
-        Option<Arc<super::CheckedRecordingCounterexample>>,
-    ) {
+    pub fn into_observations(self) -> super::RecordingObservations {
         (self.assessment, self.prefixes, self.counterexample)
     }
     pub(super) fn stream(

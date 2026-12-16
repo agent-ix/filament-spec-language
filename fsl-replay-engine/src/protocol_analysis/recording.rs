@@ -125,6 +125,13 @@ impl CheckedRecordingCounterexample {
     }
 }
 
+/// Observations of one consumed native execution. These data cannot mint another terminal.
+pub type RecordingObservations = (
+    Arc<RecordingAssessment>,
+    Option<Vec<Arc<RecordingAssessment>>>,
+    Option<Arc<CheckedRecordingCounterexample>>,
+);
+
 /// The settled native assessment, and its raw prefixes unless preparation refused.
 type SettledAndPrefixes = (
     Arc<RecordingAssessment>,
