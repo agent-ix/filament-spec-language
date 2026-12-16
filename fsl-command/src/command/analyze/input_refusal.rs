@@ -230,16 +230,27 @@ pub(in crate::command) fn package_input_refusal(
 
 /// Preserve the original native first stop through the shared input boundary.
 #[implements("FR-940-AC-67", "FR-940-AC-76")]
+#[implements("FR-753-AC-11")]
 pub(in crate::command) fn preparation_cause(
     failure: fsl_package::input_preparation::InputPreparationFailure,
 ) -> RunCause {
+    use filament_contract_model::CheckedTraversalBudgetError;
+    use fsl_package::input_preparation::InputPreparationStop;
+
     let (code, cause) = failure.catalog();
     let message = match failure.limit() {
         Some(limit) => format!(
             "stage_limit_exceeded: {}: {limit:?}; {failure:?}",
             limit.setting()
         ),
-        None => failure.to_string(),
+        None => match failure.stop() {
+            Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                paid,
+                locus,
+                ..
+            })) => format!("{failure}; paid: {paid:?}, locus: {locus:?}"),
+            _ => failure.to_string(),
+        },
     };
     RunCause::AnalyzePackage {
         code,

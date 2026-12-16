@@ -93,6 +93,8 @@ semantics. Scope: FR-1039-AC-1 to AC-13, FR-100-AC-23 and FR-026-AC-8.
     and `refinement_internals` conflicts independent of one another; also send
     malformed `libraries` and `refinement_internals` carriers as the existing
     request-shape controls.
+13. Run the `Forward` state clause over the graph model with current object
+    `a`. Remove the program source and repeat over the compiled handoff.
 
 The carrier and resource cases for steps 8 and 9 are:
 
@@ -184,3 +186,5 @@ underscore spellings are unchanged; no `details.diagnostic` wrapper is added.
   the package-member refusal still wins over FR-100-AC-25's no-call message.
   `libraries` absent and `libraries: []` do not trigger this refusal.
   Malformed member carriers retain their existing request-shape refusals.
+- Step 13: both routes return exit 0 and the same decisive-witness report.
+  The `reaches` clause is true and its deciding object is `c`.
