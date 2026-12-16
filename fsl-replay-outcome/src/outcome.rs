@@ -8592,8 +8592,8 @@ mod tests {
 
         let make = || IncompleteCause::TimedOut;
         let owned =
-            TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
-        let shared = TerminalRecord::from_value(
+            fsl_replay_base::proof_result::TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
+        let shared = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::IncompleteShared(Arc::new(make())),
         );
@@ -9005,7 +9005,7 @@ mod tests {
     #[trace("FSpec-FR-331-AC-79")]
     #[test]
     fn an_item_with_two_diagnostic_streams_is_refused() {
-        let mut terminal = TerminalRecord::from_value(
+        let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 1 },
@@ -9040,7 +9040,7 @@ mod tests {
     #[trace("FSpec-FR-331-AC-79")]
     #[test]
     fn an_unreadable_stream_is_located_beside_or_inside_the_record() {
-        let mut terminal = TerminalRecord::from_value(
+        let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 1 },
@@ -9191,7 +9191,7 @@ mod tests {
     }
 
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
-        OutcomeItem::from_terminal(&mut TerminalRecord::from_value(
+        OutcomeItem::from_terminal(&mut fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(index),
             value,
         ))
