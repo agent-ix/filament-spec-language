@@ -1055,6 +1055,32 @@ fn reading(
 }
 
 impl ModelLetters for ClauseLetters<'_, '_> {
+    #[implements("FSpec-FR-370-AC-23")]
+    fn begin_position(&self, state: &ModelSimState) -> Result<(), AtomStop> {
+        let evaluator = self.preparation.system.evaluator();
+        let (clause, key, claim) = match self.preparation.node {
+            ClauseSource::Source(node) => (node.clause(), node.identity(), Some(
+                filament_semantic_value::provenance::OccurrenceKey::new(
+                    node.identity().clone(), node.claim().clone(),
+                ),
+            )),
+            ClauseSource::Package { clause, key, use_claim } => (clause, key, use_claim.cloned()),
+        };
+        let count_for = |model: &str, population: &str| {
+            state.state().populations.iter().find_map(|(key, objects)| {
+                (key.package == model && key.node == population)
+                    .then(|| u64::try_from(objects.len()).unwrap_or(u64::MAX))
+            })
+        };
+        let refusal = evaluator
+            .temporal_population_refusal(clause, key, claim.as_ref(), &count_for)
+            .map_err(AtomStop::Fault)?;
+        if let Some(refusal) = refusal {
+            return Err(AtomStop::Refused(Box::new(ClauseOutcome::KernelRefused(refusal))));
+        }
+        Ok(())
+    }
+
     #[implements("FR-205-AC-17")]
     fn at_step(&self, position: Option<StepPosition>) {
         *self.step.borrow_mut() = position.map(Arc::new);

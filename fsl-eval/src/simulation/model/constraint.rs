@@ -49,10 +49,9 @@ impl ModelSystem<'_> {
     ///
     /// `resource_exhausted`/`insufficient-next-charge` naming the evaluation
     /// meter when an evaluation runs out of it; a refused evaluation stops
-    /// with its refusal's code, or `runtime_invariant`/
-    /// `established-invariant-broken` for a kernel refusal, a non-Boolean
-    /// value, an unknown clause or a call failure.
-    #[implements("FR-158-AC-1")]
+    /// with its refusal's code. A non-Boolean value, unknown clause, or call
+    /// fault stops with `runtime_invariant`/`established-invariant-broken`.
+    #[implements("FR-158-AC-1", "FR-380-AC-7")]
     pub fn constraint_value(
         &self,
         state: &ModelSimState,
@@ -142,8 +141,15 @@ impl ModelSystem<'_> {
                         ClauseOutcome::Allocation { requested, .. } => {
                             ExpansionStop::allocation(requested)
                         }
-                        ClauseOutcome::KernelRefused(_)
-                        | ClauseOutcome::NotBoolean
+                        ClauseOutcome::KernelRefused(refusal) => {
+                            match (refusal.code(), refusal.cause()) {
+                                (Some(code), Some(cause)) => stop(
+                                    filament_semantic_value::catalog::CatalogCode::new(code, cause),
+                                ),
+                                _ => stop(BROKEN),
+                            }
+                        }
+                        ClauseOutcome::NotBoolean
                         | ClauseOutcome::KernelUndefined(_)
                         | ClauseOutcome::FamilyUndefined(_) => stop(BROKEN),
                     });
@@ -162,6 +168,34 @@ impl ModelSystem<'_> {
 mod identity_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-380-AC-7", "FSpec-FR-322-AC-677", "FSpec-FR-341-AC-30")]
+    fn a_context_bound_stops_model_constraint_evaluation_on_both_routes() {
+        for maximum in [0, 1] {
+            let source = format!(
+                "language \"ix:native\" edition \"1-draft\";\n\
+                 profile v = \"filament.model.complete/v1\";\n\
+                 model M = \"example/config-version\";\n\
+                 bound History on M::config_history [{maximum}]\n\
+                 constraint Restrict using v on M::ConfigVersion at current {{ true }}\n\
+                 invariant SameBody using v on M::ConfigVersion at current {{ true }}\n"
+            );
+            super::super::key_purpose_tests::fixture_with_source(source.as_bytes(), |source, package| {
+                for system in [source, package] {
+                    let states = system.initial_states().unwrap();
+                    let result = system.constraint_value(&states[0], "Restrict");
+                    if maximum == 0 {
+                        let refusal = result.expect_err("one object exceeds the authored maximum");
+                        assert_eq!(refusal.cause.code(), "cardinality_out_of_bound");
+                        assert_eq!(refusal.cause.cause(), "above-maximum");
+                    } else {
+                        assert!(matches!(result, Ok(ConstraintValue::Holds)), "{result:?}");
+                    }
+                }
+            });
+        }
+    }
 
     #[trace("FR-1051-AC-44", "FR-158-AC-1")]
     #[test]

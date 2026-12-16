@@ -79,14 +79,23 @@ impl CheckedBounds<'_> {
 /// Check the bounds held by an admitted reader projection.
 #[implements("FR-380-AC-7", "FR-940-AC-86")]
 pub(super) fn projected<'a, O: Borrow<Observation>>(
-    projection: &'a ReaderProtocolProjection,
+    clause: &'a fsl_package_read::BareStateClause,
     observations: &AdmittedObservations<O>,
 ) -> Result<Preflight<'a>, InternalFault> {
-    let refusal = first_refusal(
-        (0..projection.nodes.len()).filter_map(|i| projection.population_bound(i)),
-        environments(observations),
-        bound_refusal,
-    )?;
+    let projection = clause.projection();
+    let refusal = if let Some(bounds) = clause.population_bounds() {
+        first_refusal(
+            bounds.iter().map(|(key, maximum)| (key, *maximum)),
+            environments(observations),
+            bound_refusal,
+        )?
+    } else {
+        first_refusal(
+            (0..projection.nodes.len()).filter_map(|i| projection.population_bound(i)),
+            environments(observations),
+            bound_refusal,
+        )?
+    };
     Ok(complete_preflight(refusal, Bounds::Projected(projection)))
 }
 
@@ -158,20 +167,36 @@ pub(super) fn bound_refusal(
     population: &PopulationKey,
     maximum: u64,
 ) -> Result<Option<Refusal>, InternalFault> {
-    let Some(count) = objects
-        .population_size(population)
-        .filter(|count| *count > maximum)
-    else {
+    let Some(count) = objects.population_size(population).filter(|count| *count > maximum) else {
         return Ok(None);
     };
+    excessive_count(maximum, count).map(Some)
+}
+
+fn excessive_count(maximum: u64, count: u64) -> Result<Refusal, InternalFault> {
     let maximum = CardinalityBound::new(0, maximum)
         .map_err(|_| InternalFault::new("S6a", "authored-population-bound-invalid"))?;
-    Ok(Some(Refusal::CardinalityOutOfBound {
+    Ok(Refusal::CardinalityOutOfBound {
         violation: BoundViolation::AboveMaximum,
         kind: CollectionKind::Set,
         bound: maximum,
         count,
-    }))
+    })
+}
+
+/// Check one temporal observation in the checked clause's carried bound order.
+#[implements("FSpec-FR-370-AC-23")]
+pub(crate) fn temporal_population_refusal<'a>(
+    mut bounds: impl Iterator<Item = (&'a str, &'a str, u64)>,
+    count_for: &dyn Fn(&str, &str) -> Option<u64>,
+) -> Result<Option<Refusal>, InternalFault> {
+    bounds
+        .find_map(|(model, population, maximum)| {
+            let count = count_for(model, population)?;
+            (count > maximum).then_some((maximum, count))
+        })
+        .map(|(maximum, count)| excessive_count(maximum, count))
+        .transpose()
 }
 
 #[cfg(test)]

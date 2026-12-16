@@ -235,6 +235,7 @@ impl<'a> ClauseState<'a> {
                         ))
                     }
                     Err(StreamStop::Incomplete(incomplete)) => self.exhausted = Some(incomplete),
+                    Err(StreamStop::PopulationRefused { at, refusal }) => return Err(ClauseRefusal::PopulationRefused { position: at.index(), refusal }),
                 }
             }
             let mut letter_meter = Meter::new(self.open.limits.accounting);

@@ -1158,6 +1158,9 @@ pub fn run_package_valuation(
     .map(Into::into)
     .map_err(|failure| {
         let disposition = match failure {
+            fsl_eval::temporal::ValuationStop::Refused(
+                refusal @ TemporalRefusal::PopulationRefused { .. },
+            ) => ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
             fsl_eval::temporal::ValuationStop::Use(failure) => ClauseDisposition::UseSource {
                 failure,
                 slot: None,
@@ -1212,6 +1215,9 @@ fn package_disposition(
     meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+        ),
         // A refused condition is the caller's: the source route's code and
         // cause, located at the package node, which has no source span.
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
@@ -2273,6 +2279,17 @@ fn run_temporal_meter(
             )) => late(ClauseDisposition::Temporal(
                 TemporalVerdict::FamilyIncomplete(Box::new(*cause)),
             )),
+            Err(fsl_eval::temporal::ValuationStop::Refused(
+                refusal @ TemporalRefusal::PopulationRefused { at, .. },
+            )) => {
+                let mut report = report(
+                    ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
+                    ClauseRunUsage::from_meter(meter, admitted),
+                    authenticated_temporal_selection.clone(),
+                );
+                report.refused_at = Some(at.index());
+                report
+            }
             Err(
                 fsl_eval::temporal::ValuationStop::Letter(_)
                 | fsl_eval::temporal::ValuationStop::Refused(_),
@@ -2637,6 +2654,9 @@ fn observed_result_disposition<O>(
     outcome: impl FnOnce(O) -> TemporalVerdict,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+        ),
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
             refused_disposition(evaluation, graph, sources, meter),
             Some(at.index()),
@@ -3014,6 +3034,10 @@ fn run_window(
     };
     let undefined = observed.undefined;
     match (observed.stopped, observed.result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => WindowRun {
+            refused_at: Some(at.index()),
+            ..WindowRun::stopped(ClauseDisposition::TemporalRefusal(trace_refusal(refusal)))
+        },
         (Some(HoldsStop::Refused { at, evaluation }), _) => WindowRun {
             refused_at: Some(at.index()),
             ..WindowRun::stopped(refused_disposition(
