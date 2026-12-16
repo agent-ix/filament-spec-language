@@ -546,24 +546,6 @@ impl<B: DiagnosticPreparationBudget + ?Sized> CallerKey<'_, B> {
             .work(amount)
             .map_err(|_| WireGraphPreparationError::Denied)
     }
-    // Native NodeKey's Hash reads its cached structural hash. Any Eq/Ord
-    // collision prefix is bounded by the candidate's token recipe; prepay all
-    // entries as potential collisions before the native map operation.
-    #[implements("FR-226-AC-13")]
-    fn comparisons(
-        &mut self,
-        key: &NodeKey,
-        entries: usize,
-    ) -> Result<(), WireGraphPreparationError> {
-        if entries == 0 {
-            return Ok(());
-        }
-        let (one, _) = self.comparison_profile(key)?;
-        self.work_amount(
-            one.checked_mul(entries)
-                .ok_or(WireGraphPreparationError::SizeOverflow)?,
-        )
-    }
     #[implements("FR-226-AC-13")]
     fn comparison_profile(
         &mut self,
@@ -683,16 +665,40 @@ impl<B: DiagnosticPreparationBudget + ?Sized> GraphProvision for CallerKey<'_, B
     #[implements("FR-226-AC-13")]
     fn add_index(
         &mut self,
-        index: &mut HashMap<NodeKey, u64>,
-        _ordered_index: &mut Vec<(NodeKey, u64)>,
+        _index: &mut HashMap<NodeKey, u64>,
+        ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         position: u64,
     ) -> Result<(), Self::Error> {
-        self.comparisons(key, index.len())?;
+        // Keep the canonical sorted index and fund only comparisons this
+        // insertion actually reaches. The profile and charge precede each
+        // comparator, so a denied comparison never executes.
+        let mut low = 0;
+        let mut high = ordered_index.len();
+        while low < high {
+            self.work()?;
+            let middle = low + (high - low) / 2;
+            let (comparison_work, _) = self.comparison_profile(key)?;
+            self.work_amount(comparison_work)?;
+            match ordered_index[middle].0.cmp(key) {
+                Ordering::Less => low = middle + 1,
+                Ordering::Greater => high = middle,
+                Ordering::Equal => {
+                    // Preserve the original inverse map's last-position rule.
+                    self.work()?;
+                    ordered_index[middle].1 = position;
+                    return Ok(());
+                }
+            }
+        }
         let copy = self.reference(key)?;
         self.storage(256)?;
-        index.try_reserve(1)?;
-        index.insert(copy, position);
+        if ordered_index.len() == ordered_index.capacity() {
+            self.work_amount(ordered_index.len())?;
+        }
+        self.room(ordered_index)?;
+        self.work_amount(ordered_index.len() - low)?;
+        ordered_index.insert(low, (copy, position));
         Ok(())
     }
 }
@@ -1321,6 +1327,54 @@ mod tests {
         assert!(budget.stopped.is_none());
         assert!(owner.usage().retained_bytes > 0);
         assert_eq!(cancel.tripped(), None);
+    }
+
+    #[trace("FR-226-AC-13")]
+    #[test]
+    fn paid_wire_graph_insert_comparison_work_tracks_reached_binary_searches() {
+        fn insertion_work(entries: usize) -> u64 {
+            let cancel = Cancel::new();
+            let owner = DiagnosticBudget::new(1_000_000, limits(100_000_000), &cancel);
+            let mut budget = Admission {
+                owner: &owner,
+                stopped: None,
+            };
+            let keys = (0..entries)
+                .map(|at| {
+                    NodeKey::new(
+                        "paid-native-graph",
+                        vec![PathSegment::Text(format!("key-{at:04}"))],
+                        0,
+                    )
+                    .expect("fixed-size comparison key")
+                })
+                .collect::<Vec<_>>();
+            let mut provision = CallerKey {
+                budget: &mut budget,
+            };
+            let mut index = HashMap::new();
+            let mut ordered_index = Vec::new();
+            for (at, key) in keys.iter().enumerate() {
+                provision
+                    .add_index(&mut index, &mut ordered_index, key, at as u64)
+                    .expect("sufficient comparison grant");
+            }
+            assert!(
+                index.is_empty(),
+                "paid graph uses its canonical sorted index"
+            );
+            assert_eq!(ordered_index.len(), entries);
+            owner.usage().work_units
+        }
+
+        let sixteen = insertion_work(16);
+        let thirty_two = insertion_work(32);
+        assert!(sixteen > 0);
+        assert!(thirty_two > sixteen);
+        assert!(
+            thirty_two < sixteen * 3,
+            "doubling sorted entries should follow reached binary-search comparisons, not the old all-prior-entries prepay: 16={sixteen}, 32={thirty_two}"
+        );
     }
 
     type PaidFixtureOutcome = (
