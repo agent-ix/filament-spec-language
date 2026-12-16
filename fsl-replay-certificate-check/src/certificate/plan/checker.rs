@@ -919,8 +919,9 @@ mod tests {
                 system.cancel_plan_with(&cancel);
                 system.share_evaluation_meter(system.meter_limits());
                 let timed = TimedSystem::new(system, "M").expect("the dense subject admits");
-                let (timing, root) = Timing::initial(&timed, &cancel, &initial, Vec::new())
-                    .expect("the checker derives the native root cell");
+                let (timing, root) =
+                    Timing::initial(&timed, &cancel, &initial, Vec::new(), std::iter::empty())
+                        .expect("the checker derives the native root cell");
                 let increment = fsl_eval::simulation::model::declaration_identity_text(
                     &filament_checked::key::DeclarationKey {
                         package: "example/plan-counter".to_owned(),
@@ -1330,7 +1331,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
         for entry in &mut certificate.entries {
             prefix.push(entry.state.clone());
             let monitor = fsl_eval::automaton::retain_policy_trace(
-                system, 0, prefix.clone(), &mut traces, &mut trace_ids, &mut meter,
+                system, 0, prefix.clone(), Vec::new(), &mut traces, &mut trace_ids, &mut meter,
             ).expect("retain the native prefix state keys used by the monitor transport");
             entry.monitors = vec![monitor.clone()];
             entry.key.monitors = vec![monitor];
