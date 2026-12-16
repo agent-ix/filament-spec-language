@@ -118,9 +118,11 @@ impl<'s> Restore<'s, '_, '_> {
                 previous_limbs32,
                 initialized_limbs32,
             } => {
-                let bytes = initialized_limbs32
-                    .checked_sub(previous_limbs32)
-                    .and_then(|limbs| limbs.checked_mul(4))
+                let bytes = previous_limbs32
+                    .checked_add(initialized_limbs32)
+                    .and_then(|limbs| {
+                        (limbs.div_ceil(2) - previous_limbs32.div_ceil(2)).checked_mul(8)
+                    })
                     .ok_or(ModelKeyError::SizeOverflow)?;
                 self.budget
                     .initialize_key_storage(bytes)

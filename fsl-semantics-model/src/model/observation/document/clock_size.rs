@@ -85,7 +85,7 @@ impl<'a> Capture<'a> {
                 CollectionType::new(CollectionKind::Sequence, element, None),
                 self.elements,
             ),
-            FieldValue::Absent => Value::none(element),
+            FieldValue::Absent => filament_exact::OptionValue::none(element),
             _ => return None,
         };
         Some((self.selected.cell.clone(), value))
@@ -115,7 +115,8 @@ fn collection(
         .max()
         .and_then(|max| CardinalityBound::new(shape.min(), max).ok());
     let ty = CollectionType::new(kind, ValueType::Boolean, bound);
-    if let Some(refusal) = bound_refusal(&ty, items.len()) {
+    let count = items.iter().len();
+    if let Some(refusal) = bound_refusal(&ty, count) {
         return Err(refusal.at(path));
     }
     let mut bits = Vec::new();
@@ -140,7 +141,7 @@ fn collection(
     if optional {
         Ok(filament_exact::from_admitted(ty, bits))
     } else {
-        Ok(Value::Integer(Integer::from(items.len())))
+        Ok(Value::Integer(Integer::from(count)))
     }
 }
 
@@ -148,5 +149,5 @@ fn shell(form: RawForm<'_>) -> bool {
     matches!(form, RawForm::Tuple(tuple)
         if tuple.type_identity() == Some("ix://filament/native/Clock")
             && !tuple.has_extra_member()
-            && tuple.components().is_some_and(|components| components.len() == 0))
+            && tuple.components().is_some_and(|components| components.iter().len() == 0))
 }
