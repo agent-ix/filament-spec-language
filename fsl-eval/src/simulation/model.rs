@@ -56,6 +56,8 @@ mod input;
 mod nested_shape;
 pub mod plan_ledger;
 mod plan_native;
+/// Native timestamp constraints over the caller's exact zone representation.
+pub mod plan_zone;
 mod relation_input;
 pub use input::{
     BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
@@ -86,11 +88,12 @@ pub use operation_coverage::{
 use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
+#[cfg(feature = "test-support")]
+pub use model_based_test::read_clause;
 pub use model_based_test::{
-    read_clause, read_plan_clause, read_prepared_plan_clause, read_timed_plan_clause,
+    read_prepared_plan_clause,
     run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
-    timed_plan_negation_words,
     ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
     ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
     ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,

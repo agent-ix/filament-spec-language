@@ -23,9 +23,9 @@ use serde::{Deserialize, Serialize};
 mod graph_reads;
 mod capture_storage;
 mod plan_clause;
-mod timed_plan_clause;
-pub use plan_clause::{read_clause, read_plan_clause, read_prepared_plan_clause};
-pub use timed_plan_clause::{read_timed_plan_clause, timed_plan_negation_words};
+#[cfg(feature = "test-support")]
+pub use plan_clause::read_clause;
+pub use plan_clause::read_prepared_plan_clause;
 mod value_target;
 use value_target::ValueTarget;
 mod temporal_target;

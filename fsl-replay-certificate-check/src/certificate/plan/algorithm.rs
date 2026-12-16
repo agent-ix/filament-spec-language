@@ -202,7 +202,7 @@ pub(crate) fn check<R: PlanRules>(
                 cancel,
                 &start,
                 goals,
-                rules.timed_policy_bounds(),
+
             )
             .map_err(|original| stop_cause(original.into()))?;
             let Some(claimed) = &first.weighted_clock_cell else {
@@ -326,7 +326,6 @@ pub(crate) fn check<R: PlanRules>(
                 &states,
                 &steps,
                 &mut meter,
-                limits,
                 cancel,
                 weighted
                     .as_ref()
@@ -345,7 +344,6 @@ pub(crate) fn check<R: PlanRules>(
             &steps,
             &entry.monitors,
             &entry.scenarios,
-            false,
         )? {
             objective_value(
                 rules,
@@ -1286,7 +1284,6 @@ fn goal_holds<R: PlanRules>(
     steps: &[PlanStep],
     monitors: &[Vec<u8>],
     scenarios: &[PlanScenario],
-    checked_timed: bool,
 ) -> Result<bool, PlanStopCause> {
     let view = PlanView {
         states,
@@ -1304,9 +1301,6 @@ fn goal_holds<R: PlanRules>(
         for scenario in scenarios {
             for outcome in &scenario.outcomes {
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
-                    if checked_timed && rules.timed_policy(policy) {
-                        continue;
-                    }
                     if !rules
                         .policy_accepts(policy, monitor, &view, &outcome.state)
                         .map_err(stop_cause)?
@@ -1338,7 +1332,6 @@ fn timed_value<R: PlanRules>(
     states: &[ModelSimState],
     steps: &[PlanStep],
     meter: &mut CheckMeter<'_>,
-    limits: PlanSearchLimits,
     cancel: &Cancel,
     weighted: Option<(&weighted_timed::Timing, &CheckedWeightedCell)>,
     dense_regions: Option<super::timed_regions::Regions>,
@@ -1364,17 +1357,12 @@ fn timed_value<R: PlanRules>(
         return Ok(entry.timed_cells.is_empty().then_some(None));
     }
     let minimizes_elapsed = rules.minimizes_elapsed();
-    let maximum = limits.get(PlanLimit::MaxCheckWork);
     let schedules = if let Some((timing, (cell, _))) = weighted {
-        let mut words = rules
-            .weighted_negations(&cell.support, maximum)
-            .map_err(stop_cause)?;
         timing
             .schedules(
                 system,
                 cancel,
                 cell,
-                &mut words,
                 minimizes_elapsed,
                 &entry.timed_cells,
             )
@@ -1388,12 +1376,10 @@ fn timed_value<R: PlanRules>(
         let Some(regions) = regions else {
             return Ok(entry.timed_cells.is_empty().then_some(None));
         };
-        let mut words = rules.timed_negations(states, maximum).map_err(stop_cause)?;
         super::timed_regions::schedules(
             system,
             cancel,
             regions,
-            &mut words,
             minimizes_elapsed,
             &entry.timed_cells,
         )
@@ -1415,44 +1401,12 @@ fn timed_value<R: PlanRules>(
                 .zip(delays)
                 .map(|(step, delay)| step.with_delay(delay)),
         );
-        if let Some((_, (cell, _))) = weighted {
-            if (0..rules.policy_count()).any(|policy| rules.timed_policy(policy)) {
-                let timed = rules.dense_timed_system().ok_or_else(|| {
-                    stop_cause(fsl_eval::automaton::AutomatonError::Invariant {
-                        invariant: "checker-weighted-plan-retains-its-native-dense-subject",
-                    }.into())
-                })?;
-                let stamps =
-                    fsl_eval::automaton::plan_stamps(system, scheduled.iter().map(PlanStep::delay))
-                        .map_err(|original| stop_cause(original.into()))?;
-                let mut diverges = true;
-                for history in cell.support.iter().flatten() {
-                    if !history.tail_diverges(timed, &stamps).map_err(translate)? {
-                        diverges = false;
-                        break;
-                    }
-                }
-                if !diverges {
-                    continue;
-                }
-            }
-            for policy in 0..rules.policy_count() {
-                if rules.timed_policy(policy)
-                    && !rules
-                        .weighted_policy_accepts(policy, &cell.support, &scheduled)
-                        .map_err(stop_cause)?
-                {
-                    return Ok(None);
-                }
-            }
-        }
         if !goal_holds(
             rules,
             states,
             &scheduled,
             &entry.monitors,
             scenarios,
-            weighted.is_some(),
         )? {
             continue;
         }
@@ -1531,7 +1485,7 @@ fn native_word_regions<R: PlanRules>(
         history.iter().copied(),
         calls.into_iter(),
         bounds,
-        rules.timed_policy_bounds(),
+
     )
     .map_err(|original| stop_cause(original.into()))
 }

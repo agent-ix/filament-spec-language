@@ -1639,7 +1639,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     fn goal_holds(&mut self, index: usize) -> Result<bool, Stop<O::Stop, O::Retained>> {
         let (states, steps) = self.prefix_of(index);
         let scenarios = self.nodes[index].scenarios.clone();
-        self.goal_holds_for(&states, &steps, &scenarios, false)
+        self.goal_holds_for(&states, &steps, &scenarios)
     }
 
     #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-2")]
@@ -1648,7 +1648,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         states: &[ModelSimState],
         steps: &[O::Step],
         scenarios: &[PlanScenario],
-        checked_timed: bool,
     ) -> Result<bool, Stop<O::Stop, O::Retained>> {
         let view = PlanPrefix {
             states,
@@ -1666,9 +1665,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         for scenario in scenarios {
             for outcome in &scenario.outcomes {
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
-                    if checked_timed && self.ops.timed_policy(self.rules, policy) {
-                        continue;
-                    }
                     if !self
                         .ops
                         .policy_accepts(self.rules, policy, monitor, view, &outcome.state)
@@ -1718,14 +1714,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 .into(),
             )
         };
-        let maximum = self.request.limits.get(PlanLimit::MaxStates);
         let minimizes_elapsed = self.ops.minimizes_elapsed(self.rules);
         let (schedules, cells) = match &weighted {
             Some(cell) => {
-                let mut words = self.ops.weighted_negations(self.rules, &cell.support, maximum)
-                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
                 self.weighted_timing.as_ref().ok_or_else(bad)?
-                    .schedules(self.system, self.request.cancel, cell, &mut words, minimizes_elapsed)
+                    .schedules(self.system, self.request.cancel, cell, minimizes_elapsed)
                     .map_err(timed_stop)?
             }
             None => {
@@ -1737,10 +1730,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 let Some(regions) = regions else {
                     return Ok(());
                 };
-                let mut words = self.ops.timed_negations(self.rules, &states, maximum)
-                    .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
                 timed_regions::schedules(
-                    self.system, self.request.cancel, regions, &mut words, minimizes_elapsed,
+                    self.system, self.request.cancel, regions, minimizes_elapsed,
                 ).map_err(timed_stop)?
             }
         };
@@ -1759,16 +1750,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     .zip(delays)
                     .map(|(step, delay)| self.ops.with_delay(step, delay)),
             );
-            if let Some(cell) = &weighted {
-                let timed = self.ops.dense_timed_system(self.rules).ok_or_else(bad)?;
-                if (0..self.ops.policy_count(self.rules)).any(|policy| self.ops.timed_policy(self.rules, policy))
-                    && !weighted_timed::all_tails_diverge(timed, &cell.support, retained.iter().map(|step| self.ops.delay(step)))
-                        .map_err(timed_stop)?
-                {
-                    continue;
-                }
-            }
-            if !self.goal_holds_for(&states, &retained, &scenarios, weighted.is_some())? {
+            if !self.goal_holds_for(&states, &retained, &scenarios)? {
                 continue;
             }
             self.charge(PlanLimit::MaxWork)?;
@@ -1853,7 +1835,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             calls.push((self.ops.invocation(step), receiver, arguments));
         }
         timed_regions::native_regions(self.system, self.request.cancel, timed, states.iter(), calls.into_iter(),
-            bounds, self.ops.timed_policy_bounds(self.rules),
+            bounds,
         ).map_err(translate)
     }
 

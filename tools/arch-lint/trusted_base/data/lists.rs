@@ -225,6 +225,7 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_replay_base::plan_certificate_transport::CertificateScenario",
     "fsl_replay_base::plan_certificate_transport::PlanCertificateEntry",
     "fsl_replay_base::plan_certificate_transport::PlanCertificateCheckConfig",
+    "fsl_replay_base::plan_certificate_transport::TimedCertificateCell",
     "fsl_replay_base::plan_certificate_transport::PlanCertificateTransport",
 ];
 
@@ -284,11 +285,29 @@ pub(super) const B13: &[&str] = &[
     "fsl_eval::automaton::policy::StepPolicy::new",
     "fsl_eval::automaton::policy::StepPolicy::compare_states",
     "fsl_eval::automaton::policy::StepPolicy::copy_states",
+    "fsl_eval::automaton::policy_native::append_policy_state",
+    "fsl_eval::automaton::policy_native::copy_policy_delay",
+    "fsl_eval::automaton::policy_native::copy_policy_integer",
+    "fsl_eval::automaton::policy_native::copy_policy_trace",
+    "fsl_eval::automaton::policy_native::fund_plan_matrix",
+    "fsl_eval::automaton::policy_native::grow_policy_storage",
+    "fsl_eval::automaton::policy_native::plan_clock_bound",
+    "fsl_eval::automaton::policy_native::plan_clock_scale",
+    "fsl_eval::automaton::policy_native::plan_clock_ratio",
+    "fsl_eval::automaton::policy_native::policy_number",
+    "fsl_eval::automaton::policy_native::policy_states_equal",
+    "fsl_eval::automaton::policy_native::policy_tick_duration",
+    "fsl_eval::automaton::policy_native::policy_timed_initial",
+    "fsl_eval::automaton::policy_native::retain_complete_plan_actions",
+    "fsl_eval::automaton::policy_native::retain_policy_trace",
     "fsl_eval::semantic_incomplete::snapshot",
     "fsl_eval::value::collections::ValueCollectionHalt::from",
     "fsl_eval::value::collections::retain_accumulator",
     "fsl_eval::value::collections::sum_exact",
     "fsl_eval::value::expression::evaluate_plan_node",
+    "fsl_eval::value::expression::evaluate::plan_classification::plan_reads_field",
+    "fsl_eval::value::expression::evaluate::plan_classification::reads_field",
+    "fsl_eval::value::expression::evaluate::plan_classification::step_sum_node",
 ];
 
 pub(super) const B13_TYPE_ITEMS: &[&str] = &[
@@ -296,6 +315,10 @@ pub(super) const B13_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::automaton::policy::PolicyState",
     "fsl_eval::automaton::policy::PolicyStateError",
     "fsl_eval::automaton::policy::StepPolicy",
+    "fsl_eval::automaton::policy_native::PolicyTraceIndex",
+    "fsl_eval::value::expression::evaluate::plan_nodes::PlanNode",
+    "fsl_eval::value::expression::plan_terms::PlanTerms",
+    "fsl_eval::value::expression::TemporalUseFailure",
 ];
 
 pub(super) const B14: &[&str] = &[];
@@ -607,6 +630,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_certificate_check::model_check::replay::poll_cancel", "C-4"),
     ("fsl_replay_base::model_check::subject_identity::SubjectIdentity::to_settlement_scope", "C-1"),
     ("fsl_replay_base::model_check::subject_identity::settlement_scope::project_settlement_scope", "C-1"),
+    ("fsl_replay_base::certificate::plan::checker::vocabulary::SourcePlanSelection::new", "C-2"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::clause", "C-3"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::subjects", "C-3"),
     ("fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity::instance", "C-3"),

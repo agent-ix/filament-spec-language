@@ -4,6 +4,7 @@
 mod algorithm;
 mod checker;
 mod distribution;
+mod event_window;
 mod time_expression;
 mod timed_regions;
 mod weighted_timed;

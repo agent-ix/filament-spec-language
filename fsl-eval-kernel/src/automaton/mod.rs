@@ -8,7 +8,6 @@ pub(crate) mod dnf;
 pub(crate) mod error;
 pub(crate) mod formula;
 pub(crate) mod gba;
-pub mod joint_clock;
 pub mod key;
 pub(crate) mod key_buchi;
 pub mod key_state;

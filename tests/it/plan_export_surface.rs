@@ -2475,86 +2475,7 @@ fn a_dense_affine_objective_keeps_its_own_proved_bound() {
     }
 }
 
-/// The tick period advances timed policy positions even when the native
-/// invocation's delay is zero. Independent closure must read that same clock.
-#[test]
-#[trace("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
-fn positive_length_tick_policies_use_the_original_tick_stamps() {
-    for (deadline, expected_exit, expected_status) in [(30, 0, "optimal"), (25, 10, "infeasible")] {
-        let (exit, value) = fixture(
-            "timed-tick",
-            &|unit| {
-                let unit = unit.replacen(
-                    "model M",
-                    "profile policy_clock = \"filament.temporal.timed/v1\";\nmodel M",
-                    1,
-                )
-                    .replace("Int[0, 5]", "Int[3, 3]")
-                    .replace("Reach.final.work = 2", "Reach.final.work = 0");
-                format!(
-                    "{unit}\ntemporal OnSchedule using policy_clock over (c: M::Line) clock \"model-time\" on origin {{\n\
-                     always[0 min, 20 min] holds(c.ticks < 3) and eventually[{deadline} min, {deadline} min] holds(c.ticks = 3)\n}}"
-                )
-            },
-            json!({"policy":["OnSchedule"], "accounting":{"work_units":100_000_000_u64}}),
-        );
-        let outcome = &value["synthesis"];
-        assert_eq!(exit, expected_exit, "{value}");
-        assert_eq!(outcome["status"], expected_status, "{value}");
-        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
-        if deadline == 30 {
-            assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
-            assert_eq!(
-                operations(outcome)
-                    .iter()
-                    .filter(|op| op.as_str() == "tick")
-                    .count(),
-                3
-            );
-            assert!(outcome["plan"]["steps"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|step| step["delay"]["numerator"] == "0"));
-        } else {
-            assert!(outcome["plan"].is_null());
-        }
-    }
-}
 
-/// The model's earliest delay violates this policy. Closure has to cover the
-/// later satisfying singleton to prove the correct elapsed minimum.
-#[test]
-#[trace("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-fn positive_dense_policy_finds_the_later_native_delay() {
-    for (deadline, expected_exit, expected_status) in [(3, 0, "optimal"), (1, 10, "infeasible")] {
-        let (exit, value) = fixture(
-            "timed-go",
-            &|unit| {
-                let unit = unit.replacen(
-                    "model M",
-                    "profile policy_clock = \"filament.temporal.timed/v1\";\nmodel M",
-                    1,
-                );
-                format!(
-                    "{unit}\ntemporal OnSchedule using policy_clock over (c: M::Machine) clock \"model-time\" on origin {{\n\
-                     always[0 s, 2 s] holds(not c.done) and eventually[{deadline} s, {deadline} s] holds(c.done)\n}}"
-                )
-            },
-            json!({"policy":["OnSchedule"]}),
-        );
-        let outcome = &value["synthesis"];
-        assert_eq!(exit, expected_exit, "{value}");
-        assert_eq!(outcome["status"], expected_status, "{value}");
-        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
-        if deadline == 3 {
-            assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
-            assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "3");
-        } else {
-            assert!(outcome["plan"].is_null());
-        }
-    }
-}
 
 /// Native delay eligibility starts at two seconds, but the authored goal
 /// is false there. Both plan owners must search the later goal cells.
@@ -2635,26 +2556,6 @@ fn a_probabilistic_plan_cannot_schedule_only_its_enabled_draws() {
     assert!(outcome["plan"].is_null(), "{document}");
 }
 
-/// The cut's final state has a finite native clock invariant. Its terminal
-/// stutter cannot supply a time-divergent policy behavior.
-#[test]
-#[trace("FR-1012-AC-16", "FR-1012-AC-19")]
-fn a_dense_plan_cannot_stutter_in_a_native_time_locked_state() {
-    let (exit, document) = fixture(
-        "timed-go",
-        &|unit| {
-            unit.replacen("model M", "profile timing_policy = \"filament.temporal.timed/v1\";\nmodel M", 1)
-                + "\ntime invariant ClockLimit when { self.done } { self.x <= 2 s }\n\
-                   temporal Hold using timing_policy over (c: M::Machine) clock \"model-time\" on origin { eventually[2 s,2 s] holds(c.done) }"
-        },
-        json!({"policy":["Hold"]}),
-    );
-    let outcome = &document["synthesis"];
-    assert_eq!(exit, 10, "{document}");
-    assert_eq!(outcome["status"], "infeasible", "{document}");
-    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
-    assert!(outcome["plan"].is_null(), "{document}");
-}
 
 /// Every stochastic outcome advances the original policy after preparation;
 /// native replay and the independent closure checker keep that same rule.

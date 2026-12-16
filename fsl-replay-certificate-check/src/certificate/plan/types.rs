@@ -504,43 +504,6 @@ pub(crate) trait PlanRules {
     fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
         Ok(Vec::new())
     }
-    /// Original interval constants, independently read from the clause.
-    fn timed_policy_bounds(&self) -> impl Iterator<Item = &Rational> {
-        std::iter::empty()
-    }
-    /// Whether the original clause reads the model's physical clock.
-    fn timed_policy(&self, _index: usize) -> bool { false }
-    /// Re-read a policy's original truth on the checker's scheduled histories.
-    fn weighted_policy_accepts(
-        &mut self,
-        _policy: usize,
-        _histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
-        _steps: &[PlanStep],
-    ) -> Result<bool, RuleStop> {
-        Ok(false)
-    }
-    /// Own independent atom/capture words for all actual weighted histories.
-    fn weighted_negations(&mut self, _histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
-        _max_states: u64,
-    ) -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, RuleStop> {
-        Ok(Vec::new())
-    }
-
-    /// Read the checker subject's original negations and captures.
-    fn timed_negations(
-        &mut self,
-        _states: &[ModelSimState],
-        _max_states: u64,
-    ) -> Result<
-        Vec<(
-            fsl_eval::automaton::TimedClaim,
-            Vec<fsl_eval::automaton::Letter>,
-        )>,
-        RuleStop,
-    > {
-        Ok(Vec::new())
-    }
-
     /// Whether the original objective minimizes dense elapsed time.
     fn minimizes_elapsed(&self) -> bool {
         false

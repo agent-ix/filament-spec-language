@@ -78,46 +78,6 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<Vec<(bool, Rational)>, RuleStop> {
         rules.timed_goal_bounds()
     }
-    #[implements("FR-1012-AC-19")]
-    fn timed_negations(
-        &self,
-        rules: &mut CheckedPlanReader<'a, T>,
-        states: &[ModelSimState],
-        max_states: u64,
-    ) -> Result<
-        Vec<(
-            fsl_eval::automaton::TimedClaim,
-            Vec<fsl_eval::automaton::Letter>,
-        )>,
-        RuleStop,
-    > {
-        rules.timed_negations(states, max_states)
-    }
-
-    #[implements("FR-1012-AC-19")]
-    fn timed_policy_bounds<'s>(&self, rules: &'s CheckedPlanReader<'a, T>) -> impl Iterator<Item = &'s Rational> {
-        rules.timed_policy_bounds()
-    }
-    #[implements("FR-1012-AC-19")]
-    fn timed_policy(&self, rules: &CheckedPlanReader<'a, T>, index: usize) -> bool {
-        rules.timed_policy(index)
-    }
-    #[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
-    fn weighted_policy_accepts(
-        &self,
-        rules: &mut CheckedPlanReader<'a, T>,
-        policy: usize,
-        histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
-        steps: &[PlanStep],
-    ) -> Result<bool, RuleStop> {
-        rules.weighted_policy_accepts(policy, histories, steps)
-    }
-    #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-2")]
-    fn weighted_negations(&self, rules: &mut CheckedPlanReader<'a, T>,
-        histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario], max_states: u64,
-    ) -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, RuleStop> {
-        rules.weighted_negations(histories, max_states)
-    }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
     }

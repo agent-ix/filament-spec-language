@@ -43,17 +43,20 @@ FSL's plan search in `fsl-analyze` SHALL implement FSpec FR-800 to FR-804, FR-80
 - Before policy-name and `over` binding refusals, an initial population marked `complete:false` SHALL refuse `incomplete_population` / `incomplete-scope` at `/request/synthesis/initial`. After every policy name and `over` binding resolves, an omitted population required by a policy SHALL refuse `incomplete_population` / `missing-required-artifact` at that pointer. Both refusal rows exit `22`.
 - A state at which a model invariant is violated SHALL be inadmissible and never part of a plan. A state at which an invariant cannot be decided SHALL NOT be expanded; if the search excluded any state for that reason, it SHALL settle `incomplete` with cause `invariant-undetermined` naming the invariant, carrying the best plan found that does not pass through such a state, and SHALL NOT settle `optimal` or `infeasible` or write a certificate. A certificate check that re-derives such a state SHALL end with the same cause, not a certificate rejection, and a plan that passes through such a state is not admissible evidence at replay.
 
-Positive-length source policies under infinite-trace and event-position
-false-extension with `model-steps` SHALL read the plan's final-state stutter
-forever, whether the final state is terminal in the model or an operation
-remains enabled there. The closed finite boundary of a model behaviour
-(FSpec FR-361) SHALL NOT apply to a plan. Captures, each-position activations
-and general liveness SHALL retain their checked meanings. Compact shared
-monitors and the full-prefix temporal reader SHALL implement the same policy
-meaning through search, native replay and independent certificate checking.
-Other profile/clock combinations retain an explicit unsupported result until
-their policy consumer is implemented; this boundary does not discharge timed
-policy obligations.
+An admitted plan policy with `model-steps` SHALL read the plan's final-state
+stutter forever, whether the final state is terminal or an operation remains
+enabled there. The closed finite boundary for model behaviours (FSpec FR-361)
+does not apply to a plan. Search, replay and certificate checking SHALL use
+that boundary consistently.
+
+The first event-position false-extension increment admits an origin-activated
+bounded `always` or `eventually` with one original `holds` condition.
+Its original captures are fixed at the origin. The checker SHALL derive the
+window and the truth of this fragment independently, using native condition
+reads. Each-position, nested and compound forms outside that fragment retain
+an explicit unsupported result. All policies under the timed profile retain
+an explicit unsupported result, including dense and tick models and zero-step
+plans. These delivery boundaries leave the remaining language obligations open.
 
 For an admitted timed policy, the search SHALL distinguish the policy's
 interval regions and original instance/capture environments as well as the
@@ -65,16 +68,12 @@ replay SHALL read the original policies at their actual times, including
 each transient activation on the final state's time-divergent tail; a final
 state that forbids that tail is not an admissible timed plan.
 
-The timed adapter's supported boundary is the existing translator's admitted
-interval fragment and native captures over admitted finite discrete state
-domains. A repeated punctual interval, past-over-future formula or unsupported
-continuous-clock capture retains an explicit unsupported result. Exact
-delay-independent objectives retain their existing classification; an elapsed
-minimum requires an independently checked extremum of the full reachable
-region and an exact attaining witness or unattained bound. Other continuous
-delay objectives retain an explicit unsupported result until such a consumer
-exists. These boundaries do not discharge the language's remaining policy
-or objective obligations.
+For plans with no timed temporal policy, native model clocks still constrain
+the invocations. Exact delay-independent objectives retain their existing
+classification. An elapsed minimum requires an independently checked
+extremum of the full admitted region and an exact attaining witness or
+unattained bound. Other continuous delay objectives retain an explicit
+unsupported result until such a consumer exists.
 
 - A contract conjunction of a reachable state's expansion that has no value, an undefined precondition guard or postcondition included, SHALL stop the search `incomplete` with the cause `contract-undefined` naming the conjunction's clause, and never `optimal`, `feasible` or `infeasible` (ADR-018 UE-6): it is not a disabled invocation. No plan is reported, whether or not it passes through the state, and none is certified: an undefined conjunction on the way means no plan is a claim (UE-6). When a search both prunes a state for an undetermined invariant and meets such a conjunction, `contract-undefined` SHALL be the cause, since the conjunction's refutation (UE-6) outranks an undecided invariant. The certificate check SHALL reject a certificate whose entry's expansion has such a conjunction with the same cause, on the expansion and native routes alike.
 
@@ -102,6 +101,7 @@ or objective obligations.
 | FR-1012-AC-18 | Two nondeterministic automaton alternatives with disjoint delay guards retain both nonempty delay cells in the joint successor set; their guards are not intersected into an empty plan space. Removing one required region successor through the existing certificate seam rejects `closure`, demoting a replay-valid best plan to `feasible` or an unproved no-plan result to `incomplete`. A substituted plan whose actual delay breaks a policy fails native replay. Source and strictly read package requests give the same statuses, exact delays and accepted or rejected certificates. | Test |
 | FR-1012-AC-19 | The default timed objective minimizes length; an explicit elapsed minimum whose closed reachable region attains `2 s` is `optimal` only with an independently accepted certificate and a delay-`2 s` witness. With the corresponding strict lower bound, it is `feasible` with the exact unattained infimum and a replay-valid representative, never `optimal` at that representative. A nonlinear continuous-delay objective or unsupported repeated punctual/capture class is explicitly unsupported before a completeness claim; no translator or evaluation denial becomes policy false or `infeasible`. | Test |
 | FR-1012-AC-20 | With no objective and two one-step timed plans, a later-declared operation at delay `1 s` precedes an earlier-declared operation at delay `2 s`, as FR-804's delay-first step order requires. A disjunction whose earlier operation satisfies only its delay-2 branch and whose later operation satisfies only its delay-1 branch keeps both alternatives in region coverage; source and strictly read package routes select the delay-1 plan with native replay and an independently accepted certificate. | Test |
+| FR-1012-AC-21 | Source, strictly read package and independent certificate checking explicitly refuse a selected policy whose profile has no independent plan consumer. For this increment the controls include the timed profile under dense and tick time, at zero and positive lengths, and event-position each-activation or formulas outside the admitted origin window. These requests produce no plan and no accepted certificate. | Test |
 
 ## Dependencies
 

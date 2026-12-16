@@ -3,10 +3,10 @@
 
 use filament_exact::{Cancel, Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::automaton::joint_clock::{read_clocked_word, JointClockZone};
+use fsl_eval::simulation::model::plan_zone::{JointClockZone};
 use fsl_eval::automaton::{
-    fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_grid, policy_states_equal,
-    policy_timed_initial, AutomatonError, Letter, PolicyStateError, TimedClaim,
+    fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_scale, policy_states_equal,
+    policy_timed_initial, AutomatonError, PolicyStateError,
 };
 use fsl_eval::simulation::model::{
     native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
@@ -301,7 +301,6 @@ fn broken() -> PlanRegionFailure {
 pub(super) struct Regions {
     scale: Integer,
     cut: usize,
-    expiry: usize,
     phases: Vec<Zone<Integer>>,
 }
 
@@ -313,7 +312,6 @@ pub(super) fn native_regions<'a, 'state>(
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     goals: &[(bool, Rational)],
-    policy: impl IntoIterator<Item = &'a Rational>,
 ) -> Result<Option<Regions>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
@@ -336,7 +334,7 @@ pub(super) fn native_regions<'a, 'state>(
     let Some(initial) = matched else {
         return Ok(None);
     };
-    let (scale, expiry) = plan_clock_grid(timed, policy, goals.iter().map(|(_, bound)| bound))?;
+    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,
@@ -364,7 +362,7 @@ pub(super) fn native_regions<'a, 'state>(
     Ok((!phases.is_empty()).then_some(Regions {
         scale,
         cut,
-        expiry,
+
         phases,
     }))
 }
@@ -374,14 +372,14 @@ pub(super) fn schedules(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
     regions: Regions,
-    words: &mut [(TimedClaim, Vec<Letter>)],
+
     minimize_elapsed: bool,
     claimed: &[TimedCertificateCell],
 ) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, PlanRegionFailure> {
     let Regions {
         scale,
         cut,
-        expiry,
+
         phases,
     } = regions;
     let mut owner = PlanZones {
@@ -392,28 +390,15 @@ pub(super) fn schedules(
     };
     let mut retained = Vec::new();
     let mut rows = claimed.iter();
-    let mut agrees = true;
+
     for zone in phases {
-        read_clocked_word(
-            &mut owner,
-            zone,
-            cut,
-            expiry,
-            words,
-            |owner, zone, rejects| {
-                if let Some(claim) = rows.next() {
-                    agrees &= owner.reads_cell(&zone, rejects, claim)?;
-                } else {
-                    agrees = false;
-                }
-                if !rejects {
-                    let witness = owner.witness(zone, minimize_elapsed)?;
-                    owner.reserve(&mut retained, 1)?;
-                    retained.push(witness);
-                }
-                Ok(())
-            },
-        )?;
+        let Some(claim) = rows.next() else { return Ok(None); };
+        if !owner.reads_cell(&zone, false, claim)? {
+            return Ok(None);
+        }
+        let witness = owner.witness(zone, minimize_elapsed)?;
+        owner.reserve(&mut retained, 1)?;
+        retained.push(witness);
     }
-    Ok((agrees && rows.next().is_none()).then_some(retained))
+    Ok((rows.next().is_none()).then_some(retained))
 }

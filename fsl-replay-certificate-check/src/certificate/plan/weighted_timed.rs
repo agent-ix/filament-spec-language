@@ -2,12 +2,12 @@
 //! Checker-owned timestamp regions and original stochastic histories.
 
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_eval::automaton::joint_clock::{
-    read_clocked_word, JointClockZone,
+use fsl_eval::simulation::model::plan_zone::{
+    JointClockZone,
 };
 use fsl_eval::automaton::{
-    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_grid, policy_states_equal,
-    policy_timed_initial, AutomatonError, Letter, PolicyStateError, StepPolicy, TimedClaim,
+    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale, policy_states_equal,
+    policy_timed_initial, AutomatonError, PolicyStateError, StepPolicy,
 };
 use fsl_eval::simulation::model::{
     native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem,
@@ -24,7 +24,6 @@ use crate::plan_certificate_transport::TimedCertificateCell;
 pub(super) struct Timing {
     initial: TimedState,
     scale: Integer,
-    expiry: usize,
     goals: Vec<(bool, Rational)>,
 }
 
@@ -35,13 +34,12 @@ pub(super) struct Cell {
 
 impl Timing {
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-18")]
-    pub(super) fn initial<'policy>(
+    pub(super) fn initial(
         timed: &TimedSystem<'_, '_>,
         cancel: &Cancel,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
-        policy: impl Iterator<Item = &'policy Rational>,
-    ) -> Result<(Self, Cell), PlanRegionFailure> {
+        ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;
         for state in policy_timed_initial(timed)?.map_err(TimedStop::Expansion)? {
@@ -56,7 +54,7 @@ impl Timing {
             }
         }
         let initial = matched.ok_or_else(broken)?;
-        let (scale, expiry) = plan_clock_grid(timed, policy, goals.iter().map(|(_, bound)| bound))?;
+        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
         let mut owner = PlanZones {
             system,
             cancel,
@@ -89,7 +87,7 @@ impl Timing {
             Self {
                 initial,
                 scale,
-                expiry,
+
                 goals,
             },
             cell.ok_or_else(broken)?,
@@ -155,7 +153,7 @@ impl Timing {
         system: &fsl_eval::simulation::model::ModelSystem<'_>,
         cancel: &Cancel,
         cell: &Cell,
-        words: &mut [(TimedClaim, Vec<Letter>)],
+
         minimize_elapsed: bool,
         claimed: &[TimedCertificateCell],
     ) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, PlanRegionFailure> {
@@ -169,29 +167,17 @@ impl Timing {
         let zone = owner.copy_zone(&cell.zone)?;
         let mut schedules = Vec::new();
         let mut rows = claimed.iter();
-        let mut matches = true;
+
         for phase in owner.goal_cells(zone, &self.goals)? {
-            read_clocked_word(
-                &mut owner,
-                phase,
-                cut,
-                self.expiry,
-                words,
-                |owner, zone, rejects| {
-                    if let Some(claim) = rows.next() {
-                        matches &= owner.reads_cell(&zone, rejects, claim)?;
-                    } else {
-                        matches = false;
-                    }
-                    if !rejects && matches {
-                        owner.reserve(&mut schedules, 1)?;
-                        schedules.push(owner.witness(zone, minimize_elapsed)?);
-                    }
-                    Ok(())
-                },
-            )?;
+            let Some(claim) = rows.next() else { return Ok(None); };
+            if !owner.reads_cell(&phase, false, claim)? {
+                return Ok(None);
+            }
+            let witness = owner.witness(phase, minimize_elapsed)?;
+            owner.reserve(&mut schedules, 1)?;
+            schedules.push(witness);
         }
-        Ok((matches && rows.next().is_none()).then_some(schedules))
+        Ok((rows.next().is_none()).then_some(schedules))
     }
 }
 

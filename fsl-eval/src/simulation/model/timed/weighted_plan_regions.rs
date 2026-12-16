@@ -6,14 +6,14 @@ use std::sync::Arc;
 use filament_exact::{Rational, Value};
 use ix_trace_rs::implements;
 
-use crate::automaton::joint_clock::{partition_native_histories, JointClockZone};
+use crate::simulation::model::plan_zone::{partition_native_histories, JointClockZone};
 use crate::automaton::{
     fund_plan_matrix, grow_policy_storage, policy_number, AutomatonError, PolicyStateError,
 };
 use crate::simulation::model::{Action, Draw, ModelSimState};
 
 use super::{
-    native_plan_regions, ClockValuation, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
+    native_plan_regions, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
 };
 
 /// The actual state word and native reset origins of one positive draw history.
@@ -60,35 +60,6 @@ impl NativeWeightedPlanHistory {
         )
     }
 
-    /// Check terminal divergence against this exact native clock valuation.
-    ///
-    /// # Errors
-    /// The original work, allocation, cancellation or predicate refusal.
-    #[implements("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
-    pub fn tail_diverges(
-        &self,
-        timed: &TimedSystem<'_, '_>,
-        stamps: &[Rational],
-    ) -> Result<bool, PlanRegionFailure> {
-        let end = stamps.last().ok_or_else(inconsistent_actions)?;
-        let last = self.states.last().ok_or_else(inconsistent_actions)?;
-        let system = timed.system();
-        let mut clocks = Vec::new();
-        grow_policy_storage(
-            &mut clocks,
-            self.offsets.len(),
-            &mut system.evaluation_meter(),
-        )?;
-        for (reset, offset) in &self.offsets {
-            let since = stamps.get(*reset).ok_or_else(inconsistent_actions)?;
-            let age = policy_number(system, |mut fund| end.sub_with_funding(since, &mut fund))?;
-            let current =
-                policy_number(system, |mut fund| age.add_with_funding(offset, &mut fund))?;
-            clocks.push(current);
-        }
-        let state = TimedState::new(copy_state(timed, last)?, ClockValuation::new(clocks));
-        crate::automaton::policy_plan_tail_diverges(timed, &state)?.map_err(Into::into)
-    }
 }
 
 /// One original adversarial scenario's complete positive support.

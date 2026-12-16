@@ -642,6 +642,7 @@ const BASE: &[BaseRow] = &[
         id: "B-13",
         modules: &[
             "fsl_eval::automaton::policy",
+            "fsl_eval::automaton::policy_native",
             "fsl_eval::semantic_incomplete",
             "fsl_eval::value::collections",
             "fsl_eval::value::expression",

@@ -4,12 +4,12 @@
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_engine_kernel::zone_check::dbm::Dbm;
-use fsl_eval::automaton::joint_clock::{
-    partition_goal_comparisons, read_clocked_word, restrict_clock, JointClockZone,
+use fsl_eval::simulation::model::plan_zone::{
+    restrict_clock, JointClockZone,
 };
 use fsl_eval::automaton::{
-    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_grid, policy_states_equal,
-    policy_timed_initial, AutomatonError, Letter, PolicyStateError, TimedClaim,
+    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale, policy_states_equal,
+    policy_timed_initial, AutomatonError, PolicyStateError,
 };
 use fsl_eval::simulation::model::{
     native_plan_regions, weighted_plan_regions, Action, ModelSimState, NativeWeightedPlanHistory,
@@ -18,6 +18,7 @@ use fsl_eval::simulation::model::{
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
 
+use super::timed_regions::partition_goal_comparisons;
 use super::timed_regions::PlanZones;
 use super::{PlanCertificateChecker, PlanOutcome, PlanScenario, Search, Stop};
 use crate::plan_source::PlanOperations;
@@ -27,7 +28,6 @@ use std::sync::Arc;
 pub(super) struct Timing {
     initial: TimedState,
     scale: Integer,
-    expiry: usize,
     goals: Vec<(bool, Rational)>,
 }
 
@@ -39,13 +39,12 @@ pub(super) struct Cell {
 
 impl Timing {
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
-    pub(super) fn initial<'policy, 'replay>(
+    pub(super) fn initial<'replay>(
         timed: &TimedSystem<'_, '_>,
         cancel: &Cancel,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
-        policy: impl Iterator<Item = &'policy Rational>,
-        recorded_delays: impl Iterator<Item = &'replay Rational>,
+            recorded_delays: impl Iterator<Item = &'replay Rational>,
     ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;
@@ -61,9 +60,8 @@ impl Timing {
             }
         }
         let initial = matched.ok_or_else(broken)?;
-        let (scale, expiry) = plan_clock_grid(
+        let scale = plan_clock_scale(
             timed,
-            policy,
             goals
                 .iter()
                 .map(|(_, bound)| bound)
@@ -101,7 +99,7 @@ impl Timing {
             Self {
                 initial,
                 scale,
-                expiry,
+
                 goals,
             },
             cell.ok_or_else(broken)?,
@@ -176,7 +174,7 @@ impl Timing {
         system: &fsl_eval::simulation::model::ModelSystem<'_>,
         cancel: &Cancel,
         cell: &Cell,
-        words: &mut [(TimedClaim, Vec<Letter>)],
+
         minimize_elapsed: bool,
     ) -> Result<
         (
@@ -196,22 +194,13 @@ impl Timing {
         let mut schedules = Vec::new();
         let mut evidence = Vec::new();
         partition_goal_comparisons(&mut owner, zone, cut, &self.goals, |owner, phase| {
-            read_clocked_word(
-                owner,
-                phase,
-                cut,
-                self.expiry,
-                words,
-                |owner, zone, rejects| {
-                    owner.reserve(&mut evidence, 1)?;
-                    evidence.push(owner.retain_cell(&zone, rejects)?);
-                    if !rejects {
-                        owner.reserve(&mut schedules, 1)?;
-                        schedules.push(owner.witness(zone, minimize_elapsed)?);
-                    }
-                    Ok(())
-                },
-            )
+            let cell = owner.retain_cell(&phase, false)?;
+            owner.reserve(&mut evidence, 1)?;
+            evidence.push(cell);
+            let witness = owner.witness(phase, minimize_elapsed)?;
+            owner.reserve(&mut schedules, 1)?;
+            schedules.push(witness);
+            Ok(())
         })?;
         Ok((schedules, evidence))
     }
@@ -247,7 +236,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             self.request.cancel,
             start,
             goals,
-            self.ops.timed_policy_bounds(self.rules),
             std::iter::empty(),
         )
         .map_err(translate)?;
@@ -442,19 +430,4 @@ pub(super) fn representative_states(
         states.push(state);
     }
     Ok(states)
-}
-
-#[implements("FSpec-FR-809-AC-2", "FR-1012-AC-19")]
-pub(super) fn all_tails_diverge<'a>(
-    timed: &TimedSystem<'_, '_>,
-    support: &[NativeWeightedPlanScenario],
-    delays: impl IntoIterator<Item = &'a Rational>,
-) -> Result<bool, PlanRegionFailure> {
-    let stamps = fsl_eval::automaton::plan_stamps(timed.system(), delays)?;
-    for history in support.iter().flatten() {
-        if !history.tail_diverges(timed, &stamps)? {
-            return Ok(false);
-        }
-    }
-    Ok(true)
 }

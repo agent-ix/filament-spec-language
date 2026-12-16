@@ -172,7 +172,7 @@ pub fn replay<R, O: PlanOperations<R>>(
         scenarios: plan.scenarios.clone(),
         steps: validated_steps,
     };
-    check_rules(ops, rules, &validated, false)?;
+    check_rules(ops, rules, &validated)?;
     if !u64::try_from(plan.steps.len()).is_ok_and(|length| lengths.contains(length)) {
         return Err(PlanSearchError::ReplayRejected(
             "the plan length is not a value of the domain",
@@ -244,7 +244,6 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             &cancel,
             &start,
             goals,
-            ops.timed_policy_bounds(rules),
             delays,
         )
         .map_err(translate)?;
@@ -408,15 +407,6 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     }
     if let Some((_, cell, _)) = &weighted {
         states = super::weighted_timed::representative_states(system, cell).map_err(translate)?;
-        for policy in 0..ops.policy_count(rules) {
-            if ops.timed_policy(rules, policy)
-                && !ops
-                    .weighted_policy_accepts(rules, policy, &cell.support, &steps)
-                    .map_err(PlanSearchError::rule_stopped)?
-            {
-                return Err(rejected());
-            }
-        }
     }
     let different_support = || {
         PlanSearchError::ReplayRejected(
@@ -456,7 +446,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
         scenarios,
         steps,
     };
-    check_rules(ops, rules, &validated, weighted.is_some())?;
+    check_rules(ops, rules, &validated)?;
     objective_value(ops, rules, &validated, kind)
 }
 
@@ -699,7 +689,6 @@ fn check_rules<R, O: PlanOperations<R>>(
     ops: &O,
     rules: &mut R,
     plan: &ReportedPlan<O::Step>,
-    checked_timed: bool,
 ) -> Result<(), PlanSearchError<O::Stop>> {
     let (Some(first), Some(last)) = (plan.states.first(), plan.states.last()) else {
         return Err(rejected());
@@ -714,9 +703,6 @@ fn check_rules<R, O: PlanOperations<R>>(
         for scenario in &plan.scenarios {
             for outcome in &scenario.outcomes {
                 for policy in 0..ops.policy_count(rules) {
-                    if checked_timed && ops.timed_policy(rules, policy) {
-                        continue;
-                    }
                     if !ops
                         .policy_accepts(
                             rules,

@@ -55,7 +55,6 @@ mod tape;
 mod tick_monitor;
 mod tick_shape;
 mod timed;
-mod timed_clause;
 mod timed_idle;
 mod timed_measure;
 mod tuple;
@@ -111,7 +110,6 @@ pub use tick_monitor::{
 };
 pub use tick_shape::{operator_parts, temporal_leaves, NodeShape, TickShape};
 pub use timed::{evaluate_timed_at, evaluate_timed_formula_at, TimedTrace};
-pub use timed_clause::evaluate_timed_clause;
 pub use timed_idle::{idle_tail_fraction, idle_tail_stutters};
 pub use timed_measure::{
     timed_accumulate, timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps,
@@ -159,7 +157,7 @@ pub fn evaluate<L: TemporalLetters>(
 /// # Errors
 /// [`TemporalRefusal`] for an empty plan behaviour or an unsupported profile.
 #[implements("FR-1012-AC-15")]
-pub fn evaluate_plan_stutter<L: TemporalLetters>(
+pub(crate) fn evaluate_plan_stutter<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     len: u64,
     letters: &mut L,

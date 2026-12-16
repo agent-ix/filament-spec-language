@@ -43,19 +43,18 @@ pub fn try_grow_vec<T>(
     if needed <= output.capacity() {
         return Ok(());
     }
-    let entry_bytes = std::mem::size_of::<T>();
-    Layout::array::<T>(needed).map_err(|_| IdentityCopyError::Capacity {
-        requested: needed.saturating_mul(entry_bytes),
-    })?;
-    let doubled = output.capacity().saturating_mul(2);
-    let target = if doubled > needed && Layout::array::<T>(doubled).is_ok() {
-        doubled
-    } else {
-        needed
+    let Ok(minimum) = Layout::array::<T>(needed) else {
+        return Err(IdentityCopyError::Capacity {
+            requested: needed.saturating_mul(std::mem::size_of::<T>()),
+        });
     };
-    output
-        .try_reserve_exact(target - output.len())
-        .map_err(|_| IdentityCopyError::Allocation {
-            requested: target * entry_bytes,
-        })
+    let doubled = output.capacity().saturating_mul(2);
+    let (target, layout) = match Layout::array::<T>(doubled) {
+        Ok(layout) if doubled > needed => (doubled, layout),
+        _ => (needed, minimum),
+    };
+    if output.try_reserve_exact(target - output.len()).is_err() {
+        return Err(IdentityCopyError::Allocation { requested: layout.size() });
+    }
+    Ok(())
 }

@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native temporal clause readings for model behaviours and operation plans.
 
+#[cfg(feature = "test-support")]
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::{Meter, Value};
-use filament_semantic_value::catalog::Category;
 use ix_trace_rs::implements;
 
+#[cfg(feature = "test-support")]
 use super::{read_temporal_target, ClauseReading, ModelBasedTestError, TemporalTarget};
-use crate::simulation::model::{ClauseLetters, ModelSimState, ModelSystem};
+use crate::simulation::model::{ClauseLetters, ModelSimState};
+#[cfg(feature = "test-support")]
+use crate::simulation::model::ModelSystem;
 
 
 /// Read `node` over `states`, which is a prefix of an unknown continuation
@@ -20,6 +23,7 @@ use crate::simulation::model::{ClauseLetters, ModelSimState, ModelSystem};
 /// # Errors
 /// [`ModelBasedTestError`] when an instance cannot be listed or the clause
 /// cannot be evaluated.
+#[cfg(feature = "test-support")]
 pub fn read_clause(
     system: &ModelSystem<'_>,
     node: &CheckedTemporalClauseNode,
@@ -28,32 +32,6 @@ pub fn read_clause(
     meter: &mut Meter,
 ) -> Result<ClauseReading, ModelBasedTestError> {
     read_temporal_target(system, &TemporalTarget::Source(node), states, closed, meter)
-}
-
-/// Read a completed operation plan under its clause's original profile.
-/// Step-counting plans repeat their final state forever, even when another
-/// operation is enabled there; a model behaviour's finite boundary is separate.
-///
-/// # Errors
-/// As [`super::read_clause`], including an unsupported temporal reading.
-#[implements("FR-1012-AC-15")]
-pub fn read_plan_clause(
-    system: &ModelSystem<'_>,
-    node: &CheckedTemporalClauseNode,
-    states: &[ModelSimState],
-    meter: &mut Meter,
-) -> Result<ClauseReading, ModelBasedTestError> {
-    use filament_checked::model::temporal::TemporalProfile;
-
-    let boundary = match node.clause().profile() {
-        TemporalProfile::EventPositionFalseExtension | TemporalProfile::InfiniteTrace => {
-            ClauseBoundary::PlanStutter
-        }
-        TemporalProfile::FixedSampleFalseExtension
-        | TemporalProfile::TimestampedEventFiniteWindow
-        | TemporalProfile::Timed => ClauseBoundary::ModelClosed,
-    };
-    read_clause_with_boundary(system, node, states, boundary, meter)
 }
 
 /// Read original prepared policy letters without projecting away native stops.
@@ -116,93 +94,6 @@ where
         }
     }
     Ok(unsettled.unwrap_or(TemporalOutcome::Holds))
-}
-
-#[derive(Clone, Copy)]
-pub(super) enum ClauseBoundary {
-    Open,
-    ModelClosed,
-    PlanStutter,
-}
-
-#[implements("FR-1012-AC-15")]
-pub(super) fn read_clause_with_boundary(
-    system: &ModelSystem<'_>,
-    node: &CheckedTemporalClauseNode,
-    states: &[ModelSimState],
-    boundary: ClauseBoundary,
-    meter: &mut Meter,
-) -> Result<ClauseReading, ModelBasedTestError> {
-    let undetermined = |outcome: String| ModelBasedTestError::ClauseUndetermined {
-        clause: node.clause().name().to_owned(),
-        outcome,
-    };
-    let Ok(len) = u64::try_from(states.len()) else {
-        return Err(undetermined("trace length".to_owned()));
-    };
-    let instances = system.instances(&node.clause().over().1)?;
-    let mut reading = ClauseReading::Holds;
-    for instance in instances {
-        let mut letters = system.clause_letters(node)?;
-        let mut temporal_letters = ModelTemporalLetters {
-            letters: &mut letters,
-            instance: &instance,
-            states,
-            capture_values: Vec::new(),
-            selected_activation: None,
-            plan_stutter: false,
-        };
-        let outcome = match boundary {
-            ClauseBoundary::PlanStutter => crate::temporal::evaluate_plan_stutter(
-                node.clause(),
-                len,
-                &mut temporal_letters,
-                meter,
-            )?,
-            ClauseBoundary::ModelClosed
-                if node.clause().profile()
-                    == filament_checked::model::temporal::TemporalProfile::InfiniteTrace =>
-            {
-                crate::temporal::evaluate(
-                    node.clause(),
-                    crate::temporal::TemporalTrace::Lasso {
-                        prefix: len.saturating_sub(1),
-                        loop_len: 1,
-                    },
-                    &mut temporal_letters,
-                    meter,
-                )?
-            }
-            ClauseBoundary::ModelClosed => crate::temporal::evaluate(
-                node.clause(),
-                crate::temporal::TemporalTrace::Finite { len },
-                &mut temporal_letters,
-                meter,
-            )?,
-            ClauseBoundary::Open => crate::temporal::evaluate_open_prefix(
-                node.clause(),
-                len,
-                &mut temporal_letters,
-                meter,
-            )?,
-        };
-        if let crate::temporal::TemporalOutcome::Incomplete(incomplete) = &outcome {
-            return Ok(ClauseReading::Incomplete {
-                counter: incomplete.limit_kind.as_str(),
-                value: incomplete.limit,
-            });
-        }
-        match outcome.category() {
-            Category::Success => {}
-            Category::Violation => return Ok(ClauseReading::Violated),
-            Category::Undefined
-            | Category::Pending
-            | Category::Indeterminate
-            | Category::Inconclusive => reading = ClauseReading::Undecided,
-            _ => return Err(undetermined(format!("{outcome:?}"))),
-        }
-    }
-    Ok(reading)
 }
 
 pub(super) struct ModelTemporalLetters<'l, 's, 'a> {

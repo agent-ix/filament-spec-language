@@ -7,7 +7,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
 use super::{GuardedStep, ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem};
-use crate::automaton::joint_clock::{restrict_clock, JointClockZone};
+use crate::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use crate::automaton::{
     copy_policy_delay, subtract_policy_times, AutomatonError, PolicyStateError,
 };

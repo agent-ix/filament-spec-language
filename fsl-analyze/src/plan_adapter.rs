@@ -290,13 +290,12 @@ pub fn select_plan_policies<'a>(
                 format!("the clause `{name}` is not over an object of the plan grammar's model"),
             ));
         }
-        let time_source = synthesis.plan_facts().and_then(|facts| facts.time_source());
-        if lengths.max() > 0 && !CheckedPlanReader::supports_positive_policy(node, time_source) {
+        if !CheckedPlanReader::admits_policy(node.clause(), lengths.max() > 0) {
             return Err(refuse(
                 fsl_foundation::Code::UnsupportedConstruct,
                 "not-yet-implemented",
                 format!(
-                    "positive-length policy `{name}` requires a supported clock and plan profile"
+                    "policy `{name}` has no independent plan consumer"
                 ),
             ));
         }
@@ -712,9 +711,9 @@ pub fn execute_package_plan_with<'a, T, E>(
     ledger: &fsl_eval::simulation::model::plan_ledger::PlanLedger,
     policy_names: &[String],
     request: plan_search::PlanSearchRequest<'_>,
-    render: impl FnOnce(
-        &ModelSystem<'_>,
-        &CheckedPlanReader<'_, &fsl_package::BareSynthesis>,
+    render: impl for<'reader> FnOnce(
+        &ModelSystem<'reader>,
+        &CheckedPlanReader<'reader, &'reader fsl_package::BareSynthesis>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     ) -> Result<T, E>,
 ) -> Result<(PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, T), PlanRenderFailure<E>> {
@@ -800,6 +799,15 @@ pub fn execute_package_plan_with<'a, T, E>(
                 code: fsl_foundation::Code::IllTyped,
                 cause: "type-mismatch",
                 reason: format!("the clause `{name}` is not over an object of the plan grammar's model"),
+            }));
+        }
+        if !CheckedPlanReader::admits_policy(&clause, request.lengths.max() > 0) {
+            return Err(PlanRenderFailure::analysis(PlanExecutionError::Policy {
+                position,
+                name: name.clone(),
+                code: fsl_foundation::Code::UnsupportedConstruct,
+                cause: "not-yet-implemented",
+                reason: format!("policy `{name}` has no independent plan consumer"),
             }));
         }
         let parameter = owner.plan_policy_parameter(

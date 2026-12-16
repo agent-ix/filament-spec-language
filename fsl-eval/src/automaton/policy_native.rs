@@ -292,8 +292,8 @@ pub fn append_policy_state(
     Ok(())
 }
 
-/// The original history index, keyed by policy, full state keys and actual stamps.
-pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>, Vec<Rational>), usize)>;
+/// The original history index, keyed by policy and full native state keys.
+pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>), usize)>;
 
 /// Retain an original history using its complete native state-key sequence.
 /// Index growth, compared bytes, insertion movement and the returned monitor
@@ -307,14 +307,10 @@ pub fn retain_policy_trace(
     system: &ModelSystem<'_>,
     policy: usize,
     prefix: Vec<ModelSimState>,
-    stamps: Vec<Rational>,
     traces: &mut Vec<Vec<ModelSimState>>,
     index: &mut PolicyTraceIndex,
     meter: &mut Meter,
 ) -> Result<Vec<u8>, PolicyStateError> {
-    if !stamps.is_empty() && stamps.len() != prefix.len() {
-        return Err(PolicyStateError::Invalid);
-    }
     let cancel = cancellation(system, meter);
     let budget = Budget::new(meter);
     let mut keys = Vec::new();
@@ -328,7 +324,7 @@ pub fn retain_policy_trace(
     let mut upper = index.len();
     while lower < upper {
         let middle = lower + (upper - lower) / 2;
-        let ((stored_policy, stored_keys, stored_stamps), id) = &index[middle];
+        let ((stored_policy, stored_keys), id) = &index[middle];
         budget.work(1)?;
         let mut order = stored_policy.cmp(&policy);
         if order == std::cmp::Ordering::Equal {
@@ -343,9 +339,6 @@ pub fn retain_policy_trace(
                 order = stored_keys.len().cmp(&keys.len());
             }
         }
-        if order.is_eq() && !(stored_stamps.is_empty() && stamps.is_empty()) {
-            order = compare_policy_stamps(&budget, &cancel, stored_stamps, &stamps)?;
-        }
         match order {
             std::cmp::Ordering::Equal => return monitor_bytes(*id, &budget),
             std::cmp::Ordering::Less => lower = middle + 1,
@@ -357,7 +350,7 @@ pub fn retain_policy_trace(
     budget.growth(traces, 1)?;
     budget.growth(index, 1)?;
     budget.work(index.len() - lower)?;
-    index.insert(lower, ((policy, keys, stamps), id));
+    index.insert(lower, ((policy, keys), id));
     traces.push(prefix);
     Ok(monitor)
 }
@@ -482,7 +475,7 @@ fn stamp_native_failure(
 /// # Errors
 /// Original accounting/cancellation or native capacity/allocation failure.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-pub fn append_policy_stamp(
+fn append_policy_stamp(
     system: &ModelSystem<'_>,
     stamps: &mut Vec<Rational>,
     elapsed: &Rational,
@@ -517,71 +510,6 @@ pub fn plan_stamps<'a>(
         append_policy_stamp(system, &mut stamps, delay, &mut meter)?;
     }
     Ok(stamps)
-}
-
-#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-fn compare_policy_stamps(
-    budget: &Budget<'_, PolicyStateError>,
-    cancel: &Cancel,
-    left: &[Rational],
-    right: &[Rational],
-) -> Result<std::cmp::Ordering, PolicyStateError> {
-    for (left, right) in left.iter().zip(right) {
-        budget.work(1)?;
-        let order = left
-            .compare_with_funding(right, &mut |event| stamp_funding(budget, cancel, event))
-            .map_err(stamp_native_failure)?;
-        if !order.is_eq() {
-            return Ok(order);
-        }
-    }
-    budget.work(1)?;
-    Ok(left.len().cmp(&right.len()))
-}
-
-/// Copy the exact timestamps belonging to an actual retained monitor id.
-///
-/// # Errors
-/// Original session stop, native copy refusal or unknown monitor identity.
-#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-pub fn copy_policy_stamps(
-    system: &ModelSystem<'_>,
-    policy: usize,
-    monitor: &[u8],
-    index: &PolicyTraceIndex,
-    meter: &mut Meter,
-) -> Result<Vec<Rational>, PolicyStateError> {
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
-    budget.work(monitor.len())?;
-    let Ok(bytes) = <[u8; 8]>::try_from(monitor) else {
-        return Err(PolicyStateError::Invalid);
-    };
-    let id = usize::try_from(u64::from_le_bytes(bytes))?;
-    for ((stored_policy, _, stamps), stored_id) in index {
-        budget.work(1)?;
-        if *stored_id != id {
-            continue;
-        }
-        budget.work(1)?;
-        if *stored_policy != policy {
-            return Err(PolicyStateError::Invalid);
-        }
-        let mut copied = Vec::new();
-        budget.growth(&mut copied, stamps.len())?;
-        for stamp in stamps {
-            copied.push(native(&budget, |admission| {
-                system.clone_rational_with_budget(
-                    stamp,
-                    system.identity_limits(),
-                    admission,
-                    &cancel,
-                )
-            })?);
-        }
-        return Ok(copied);
-    }
-    Err(PolicyStateError::Invalid)
 }
 
 /// Compare complete native state identities on the original plan session.
@@ -640,61 +568,6 @@ pub fn policy_timed_initial(
             Ok(Err(original))
         }
     }
-}
-
-/// Prove the original final state's native unbounded idle continuation.
-/// Primitive admissions release the original meter before native predicates
-/// evaluate on that same meter; no mutex guard spans native interpretation.
-///
-/// # Errors
-/// Native predicate stops are distinct from the original caller's funding stop.
-#[implements("FR-1012-AC-16", "FR-1012-AC-19")]
-pub fn policy_plan_tail_diverges(
-    timed: &crate::simulation::model::TimedSystem<'_, '_>,
-    state: &crate::simulation::model::TimedState,
-) -> Result<Result<bool, crate::simulation::model::TimedStop>, PolicyStateError> {
-    let stopped = std::cell::RefCell::new(None);
-    let mut admission = SystemAdmission::new(timed.system(), &stopped)?;
-    let cancel = {
-        let meter = timed.system().evaluation_meter();
-        cancellation(timed.system(), &meter)
-    };
-    let result = timed.plan_tail_diverges_with_budget(
-        state,
-        timed.system().identity_limits(),
-        &mut admission,
-        &cancel,
-    );
-    if let Some(original) = stopped.borrow_mut().take() {
-        return Err(original);
-    }
-    result.map_err(PolicyStateError::NativeKey)
-}
-
-/// Move original funded stamps into the same timed trace constructor.
-/// A tail period is supplied only after native divergence has been proved.
-///
-/// # Errors
-/// Native funding failure is distinct from original trace validation refusal.
-#[implements("FR-1012-AC-19")]
-pub fn policy_timed_trace(
-    system: &ModelSystem<'_>,
-    stamps: Vec<Rational>,
-    tail_period: Option<Rational>,
-    meter: &mut Meter,
-) -> Result<Result<crate::temporal::TimedTrace, crate::temporal::TemporalRefusal>, PolicyStateError>
-{
-    let cancel = cancellation(system, meter);
-    let budget = Budget::new(meter);
-    let mut before = |event| stamp_funding(&budget, &cancel, event);
-    let result = match tail_period {
-        Some(period) => {
-            let start = u64::try_from(stamps.len().saturating_sub(1))?;
-            crate::temporal::TimedTrace::lasso_with_funding(stamps, start, period, &mut before)
-        }
-        None => crate::temporal::TimedTrace::new_with_funding(stamps, &mut before),
-    };
-    result.map_err(stamp_native_failure)
 }
 
 /// A short loan of the existing model session, not a meter or allowance.
@@ -765,38 +638,27 @@ impl ModelKeyBudget for SystemAdmission<'_, '_> {
     }
 }
 
-/// The common denominator of native and policy clock comparisons and the
-/// first whole dense-tail age beyond every original policy comparison.
+/// The common exact denominator of native clocks and independent goal cuts.
 ///
 /// # Errors
 /// Original work, storage or scalar admission failure.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-pub fn plan_clock_grid<'policy, 'goal>(
+pub fn plan_clock_scale<'goal>(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
-    policy: impl IntoIterator<Item = &'policy Rational>,
     extra: impl IntoIterator<Item = &'goal Rational>,
-) -> Result<(Integer, usize), PolicyStateError> {
+) -> Result<Integer, PolicyStateError> {
     let system = timed.system();
     let mut scale = Integer::one();
-    let mut expiry = Integer::one();
-    let mut include = |bound: &Rational, policy: bool| -> Result<(), PolicyStateError> {
+    let mut include = |bound: &Rational| -> Result<(), PolicyStateError> {
         let denominator = bound.denominator();
         let common = scale.gcd(denominator);
         let Ok(divisor) = filament_exact::NonZeroInteger::try_from(&common) else {
             return Err(PolicyStateError::Invalid);
         };
         scale = scale.exact_div(divisor).mul(denominator);
-        if policy {
-            let Ok(divisor) = filament_exact::NonZeroInteger::try_from(denominator) else {
-                return Err(PolicyStateError::Invalid);
-            };
-            let floor = bound.numerator().div_mod_floor(divisor).0;
-            expiry = expiry.clone().max(floor.add(&Integer::one()));
-        }
         fund_plan_matrix(system, |admission, _| {
             admission.work(1)?;
-            admission.integer(&scale)?;
-            admission.integer(&expiry)
+            admission.integer(&scale)
         })?
         .map_err(PolicyStateError::from)
     };
@@ -811,7 +673,7 @@ pub fn plan_clock_grid<'policy, 'goal>(
     }
     while let Some(part) = parts.pop() {
         for constraint in part.clocks() {
-            include(constraint.bound(), false)?;
+            include(constraint.bound())?;
         }
         for family in part.families() {
             grow_policy_storage(
@@ -824,43 +686,16 @@ pub fn plan_clock_grid<'policy, 'goal>(
     }
     for invariant in timed.model().invariants() {
         for bound in invariant.bounds() {
-            include(bound.bound(), false)?;
+            include(bound.bound())?;
         }
     }
     for reset in timed.model().resets() {
         for assignment in reset.resets() {
-            include(assignment.value(), false)?;
+            include(assignment.value())?;
         }
     }
-    for bound in policy {
-        include(bound, true)?;
-    }
     for bound in extra {
-        include(bound, false)?;
+        include(bound)?;
     }
-    let expiry = expiry
-        .to_u64()
-        .and_then(|value| usize::try_from(value).ok())
-        .unwrap_or(usize::MAX);
-    Ok((scale, expiry))
-}
-
-/// Original interval endpoints suffice for the common grid. Each block
-/// compares their difference as well, which has a denominator dividing
-/// their common denominator and is no larger than the upper endpoint.
-/// Metadata can be read before any original atom, capture or guard.
-#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-pub fn plan_clause_clock_bounds(
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-) -> impl Iterator<Item = &Rational> {
-    use filament_checked::model::temporal::{CheckedInterval, FormulaNode, TemporalProfile};
-
-    clause.formula().nodes().iter()
-        .filter(move |_| clause.profile() == TemporalProfile::Timed)
-        .filter_map(|node| match node {
-            FormulaNode::Unary { interval: Some(CheckedInterval::Timed(interval)), .. }
-            | FormulaNode::Binary { interval: Some(CheckedInterval::Timed(interval)), .. } => Some(interval),
-            _ => None,
-        })
-        .flat_map(|interval| std::iter::once(interval.lower()).chain(interval.upper()))
+    Ok(scale)
 }

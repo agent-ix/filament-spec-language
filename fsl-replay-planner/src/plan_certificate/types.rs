@@ -483,24 +483,6 @@ pub trait PlanRules {
         Ok(elapsed.clone())
     }
 
-    /// Build the original timed negations for a discrete plan word.
-    ///
-    /// # Errors
-    /// A native preparation, state reading or translation stop.
-    fn timed_negations(
-        &mut self,
-        _states: &[ModelSimState],
-        _max_states: u64,
-    ) -> Result<
-        Vec<(
-            fsl_eval::automaton::TimedClaim,
-            Vec<fsl_eval::automaton::Letter>,
-        )>,
-        RuleStop,
-    > {
-        Ok(Vec::new())
-    }
-
     /// A lower bound on the completed plan's objective, and whether a plan
     /// attains it. Timed elapsed sources provide FR-808's exact infimum.
     #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
