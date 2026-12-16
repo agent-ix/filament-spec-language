@@ -979,27 +979,41 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
         } else {
             json!({"program": {"source": source("unit.native")}})
         };
-        for bits in [129, 128] {
+        // The independent proof has its own intermediate arithmetic under
+        // the caller's bound. First exercise it with sufficient room, then
+        // locate the producer's midpoint boundary by its retained replay.
+        for bits in [512, 129, 128] {
             synthesis["accounting"] = json!({"integer_bits": bits});
             let mut request = json!({"models": models, "synthesis": synthesis});
             request.as_object_mut().unwrap().extend(input.as_object().unwrap().clone());
             let (exit, document) = run(directory.path(), request);
             let outcome = &document["synthesis"];
-            if bits == 129 {
+            if bits == 512 {
                 assert_eq!(exit, 0, "{document}");
                 assert_eq!(outcome["status"], "feasible", "{outcome}");
-                assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
+                assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
                 assert_eq!(outcome["bound"]["attained"], false, "{outcome}");
                 assert_eq!(outcome["bound"]["value"]["numerator"], "340282366920938463463374607431768211455", "{outcome}");
-                assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "680564733841876926926749214863536422911", "{outcome}");
-                assert_eq!(outcome["plan"]["steps"][0]["delay"]["denominator"], "2", "{outcome}");
+                assert_eq!(outcome["bound"]["value"]["denominator"], "1", "{outcome}");
             } else {
                 assert_eq!(exit, 22, "{document}");
                 assert_eq!(outcome["status"], "incomplete", "{outcome}");
-                assert_eq!(outcome["cause"]["setting"], "accounting.integer_bits", "{outcome}");
-                assert_eq!(outcome["cause"]["type"], "limit-reached", "{outcome}");
-                assert_eq!(outcome["cause"]["value"], bits, "{outcome}");
-                assert!(outcome["plan"].is_null(), "{outcome}");
+                assert_eq!(outcome["cause"], json!({
+                    "type": "limit-reached", "limit": "integer_bits",
+                    "setting": "accounting.integer_bits", "value": bits,
+                }), "{outcome}");
+                assert!(outcome["bound"].is_null() && outcome["certificate"].is_null(), "{outcome}");
+            }
+            assert_eq!(outcome["explored"]["states"], 2, "{outcome}");
+            if bits >= 129 {
+                assert_eq!(outcome["plan"]["length"], 1, "{outcome}");
+                assert_eq!(outcome["plan"]["steps"][0]["operation"], "go", "{outcome}");
+                assert_eq!(outcome["replay"], json!({"outcome": "reproduced", "steps": 1}), "{outcome}");
+                assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "680564733841876926926749214863536422911", "{outcome}");
+                assert_eq!(outcome["plan"]["steps"][0]["delay"]["denominator"], "2", "{outcome}");
+                assert_eq!(outcome["objective"]["value"], outcome["plan"]["steps"][0]["delay"], "{outcome}");
+            } else {
+                assert!(outcome["plan"].is_null() && outcome["replay"].is_null(), "{outcome}");
             }
         }
     }
@@ -1207,13 +1221,14 @@ fn source_plan_command_settles_selection_denial_before_search() {
     assert_eq!(exit, 0, "{admitted}");
     assert_eq!(admitted["synthesis"]["certificate"]["outcome"], "accepted", "{admitted}");
 
-    synthesis["accounting"] = json!({"result_units": 0});
+    // A positive host setting below one selected occurrence pointer.
+    synthesis["accounting"] = json!({"result_units": 1});
     let (exit, refused) = run(directory.path(), request(&synthesis));
     assert_eq!(exit, 22, "{refused}");
     let outcome = &refused["synthesis"];
     assert_eq!(outcome["status"], "incomplete", "{outcome}");
     assert_eq!(outcome["cause"], json!({
-        "type": "limit-reached", "limit": "result_units", "value": 0,
+        "type": "limit-reached", "limit": "result_units", "value": 1,
         "setting": "accounting.result_units",
     }), "{outcome}");
     assert!(outcome["plan"].is_null() && outcome["certificate"].is_null() && outcome["replay"].is_null(), "{outcome}");

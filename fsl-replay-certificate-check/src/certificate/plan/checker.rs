@@ -911,7 +911,7 @@ mod tests {
 
         with_system_identity(
             "dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
-             post Advance using v on M::Counter::inc { self.value = pre(self.value) + 1 }",
+             post Advance using v on M::Counter::inc { self.value = 2 }",
             Default::default(),
             "profile timing = \"filament.temporal.complete/v1\";\n",
             |system, initial| {
@@ -975,10 +975,14 @@ mod tests {
             ("always[0,1] holds(q(c.value - 2) > 0)", None),
         ] {
             let authored = format!(
-                "temporal P using positions over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }}\n"
+                "post Advance using v on M::Counter::inc {{ self.value = 2 }}\n\
+                 pre NoDouble using v on M::Counter::double {{ false }}\n\
+                 temporal P using positions over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }}\n"
             );
             with_system_identity(&authored, Default::default(), profile, |system, initial| {
-                let (_, next) = one_steps(system, &initial).remove(0);
+                let mut next_states = one_steps(system, &initial);
+                assert_eq!(next_states.len(), 1, "the authored inc post has exactly one successor");
+                let (_, next) = next_states.pop().expect("the authored inc reaches value 2");
                 let states = [initial, next];
                 let clause = &system.source_package().unwrap().checked().temporal_clauses()[0];
                 let mut meter = system.fresh_meter();
@@ -1194,7 +1198,10 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
     fn independent_event_windows_preserve_undefined_on_both_original_routes() {
         const DECLARATIONS: &str = r#"
             type Lengths = Int[1,1];
-            post Advance using v on M::Counter::inc { self.value = pre(self.value) + 1 }
+            post Advance using v on M::Counter::inc {
+                (pre(self.value) = 1 and self.value = 2)
+                or (pre(self.value) = 2 and self.value = 3)
+            }
             pre NoDouble using v on M::Counter::double { false }
             synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };
             temporal Before using positions over (c: M::Counter) clock "model-steps" on origin {
@@ -1207,7 +1214,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
             }
             temporal Stutter using positions over (c: M::Counter) clock "model-steps" on origin {
                 capture start: Integer = c.value;
-                eventually[2,2] holds(q(c.value) = 0 and c.value = start + 1)
+                eventually[2,2] holds(q(c.value) = 0 and c.value = 2 and start = 1)
             }
         "#;
 
