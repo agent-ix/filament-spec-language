@@ -1031,3 +1031,77 @@ fn impossible_native_dense_prefix(include_package: bool) {
         }
     }
 }
+
+/// A package reads its authored affine objective at the exact optimal
+/// endpoint and keeps an open endpoint distinct from a replayed witness.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
+fn an_affine_dense_objective_keeps_the_same_exact_endpoint_in_a_strict_package() {
+    for (formula, status, delay, witness, open) in [
+        (
+            "eventually[0 s,3 s] holds(c.done)",
+            "optimal",
+            ("2", "1"),
+            "7",
+            false,
+        ),
+        (
+            "always[0 s,2 s] holds(not c.done) and eventually[0 s,3 s] holds(c.done)",
+            "feasible",
+            ("5", "2"),
+            "8",
+            true,
+        ),
+    ] {
+        let (directory, unit, models, mut synthesis) =
+            timed_plan_request(GO_MODEL, formula, "on origin", 1);
+        let unit = unit.replace(
+            "satisfies { true }",
+            "minimize Reach.elapsed * 2 + 3 s satisfies { \
+             Reach.final.done and Reach.elapsed * 2 + 1 s >= 5 s }",
+        );
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(
+            directory.path(),
+            json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }),
+        );
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let from_package = run(
+            directory.path(),
+            json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+            }),
+        );
+        assert_eq!(from_source.0, 0, "{}", from_source.1);
+        assert_eq!(from_package.0, 0, "{}", from_package.1);
+        assert_eq!(
+            without_package_name(from_source.1.clone()),
+            without_package_name(from_package.1),
+        );
+        let outcome = &from_source.1["synthesis"];
+        assert_eq!(outcome["status"], status, "{outcome}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+        assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
+        assert_eq!(
+            outcome["plan"]["steps"][0]["delay"]["numerator"], delay.0,
+            "{outcome}"
+        );
+        assert_eq!(
+            outcome["plan"]["steps"][0]["delay"]["denominator"], delay.1,
+            "{outcome}"
+        );
+        assert_eq!(
+            outcome["objective"]["value"]["numerator"], witness,
+            "{outcome}"
+        );
+        if open {
+            assert_eq!(outcome["bound"]["side"], "lower", "{outcome}");
+            assert_eq!(outcome["bound"]["value"]["numerator"], "7", "{outcome}");
+            assert_eq!(outcome["bound"]["attained"], false, "{outcome}");
+        }
+    }
+}
