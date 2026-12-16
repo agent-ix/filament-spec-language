@@ -1924,6 +1924,11 @@ fn a_frame_run_over_a_handoff_equals_the_source_report() {
         );
         assert_eq!(source.0, wanted_exit, "{source:?}");
         assert_eq!(package, source, "{case:?}, {name}");
+        if wanted_exit == 10 {
+            let witness = &package.1["disposition"]["refusal"]["frame_witness"];
+            assert_eq!(witness["code"], "frame_violation", "{package:?}");
+            assert_eq!(witness["cause"], "unauthorized-change", "{package:?}");
+        }
     }
 }
 
@@ -1970,13 +1975,14 @@ fn add_config_version_contract(
 
 #[test]
 #[trace("FR-1039-AC-19", "FR-702-AC-1", "FR-702-AC-2")]
-fn package_frame_preserves_contract_order_and_the_undefined_location() {
+fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() {
     use crate::config_version_spine::cases::Case;
-    for (requires, ensures, wanted_exit, category) in [
-        ("self.versionNumber > 5", "false", 10, "violation"),
-        ("self.versionNumber < 5", "self.versionNumber = pre(self.versionNumber)", 10, "violation"),
-        ("self.versionNumber < 5", "pre(self.versionNumber) < self.versionNumber", 0, "success"),
-        ("true", "6 mod (self.versionNumber - 3) = 0", 11, "undefined"),
+    for (requires, ensures, accounting, wanted_exit, category) in [
+        ("self.versionNumber > 5", "false", json!({}), 10, "violation"),
+        ("self.versionNumber < 5", "self.versionNumber = pre(self.versionNumber)", json!({}), 10, "violation"),
+        ("self.versionNumber < 5", "pre(self.versionNumber) < self.versionNumber", json!({}), 0, "success"),
+        ("true", "6 mod (self.versionNumber - 3) = 0", json!({}), 11, "undefined"),
+        ("true", "pre(self.versionNumber) < self.versionNumber", json!({"integer_bits": 0}), 22, "incomplete"),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let model = compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
@@ -1986,12 +1992,56 @@ fn package_frame_preserves_contract_order_and_the_undefined_location() {
         });
         let clause = json!({"selection": {"frame": {
             "operation": "Config::ConfigVersion::attemptUpdate", "invocation": "call"}},
+            "accounting": accounting,
             "observations": {"call": "spine-invocation.json",
                 "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
         let (source, package) = from_source_then_package(directory.path(), &model, json!({"clause": clause}));
         assert_eq!(source.0, wanted_exit, "{category}: {source:?}");
+        assert_eq!(source.1["disposition"]["category"], category, "{source:?}");
         assert_eq!(package, source, "{requires}, {ensures}");
     }
+}
+
+#[test]
+#[trace("FR-1039-AC-19", "FR-115-AC-6")]
+fn a_package_frame_uses_the_inherited_declaring_frame_and_the_selected_context() {
+    use crate::config_version_spine::cases::Case;
+    let directory = tempfile::tempdir().unwrap();
+    let subtype = "ix://example/config-version/Sub";
+    let base = "ix://example/config-version/ConfigVersion";
+    let models =
+        compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
+            let mut document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let types = document["types"].as_array_mut().expect("type declarations");
+            types.push(json!({
+                "identity": subtype, "displayName": "Sub",
+                "kind": {"module": "example/config-version", "name": "object_type"},
+                "roles": [], "constraints": [], "extensions": [], "unknownPolicy": "reject",
+                "origin": {"generated": {"generatorIdentity": subtype,
+                    "generatorVersion": "1.0.0", "inputIdentities": [base]}},
+                "supertypes": [base], "fields": [], "operations": [],
+            }));
+            std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+        });
+    for file in ["spine-pre-snapshot.json", "spine-post-snapshot.json"] {
+        let path = directory.path().join(file);
+        let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let objects = snapshot["populations"][0]["objects"].as_array_mut().unwrap();
+        let child = objects.iter_mut().find(|object| object["key"] == "child").unwrap();
+        child["type"] = json!(subtype);
+        std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    }
+    let path = directory.path().join("spine-invocation.json");
+    let mut invocation: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    invocation["context"] = json!(subtype);
+    std::fs::write(path, serde_json::to_vec(&invocation).unwrap()).unwrap();
+    let clause = json!({"selection": {"frame": {
+        "operation": "Config::Sub::attemptUpdate", "invocation": "call"}},
+        "observations": {"call": "spine-invocation.json",
+            "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
+    let (source, package) = from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+    assert_eq!(source.0, 0, "{source:?}");
+    assert_eq!(package, source);
 }
 
 #[test]

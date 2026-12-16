@@ -1338,6 +1338,7 @@ impl DebugWith for Emission {
             evidence,
             capability_report,
             source_map,
+            model_aliases,
             selected_operation_member_rows,
             selected_tuple_declaration_rows,
             selected_source_unit_rows,
@@ -1371,6 +1372,7 @@ impl DebugWith for Emission {
             .field("evidence", evidence)
             .field("capability_report", capability_report)
             .field("source_map", &With(source_map, table))
+            .field("model_aliases", model_aliases)
             .field(
                 "selected_operation_member_rows",
                 selected_operation_member_rows,
