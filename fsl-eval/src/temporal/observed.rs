@@ -1166,6 +1166,11 @@ impl ObservedLetters<'_> {
 impl TemporalLetters for ObservedLetters<'_> {
     #[implements("FSpec-FR-370-AC-23")]
     fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+        // The tape caches only letters that already passed admission. Silent
+        // extension positions carry no live observation.
+        if self.is_silent(position) || self.taped(position).is_some() {
+            return Ok(());
+        }
         let slot = || represented_slot(self.trace, position.index());
         let objects = match self.positions {
             ObservedPositions::Objects { environments, .. } => slot().and_then(|slot| environments.get(slot)),
@@ -2845,6 +2850,9 @@ struct PackageWindowLetters<'a> {
 
 impl TemporalLetters for PackageWindowLetters<'_> {
     fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+        if self.valuations.silent_from.is_some_and(|first| position.index() >= first) {
+            return Ok(());
+        }
         self.inner.begin_position(position)
     }
 
