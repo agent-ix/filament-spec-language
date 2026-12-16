@@ -2,17 +2,14 @@
 //! Checker-owned timestamp regions and original stochastic histories.
 
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_eval::simulation::model::plan_zone::{
-    JointClockZone,
-};
 use fsl_eval::automaton::{
-    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale, policy_states_equal,
-    policy_timed_initial, AutomatonError, PolicyStateError, StepPolicy,
+    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale,
+    policy_states_equal, policy_timed_initial, AutomatonError, PolicyStateError, StepPolicy,
 };
+use fsl_eval::simulation::model::plan_zone::JointClockZone;
 use fsl_eval::simulation::model::{
-    native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem,
-    NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure, TimedState,
-    TimedStop, TimedSystem,
+    native_plan_regions, Action, ModelSimState, ModelSystem, NativeWeightedPlanHistory,
+    NativeWeightedPlanScenario, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
 };
 use ix_trace_rs::implements;
 
@@ -20,6 +17,8 @@ use super::timed_regions::PlanZones;
 use super::types::{PlanOutcome, PlanScenario};
 use crate::certificate::zone::Zone;
 use crate::plan_certificate_transport::TimedCertificateCell;
+
+mod closure;
 
 pub(super) struct Timing {
     initial: TimedState,
@@ -39,7 +38,7 @@ impl Timing {
         cancel: &Cancel,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
-        ) -> Result<(Self, Cell), PlanRegionFailure> {
+    ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;
         for state in policy_timed_initial(timed)?.map_err(TimedStop::Expansion)? {
@@ -110,23 +109,14 @@ impl Timing {
             cut: position,
         };
         let domain = owner.extend_timestamps(&parent.zone)?;
-        let mut cells = Vec::new();
-        weighted_plan_regions(
+        closure::successors(
             timed,
             &self.initial,
             &parent.support,
             actions,
-            position,
             &mut owner,
             domain,
-            |owner, zone, left, right| owner.membership_bound(zone, left, right),
-            |owner, zone, support| {
-                owner.reserve(&mut cells, 1)?;
-                cells.push(Cell { zone, support });
-                Ok(())
-            },
-        )?;
-        Ok(cells)
+        )
     }
 
     #[implements("FSpec-FR-809-AC-2", "FR-1012-AC-18")]
@@ -169,7 +159,9 @@ impl Timing {
         let mut rows = claimed.iter();
 
         for phase in owner.goal_cells(zone, &self.goals)? {
-            let Some(claim) = rows.next() else { return Ok(None); };
+            let Some(claim) = rows.next() else {
+                return Ok(None);
+            };
             if !owner.reads_cell(&phase, false, claim)? {
                 return Ok(None);
             }

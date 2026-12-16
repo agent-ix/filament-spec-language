@@ -827,8 +827,7 @@ fn search_source_for_populations<R: PlanRules>(
         &world.package,
         &world.package.checker_record().syntheses()[0],
         &policies,
-    )
-    .expect("the original source checker selection");
+    );
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         fsl_replay::checked_subject(
             &world

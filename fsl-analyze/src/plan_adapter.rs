@@ -251,7 +251,23 @@ pub fn select_plan_policies<'a>(
     lengths: PlanLengths,
     names: &[String],
 ) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
-    let mut policies = Vec::with_capacity(names.len());
+    select_plan_policies_with(package, synthesis, lengths, names, None)
+}
+
+#[implements("FR-1011-AC-2", "FR-1012-AC-15")]
+fn select_plan_policies_with<'a>(
+    package: &'a CheckedPackage,
+    synthesis: &CheckedSynthesis,
+    lengths: PlanLengths,
+    names: &[String],
+    mut meter: Option<&mut filament_exact::Meter>,
+) -> Result<Vec<&'a CheckedTemporalClauseNode>, PlanExecutionError> {
+    let mut policies = Vec::new();
+    if let Some(meter) = meter.as_deref_mut().filter(|_| !names.is_empty()) {
+        source_policy_work(meter)?;
+        fsl_eval::automaton::grow_policy_storage(&mut policies, names.len(), meter)
+            .map_err(policy_selection_stop)?;
+    }
     for (position, name) in names.iter().enumerate() {
         let refuse = |code, cause, reason| PlanExecutionError::Policy {
             position,
@@ -260,18 +276,23 @@ pub fn select_plan_policies<'a>(
             cause,
             reason,
         };
-        let node = package
-            .checked()
-            .temporal_clauses()
-            .iter()
-            .find(|node| node.clause().name() == name)
-            .ok_or_else(|| {
+        let mut selected = None;
+        for node in package.checked().temporal_clauses() {
+            if let Some(meter) = meter.as_deref_mut() {
+                source_policy_work(meter)?;
+            }
+            if node.clause().name() == name {
+                selected = Some(node);
+                break;
+            }
+        }
+        let node = selected.ok_or_else(|| {
                 refuse(
                     fsl_foundation::Code::MissingDeclaration,
                     "missing-name",
                     format!("no temporal clause is named `{name}`"),
                 )
-            })?;
+        })?;
         let same_model = match (&node.clause().over().1, synthesis.grammar()) {
             (ValueType::Reference(over), ValueType::Reference(grammar)) => {
                 let graph = package.checker_record();
@@ -302,6 +323,25 @@ pub fn select_plan_policies<'a>(
         policies.push(node);
     }
     Ok(policies)
+}
+
+#[implements("FR-1011-AC-2", "FR-1051-AC-4")]
+fn source_policy_work(meter: &mut filament_exact::Meter) -> Result<(), PlanExecutionError> {
+    use filament_exact::{Charge, ChargePoint, Integer};
+    let charge = Charge::new(ChargePoint::ModelCandidate).work(Integer::one());
+    meter.charge(charge).map_err(|original| {
+        let stop = meter.cancel().and_then(filament_exact::Cancel::tripped)
+            .map_or(RuleStop::MeterIncomplete(original), RuleStop::Cancelled);
+        PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+            Box::new(stop),
+        )))
+    })
+}
+
+fn policy_selection_stop(original: fsl_eval::automaton::PolicyStateError) -> PlanExecutionError {
+    PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
+        Box::new(original.into()),
+    )))
 }
 
 /// Refuse a selected policy whose model has an unlisted overlapping population.
@@ -502,7 +542,7 @@ fn search_plan<'a>(
         cancel,
         fault,
     } = input;
-    let mut rules = CheckedPlanReader::new(package, synthesis, system, policies, scalar_limits)?;
+    let mut rules = CheckedPlanReader::with_shared_meter(package, synthesis, system, policies, scalar_limits)?;
     let result = search_with_reader(
         system,
         &mut rules,
@@ -650,7 +690,7 @@ pub fn execute_plan_with<T, E>(
         &CheckedPlanReader<'_>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     ) -> Result<T, E>,
-) -> RenderedPlanResult<T, E> {
+) -> RenderedPlanResult<Option<T>, E> {
     let PlanExecutionInput {
         package,
         synthesis,
@@ -667,26 +707,53 @@ pub fn execute_plan_with<T, E>(
     })?;
     let system =
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
-    let policies = select_plan_policies(package, synthesis, lengths, policy_names)
-        .map_err(PlanRenderFailure::analysis)?;
-    check_plan_policy_populations(&system, &policies).map_err(PlanRenderFailure::analysis)?;
-    let selection = fsl_replay::SourcePlanSelection::new(package, synthesis, &policies)
-        .ok_or_else(|| PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan(
-            "plan declarations do not bind to the source package",
-        )))?;
+    system.share_evaluation_meter(scalar_limits);
+    system.cancel_plan_with(cancel);
+    let prepared = (|| {
+        let policies = select_plan_policies_with(
+            package, synthesis, lengths, policy_names, Some(&mut system.evaluation_meter()),
+        )?;
+        check_plan_policy_populations(&system, &policies)?;
+        let mut reader_policies = Vec::new();
+        let mut meter = system.evaluation_meter();
+        fsl_eval::automaton::grow_policy_storage(&mut reader_policies, policies.len(), &mut meter)
+            .map_err(policy_selection_stop)?;
+        for &node in &policies {
+            source_policy_work(&mut meter)?;
+            reader_policies.push(node);
+        }
+        Ok((policies, reader_policies))
+    })();
+    let (policies, reader_policies) = match prepared {
+        Ok(prepared) => prepared,
+        Err(PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(stop)))) => {
+            return Ok((PlanResult {
+                status: plan_search::PlanStatus::Incomplete,
+                plan: None,
+                objective: None,
+                bound: None,
+                certificate: None,
+                certified: false,
+                explored: plan_search::PlanExplored::default(),
+                cause: Some(crate::plan_source::stop_cause(*stop)),
+                negative_step: None,
+            }, None));
+        }
+        Err(original) => return Err(PlanRenderFailure::analysis(original)),
+    };
+    let selection = fsl_replay::SourcePlanSelection::new(package, synthesis, &policies);
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,
         fsl_replay::PlanCertificateSelection::Source(selection),
         crate::plan_source::checker_stop_cause,
         fsl_replay::check_plan_certificate,
     );
-    system.cancel_plan_with(cancel);
     let (rules, result) = search_plan(
         PlanAdapterInput {
             package,
             synthesis,
             system: &system,
-            policies,
+            policies: reader_policies,
             lengths,
             scalar_limits,
             search_limits,
@@ -697,7 +764,7 @@ pub fn execute_plan_with<T, E>(
     )
     .map_err(PlanRenderFailure::analysis)?;
     let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
-    Ok((result, rendered))
+    Ok((result, Some(rendered)))
 }
 
 /// Run the same planner and independent checker over a strict package and

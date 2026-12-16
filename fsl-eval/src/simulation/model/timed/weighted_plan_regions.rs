@@ -6,11 +6,11 @@ use std::sync::Arc;
 use filament_exact::{Rational, Value};
 use ix_trace_rs::implements;
 
-use crate::simulation::model::plan_zone::{partition_native_histories, JointClockZone};
 use crate::automaton::{
     fund_plan_matrix, grow_policy_storage, policy_number, AutomatonError, PolicyStateError,
 };
-use crate::simulation::model::{Action, Draw, ModelSimState};
+use crate::simulation::model::plan_zone::{partition_native_histories, JointClockZone};
+use crate::simulation::model::{Action, Draw, ModelSimState, ScheduledIdentity};
 
 use super::{native_plan_regions, TimedState, TimedStop, TimedSystem};
 
@@ -57,7 +57,6 @@ impl NativeWeightedPlanHistory {
             },
         )
     }
-
 }
 
 /// One original adversarial scenario's complete positive support.
@@ -100,8 +99,6 @@ where
         let start = obligations.len();
         for (history, prior) in support.iter().enumerate() {
             let action = actions.next().ok_or_else(inconsistent_actions)?;
-            let before = prior.states.last().ok_or_else(inconsistent_actions)?;
-            let identity = &action.identity;
             for draw in &action.draws {
                 if draw.probability.is_zero() {
                     continue;
@@ -110,76 +107,33 @@ where
                 let obligation = obligations.len();
                 owner.reserve(&mut obligations, 1)?;
                 obligations.push(scenario);
-                let probability = policy_number(timed.system(), |mut fund| {
-                    prior
-                        .probability
-                        .mul_with_funding(&draw.probability, &mut fund)
-                })?;
-                let probability = retain(timed, probability)?;
-                let arguments = action_arguments(timed, owner, identity, draw)?;
-                for (_, post) in &draw.successors {
-                    let post = retain(timed, copy_state(timed, post)?)?;
-                    let mut branches = Vec::new();
-                    let input = owner.copy_zone(&domain)?;
-                    native_plan_regions(
-                        timed,
-                        initial,
-                        Some((previous, &prior.offsets)),
-                        [before.as_ref(), post.as_ref()].into_iter(),
-                        std::iter::once((
-                            &draw.transition,
-                            &identity.receiver,
-                            arguments.as_slice(),
-                        )),
-                        owner,
-                        input,
-                        |owner, zone, retain_lineage| {
-                            let offsets = retain_lineage(owner)?;
-                            let branch = match matching_offsets(
-                                timed,
-                                owner,
-                                &offsets,
-                                &branches,
-                                &alternatives,
-                            )? {
-                                Some(branch) => branch,
-                                None => {
-                                    let mut states = Vec::new();
-                                    owner.reserve(
-                                        &mut states,
-                                        prior
-                                            .states
-                                            .len()
-                                            .checked_add(1)
-                                            .ok_or_else(inconsistent_actions)?,
-                                    )?;
-                                    states.extend(prior.states.iter().cloned());
-                                    states.push(Arc::clone(&post));
-                                    let branch = alternatives.len();
-                                    owner.reserve(&mut alternatives, 1)?;
-                                    owner.reserve(&mut branches, 1)?;
-                                    alternatives.push(Alternative {
-                                        obligation,
-                                        history: retain(
-                                            timed,
-                                            NativeWeightedPlanHistory {
-                                                states,
-                                                offsets,
-                                                probability: Arc::clone(&probability),
-                                                predecessor: Some((scenario, history)),
-                                            },
-                                        )?,
-                                    });
-                                    branches.push(branch);
-                                    branch
-                                }
-                            };
-                            owner.reserve(&mut parts, 1)?;
-                            parts.push((branch, zone));
-                            Ok(())
-                        },
-                    )?;
-                }
+                let first = alternatives.len();
+                native_weighted_draw_regions(
+                    timed,
+                    initial,
+                    prior,
+                    &action.identity,
+                    draw,
+                    previous,
+                    (scenario, history),
+                    owner,
+                    &domain,
+                    |owner, zone, ordinal, history| {
+                        let branch = first
+                            .checked_add(ordinal)
+                            .ok_or_else(inconsistent_actions)?;
+                        if branch == alternatives.len() {
+                            owner.reserve(&mut alternatives, 1)?;
+                            alternatives.push(Alternative {
+                                obligation,
+                                history: Arc::clone(history),
+                            });
+                        }
+                        owner.reserve(&mut parts, 1)?;
+                        parts.push((branch, zone));
+                        Ok(())
+                    },
+                )?;
             }
         }
         if obligations.len() == start {
@@ -199,6 +153,95 @@ where
     })
 }
 
+/// Read the native convex regions for one original draw from one history.
+///
+/// The draw and scheduled identity come from the same original action. The
+/// caller supplies the timestamp of the prior state and its scenario/history
+/// indices. Parts of the same native successor with the same clock lineage
+/// carry the same draw-local ordinal, allocated in order of first emission.
+/// The caller decides which draws are required and how to combine their parts.
+///
+/// # Errors
+/// Original model, exact arithmetic, matrix, storage or cancellation refusal.
+#[allow(clippy::too_many_arguments)]
+#[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
+pub fn native_weighted_draw_regions<Z>(
+    timed: &TimedSystem<'_, '_>,
+    initial: &TimedState,
+    prior: &NativeWeightedPlanHistory,
+    identity: &ScheduledIdentity,
+    draw: &Draw,
+    previous: usize,
+    predecessor: (usize, usize),
+    owner: &mut Z,
+    domain: &Z::Zone,
+    mut emit: impl FnMut(&mut Z, Z::Zone, usize, &Arc<NativeWeightedPlanHistory>) -> Result<(), Z::Stop>,
+) -> Result<(), Z::Stop>
+where
+    Z: JointClockZone,
+    Z::Stop: From<TimedStop> + From<PolicyStateError>,
+{
+    let before = prior.states.last().ok_or_else(inconsistent_actions)?;
+    let probability = policy_number(timed.system(), |mut fund| {
+        prior
+            .probability
+            .mul_with_funding(&draw.probability, &mut fund)
+    })?;
+    let probability = retain(timed, probability)?;
+    let arguments = action_arguments(timed, owner, identity, draw)?;
+    let mut first = 0_usize;
+    for (_, post) in &draw.successors {
+        let post = retain(timed, copy_state(timed, post)?)?;
+        let mut lineages = Vec::new();
+        let input = owner.copy_zone(domain)?;
+        native_plan_regions(
+            timed,
+            initial,
+            Some((previous, &prior.offsets)),
+            [before.as_ref(), post.as_ref()].into_iter(),
+            std::iter::once((&draw.transition, &identity.receiver, arguments.as_slice())),
+            owner,
+            input,
+            |owner, zone, retain_lineage| {
+                let offsets = retain_lineage(owner)?;
+                let index = match matching_offsets(timed, owner, &offsets, &lineages)? {
+                    Some(index) => index,
+                    None => {
+                        let mut states = Vec::new();
+                        let len = prior
+                            .states
+                            .len()
+                            .checked_add(1)
+                            .ok_or_else(inconsistent_actions)?;
+                        owner.reserve(&mut states, len)?;
+                        states.extend(prior.states.iter().cloned());
+                        states.push(Arc::clone(&post));
+                        let index = lineages.len();
+                        owner.reserve(&mut lineages, 1)?;
+                        lineages.push(retain(
+                            timed,
+                            NativeWeightedPlanHistory {
+                                states,
+                                offsets,
+                                probability: Arc::clone(&probability),
+                                predecessor: Some(predecessor),
+                            },
+                        )?);
+                        index
+                    }
+                };
+                let ordinal = first.checked_add(index).ok_or_else(inconsistent_actions)?;
+                let history = lineages.get(index).ok_or_else(inconsistent_actions)?;
+                emit(owner, zone, ordinal, history)
+            },
+        )?;
+        first = first
+            .checked_add(lineages.len())
+            .ok_or_else(inconsistent_actions)?;
+    }
+    Ok(())
+}
+
 fn inconsistent_actions() -> AutomatonError {
     AutomatonError::Invariant {
         invariant: "weighted-plan-retains-the-same-scheduled-action-on-every-positive-history",
@@ -210,15 +253,14 @@ fn matching_offsets<Z>(
     timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
     offsets: &[(usize, Rational)],
-    branches: &[usize],
-    alternatives: &[Alternative],
+    lineages: &[Arc<NativeWeightedPlanHistory>],
 ) -> Result<Option<usize>, Z::Stop>
 where
     Z: JointClockZone,
     Z::Stop: From<PolicyStateError>,
 {
-    for &branch in branches {
-        let candidate = &alternatives[branch].history.offsets;
+    for (index, lineage) in lineages.iter().enumerate() {
+        let candidate = &lineage.offsets;
         owner.visit()?;
         if offsets.len() != candidate.len() {
             continue;
@@ -236,7 +278,7 @@ where
             }
         }
         if matching {
-            return Ok(Some(branch));
+            return Ok(Some(index));
         }
     }
     Ok(None)
@@ -304,7 +346,7 @@ fn collect_supports<Z: JointClockZone>(
 fn action_arguments<Z>(
     timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
-    identity: &crate::simulation::model::ScheduledIdentity,
+    identity: &ScheduledIdentity,
     draw: &Draw,
 ) -> Result<Vec<Value>, Z::Stop>
 where

@@ -396,7 +396,7 @@ pub(super) fn run(
     let document = plan_request::plan_outcome(
         header,
         &mut result,
-        rendered.as_ref(),
+        rendered.as_ref().and_then(Option::as_ref),
         Some(&mut fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units: limits.work_units,

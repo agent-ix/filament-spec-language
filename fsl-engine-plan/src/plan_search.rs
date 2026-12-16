@@ -1996,6 +1996,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         &mut self,
         index: usize,
     ) -> NativeReplayResult<O::Step, O::Stop> {
+        let _package_replay = self.system.begin_package_plan_replay();
         self.ops.begin_replay(self.rules);
         let lengths = self.request.lengths;
         let (plan, value) = match self.request.fault {

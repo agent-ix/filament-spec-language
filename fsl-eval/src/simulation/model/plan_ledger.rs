@@ -2,7 +2,7 @@
 //! Carry the current evaluation allowance between independently admitted systems.
 
 use super::{DiagnosticAccounting, ModelSystem};
-use filament_exact::{Meter, ScalarLimits};
+use filament_exact::{Cancel, Meter, ScalarLimits};
 use ix_trace_rs::implements;
 use std::sync::{Arc, Mutex};
 
@@ -12,6 +12,22 @@ pub struct PlanLedger {
     pub(super) replay_work: Option<filament_exact::WorkScope>,
     limits: ScalarLimits,
     diagnostic: Option<DiagnosticAccounting>,
+}
+
+/// The original package search allowance held while its best plan is replayed.
+#[must_use]
+pub struct PackagePlanReplay<'s, 'a> {
+    system: &'s ModelSystem<'a>,
+    search: Option<(Meter, Option<Cancel>)>,
+}
+
+impl Drop for PackagePlanReplay<'_, '_> {
+    fn drop(&mut self) {
+        if let Some((meter, cancel)) = self.search.take() {
+            *self.system.request_cancel.lock().expect("request cancellation lock") = cancel;
+            *self.system.shared_meter.lock().expect("evaluation meter lock") = meter;
+        }
+    }
 }
 
 impl PlanLedger {
@@ -52,6 +68,26 @@ impl PlanLedger {
 }
 
 impl ModelSystem<'_> {
+    /// Replay under the prescribed separate scalar allowance, returning the
+    /// original package search ledger and signal intact when replay finishes.
+    /// A diagnostic grant remains the owner of every evaluation it admits.
+    #[implements("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
+    pub fn begin_package_plan_replay(&self) -> Option<PackagePlanReplay<'_, '_>> {
+        if self.input.package_owner().is_none() || self.diagnostic_budget.is_some() {
+            return None;
+        }
+        let replay = Cancel::new();
+        let search_cancel = self.request_cancel.lock().expect("request cancellation lock")
+            .replace(replay.clone());
+        let mut meter = self.shared_meter.lock().expect("evaluation meter lock");
+        let replay_meter = Meter::new(*meter.limits()).with_cancel(replay);
+        let search_meter = std::mem::replace(&mut *meter, replay_meter);
+        Some(PackagePlanReplay {
+            system: self,
+            search: Some((search_meter, search_cancel)),
+        })
+    }
+
     /// Retain the active ledger for an independent check of this search.
     #[implements("FR-1011-AC-2")]
     pub fn plan_ledger(&self) -> PlanLedger {

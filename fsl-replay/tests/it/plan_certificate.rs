@@ -206,7 +206,7 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
     let cancel = Cancel::new();
     let budget = Budget::from_settings(&IntakeLimits::default(), limits, &cancel);
     let selection = PlanCertificateSelection::Source(
-        SourcePlanSelection::new(&package, synthesis, &[]).expect("bind the original synthesis"),
+        SourcePlanSelection::new(&package, synthesis, &[]),
     );
     let result = check_plan_certificate(PlanCertificateCheckRequest {
         subject: &subject,

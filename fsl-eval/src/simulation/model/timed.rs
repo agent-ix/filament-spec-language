@@ -96,7 +96,10 @@ mod layout;
 mod plan_regions;
 pub use plan_regions::{advance_native_plan_frontier, native_plan_regions, PlanRegionFailure};
 mod weighted_plan_regions;
-pub use weighted_plan_regions::{weighted_plan_regions, NativeWeightedPlanHistory, NativeWeightedPlanScenario};
+pub use weighted_plan_regions::{
+    native_weighted_draw_regions, weighted_plan_regions, NativeWeightedPlanHistory,
+    NativeWeightedPlanScenario,
+};
 use layout::Layout;
 mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};

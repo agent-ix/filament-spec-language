@@ -403,8 +403,8 @@ pub use timed::admission::{
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
-    advance_native_plan_frontier, native_plan_regions, PlanRegionFailure,
-    weighted_plan_regions, NativeWeightedPlanHistory, NativeWeightedPlanScenario,
+    advance_native_plan_frontier, native_plan_regions, native_weighted_draw_regions,
+    weighted_plan_regions, NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure,
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
     BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
     DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, ScheduledWindow, TaskArrivalKind,

@@ -15,6 +15,23 @@ use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_traits::Zero;
 
+#[cfg(target_pointer_width = "64")]
+const DIGIT_BYTES: usize = 8;
+#[cfg(not(target_pointer_width = "64"))]
+const DIGIT_BYTES: usize = 4;
+
+fn digit_count(bits: u64) -> u64 {
+    bits.div_ceil((DIGIT_BYTES * 8) as u64)
+}
+
+fn digit_storage(digits: u64) -> Option<usize> {
+    if digits <= 1 {
+        Some(0)
+    } else {
+        usize::try_from(digits).ok()?.checked_mul(DIGIT_BYTES)
+    }
+}
+
 /// A bound on a clock difference: `(value, <)`, `(value, <=)` or `∞`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Bound {
@@ -54,16 +71,7 @@ impl Bound {
         let Self::Finite { value, .. } = self else {
             return Some(0);
         };
-        #[cfg(target_pointer_width = "64")]
-        const DIGIT_BYTES: usize = 8;
-        #[cfg(not(target_pointer_width = "64"))]
-        const DIGIT_BYTES: usize = 4;
-        let digits = value.bits().div_ceil((DIGIT_BYTES * 8) as u64);
-        if digits <= 1 {
-            Some(0)
-        } else {
-            usize::try_from(digits).ok()?.checked_mul(DIGIT_BYTES)
-        }
+        digit_storage(digit_count(value.bits()))
     }
 
     fn zero_le() -> Self {
@@ -504,7 +512,60 @@ impl Dbm {
     /// Intersect with `x_i - x_j ≺ b`.
     #[implements("FR-238-AC-2", "FR-238-AC-3")]
     pub fn constrain(&mut self, i: usize, j: usize, b: Bound) -> Result<(), DbmError> {
-        match self.constraint_effect(i, j, &b)? {
+        self.in_range(i)?;
+        self.in_range(j)?;
+        self.constrain_in_range(i, j, b, |a, b| Ok(a.sum(b)))
+    }
+
+    /// Intersect as in [`Self::constrain`], admitting each finite sum before
+    /// it runs. The original caller receives the bit ceiling, limb work and
+    /// owned byte request for the sum. Discard the matrix on a stopped closure.
+    ///
+    /// # Errors
+    /// A clock index is out of range or the caller denies a scalar operation.
+    pub fn constrain_admitted<E>(
+        &mut self,
+        i: usize,
+        j: usize,
+        b: Bound,
+        mut admit: impl FnMut(u64, u64, Option<usize>) -> Result<(), E>,
+        shape: impl FnOnce(DbmError) -> E,
+    ) -> Result<(), E> {
+        self.in_range(i)
+            .and_then(|()| self.in_range(j))
+            .map_err(shape)?;
+        self.constrain_in_range(i, j, b, |left, right| {
+            if let (Bound::Finite { value: a, .. }, Bound::Finite { value: b, .. }) = (left, right)
+            {
+                let width = a.bits().max(b.bits());
+                let growth = a.sign() == b.sign() && width != 0;
+                let bits = width.saturating_add(u64::from(growth));
+                let digits = digit_count(width);
+                let result_digits = digit_count(bits);
+                let storage = if digits > 1 && result_digits > digits {
+                    // BigUint first copies the longer operand, then grows its
+                    // digit vector for a carry across the native digit boundary.
+                    digit_storage(digits).and_then(|copy| {
+                        digit_storage(digits.checked_mul(2)?)
+                            .and_then(|grow| copy.checked_add(grow))
+                    })
+                } else {
+                    digit_storage(result_digits)
+                };
+                admit(bits.max(1), width.div_ceil(32).max(1), storage)?;
+            }
+            Ok(left.sum(right))
+        })
+    }
+
+    fn constrain_in_range<E>(
+        &mut self,
+        i: usize,
+        j: usize,
+        b: Bound,
+        mut sum: impl FnMut(&Bound, &Bound) -> Result<Bound, E>,
+    ) -> Result<(), E> {
+        match self.effect_in_range(i, j, &b, &mut sum)? {
             ConstraintEffect::Implied => return Ok(()),
             ConstraintEffect::Empty => {
                 self.set_empty();
@@ -518,7 +579,10 @@ impl Dbm {
         for k in [i, j] {
             for a in 0..self.dim {
                 for c in 0..self.dim {
-                    self.relax(a, k, c);
+                    let through = sum(self.at(a, k), self.at(k, c))?;
+                    if through < *self.at(a, c) {
+                        self.set(a, c, through);
+                    }
                 }
             }
         }
@@ -536,10 +600,20 @@ impl Dbm {
     ) -> Result<ConstraintEffect, DbmError> {
         self.in_range(i)?;
         self.in_range(j)?;
+        self.effect_in_range(i, j, b, |a, b| Ok(a.sum(b)))
+    }
+
+    fn effect_in_range<E>(
+        &self,
+        i: usize,
+        j: usize,
+        b: &Bound,
+        mut sum: impl FnMut(&Bound, &Bound) -> Result<Bound, E>,
+    ) -> Result<ConstraintEffect, E> {
         if self.is_empty() || b >= self.at(i, j) {
             return Ok(ConstraintEffect::Implied);
         }
-        if b.sum(self.at(j, i)) < Bound::zero_le() {
+        if sum(b, self.at(j, i))? < Bound::zero_le() {
             return Ok(ConstraintEffect::Empty);
         }
         Ok(ConstraintEffect::Tightens)
@@ -865,6 +939,35 @@ impl Dbm {
                 *value *= factor;
             }
         }
+    }
+
+    /// Double each finite coordinate, admitting its new bit width, limb work
+    /// and potential native digit-vector growth before shifting the bound.
+    /// Discard the matrix if the caller refuses a charge.
+    ///
+    /// # Errors
+    /// The original caller's refusal to admit a finite coordinate.
+    pub fn double_admitted<E>(
+        &mut self,
+        mut admit: impl FnMut(u64, u64, Option<usize>) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for bound in &mut self.bounds {
+            if let Bound::Finite { value, .. } = bound {
+                let width = value.bits();
+                let bits = width.saturating_add(1);
+                let digits = digit_count(width);
+                let bytes = if digit_count(bits) > digits && digits > 1 {
+                    digits.checked_mul(2).and_then(digit_storage)
+                } else if digit_count(bits) > digits {
+                    digit_storage(digit_count(bits))
+                } else {
+                    Some(0)
+                };
+                admit(bits, width.div_ceil(32).max(1), bytes)?;
+                *value <<= 1_u8;
+            }
+        }
+        Ok(())
     }
 
     /// This zone with one more clock, the last, equal to 0.

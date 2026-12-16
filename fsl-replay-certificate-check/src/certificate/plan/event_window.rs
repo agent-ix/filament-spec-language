@@ -28,7 +28,7 @@ pub(super) fn read(
             profile: clause.profile(),
         }
     })?;
-    let Some((initial, terminal)) = states.first().zip(states.last()) else {
+    let Some(initial) = states.first() else {
         return Err(fsl_eval::temporal::TemporalRefusal::EmptyTrace.into());
     };
     let Ok(length) = u64::try_from(states.len()) else {
@@ -60,45 +60,40 @@ pub(super) fn read(
             .enumerate()
             .map(|(index, state)| (u64::try_from(index).unwrap_or(u64::MAX), state))
             .take_while(|(position, _)| *position <= upper);
-        let final_stutter = (closed && upper >= length).then_some((length.max(lower), terminal));
-        let mut decided = None;
+        let mut witness = false;
         let mut undefined = None;
-        for (position, state) in positions.chain(final_stutter) {
+        for (position, state) in positions {
             if position != 0 || clause.captures().is_empty() {
                 native(&letters, letters.begin_position(state))?;
-            }
-            if position < lower {
-                continue;
             }
             let reading = if captures.is_empty() {
                 letters.atom(atom, instance, state, meter)
             } else {
                 letters.atom_under(atom, instance, state, &captures, meter)
             };
+            // Read all represented letters through the horizon. The final
+            // state's one reading also governs every closed stutter position.
+            let in_window = position >= lower || (closed && position == length.saturating_sub(1));
             match native(&letters, reading)? {
-                AtomReading::True if !always => {
-                    decided = Some(true);
-                    break;
-                }
-                AtomReading::False if always => {
-                    decided = Some(false);
-                    break;
-                }
+                AtomReading::True if !always && in_window => witness = true,
+                AtomReading::False if always && in_window => witness = true,
                 AtomReading::Undefined(cause) => {
-                    let at = TemporalPosition::new(position);
-                    undefined.get_or_insert(UndefinedEvaluation { at, cause });
+                    undefined = Some(UndefinedEvaluation {
+                        at: TemporalPosition::new(position),
+                        cause,
+                    });
+                    break;
                 }
                 _ => {}
             }
         }
-        if decided == Some(false) {
+        if always && witness {
             return Ok(TemporalOutcome::Violated { at: origin });
-        }
-        if decided == Some(true) {
-            continue;
         }
         if let Some(undefined) = undefined {
             unresolved.get_or_insert(TemporalOutcome::Undefined(undefined));
+        } else if witness {
+            continue;
         } else if !closed && upper >= length {
             unresolved.get_or_insert(TemporalOutcome::Pending);
         } else if !always {
