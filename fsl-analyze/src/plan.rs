@@ -820,6 +820,7 @@ impl Execution<'_> {
             let record = crate::analyze::document::settle_plan_step(
                 crate::analyze::document::PlanStep {
                     input: package.model, bytes: package.bytes, supply: package.supply,
+                    composition_budget: &self.plan.budget.0,
                     binding, node, claim: self.plan.selected(node).0,
                     declaring, declaration, callable,
                     index: RequestIndex::new(index), backend: inputs.backend.clone(),

@@ -6,6 +6,7 @@ use ix_trace_rs::implements;
 
 pub(crate) struct PlanStep<'a> {
     pub input: &'a PackageModelInput<'a>,
+    pub composition_budget: &'a std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     pub bytes: &'a [u8],
     pub supply: fsl_replay::HandoffSupply<'a>,
     pub binding: &'a SubjectBinding<'a>,
@@ -37,6 +38,7 @@ pub(crate) fn settle_plan_step(
 ) -> Result<Option<TerminalRecord>, PackageRunError> {
     let PlanStep {
         input,
+        composition_budget,
         bytes,
         supply,
         binding,
@@ -184,7 +186,7 @@ pub(crate) fn settle_plan_step(
         limits,
         family: &|_, _| Some(family),
         inputs: &BTreeMap::new(),
-        declared_mismatches: &BTreeMap::new(),
+        composition_budget,
         invocation: None,
         source_observation: None,
         streamed: None,
