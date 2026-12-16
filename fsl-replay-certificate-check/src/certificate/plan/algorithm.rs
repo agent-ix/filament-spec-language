@@ -1064,6 +1064,7 @@ fn check_probabilistic_successors<R: PlanRules>(
 }
 
 /// Find the first unused record for this checker-derived action and state.
+#[implements("FR-755-AC-2", "FSpec-FR-809-AC-2")]
 fn recorded_successor<'entry>(
     source: &Entry,
     entries: &'entry [Entry],
