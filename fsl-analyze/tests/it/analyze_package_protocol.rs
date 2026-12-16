@@ -781,8 +781,24 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         fsl_replay::protocol_temporal_wire(payload, &wire_subject, Some(&occurrence))
             .expect("the genuine counterexample writer")
     };
-    assert_ne!(rendered(&forged[0]), rendered(&valid));
-    assert_eq!(rendered(&forged[1]), rendered(&valid));
+    let genuine = rendered(&valid);
+    assert_ne!(rendered(&forged[0]), genuine);
+    assert_eq!(rendered(&forged[1]), genuine);
+    let wire_payload = fsl_replay::read_protocol_counterexample(&genuine)
+        .expect("the genuine counterexample parses");
+    let wire_source = fsl_replay::CheckedItemSource {
+        package: compiled.checked(),
+        packages: &documents.packages,
+        snapshots: &documents.snapshots,
+        limits: &fsl_replay::CallerLimits::default(),
+    };
+    let wire_replay =
+        fsl_replay::replay_protocol_wire(&wire_source, &trace_subject, &wire_payload, &occurrence)
+            .expect("wire replay reconstructs the actual typed actor");
+    assert!(matches!(
+        wire_replay.settlement(),
+        ModelTraceObservation::Reproduced { .. }
+    ));
     let refuse = |result: Result<_, ReplayRefusal>| {
         let Err(ReplayRefusal::ModelTrace(refusal)) = result else {
             panic!("a forged actor must refuse");

@@ -3142,17 +3142,10 @@ const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
 
 /// The rules of a protocol step.
 pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
-    same_identity: same_protocol_step,
+    same_identity: vocabulary::same_typed_protocol_step,
     not_enabled: protocol_not_enabled,
     result: protocol_result,
 };
-
-/// A typed witness also names the actor's role, which the wire derives from
-/// the admitted step after matching its canonical identity.
-#[implements("FR-217-AC-13")]
-fn same_protocol_step(replayed: &ProtocolTransition, recorded: &ProtocolTransition) -> bool {
-    replayed == recorded && replayed.actor() == recorded.actor()
-}
 
 /// A replayed prefix: each position, and each step as the subject's
 /// system replayed it.

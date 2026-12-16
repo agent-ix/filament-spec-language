@@ -6,9 +6,17 @@ use crate::model_check::counterexample::UndefinedEvaluation;
 use crate::model_check::counterexample::UndefinedLocus;
 use crate::model_check::hyper_counterexample::HyperUndefined;
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
-use fsl_eval::simulation::protocol::ResolvedMemory;
+use fsl_eval::simulation::protocol::{ProtocolTransition, ResolvedMemory};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_eval::temporal::TemporalOutcome;
+use ix_trace_rs::implements;
+
+/// Compare canonical step identity and the actor supplied by a typed witness.
+/// Wire replay recovers the role from the matched native transition.
+#[implements("FR-217-AC-13")]
+pub fn same_typed_protocol_step(replayed: &ProtocolTransition, recorded: &ProtocolTransition) -> bool {
+    replayed == recorded && replayed.actor() == recorded.actor()
+}
 
 /// FR-217's subject members beside FR-098's: the model subject's, the
 /// protocol clause and its bindings (ADR-027 PS-1).
