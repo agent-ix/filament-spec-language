@@ -1166,6 +1166,71 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
     }
 
     #[test]
+    #[trace("FR-755-AC-2", "FR-1012-AC-19")]
+    fn independent_checker_retains_a_reachable_native_contract_charge() {
+        use fsl_eval::simulation::model::{
+            ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
+        };
+
+        with_system(
+            "pre CanMultiply using v on M::Counter::inc { 100 * 100 > self.value }\n",
+            |system, initial| {
+                let scalar = ScalarLimits {
+                    integer_bits: 12,
+                    ..system.meter_limits()
+                };
+                let input = transport(vec![entry(system, initial.clone(), 0, None)]);
+                let mut rules = make_rules(system);
+                system.begin_plan_replay(scalar);
+                let mut original = None;
+                system
+                    .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
+                        if let Event::Undetermined { outcome, .. } = event {
+                            if let ClauseOutcome::Incomplete(incomplete) = &*outcome {
+                                original = Some(incomplete.clone());
+                                return Control::Stop;
+                            }
+                        }
+                        Control::Continue
+                    })
+                    .expect("the original native provider delivers its first stop");
+                let original = original.expect("the exact product exceeds twelve bits");
+                assert_eq!(original.limit_kind, filament_exact::LimitKind::IntegerBits);
+                assert_eq!(original.limit, scalar.integer_bits);
+
+                system.begin_plan_replay(scalar);
+                let limits = default_checker_limits();
+                let cancel = Cancel::new();
+                let budget = Budget::from_settings(&limits, scalar, &cancel);
+                let stop = check_with_rules(
+                    system,
+                    &mut rules,
+                    fixture_lengths(),
+                    input,
+                    budget,
+                    &cancel,
+                    None,
+                )
+                .expect_err("the checker must not turn the native denial into closure");
+                let PlanCertificateCheckStop::NativeFailure(original_stop) = stop else {
+                    panic!("the original charge must survive the checker: {stop:?}");
+                };
+                let PlanCertificateCheckFailure::NativePolicy(
+                    fsl_eval::automaton::PolicyStateError::Accounting(actual),
+                ) = *original_stop
+                else {
+                    panic!("the original metering payload must survive: {original_stop:?}");
+                };
+                assert_eq!(actual.limit_kind, original.limit_kind);
+                assert_eq!(actual.limit, original.limit);
+                assert_eq!(actual.consumed, original.consumed);
+                assert_eq!(actual.next_charge, original.next_charge);
+                assert_eq!(actual.charge_point, original.charge_point);
+            },
+        );
+    }
+
+    #[test]
     #[trace("TC-2105", "FR-755-AC-2")]
     fn invalid_transport_limits_are_refused_without_panicking() {
         with_system("", |system, initial| {

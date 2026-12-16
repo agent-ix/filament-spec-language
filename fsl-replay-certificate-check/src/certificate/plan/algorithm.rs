@@ -473,7 +473,6 @@ fn check_deterministic_successors<R: PlanRules>(
             ClauseOutcome, NativeCandidateControl as Control, NativeCandidateEvent as Event,
         };
         let mut denied = None;
-        let mut refused = false;
         let guards = rules.native_timed_guards();
         let mut visitor = |event: Event<'_>| {
                 match event {
@@ -540,11 +539,10 @@ fn check_deterministic_successors<R: PlanRules>(
                             Control::Stop
                         }
                         ClauseOutcome::Incomplete(incomplete) => {
-                            denied = Some(PlanStopCause::LimitReached {
-                                limit: incomplete.limit_kind.as_str(),
-                                value: incomplete.limit,
-                                setting: format!("accounting.{}", incomplete.limit_kind.as_str()),
-                            });
+                            denied = Some(stop_cause(
+                                fsl_eval::automaton::PolicyStateError::Accounting(incomplete.clone())
+                                    .into(),
+                            ));
                             Control::Stop
                         }
                         ClauseOutcome::FamilyIncomplete(_) => {
@@ -553,17 +551,14 @@ fn check_deterministic_successors<R: PlanRules>(
                             ));
                             Control::Stop
                         }
-                        ClauseOutcome::Allocation { .. } => {
-                            denied = Some(native_failure(
-                                PlanSearchError::RetainedNativeEvaluation(outcome),
-                            ));
-                            Control::Stop
-                        }
-                        ClauseOutcome::KernelRefused(_)
+                        ClauseOutcome::Allocation { .. }
+                        | ClauseOutcome::KernelRefused(_)
                         | ClauseOutcome::FamilyRefused(_)
                         | ClauseOutcome::NotBoolean
                         | ClauseOutcome::Stopped(_) => {
-                            refused = true;
+                            denied = Some(native_failure(
+                                PlanSearchError::RetainedNativeEvaluation(outcome),
+                            ));
                             Control::Stop
                         }
                     },
@@ -596,13 +591,8 @@ fn check_deterministic_successors<R: PlanRules>(
             }
             match expansion_stop(stop, system) {
                 Stop::Cause(cause) => return Err(cause),
-                Stop::Error(_) => {
-                    return Ok(Some(CertificateRule::Closure));
-                }
+                Stop::Error(original) => return Err(native_failure(original)),
             }
-        }
-        if refused {
-            return Ok(Some(CertificateRule::Closure));
         }
     } else {
         let expansion = match system.successors(&entry.state) {

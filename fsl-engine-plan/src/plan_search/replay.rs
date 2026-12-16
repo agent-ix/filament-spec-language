@@ -624,12 +624,8 @@ fn selected_outcome<R, O: PlanOperations<R>>(
             }
             ClauseOutcome::Incomplete(incomplete) => {
                 failure = Some(PlanSearchError::rule_stopped(
-                    ops.accounting_stop(incomplete.limit_kind.as_str(), incomplete.limit),
+                    fsl_eval::automaton::PolicyStateError::Accounting(incomplete.clone()).into(),
                 ));
-                Control::Stop
-            }
-            ClauseOutcome::Allocation { .. } => {
-                failure = Some(PlanSearchError::RetainedNativeEvaluation(outcome));
                 Control::Stop
             }
             ClauseOutcome::FamilyIncomplete(_) => {
@@ -641,24 +637,26 @@ fn selected_outcome<R, O: PlanOperations<R>>(
                 ));
                 Control::Stop
             }
-            ClauseOutcome::KernelRefused(_)
+            ClauseOutcome::Allocation { .. }
+            | ClauseOutcome::KernelRefused(_)
             | ClauseOutcome::FamilyRefused(_)
             | ClauseOutcome::NotBoolean
             | ClauseOutcome::Stopped(_) => {
-                failure = Some(PlanSearchError::ReplayRejected(
-                    "a native invocation refused during replay",
-                ));
+                failure = Some(PlanSearchError::RetainedNativeEvaluation(outcome));
                 Control::Stop
             }
         },
     };
-    match timed_guards {
+    let visited = match timed_guards {
         Some(guards) => {
             system.visit_timed_plan_candidates(state, operations, guards, None, &mut visitor)
         }
         None => system.visit_plan_candidates(state, operations, None, &mut visitor),
+    };
+    if let Some(error) = failure {
+        return Err(error);
     }
-    .map_err(|original| match original {
+    visited.map_err(|original| match original {
         fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
             PlanSearchError::PackageInput(Box::new(original))
         }
@@ -669,9 +667,6 @@ fn selected_outcome<R, O: PlanOperations<R>>(
             native_failure::<R, O>(system, ops, original)
         }
     })?;
-    if let Some(error) = failure {
-        return Err(error);
-    }
     Ok(selected)
 }
 
