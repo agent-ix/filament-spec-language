@@ -2279,6 +2279,14 @@ pub(super) fn row_of_check(
                 ReplayRefusal::NativeClause(original),
             )))
         }
+        Err(ClosureRefusal::RefinementPreparation(original)) => {
+            use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
+            return row_refused(ReplayRefusal::RefinementSubject(Box::new(
+                ProtocolSystemsRefusal::Package(Box::new(
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                )),
+            )));
+        }
         Ok(TemporalCertificateCheck::Accepted) => {
             return accepted().map_err(ModelCheckSettlementError::NativeConstruction)
         }

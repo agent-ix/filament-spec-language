@@ -2813,28 +2813,12 @@ fn resolve_derived(
             )),
         });
     }
-    // FSpec FR-368-AC-22: a subject that reads several selections has no
-    // anchor for its derived items, so the producer settles the item
-    // `unsupported` and writes no request item for it.
     let reads = read_identities(package, binding);
-    if fsl_route::deadlock::SubjectReading::read(graph, |identity| reads.contains(identity))
-        .anchor()
-        .is_err()
+    if let Some(refusal) = named_model_anchor_refusal(index, name, identity, reads.iter().copied())
     {
-        return Some(ResolvedItem::Settled {
-            claim_name: Some(name.to_owned()),
-            scoped: false,
-            record: Box::new(TerminalRecord::disposition_unsupported(
-                index,
-                fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
-                Map::new(),
-            )),
-        });
+        return Some(refusal);
     }
-    // A named derived item is anchored at the selected model alias, even when
-    // authored temporal items route the request subject through another read.
-    let selected = BTreeSet::from([identity]);
-    let derived = derived_items_for_selections(package, subject, registry, &[], 0, &selected)
+    let derived = derived_items_for_selections(package, subject, registry, &[], 0, &reads)
         .into_iter()
         .find_map(|resolved| match resolved {
             ResolvedItem::Claim(claim)
@@ -2906,6 +2890,29 @@ fn resolve_derived(
         || !own_subject.same_model(subject);
     claim.subject = own_subject;
     Some(ResolvedItem::Claim(claim))
+}
+
+/// The explicit model selection must name the subject's one read identity.
+#[implements("FR-124-AC-12", "FSpec-FR-368-AC-22")]
+fn named_model_anchor_refusal<'a>(
+    index: RequestIndex,
+    name: &str,
+    identity: &str,
+    mut reads: impl Iterator<Item = &'a str>,
+) -> Option<ResolvedItem> {
+    match (reads.next(), reads.next()) {
+        (Some(only), None) if only == identity => None,
+        (Some(_), None) => Some(invalid_kind(index, Some(name), "inapplicable-kind")),
+        _ => Some(ResolvedItem::Settled {
+            claim_name: Some(name.to_owned()),
+            scoped: false,
+            record: Box::new(TerminalRecord::disposition_unsupported(
+                index,
+                fsl_route::NegotiationOutcome::UnsupportedRequestedCapability.code(),
+                Map::new(),
+            )),
+        }),
+    }
 }
 
 /// FR-246, FR-633: a `schedulable` or `response` claim named by its declared

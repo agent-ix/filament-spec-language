@@ -30,6 +30,9 @@ use serde_json::Value;
 
 use fsl_qualification::test_support::fspec_standard::is_ticket_key;
 
+mod model;
+mod projection;
+
 struct Case {
     name: &'static str,
     source: &'static str,
@@ -466,6 +469,10 @@ fn monitor_plan_target() -> MonitorTarget {
 }
 
 fn catalog_identities() -> BTreeSet<String> {
+    catalog_operations().into_keys().collect()
+}
+
+fn catalog_operations() -> BTreeMap<String, filament_contract_model::ApplicationOperator> {
     let catalog: Value = serde_json::from_str(CHECKED_OPERATION_CATALOG_V1)
         .expect("the dependency publishes a JSON operation catalog");
     let rows = catalog["operations"]
@@ -474,10 +481,15 @@ fn catalog_identities() -> BTreeSet<String> {
     assert!(!rows.is_empty(), "the published catalog is nonempty");
     rows.iter()
         .map(|row| {
-            row["identity"]
+            let identity = row["identity"]
                 .as_str()
                 .expect("operation identity")
-                .to_owned()
+                .to_owned();
+            let operator = filament_contract_model::ApplicationOperator::from_wire(
+                row["operator"].as_str().expect("application operator"),
+            )
+            .expect("reader supports the catalog operator class");
+            (identity, operator)
         })
         .collect()
 }
@@ -749,6 +761,22 @@ fn try_compile_supplied_inspecting(
         }
         return try_compile_plan_root(name, source, inputs, plan.clause, &(plan.target)(), inspect);
     }
+    with_checked_emission(name, source, inputs, supplies, |_, emission, admitted| {
+        inspect(admitted, emission.package().bytes())
+    })
+}
+
+fn with_checked_emission<T>(
+    name: &str,
+    source: &str,
+    inputs: &ModelPackageInput,
+    supplies: Supplies,
+    inspect: impl FnOnce(
+        &fsl_package::CheckedPackage,
+        &fsl_package::Emission,
+        &CheckedPackageV2,
+    ) -> Result<T, Refusal>,
+) -> Result<T, Refusal> {
     let limits = SpineLimits::default();
     let cancel = Cancel::new();
     let identity = SourceIdentity::new("catalog-source", name);
@@ -828,7 +856,7 @@ fn try_compile_supplied_inspecting(
     if !read.emission().omitted().is_empty() {
         return Err(Refusal::new("admit", "omitted source rows"));
     }
-    inspect(read.admitted(), read.canonical_bytes())
+    inspect(checked.package(), read.emission(), read.admitted())
 }
 
 /// The public source-to-plan handoff has its own emitter and is read through

@@ -11,6 +11,12 @@
 //! [`Meter`], reaching `check`'s checked-output state only
 //! through its public accessors, never through a private field (US-009).
 
+#[cfg(feature = "test-support")]
+mod history_update_allocation;
+pub(crate) use bare::evaluate_bare_history_update;
+#[cfg(feature = "test-support")]
+pub use history_update_allocation::with_history_update_allocation_probe;
+
 use filament_checked::model::expression::ExpressionRecord;
 use filament_checked::node::{NodeKind, Visit};
 use fsl_foundation::QualifiedName;
@@ -21,6 +27,9 @@ pub use application_observation::{
 };
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
+mod population;
+#[cfg(feature = "test-support")]
+pub use bare::funded_state::evaluate_funded_state_clause;
 pub(crate) use bare::evaluate_hyper_holds_with_component_bindings as evaluate_bare_hyper_holds_with_component_bindings;
 pub(crate) use bare::evaluate_join_predicate as evaluate_bare_join_predicate;
 pub(crate) use bare::evaluate_prepared_package_join_with_points_diagnostic;
@@ -496,6 +505,7 @@ pub fn evaluate_refinement_row(
 /// over the step: its model reads observe `post`, except inside `pre(..)`,
 /// where they observe `pre`, as the row's own `reads` say. `bindings` fill
 /// the row's parameters in order, `self` (the receiver) first.
+#[implements("FR-138-AC-11")]
 pub fn evaluate_history_update(
     package: &CheckedPackage,
     row: &filament_checked::model::refinement::CheckedRow,
@@ -507,7 +517,9 @@ pub fn evaluate_history_update(
         .reads()
         .map(|(location, observation)| (location.clone(), observation))
         .collect();
-    Machine::with_pre(
+    #[cfg(feature = "test-support")]
+    let mut allocation = history_update_allocation::reservation();
+    let machine = Machine::with_pre(
         package.checked().scope(),
         package.checked(),
         Some(package.clock_declaration_table()),
@@ -516,8 +528,13 @@ pub fn evaluate_history_update(
         Some(&reads),
         meter,
         package.checked().dispatch_tables(),
-    )
-    .run(row.body().root(), row.slots(), bindings)
+    );
+    #[cfg(feature = "test-support")]
+    let machine = match allocation.as_mut() {
+        Some(allocation) => machine.with_ordinary_allocation(allocation),
+        None => machine,
+    };
+    machine.run(row.body().root(), row.slots(), bindings)
 }
 
 /// FR-179: evaluate a checked relation body over one transition per execution.
@@ -928,7 +945,7 @@ pub(crate) fn evaluate_state_clause_frame_with_points_diagnostic<
     result
 }
 
-#[implements("FR-226-AC-13", "FR-226-AC-16")]
+#[implements("FR-226-AC-13", "FR-226-AC-16", "FR-380-AC-7")]
 fn evaluate_state_clause_frame_diagnostic_using<
     O: std::borrow::Borrow<fsl_semantics::model::observation::Observation>,
 >(
@@ -954,22 +971,10 @@ fn evaluate_state_clause_frame_diagnostic_using<
 
     let (meter, session, identity) = invocation;
     use filament_checked::model::observation::Observation;
-    for bound in clause.population_bounds() {
-        for instant in [&observations.current, &observations.pre, &observations.post]
-            .into_iter()
-            .flatten()
-        {
-            if let Some(refusal) =
-                evaluate::authored_bound_refusal(&instant.borrow().environment, bound)?
-            {
-                return Ok(fsl_foundation::diagnostic::DiagnosticEvaluation::Stopped {
-                    cause: fsl_foundation::budget::DiagnosticStop::KernelRefused(refusal),
-                    location: None,
-                    locus: None,
-                });
-            }
-        }
-    }
+    let bounds = match population::authored(clause.population_bounds(), observations)? {
+        population::Preflight::Passed(bounds) => bounds,
+        population::Preflight::Refused(refusal) => return Ok(population::diagnostic_refusal(refusal)),
+    };
     let current = match clause.observation() {
         Observation::Current => observations.current.as_ref(),
         Observation::Pre => observations.pre.as_ref(),
@@ -1022,6 +1027,7 @@ fn evaluate_state_clause_frame_diagnostic_using<
         meter,
         package.checked().dispatch_tables(),
     )
+    .with_checked_population_bounds(Some(bounds))
     .with_session_limits(session)
     .with_diagnostic_allocation(&mut allocation, &denied, &work, &storage, identity)
     .with_reference_origins(reference_origins);
@@ -3971,7 +3977,7 @@ fn evaluate_hyper_holds_inner(
 /// Original source clause admission, S6a dispatch and raw result adapter,
 /// with the explicitly lent ordinary native allocation capability.
 #[implements("FR-1040-AC-13", "FR-262-AC-14", "FR-107-AC-23")]
-#[implements("FR-940-AC-78")]
+#[implements("FR-940-AC-78", "FR-380-AC-7")]
 pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     package: &CheckedPackage,
     clause: &QualifiedName,
@@ -3987,22 +3993,14 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
     // FR-380-AC-7: an observation listing more objects of a bounded
     // population the clause ranges over than its maximum refuses before
     // any charge, whether or not a `reaches` of the body is evaluated.
-    for bound in setup.declaration.population_bounds() {
-        for instant in [&observations.current, &observations.pre, &observations.post]
-            .into_iter()
-            .flatten()
-        {
-            if let Some(refusal) = evaluate::authored_bound_refusal(&instant.environment, bound)
-                .map_err(CallFailure::Fault)?
-            {
-                return Ok(ClauseEvaluation::new(
-                    evaluate::refused_evaluation(refusal),
-                    setup.trail,
-                    setup.receiver_path,
-                ));
-            }
+    let bounds = match population::authored(setup.declaration.population_bounds(), observations)
+        .map_err(CallFailure::Fault)?
+    {
+        population::Preflight::Passed(bounds) => bounds,
+        population::Preflight::Refused(refusal) => {
+            return Ok(population::clause_refusal(refusal, setup.trail, setup.receiver_path));
         }
-    }
+    };
     let mut env = s6a::protocol_clause::ProtocolClauseEnv::new(
         package,
         Some(setup.declaration),
@@ -4012,6 +4010,7 @@ pub(crate) fn evaluate_source_clause_with_observation_using_allocation(
         setup.trail,
     )
     .with_type_environment(types)
+    .with_checked_population_bounds(bounds)
     .with_reference_origins(setup.reference_origins)
     .with_ordinary_allocation(allocation);
     let evaluation = evaluate_declaration(

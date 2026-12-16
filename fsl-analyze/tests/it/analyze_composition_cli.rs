@@ -1685,21 +1685,31 @@ fn package_handoff(ws: &Workspace, path: &std::path::Path) -> PathBuf {
 /// items, records and exit: every composition not under `assume-guarantee`
 /// (the cyclic ones settled by their cycle), each derived premise item once
 /// and the subject's derived item.
-#[trace("TC-3220", "FR-1044-AC-10", "FR-1044-AC-16")]
+#[trace("TC-3220", "FR-1044-AC-10", "FR-1044-AC-16", "FR-940-AC-6")]
 #[test]
 fn the_package_default_items_settle_every_composition_as_the_source_does() {
     let ws = Workspace::new("compose-package-default");
     let path = request_for(&ws, &system(), BOUNDED, None);
     let by_source = analyze(&path);
     let by_package = analyze(&package_handoff(&ws, &path));
-    let items = by_source.document()["items"].clone();
-    assert!(
-        items.as_array().is_some_and(|items| items
-            .iter()
-            .any(|item| item["request"]["kind"] == "composition")),
-        "the source request selects compositions: {items}"
-    );
-    assert_eq!(by_package.document()["items"], items);
+    let source_document = by_source.document();
+    let package_document = by_package.document();
+    for document in [&source_document, &package_document] {
+        let items = document["items"].as_array().expect("composition items");
+        assert_eq!(items.len(), 17);
+        assert!(items.iter().any(|item| item["request"]["kind"] == "composition"));
+        for (index, name, owner) in [(14, "Done", "test/part-b"), (16, "Pings", "test/part-a")] {
+            let item = &items[index];
+            assert_eq!(item["request_index"], index, "{item}");
+            assert_eq!(item["claim_name"], name, "{item}");
+            assert_eq!(item["package"], owner, "{item}");
+            assert_eq!(label(item), "refuted", "{item}");
+            assert!(item["counterexample"].is_object(), "{item}");
+            assert_eq!(item["replay"], json!({"reproduced":true,"target":{"state_clause":name}}));
+        }
+    }
+    assert_eq!(package_document["items"], source_document["items"]);
+    assert_eq!(by_source.exit, 21);
     assert_eq!(by_package.exit, by_source.exit);
 }
 
@@ -2026,6 +2036,24 @@ fn the_package_default_items_over_four_component_packages_match_the_source() {
     assert_eq!(by_package.exit, by_source.exit);
 }
 
+fn dependency_directory(ws: &Workspace, identity: &str) -> PathBuf {
+    let manifest: Value = serde_json::from_slice(
+        &std::fs::read(ws.path("handoff/dependencies.json")).expect("the manifest"),
+    )
+    .expect("JSON");
+    let directory = manifest["dependencies"]
+        .as_array()
+        .expect("dependency rows")
+        .iter()
+        .find(|row| row["identity"] == identity)
+        .and_then(|row| row["directory"].as_str())
+        .expect("the dependency row");
+    ws.path(&format!("handoff/{directory}"))
+}
+
+#[path = "analyze_composition_cli/dependency_replay.rs"]
+mod dependency_replay;
+
 /// FR-850, FR-1044: a handoff whose dependency artifact for `test/part-b`
 /// is replaced by another compile's artifact of the same name and different
 /// content (its `Capped` is `always holds(c.value <= 2)`) is refused by the
@@ -2034,21 +2062,6 @@ fn the_package_default_items_over_four_component_packages_match_the_source() {
 #[trace("FR-1044-AC-10")]
 #[test]
 fn a_dependency_artifact_of_the_same_name_and_other_content_is_refused() {
-    let dependency = |ws: &Workspace, identity: &str| -> PathBuf {
-        let manifest: Value = serde_json::from_slice(
-            &std::fs::read(ws.path("handoff/dependencies.json")).expect("the manifest"),
-        )
-        .expect("JSON");
-        let directory = manifest["dependencies"]
-            .as_array()
-            .expect("dependency rows")
-            .iter()
-            .find(|row| row["identity"] == identity)
-            .and_then(|row| row["directory"].as_str())
-            .expect("the dependency row")
-            .to_owned();
-        ws.path(&format!("handoff/{directory}"))
-    };
     let body = format!(
         "{}{}",
         clause_text("Local", "", BOUNDED),
@@ -2061,8 +2074,8 @@ fn a_dependency_artifact_of_the_same_name_and_other_content_is_refused() {
     let path = request_for(&ws, &body, BOUNDED, None);
     let handoff = package_handoff(&ws, &path);
     let (from, to) = (
-        dependency(&other, "test/part-b"),
-        dependency(&ws, "test/part-b"),
+        dependency_directory(&other, "test/part-b"),
+        dependency_directory(&ws, "test/part-b"),
     );
     let original = std::fs::read(to.join("checked-package.json")).expect("the artifact");
     for file in ["checked-package.json", "identities.json", "equality.json"] {

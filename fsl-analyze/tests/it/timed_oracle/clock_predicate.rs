@@ -11,7 +11,6 @@
 
 use filament_checked::model::probabilistic::BoundedMeasure;
 use filament_checked::model::probabilistic::CheckedPredicate;
-use filament_checked::model::probabilistic::CheckedProbabilisticClaim;
 use filament_checked::model::probabilistic::Event;
 use filament_checked::model::probabilistic::ProbForm;
 use filament_checked::model::task::ClockOp;
@@ -27,9 +26,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     replay_timed_record, ChoicePoint, SampleEnd, SampledDisagreement, TimedRecord, TimedReplay,
 };
-use fsl_package::{
-    AnalysisView, BareClauseRefusal, BarePackage, CheckedPackageV2, EmitLimits, V2ReadLimits,
-};
+use fsl_package::{AnalysisView, BarePackage, CheckedPackageV2, EmitLimits, V2ReadLimits};
 use fsl_replay::statistical::{
     Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
 };
@@ -797,24 +794,21 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
                 form: "timed-model-input",
             },
         );
-        let graph = bare.package().resolved_graph();
-        let timed_keys = fsl_package_base::wire_id::WireGraph::try_with_operand_rows_native(
-            graph.nodes.iter().map(|node| &node.node_id),
-            &graph.operand_rows,
-            &mut preparation,
-        )
-        .expect("the original graph prepares");
-        let timed_nodes = fsl_package::TimedModelNodes::from_admitted_funded(
+        let timed_keys = fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
             bare.package(),
             &mut preparation,
         )
-        .expect("the original timed projection prepares");
+        .expect("the original graph prepares");
+        let timed_nodes =
+            fsl_package::TimedModelNodes::from_admitted_funded(bare.package(), &mut preparation)
+                .expect("the original timed projection prepares");
         bare.probability_claim_form(&occurrence, &timed_nodes, &timed_keys, &mut preparation)
     } {
-        Err(fsl_package::ProbabilityReadFailure::Form(BareClauseRefusal::Pending {
-            fact, ..
-        })) => {
+        Err(fsl_package::ProbabilityReadFailure::Policy(policy)) => {
+            let (construct, fact, node) = policy.test_parts();
             assert_eq!(fact, "probabilistic-clock-predicate");
+            assert_eq!(construct, TimedConstruct::ClockReadingPredicate);
+            assert_eq!(bare.node_key(node).unwrap(), *occurrence.node());
         }
         other => panic!("typed pending, got {other:?}"),
     }
@@ -852,6 +846,272 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
         ),
         "{result}"
     );
+}
+
+#[trace("TC-709", "FR-254-AC-16", "FR-254-AC-17")]
+#[test]
+fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
+    let claims = format!(
+        "{}{}",
+        named("ClockStat", AC_12[1].1),
+        named(
+            "PlainStat",
+            "mean of (fraction holds(c.phase = 0) over [0, 1 ms]) <= 0.25"
+        )
+    );
+    let world = timed_world::world(&document(), PROFILES, &body(&claims));
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(EmitLimits::fixture()).through_original_operation(),
+    )
+    .unwrap();
+    let domain = fsl_model_intake::package_input([document().as_slice()]).unwrap();
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &domain,
+        V2ReadLimits::fixture(),
+    )
+    .unwrap();
+    let bare = BarePackage::new(&admitted);
+    let cancel = Cancel::new();
+    let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+        None,
+        &cancel,
+        filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "timed-model-input",
+        },
+    );
+    let keys = fsl_package_base::wire_id::WireGraph::try_of_admitted_package_native(
+        bare.package(),
+        &mut preparation,
+    )
+    .unwrap();
+    let timed =
+        fsl_package::TimedModelNodes::from_admitted_funded(bare.package(), &mut preparation)
+            .unwrap();
+    for name in ["ClockStat", "PlainStat"] {
+        let selected = AnalysisView::claim_name(&bare, name).unwrap();
+        let occurrence = OccurrenceKey::new(
+            bare.node_key(&selected.declaration).unwrap(),
+            Origin::new(Role::new("claim"), selected.occurrence.ordinal),
+        );
+        assert_eq!(source_claim_occurrence(&world, name), &occurrence);
+        let policy = bare.probability_claim_policy(&occurrence, &timed, &keys, &mut preparation);
+        if name == "ClockStat" {
+            let Err(fsl_package::ProbabilityReadFailure::Policy(policy)) = policy else {
+                panic!("the represented clock is a policy refusal: {policy:?}")
+            };
+            let (construct, fact, node) = policy.test_parts();
+            assert_eq!(construct, TimedConstruct::ClockReadingPredicate);
+            assert_eq!(fact, "probabilistic-clock-predicate");
+            assert_eq!(keys.key(node).unwrap(), *occurrence.node());
+        } else {
+            policy.unwrap();
+            assert!(
+                matches!(
+                    bare.probability_claim_form(&occurrence, &timed, &keys, &mut preparation),
+                    Err(fsl_package::ProbabilityReadFailure::Form(
+                        fsl_package::BareClauseRefusal::Pending { .. }
+                    ))
+                ),
+                "confidence-bearing PlainStat remains unread without being a clock"
+            );
+        }
+    }
+
+    let unit = String::from_utf8(world.extra.unit.clone()).unwrap();
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
+    for (name, method) in [
+        ("ClockStat", "okamoto"),
+        ("PlainStat", "okamoto"),
+        ("ClockStat", "invalid-method"),
+    ] {
+        let workspace = Workspace::new(&format!("explicit-statistical-{name}-{method}"));
+        let request = request_over(
+            &workspace,
+            &unit,
+            &world.documents.document,
+            &snapshots,
+            serde_json::json!({"items": [{"claim": name, "kind": "probabilistic-satisfaction",
+                "probabilistic": {"evidence": "statistical", "method": {"type": method}, "seed": "0", "max_witnesses": 0}}]}),
+        );
+        let written: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(request).unwrap()).unwrap();
+        let (members, _) = package_selection(&workspace, &written["request"]);
+        let run = analyze(
+            &workspace.write(
+                "package-statistical.json",
+                serde_json::json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        let result = run.document();
+        if method == "invalid-method" {
+            assert_eq!(
+                run.exit,
+                i32::from(
+                    fsl_foundation::Code::InvalidRuntimeInput
+                        .category()
+                        .exit_code()
+                ),
+                "{result}"
+            );
+            let items = result["items"].as_array().unwrap();
+            let [item] = items.as_slice() else {
+                panic!("one original invalid request: {result}")
+            };
+            assert_eq!(item["request_index"], 0);
+            assert_eq!(item["claim_name"], "ClockStat");
+            assert_eq!(
+                item["record"]["diagnostic"]["code"], "invalid_runtime_input",
+                "{result}"
+            );
+            assert_eq!(
+                item["record"]["diagnostic"]["cause"], "invalid-value",
+                "{result}"
+            );
+            continue;
+        }
+        assert_eq!(run.exit, 21, "{result}");
+        assert_eq!(
+            result["diagnostics"][0]["code"], "unsupported_construct",
+            "{result}"
+        );
+        assert_eq!(
+            result["diagnostics"][0]["cause"], "not-yet-implemented",
+            "{result}"
+        );
+        let items = result["items"].as_array().unwrap();
+        if name == "ClockStat" {
+            assert!(items.is_empty(), "{result}");
+        } else {
+            let [item] = items.as_slice() else {
+                panic!("one selected missing family: {result}")
+            };
+            assert!(result["diagnostics"][0]["message"]
+                .as_str()
+                .unwrap()
+                .contains("missing-claim-profile"));
+            assert_eq!(item["request_index"], 0);
+            assert_eq!(item["claim_name"], "PlainStat");
+            assert_eq!(item["category"], "unsupported");
+            assert_eq!(item.get("request"), Some(&serde_json::Value::Null));
+            assert_eq!(item["accounting"]["request_index"], 0);
+            assert_eq!(item["accounting"]["settled_by"], "disposition");
+            assert_eq!(item["record"]["result"], "unsupported");
+            assert_eq!(item["record"]["settled_by"], "disposition");
+            for field in [
+                "verdict",
+                "certificate",
+                "counterexample",
+                "measurement",
+                "replay",
+                "plan",
+            ] {
+                assert!(item.get(field).is_none(), "{result}");
+            }
+        }
+        for field in [
+            "verdict",
+            "certificate",
+            "counterexample",
+            "measurement",
+            "replay",
+            "plan",
+        ] {
+            assert!(result.get(field).is_none(), "{result}");
+        }
+    }
+}
+
+#[trace("FR-940-AC-65")]
+#[test]
+fn a_program_data_only_claim_keeps_source_completion_at_its_original_sample_limit() {
+    let world = timed_world::world(
+        &document(),
+        PROFILES,
+        &body(&named(
+            "PlainStat",
+            "mean of (fraction holds(c.phase = 0) over [0, 1 ms]) <= 0.25",
+        )),
+    );
+    let workspace = Workspace::new("program-data-only-original-sample-limit");
+    let unit = String::from_utf8(world.extra.unit.clone()).unwrap();
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
+    let path = request_over(
+        &workspace,
+        &unit,
+        &world.documents.document,
+        &snapshots,
+        serde_json::json!({"items": [{"claim": "PlainStat", "kind": "probabilistic-satisfaction",
+            "probabilistic": {"evidence": "statistical", "method": {"type": "okamoto"},
+                "seed": "0", "max_witnesses": 0, "limits": {"max_samples": 1}}}]}),
+    );
+    let run = analyze(&path);
+    let result = run.document();
+    let items = result["items"].as_array().unwrap();
+    let [item] = items.as_slice() else {
+        panic!("the original source completion: {result}")
+    };
+    assert_eq!(item["request_index"], 0);
+    assert_eq!(item["claim_name"], "PlainStat");
+    assert_eq!(item["record"]["result"], "incomplete", "{result}");
+    assert_eq!(item["record"]["cause"]["limit"], "max_samples", "{result}");
+    assert_eq!(item["record"]["cause"]["value"], 1, "{result}");
+    assert!(
+        item["record"]["cause"]["required"]
+            .as_str()
+            .unwrap()
+            .parse::<u64>()
+            .unwrap()
+            > 1
+    );
+    assert_eq!(item["request"]["probabilistic"]["limits"]["max_samples"], 1);
+}
+
+#[trace("FR-254-AC-17")]
+#[test]
+fn a_program_clock_claim_retains_its_original_identity_refusal() {
+    let world = timed_world::world(
+        &document(),
+        PROFILES,
+        &body(&named("ClockStat", AC_12[1].1)),
+    );
+    let workspace = Workspace::new("program-clock-original-identity-refusal");
+    let unit = String::from_utf8(world.extra.unit.clone()).unwrap();
+    let snapshots: Vec<Vec<u8>> = world.documents.snapshots.values().cloned().collect();
+    let path = request_over(
+        &workspace,
+        &unit,
+        &world.documents.document,
+        &snapshots,
+        serde_json::json!({"items": [{"claim": "ClockStat", "kind": "probabilistic-satisfaction",
+            "probabilistic": {"evidence": "statistical", "method": {"type": "okamoto"},
+                "seed": "0", "max_witnesses": 0, "limits": {"max_samples": 1}}}]}),
+    );
+    let error =
+        fsl_command::command::analyze(&path, &crate::analyze_cli_support::Fr290, &Cancel::new())
+            .unwrap_err();
+    let fsl_command::command::RunCause::AnalyzeEmission(
+        fsl_analyze::analyze::GraphUnavailable::EmitRefused(refusal),
+    ) = &error.cause
+    else {
+        panic!("the original source identity refusal: {error:?}")
+    };
+    assert!(
+        matches!(refusal.as_ref(), fsl_package::EmitRefusal::RequirementNotEmitted { kind, shape }
+        if *kind == "probabilistic-satisfaction" && *shape == "clock-reading claim named outside its package")
+    );
+    assert_eq!(error.category().exit_code(), 21);
+    let result: serde_json::Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(result["diagnostics"][0]["code"], "unsupported_construct");
+    assert_eq!(result["diagnostics"][0]["cause"], "not-yet-implemented");
+    assert_eq!(result["items"], serde_json::json!([]));
 }
 
 /// FR-230 "Clock constraints and guards": a clock in a measure's threshold

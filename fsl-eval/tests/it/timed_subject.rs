@@ -1522,18 +1522,25 @@ fn bare_clock_reference_admission_retains_values_per_owner() {
     });
 }
 
-/// FR-106 AC-72: a Bare package built without the `Call` model selection
-/// (`with_call_model`) refuses transported clock data as
-/// `unknown_required_feature`/`unsupported-feature`, naming
-/// `missing-type-representation`.
+/// FR-106 AC-72: simulation reconstructs the selected Call representation
+/// from the supplied model package. Direct Bare snapshot admission without
+/// that representation still refuses `missing-type-representation`.
 #[trace("FR-106-AC-72")]
 #[test]
-fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_representation() {
+fn bare_clock_reference_simulation_reconstructs_the_selected_call_representation() {
     let world = transported_clock_world();
-    with_bare_system(&world, false, |system| {
-        let Err(fsl_semantics::model::observation::AdmissionFailure::Refused(record)) = system
+    with_bare(&world, |bare| {
+        let admission = bare.admit_protocol_observation(
+            &bare.model_selections()[0],
+            &world.packages,
+            ModelNormalizationLimits::default(),
+            &world.snapshots,
+            &world.initial,
+            ObservationLimits::default(),
+        );
+        let filament_semantic_value::admission::ObservationAdmission::Refused(record) = admission
         else {
-            panic!("a Bare package without a call model refuses");
+            panic!("direct Bare admission without its Call representation refuses");
         };
         assert_eq!(record.catalog.code(), "unknown_required_feature");
         assert_eq!(record.catalog.cause(), "unsupported-feature");
@@ -1541,6 +1548,13 @@ fn bare_clock_reference_admission_without_a_call_model_refuses_the_missing_repre
             record.fields.get("reason").map(String::as_str),
             Some("missing-type-representation")
         );
+    });
+    with_bare_system(&world, false, |system| {
+        let system = system.expect("simulation retains the supplied normalized Call owner");
+        let initial = &system
+            .initial_states()
+            .expect("the reconstructed domain constructs")[0];
+        assert_transported_clock_values(initial.state());
     });
 }
 
@@ -1553,6 +1567,28 @@ fn with_bare_system<R>(
     check: impl FnOnce(
         Result<ModelSystem<'_>, fsl_semantics::model::observation::AdmissionFailure>,
     ) -> R,
+) -> R {
+    with_bare(world, |mut bare| {
+        if call_model {
+            bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
+        }
+        let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
+            &bare,
+            &world.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("actual bare model input");
+        let request = ModelSimulationRequest {
+            input: input.input(),
+            ..model_request(world, &["c1", "c2"], 1_000_000, METER)
+        };
+        check(ModelSystem::new(request))
+    })
+}
+
+fn with_bare<R>(
+    world: &World,
+    check: impl FnOnce(fsl_package::BarePackage<'_>) -> R,
 ) -> R {
     let read = fsl_package::read_evaluation_package(
         &world.package,
@@ -1580,7 +1616,7 @@ fn with_bare_system<R>(
         &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual equality witness");
-    let mut bare = fsl_package::BarePackage::new(read.admitted())
+    let bare = fsl_package::BarePackage::new(read.admitted())
         .with_supply(
             fsl_package::BareSupply {
                 identities: &rows,
@@ -1589,21 +1625,10 @@ fn with_bare_system<R>(
             &mut fsl_package::V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("the admitted supply joins");
-    if call_model {
-        bare = bare.with_call_model(&world.packages, ModelNormalizationLimits::default());
-    }
-    let input = fsl_eval::simulation::model::PackageModelInput::of_timed_trace(
-        &bare,
-        &world.packages,
-        ModelNormalizationLimits::default(),
-    )
-    .expect("actual bare model input");
-    let request = ModelSimulationRequest {
-        input: input.input(),
-        ..model_request(world, &["c1", "c2"], 1_000_000, METER)
-    };
-    check(ModelSystem::new(request))
+    check(bare)
 }
+
+mod imported_queries;
 
 /// The `Call` world whose `c1` and `c2` store the actual `place/v2`
 /// identities of their own `x` and `y` in scalar, optional and sequence

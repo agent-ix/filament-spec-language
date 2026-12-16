@@ -505,6 +505,16 @@ impl AdmittedPackageRead<'_> {
         self.emission.package().bytes()
     }
 
+    #[implements("FR-1051-AC-43")]
+    pub(crate) fn dependency_read(
+        &self,
+        identity: &LibraryName,
+    ) -> Option<(Arc<CheckedPackageV2>, &Emission)> {
+        let emission = self.dependency_emissions.get(identity)?;
+        let package = self.dependencies.shared_package(identity)?;
+        Some((package, emission))
+    }
+
     /// The admitted package's identity (FR-940 `identity`).
     pub(crate) fn admitted_identity(&self) -> &LibraryName {
         &self.identity

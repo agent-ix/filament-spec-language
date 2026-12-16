@@ -38,8 +38,8 @@ use filament_contract_model::{
     OperationModeKind, ScalarTypeForm, ValueForm,
 };
 use filament_exact::{
-    admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, TextPayload,
-    Timestamp, Uuid, Value, ValueType,
+    admit_text, ArithmeticOperator, Meter, NodeKey, OrderingOperator, TextPayload, Timestamp, Uuid,
+    Value, ValueType,
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::declaration::{
@@ -51,7 +51,13 @@ use filament_semantic_value::location::{
 use ix_trace_rs::implements;
 
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
-use crate::introduced_binders::is_sum_identity;
+mod collection;
+mod model;
+mod refinement;
+pub(crate) mod operation;
+mod scalar;
+#[cfg(feature = "test-support")]
+pub use operation::{projected_operation_identities, projects_operation};
 
 mod storage;
 pub use storage::ReaderStorageSink;
@@ -64,6 +70,7 @@ pub struct ReaderProtocolProjection {
     pub nodes: Vec<ReaderProjectedNode>,
     runtime_positions: Vec<Option<usize>>,
     functions: Vec<ReaderFunction>,
+    dispatch: Vec<model::Dispatch>,
     root: usize,
     selected_function: Option<usize>,
     selected_function_node: Option<NodeKey>,
@@ -1394,51 +1401,6 @@ fn project_index(
     }
 }
 
-/// Whether `identity` names one of the equality operations whose decision
-/// the equality rows carry.
-#[implements("FR-940-AC-70", "FSpec-FR-322-AC-481")]
-fn is_equality_identity(identity: &str) -> bool {
-    matches!(
-        identity,
-        "filament.op.string.eq"
-            | "filament.op.string.ne"
-            | "filament.op.bytes.eq"
-            | "filament.op.bytes.ne"
-            | "filament.op.json_object.eq"
-            | "filament.op.json_object.ne"
-            | "filament.op.uuid.eq"
-            | "filament.op.uuid.ne"
-            | "filament.op.timestamp.eq"
-            | "filament.op.timestamp.ne"
-            | "filament.op.boolean.eq"
-            | "filament.op.boolean.ne"
-            | "filament.op.integer.eq"
-            | "filament.op.integer.ne"
-            | "filament.op.rational.eq"
-            | "filament.op.rational.ne"
-            | "filament.op.decimal.eq"
-            | "filament.op.decimal.ne"
-            | "filament.op.enum.eq"
-            | "filament.op.enum.ne"
-            | "filament.op.quantity.eq"
-            | "filament.op.quantity.ne"
-            | "filament.op.reference.eq"
-            | "filament.op.reference.ne"
-            | "filament.op.step_identity.eq"
-            | "filament.op.step_identity.ne"
-            | "filament.op.clock_reference.eq"
-            | "filament.op.clock_reference.ne"
-            | "filament.op.structural.eq"
-            | "filament.op.structural.ne"
-    )
-}
-
-/// Whether an equality operation identity is the `ne` one.
-#[ix_trace_rs::string_edge]
-fn is_not_equal(identity: Option<&str>) -> bool {
-    identity.is_some_and(|identity| identity.ends_with(".ne"))
-}
-
 /// The refusal FR-390 reports: the first by [`UnsupportedView::order`], never
 /// the walk order that found it.
 fn first_refusal(
@@ -1978,6 +1940,7 @@ impl<'wire> WireIndex<'wire> {
             index: self,
             nodes: Vec::new(),
             functions: Vec::new(),
+            dispatch: Vec::new(),
             function_indexes: NodeMap::new(preparation),
             binders: NodeMap::new(preparation),
             root_slots: request.binders.len(),
@@ -2011,6 +1974,7 @@ impl<'wire> WireIndex<'wire> {
             runtime_positions: Vec::new(),
             nodes: builder.nodes,
             functions: builder.functions,
+            dispatch: builder.dispatch,
             root: root_index,
             selected_function: None,
             selected_function_node: None,
@@ -2023,6 +1987,7 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
+        projection.retain_dispatch_locations(self.admitted.name(), preparation)?;
         Ok(projection)
     }
 
@@ -2052,6 +2017,7 @@ impl<'wire> WireIndex<'wire> {
             index: self,
             nodes: Vec::new(),
             functions: Vec::new(),
+            dispatch: Vec::new(),
             function_indexes: NodeMap::new(preparation),
             binders: NodeMap::new(preparation),
             root_slots: 0,
@@ -2077,6 +2043,7 @@ impl<'wire> WireIndex<'wire> {
             runtime_positions: Vec::new(),
             nodes: builder.nodes,
             functions: builder.functions,
+            dispatch: builder.dispatch,
             root,
             selected_function: Some(selected),
             selected_function_node,
@@ -2089,6 +2056,7 @@ impl<'wire> WireIndex<'wire> {
         for dependency in &self.dependencies {
             projection.locate_function_bodies_using(dependency.admitted, preparation)?;
         }
+        projection.retain_dispatch_locations(self.admitted.name(), preparation)?;
         Ok(projection)
     }
 }
@@ -3108,6 +3076,7 @@ struct ReaderBuilder<'index, 'wire> {
     index: &'index WireIndex<'wire>,
     nodes: Vec<ReaderProjectedNode>,
     functions: Vec<ReaderFunction>,
+    dispatch: Vec<model::Dispatch>,
     function_indexes: NodeMap<usize>,
     /// The binder of each `let` or query scope read so far, which a node
     /// projected again does not look up again.
@@ -3165,7 +3134,7 @@ fn projection_reference<'a>(
             operation,
             arguments,
             ..
-        } if operation.identity() == Some("filament.op.model.deref") => arguments
+        } if operation::is_dereference(operation) => arguments
             .first()
             .ok_or_else(|| fault("reader-attribute-deref-has-operand").into()),
         _ => Ok(operand_term),
@@ -3533,7 +3502,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-390-AC-41")]
     fn read_functions(&mut self, root: &CheckedNodeId) -> Result<(), BuildError> {
         let mut reachable = NodeMap::new(self.preparation);
         let mut pending = Vec::new();
@@ -3574,13 +3543,19 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 ..
             } = &node.body
             {
-                if operation.identity() == Some("filament.op.function.call") {
-                    let callee = arguments
-                        .first()
-                        .ok_or_else(|| fault("reader-call-has-callee"))?;
-                    let callee = self.callee(callee)?;
-                    self.room(&mut pending)?;
-                    pending.push(callee);
+                match operation.identity().and_then(operation::resolve) {
+                    Some(operation::Operation::Call) => {
+                        let callee = arguments
+                            .first()
+                            .ok_or_else(|| fault("reader-call-has-callee"))?;
+                        let callee = self.callee(callee)?;
+                        self.room(&mut pending)?;
+                        pending.push(callee);
+                    }
+                    Some(operation::Operation::Model(operation::Model::DispatchCall)) => {
+                        self.dispatch_functions(&id, &mut pending)?;
+                    }
+                    _ => {}
                 }
             }
             if matches!(
@@ -3649,6 +3624,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 key: self.key(id)?,
                 body: usize::MAX,
                 body_location: None,
+                dispatch_refusal: None,
                 slots: parameter_count,
                 parameters: projected,
                 result_type: None,
@@ -3998,7 +3974,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
 
     #[implements("FR-940-AC-30", "FR-940-AC-29", "FSpec-FR-828-AC-3")]
     #[implements("FR-940-AC-30", "FR-940-AC-29")]
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-380-AC-7")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -4251,6 +4227,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         let occurrence = self.sole_expression_occurrence(id, node)?;
         let key = self.key(id)?;
         self.push(ReaderProjectedNode {
+            population_bound: self.project_population_bound(id, &node.body)?,
             kind,
             value_type,
             location: None,
@@ -4424,6 +4401,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-940-AC-29")]
     #[implements("FR-940-AC-70")]
     #[implements("FR-226-AC-13")]
+    #[implements("FR-390-AC-41")]
     fn project_application(
         &mut self,
         id: &CheckedNodeId,
@@ -4432,9 +4410,25 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         context: Context,
         locals: &NodeMap<usize>,
     ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
-        let identity = operation.identity();
-        match identity {
-            Some("filament.op.control.let") => {
+        use operation::{Comparison, Family, Operation as Op};
+        let identity = operation
+            .identity()
+            .ok_or_else(|| self.unsupported_operation(id, "unidentified operation"))?;
+        self.work(identity.len())?;
+        let kind =
+            operation::resolve(identity).ok_or_else(|| self.unsupported_operation(id, identity))?;
+        match kind {
+            Op::Scalar(kind) => {
+                self.scalar_operation(id, kind, operation, arguments, context, locals)
+            }
+            Op::Collection(kind) => self.collection_operation(id, kind, arguments, context, locals),
+            Op::Model(kind) => {
+                self.model_operation(id, kind, operation, arguments, context, locals)
+            }
+            // A field read consumes the dereference and its location. It
+            // cannot be evaluated independently as a scalar application.
+            Op::Dereference => Err(fault("reader-dereference-has-enclosing-field").into()),
+            Op::Let => {
                 let [CheckedTerm::Binding { name, value, .. }, body] = arguments else {
                     return Err(fault("reader-let-has-binding-and-body").into());
                 };
@@ -4464,7 +4458,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     self.copy_indices(&[value, body])?,
                 ))
             }
-            Some("filament.op.function.call") => {
+            Op::Call => {
                 let callee = arguments
                     .first()
                     .ok_or_else(|| fault("reader-call-has-callee"))?;
@@ -4484,33 +4478,24 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some(
-                "filament.op.boolean.and"
-                | "filament.op.boolean.or"
-                | "filament.op.boolean.implies",
-            ) => {
+            Op::Boolean(connective) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-connective-has-two-operands").into());
-                };
-                let connective = match identity {
-                    Some("filament.op.boolean.and") => Connective::And,
-                    Some("filament.op.boolean.or") => Connective::Or,
-                    _ => Connective::Implies,
                 };
                 Ok((
                     NodeKind::Connective(connective, ConnectiveOrigin::Authored, *left, *right),
                     children,
                 ))
             }
-            Some("filament.op.boolean.not") => {
+            Op::Not => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-not-has-one-operand").into());
                 };
                 Ok((NodeKind::Not(*operand), children))
             }
-            Some("filament.op.control.if") => {
+            Op::If => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [condition, then, otherwise] = children.as_slice() else {
                     return Err(fault("reader-conditional-has-three-operands").into());
@@ -4524,25 +4509,17 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some("filament.op.integer.negate") => {
+            Op::IntegerNegate => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-integer-negation-has-one-operand").into());
                 };
                 Ok((NodeKind::Negate(*operand), children))
             }
-            Some(
-                "filament.op.integer.div" | "filament.op.integer.rem" | "filament.op.integer.mod",
-            ) => {
+            Op::IntegerDivide(operator) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-integer-division-has-two-operands").into());
-                };
-                let operator = match identity {
-                    Some("filament.op.integer.div") => IntegerDivisionOperator::Div,
-                    Some("filament.op.integer.rem") => IntegerDivisionOperator::Rem,
-                    Some("filament.op.integer.mod") => IntegerDivisionOperator::Mod,
-                    _ => return Err(fault("reader-integer-division-identity-is-catalogued").into()),
                 };
                 let selection = if operator == IntegerDivisionOperator::Mod {
                     None
@@ -4571,21 +4548,14 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some(
-                "filament.op.integer.add" | "filament.op.integer.sub" | "filament.op.integer.mul",
-            ) => {
+            Op::Integer(operator) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-integer-arithmetic-has-two-operands").into());
                 };
-                let operator = match identity {
-                    Some("filament.op.integer.add") => Arithmetic::Add,
-                    Some("filament.op.integer.sub") => Arithmetic::Subtract,
-                    _ => Arithmetic::Multiply,
-                };
                 Ok((NodeKind::Arithmetic(operator, *left, *right), children))
             }
-            Some("filament.op.rational.div") => {
+            Op::RationalDivide => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-rational-division-has-two-operands").into());
@@ -4623,11 +4593,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 };
                 Ok((kind, children))
             }
-            Some(
-                "filament.op.rational.add"
-                | "filament.op.rational.sub"
-                | "filament.op.rational.mul",
-            ) => {
+            Op::Rational(operator) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-rational-arithmetic-has-two-operands").into());
@@ -4637,9 +4603,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     return Err(fault("reader-rational-arithmetic-has-rational-result").into());
                 };
                 self.admit_type_copy(&value_type)?;
-                let operator = identity
-                    .and_then(arithmetic_operator)
-                    .ok_or_else(|| fault("reader-rational-arithmetic-is-catalogued"))?;
                 Ok((
                     NodeKind::Rational {
                         operator,
@@ -4650,12 +4613,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some(
-                "filament.op.decimal.add"
-                | "filament.op.decimal.sub"
-                | "filament.op.decimal.mul"
-                | "filament.op.decimal.div",
-            ) => {
+            Op::Decimal(operator) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-decimal-arithmetic-has-two-operands").into());
@@ -4665,9 +4623,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     return Err(fault("reader-decimal-arithmetic-has-decimal-result").into());
                 };
                 self.admit_type_copy(&value_type)?;
-                let operator = identity
-                    .and_then(arithmetic_operator)
-                    .ok_or_else(|| fault("reader-decimal-arithmetic-is-catalogued"))?;
                 Ok((
                     NodeKind::Decimal {
                         operator,
@@ -4678,7 +4633,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some("filament.op.rational.negate") => {
+            Op::RationalNegate => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-rational-negation-has-one-operand").into());
@@ -4690,7 +4645,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 self.admit_type_copy(&value_type)?;
                 Ok((NodeKind::RationalNegate(*operand, domain.clone()), children))
             }
-            Some("filament.op.decimal.negate") => {
+            Op::DecimalNegate => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-decimal-negation-has-one-operand").into());
@@ -4702,7 +4657,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 self.admit_type_copy(&value_type)?;
                 Ok((NodeKind::DecimalNegate(*operand, target.clone()), children))
             }
-            Some("filament.op.state.pre") => {
+            Op::Pre => {
                 // FR-104: `pre(e)` reads `e` at the pre observation; its
                 // value is the operand's own.
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
@@ -4711,47 +4666,21 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 };
                 Ok((NodeKind::Pre(*operand), children))
             }
-            Some("filament.op.clock_reference.ref") => {
-                let [CheckedTerm::Reference { target: place }, _, ..] = arguments else {
-                    return Err(fault("reader-clock-reference-has-place-and-owner").into());
-                };
-                if self.node_kind(place)?
-                    != Some(filament_contract_model::CheckedNodeKind::TimedModel(
-                        filament_contract_model::TimedModelForm::Place,
-                    ))
-                {
-                    return Err(fault("reader-clock-reference-target-is-admitted-place").into());
-                }
-                // The first argument is the admitted declaration, not an
-                // evaluated value. Retain its actual run key for the shared
-                // authority lookup; owner and selectors keep operand order.
-                let place = self.key(place)?;
-                let children =
-                    self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
-                let Some((&reference, slots)) = children.split_first() else {
-                    return Err(fault("reader-clock-reference-has-owner").into());
-                };
-                Ok((
-                    NodeKind::PlaceReference {
-                        reference,
-                        place,
-                        slots: self.copy_indices(slots)?,
-                    },
-                    children,
-                ))
-            }
-            Some("filament.op.option.present") => {
+            Op::ClockReference => self.place_reference(id, arguments, context, locals),
+            Op::Present => {
                 if let Some(CheckedTerm::Reference { target: place }) = arguments.first() {
-                    if self.index.admitted.node_kind(place)
+                    if self.node_kind(place)?
                         == Some(filament_contract_model::CheckedNodeKind::TimedModel(
                             filament_contract_model::TimedModelForm::Place,
                         ))
                     {
-                        if let Some((field, case)) = self.index.node(place).and_then(|node| {
-                            crate::internal::read::direct_union_presence_path(node)
-                                .ok()
-                                .flatten()
-                        }) {
+                        let union_path = if self.is_slot_place(place)? {
+                            None
+                        } else {
+                            crate::internal::read::direct_union_presence_path(self.node(place)?)
+                                .map_err(|_| fault("reader-clock-presence-has-admitted-path"))?
+                        };
+                        if let Some((field, case)) = union_path {
                             let children =
                                 self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
                             let [reference] = children.as_slice() else {
@@ -4771,13 +4700,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                             return Ok((
                                 NodeKind::PlacePresence {
                                     reference: *reference,
-                                    field: FieldRef::new(owner.clone(), field),
+                                    field: FieldRef::new(self.copy_effective(owner)?, field),
                                     case: Some(case),
                                 },
                                 children,
                             ));
                         }
-                        let place = self.index.key(place)?;
+                        let place = self.key(place)?;
                         let children =
                             self.project_arguments(id, Some(&arguments[1..]), context, locals)?;
                         let Some((&reference, slots)) = children.split_first() else {
@@ -4793,7 +4722,10 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                         );
                         place_reference.children = children;
                         let place_reference = self.push(place_reference)?;
-                        return Ok((NodeKind::Present(place_reference), vec![place_reference]));
+                        return Ok((
+                            NodeKind::Present(place_reference),
+                            self.copy_indices(&[place_reference])?,
+                        ));
                     }
                 }
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
@@ -4802,106 +4734,42 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 };
                 Ok((NodeKind::Present(*operand), children))
             }
-            Some("filament.op.option.value") => {
+            Op::OptionValue => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-option-value-has-one-operand").into());
                 };
                 Ok((NodeKind::Value(*operand), children))
             }
-            Some("filament.op.collection.sequence") => {
-                let value_type = self.value_type(id)?;
-                let ValueType::Collection(collection_type) = &value_type else {
-                    return Err(fault("reader-sequence-has-collection-type").into());
-                };
-                let children = self.project_arguments(id, Some(arguments), context, locals)?;
-                Ok((
-                    NodeKind::Collection {
-                        collection_type: self.collection_copy(collection_type)?,
-                        elements: self.copy_indices(&children)?,
-                    },
-                    children,
-                ))
-            }
-            Some("filament.op.bytes.length") => {
+            Op::BytesLength => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-bytes-length-has-one-operand").into());
                 };
                 Ok((NodeKind::BytesLength(*operand), children))
             }
-            Some("filament.op.bytes.concat") => {
+            Op::BytesConcat => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-bytes-concat-has-two-operands").into());
                 };
                 Ok((NodeKind::BytesConcat(*left, *right), children))
             }
-            Some("filament.op.collection.size") => {
+            Op::Size => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-collection-size-has-one-operand").into());
                 };
                 Ok((NodeKind::Size(*operand), children))
             }
-            Some("filament.op.collection.contains") => {
+            Op::Contains => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [collection, item] = children.as_slice() else {
                     return Err(fault("reader-collection-containment-has-two-operands").into());
                 };
                 Ok((NodeKind::Contains(*collection, *item), children))
             }
-            Some(query)
-                if is_sum_identity(query)
-                    || matches!(
-                        query,
-                        "filament.op.collection.map"
-                            | "filament.op.collection.filter"
-                            | "filament.op.collection.forall"
-                            | "filament.op.collection.exists"
-                            | "filament.op.collection.count"
-                    ) =>
-            {
-                let [source_term, CheckedTerm::Binding { name, value, .. }] = arguments else {
-                    return Err(fault("reader-collection-query-has-source-and-binder").into());
-                };
-                let filament_contract_model::CheckedBindingNameKind::Other(_) = name.kind() else {
-                    return Err(fault("reader-collection-query-binder-has-name").into());
-                };
-                let slot = self.next_slot(context, locals)?;
-                let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
-                let source = self.project_argument(id, source_term, context, locals)?;
-                let mut body_locals = locals
-                    .copy(self.preparation)
-                    .map_err(|_| BuildError::Preparation)?;
-                if let Some(binder) = binder {
-                    body_locals
-                        .insert(0, binder, slot, self.preparation)
-                        .map_err(|_| BuildError::Preparation)?;
-                }
-                let body = self.project_argument(id, value, context, &body_locals)?;
-                self.grow_frame(context, slot.saturating_add(1));
-                let visit = match identity {
-                    Some("filament.op.collection.map") => Visit::Map,
-                    Some("filament.op.collection.filter") => Visit::Filter,
-                    Some("filament.op.collection.forall") => Visit::Forall,
-                    Some("filament.op.collection.exists") => Visit::Exists,
-                    Some("filament.op.collection.count") => Visit::Count,
-                    Some(sum) if is_sum_identity(sum) => Visit::Sum,
-                    _ => return Err(fault("reader-collection-query-identity-is-catalogued").into()),
-                };
-                Ok((
-                    NodeKind::Query {
-                        visit,
-                        slot,
-                        name: self.copy_text(name.as_ref())?,
-                        source,
-                        body,
-                    },
-                    self.copy_indices(&[source, body])?,
-                ))
-            }
-            Some("filament.op.collection.seq") => {
+            Op::Seq => {
                 // FR-322 `seq`: two bounds outside the binder, the body inside.
                 let [low_term, high_term, CheckedTerm::Binding { name, value, .. }] = arguments
                 else {
@@ -4932,7 +4800,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     self.copy_indices(&[low, high, body])?,
                 ))
             }
-            Some("filament.op.collection.convert") => {
+            Op::CollectionConvert => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-collection-conversion-has-one-operand").into());
@@ -4949,31 +4817,28 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some("filament.op.collection.flatten") => {
+            Op::Flatten => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-collection-flatten-has-one-operand").into());
                 };
                 Ok((NodeKind::Flatten(*operand), children))
             }
-            Some(
-                "filament.op.collection.sequence.drop_first"
-                | "filament.op.collection.ordered_set.drop_first",
-            ) => {
+            Op::DropFirst => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [source] = children.as_slice() else {
                     return Err(fault("reader-drop-first-has-one-source").into());
                 };
                 Ok((NodeKind::DropFirst(*source), children))
             }
-            Some("filament.op.collection.remove_one") => {
+            Op::RemoveOne => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [collection, item] = children.as_slice() else {
                     return Err(fault("reader-remove-one-has-collection-and-item").into());
                 };
                 Ok((NodeKind::RemoveOne(*collection, *item), children))
             }
-            Some("filament.op.model.all_instances") => {
+            Op::AllInstances => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [population] = children.as_slice() else {
                     return Err(fault("reader-all-instances-has-one-population").into());
@@ -4985,7 +4850,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some("filament.op.model.lookup") => {
+            Op::Lookup => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [population, reference] = children.as_slice() else {
                     return Err(fault("reader-lookup-has-population-and-reference").into());
@@ -5010,12 +4875,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some(
-                "filament.op.numeric.convert"
-                | "filament.op.ieee.from_exact"
-                | "filament.op.ieee.to_float32"
-                | "filament.op.ieee.to_float64",
-            ) => {
+            Op::Convert => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-numeric-conversion-has-one-operand").into());
@@ -5031,32 +4891,21 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some(
-                "filament.op.quantity.add"
-                | "filament.op.quantity.sub"
-                | "filament.op.quantity.mul"
-                | "filament.op.quantity.div",
-            ) => {
+            Op::Quantity(operator) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-quantity-arithmetic-has-two-operands").into());
                 };
-                let operator = match identity {
-                    Some("filament.op.quantity.add") => ArithmeticOperator::Add,
-                    Some("filament.op.quantity.sub") => ArithmeticOperator::Subtract,
-                    Some("filament.op.quantity.mul") => ArithmeticOperator::Multiply,
-                    _ => ArithmeticOperator::Divide,
-                };
                 Ok((NodeKind::Quantity(operator, *left, *right), children))
             }
-            Some("filament.op.quantity.pow") => {
+            Op::Power => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [base, exponent] = children.as_slice() else {
                     return Err(fault("reader-quantity-power-has-two-operands").into());
                 };
                 Ok((NodeKind::QuantityPower(*base, *exponent), children))
             }
-            Some("filament.op.numeric.narrow") => {
+            Op::Narrow => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-narrow-has-one-operand").into());
@@ -5069,7 +4918,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 let target = target.clone();
                 Ok((NodeKind::Coerce(*operand, target), children))
             }
-            Some("filament.op.quantity.convert") => {
+            Op::QuantityConvert => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-quantity-conversion-has-one-operand").into());
@@ -5090,113 +4939,69 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                     children,
                 ))
             }
-            Some("filament.op.control.case") => self.case(id, arguments, context, locals),
-            Some(
-                "filament.op.integer.lt"
-                | "filament.op.integer.le"
-                | "filament.op.integer.gt"
-                | "filament.op.integer.ge"
-                | "filament.op.rational.lt"
-                | "filament.op.rational.le"
-                | "filament.op.rational.gt"
-                | "filament.op.rational.ge"
-                | "filament.op.decimal.lt"
-                | "filament.op.decimal.le"
-                | "filament.op.decimal.gt"
-                | "filament.op.decimal.ge"
-                | "filament.op.enum.lt"
-                | "filament.op.enum.le"
-                | "filament.op.enum.gt"
-                | "filament.op.enum.ge"
-                | "filament.op.text.lt"
-                | "filament.op.text.le"
-                | "filament.op.text.gt"
-                | "filament.op.text.ge"
-                | "filament.op.quantity.lt"
-                | "filament.op.quantity.le"
-                | "filament.op.quantity.gt"
-                | "filament.op.quantity.ge",
-            ) => {
+            Op::Case => self.case(id, arguments, context, locals),
+            Op::Order(kind, operator) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-order-has-two-operands").into());
                 };
-                let (kind, operator) = identity
-                    .and_then(order_of)
-                    .ok_or_else(|| fault("reader-order-family-is-catalogued"))?;
+                if matches!(kind, OrderedKind::Texts) {
+                    self.text_profile(operation, &children)?;
+                }
                 Ok((NodeKind::Order(operator, kind, *left, *right), children))
             }
-            Some(
-                "filament.op.ieee.numeric_equal"
-                | "filament.op.ieee.total_order"
-                | "filament.op.ieee.bit_identical",
-            ) => {
+            Op::IeeeCompare(comparison) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-ieee-comparison-has-two-operands").into());
                 };
-                let kind = match identity {
-                    Some("filament.op.ieee.numeric_equal") => {
-                        NodeKind::IeeeNumericEquality(*left, *right)
-                    }
-                    Some("filament.op.ieee.total_order") => {
+                let kind = match comparison {
+                    Comparison::Numeric => NodeKind::IeeeNumericEquality(*left, *right),
+                    Comparison::Total => {
                         NodeKind::IeeeTotalOrder(OrderedKind::Float, *left, *right)
                     }
-                    _ => NodeKind::IeeeBitIdentical(*left, *right),
+                    Comparison::Bits => NodeKind::IeeeBitIdentical(*left, *right),
                 };
                 Ok((kind, children))
             }
-            Some("filament.op.ieee.float32.negate" | "filament.op.ieee.float64.negate") => {
+            Op::IeeeNegate(width) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-ieee-negation-has-one-operand").into());
                 };
-                self.ieee_width_matches(id, identity)?;
+                self.ieee_width_matches(id, width)?;
                 Ok((NodeKind::Negate(*operand), children))
             }
-            Some(
-                "filament.op.ieee.float32.add"
-                | "filament.op.ieee.float32.sub"
-                | "filament.op.ieee.float32.mul"
-                | "filament.op.ieee.float32.div"
-                | "filament.op.ieee.float64.add"
-                | "filament.op.ieee.float64.sub"
-                | "filament.op.ieee.float64.mul"
-                | "filament.op.ieee.float64.div",
-            ) => {
+            Op::Ieee(width, operator) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [left, right] = children.as_slice() else {
                     return Err(fault("reader-ieee-arithmetic-has-two-operands").into());
                 };
-                let operator = identity
-                    .and_then(arithmetic_operator)
-                    .ok_or_else(|| fault("reader-ieee-arithmetic-is-catalogued"))?;
-                self.ieee_width_matches(id, identity)?;
+                self.ieee_width_matches(id, width)?;
                 let rounding = ieee_rounding(operation)?;
                 Ok((NodeKind::Ieee(operator, rounding, *left, *right), children))
             }
-            Some("filament.op.ieee.float32.sqrt" | "filament.op.ieee.float64.sqrt") => {
+            Op::Sqrt(width) => {
                 let children = self.project_arguments(id, Some(arguments), context, locals)?;
                 let [operand] = children.as_slice() else {
                     return Err(fault("reader-ieee-square-root-has-one-operand").into());
                 };
-                self.ieee_width_matches(id, identity)?;
+                self.ieee_width_matches(id, width)?;
                 let rounding = ieee_rounding(operation)?;
                 Ok((NodeKind::IeeeSquareRoot(rounding, *operand), children))
             }
-            Some("filament.op.record.project") => {
-                self.projection(id, operation, arguments, context, locals)
-            }
-            Some("filament.op.tuple.project") => {
-                self.tuple_projection(id, operation, arguments, context, locals)
-            }
-            Some("filament.op.step_identity.project") => {
+            Op::Record => self.projection(id, operation, arguments, context, locals),
+            Op::Tuple => self.tuple_projection(id, operation, arguments, context, locals),
+            Op::StepIdentity => {
                 self.step_identity_projection(id, operation, arguments, context, locals)
             }
-            Some(name) if is_equality_identity(name) => {
-                self.equality(id, identity, arguments, context, locals)
+            Op::Equality(family, operator) => {
+                let result = self.equality(id, operator, &family, arguments, context, locals)?;
+                if matches!(family, Family::Text) {
+                    self.text_profile(operation, &result.1)?;
+                }
+                Ok(result)
             }
-            _ => Err(self.unsupported_operation(id, identity.unwrap_or("unidentified operation"))),
         }
     }
 
@@ -5207,13 +5012,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     fn ieee_width_matches(
         &self,
         id: &CheckedNodeId,
-        identity: Option<&str>,
+        named: filament_exact::IeeeWidth,
     ) -> Result<(), BuildError> {
-        let named = match identity.and_then(|identity| identity.strip_prefix("filament.op.ieee.")) {
-            Some(rest) if rest.starts_with("float32.") => filament_exact::IeeeWidth::Binary32,
-            Some(rest) if rest.starts_with("float64.") => filament_exact::IeeeWidth::Binary64,
-            _ => return Err(fault("reader-ieee-identity-names-a-width").into()),
-        };
         match self.value_type(id)? {
             ValueType::Float(float) if float.width() == named => Ok(()),
             _ => Err(fault("reader-ieee-width-matches-its-operation").into()),
@@ -5236,7 +5036,8 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     fn equality(
         &mut self,
         id: &CheckedNodeId,
-        identity: Option<&str>,
+        operator: EqualityOperator,
+        family: &operation::Family,
         arguments: &[CheckedTerm],
         context: Context,
         locals: &NodeMap<usize>,
@@ -5244,10 +5045,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         // The admitted equality decision applies the authored conversion
         // plan to its operand, so a quantity equality reads the conversion's
         // own operand and the conversion is not applied twice.
-        let quantity = matches!(
-            identity,
-            Some("filament.op.quantity.eq" | "filament.op.quantity.ne")
-        );
+        let quantity = matches!(family, operation::Family::Quantity);
         let mut children = Vec::new();
         for argument in arguments {
             self.work(1)?;
@@ -5305,11 +5103,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         // owner before its new shallow reference; this does not qualify
         // allocator recovery of the remaining original owned Clone paths.
         let equality = CheckedEquality::from_admitted_decision(decision);
-        let operator = if is_not_equal(identity) {
-            EqualityOperator::NotEqual
-        } else {
-            EqualityOperator::Equal
-        };
         let [left, right] = children.as_slice() else {
             return Err(fault("reader-equality-has-two-operands").into());
         };
@@ -5732,14 +5525,14 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             let field =
                 selected_field.ok_or_else(|| fault("reader-source-object-field-is-direct"))?;
             let operand = self.node(operand_id)?;
-            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.model.deref"));
+            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation::is_dereference(operation));
             let explicit_deref = matches!(
                 read_form,
                 Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
             ) && matches!(
                 &operand.body,
                 CheckedTerm::Application { operation, .. }
-                    if operation.identity() == Some("filament.op.model.deref")
+                    if operation::is_dereference(operation)
             );
             let reference = projection_reference(operand_term, operand)?;
             let child = self.project_argument(id, reference, context, locals)?;
@@ -5788,89 +5581,17 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         if object_owner.is_some() {
             // A model attribute reads the reference under its `model.deref`.
             let operand = self.node(operand_id)?;
-            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation.identity() == Some("filament.op.model.deref"));
+            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation::is_dereference(operation));
             let explicit_deref = matches!(
                 read_form,
                 Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
             ) && matches!(
                 &operand.body,
                 CheckedTerm::Application { operation, .. }
-                    if operation.identity() == Some("filament.op.model.deref")
+                    if operation::is_dereference(operation)
             );
             let reference = projection_reference(operand_term, operand)?;
-            let (owner, optional) = match self.preparation {
-                Some(caller) => {
-                    let fields = caller
-                        .object_fields(self.admitted(), field_declaration)
-                        .map_err(|_| BuildError::Preparation)?;
-                    let mut selected_field = None;
-                    for field in fields.fields() {
-                        if self.same_text(field.name(), field_name)? {
-                            selected_field = Some(field);
-                            break;
-                        }
-                    }
-                    let field =
-                        selected_field.ok_or_else(|| fault("reader-field-member-is-admitted"))?;
-                    let declaring = caller
-                        .structural_key(self.admitted(), field.declaring_node_id())
-                        .map_err(|_| BuildError::Preparation)?
-                        .ok_or_else(|| fault("reader-field-declaration-is-admitted"))?;
-                    let types = self.types();
-                    let owner = match types.selected(declaring) {
-                        Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
-                            self.copy_effective(owner)?
-                        }
-                        _ => {
-                            caller.check().map_err(|_| BuildError::Preparation)?;
-                            return Err(fault("reader-field-declaration-is-admitted").into());
-                        }
-                    };
-                    let optional = match field.member_type() {
-                        Some(reader) => matches!(
-                            caller
-                                .member_type(reader)
-                                .map_err(|_| BuildError::Preparation)?,
-                            filament_contract_model::CheckedMemberTypeView::Option(_)
-                        ),
-                        None => false,
-                    };
-                    (owner, optional)
-                }
-                None => {
-                    let fields = self
-                        .admitted()
-                        .model_object_fields(field_declaration)
-                        .map_err(|_| fault("reader-field-declaration-is-admitted"))?;
-                    let field = fields
-                        .field(field_name)
-                        .ok_or_else(|| fault("reader-field-member-is-admitted"))?;
-                    let declaring = self
-                        .admitted()
-                        .structural_key(field.declaring_node_id())
-                        .ok_or_else(|| fault("reader-field-declaration-is-admitted"))?;
-                    let owner = match self
-                        .index
-                        .identities
-                        .declaration_rows()
-                        .find(|row| row.structural_node == *declaring)
-                        .map(|row| &row.exact_identity)
-                    {
-                        Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
-                            owner.clone()
-                        }
-                        None if self.index.print => print_effective_id(&self.index.key(declaring)?),
-                        _ => return Err(fault("reader-field-declaration-is-admitted").into()),
-                    };
-                    (
-                        owner,
-                        matches!(
-                            field.member_type(),
-                            Some(filament_contract_model::CheckedMemberType::Option(_))
-                        ),
-                    )
-                }
-            };
+            let (owner, optional) = self.model_field(field_declaration, field_name)?;
             let child = self.project_argument(id, reference, context, locals)?;
             // The explicit `deref` stays a position of the slot's walk (FR-383)
             // with its own row, held by the reference it reads.
@@ -6621,41 +6342,6 @@ impl TypeReader<'_> {
     }
 }
 
-/// The comparison family and operator a `filament.op.<family>.<operator>` order
-/// identity names, `None` for any other identity.
-#[ix_trace_rs::string_edge]
-fn order_of(identity: &str) -> Option<(OrderedKind, OrderingOperator)> {
-    let (family, operator) = identity.strip_prefix("filament.op.")?.split_once('.')?;
-    let kind = match family {
-        "integer" => OrderedKind::Integers,
-        "rational" => OrderedKind::Rationals,
-        "decimal" => OrderedKind::Decimals,
-        "enum" => OrderedKind::Enums,
-        "text" => OrderedKind::Texts,
-        "quantity" => OrderedKind::Quantities,
-        _ => return None,
-    };
-    let operator = match operator {
-        "lt" => OrderingOperator::Less,
-        "le" => OrderingOperator::LessOrEqual,
-        "gt" => OrderingOperator::Greater,
-        "ge" => OrderingOperator::GreaterOrEqual,
-        _ => return None,
-    };
-    Some((kind, operator))
-}
-
-#[ix_trace_rs::string_edge]
-fn arithmetic_operator(identity: &str) -> Option<ArithmeticOperator> {
-    match identity.rsplit('.').next()? {
-        "add" => Some(ArithmeticOperator::Add),
-        "sub" => Some(ArithmeticOperator::Subtract),
-        "mul" => Some(ArithmeticOperator::Multiply),
-        "div" => Some(ArithmeticOperator::Divide),
-        _ => None,
-    }
-}
-
 /// The selected exact type of admitted node `id`, joining declared and
 /// structural identities where IR's projection leaves the join to FSL.
 #[implements("FR-940-AC-30", "FSpec-FR-828-AC-1")]
@@ -7182,6 +6868,7 @@ fn step_identity_carrier_type(
 /// this does not read is unsupported, never widened to its base.
 #[implements("FR-740-AC-6", "FR-940-AC-78")]
 #[implements("FR-940-AC-67", "FR-940-AC-77")]
+#[implements("FR-940-AC-28")]
 pub(crate) fn declared_value_type(
     index: &TypeReader<'_>,
     id: &CheckedNodeId,
@@ -7206,6 +6893,9 @@ pub(crate) fn declared_value_type(
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
             integer_range_type_with_reader(index, leaf)?
+        }
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange)) => {
+            rational_range_type_with_reader(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::TextBounds)) => {
             text_bounds_type(index, leaf)?
@@ -7296,6 +6986,16 @@ fn population_node_type(
     index: &TypeReader<'_>,
     declaration: &CheckedNodeId,
 ) -> Result<ValueType, TypeError> {
+    let (_, maximum) = population_descriptor(index, declaration)?;
+    Ok(ValueType::Population(maximum))
+}
+
+#[ix_trace_rs::string_edge]
+#[implements("FR-380-AC-7", "FR-226-AC-13")]
+fn population_descriptor(
+    index: &TypeReader<'_>,
+    declaration: &CheckedNodeId,
+) -> Result<(ValueType, Option<u64>), TypeError> {
     let population = index.node(declaration).ok_or(TypeError::Unsupported)?;
     if !has_kind(
         index.admitted,
@@ -7321,7 +7021,7 @@ fn population_node_type(
     let [CheckedTerm::Reference { target }] = members.as_slice() else {
         return Err(TypeError::Unsupported);
     };
-    reference_node_type(index, target)?;
+    let member = reference_node_type(index, target)?;
     let CheckedTerm::Aggregate { members, .. } = &population.body else {
         return Err(TypeError::Unsupported);
     };
@@ -7343,7 +7043,7 @@ fn population_node_type(
         }
         _ => return Err(TypeError::Unsupported),
     };
-    Ok(ValueType::Population(maximum))
+    Ok((member, maximum))
 }
 
 /// The node kind a type-projection refusal's `form` names, decoded by
@@ -8230,6 +7930,7 @@ impl From<PackageRefusal> for RouteTypesRefusal {
 #[doc(hidden)]
 #[allow(missing_docs)]
 pub struct ReaderProjectedNode {
+    population_bound: Option<Box<model::PopulationBound>>,
     pub kind: NodeKind<usize, CheckedLiteral>,
     value_type: ValueType,
     /// Set from the paired row for a slot-walk application; `None` for any
@@ -8265,6 +7966,7 @@ impl ReaderProjectedNode {
     #[implements("FR-940-AC-30")]
     fn leaf(kind: NodeKind<usize, CheckedLiteral>, value_type: ValueType) -> Self {
         Self {
+            population_bound: None,
             kind,
             value_type,
             location: None,
@@ -8290,6 +7992,7 @@ impl ReaderProjectedNode {
 }
 
 struct ReaderFunction {
+    dispatch_refusal: Option<model::DispatchRefusal>,
     node: CheckedNodeId,
     name: String,
     key: NodeKey,
@@ -8435,6 +8138,7 @@ mod order_tests {
                 nested(reference),
             )],
             functions: Vec::new(),
+            dispatch: Vec::new(),
             root: 0,
             selected_function: None,
             selected_function_node: None,
@@ -8723,6 +8427,7 @@ mod select_occurrence_tests {
             nodes: vec![leaf],
             runtime_positions: vec![None],
             functions: Vec::new(),
+            dispatch: Vec::new(),
             root: 0,
             selected_function: None,
             selected_function_node: None,

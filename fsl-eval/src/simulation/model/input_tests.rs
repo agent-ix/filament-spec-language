@@ -55,16 +55,37 @@ mod tests {
         fsl_package::CheckedPackage,
         fsl_semantics::model::intake::ModelPackageInput,
     ) {
-        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-        use fsl_semantics::model::accounting::ModelNormalizationLimits;
-        let parser = fsl_cst::ParserContext::new();
         let packages = fsl_model_intake::package_input([include_bytes!(
             "../../../../examples/config-version/model.semantic-ir.json"
         )
         .as_slice()])
         .unwrap();
+        owner_fixture_with_packages(profiles, extra, packages)
+    }
+
+    pub(super) fn owner_fixture_with_packages(
+        profiles: &str,
+        extra: &str,
+        packages: fsl_semantics::model::intake::ModelPackageInput,
+    ) -> (
+        fsl_package::CheckedPackage,
+        fsl_semantics::model::intake::ModelPackageInput,
+    ) {
+        let checked = owner_fixture_for_model(profiles, extra, "example/config-version", &packages);
+        (checked, packages)
+    }
+
+    pub(super) fn owner_fixture_for_model(
+        profiles: &str,
+        extra: &str,
+        model: &str,
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+    ) -> fsl_package::CheckedPackage {
+        use filament_semantic_value::checking::{CheckMode, CheckingLimits};
+        use fsl_semantics::model::accounting::ModelNormalizationLimits;
+        let parser = fsl_cst::ParserContext::new();
         let text = format!(
-            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\nmodel M = \"example/config-version\";\n{extra}\ninvariant Valid using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
+            "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n{profiles}\nmodel M = \"{model}\";\n{extra}\ninvariant Valid using v on M::ConfigVersion at current {{ self.versionNumber >= 0 }}\n"
         );
         let parsed = fsl_cst::parse(
             &parser,
@@ -78,7 +99,7 @@ mod tests {
         let unit = fsl_forms::build_unit(&parsed).unwrap();
         let models = fsl_semantics::model::intake::admit_unit(
             &unit.selections().models,
-            &packages,
+            packages,
             ModelNormalizationLimits::default(),
         )
         .unwrap();
@@ -96,7 +117,7 @@ mod tests {
             &crate::value::S6aRewardEvaluator,
         )
         .unwrap();
-        (fsl_package::CheckedPackage::link(graph), packages)
+        fsl_package::CheckedPackage::link(graph)
     }
 
     #[trace("FR-531-AC-65", "FR-531-AC-66", "FR-531-AC-69")]

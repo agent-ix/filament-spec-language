@@ -10,7 +10,7 @@ use fsl_analyze::model_check::{
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ModelSimulationRequest, PackageModelInput};
-use fsl_package::AnalysisView;
+use fsl_package::{AnalysisView, BarePackage, CheckedPackage};
 use fsl_replay::{
     check_simulation_certificate, ModelCheckLimits, PackageRefinement, RefinementRead,
     SafetyOutcome, SimulationCertificate, SimulationCertificateRequest, SimulationRefusal,
@@ -18,6 +18,7 @@ use fsl_replay::{
 };
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
+use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::trace;
 
 use crate::ring_world::{RingWorld, Variant, UNLIMITED};
@@ -77,16 +78,47 @@ fn over_package<T>(
     name: &str,
     body: impl FnOnce(&RingWorld, &PackageModelInput<'_>, &PackageRefinement<'_>) -> T,
 ) -> T {
+    with_admitted_package(world.package(), world.packages(), |bare| {
+        let input =
+            PackageModelInput::of(bare, world.packages(), ModelNormalizationLimits::default())
+                .expect("the admitted package model input");
+        let refinement = bare
+            .package()
+            .resolved_graph()
+            .nodes
+            .iter()
+            .filter(|node| node.semantic_form.as_ref() == "refinement")
+            .find_map(|node| {
+                let view = AnalysisView::refinement(bare, &node.node_id).ok()?;
+                fsl_replay::read_package_refinement(
+                    view,
+                    bare,
+                    &input,
+                    fsl_replay::OpenArgumentRows::Refuse,
+                )
+                .ok()
+                .filter(|read| read.name() == name)
+            })
+            .expect("the admitted refinement reads");
+        body(world, &input, &refinement)
+    })
+}
+
+pub(super) fn with_admitted_package<T>(
+    package: &CheckedPackage,
+    packages: &ModelPackageInput,
+    body: impl FnOnce(&BarePackage<'_>) -> T,
+) -> T {
     let emitted = fsl_package::emit(
-        world.package(),
+        package,
         &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
     )
     .expect("the unit emits");
     let read = fsl_package::read_evaluation_emission(
-        world.package(),
+        package,
         &emitted,
         LibraryName::new(emitted.package().name()).expect("the emitted library identity"),
-        world.packages(),
+        packages,
         fsl_package::V2ReadLimits::fixture(),
         fsl_package::EmitLimits::fixture(),
         fsl_package::SourceWitnessSupplier::new(&emitted),
@@ -107,26 +139,7 @@ fn over_package<T>(
             &mut budget,
         )
         .expect("the emitted package identities join");
-    let input = PackageModelInput::of(&bare, world.packages(), ModelNormalizationLimits::default())
-        .expect("the admitted package model input");
-    let refinement = admitted
-        .resolved_graph()
-        .nodes
-        .iter()
-        .filter(|node| node.semantic_form.as_ref() == "refinement")
-        .find_map(|node| {
-            let view = AnalysisView::refinement(&bare, &node.node_id).ok()?;
-            fsl_replay::read_package_refinement(
-                view,
-                &bare,
-                &input,
-                fsl_replay::OpenArgumentRows::Refuse,
-            )
-            .ok()
-            .filter(|read| read.name() == name)
-        })
-        .expect("the admitted refinement reads");
-    body(world, &input, &refinement)
+    body(&bare)
 }
 
 /// The concrete subject's request over the package route's input.

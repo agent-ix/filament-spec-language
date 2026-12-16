@@ -113,17 +113,17 @@ fn artifact_of(name: &str, source: &str) -> DependencyArtifact {
         .expect("equality rows")
         .to_bytes(&admitted)
         .expect("equality bytes");
-    DependencyArtifact {
-        identity: admitted.name().to_owned(),
-        identities: fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
-            .expect("the identity file reads"),
-        equality: fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted)
-            .expect("the equality file reads"),
-        package: Arc::new(admitted),
-        bytes: emission.package().bytes().into(),
-        identity_bytes: identity_bytes.into(),
-        equality_bytes: equality_bytes.into(),
-    }
+    let identities = fsl_package::ReadIdentityRows::read(&identity_bytes, &admitted, &mut budget)
+        .expect("the identity file reads");
+    let equality = fsl_package::ReadEqualityRows::read(&equality_bytes, &admitted)
+        .expect("the equality file reads");
+    DependencyArtifact::from_transport(
+        admitted.name().to_owned(),
+        Arc::new(admitted),
+        emission.package().bytes().into(),
+        (identity_bytes.into(), identities),
+        (equality_bytes.into(), equality),
+    )
 }
 
 /// `artifact`, supplied under the identity `identity` with its bytes unchanged.

@@ -52,9 +52,10 @@ whose state constraint has a refused family, for an unnamed expansion stop.
 10. Retired (staleness check withdrawn; FR-149-AC-9).
 11. Cancel a check between positions, and force an expansion stop that names no
     limit (FR-149-AC-10).
-12. Check the `RegisterHistory` certificate whose positions differ only in
-    history, then the same certificate with one position's history key
-    replaced by another's (FR-149-AC-11).
+12. Produce the `RegisterHistory` certificate whose positions differ only in
+    history from checked source and an admitted package. Independently check
+    each certificate and its variant with one position's history key replaced
+    by another's (FR-149-AC-11).
 
 Tag the tests `#[trace("TC-556", "<AC id>")]`.
 
@@ -74,4 +75,6 @@ Tag the tests `#[trace("TC-556", "<AC id>")]`.
 - Step 9: the locus of FR-149-AC-8; `null` verdict for `PostDiffers`; each kind's members.
 - Step 10: retired.
 - Step 11: `Stopped(Cancelled{source})`; `Stopped(ResourceExhausted)`; each settles V-7.
-- Step 12: `Accepted`; then `Rejected`.
+- Step 12: equal certificates including the history keys. Both routes return
+  `Accepted` for the original and `Rejected` with rule `PostDiffers` for the
+  changed certificate.

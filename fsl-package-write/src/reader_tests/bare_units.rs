@@ -405,21 +405,15 @@ mod tests {
             &mut budget,
         )
         .expect("dependency unit witnesses");
-        let artifacts = [fsl_package_read::dependency_artifact::DependencyArtifact {
-            identity: dependency.name().to_owned(),
-            bytes: dependency_emission.package().bytes().into(),
-            identity_bytes: identities
-                .to_bytes(&dependency)
-                .expect("identity bytes")
-                .into(),
-            equality_bytes: equality
-                .to_bytes(&dependency)
-                .expect("equality bytes")
-                .into(),
-            package: dependency,
-            identities,
-            equality,
-        }];
+        let identity_bytes = identities.to_bytes(&dependency).expect("identity bytes");
+        let equality_bytes = equality.to_bytes(&dependency).expect("equality bytes");
+        let artifacts = [fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
+            dependency.name().to_owned(),
+            dependency,
+            dependency_emission.package().bytes().into(),
+            (identity_bytes.into(), identities),
+            (equality_bytes.into(), equality),
+        )];
         let mut bare = fsl_package_read::bare::BarePackage::new(&admitted)
             .with_dependency_artifacts(&artifacts, &mut budget)
             .expect("the actual dependency artifacts join");

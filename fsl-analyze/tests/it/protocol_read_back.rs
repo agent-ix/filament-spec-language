@@ -236,8 +236,8 @@ fn loop_proof_items_settle_over_the_program_read_back() {
         );
         if !expected.is_empty() {
             assert_eq!(
-                label(&complete.item(0)),
-                *expected,
+                complete.item(0)["record"]["result"].as_str(),
+                Some(*expected),
                 "{case}: {}",
                 complete.document()
             );
@@ -252,14 +252,27 @@ fn loop_proof_items_settle_over_the_program_read_back() {
         );
         if complete.item(0)["record"]["result"] == "refuted" {
             // A refuted item replays its counterexample over the emitted
-            // package, so a unit whose emission only its graph survives ends
-            // `failed` at S6c on the source route. This is an existing source
-            // capability gap the shared front end does not change.
-            assert_eq!(
-                label(&graph_only.item(0)),
-                "failed",
-                "{case} (graph-only): {}",
-                graph_only.document()
+            // package. With only the graph retained, the unavailable emission
+            // keeps its native missing-selection refusal instead of issuing a
+            // proof result from a counterexample that could not be replayed.
+            let item = graph_only.item(0);
+            assert_eq!(item["category"], "refusal", "{case}: {item}");
+            assert_eq!(item["accounting"]["settled_by"], "disposition");
+            assert_eq!(item["record"]["settled_by"], "disposition");
+            assert!(item["record"]["result"].is_null(), "{case}: {item}");
+            let diagnostic = &item["record"]["diagnostic"];
+            assert_eq!(diagnostic["code"], "missing_declaration", "{case}: {item}");
+            assert_eq!(diagnostic["cause"], "missing-selection", "{case}: {item}");
+            let reason = diagnostic["detail"]["reason"]
+                .as_str()
+                .expect("native selection reason");
+            assert!(
+                reason.contains("bounded temporal rule `Unused`"),
+                "{case}: {item}"
+            );
+            assert!(
+                reason.contains("no selected clock configuration"),
+                "{case}: {item}"
             );
             continue;
         }

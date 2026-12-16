@@ -31,7 +31,7 @@ impl TimedReadContext<'_, '_> {
     }
 
     #[implements("FR-940-AC-39", "FR-940-AC-67")]
-    fn node_and_kind<'p>(
+    pub(crate) fn node_and_kind<'p>(
         &self,
         package: &'p BarePackage<'_>,
         key: &filament_exact::NodeKey,

@@ -111,37 +111,94 @@ fn a_monitor_run_applies_the_callers_clocks() {
     );
 }
 
-/// FR-255 Behavior 15: a monitor run refuses an output override and a stage
-/// setting the operation does not expose, naming each.
+/// A monitor refuses an output override, while its supported progress bound
+/// applies to the actual fingerprinted positions of a progressed stream.
 #[test]
+#[trace("FR-255-AC-36", "FR-255-AC-62")]
 fn a_monitor_run_refuses_an_override_it_cannot_apply() {
     let (directory, path) = monitor_request(json!({}));
     let output = directory.path().join("out.json");
-    let limits = std::collections::BTreeMap::from([(Setting::ProgressCoveredPositions, 3)]);
-    for (overrides, member) in [
-        (
-            RequestOverrides {
-                output: Some(&output),
-                ..Default::default()
-            },
-            "output",
-        ),
-        (
-            RequestOverrides {
+    let envelope = refusal(
+        &path,
+        &RequestOverrides {
+            output: Some(&output),
+            ..Default::default()
+        },
+    );
+    assert_eq!(envelope["code"], "invalid-request", "{envelope}");
+    assert!(
+        envelope["message"].as_str().unwrap().contains("output"),
+        "{envelope}"
+    );
+    assert!(!output.exists());
+
+    let profile = "filament.temporal.event-position.false-extension/v1";
+    let clock = json!({"kind": "event_position", "sequence_authority": "steps"});
+    let (_stream_directory, stream_path) = monitor_request(json!({
+        "clocks": {"steps": clock},
+        "trace": {"kind": "progressed", "lower_boundary": "authoritative-origin",
+            "binding": {"profile": profile, "clock": "steps", "parameters": clock}}
+    }));
+    let stream_source = SOURCE
+        .replace("filament.temporal.infinite-trace/v1", profile)
+        .replace(
+            "always holds(s.bins <= 6)",
+            "always[0,9] holds(s.bins <= 6)",
+        );
+    std::fs::write(
+        stream_path.parent().unwrap().join("load.fsl"),
+        stream_source,
+    )
+    .unwrap();
+    let records = [
+        json!({"observation": {"sample": {"bins": {"integer": "1"}}}}),
+        json!({"observation": {"sample": {"bins": {"integer": "2"}}}}),
+        json!({"observation": {"sample": {"bins": {"integer": "3"}}}}),
+        json!({"progress": {"watermark": 2, "completeness": {"complete": {"through": 2}}, "scope": "open", "execution": "open"}}),
+        json!({"end": true}),
+    ];
+    let spelled = records
+        .iter()
+        .map(|record| format!("{record}\n"))
+        .collect::<String>();
+    std::fs::write(stream_path.parent().unwrap().join("records.jsonl"), spelled).unwrap();
+    for bound in [3, 2] {
+        let limits = BTreeMap::from([(Setting::ProgressCoveredPositions, bound)]);
+        let result = run(
+            &stream_path,
+            &RequestOverrides {
                 limits: Some(&limits),
                 ..Default::default()
             },
-            "progress.covered_positions",
-        ),
-    ] {
-        let envelope = refusal(&path, &overrides);
-        assert_eq!(envelope["code"], "invalid-request", "{envelope}");
-        assert!(
-            envelope["message"].as_str().unwrap().contains(member),
-            "{envelope}"
         );
+        let completed = match result {
+            Ok(completed) => completed,
+            Err(error) => panic!(
+                "valid progressed stream with bound {bound}: cause={:?}; envelope={}",
+                error.cause,
+                error.value().unwrap()
+            ),
+        };
+        let document: Value = serde_json::from_str(&completed.value.to_string()).unwrap();
+        if bound == 3 {
+            assert_eq!(completed.exit_code, 0, "{document}");
+            assert_eq!(document["summary"]["records"], 5, "{document}");
+            assert_eq!(document["summary"]["refused"], 0, "{document}");
+        } else {
+            assert_eq!(completed.exit_code, 22, "{document}");
+            let disposition = &document["summary"]["clauses"][0]["disposition"];
+            assert_eq!(
+                disposition["temporal"]["kind"], "progress-limit-reached",
+                "{document}"
+            );
+            assert_eq!(disposition["temporal"]["limit"], "node count", "{document}");
+            assert_eq!(disposition["temporal"]["value"], "2", "{document}");
+            assert_eq!(
+                disposition["temporal"]["setting"], "progress.covered_positions",
+                "{document}"
+            );
+        }
     }
-    assert!(!output.exists());
 }
 
 /// FR-255 Behavior 15: the caller's accounting counter reaches the stream,
