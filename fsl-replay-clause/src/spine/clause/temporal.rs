@@ -1469,6 +1469,7 @@ fn evaluate_sampled(
 
 
 /// Present the one native finite package evaluation through the existing report map.
+#[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
 fn evaluate_finite_sampled(
     request: &PackageSampledRequest<'_>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
@@ -1501,6 +1502,7 @@ fn evaluate_finite_sampled(
 }
 
 /// Keep the original condition/refusal, counterexample and post-diagnostic usage order.
+#[implements("FR-531-AC-76")]
 fn finish_sampled(
     context: &package_window::Context<'_, '_>,
     trace: &TraceInput,

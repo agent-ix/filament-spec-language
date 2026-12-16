@@ -218,6 +218,7 @@ pub fn admit_package_samples(
 
 /// Run the package's original finite samples through its own native evaluator.
 /// Progress, timed and lasso orchestration remains with its existing adapters.
+#[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_package_finite_subject<'a>(
     request: &PackageSampledRequest<'a>,
 ) -> Result<PackageFiniteSubjectRun<'a>, PackageFiniteSubjectRefusal> {
