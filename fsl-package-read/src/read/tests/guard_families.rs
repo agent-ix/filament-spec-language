@@ -136,7 +136,9 @@ fn assert_projection(part: &crate::CheckedGuardPart, wire: &Value) {
 )]
 fn guard_families_reader_preserves_authored_scopes_and_refusals() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
-    let base = guard_family_base(&directory);
+    let base = with_clause_zero_population_groups(read_fixture(
+        &directory.join("positive-guard-families.json"),
+    ));
     let bytes = include_bytes!("../../../../tests/fixtures/guard-families-witness.canonical.json");
     assert_eq!(serde_json::from_slice::<Value>(bytes).unwrap(), base);
     let evidence = fixture_evidence(Some(FIXTURE), &base, &base, &[]);
@@ -266,8 +268,7 @@ fn guard_families_reader_preserves_authored_scopes_and_refusals() {
     assert_eq!(outcomes, (10, 11));
 }
 
-fn guard_family_base(directory: &std::path::Path) -> Value {
-    let mut base = read_fixture(&directory.join("positive-guard-families.json"));
+fn with_clause_zero_population_groups(mut base: Value) -> Value {
     let carrier = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/guard-families-base-bound-carrier-patch.json"
     ))
@@ -280,7 +281,9 @@ fn guard_family_base(directory: &std::path::Path) -> Value {
 #[trace("FR-940-AC-80", "FR-940-AC-67")]
 fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
     let (_fspec, directory, _) = fspec_v2_fixtures();
-    let base = guard_family_base(&directory);
+    let base = with_clause_zero_population_groups(read_fixture(
+        &directory.join("positive-guard-families.json"),
+    ));
     let vectors = read_fixture(
         &directory
             .parent()
@@ -380,7 +383,9 @@ fn guard_families_direct_dense_consumer_names_the_guard_and_construct() {
         checked += 1;
     }
     assert_eq!(checked, 10);
-    let legacy = read_fixture(&directory.join("positive-timed-model-nodes.json"));
+    let legacy = with_clause_zero_population_groups(read_fixture(
+        &directory.join("positive-timed-model-nodes.json"),
+    ));
     let evidence = fixture_evidence(
         Some("fixtures/positive-timed-model-nodes.json"),
         &legacy,
