@@ -7,6 +7,7 @@ use fsl_eval::temporal::ProgressLedger;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
 use fsl_replay_base::shared_wire::LocatedReason;
+use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
 use fsl_replay_spine::spine::call::RunRefusal;
 use fsl_replay_spine::spine::trace_input::TraceInput;
 use fsl_replay_spine::spine::PackageAtomAttributionFailure;
