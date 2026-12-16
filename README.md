@@ -177,16 +177,19 @@ protocol Orders using P over (view: M::WorkflowView) on each (started: M::StartV
 | `filament.temporal.infinite-trace/v1` | temporal rules over unbounded traces (model checking) |
 | `filament.protocol.finite-global/v1` | protocols between roles |
 
-The `1-draft` language is a closed list of capabilities in nine families. FSL
-checks every package against that list.
+The `1-draft` edition has a closed capability catalog organized into nine
+families. FSL checks requested constructs against the selected profile and
+consumer; a capability's presence in the catalog does not by itself mean every
+FSL route implements it.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/capabilities-dark.svg">
-  <img alt="The complete 1-draft language is a closed list of capabilities in nine families: source, types, expressions, temporal, protocol, runtime, backend, evidence and tooling." src="docs/images/capabilities-light.svg">
+  <img alt="The 1-draft capability catalog lists requirements in nine families: source, types, expressions, temporal, protocol, runtime, backend, evidence and tooling. FSL support depends on the selected profile and consumer." src="docs/images/capabilities-light.svg">
 </picture>
 
-**Editions.** Rules use the `1-draft` edition, the complete version-1
-language. `compile` refuses any other edition with `unknown_edition`.
+**Editions.** Rules use the standardized `1-draft` edition. FSL refuses any
+other edition with `unknown_edition`; support for constructs within this edition
+still depends on the selected profile and consumer.
 
 ## Compiler stages
 
@@ -196,7 +199,7 @@ so unchecked input cannot reach an evaluator or backend.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pipeline-dark.svg">
-<img alt="FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. The package goes three ways: to the reference evaluator, to native model checking, or as checked-package/v2 bytes to Contract IR and proof backends. A counterexample from any engine is replayed through the same compiler and evaluator to confirm it." src="docs/images/pipeline-light.svg">
+<img alt="FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v2 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. For supported replay routes, FSL confirms counterexamples by recompiling their source or re-admitting an admitted checked package, then running the reference evaluator." src="docs/images/pipeline-light.svg">
 </picture>
 
 | Stage | Guarantees |
@@ -208,8 +211,8 @@ so unchecked input cannot reach an evaluator or backend.
 | **Checked package** | The checked rules and their dependencies' checked rules, with a package identity and a source map. It can be written as `filament.checked-package/v2` bytes. |
 | **Reference evaluation** | Deterministic, side-effect-free execution against supplied data. Ends in one of the outcomes above. |
 | **Model checking** | In-process engines for temporal and protocol rules: model checking, timed-zone search, schedulability and probabilistic analysis. |
-| **Proof backends** | [Contract IR](https://github.com/agent-ix/filament-contract-ir) reads the v2 bytes. [Contract codegen](https://github.com/agent-ix/filament-contract-codegen) generates code, property tests and bounded proofs from it. |
-| **Replay** | A counterexample from any engine is recompiled from its source and re-run on the reference evaluator. A backend's "violated" result is accepted only if the reference evaluator returns the same outcome. |
+| **Contract consumers** | [Contract IR](https://github.com/agent-ix/filament-contract-ir) reads the v2 bytes. [Contract codegen](https://github.com/agent-ix/filament-contract-codegen) produces outputs for supported targets. The proof harness and Verus generation remain deferred to the IR phase. |
+| **Replay** | Supported replay routes confirm counterexamples from source or an admitted checked package by running the reference evaluator. A backend's "violated" result is accepted only if the reference evaluator returns the same outcome. |
 
 ## Usage
 
@@ -231,12 +234,12 @@ FSL is a set of library crates. The `fsl` command line is built from them in
 | `check` | `<source-path>`, with `--model` for each import | Checks a source and reports its diagnostics. |
 | `compile` | a `native-compile/1` request file | Builds the checked package; `--output` writes it. |
 | `run` | a `native-run/1` request file | Runs a clause or function against data. |
-| `export` | an export request file | Writes an export; `--output` names the file. |
+| `export` | an export request file | Writes a TLA+ or Lean export for the retained targets; `--output` names the file. |
 | `analyze` | a `native-analyze/1` request file | Decides claims with the in-process engines. |
 | `monitor` | a `native-monitor/1` request file and `--input` | Monitors temporal clauses over a record stream. |
 | `prove` | a `native-prove/1` request file | Runs proof providers. |
 | `replay` | a `native-replay/1` request file | Replays a counterexample. |
-| `generate` | a `native-generate/1` request file | Generates artifacts; `--output` names the directory. |
+| `generate` | a `native-generate/1` request file | Generates artifacts when a linked backend supports the selected target; unsupported items retain typed results and produce no artifact. `--output` names the directory. |
 | `inspect` | `--handoff <directory>` | Verifies a checked-package handoff. |
 
 Every verb takes `--format text|json`, and its exit code is one of the
@@ -415,7 +418,7 @@ analyzers. The driver runs the chain. All of them use a set of shared `no_std` l
 | [filament-core-data](https://github.com/agent-ix/filament-core-data) | The model extraction frontend and semantic IR for domain models. | `fsl-model-intake` reads its documents. |
 | [filament-canonical](https://github.com/agent-ix/filament-canonical) | Canonical JSON (RFC 8785). | FSL depends on it. |
 | [filament-contract-ir](https://github.com/agent-ix/filament-contract-ir) | The target-neutral contract model that backends use. | FSL depends on its model crate; IR reads FSL's checked packages. |
-| [filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen) | Generates Rust, property tests, bounded proofs and evidence from contracts. | Depends on FSL to replay counterexamples. |
+| [filament-contract-codegen](https://github.com/agent-ix/filament-contract-codegen) | Generates outputs for supported contract targets. | Depends on FSL to replay counterexamples; the proof harness and Verus generation remain deferred to the IR phase. |
 | [filament-contract-runtime](https://github.com/agent-ix/filament-contract-runtime) | The `no_std` runtime for generated checks. | Used by codegen's output. |
 | [filament-analyze](https://github.com/agent-ix/filament-analyze) | SMT-based consistency and implication checks across contracts. | Works on Contract IR. |
 | [filament-verification-contracts](https://github.com/agent-ix/filament-verification-contracts) | The verification record types the tools exchange. | Used by IR, codegen and the standard. |
