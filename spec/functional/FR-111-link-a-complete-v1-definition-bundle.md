@@ -92,7 +92,7 @@ or the facets) carries no root index: `BundleRefusal::root` is
   `link_bundle` SHALL refuse `invalid_package`/`feature-set-mismatch`,
   naming it.
 - The bundle's capabilities SHALL be the union of the closed definitions'
-  capabilities. If a capability of the closed 176-entry inventory is
+  capabilities. If a capability of the closed 179-entry inventory is
   missing, then `link_bundle` SHALL refuse
   `unknown_required_feature`/`unsupported-feature`; a capability outside
   the inventory SHALL refuse `unknown_required_feature`/`unknown-feature`.
@@ -132,7 +132,7 @@ names the field, its bound, the count reached and its setting
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-111-AC-1 | Roots whose closure covers the nine facets and the 176 capabilities link. The `LinkedBundle` holds every closed definition and the nine facets; `CompleteBundle::validate_known_capabilities` alone refuses an unknown capability in a caller's known-backend set. | Test (TC-491) |
+| FR-111-AC-1 | Roots whose closure covers the nine facets and the 179 capabilities link. The `LinkedBundle` holds every closed definition and the nine facets; `CompleteBundle::validate_known_capabilities` alone refuses an unknown capability in a caller's known-backend set. | Test (TC-491) |
 | FR-111-AC-2 | A root whose identity the catalog lacks, or holds only under another authority, refuses `unknown_profile`/`unsupported-selection`; a root whose identity the catalog holds resolves whatever revision label or bytes the catalog's definition carries; a dependency edge to an absent definition refuses `missing_import`/`missing-selection`. Each refusal names the root's index. | Test (TC-491) |
 | FR-111-AC-3 | Two roots, or a root and a reached definition, selecting one identity under two authorities refuse `ambiguous_declaration`/`conflicting-authority` naming both; a dependency cycle refuses `invalid_package`/`definition-cycle` naming the cycle in path order. | Test (TC-491) |
 | FR-111-AC-4 | Removing the definitions of one facet refuses `invalid_package`/`feature-set-mismatch` naming that facet; removing one capability refuses `unknown_required_feature`/`unsupported-feature`. | Test (TC-491) |

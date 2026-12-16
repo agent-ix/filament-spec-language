@@ -6280,32 +6280,19 @@ impl TypeReader<'_> {
         ) else {
             return Ok(None);
         };
-        self.work(1)?;
-        // Native canonical magnitudes are borrowed by Integer::Ord. The
-        // comparison allocates neither an image nor an inspection worklist.
-        let units = lower
-            .magnitude_bits()
-            .div_ceil(32)
-            .checked_add(upper.magnitude_bits().div_ceil(32))
-            .ok_or_else(|| {
+        integer_interval_using(
+            lower,
+            upper,
+            |units| self.work(units),
+            || {
                 if let Some(native) = self.native_preparation {
                     native.overflow();
                 }
                 if let Some(caller) = self.preparation {
                     caller.overflow();
                 }
-                TypeError::Preparation
-            })?;
-        self.work(usize::try_from(units).map_err(|_| {
-            if let Some(native) = self.native_preparation {
-                native.overflow();
-            }
-            if let Some(caller) = self.preparation {
-                caller.overflow();
-            }
-            TypeError::Preparation
-        })?)?;
-        Ok(filament_exact::IntegerInterval::new(lower, upper).ok())
+            },
+        )
     }
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn bound_member(&self, body: &CheckedTerm, wanted: &str) -> Result<Option<u64>, TypeError> {
@@ -7329,6 +7316,73 @@ fn integer_interval(
 ) -> Option<filament_exact::IntegerInterval> {
     filament_exact::IntegerInterval::new(integer_member(body, lower)?, integer_member(body, upper)?)
         .ok()
+}
+
+fn integer_interval_using(
+    lower: filament_exact::Integer,
+    upper: filament_exact::Integer,
+    work: impl Fn(usize) -> Result<(), TypeError>,
+    overflow: impl FnOnce(),
+) -> Result<Option<filament_exact::IntegerInterval>, TypeError> {
+    work(1)?;
+    // Integer::Ord reads the canonical native limbs without allocating.
+    let Some(units) = lower
+        .magnitude_bits()
+        .div_ceil(32)
+        .checked_add(upper.magnitude_bits().div_ceil(32))
+        .and_then(|units| usize::try_from(units).ok())
+    else {
+        overflow();
+        return Err(TypeError::Preparation);
+    };
+    work(units)?;
+    Ok(filament_exact::IntegerInterval::new(lower, upper).ok())
+}
+
+pub(crate) fn hybrid_range_type_native(
+    node: &CheckedSemanticNodeV2,
+    rational: bool,
+    native: &dyn preparation::native_type::NativeTypeProvision,
+) -> Result<ValueType, TypeError> {
+    let interval = |lower: &str, upper: &str| {
+        let CheckedTerm::Aggregate { members, .. } = &node.body else {
+            return Ok(None);
+        };
+        let integer = |name| -> Result<Option<filament_exact::Integer>, TypeError> {
+            let Some(term) =
+                crate::protocol_view::binding_member_with(members, name, &mut |units| {
+                    native.work(units)
+                })?
+            else {
+                return Ok(None);
+            };
+            Ok(
+                match native.literal_read(term)?.map(|literal| literal.value) {
+                    Some(filament_contract_model::CheckedLiteralValue::Integer(value)) => {
+                        Some(value)
+                    }
+                    _ => None,
+                },
+            )
+        };
+        let (Some(lower), Some(upper)) = (integer(lower)?, integer(upper)?) else {
+            return Ok(None);
+        };
+        integer_interval_using(
+            lower,
+            upper,
+            |units| native.work(units),
+            || native.overflow(),
+        )
+    };
+    if rational {
+        rational_range_type_using(&mut |lower, upper| {
+            native.work(1)?;
+            interval(lower, upper)
+        })
+    } else {
+        integer_range_type_using(interval("min", "max"))
+    }
 }
 
 /// four bounds exact integers.

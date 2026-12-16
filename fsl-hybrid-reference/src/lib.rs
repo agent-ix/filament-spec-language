@@ -64,7 +64,7 @@ impl HybridProvider for ReferenceProvider {
         // The solver's original wall-clock window starts after preparation.
         // During classification the original frontend token still governs.
         let mut resources = model_kernel::Resources::new(&mut meter, cancel, None);
-        match model_kernel::polynomial_class_gap(request.graph, request.model, &mut resources) {
+        match model_kernel::polynomial_class_gap(request.input, &mut resources) {
             Ok(Some(construct)) => HybridAnswer {
                 verdict: HybridVerdict::Unsupported(construct),
                 certificate: None,

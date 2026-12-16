@@ -229,6 +229,37 @@ pub(crate) fn admitted_use_rows<'p, B: VisitFunding>(
     root: &filament_contract_model::CheckedUseLocationRoot,
     budget: &mut B,
 ) -> Result<AdmittedUseRows<'p>, B::Failure> {
+    admitted_use_rows_using(package, budget, |held, _| Ok(held == root))
+}
+
+pub(crate) fn admitted_use_rows_native<'p>(
+    package: &'p CheckedPackageV2,
+    declaration: &CheckedNodeId,
+    occurrence: u64,
+    slot: filament_contract_model::CheckedUseLocationSlot,
+    input: &mut crate::input_preparation::InputPreparation<'_>,
+) -> Result<AdmittedUseRows<'p>, crate::bare_term::ImportedClauseFailure> {
+    use crate::input_preparation::InputPreparationFailure;
+    admitted_use_rows_using(package, input, |held, input| {
+        if held.occurrence != occurrence || held.slot != slot {
+            return Ok(false);
+        }
+        let order = crate::wire_id::compare_node_ids_with(&held.declaration, declaration, input)
+            .map_err(|failure| {
+                input.first_stop().map_or(
+                    InputPreparationFailure::Codec(failure),
+                    InputPreparationFailure::Stop,
+                )
+            })?;
+        Ok(order.is_eq())
+    })
+}
+
+fn admitted_use_rows_using<'p, B: VisitFunding>(
+    package: &'p CheckedPackageV2,
+    budget: &mut B,
+    mut same_root: impl FnMut(&filament_contract_model::CheckedUseLocationRoot, &mut B) -> Result<bool, B::Failure>,
+) -> Result<AdmittedUseRows<'p>, B::Failure> {
     use filament_contract_model::CheckedUseLocationReadError as ReadError;
     let locus = budget.begin("admitted_use_rows")?;
     let all = package
@@ -240,7 +271,7 @@ pub(crate) fn admitted_use_rows<'p, B: VisitFunding>(
     let mut closed = false;
     for (index, row) in all.iter().enumerate() {
         native_row::work(budget, locus, 1)?;
-        if row.root == *root {
+        if same_root(&row.root, budget)? {
             if closed {
                 return Err(OccurrenceSourceRefusal::Use(ReadError::MissingRow).into());
             }

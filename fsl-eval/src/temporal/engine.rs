@@ -1066,7 +1066,10 @@ impl<'a> Evaluator<'a> {
         let (first, limit) = match goal {
             Goal::At(position) => {
                 let at = i128::from(position.index());
-                (at, at + 1)
+                let denied = refused
+                    .as_ref()
+                    .is_some_and(|(denied, bound)| bound.is_some() && *denied <= position);
+                (at, if denied { at } else { at + 1 })
             }
             Goal::Clause => {
                 let limit = match (activation, self.mode) {

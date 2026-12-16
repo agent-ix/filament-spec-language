@@ -309,15 +309,26 @@ fn parse_and_validate(bytes: &[u8]) -> Result<serde_json::Value, (ModelRefusal, 
             diagnostics
                 .iter()
                 .zip(&diagnostic_refusals)
-                .map(|(diagnostic, refusal)| format!(
-                    "{} at {} (owner {}): {} [{} / {}]",
-                    diagnostic.code,
-                    diagnostic.pointer,
-                    diagnostic.owner,
-                    diagnostic.message,
-                    refusal.code.as_str(),
-                    refusal.cause.as_str()
-                ))
+                .map(|(diagnostic, refusal)| {
+                    let message = &diagnostic.message;
+                    let message = match &refusal.cause {
+                        ModelRefusalCause::IntakeMissingDeclaration { reference, .. }
+                            if reference != message =>
+                        {
+                            std::borrow::Cow::Owned(format!("{message} (reference: {reference})"))
+                        }
+                        _ => std::borrow::Cow::Borrowed(message.as_str()),
+                    };
+                    format!(
+                        "{} at {} (owner {}): {} [{} / {}]",
+                        diagnostic.code,
+                        diagnostic.pointer,
+                        diagnostic.owner,
+                        message,
+                        refusal.code.as_str(),
+                        refusal.cause.as_str()
+                    )
+                })
                 .collect::<Vec<_>>()
                 .join("\n")
         );

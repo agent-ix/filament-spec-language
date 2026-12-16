@@ -59,6 +59,7 @@ impl UnavailableSourceModels<'_> {
         keys: &WireGraph,
         consumed: &mut BTreeSet<CheckedNodeId>,
         preparation: &mut InputPreparation<'_>,
+        shared_source_occurrence_checked: bool,
     ) -> Result<bool, BareTimedModelFailure> {
         if !self
             .timed_root_unavailable(root, keys, preparation)
@@ -66,7 +67,12 @@ impl UnavailableSourceModels<'_> {
         {
             return Ok(false);
         }
-        self.consume_timed_root(root, consumed, preparation)?;
+        self.consume_timed_root(
+            root,
+            consumed,
+            preparation,
+            shared_source_occurrence_checked,
+        )?;
         Ok(true)
     }
 
@@ -107,6 +113,7 @@ impl UnavailableSourceModels<'_> {
         root: &TimedModelNodes,
         consumed: &mut BTreeSet<CheckedNodeId>,
         preparation: &mut InputPreparation<'_>,
+        shared_source_occurrence_checked: bool,
     ) -> Result<(), BareTimedModelFailure> {
         let members = std::iter::once(&root.metadata.node_id)
             .chain(std::iter::once(&root.source.metadata.node_id))
@@ -139,7 +146,9 @@ impl UnavailableSourceModels<'_> {
                         })?;
                 }
             }
-            if !consumed.insert(original) {
+            let shared_source =
+                shared_source_occurrence_checked && node == &root.source.metadata.node_id;
+            if !consumed.insert(original) && !shared_source {
                 return Err(BareTimedModelFailure::Unread(node.clone()));
             }
         }

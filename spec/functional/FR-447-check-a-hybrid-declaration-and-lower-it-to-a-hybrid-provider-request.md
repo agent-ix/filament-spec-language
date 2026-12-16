@@ -609,6 +609,26 @@ per-occurrence rows of FSpec FR-322-AC-342 to FR-322-AC-370 and FR-337
 - The rows are sorted with the unit's other clause rows by (NodeId,
   occurrence).
 
+### Selected package execution
+
+Package analysis of a hybrid claim SHALL match its authored name and exact
+claim occurrence under the invocation's input-preparation allowance and
+cancellation. It SHALL follow the selected claim's typed `over` edge, decode
+that model and claim, and admit their complete term closure for package
+execution when it contains no calls. This includes operands evaluation can
+skip. Original preparation stops SHALL propagate before provider entry.
+
+An expression locus SHALL identify the selected construct and operand path
+and carry only an authentic expression occurrence from the same admission.
+For a captured application the selected claim and its semantic visit
+determine that occurrence. For other terms the expression node and exact
+construct region SHALL identify an unambiguous expression occurrence.
+Terms with no authored expression SHALL retain typed absence.
+
+The package route SHALL use the same hybrid item settlement as the source
+route, including FR-450 replay and FR-751's independent certificate checks,
+under the original work limits and cancellation.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |
@@ -632,6 +652,9 @@ per-occurrence rows of FSpec FR-322-AC-342 to FR-322-AC-370 and FR-337
 | FR-447-AC-17 | The request writer writes `SlowEnough`'s item with the member `"requirements": ["hybrid-dynamics"]` beside `"kind": "temporal-satisfaction"`, and writes no `requirements` on the item of a temporal clause over a model without hybrid dynamics in the same unit; with EN-6 and an in-process fixture hybrid provider whose descriptor `dynamics` is `["hybrid"]` both registered, `SlowEnough`'s item routes to the fixture alone and the other item to EN-6 alone, neither settling `ambiguous-backend`; two requests that differ only in `SlowEnough`'s `requirements` have different request identities. | Test (TC-1187) |
 | FR-447-AC-18 | The package of AC-5 holds exactly one `temporal_clause_names` row for `SlowEnough`, keyed by its `temporal_clause` node's NodeId at the ordinal of its `claim` occurrence, with the name `SlowEnough`, and no `temporal_bindings` member; two hybrid claims with equal bodies and different names share one node and carry two rows at distinct ordinals, in (NodeId, occurrence) order. | Test (TC-1328) |
 | FR-447-AC-19 | A unit holding a hybrid claim, a temporal clause with a clock-configured profile and a hyper clause emits one name row per `claim` occurrence of all three and a `temporal_bindings` row only for the clock-configured clause: the hybrid and temporal rows in `temporal_clause_names`, sorted by (NodeId, occurrence), and the hyper clause's row in `claim_names` on its `hyperproperty` node, its body wrapper having no `temporal_clause_names` row (FSpec FR-322-AC-466); the hybrid claim's `claim` occurrence has a name row and no binding row. | Test (TC-1328) |
+
+| FR-447-AC-20 | Braking's selected call-free claim settles from its strict package after source removal, with the same item, witness, replay, certificate and exit as source for the proved, refuted and work-limit cases. An independent ordinary item can run alongside it and an unselected unreadable hybrid claim does not prevent dispatch. A short preparation grant preserves the first unpaid charge and original pre-cancellation is retained, both with zero provider calls. A call in any selected model or claim term, including a skipped operand, prevents package execution of the selection. | Test |
+| FR-447-AC-21 | Two named claims with the same body retain distinct claim ordinals and their own semantic expression visits. A locus from the sibling cannot authenticate the selected expression. A default or bare parameter without an authored expression retains typed absence. Selecting a claim resolves its own admitted model by the typed over edge. | Test |
 
 ## Dependencies
 

@@ -20,6 +20,24 @@ pub(crate) fn package_provision(
     .expect("fixture package dependency closure emits")
 }
 
+pub(crate) fn with_model_certificate_provision<'a>(
+    mut request: fsl_replay::CertificateRequest<'a>,
+    package: &fsl_package::CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+) -> fsl_replay::CertificateRequest<'a> {
+    request.package_provision = Ok(Some(package_provision(package, selections)));
+    request
+}
+
+pub(crate) fn with_protocol_certificate_provision<'a>(
+    mut request: fsl_replay::ProtocolCertificateRequest<'a>,
+    package: &fsl_package::CheckedPackage,
+    selections: &[fsl_package::TemporalClockSelection],
+) -> fsl_replay::ProtocolCertificateRequest<'a> {
+    request.package_provision = Ok(Some(package_provision(package, selections)));
+    request
+}
+
 pub(crate) fn replay_model_trace_with_temporal_selections<P>(
     wire: fsl_replay::ReplayRequestWire,
     subject: &fsl_replay::ModelTraceSubject,

@@ -192,8 +192,8 @@ fn a_context_population_bound_is_preserved_without_reachability() {
             "anchor": {"kind": "handler", "name": "validate"}}},
         "observations": {"current": "spine-snapshot.json"}
     });
-    std::fs::write(directory.path().join("unit.native"), CONTEXT_BOUND).unwrap();
     compile(directory.path(), CONTEXT_BOUND, json!({"models": models}));
+    std::fs::write(directory.path().join("unit.native"), CONTEXT_BOUND).unwrap();
     let source_request = json!({"models": models, "program": {"source": source("unit.native")},
         "clause": clause});
     let package_request = json!({"models": models, "package": {"directory": "handoff"},

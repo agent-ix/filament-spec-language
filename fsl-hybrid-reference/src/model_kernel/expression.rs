@@ -408,10 +408,8 @@ mod tests {
         let mut source = Source::new(&graph);
         let root = source.root(&term);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 8,
-            consumed: 5,
-        };
+        let mut meter = HybridReplayMeter::new(8);
+        meter.consumed = 5;
         let mut resources = Resources {
             meter: &mut meter,
             cancel: &cancel,
@@ -452,10 +450,8 @@ mod tests {
                 let root = source.root(&term);
                 let cancel = Cancel::new();
                 let _counting = cancel.count_charges();
-                let mut meter = HybridReplayMeter {
-                    work_units: 11,
-                    consumed: 7,
-                };
+                let mut meter = HybridReplayMeter::new(11);
+                meter.consumed = 7;
                 let mut resources = Resources {
                     meter: &mut meter,
                     cancel: &cancel,

@@ -889,6 +889,7 @@ fn replay_model_trace_from_package_with_target<
         };
         let payload: &TemporalCounterexample = envelope.family_payload().borrow();
         let (for_deadlock, for_race) = derived_items(payload);
+        let for_time_lock = matches!(payload.kind, CounterexampleKind::TimeLock);
         let invariant_row = input
             .state_clauses()
             .iter()
@@ -897,7 +898,7 @@ fn replay_model_trace_from_package_with_target<
             && (invariant_row.is_some()
                 || for_deadlock
                 || for_race
-                || matches!(payload.kind, CounterexampleKind::TimeLock))
+                || (for_time_lock && request.model_subject_target().is_none()))
         {
             return Err(fault("package-route-replays-no-timed-reading-yet"));
         }
@@ -950,7 +951,7 @@ fn replay_model_trace_from_package_with_target<
         .with_identity_limits(limits.spine.assembly.identity);
         system.cancel_plan_with(cancel);
         poll_cancel(cancel)?;
-        if for_deadlock || for_race || matches!(payload.kind, CounterexampleKind::TimeLock) {
+        if for_deadlock || for_race || for_time_lock {
             // A package-level freedom item over a model subject is anchored at
             // the `model_root` node of a model selection the package records, with
             // the `generated` occurrence 0, as [`resolve_item`] anchors it.
@@ -975,7 +976,16 @@ fn replay_model_trace_from_package_with_target<
                     expected_key: Box::new(expected),
                 }));
             }
-            let (settlement, hints) = settle(&system, payload, None, false)?;
+            let (settlement, hints) = match &subject.timed {
+                Some(reading) if for_time_lock => timed::settle_package_time_lock(
+                    &system,
+                    envelope.clause_node().package(),
+                    reading,
+                    payload,
+                    cancel,
+                )?,
+                _ => settle(&system, payload, None, false)?,
+            };
             return Ok(ModelTraceReplayResult {
                 settlement,
                 hints,
@@ -1207,13 +1217,20 @@ pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
                         meter,
                     });
             let original = match &subject.timed {
-                Some(reading) => timed::settle(
-                    &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
-                    payload,
-                    formula,
-                    &reading.exploration,
-                    cancel,
-                ),
+                Some(reading) => {
+                    let timed = if typed_target && matches!(payload.kind, CounterexampleKind::TimeLock)
+                    {
+                        timed::timed_subject_in_package(
+                            &system,
+                            &reading.model,
+                            envelope.clause_node().package(),
+                            reading.max_clocks,
+                        )?
+                    } else {
+                        timed::timed_subject(&system, &reading.model, reading.max_clocks)?
+                    };
+                    timed::settle(&timed, payload, formula, &reading.exploration, cancel)
+                }
                 None => settle(&system, payload, formula, subject.stutter_closure),
             }
             .map(|(settlement, hints)| ModelTraceReplayResult {
@@ -3202,7 +3219,7 @@ const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
 
 /// The rules of a protocol step.
 pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
-    same_identity: |left, right| left == right,
+    same_identity: vocabulary::same_typed_protocol_step,
     not_enabled: protocol_not_enabled,
     result: protocol_result,
 };

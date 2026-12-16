@@ -217,9 +217,11 @@ impl Route<'_> {
             Self::ProtocolFreedom { .. } | Self::ProtocolAnalysis | Self::SuppliedProtocol(_) => {
                 DeclarationFamily::Protocol
             }
-            Self::Clause { .. } | Self::Deadlock | Self::StateGraph(_) | Self::Hyper(_) => {
-                DeclarationFamily::TemporalTrace
-            }
+            Self::Clause { .. }
+            | Self::Deadlock
+            | Self::TimeLock(_)
+            | Self::StateGraph(_)
+            | Self::Hyper(_) => DeclarationFamily::TemporalTrace,
         }
     }
 }

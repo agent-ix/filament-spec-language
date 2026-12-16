@@ -19,6 +19,12 @@ pub(in crate::command) fn package_run_cause(failure: PackageRunError, package: &
             item: None,
         },
         PackageRunError::Input(refusal) => package_input_refusal(refusal, package),
+        PackageRunError::HybridOccurrenceCount(refusal) => RunCause::AnalyzePackage {
+            code: fsl_foundation::Code::InvalidPackage,
+            cause: Some("invalid-value".to_owned()),
+            pointer: None,
+            message: refusal.to_string(),
+        },
         PackageRunError::ClauseBuild { node, refusal } => package_clause_refusal(node, *refusal),
         PackageRunError::SourceOperationEffect(refusal) => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidPackage,
