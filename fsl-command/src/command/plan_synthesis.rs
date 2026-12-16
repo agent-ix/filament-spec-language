@@ -340,22 +340,7 @@ pub(super) fn run(
                     population,
                     count,
                     maximum,
-                } => RunCause::SynthesisSnapshot {
-                    file: initial.to_owned(),
-                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                        catalog: filament_semantic_value::catalog::CatalogCode::new(
-                            "cardinality_out_of_bound",
-                            "above-maximum",
-                        ),
-                        fields: std::collections::BTreeMap::from([
-                            ("population", population.to_string()),
-                            ("count", count.to_string()),
-                            ("maximum", maximum.to_string()),
-                        ]),
-                        path: Vec::new(),
-                        kernel: None,
-                    }),
-                },
+                } => population_bound_failure(initial, population, count, maximum),
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                     | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
@@ -567,6 +552,10 @@ pub(super) fn run_package(
                 PlanExecutionError::Model(PlanModelError::Admission(original)) => pending(
                     fsl_eval::simulation::model::PendingPackageForm::Model(original),
                 ),
+                PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
+                    population, count, maximum,
+                }) => population_bound_failure(initial, population, count, maximum),
+                PlanExecutionError::Model(PlanModelError::InitialExpansion(original)) => plan_failure(original),
                 PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::PackageInput(original)))
                 | PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::PackageInput(original))) => pending(*original),
                 PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::PackagePolicy(original))) => {
@@ -597,6 +586,30 @@ pub(super) fn run_package(
         )),
     ).map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
+}
+
+#[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
+fn population_bound_failure(
+    initial: &str,
+    population: impl std::fmt::Display,
+    count: usize,
+    maximum: u64,
+) -> RunCause {
+    RunCause::SynthesisSnapshot {
+        file: initial.to_owned(),
+        record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+            catalog: filament_semantic_value::catalog::CatalogCode::new(
+                "cardinality_out_of_bound", "above-maximum",
+            ),
+            fields: std::collections::BTreeMap::from([
+                ("population", population.to_string()),
+                ("count", count.to_string()),
+                ("maximum", maximum.to_string()),
+            ]),
+            path: Vec::new(),
+            kernel: None,
+        }),
+    }
 }
 
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
@@ -817,7 +830,24 @@ fn source_failure(
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
 #[implements("FR-259-AC-7")]
 fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
+    use fsl_eval::{automaton::PolicyStateError, simulation::model::ModelKeyError};
     let error = match error {
+        PlanSearchError::RuleStopped(stop) if matches!(
+            stop.as_ref(),
+            RuleStop::NativePolicy(PolicyStateError::NativeKey(
+                ModelKeyError::Transition(_) | ModelKeyError::TransitionIdentity(_)
+            ))
+        ) => {
+            return match *stop {
+                RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::Transition(original))) => {
+                    RunCause::PlanTransition(original)
+                }
+                RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::TransitionIdentity(original))) => {
+                    RunCause::PlanTransitionIdentity(original)
+                }
+                _ => unreachable!("the prior guard selects a native transition refusal"),
+            };
+        }
         PlanSearchError::Encoding(original) => return RunCause::PlanEncoding(original),
         PlanSearchError::NativeKeyStorage(original) => return storage_failure(original),
         PlanSearchError::RuleStopped(stop) if matches!(stop.as_ref(), RuleStop::NativeCopy(_)) => {

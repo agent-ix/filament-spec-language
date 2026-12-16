@@ -875,6 +875,12 @@ pub enum RunCause {
     /// The original state or policy identity encoder stopped during planning.
     #[error(transparent)]
     PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal),
+    /// The original plan transition constructor and its exact input site.
+    #[error(transparent)]
+    PlanTransition(filament_semantic_value::model_transition::InvalidModelTransition),
+    /// The original operation identity refusal after transition construction.
+    #[error(transparent)]
+    PlanTransitionIdentity(filament_semantic_value::semantic_node::IdentityRefusal),
     /// A native plan buffer's requested layout is not representable.
     #[error("resource_exhausted/reservation-size-overflow: {requested} bytes")]
     PlanStorageCapacity {
@@ -1518,6 +1524,34 @@ impl From<ir::Diagnostic> for RunCause {
 }
 
 impl RunCause {
+    #[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
+    fn plan_transition_catalog(&self) -> Option<filament_semantic_value::catalog::CatalogCode> {
+        use fsl_foundation::budget::{identity_code, transition_code};
+        match self {
+            Self::PlanTransition(original) => Some(transition_code(original)),
+            Self::PlanTransitionIdentity(original) => Some(identity_code(original)),
+            _ => None,
+        }
+    }
+
+    #[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
+    fn plan_transition_details(&self) -> serde_json::Result<Option<serde_json::Map<String, serde_json::Value>>> {
+        use fsl_foundation::budget::{identity_details, transition_details};
+        let details = match self {
+            Self::PlanTransition(original) => {
+                let details = transition_details(original)
+                    .map_err(<serde_json::Error as serde::ser::Error>::custom)?;
+                serde_json::to_value(details)?
+            }
+            Self::PlanTransitionIdentity(original) => serde_json::to_value(identity_details(original))?,
+            _ => return Ok(None),
+        };
+        match details {
+            serde_json::Value::Object(fields) => Ok(Some(fields)),
+            _ => Err(<serde_json::Error as serde::ser::Error>::custom("native transition details are an object")),
+        }
+    }
+
     // The boxed `#[source]` payloads are `Pin<Box<T>>`, not `Box<T>`: `Box<T>`
     // is itself an `Error`, so `source()` would yield the box. `Pin<Box<T>>`
     // is not, so `source()` yields the `T` that callers downcast to.
@@ -1561,6 +1595,10 @@ impl RunCause {
     #[implements("FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::PlanTransition(_) | Self::PlanTransitionIdentity(_) => self
+                .plan_transition_catalog()
+                .and_then(|code| Code::from_code(code.code()))
+                .unwrap_or(Code::InvalidRuntimeInput),
             Self::PlanEncoding(original) => match original {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(_) => Code::StageLimitExceeded,
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { .. } => {
@@ -2137,6 +2175,15 @@ impl RunError {
 
         let operation = self.operation;
         match &self.cause {
+            RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => {
+                let code = self.cause.plan_transition_catalog().expect("typed transition refusal");
+                let details = self.cause.plan_transition_details().expect("typed fields fit native wire");
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(
+                        Some(code.cause()), code.code(), None, self.outcome_message(),
+                    ).with_details(details),
+                ])
+            }
             RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(limit)) => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(

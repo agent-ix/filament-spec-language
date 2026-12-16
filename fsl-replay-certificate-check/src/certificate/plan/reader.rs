@@ -740,7 +740,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     ) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
         let timed = self.timed.as_ref()?;
         if self.has_probability
-            || (!self.goal_reads_time && !self
+            || (!self.minimizes_elapsed() && !self.goal_reads_time && !self
                 .policies
                 .iter()
                 .any(|node| node.clause().profile() == TemporalProfile::Timed))

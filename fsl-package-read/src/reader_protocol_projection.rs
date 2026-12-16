@@ -2469,6 +2469,25 @@ impl<'wire> BareWalker<'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-1013-AC-2", "FR-940-AC-67")]
+    pub(crate) fn plan_population_descriptor_with(
+        &self,
+        declaration: &CheckedNodeId,
+        caller: &dyn ReaderProvision,
+    ) -> Result<(ValueType, Option<u64>), crate::BareProtocolPreparationError> {
+        let mut types = self.index.types();
+        types.set_preparation(Some(caller));
+        population_descriptor(&types, declaration).map_err(|original| {
+            let error = match original {
+                TypeError::Preparation => BuildError::Preparation,
+                TypeError::Fault(original) => BuildError::Fault(original),
+                TypeError::Unsupported => BuildError::Fault(fault("checked-plan-population-bound-is-shaped")),
+            };
+            self.preparation_failure(error, caller)
+        })
+    }
+
+    #[implements("FR-226-AC-13")]
     fn preparation_failure(
         &self,
         original: BuildError,

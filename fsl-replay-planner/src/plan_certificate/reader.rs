@@ -728,10 +728,11 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     }
 
     /// The original dense native subject selected by the admitted plan.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
     pub fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
         let timed = self.timed.as_ref()?;
         if self.has_probability
-            || (!self.goal_reads_time && !self
+            || (!self.minimizes_elapsed() && !self.goal_reads_time && !self
                 .policies
                 .iter()
                 .any(|node| node.clause().profile() == TemporalProfile::Timed))

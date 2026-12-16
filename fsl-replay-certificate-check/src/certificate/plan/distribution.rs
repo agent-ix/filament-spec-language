@@ -248,7 +248,8 @@ pub(crate) fn actions_at(
     if let Some((state, clause)) = undecided {
         return Err(AdvanceError::Undecided { state, clause });
     }
-    Ok(actions)
+    fsl_eval::automaton::retain_complete_plan_actions(system, actions)
+        .map_err(AdvanceError::Invocation)
 }
 
 pub(crate) fn common_actions(

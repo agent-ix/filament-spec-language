@@ -354,6 +354,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 }
             },
         ),
+        RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => (
+            types::Stage::Native(fsl_foundation::Phase::Evaluate),
+            error.cause.plan_transition_details()?.map_or(types::Details::Empty {}, types::Details::Object),
+        ),
         RunCause::PlanStorageCapacity { requested } => (
             types::Stage::Native(fsl_foundation::Phase::Evaluate),
             types::Details::Object(serde_json::Map::from_iter([(
@@ -812,7 +816,8 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     let mut failure = types::Failure {
         format: types::Format::RunResult,
         stage,
-        code: error.cause.code().as_str(),
+        code: error.cause.plan_transition_catalog()
+            .map_or_else(|| error.cause.code().as_str(), |original| original.code()),
         cause: match &error.cause {
             _ if let Some(owner) = owner_diagnostic => owner.cause(),
             // FSpec FR-500 "One edition": every route's edition refusal has
@@ -822,6 +827,8 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => error.cause
+                .plan_transition_catalog().map(|original| original.cause()),
             RunCause::PlanEncoding(original) => Some(match original {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                     limit.kind().catalog_cause()

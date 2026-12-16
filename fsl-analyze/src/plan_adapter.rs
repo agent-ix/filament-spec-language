@@ -767,6 +767,24 @@ pub fn execute_package_plan_with<'a, T, E>(
     })?;
     let time = owner.plan_time_source(projected);
     let plan = owner.admit_plan_shape(projected, view, &system, time).map_err(pending)?;
+    let bounds = projected.population_bounds();
+    if !bounds.is_empty() {
+        let initial = system.try_initial().map_err(|original| {
+            PlanRenderFailure::analysis(PlanModelError::InitialExpansion(
+                PlanSearchError::Expansion(Box::new(original)),
+            ))
+        })?;
+        if let Some((population, count, maximum)) = system
+            .violated_plan_population_bound(plan.shape(), bounds, &initial)
+            .map_err(state_stop)?
+        {
+            return Err(PlanRenderFailure::analysis(PlanModelError::PopulationOutOfBound {
+                population: PopulationName::decode(population.field().to_owned()),
+                count,
+                maximum,
+            }));
+        }
+    }
     let bare = owner.package();
     let package = bare.package();
     let mut selected = Vec::new();

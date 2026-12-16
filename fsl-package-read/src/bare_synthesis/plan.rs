@@ -411,6 +411,9 @@ impl BarePackage<'_> {
                     })
                 }
             };
+            let population_bounds = read_plan_population_bounds(
+                self, &node.body, graph, &walker, &admission, &caller, malformed,
+            )?;
             // Acquire only the actual new outgoing owner reference; the
             // admitted package's immutable backing remains the same owner.
             caller.storage(std::mem::size_of::<std::sync::Arc<()>>())?;
@@ -423,6 +426,7 @@ impl BarePackage<'_> {
                 plan_type: Some(candidate_type),
                 grammar: Some(grammar),
                 grammar_node: Some(grammar_node),
+                population_bounds,
                 owner: self.owner(),
             })
         })();
@@ -439,6 +443,75 @@ impl BarePackage<'_> {
             None => projected.map_err(PlanSynthesisReadFailure::Projection),
         }
     }
+}
+
+#[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4", "FR-940-AC-67")]
+fn read_plan_population_bounds(
+    bare: &BarePackage<'_>,
+    body: &filament_contract_model::CheckedTerm,
+    graph: &WireGraph,
+    walker: &BareWalker<'_>,
+    admission: &SlotAdmission<'_>,
+    caller: &NativeExpressionCaller<'_, '_, '_>,
+    malformed: impl Fn() -> SlotFailure,
+) -> Result<Vec<(filament_checked::key::DeclarationKey, u64)>, SlotFailure> {
+    use filament_checked::key::DeclarationKey;
+    use filament_contract_model::{CheckedTerm, RelationForm};
+
+    let mut bounds = Vec::new();
+    let Some(bounds_term) = admission.group(body, "population_bounds")? else {
+        return Ok(bounds);
+    };
+    let CheckedTerm::Aggregate { members, .. } = bounds_term else {
+        return Err(malformed());
+    };
+    let package = bare.package();
+    let mut pairs = members.chunks_exact(2);
+    if !pairs.remainder().is_empty() {
+        return Err(malformed());
+    }
+    for (index, pair) in pairs.by_ref().enumerate() {
+        admission.work(1)?;
+        let declared = reference(&pair[0]).ok_or_else(&malformed)?;
+        let domain = reference(&pair[1]).ok_or_else(&malformed)?;
+        if caller.node_kind(package, declared)?
+            != Some(CheckedNodeKind::Relation(RelationForm::Population))
+            || caller.node_kind(package, domain)?
+                != Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::ModelPopulation))
+        {
+            return Err(malformed());
+        }
+        for previous in members[..index * 2].chunks_exact(2) {
+            let previous = reference(&previous[0]).ok_or_else(&malformed)?;
+            if caller.compare_ids(previous, declared)?.is_eq() {
+                return Err(malformed());
+            }
+        }
+        let declared = caller.key(graph, declared)?;
+        let (original, catalog_members) = bare.population_types_with(&declared, caller)?
+            .ok_or_else(&malformed)?;
+        let (member, maximum) = admission.map_projection_result(
+            walker.plan_population_descriptor_with(domain, caller),
+        )?;
+        let (ValueType::Reference(member), Some(maximum)) = (&member, maximum) else {
+            return Err(malformed());
+        };
+        let mut agreed = false;
+        for original_member in catalog_members {
+            if caller.effective_equal(original_member, member)? {
+                agreed = true;
+                break;
+            }
+        }
+        if !agreed {
+            return Err(malformed());
+        }
+        admission.push(&mut bounds, (DeclarationKey {
+            package: caller.text(&original.package)?,
+            node: caller.text(&original.node)?,
+        }, maximum))?;
+    }
+    Ok(bounds)
 }
 
 fn malformed(admission: &SlotAdmission<'_>, selected: &filament_exact::NodeKey) -> SlotFailure {

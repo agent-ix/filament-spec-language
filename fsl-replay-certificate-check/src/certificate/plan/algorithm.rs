@@ -262,9 +262,12 @@ pub(crate) fn check<R: PlanRules>(
     for (index, entry) in entries.iter().enumerate() {
         let (states, steps) = prefix(entries, index);
         let value = if !lengths.contains(entry.key.depth) {
+            if !entry.timed_cells.is_empty() {
+                return reject(CertificateRule::Closure, index);
+            }
             None
         } else if timed {
-            timed_value(
+            let Some(value) = timed_value(
                 system,
                 rules,
                 certificate.objective,
@@ -274,7 +277,10 @@ pub(crate) fn check<R: PlanRules>(
                 &mut meter,
                 limits,
                 cancel,
-            )?
+            )? else {
+                return reject(CertificateRule::Closure, index);
+            };
+            value
         } else if goal_holds(rules, &states, &steps, &entry.monitors, &entry.scenarios)? {
             objective_value(
                 rules,
@@ -1075,7 +1081,7 @@ fn timed_value<R: PlanRules>(
     meter: &mut CheckMeter<'_>,
     limits: PlanSearchLimits,
     cancel: &Cancel,
-) -> Result<Option<Rational>, PlanStopCause> {
+) -> Result<Option<Option<Rational>>, PlanStopCause> {
     use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
     let view = PlanView {
         states,
@@ -1085,7 +1091,7 @@ fn timed_value<R: PlanRules>(
     };
     let bounds = rules.timed_goal_bounds().map_err(stop_cause)?;
     if bounds.is_empty() && !rules.goal(&view).map_err(stop_cause)? {
-        return Ok(None);
+        return Ok(entry.timed_cells.is_empty().then_some(None));
     }
     let bad = || {
         stop_cause(
@@ -1107,7 +1113,7 @@ fn timed_value<R: PlanRules>(
         .map_err(stop_cause)?;
     let timed = rules.dense_timed_system().ok_or_else(bad)?;
     let minimizes_elapsed = rules.minimizes_elapsed();
-    let schedules = super::timed_regions::schedules(
+    let Some(schedules) = super::timed_regions::schedules(
         system,
         cancel,
         timed,
@@ -1116,8 +1122,11 @@ fn timed_value<R: PlanRules>(
         &mut words,
         minimizes_elapsed,
         &bounds,
+        &entry.timed_cells,
     )
-    .map_err(|original| stop_cause(original.into()))?;
+    .map_err(|original| stop_cause(original.into()))? else {
+        return Ok(None);
+    };
     let mut best = None;
     for (delays, elapsed, _) in schedules {
         meter.charge()?;
@@ -1158,7 +1167,7 @@ fn timed_value<R: PlanRules>(
             best = Some(value);
         }
     }
-    Ok(best)
+    Ok(Some(best))
 }
 
 /// The representative prefix of entry `index`, read from the entries. The

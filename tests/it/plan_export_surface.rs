@@ -2612,6 +2612,51 @@ fn probabilistic_plans_compute_exact_probabilities() {
     );
 }
 
+/// A positive draw can be disabled even though another draw of its action
+/// completes. Closure cannot keep the resulting partial support.
+#[test]
+#[trace("FR-1012-AC-5", "FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn a_probabilistic_plan_cannot_schedule_only_its_enabled_draws() {
+    let (exit, document) = fixture(
+        "probabilistic-try",
+        &|unit| {
+            unit.replace("type Lengths = Int[1, 2]", "type Lengths = Int[1, 1]")
+                .replace("post Try using", "pre OnlyTrue using p on M::Device::try { ok }\npost Try using")
+                .replace(
+                    "satisfies { Reach.final.done }",
+                    "satisfies { Reach.final.done and forall(s in Reach.steps: s.operation = M::Op::try) }",
+                )
+        },
+        json!({}),
+    );
+    let outcome = &document["synthesis"];
+    assert_eq!(exit, 10, "{document}");
+    assert_eq!(outcome["status"], "infeasible", "{document}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+    assert!(outcome["plan"].is_null(), "{document}");
+}
+
+/// The cut's final state has a finite native clock invariant. Its terminal
+/// stutter cannot supply a time-divergent policy behavior.
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-19")]
+fn a_dense_plan_cannot_stutter_in_a_native_time_locked_state() {
+    let (exit, document) = fixture(
+        "timed-go",
+        &|unit| {
+            unit.replacen("model M", "profile timing_policy = \"filament.temporal.timed/v1\";\nmodel M", 1)
+                + "\ninvariant ClockLimit using p on M::Machine at current { self.x <= 2 s }\n\
+                   temporal Hold using timing_policy over (c: M::Machine) clock \"model-time\" on origin { eventually[2 s,2 s] holds(c.done) }"
+        },
+        json!({"policy":["Hold"]}),
+    );
+    let outcome = &document["synthesis"];
+    assert_eq!(exit, 10, "{document}");
+    assert_eq!(outcome["status"], "infeasible", "{document}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+    assert!(outcome["plan"].is_null(), "{document}");
+}
+
 /// Every stochastic outcome advances the original policy after preparation;
 /// native replay and the independent closure checker keep that same rule.
 #[test]

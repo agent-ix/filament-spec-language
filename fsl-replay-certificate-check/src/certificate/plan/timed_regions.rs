@@ -11,6 +11,8 @@ use fsl_eval::automaton::{
 use fsl_eval::simulation::model::{
     native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedState, TimedSystem,
 };
+use crate::plan_certificate_transport::TimedCertificateCell;
+use ix_trace_rs::implements;
 
 use crate::certificate::zone::{Zone, ZoneError};
 
@@ -28,6 +30,32 @@ impl PlanZones<'_, '_> {
             Zone::universe_with_budget(dim, admission, cancel)
         })?;
         zone.map_err(|error| PolicyStateError::NativeKey(error).into())
+    }
+
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    fn reads_cell(&self, zone: &Zone<Integer>, rejects: bool, claim: &TimedCertificateCell) -> Result<bool, PlanRegionFailure> {
+        let dim = zone.dim();
+        if claim.1 != rejects || dim.checked_mul(dim) != Some(claim.0.len()) {
+            return Ok(false);
+        }
+        for (index, claimed) in claim.0.iter().enumerate() {
+            let actual = self.bound(zone, index / dim, index % dim)?;
+            match (actual, claimed) {
+                (None, None) => {}
+                (Some((actual, strict)), Some((expected, expected_strict))) if strict == *expected_strict => {
+                    let same = fund_plan_matrix(self.system, |admission, _| {
+                        admission.integer(expected)?;
+                        admission.work(expected.magnitude_bits().min(actual.magnitude_bits()).div_ceil(32).max(1))?;
+                        Ok::<_, filament_exact::ReservationDenied>(actual == *expected)
+                    })?.map_err(|_| PolicyStateError::Invalid)?;
+                    if !same {
+                        return Ok(false);
+                    }
+                }
+                _ => return Ok(false),
+            }
+        }
+        Ok(true)
     }
 
     fn bound(
@@ -228,6 +256,7 @@ fn broken() -> PlanRegionFailure {
     .into()
 }
 
+#[implements("FR-1012-AC-18", "FR-1012-AC-19")]
 pub(super) fn schedules<'a>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
@@ -237,7 +266,8 @@ pub(super) fn schedules<'a>(
     words: &mut [(TimedClaim, Vec<Letter>)],
     minimize_elapsed: bool,
     goals: &[(bool, Rational)],
-) -> Result<Vec<(Vec<Rational>, Rational, bool)>, PlanRegionFailure> {
+    claimed: &[TimedCertificateCell],
+) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
     })?;
@@ -257,10 +287,12 @@ pub(super) fn schedules<'a>(
         }
     }
     let Some(initial) = matched else {
-        return Ok(Vec::new());
+        return Ok(claimed.is_empty().then(Vec::new));
     };
     let (scale, expiry) = plan_clock_grid(timed, words, goals.iter().map(|(_, bound)| bound))?;
     let mut retained = Vec::new();
+    let mut seen = 0usize;
+    let mut agrees = true;
     let mut owner = PlanZones {
         system,
         cancel,
@@ -277,6 +309,13 @@ pub(super) fn schedules<'a>(
         expiry,
         goals,
         |owner, zone, rejects| {
+            if agrees {
+                agrees = match claimed.get(seen) {
+                    Some(record) => owner.reads_cell(&zone, rejects, record)?,
+                    None => false,
+                };
+                seen = seen.checked_add(1).ok_or_else(capacity)?;
+            }
             if !rejects {
                 let witness = owner.witness(zone, minimize_elapsed)?;
                 owner.reserve(&mut retained, 1)?;
@@ -285,5 +324,5 @@ pub(super) fn schedules<'a>(
             Ok(())
         },
     )?;
-    Ok(retained)
+    Ok((agrees && seen == claimed.len()).then_some(retained))
 }

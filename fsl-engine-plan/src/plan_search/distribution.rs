@@ -235,7 +235,8 @@ pub(crate) fn actions_at<R, O: PlanOperations<R>>(
     if undecided {
         return Err(AdvanceError::Undecided);
     }
-    Ok(actions)
+    fsl_eval::automaton::retain_complete_plan_actions(system, actions)
+        .map_err(AdvanceError::Invocation)
 }
 
 pub(crate) fn common_actions<R, O: PlanOperations<R>>(

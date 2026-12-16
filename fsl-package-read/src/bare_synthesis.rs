@@ -62,9 +62,16 @@ pub struct BareSynthesis {
     plan_type: Option<ValueType>,
     grammar: Option<EffectiveId>,
     grammar_node: Option<NodeKey>,
+    population_bounds: Vec<(filament_checked::key::DeclarationKey, u64)>,
 }
 
 impl BareSynthesis {
+    /// Authored bounds in the selected plan's original author-label order.
+    #[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
+    pub fn population_bounds(&self) -> &[(filament_checked::key::DeclarationKey, u64)] {
+        &self.population_bounds
+    }
+
     /// The original candidate's checked plan record type.
     pub fn plan_type(&self) -> Option<&ValueType> {
         self.plan_type.as_ref()
@@ -235,6 +242,7 @@ impl BarePackage<'_> {
             plan_type: None,
             grammar: None,
             grammar_node: None,
+            population_bounds: Vec::new(),
         })
     }
 }

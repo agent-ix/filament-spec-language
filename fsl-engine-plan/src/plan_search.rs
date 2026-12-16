@@ -416,6 +416,7 @@ pub(crate) struct Node<K, S> {
     /// and holds.
     pub(crate) goal: Option<Rational>,
     timed_witness: Option<TimedWitness<K, S>>,
+    timed_cells: Vec<fsl_replay_base::plan_certificate_transport::TimedCertificateCell>,
     /// Successor records in step order: step, successor node index and the
     /// step's cost (zero for a general objective).
     pub(crate) successors: Vec<(S, usize, Rational)>,
@@ -780,6 +781,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             prefix: Vec::new(),
             goal: None,
             timed_witness: None,
+            timed_cells: Vec::new(),
             successors: Vec::new(),
             expanded: false,
         });
@@ -1155,6 +1157,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     #[implements("FR-262-AC-14")]
     #[implements("FR-090-AC-27")]
+    #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
     fn actions_at(
         &mut self,
         state: &ModelSimState,
@@ -1245,7 +1248,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         if let Some(stop) = stopped {
             return Err(stop);
         }
-        Ok(Some(actions))
+        fsl_eval::automaton::retain_complete_plan_actions(system, actions)
+            .map(Some)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop.into())))
     }
 
     fn candidate_stop(
@@ -1539,6 +1544,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             prefix,
             goal: None,
             timed_witness: None,
+            timed_cells: Vec::new(),
             successors: Vec::new(),
             expanded: false,
         });
@@ -1679,7 +1685,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         let timed = self.ops.dense_timed_system(self.rules).ok_or_else(bad)?;
         let minimizes_elapsed = self.ops.minimizes_elapsed(self.rules);
-        let schedules = timed_regions::schedules(
+        let (schedules, cells) = timed_regions::schedules(
             self.system,
             self.request.cancel,
             timed,
@@ -1690,6 +1696,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             &bounds,
         )
         .map_err(timed_stop)?;
+        self.nodes[index].timed_cells = cells;
         for (delays, elapsed, attained) in schedules {
             let mut retained = Vec::new();
             grow_policy_storage(

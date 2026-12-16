@@ -259,3 +259,86 @@ fn an_unused_authored_plan_bound_refuses_the_same_source_and_package_snapshot() 
     assert_eq!(package_result.1["cause"], "above-maximum");
     assert!(package_result.1.get("synthesis").is_none());
 }
+
+/// The strict package's independent checker must see the dense successor
+/// cells, and original replay must reject a native-valid delay that
+/// violates the selected policy.
+#[test]
+#[trace("FR-755-AC-2", "FR-755-AC-4", "FR-1012-AC-17", "FR-1012-AC-18", "FR-1012-AC-20")]
+fn a_strict_package_cannot_certify_a_missing_delay_cell_or_replay_the_wrong_delay() {
+    use fsl_analyze::plan_search::PlanFault;
+    use fsl_command::command::{run, RunRequest};
+
+    for (deadline, baseline, demoted) in [(2, "optimal", "feasible"), (0, "infeasible", "incomplete")] {
+        let formula = format!(
+            "always[0 s,1 s] holds(not c.done) and eventually[{deadline} s,{deadline} s] holds(c.done)",
+        );
+        let (directory, unit, models, synthesis) = timed_plan_request(GO_MODEL, &formula, "on origin", 1);
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let request = json!({"models":models, "package":{"directory":"handoff"}, "synthesis":synthesis});
+        let (_, control) = super::run(directory.path(), request);
+        assert_eq!(control["synthesis"]["status"], baseline, "{control}");
+        assert_eq!(control["synthesis"]["certificate"]["outcome"], "accepted", "{control}");
+
+        let path = directory.path().join("request.json");
+        let dropped = run(&RunRequest {
+            plan_fault: Some(&PlanFault::DropSuccessor { entry: 1, successor: 0 }),
+            ..RunRequest::new(&path, &crate::negotiation::Fr290)
+        }).expect("a rejected proof still returns its plan outcome");
+        let document: Value = serde_json::from_str(&dropped.value.to_string()).unwrap();
+        let outcome = &document["synthesis"];
+        assert_eq!(outcome["status"], demoted, "{document}");
+        assert_eq!(outcome["certificate"]["outcome"], "rejected", "{document}");
+        assert_eq!(outcome["certificate"]["rule"], "closure", "{document}");
+        assert_eq!(outcome["certificate"]["entry"], 1, "{document}");
+
+        if deadline == 2 {
+            let result = run(&RunRequest {
+                plan_fault: Some(&PlanFault::ReportPlan(vec!["go".to_owned()])),
+                ..RunRequest::new(&path, &crate::negotiation::Fr290)
+            });
+            let failure = result.err().expect("delay zero is native-valid but violates the policy");
+            let failure = failure.value().unwrap();
+            assert_eq!(failure["cause"], "replay-failed", "{failure}");
+            assert!(failure.get("synthesis").is_none(), "{failure}");
+        }
+    }
+}
+
+/// The original native identity ceiling reaches the actual long operation
+/// constructor even when the snapshot and structural package read fit.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-20")]
+fn a_strict_package_plan_keeps_the_original_operation_identity_refusal() {
+    use fsl_command::command::{run, RequestOverrides, RunRequest};
+    use fsl_foundation::Setting;
+
+    let operation = "reach".repeat(128);
+    let model = GO_MODEL.replace("operation go()", &format!("operation {operation}()"));
+    let (directory, unit, models, mut synthesis) = timed_plan_request(&model, "holds(c.done)", "on origin", 1);
+    synthesis.as_object_mut().unwrap().remove("policy");
+    compile(directory.path(), &unit, json!({"models":models}));
+    assert!(!directory.path().join("unit.native").exists());
+    let request = json!({"models":models, "package":{"directory":"handoff"}, "synthesis":synthesis});
+    let (exit, control) = super::run(directory.path(), request);
+    assert_eq!(exit, 0, "{control}");
+    assert_eq!(control["synthesis"]["plan"]["steps"][0]["operation"], operation);
+
+    let path = directory.path().join("request.json");
+    let limits = std::collections::BTreeMap::from([(Setting::IdentityInputBytes, 512)]);
+    let denial = run(&RunRequest {
+        overrides: RequestOverrides { limits: Some(&limits), ..RequestOverrides::default() },
+        ..RunRequest::new(&path, &crate::negotiation::Fr290)
+    }).err().expect("the original operation identity must exceed 512 bytes");
+    let legacy = denial.value().unwrap();
+    assert_eq!(legacy["code"], "stage_limit_exceeded", "{legacy}");
+    assert_eq!(legacy["cause"], "input-bytes-exceeded", "{legacy}");
+    let original = &legacy["details"];
+    assert_eq!(original["setting"], "identity.input_bytes", "{legacy}");
+    assert_eq!(original["bound"], "512", "{legacy}");
+    assert_eq!(original["site"], json!({"type":"operation"}), "{legacy}");
+    assert!(original["actual"].as_str().unwrap().parse::<u64>().unwrap() > 512, "{legacy}");
+    let outcome = fsl_command::outcome_format::outcome_document_value(&denial.outcome_document()).unwrap();
+    assert_eq!(outcome["diagnostics"][0]["details"], *original, "{outcome}");
+}

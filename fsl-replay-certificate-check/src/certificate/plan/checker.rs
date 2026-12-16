@@ -4,7 +4,7 @@
 use crate::certificate::subject::{subject_simulation, SubjectPackage};
 use filament_exact::{Cancel, Rational, ValueType};
 use fsl_eval::simulation::model::{ClauseOutcome, ModelSimState, ModelSystem, SharedClauseOutcome};
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
 use fsl_foundation::budget::Budget;
 use fsl_foundation::setting::Setting;
 use ix_trace_rs::implements;
@@ -186,6 +186,7 @@ pub(super) struct Entry {
     pub(super) scenarios: Vec<PlanScenario>,
     pub(super) monitors: Vec<Vec<u8>>,
     pub(super) parent: Option<(usize, PlanStep)>,
+    pub(super) timed_cells: Vec<crate::plan_certificate_transport::TimedCertificateCell>,
     pub(super) value: Option<Rational>,
     pub(super) successors: Vec<(PlanStep, usize)>,
 }
@@ -255,6 +256,7 @@ impl Certificate {
                         })
                         .collect(),
                     monitors: entry.monitors,
+                    timed_cells: entry.timed_cells,
                     parent: entry
                         .parent
                         .map(|(parent, step)| (parent, PlanStep::from_certificate_step(step))),
@@ -384,6 +386,30 @@ fn check_package_plan<'a>(
         FiniteReplayAdmissionError::Admission(original) => pending(PendingPackageForm::Model(original)),
     })?;
     let shape = owner.admit_plan_shape(&projected, view, &system, time).map_err(pending)?;
+    let bounds = projected.population_bounds();
+    if !bounds.is_empty() {
+        let initial = system.try_initial().map_err(|original| native_failure(PlanSearchError::Expansion(original)))?;
+        if let Some((population, count, maximum)) = system
+            .violated_plan_population_bound(shape.shape(), bounds, &initial)
+            .map_err(|original| stop_cause(original.into()))?
+        {
+            use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+            return Err(pending(PendingPackageForm::Model(AdmissionFailure::Refused(Box::new(
+                AdmissionRecord {
+                    catalog: filament_semantic_value::catalog::CatalogCode::new(
+                        "cardinality_out_of_bound", "above-maximum",
+                    ),
+                    fields: std::collections::BTreeMap::from([
+                        ("population", population.field().to_owned()),
+                        ("count", count.to_string()),
+                        ("maximum", maximum.to_string()),
+                    ]),
+                    path: Vec::new(),
+                    kernel: None,
+                },
+            )))));
+        }
+    }
     let mut resolved = Vec::new();
     fsl_eval::automaton::grow_policy_storage(&mut resolved, policies.len(), &mut system.evaluation_meter())
         .map_err(|original| stop_cause(original.into()))?;
@@ -774,6 +800,7 @@ mod tests {
             state,
             scenarios: vec![],
             monitors: vec![],
+            timed_cells: vec![],
             parent,
             value: None,
             successors: vec![],

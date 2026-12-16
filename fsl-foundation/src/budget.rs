@@ -28,6 +28,7 @@ use ix_trace_rs::implements;
 mod diagnostic;
 mod output;
 pub use diagnostic::{
+    identity_code, identity_details, transition_code, transition_details,
     admit_effective_copy_work, admit_exact_type_copy, admit_integer_logical_storage,
     admit_value_funding_request, admit_value_funding_request_using, diagnostic_configured_limit,
     DiagnosticCause, DiagnosticContextUnavailable, DiagnosticGrant, DiagnosticItemContext,

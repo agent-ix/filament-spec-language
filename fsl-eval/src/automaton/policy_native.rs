@@ -60,6 +60,44 @@ pub(crate) fn policy_number<T>(
         .map_err(stamp_native_failure)
 }
 
+/// Keep a scheduled action only if the finite positive draw support is whole.
+/// A native cursor may omit a disabled invocation entirely. Its missing mass
+/// must make the action unavailable, even if other draws completed.
+///
+/// # Errors
+/// The original allocation, work, numeric or cancellation refusal.
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+pub fn retain_complete_plan_actions(
+    system: &ModelSystem<'_>,
+    mut actions: Vec<crate::simulation::model::Action>,
+) -> Result<Vec<crate::simulation::model::Action>, PolicyStateError> {
+    let one = Rational::from_integer(Integer::one());
+    let mut retained = 0;
+    for index in 0..actions.len() {
+        let action = &mut actions[index];
+        fund_plan_matrix(system, |admission, _| {
+            admission.work(u64::try_from(action.draws.len()).unwrap_or(u64::MAX))
+        })?.map_err(|_| PolicyStateError::Invalid)?;
+        action.draws.retain(|draw| !draw.probability.is_zero());
+        let whole = policy_number(system, |mut fund| {
+            let mut total = Rational::from_integer(Integer::zero());
+            for draw in &action.draws {
+                if draw.successors.is_empty() {
+                    return Ok(false);
+                }
+                total = total.add_with_funding(&draw.probability, &mut fund)?;
+            }
+            total.same_with_funding(&one, &mut fund)
+        })?;
+        if whole {
+            actions.swap(index, retained);
+            retained += 1;
+        }
+    }
+    actions.truncate(retained);
+    Ok(actions)
+}
+
 /// Copy an exact integer factor into its rational representation.
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 pub(crate) fn copy_policy_integer(

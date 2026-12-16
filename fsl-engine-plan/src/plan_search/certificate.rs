@@ -140,6 +140,7 @@ pub struct Entry<S> {
     state: ModelSimState,
     scenarios: Vec<super::PlanScenario>,
     monitors: Vec<Vec<u8>>,
+    timed_cells: Vec<fsl_replay_base::plan_certificate_transport::TimedCertificateCell>,
     /// The entry that admitted this node and the step, for re-reading the
     /// node's representative prefix.
     parent: Option<(usize, S)>,
@@ -172,6 +173,8 @@ impl<S> Certificate<S> {
         if let Some(entry) = self.entries.get_mut(entry) {
             if successor < entry.successors.len() {
                 entry.successors.remove(successor);
+            } else if successor - entry.successors.len() < entry.timed_cells.len() {
+                entry.timed_cells.remove(successor - entry.successors.len());
             }
         }
     }
@@ -286,6 +289,7 @@ pub(crate) fn transport<R, O: PlanOperations<R>>(
                     })
                     .collect(),
                 monitors: entry.monitors,
+                timed_cells: entry.timed_cells,
                 parent: entry
                     .parent
                     .map(|(parent, transition)| (parent, step(transition))),
@@ -343,7 +347,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
     let entries = order
         .iter()
         .map(|&index| {
-            let node = &search.nodes[index];
+            let node = &mut search.nodes[index];
             Ok(Entry {
                 key: node.key.with_monitors(
                     search
@@ -357,6 +361,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
                     .ops
                     .copy_policy_states(search.rules, &node.key.monitors)
                     .map_err(|stop| search.ops.stop_cause(stop))?,
+                timed_cells: std::mem::take(&mut node.timed_cells),
                 parent: node
                     .parent
                     .as_ref()

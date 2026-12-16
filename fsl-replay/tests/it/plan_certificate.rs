@@ -233,6 +233,7 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
                 state: initial,
                 scenarios: Vec::new(),
                 monitors: Vec::new(),
+                timed_cells: Vec::new(),
                 parent: None,
                 value: None,
                 successors: Vec::new(),

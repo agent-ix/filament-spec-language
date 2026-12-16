@@ -2083,6 +2083,55 @@ impl ModelSystem<'_> {
             .clone()
     }
 
+    /// Check the authentic initial state against the original selected plan's
+    /// authored population maxima, using the same constructor session.
+    ///
+    /// # Errors
+    /// A malformed cross-model bound or the original plan funding stop.
+    #[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
+    pub fn violated_plan_population_bound<'a>(
+        &self,
+        shape: &'a filament_checked::model::plan::PlanShape,
+        bounds: &[(filament_checked::key::DeclarationKey, u64)],
+        states: &[ModelSimState],
+    ) -> Result<Option<(&'a filament_checked::model::plan::PlanPopulation, usize, u64)>, crate::automaton::PolicyStateError> {
+        use crate::automaton::{fund_plan_matrix, PolicyStateError};
+        use filament_checked::key::DeclarationKey;
+
+        let same = |left: &DeclarationKey, right: &DeclarationKey| {
+            fund_plan_matrix(self, |admission, _| {
+                admission.work(1)?;
+                let compared = left.package.len().min(right.package.len())
+                    .saturating_add(left.node.len().min(right.node.len()));
+                admission.work(u64::try_from(compared).unwrap_or(u64::MAX))?;
+                Ok::<_, filament_exact::ReservationDenied>(left == right)
+            })?.map_err(|_| PolicyStateError::Invalid)
+        };
+        for (key, maximum) in bounds {
+            let mut declared = None;
+            for population in shape.populations() {
+                if same(population.key(), key)? {
+                    declared = Some(population);
+                    break;
+                }
+            }
+            let population = declared.ok_or(PolicyStateError::Invalid)?;
+            for state in states {
+                let mut count = 0;
+                for (present, objects) in &state.state().populations {
+                    if same(present, key)? {
+                        count = objects.len();
+                        break;
+                    }
+                }
+                if u64::try_from(count).unwrap_or(u64::MAX) > *maximum {
+                    return Ok(Some((population, count, *maximum)));
+                }
+            }
+        }
+        Ok(None)
+    }
+
     /// Share cancellation with expansion and every evaluation charge.
     /// Diagnostic systems observe the signal without adopting its token.
     #[implements("FR-226-AC-13")]

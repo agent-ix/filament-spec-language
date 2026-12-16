@@ -1211,7 +1211,9 @@ fn run_package_synthesis(
         )?;
         return Ok(super::RunResult {
             exit_code,
-            value: super::output::NativeResult::synthesis_document(document),
+            value: super::output::NativeResult::synthesis_document(serde_json::json!({
+                "synthesis": document,
+            })),
             outcome: None,
             requirements: None,
             sources: crate::Sources::from_sources(admitted.models),

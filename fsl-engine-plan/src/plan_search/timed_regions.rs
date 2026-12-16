@@ -14,6 +14,8 @@ use fsl_eval::automaton::{
 use fsl_eval::simulation::model::{
     native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedState, TimedSystem,
 };
+use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
+use ix_trace_rs::implements;
 
 pub(super) struct PlanZones<'s, 'a> {
     pub(super) system: &'s ModelSystem<'a>,
@@ -40,6 +42,45 @@ impl PlanZones<'_, '_> {
         fund_plan_matrix(self.system, |admission, _| admission.work(units as u64))?
             .map_err(|_| PolicyStateError::Invalid)?;
         Ok(())
+    }
+
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    fn copy_bound(&self, bound: &Bound) -> Result<Bound, PlanRegionFailure> {
+        self.visit_units(1)?;
+        let Bound::Finite { value, .. } = bound else {
+            return Ok(Bound::Infinite);
+        };
+        if let Some(cause) = self.cancel.cause() {
+            return Err(PolicyStateError::Cancelled(cause).into());
+        }
+        self.system
+            .evaluation_meter()
+            .charge(
+                Charge::new(ChargePoint::ModelCandidate)
+                    .size(LimitKind::IntegerBits, value.bits()),
+            )
+            .map_err(PolicyStateError::Accounting)?;
+        let requested = bound.copy_storage_bytes().ok_or_else(capacity)?;
+        fund_plan_matrix(self.system, |admission, _| admission.reserve(requested))?
+            .map_err(|_| PolicyStateError::Invalid)?;
+        Ok(bound.clone())
+    }
+
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    fn retain_cell(&mut self, zone: &Dbm, rejects: bool) -> Result<TimedCertificateCell, PlanRegionFailure> {
+        let dim = zone.dim();
+        let mut cell = Vec::new();
+        self.reserve(&mut cell, dim.checked_mul(dim).ok_or_else(capacity)?)?;
+        for left in 0..dim {
+            for right in 0..dim {
+                let bound = self.copy_bound(zone.bound(left, right).map_err(shape)?)?;
+                cell.push(match bound {
+                    Bound::Finite { value, strict } => Some((Integer::from_big(value), strict)),
+                    Bound::Infinite => None,
+                });
+            }
+        }
+        Ok((cell, rejects))
     }
 
     /// Solve the whole retained path, fixing one exact difference at a time.
@@ -141,27 +182,7 @@ impl JointClockZone for PlanZones<'_, '_> {
 
     fn copy_zone(&mut self, zone: &Dbm) -> Result<Dbm, Self::Stop> {
         let bounds = self.matrix_storage(zone.dim())?;
-        zone.copy_admitted(bounds, |bound| {
-            self.visit()?;
-            let Bound::Finite { value, .. } = bound else {
-                return Ok(Bound::Infinite);
-            };
-            if let Some(cause) = self.cancel.cause() {
-                return Err(PlanRegionFailure::from(PolicyStateError::Cancelled(cause)));
-            }
-            self.system
-                .evaluation_meter()
-                .charge(
-                    Charge::new(ChargePoint::ModelCandidate)
-                        .size(LimitKind::IntegerBits, value.bits()),
-                )
-                .map_err(PolicyStateError::Accounting)?;
-            let requested = bound.copy_storage_bytes().ok_or_else(capacity)?;
-            fund_plan_matrix(self.system, |admission, _| admission.reserve(requested))?
-                .map_err(|_| PolicyStateError::Invalid)?;
-            Ok(bound.clone())
-        })?
-        .ok_or_else(capacity)
+        zone.copy_admitted(bounds, |bound| self.copy_bound(bound))?.ok_or_else(capacity)
     }
 
     fn intersect(
@@ -248,6 +269,7 @@ fn broken() -> PlanRegionFailure {
     .into()
 }
 
+#[implements("FR-1012-AC-18", "FR-1012-AC-19")]
 pub(super) fn schedules<'a>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
@@ -257,7 +279,7 @@ pub(super) fn schedules<'a>(
     words: &mut [(TimedClaim, Vec<Letter>)],
     minimize_elapsed: bool,
     goals: &[(bool, Rational)],
-) -> Result<Vec<(Vec<Rational>, Rational, bool)>, PlanRegionFailure> {
+) -> Result<(Vec<(Vec<Rational>, Rational, bool)>, Vec<TimedCertificateCell>), PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
     })?;
@@ -277,10 +299,11 @@ pub(super) fn schedules<'a>(
         }
     }
     let Some(initial) = matched else {
-        return Ok(Vec::new());
+        return Ok((Vec::new(), Vec::new()));
     };
     let (scale, expiry) = plan_clock_grid(timed, words, goals.iter().map(|(_, bound)| bound))?;
     let mut retained = Vec::new();
+    let mut cells = Vec::new();
     let mut owner = PlanZones {
         system,
         cancel,
@@ -297,6 +320,8 @@ pub(super) fn schedules<'a>(
         expiry,
         goals,
         |owner, zone, rejects| {
+            owner.reserve(&mut cells, 1)?;
+            cells.push(owner.retain_cell(&zone, rejects)?);
             if !rejects {
                 let witness = owner.witness(zone, minimize_elapsed)?;
                 owner.reserve(&mut retained, 1)?;
@@ -305,5 +330,5 @@ pub(super) fn schedules<'a>(
             Ok(())
         },
     )?;
-    Ok(retained)
+    Ok((retained, cells))
 }
