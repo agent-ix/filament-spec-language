@@ -60,7 +60,10 @@ pub(super) fn unsupported(
             CatalogCode::new("unsupported_construct", "not-yet-implemented"),
             Map::from_iter([
                 ("form".to_owned(), json!(form)),
-                ("node".to_owned(), json!(fsl_package_base::wire_id::structural_id(&node))),
+                (
+                    "node".to_owned(),
+                    json!(fsl_package_base::wire_id::structural_id(&node)),
+                ),
             ]),
         )),
     }
@@ -183,6 +186,7 @@ pub(super) fn item<'a>(
     selected: &'a SelectedHybrid,
     package_bytes: &'a [u8],
     wire: &'a WireGraph,
+    supply: fsl_replay::HandoffSupply<'a>,
     negotiated: &'a NegotiatedItem,
     engines: &Engines,
     limits: AnalyzeLimits,
@@ -195,6 +199,7 @@ pub(super) fn item<'a>(
         selected,
         package_bytes,
         wire,
+        supply,
         item.request_index,
         form,
         limits.subject.meter.work_units,

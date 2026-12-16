@@ -11,7 +11,7 @@ use filament_contract_model::{
     CheckedPackageReadLimits, CheckedPackageV2, TemporalForm,
 };
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package_read::source_read::read_hybrids;
+use fsl_package_read::source_read::read_hybrid_items;
 use fsl_package_read::source_read::HybridRead;
 use fsl_package_read::source_read::ReadHybridClaim;
 use serde::{Deserialize, Serialize};
@@ -22,9 +22,9 @@ use thiserror::Error;
 
 use super::{BudgetRefusal, InconclusiveCause, SolverBudget};
 use crate::proof_result::plugin_read::read_plugin_inconclusive_cause;
-use crate::proof_result::{PluginInconclusiveRefused, PluginResultRefusal};
 #[cfg(test)]
 use crate::proof_result::TerminalRecord;
+use crate::proof_result::{PluginInconclusiveRefused, PluginResultRefusal};
 
 /// A package document that may nest as deeply as the admitted package does;
 /// dropped without recursing.
@@ -396,8 +396,6 @@ impl HybridProcessRequest {
             return Err(HybridProcessRequestRefusal::MalformedRequest);
         }
         let package = admit_package(&package_bytes, context)?;
-        let hybrids = read_hybrids(&package, context.limits.nodes)
-            .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?;
         let graph = fsl_package_base::wire_id::WireGraph::new(
             package
                 .resolved_graph()
@@ -416,6 +414,7 @@ impl HybridProcessRequest {
         if wire.items.is_empty() {
             return Err(HybridProcessRequestRefusal::MalformedRequest);
         }
+        let mut selected = Vec::with_capacity(wire.items.len());
         let mut admitted_items = Vec::with_capacity(wire.items.len());
         for (position, item) in wire.items.iter().enumerate() {
             let expected_index = u64::try_from(position)
@@ -453,29 +452,30 @@ impl HybridProcessRequest {
                 .resolved_graph()
                 .nodes
                 .get(package_position)
-                .and_then(|node| graph.key(&node.node_id).ok())
                 .ok_or(HybridProcessRequestRefusal::MalformedRequest)?;
-            let claim = hybrids
-                .claims
-                .iter()
-                .find(|claim| claim_node == claim.node)
-                .ok_or(HybridProcessRequestRefusal::ClaimMismatch)?;
             let budget = match &item.hybrid {
                 Some(hybrid) => SolverBudget::read_hybrid(hybrid)
                     .map_err(HybridProcessRequestRefusal::Budget)?,
                 None => SolverBudget::from_request(None, None)
                     .map_err(HybridProcessRequestRefusal::Budget)?,
             };
-            admitted_items.push(AdmittedHybridProcessItem {
-                request_index: RequestIndex::new(
-                    usize::try_from(request_index)
-                        .map_err(|_| HybridProcessRequestRefusal::MalformedRequest)?,
-                ),
-                claim: claim.clone(),
-                budget,
-                options: item.options.clone(),
-            });
+            selected.push(&claim_node.node_id);
+            admitted_items.push((RequestIndex::new(position), budget, item.options.clone()));
         }
+        let hybrids = read_hybrid_items(&package, &graph, &selected, context.limits.nodes)
+            .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?;
+        let items = admitted_items
+            .into_iter()
+            .zip(&hybrids.claims)
+            .map(
+                |((request_index, budget, options), claim)| AdmittedHybridProcessItem {
+                    request_index,
+                    claim: claim.clone(),
+                    budget,
+                    options,
+                },
+            )
+            .collect();
         Ok(AdmittedHybridProcessRequest {
             package,
             manifest: members
@@ -484,7 +484,7 @@ impl HybridProcessRequest {
                 .cloned()
                 .unwrap_or_default(),
             hybrids,
-            items: admitted_items,
+            items,
         })
     }
 }
@@ -509,7 +509,7 @@ impl AdmittedHybridProcessRequest {
         &self.package
     }
 
-    /// The hybrid models and claims read from the admitted package.
+    /// The hybrid claims selected by the request and their owning models.
     pub fn hybrids(&self) -> &HybridRead {
         &self.hybrids
     }

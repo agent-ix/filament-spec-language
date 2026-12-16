@@ -17,14 +17,12 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{read_result_entry, ProviderParty};
 use fsl_replay::{
-    read_plugin_certification, HybridAnswer, HybridEntryRefusal, HybridProcessDependency,
-    HybridProcessItem, HybridProcessPackageContext, HybridProcessRequest, HybridProcessStage,
-    SolverBudget, TerminalValue, ToolFailure,
+    read_plugin_certification, HybridAnswer, HybridEntryRefusal, HybridInput,
+    HybridProcessDependency, HybridProcessItem, HybridProcessPackageContext, HybridProcessRequest,
+    HybridProcessStage, SolverBudget, TerminalValue, ToolFailure,
 };
 use fsl_route::BackendDescriptor;
 use fsl_semantics::check::capability_wire;
-use fsl_semantics::check::CheckedHybridClaim;
-use fsl_semantics::check::SourceCheckedGraph;
 use serde_json::{json, Map, Value};
 
 use super::hybrid_item::HybridReport;
@@ -65,9 +63,8 @@ pub(super) struct ProcessCall<'a> {
     pub(super) dependencies: &'a [HybridProcessDependency],
     /// The item's claim occurrence in the checked package.
     pub(super) claim: &'a OccurrenceKey,
-    /// The checked graph and the claim read from it.
-    pub(super) graph: &'a SourceCheckedGraph,
-    pub(super) checked: &'a CheckedHybridClaim,
+    /// The originally selected claim and model used to read the answer.
+    pub(super) input: HybridInput<'a>,
     /// The emitted package's node ids.
     pub(super) wire: &'a WireGraph,
     /// The item's own `hybrid.limits`, each left unset when the request set
@@ -118,7 +115,7 @@ pub(super) fn answer(
             invalid(code, cause, pointer)
         })?;
     }
-    match HybridAnswer::read_entry(entry, &counterexamples, call.graph, call.checked, call.wire) {
+    match HybridAnswer::read_entry_for(entry, &counterexamples, call.input, call.wire) {
         Ok(answer) => Ok(answer),
         Err(HybridEntryRefusal::Entry(refusal)) => {
             let (code, cause, pointer) = refusal.catalog();

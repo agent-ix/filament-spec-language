@@ -54,6 +54,17 @@ impl SelectedHybrid {
     ) -> Option<&HybridExpressionLocation> {
         self.locations.get(home, path)
     }
+
+    /// Resolve an exact term occurrence owned by this selection. The returned
+    /// path is relative to its construct. A foreign or ambiguous occurrence
+    /// resolves to no term.
+    pub fn expression_path(
+        &self,
+        node: &NodeKey,
+        ordinal: u64,
+    ) -> Option<(fsl_semantics::check::HybridTermHome, &[usize])> {
+        self.locations.resolve(node, ordinal)
+    }
 }
 
 /// A selected hybrid input could not be projected from the admitted package.
@@ -126,6 +137,11 @@ impl PackageHybridReader<'_> {
         self.wire.get()
     }
 
+    /// Transfer the invocation's funded graph to the outcome writer.
+    pub fn into_wire(self) -> Option<WireGraph> {
+        self.wire.into_inner()
+    }
+
     fn find_name(
         &self,
         name: &str,
@@ -174,15 +190,10 @@ impl PackageHybridReader<'_> {
             {
                 return Ok(None);
             }
-            let graph = package.resolved_graph();
             let wire = native
                 .apply(|input| {
-                    WireGraph::try_with_operand_rows_native(
-                        graph.nodes.iter().map(|node| &node.node_id),
-                        &graph.operand_rows,
-                        input,
-                    )
-                    .map_err(InputPreparationFailure::Graph)
+                    WireGraph::try_of_admitted_package_native(package, input)
+                        .map_err(InputPreparationFailure::Graph)
                 })
                 .map_err(|_| HybridReadError::Preparation)?;
             self.wire.get_or_init(|| wire)

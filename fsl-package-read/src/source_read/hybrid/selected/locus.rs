@@ -1,10 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Expression coordinates in an admitted hybrid selection.
 
-use filament_contract_model::{CheckedOccurrenceRole, CheckedSourceRegion};
+use filament_contract_model::{
+    CheckedOccurrenceRole, CheckedSourceRegion, CheckedUseLocationRoot, CheckedUseLocationSlot,
+    CheckedUseSemanticLocation,
+};
 use fsl_semantics::check::HybridTermHome;
 
 use super::*;
+
+#[derive(Clone, Copy)]
+struct ClaimUse<'a> {
+    claim: &'a TemporalClauseName,
+    slot: CheckedUseLocationSlot,
+}
 
 /// The package's expression occurrence at a real hybrid term visit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -50,6 +59,22 @@ impl Locations {
         site.visits
             .iter()
             .find_map(|(visit, location)| (visit == path).then_some(location))
+    }
+
+    pub(super) fn resolve(
+        &self,
+        node: &NodeKey,
+        ordinal: u64,
+    ) -> Option<(HybridTermHome, &[usize])> {
+        let mut matching = self.0.iter().flat_map(|site| {
+            site.visits.iter().filter_map(move |(path, place)| {
+                (&place.node == node
+                    && place.occurrence == HybridExpressionOccurrence::Recorded(ordinal))
+                .then_some((site.home, path.as_slice()))
+            })
+        });
+        let found = matching.next()?;
+        matching.next().is_none().then_some(found)
     }
 }
 
@@ -152,22 +177,34 @@ impl Reader<'_, '_> {
         let [_, _, activation, captures, _, formula] = arguments else {
             return Err(HybridReadError::Fault(SHAPE));
         };
-        let zone = Some(&row.declaration_region);
         if self.binds(activation, "guard")? {
-            self.location_slot(
+            self.claim_location_slot(
                 &mut locations,
                 Activation { claim: 0 },
                 self.bound(activation, "guard")?,
-                zone,
+                ClaimUse {
+                    claim: row,
+                    slot: CheckedUseLocationSlot::ActivationGuard,
+                },
             )?;
         }
         for (capture, entry) in members(captures)?.iter().enumerate() {
             let CheckedTerm::Binding { value, .. } = entry else {
                 return Err(HybridReadError::Fault(SHAPE));
             };
-            self.location_slot(&mut locations, Capture { claim: 0, capture }, value, zone)?;
+            self.claim_location_slot(
+                &mut locations,
+                Capture { claim: 0, capture },
+                value,
+                ClaimUse {
+                    claim: row,
+                    slot: CheckedUseLocationSlot::Capture {
+                        index: u64::try_from(capture).map_err(|_| HybridReadError::Fault(SHAPE))?,
+                    },
+                },
+            )?;
         }
-        self.formula_locations(&mut locations, target(formula)?, zone)?;
+        self.formula_locations(&mut locations, target(formula)?, row)?;
         Ok(locations)
     }
 
@@ -175,22 +212,26 @@ impl Reader<'_, '_> {
         &self,
         locations: &mut Locations,
         root: &CheckedNodeId,
-        zone: Option<&CheckedSourceRegion>,
+        claim: &TemporalClauseName,
     ) -> Result<(), HybridReadError> {
         let mut pending = Vec::new();
         self.push(&mut pending, root)?;
         let mut atom = 0;
+        let mut formula_ordinal = 0_u64;
         while let Some(id) = pending.pop() {
             let (arguments, identity) = application(self.body(self.node(id)?)?)?;
             let identity = shape(identity)?;
             self.work(identity.len())?;
             match shape(formula_operation(identity))? {
                 FormulaOperation::Holds => {
-                    self.location_slot(
+                    self.claim_location_slot(
                         locations,
                         HybridTermHome::ClaimAtom { claim: 0, atom },
                         shape(arguments.first())?,
-                        zone,
+                        ClaimUse {
+                            claim,
+                            slot: CheckedUseLocationSlot::Holds { formula_ordinal },
+                        },
                     )?;
                     atom += 1;
                 }
@@ -201,6 +242,9 @@ impl Reader<'_, '_> {
                     }
                 }
             }
+            formula_ordinal = formula_ordinal
+                .checked_add(1)
+                .ok_or(HybridReadError::Fault(SHAPE))?;
         }
         Ok(())
     }
@@ -212,12 +256,77 @@ impl Reader<'_, '_> {
         root: &CheckedTerm,
         zone: Option<&CheckedSourceRegion>,
     ) -> Result<(), HybridReadError> {
+        self.read_locations(locations, home, root, zone, None)
+    }
+
+    fn claim_location_slot(
+        &self,
+        locations: &mut Locations,
+        home: HybridTermHome,
+        root: &CheckedTerm,
+        owner: ClaimUse<'_>,
+    ) -> Result<(), HybridReadError> {
+        let native = shape(self.native)?;
+        let use_root = CheckedUseLocationRoot {
+            declaration: self.native_result(native.copy_id(&owner.claim.declaration))?,
+            occurrence: owner.claim.occurrence,
+            slot: owner.slot,
+        };
+        let rows = self.native_result(native.apply(|input| {
+            use crate::bare_term::ImportedClauseFailure;
+            use crate::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
+            match crate::occurrence_source::admitted_use_rows(self.package, &use_root, input) {
+                Ok(rows) => Ok(Ok(Some(rows.rows()))),
+                Err(ImportedClauseFailure::Preparation(original)) => Err(original),
+                Err(ImportedClauseFailure::Use(UseSourceRefusal::Source(
+                    OccurrenceSourceRefusal::Use(
+                        filament_contract_model::CheckedUseLocationReadError::Unavailable,
+                    ),
+                ))) => Ok(Ok(None)),
+                Err(_) => Ok(Err(HybridReadError::Fault(SHAPE))),
+            }
+        }))??;
+        self.read_locations(
+            locations,
+            home,
+            root,
+            Some(&owner.claim.declaration_region),
+            rows,
+        )
+    }
+
+    fn read_locations(
+        &self,
+        locations: &mut Locations,
+        home: HybridTermHome,
+        root: &CheckedTerm,
+        zone: Option<&CheckedSourceRegion>,
+        captured: Option<&[CheckedUseSemanticLocation]>,
+    ) -> Result<(), HybridReadError> {
         let mut pending = Vec::new();
         self.push(&mut pending, (target(root)?, Vec::new()))?;
         let mut visits = Vec::new();
+        let mut application_visit = 0_usize;
         while let Some((id, path)) = pending.pop() {
             let node = self.node(id)?;
-            if let CheckedTerm::Application { arguments, .. } = self.body(node)? {
+            let mut use_row = None;
+            let body = self.body(node)?;
+            if let CheckedTerm::Application { arguments, .. } = body {
+                if let Some(rows) = captured {
+                    self.work(1)?;
+                    if let Some(row) = rows.get(application_visit) {
+                        if row.visit
+                            != u64::try_from(application_visit)
+                                .map_err(|_| HybridReadError::Fault(SHAPE))?
+                            || !self.equal_ids(id, &row.application)?
+                            || row.occurrence.role != CheckedOccurrenceRole::Expression
+                        {
+                            return Err(HybridReadError::Fault(SHAPE));
+                        }
+                        use_row = Some(row);
+                    }
+                    application_visit += 1;
+                }
                 for (position, argument) in arguments.iter().enumerate().rev() {
                     let mut child = Vec::new();
                     for &step in &path {
@@ -227,14 +336,22 @@ impl Reader<'_, '_> {
                     self.push(&mut pending, (target(argument)?, child))?;
                 }
             }
-            let occurrence = if self.kind(id)? == CheckedNodeKind::Value(ValueForm::Parameter) {
+            let occurrence = if let Some(row) = use_row {
+                HybridExpressionOccurrence::Recorded(row.occurrence.ordinal)
+            } else if captured.is_some() && matches!(body, CheckedTerm::Application { .. }) {
+                HybridExpressionOccurrence::Missing
+            } else if self.kind(id)? == CheckedNodeKind::Value(ValueForm::Parameter) {
                 HybridExpressionOccurrence::Parameter
             } else if let Some(region) = zone {
                 self.expression_occurrence(id, region)?
             } else {
                 HybridExpressionOccurrence::Missing
             };
-            let region = zone.map(|zone| self.copy_region(zone)).transpose()?;
+            let region = use_row
+                .map(|row| &row.region)
+                .or(zone)
+                .map(|zone| self.copy_region(zone))
+                .transpose()?;
             self.push(
                 &mut visits,
                 (
@@ -246,6 +363,9 @@ impl Reader<'_, '_> {
                     },
                 ),
             )?;
+        }
+        if captured.is_some_and(|rows| rows.len() > application_visit) {
+            return Err(HybridReadError::Fault(SHAPE));
         }
         self.push(&mut locations.0, Site { home, visits })
     }

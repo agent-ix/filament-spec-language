@@ -602,6 +602,65 @@ fn package_hybrid_ignores_unselected_capture_and_runs_an_ordinary_sibling() {
     }
 }
 
+#[test]
+#[trace("FR-447-AC-4", "FR-447-AC-20", "FR-751-AC-1")]
+fn package_hybrid_process_transport_projects_only_the_request_item() {
+    use fsl_analyze::analyze::{BackendTool, HybridExchangeError, HybridProcessExchange};
+    const BACKEND: &str = "selected-hybrid-process";
+    #[derive(Debug)]
+    struct Exchange;
+    impl HybridProcessExchange for Exchange {
+        fn exchange(
+            &self,
+            request: &[u8],
+            _: &filament_exact::Cancel,
+        ) -> Result<Vec<u8>, HybridExchangeError> {
+            let mut context = fsl_replay::HybridProcessPackageContext::new();
+            context.support_feature("filament.value.complete/v1");
+            let request = fsl_replay::HybridProcessRequest::read(request, &context)
+                .expect("the provider admits only the named transport selection");
+            assert_eq!(request.items().len(), 1);
+            assert_eq!(request.hybrids().claims.len(), 1);
+            assert_eq!(request.hybrids().models.len(), 1);
+            assert_eq!(request.hybrids().models[0].model.name.as_str(), "Braking");
+            assert!(request.items()[0].claim().claim.captures.is_empty());
+            let mut entry = inductive_entry("20");
+            entry["backend"] = json!(BACKEND);
+            entry["kind"] = json!("temporal-satisfaction");
+            Ok(json!({
+                "contract_version": "filament.backend-provider/v1",
+                "capability_vocabulary": "filament.capability-kind/v1",
+                "dispositions": [],
+                "artifacts": [],
+                "results": [entry],
+                "counterexamples": [],
+                "accounting": [],
+            }).to_string().into_bytes())
+        }
+    }
+    let unit = braking(&format!(
+        r#"{}
+        temporal Unread using p over (h: Braking) clock "model-time"
+        on each (q: Braking) {{ capture unused: Rational[0, 20; 1, 1] = q.v; always holds(h.v < 30) }}"#,
+        claim("Bounded", "always holds(h.v < 30)"),
+    ));
+    let providers = || vec![Engine::hybrid_process(
+        descriptor_of(&json!({"backend": BACKEND, "dynamics": ["hybrid"], "advertises": [
+            {"kind": "temporal-satisfaction", "mode": "bounded"},
+            {"kind": "temporal-satisfaction", "mode": "unbounded"}
+        ]})).unwrap(),
+        BackendTool::new("selected-hybrid-process", "1").unwrap(),
+        Box::new(Exchange),
+    ).unwrap()];
+    let (source, package) = from_source_and_package(
+        "hybrid-process-selected", &unit, named("Bounded", BACKEND), json!({}), providers,
+    );
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(package.exit, 0, "{}", package.document());
+    assert_eq!(package.item(0), source.item(0));
+    assert_eq!(package.item(0)["certificate"]["accepted"], true);
+}
+
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
 /// `proved`, `bounded-solver`, `uncertified`, naming the fixture.
 #[test]

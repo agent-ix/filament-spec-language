@@ -75,7 +75,7 @@ pub(crate) use hybrid::{
     float_rounding_type_with_native,
 };
 pub use hybrid::{
-    read_hybrids, HybridExpressionLocation, HybridExpressionOccurrence, HybridRead, HybridReadError,
+    read_hybrid_items, read_hybrids, HybridExpressionLocation, HybridExpressionOccurrence, HybridRead, HybridReadError,
     PackageHybridReader, ReadHybridClaim, ReadHybridModel, SelectedHybrid, SelectedHybridReadError,
 };
 mod terminal;

@@ -311,24 +311,32 @@ pub struct TermLocus {
     pub body: Vec<(CheckedFunctionRef, usize)>,
 }
 
-/// The checked package an `undefined-evaluation` counterexample is read
-/// against: its `where.locus` is a node id of `wire`'s emitted package, and
-/// `claim` is the hybrid claim's position in `graph`.
+/// The originally selected model and claim an undefined counterexample's
+/// expression locus must belong to.
 #[derive(Clone, Copy)]
-pub struct UndefinedPackage<'a> {
-    /// The checked graph.
-    pub graph: &'a SourceCheckedGraph,
-    /// The hybrid claim's position.
-    pub claim: usize,
-    /// The emitted package's node ids.
-    pub wire: &'a fsl_package_base::wire_id::WireGraph,
+pub enum UndefinedPackage<'a> {
+    /// A checked source item retains the graph that owns callable bodies.
+    Source {
+        /// The checked graph.
+        graph: &'a SourceCheckedGraph,
+        /// The hybrid claim's position.
+        claim: usize,
+        /// The emitted package's node ids.
+        wire: &'a fsl_package_base::wire_id::WireGraph,
+    },
+    /// An admitted package item retains the exact call-free selection.
+    Selected {
+        /// The selected claim and admitted expression locations.
+        selection: &'a fsl_package_read::SelectedHybrid,
+        /// The original admitted wire identities.
+        wire: &'a fsl_package_base::wire_id::WireGraph,
+    },
 }
 
 /// FSpec FR-193's largest wire count, 2^53 - 1.
 const MAX_WIRE_COUNT: u64 = (1 << 53) - 1;
 
 impl HybridCounterexampleKind {
-
     fn read_undefined(
         value: &serde_json::Value,
         at: &JsonPointer,
@@ -367,16 +375,21 @@ impl HybridCounterexampleKind {
         }
         let locus_at = where_at.key("locus");
         let invalid_locus = || trace::shape::<ExpressionLocus>(&locus_at, Kind::Invalid);
-        let locus = counterexample_locus(
-            package.graph,
-            package.wire,
-            package.claim,
-            &location["locus"],
-        )
+        let locus = match package {
+            UndefinedPackage::Source { graph, wire, claim } => {
+                counterexample_locus(graph, wire, *claim, &location["locus"])
+            }
+            UndefinedPackage::Selected { selection, wire } => {
+                selected_expression_locus(selection, wire, &location["locus"])
+            }
+        }
         .map_or_else(invalid_locus, Ok)?;
         let call = || -> Option<(CheckedFunctionRef, Option<usize>)> {
+            let UndefinedPackage::Source { graph, claim, .. } = package else {
+                return None;
+            };
             let path = &locus.term.term;
-            let term = term_at_locus(package.graph, package.claim, &locus)?;
+            let term = term_at_locus(graph, *claim, &locus)?;
             if let fsl_semantics::check::HybridTerm::Call(function, arguments) = term {
                 // A call-node locus names the application, not a child
                 // position: the argument index is recoverable only for a
@@ -389,7 +402,7 @@ impl HybridCounterexampleKind {
                 let mut parent = locus.clone();
                 parent.term.term.truncate(prefix_len);
                 if let Some(fsl_semantics::check::HybridTerm::Call(function, arguments)) =
-                    term_at_locus(package.graph, package.claim, &parent)
+                    term_at_locus(graph, *claim, &parent)
                 {
                     let parameter = *path.get(prefix_len)?;
                     return (parameter < arguments.len()).then_some((*function, Some(parameter)));
@@ -432,6 +445,54 @@ impl HybridCounterexampleKind {
             cause,
         })
     }
+}
+
+/// Resolve a submitted expression occurrence only within its admitted selection.
+pub fn selected_expression_locus(
+    selection: &fsl_package_read::SelectedHybrid,
+    wire: &fsl_package_base::wire_id::WireGraph,
+    value: &serde_json::Value,
+) -> Option<ExpressionLocus> {
+    use fsl_semantics::check::HybridTermHome as Home;
+    let fields = value.as_object().filter(|fields| fields.len() == 2)?;
+    let node = wire.key_of_value(fields.get("node")?).ok()?;
+    let occurrence = fields
+        .get("occurrence")?
+        .as_object()
+        .filter(|fields| fields.len() == 2)?;
+    if occurrence.get("role")?.as_str()? != "expression" {
+        return None;
+    }
+    let ordinal = occurrence.get("ordinal")?.as_u64()?;
+    let (home, path) = selection.expression_path(&node, ordinal)?;
+    let site = match home {
+        Home::Initial { entry, .. } => ExpressionSite::Initial { entry },
+        Home::Invariant { mode, .. } => ExpressionSite::Invariant { mode },
+        Home::Rate { mode, variable, .. } => ExpressionSite::Rate { mode, variable },
+        Home::Guard {
+            mode, transition, ..
+        } => ExpressionSite::Guard { mode, transition },
+        Home::Reset {
+            mode,
+            transition,
+            constraint,
+            ..
+        } => ExpressionSite::Reset {
+            mode,
+            transition,
+            constraint,
+        },
+        Home::Activation { .. } => ExpressionSite::Activation,
+        Home::Capture { capture, .. } => ExpressionSite::Capture { capture },
+        Home::ClaimAtom { atom, .. } => ExpressionSite::ClaimAtom { atom },
+    };
+    Some(ExpressionLocus {
+        site,
+        term: TermLocus {
+            term: path.to_vec(),
+            body: Vec::new(),
+        },
+    })
 }
 
 impl HybridCounterexampleKind {

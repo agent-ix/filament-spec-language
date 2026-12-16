@@ -215,7 +215,13 @@ impl HybridReplayMeter {
 pub struct HybridInput<'a> {
     model: &'a CheckedHybridModel,
     claim: &'a CheckedHybridClaim,
-    source: Option<&'a SourceCheckedGraph>,
+    origin: HybridOrigin<'a>,
+}
+
+#[derive(Clone, Copy, Debug)]
+enum HybridOrigin<'a> {
+    Source(&'a SourceCheckedGraph),
+    Package(&'a fsl_package_read::SelectedHybrid),
 }
 
 impl<'a> HybridInput<'a> {
@@ -231,7 +237,7 @@ impl<'a> HybridInput<'a> {
         Ok(Self {
             model: model_of(graph, claim)?,
             claim,
-            source: Some(graph),
+            origin: HybridOrigin::Source(graph),
         })
     }
 
@@ -240,7 +246,7 @@ impl<'a> HybridInput<'a> {
         Self {
             model: &selected.model().model,
             claim: selected.claim(),
-            source: None,
+            origin: HybridOrigin::Package(selected),
         }
     }
 
@@ -257,12 +263,23 @@ impl<'a> HybridInput<'a> {
     /// The checked function bodies for source selections. A complete call-free
     /// package selection requires no function access.
     pub fn functions(self) -> Option<&'a CheckedFunctions> {
-        self.source.map(|graph| graph.checked().functions())
+        self.source_graph().map(|graph| graph.checked().functions())
     }
 
     /// Source provenance for retained source-specific diagnostic callers.
     pub fn source_graph(self) -> Option<&'a SourceCheckedGraph> {
-        self.source
+        match self.origin {
+            HybridOrigin::Source(graph) => Some(graph),
+            HybridOrigin::Package(_) => None,
+        }
+    }
+
+    /// Location authority for a package selection.
+    pub(crate) fn package_selection(self) -> Option<&'a fsl_package_read::SelectedHybrid> {
+        match self.origin {
+            HybridOrigin::Source(_) => None,
+            HybridOrigin::Package(selected) => Some(selected),
+        }
     }
 }
 

@@ -1410,8 +1410,10 @@ fn with_package_settlement<R>(
                     })
                 };
                 let Some(owner) = owner else { return Ok(None) };
+                let held = std::ptr::eq(owner, package).then(|| hybrid_reader.wire()).flatten();
                 let row = owner.package().requirement_items().iter().find(|row| {
-                    owner.node_key(&row.claim).as_ref() == Some(item.claim.node())
+                    held.map_or_else(|| owner.node_key(&row.claim), |wire| wire.key(&row.claim).ok()).as_ref()
+                        == Some(item.claim.node())
                         && row.occurrence.role.as_wire() == item.claim.origin().role().as_str()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
                         && serde_json::to_value(row.kind).ok().as_ref()
@@ -1501,7 +1503,7 @@ fn with_package_settlement<R>(
         for item in &negotiated {
             if let Some(selected) = hybrid_items.get(&item.item.request_index) {
                 let wire = hybrid_reader.wire().ok_or(AnalyzeDocumentError::Fault)?;
-                analyzed.push(hybrid::item(selected, package_bytes, wire, item, engines, limits)?);
+                analyzed.push(hybrid::item(selected, package_bytes, wire, supply, item, engines, limits)?);
             } else if let Some(work) = &work {
                 let route = routes.remove(&item.item.request_index);
                 analyzed.push(work.item(route, item, cancel));
@@ -1634,7 +1636,10 @@ fn with_package_settlement<R>(
                 protocol_conformance,
                 precomputed_outcomes,
                 graphs: super::super::DocumentGraphs {
-                    own: super::super::DocumentGraphs::of_bytes(package_bytes),
+                    own: hybrid_reader.into_wire().map_or_else(
+                        || super::super::DocumentGraphs::of_bytes(package_bytes),
+                        Ok,
+                    ),
                     unavailable_nodes: BTreeMap::new(),
                     // FSpec FR-322: an item over a component package, and a
                     // composition's component slots, index the graph of the

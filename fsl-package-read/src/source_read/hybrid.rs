@@ -212,6 +212,66 @@ pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead
     })
 }
 
+/// Read the hybrid claims already selected by an admitted transport item and
+/// their owning models. Claims follow request order, including repeats of a
+/// shared clause node. Call indices still refer to the admitted functions in
+/// graph order, as in the general source reader.
+pub fn read_hybrid_items(
+    package: &CheckedPackageV2,
+    wire: &WireGraph,
+    selected: &[&CheckedNodeId],
+    limit: u64,
+) -> Result<HybridRead, HybridReadError> {
+    let reader = Reader::new(package, limit, wire);
+    let mut models: Vec<ReadHybridModel> = Vec::new();
+    let mut facts: Vec<ModelFacts<'_>> = Vec::new();
+    let mut claims = Vec::with_capacity(selected.len());
+    for &node in selected {
+        if reader.kind(node)? != CheckedNodeKind::Temporal(TemporalForm::TemporalClause) {
+            return Err(HybridReadError::Fault(SHAPE));
+        }
+        let node = reader.node(node)?;
+        let over = reader.over(node)?;
+        if reader.kind(&over.semantic_type)? != CheckedNodeKind::Hybrid(HybridForm::Model) {
+            return Err(HybridReadError::Fault(SHAPE));
+        }
+        let index = match facts.iter().position(|fact| *fact.id == over.semantic_type) {
+            Some(position) => position,
+            None => {
+                let model_node = reader.node(&over.semantic_type)?;
+                let (model, fact) = reader.model(model_node)?;
+                let position = models.len();
+                models.push(ReadHybridModel {
+                    node: reader.key(&model_node.node_id)?,
+                    model,
+                });
+                facts.push(fact);
+                position
+            }
+        };
+        claims.push(ReadHybridClaim {
+            node: reader.key(&node.node_id)?,
+            claim: reader.claim(
+                node,
+                over,
+                &models[index].model,
+                &facts[index],
+                HybridModelIndex::new(index),
+            )?,
+        });
+    }
+    Ok(HybridRead {
+        models,
+        claims,
+        functions: reader
+            .functions
+            .iter()
+            .flatten()
+            .map(|id| reader.key(id))
+            .collect::<Result<_, _>>()?,
+    })
+}
+
 impl Reader<'_, '_> {
     fn native_result<T>(
         &self,

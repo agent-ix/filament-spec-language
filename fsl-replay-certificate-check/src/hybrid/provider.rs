@@ -23,7 +23,8 @@ use crate::hybrid_replay::{
     HybridInput, RefusalCode,
 };
 use crate::proof_result::plugin_read::{
-    read_plugin_basis, read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause_over,
+    read_hybrid_counterexample_for, read_plugin_basis, read_plugin_hybrid_counterexample_over,
+    read_plugin_inconclusive_cause_over,
 };
 use crate::proof_result::{InconclusiveCause, PluginResultRefusal, ProofBasis, ValueFault};
 
@@ -1162,10 +1163,23 @@ impl HybridAnswer {
         claim: &CheckedHybridClaim,
         wire: &WireGraph,
     ) -> Result<Self, HybridEntryRefusal> {
-        let model = graph
-            .hybrid_models()
-            .get(claim.model.get())
+        let input = HybridInput::source(graph, claim)
+            .ok()
             .ok_or(HybridEntryRefusal::UnknownModel(claim.model))?;
+        Self::read_entry_for(entry, counterexamples, input, wire)
+    }
+
+    /// Read a result entry against the originally selected model and claim.
+    /// Submitted expression loci must name an authentic occurrence of that
+    /// selection.
+    #[ix_trace_rs::string_edge]
+    pub fn read_entry_for(
+        entry: &Value,
+        counterexamples: &[Value],
+        input: HybridInput<'_>,
+        wire: &WireGraph,
+    ) -> Result<Self, HybridEntryRefusal> {
+        let model = input.model();
         let missing = |pointer: &str| {
             HybridEntryRefusal::Entry(PluginResultRefusal::MissingMember {
                 pointer: pointer.to_owned(),
@@ -1285,12 +1299,20 @@ impl HybridAnswer {
                     .and_then(|index| counterexamples.get(index))
                     .ok_or_else(|| malformed(ValueFault::InvalidValue))?;
                 let named = serde_json::json!({ "counterexample": found });
-                HybridVerdict::Refuted(Box::new(
-                    read_plugin_hybrid_counterexample_over(&named, graph, claim, wire)
-                        .map_err(HybridEntryRefusal::Entry)?,
-                ))
+                let found = match (input.source_graph(), input.package_selection()) {
+                    (Some(graph), _) => {
+                        read_plugin_hybrid_counterexample_over(&named, graph, input.claim(), wire)
+                    }
+                    (_, Some(selection)) => read_hybrid_counterexample_for(
+                        &named,
+                        Some(model),
+                        Some(crate::hybrid_replay::UndefinedPackage::Selected { selection, wire }),
+                    ),
+                    _ => unreachable!("hybrid input preserves its checked origin"),
+                };
+                HybridVerdict::Refuted(Box::new(found.map_err(HybridEntryRefusal::Entry)?))
             }
-            "unsupported" => match read_unsupported(entry, graph, claim, model, wire)? {
+            "unsupported" => match read_unsupported(entry, input, wire)? {
                 Some(construct) => HybridVerdict::Unsupported(construct),
                 None => return Err(HybridEntryRefusal::NotRead("unsupported".to_owned())),
             },
@@ -1301,7 +1323,7 @@ impl HybridAnswer {
             certificate: entry.get("certificate").cloned(),
         };
         answer
-            .read_certificate(graph, claim)
+            .read_certificate_for(input)
             .map_err(|refusal| HybridEntryRefusal::Entry(refusal.into()))?;
         Ok(answer)
     }
@@ -1324,11 +1346,10 @@ fn spelling_of(result: &str, cause: &Value) -> String {
 /// member of `/diagnostic/detail`.
 fn read_unsupported(
     entry: &Value,
-    graph: &SourceCheckedGraph,
-    claim: &CheckedHybridClaim,
-    model: &CheckedHybridModel,
+    input: HybridInput<'_>,
     wire: &WireGraph,
 ) -> Result<Option<UnsupportedConstruct>, HybridEntryRefusal> {
+    let model = input.model();
     let diagnostic = entry.get("diagnostic");
     let spelled = |member: &str| {
         diagnostic
@@ -1388,13 +1409,48 @@ fn read_unsupported(
             pointer: "/diagnostic/detail/locus".to_owned(),
         })
     })?;
-    let position = graph
-        .hybrid_claims()
-        .iter()
-        .position(|candidate| candidate == claim)
-        .ok_or(HybridEntryRefusal::UnknownModel(claim.model))?;
-    let found = super::locus::hybrid_locus_site(graph, wire, position, mode, variable, locus)
-        .ok_or_else(|| invalid("locus", ValueFault::InvalidValue))?;
+    let found = if let Some(graph) = input.source_graph() {
+        let claim = input.claim();
+        let position = graph
+            .hybrid_claims()
+            .iter()
+            .position(|candidate| std::ptr::eq(candidate, claim))
+            .or_else(|| {
+                graph
+                    .hybrid_claims()
+                    .iter()
+                    .position(|candidate| candidate == claim)
+            })
+            .ok_or(HybridEntryRefusal::UnknownModel(claim.model))?;
+        super::locus::hybrid_locus_site(graph, wire, position, mode, variable, locus)
+    } else {
+        use crate::hybrid_replay::ExpressionSite;
+        input
+            .package_selection()
+            .and_then(|selection| {
+                crate::hybrid_replay::counterexample::selected_expression_locus(
+                    selection, wire, locus,
+                )
+            })
+            .filter(|found| match found.site {
+                ExpressionSite::Initial { entry } => {
+                    variable.is_none()
+                        && model
+                            .initial
+                            .get(entry)
+                            .is_some_and(|initial| initial.mode.get() == mode)
+                }
+                ExpressionSite::Invariant { mode: at }
+                | ExpressionSite::Guard { mode: at, .. }
+                | ExpressionSite::Reset { mode: at, .. } => mode == at && variable.is_none(),
+                ExpressionSite::Rate {
+                    mode: at,
+                    variable: rate,
+                } => mode == at && variable == Some(rate),
+                _ => false,
+            })
+    }
+    .ok_or_else(|| invalid("locus", ValueFault::InvalidValue))?;
     Ok(Some(UnsupportedConstruct {
         form,
         site: found.site,

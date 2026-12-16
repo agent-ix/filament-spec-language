@@ -61,6 +61,7 @@ enum HybridSubject<'a> {
         bytes: &'a [u8],
         wire: &'a WireGraph,
         selected: &'a fsl_package::SelectedHybrid,
+        supply: fsl_replay::HandoffSupply<'a>,
     },
 }
 
@@ -116,6 +117,7 @@ pub(super) fn package_item<'a>(
     selected: &'a fsl_package::SelectedHybrid,
     bytes: &'a [u8],
     wire: &'a WireGraph,
+    supply: fsl_replay::HandoffSupply<'a>,
     request_index: RequestIndex,
     form: &'a HybridItem,
     work_units: u64,
@@ -138,6 +140,7 @@ pub(super) fn package_item<'a>(
             bytes,
             wire,
             selected,
+            supply,
         },
     )
 }
@@ -182,11 +185,9 @@ fn run_item<'a>(
                         "established-invariant-broken",
                     )))
                 };
-                let (bytes, wire, source) = match &subject {
+                let (bytes, wire) = match &subject {
                     HybridSubject::Source {
-                        package,
-                        spelling,
-                        position,
+                        package, spelling, ..
                     } => {
                         let Some(bytes) = emitted_bytes(package, *spelling) else {
                             return Ok(broken());
@@ -196,13 +197,9 @@ fn run_item<'a>(
                         };
                         emitted = bytes;
                         source_wire = graph;
-                        (
-                            &emitted[..],
-                            &source_wire,
-                            Some((*package, *spelling, *position)),
-                        )
+                        (&emitted[..], &source_wire)
                     }
-                    HybridSubject::Package { bytes, wire, .. } => (*bytes, *wire, None),
+                    HybridSubject::Package { bytes, wire, .. } => (*bytes, *wire),
                 };
                 let locate = |locus: &fsl_replay::ExpressionLocus| match &subject {
                     HybridSubject::Source {
@@ -250,18 +247,25 @@ fn run_item<'a>(
                     });
                     provider.solve(&request, cancel)
                 } else if let Some(exchange) = engine.hybrid_exchange() {
-                    let Some((package, spelling, _)) = source else {
-                        return Ok(EngineReport::Refused(Refusal::Unsupported(
-                            CatalogCode::new("unsupported_projection", "tool-unavailable"),
-                        )));
-                    };
-                    let Some(dependencies) =
-                        super::request::dependency_packages(package, spelling.emit)
-                    else {
-                        return Ok(EngineReport::Refused(Refusal::Failed(CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ))));
+                    let dependencies = match &subject {
+                        HybridSubject::Source {
+                            package, spelling, ..
+                        } => {
+                            let Some(dependencies) =
+                                super::request::dependency_packages(package, spelling.emit)
+                            else {
+                                return Ok(broken());
+                            };
+                            dependencies
+                        }
+                        HybridSubject::Package { supply, .. } => supply
+                            .dependencies
+                            .iter()
+                            .map(|dependency| fsl_replay::HybridProcessDependency {
+                                identity: dependency.identity.clone(),
+                                package: dependency.bytes.to_vec(),
+                            })
+                            .collect(),
                     };
                     let call = super::hybrid_process::ProcessCall {
                         exchange,
@@ -271,8 +275,7 @@ fn run_item<'a>(
                         dependencies: &dependencies,
                         package: bytes,
                         claim,
-                        graph: package.checker_record(),
-                        checked: input.claim(),
+                        input,
                         wire,
                         budget: form.limits,
                         options: &form.options,
