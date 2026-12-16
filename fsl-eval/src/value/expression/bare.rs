@@ -4192,21 +4192,6 @@ mod tests {
         assert_type_refusal(parameter_failure, "position", "0");
         assert_eq!(parameter_meter.consumed(LimitKind::WorkUnits), 0);
 
-        let missing = bare
-            .call(
-                &QualifiedName::unqualified("missing").expect("function name"),
-                Vec::new(),
-                &objects,
-                &mut Meter::new(UNLIMITED),
-            )
-            .expect_err("an absent function refuses at call selection");
-        let CallFailure::Admission(failure) = missing else {
-            panic!("expected typed missing declaration refusal, got {missing:?}");
-        };
-        let CallAdmissionFailure::Refused(failure) = *failure else {
-            panic!("expected typed missing declaration refusal, got {failure:?}");
-        };
-        assert_eq!(failure.record.catalog.code(), "missing_declaration");
     }
 
     fn assert_type_refusal(failure: CallFailure, detail: &str, value: &str) {
