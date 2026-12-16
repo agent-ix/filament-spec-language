@@ -460,6 +460,20 @@ impl WindowSource for PackageAggregateSource<'_, '_> {
 }
 
 impl TemporalLetters for PackageLetters<'_> {
+    #[implements("FSpec-FR-370-AC-23")]
+    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+        let PackagePositions::Objects { environments, .. } = self.positions else {
+            return Ok(());
+        };
+        let objects = represented_slot(self.trace, position.index())
+            .and_then(|slot| environments.get(slot))
+            .ok_or_else(|| InternalFault::new("temporal.observed", "position-has-an-environment"))?;
+        check_position_population(
+            self.evaluator, self.clause, self.key, self.context.map(|context| context.claim),
+            objects, position, &mut self.stopped,
+        )
+    }
+
     #[implements("FR-531-AC-76")]
     fn atom(
         &mut self,

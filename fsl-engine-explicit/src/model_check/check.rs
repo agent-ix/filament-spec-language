@@ -6295,6 +6295,19 @@ where
                 Some((_, ParentStep::Reconstruct { .. })) => None,
             });
         }
+        if reads_position {
+            self.poll()?;
+            let state = node.state.as_ref().expect("new nodes retain their state while read");
+            letters.begin_position(&self.system.atom_state(state)).map_err(|stop| {
+                match atom_refusal(stop) {
+                    Ok(refusal) => Halt::Refusal(refusal),
+                    Err(incomplete) => Self::stopped(
+                        ModelCheckLimit::EvaluationMeter { counter: incomplete.limit_kind },
+                        incomplete.limit,
+                    ).into(),
+                }
+            })?;
+        }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {
             self.poll()?;

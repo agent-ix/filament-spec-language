@@ -1343,7 +1343,7 @@ pub(super) fn admit_package_metadata(
         ));
     };
     let mut budget = original.lock().map_err(|_| {
-        RecordingRefusal::fault(
+        RecordingRefusal::static_fault(
             "recording-package-original-budget",
             "original native-join allowance is unavailable",
         )
@@ -1416,7 +1416,7 @@ pub(super) fn admit_package_metadata(
 }
 
 /// Charge the same original raw facade allowance and preserve its first denial.
-#[implements("FR-991-AC-4")]
+#[implements("FR-991-AC-4", "FR-895-AC-57")]
 pub(super) fn raw_budget_charge(
     budget: &mut fsl_package::NativeJoinBudget,
     kind: filament_contract_model::NativeJoinChargeKind,

@@ -834,6 +834,33 @@ pub struct RelationshipRecord {
     pub target: RelationshipEnd,
     /// The producer's `semantics.direction`.
     pub direction: RelationshipDirection,
+    /// Whether this inline relationship is a composite ownership edge.
+    /// Systems connections have no ownership declaration and are always false.
+    pub(crate) composite: bool,
+}
+
+impl RelationshipRecord {
+    /// Constructs a relationship record for downstream tests that need to
+    /// assemble an in-memory package directly.
+    #[cfg(feature = "test-support")]
+    #[must_use]
+    pub fn test_support(
+        key: DeclarationKey,
+        declared_at: Option<DeclaredSlot>,
+        source: RelationshipEnd,
+        target: RelationshipEnd,
+        direction: RelationshipDirection,
+        composite: bool,
+    ) -> Self {
+        Self {
+            key,
+            declared_at,
+            source,
+            target,
+            direction,
+            composite,
+        }
+    }
 }
 
 /// FR-152's Allocation candidate (`model-complete.md`:335,

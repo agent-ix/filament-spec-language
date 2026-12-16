@@ -225,21 +225,22 @@ fn acme() -> DomainPackage {
             query("Sub/size", "Sub", Some("Order/size")),
             query_over("Order/scaled", "Order", None, &["n"]),
             query_over("Sub/scaled", "Sub", Some("Order/scaled"), &["m"]),
-            DomainPackageRecord::Relationship(RelationshipRecord {
-                key: key("billedTo"),
-                declared_at: None,
-                source: RelationshipEnd {
+            DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+                key("billedTo"),
+                None,
+                RelationshipEnd {
                     type_identity: key("Order"),
                     role: Some("order".to_owned()),
                     multiplicity: Some(one()),
                 },
-                target: RelationshipEnd {
+                RelationshipEnd {
                     type_identity: key("Invoice"),
                     role: Some("invoice".to_owned()),
                     multiplicity: Some(one()),
                 },
-                direction: RelationshipDirection::SourceToTarget,
-            }),
+                RelationshipDirection::SourceToTarget,
+                false,
+            )),
         ],
     )
 }

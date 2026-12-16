@@ -1248,13 +1248,15 @@ follows.
   `Error::NativeJoinExhausted`. `fsl-eval`'s `CallFailure` has no arm for it:
   the denial happens at the pass entry, before any call that returns one.
   Every entry, including `with_supply`, `from_read` and `from_emission`
-  with an opaque caller budget, retains the native error together with a
-  `NativeJoinLimitError`: its `limit` is the diagnostic
-  `LimitExceeded` with the original configured bound and the cumulative
-  attempted count (consumed plus the first unpaid charge), and its catalog
-  fields include the setting. Original ceilings come from IR's owner budget
-  getters and configured-bound refusal field, including after prior successful
-  joins; remaining allowance is never substituted for the original bound.
+  with an opaque caller budget, retains the original native error and its
+  stage diagnostic. The diagnostic is a `LimitExceeded`, carried by
+  `NativeJoinLimitError` or inline alongside the native row error, with the
+  original configured bound and the cumulative attempted count (consumed plus
+  the first unpaid charge). `NativeJoinFailure::limit()` reads the diagnostic
+  from either form, and its catalog fields include the setting. Original
+  ceilings come from IR's owner budget getters and configured-bound refusal
+  field, including after prior successful joins; remaining allowance is never
+  substituted for the original bound.
   The native error retains its structural locus.
 
 ### Selected-monitor row materialization

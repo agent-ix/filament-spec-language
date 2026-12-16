@@ -131,6 +131,8 @@ pub(crate) struct StateClauseInput<'a> {
     /// The object types whose model nodes name the clause's population
     /// domains.
     pub(crate) population_types: &'a [EffectiveId],
+    /// Populations of the clause and its operation frame, before FR-825 ordering.
+    pub(crate) claims: &'a [super::super::state_clause::ClauseClaim],
     /// The accepted `ClauseBinding.execution_point` (FSpec FR-341/FR-342,
     /// FR-105-AC-12), or `None` for a clause with no accepted point. It
     /// enters the `state_clause` member and, for an operation clause, the
@@ -419,6 +421,16 @@ impl Lowering<'_> {
             None,
             location,
         )?;
+        if clause.imported_operation_position.is_none() {
+            self.clause_population_domains(
+                location,
+                clause.kind == StateClauseKind::Constraint,
+                clause
+                    .claims
+                    .iter()
+                    .flat_map(|claim| claim.populations.iter().cloned()),
+            )?;
+        }
         let mut population_objects = Vec::with_capacity(clause.population_types.len());
         for object in clause.population_types {
             let object = self.object_node(object.clone(), location)?;

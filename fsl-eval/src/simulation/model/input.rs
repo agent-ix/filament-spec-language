@@ -2563,6 +2563,18 @@ const PACKAGE_FORM: InternalFault = InternalFault::new("FR-940", "package-form-o
 /// route, the package route through [`CheckedPackageEvaluation`] over the
 /// package's forms.
 pub trait ModelEvaluator: sealed::Sealed + Sync {
+    /// Check the exact temporal clause's authored bounds against one live observation.
+    ///
+    /// # Errors
+    /// The selected package clause has no admitted identity or bound inventory.
+    fn temporal_population_refusal(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+    ) -> Result<Option<filament_exact::Refusal>, InternalFault>;
+
     /// Read an aggregate consuming component through the existing expression evaluator.
     /// An absent optional filter is `None`.
     ///
@@ -3632,6 +3644,27 @@ pub trait ModelEvaluator: sealed::Sealed + Sync {
 }
 
 impl ModelEvaluator for CheckedPackage {
+    fn temporal_population_refusal(
+        &self,
+        _clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+    ) -> Result<Option<filament_exact::Refusal>, InternalFault> {
+        let domains = claim
+            .filter(|claim| claim.node() == key)
+            .and_then(|claim| self.checker_record().temporal_clause_populations(key, claim.origin()))
+            .into_iter()
+            .flatten();
+        crate::value::temporal_population_refusal(
+            domains.filter_map(|domain| {
+                let (_, max, _) = domain.bound.as_ref()?;
+                Some((domain.declaration.package.as_str(), domain.declaration.node.as_str(), *max))
+            }),
+            count_for,
+        )
+    }
+
     #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,
@@ -4560,6 +4593,37 @@ fn collect_bare_temporal_literals(
 }
 
 impl ModelEvaluator for BarePackage<'_> {
+    fn temporal_population_refusal(
+        &self,
+        clause: &CheckedTemporalClause,
+        key: &NodeKey,
+        claim: Option<&filament_semantic_value::provenance::OccurrenceKey>,
+        count_for: &dyn Fn(&str, &str) -> Option<u64>,
+    ) -> Result<Option<filament_exact::Refusal>, InternalFault> {
+        use filament_contract_model::{CheckedOccurrence, CheckedOccurrenceRole};
+        let declaration = self.temporal_clause_node(key).map_err(|_| {
+            InternalFault::new("temporal.population", "clause-has-an-admitted-node")
+        })?;
+        let Some(row) = self.package().temporal_clause_names().into_iter().flatten().find(|row| {
+            &row.declaration == declaration && row.name.as_ref() == clause.name()
+                && claim.is_none_or(|claim| {
+                    claim.node() == key && claim.origin().role().as_str() == "claim"
+                        && claim.origin().ordinal() == row.occurrence
+                })
+        }) else {
+            // FR-402 temporal wrappers have no standalone claim in this table.
+            return Ok(None);
+        };
+        let occurrence = CheckedOccurrence { role: CheckedOccurrenceRole::Claim, ordinal: row.occurrence };
+        let bounds = self.package().clause_population_bounds(declaration, &occurrence).ok_or_else(|| {
+            InternalFault::new("temporal.population", "clause-has-an-admitted-bound-inventory")
+        })?;
+        crate::value::temporal_population_refusal(
+            bounds.map(|bound| (bound.model, bound.population, bound.maximum)),
+            count_for,
+        )
+    }
+
     #[implements("FR-531-AC-76")]
     fn evaluate_aggregate_component(
         &self,

@@ -483,7 +483,7 @@ pub struct RecordingEffectOccurrence {
 #[derive(Clone, Debug)]
 pub struct RecordingRefusal {
     cause: &'static str,
-    detail: String,
+    detail: Cow<'static, str>,
     position: Option<usize>,
     kind: RefusalKind,
     header_admitted: bool,
@@ -606,12 +606,23 @@ impl RecordingAllowanceProbe {
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<(), RecordingRefusal> {
         let mut budget = self.budget.lock().map_err(|_| {
-            RecordingRefusal::fault(
+            RecordingRefusal::static_fault(
                 "recording-package-original-budget",
                 "original native-join allowance is unavailable",
             )
         })?;
         super::recording_input::raw_budget_charge(&mut budget, kind, amount, locus)
+    }
+
+    /// Poison the original allowance mutex used by the charge path.
+    pub fn poison(&self) {
+        let budget = Arc::clone(&self.budget);
+        let poisoned = std::thread::spawn(move || {
+            let _guard = budget.lock().expect("test allowance starts unpoisoned");
+            panic!("poison the original recording allowance");
+        })
+        .join();
+        assert!(poisoned.is_err() && self.budget.is_poisoned());
     }
 
     /// Observe the allowance through a backend-independent test structure.
@@ -698,7 +709,7 @@ impl RecordingRefusal {
     pub fn new(cause: &'static str, detail: impl Into<String>, position: Option<usize>) -> Self {
         Self {
             cause,
-            detail: detail.into(),
+            detail: Cow::Owned(detail.into()),
             position,
             kind: RefusalKind::Recording,
             header_admitted: false,
@@ -715,7 +726,7 @@ impl RecordingRefusal {
     pub fn limit(cause: &'static str, detail: impl Into<String>) -> Self {
         Self {
             cause,
-            detail: detail.into(),
+            detail: Cow::Owned(detail.into()),
             position: None,
             kind: RefusalKind::Limit,
             header_admitted: false,
@@ -737,7 +748,9 @@ impl RecordingRefusal {
     ) -> Self {
         Self {
             cause: limit.as_str(),
-            detail: format!("observed {observed} exceeds the configured value {value}"),
+            detail: Cow::Owned(format!(
+                "observed {observed} exceeds the configured value {value}"
+            )),
             position: None,
             kind: RefusalKind::Limit,
             header_admitted: true,
@@ -752,9 +765,19 @@ impl RecordingRefusal {
     /// A refusal for an evaluator fault: an invariant of the checked package
     /// broke.
     pub fn fault(cause: &'static str, detail: impl Into<String>) -> Self {
+        Self::fault_with_detail(cause, Cow::Owned(detail.into()))
+    }
+
+    /// Keep the established fault detail in static storage when the ledger is poisoned.
+    #[implements("FR-895-AC-57")]
+    pub(super) fn static_fault(cause: &'static str, detail: &'static str) -> Self {
+        Self::fault_with_detail(cause, Cow::Borrowed(detail))
+    }
+
+    fn fault_with_detail(cause: &'static str, detail: Cow<'static, str>) -> Self {
         Self {
             cause,
-            detail: detail.into(),
+            detail,
             position: None,
             kind: RefusalKind::Fault,
             header_admitted: false,
@@ -2391,7 +2414,7 @@ fn assess_with_input_retained<'a>(
             ));
         };
         let mut budget = original.lock().map_err(|_| {
-            RecordingRefusal::fault(
+            RecordingRefusal::static_fault(
                 "recording-package-original-budget",
                 "original raw clock allowance is unavailable",
             )
@@ -8290,7 +8313,7 @@ mod tests {
             CatalogCode::new("stage_limit_exceeded", "work-budget-exceeded")
         );
         let failure = refusal.native_join().unwrap();
-        let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
+        let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
             panic!("original row refusal must survive");
         };
         assert_eq!(row.denied(), Some(denied));
@@ -8378,7 +8401,7 @@ mod tests {
         );
 
         let failure = refusal.native_join().unwrap();
-        let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
+        let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
             panic!("large recording charge must retain its original row refusal");
         };
         assert_eq!(row.denied(), Some(first));
@@ -9506,7 +9529,7 @@ pub fn assess_selected_recording_against_decision(
     )?;
     let matches = if let Some((ledger, _)) = original.reference_budget() {
         let mut budget = ledger.lock().map_err(|_| {
-            RecordingRefusal::fault(
+            RecordingRefusal::static_fault(
                 "recording-original-budget",
                 "original raw allowance is unavailable",
             )

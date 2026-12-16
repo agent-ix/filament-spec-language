@@ -103,21 +103,22 @@ fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
                 direction: Some(PortDirection::In),
                 multiplicity: one,
             }),
-            DomainPackageRecord::Relationship(RelationshipRecord {
-                key: key("link"),
-                declared_at: None,
-                source: RelationshipEnd {
+            DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+                key("link"),
+                None,
+                RelationshipEnd {
                     type_identity: key("pump_out"),
                     role: None,
                     multiplicity: Some(one),
                 },
-                target: RelationshipEnd {
+                RelationshipEnd {
                     type_identity: key("tank_in"),
                     role: None,
                     multiplicity: Some(one),
                 },
-                direction: RelationshipDirection::SourceToTarget,
-            }),
+                RelationshipDirection::SourceToTarget,
+                false,
+            )),
         ],
     );
     let NormalizeOutcome::Completed(view) =
@@ -1375,21 +1376,22 @@ fn a_related_clause_carries_its_relationship_and_both_ends_into_the_package() {
                 abstract_type: false,
                 supertypes: Vec::new(),
             }),
-            DomainPackageRecord::Relationship(RelationshipRecord {
-                key: key("owns"),
-                declared_at: None,
-                source: RelationshipEnd {
+            DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+                key("owns"),
+                None,
+                RelationshipEnd {
                     type_identity: key("Node"),
                     role: None,
                     multiplicity: Some(one),
                 },
-                target: RelationshipEnd {
+                RelationshipEnd {
                     type_identity: key("Node"),
                     role: None,
                     multiplicity: Some(one),
                 },
-                direction: RelationshipDirection::SourceToTarget,
-            }),
+                RelationshipDirection::SourceToTarget,
+                false,
+            )),
         ],
     );
     let NormalizeOutcome::Completed(view) = normalize(&model, ModelNormalizationLimits::UNLIMITED)
