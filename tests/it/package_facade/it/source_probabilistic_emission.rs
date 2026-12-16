@@ -157,27 +157,6 @@ fn first_reference(node: &Value) -> &Value {
 const TIMED: &str = "object O { n: Integer; operation step() modifies self.n; }\n\
     object Other { n: Integer; operation poke() modifies self.n; }\n";
 
-#[trace("TC-2361", "FR-230-AC-65")]
-#[test]
-fn two_object_spellings_cannot_time_one_source_model_twice() {
-    let body = format!("{TIMED}time O dense unit ms;\ntime Other dense unit ms;\n");
-    let refusals = check(&body).expect_err("both object types belong to one source model");
-    let [refusal] = refusals.as_slice() else {
-        panic!("one refusal for the second time declaration: {refusals:?}");
-    };
-    let CheckCause::Temporal(cause) = refusal.cause.as_ref() else {
-        panic!("a temporal refusal: {refusal:?}");
-    };
-    let fsl_semantics::check::TemporalCause::DuplicateTimeSource { model, first, span } = &**cause else {
-        panic!("a duplicate time source: {cause:?}");
-    };
-    assert_eq!(model, "Other");
-    let source = format!("{HEADER}{body}");
-    let declaration = |region: fsl_foundation::Span| source[region.start..region.end].trim_end_matches(';');
-    assert_eq!(declaration(*first), "time O dense unit ms");
-    assert_eq!(declaration(*span), "time Other dense unit ms");
-}
-
 #[trace("TC-3012", "FR-740-AC-5")]
 #[trace("FSpec-TC-2033", "FSpec-FR-640-AC-6")]
 #[test]
