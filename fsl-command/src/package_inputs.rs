@@ -776,9 +776,9 @@ pub(crate) fn clock_selections(
             selection.clock.clone(),
         ));
     }
-    // A hyper clause's model-derived selections (FR-640) are not written to a
-    // handoff: derive them as the compile does, for each hyper clause no name
-    // selects.
+    // Reconstruct native model clock rows when no explicit name supplies
+    // them. Counted model clauses read their model's sequence authority;
+    // each quantified hyper trace retains its own derived row.
     let graph = checked.package().checker_record();
     let hypers = graph
         .checked()
@@ -796,10 +796,12 @@ pub(crate) fn clock_selections(
         .map(|held| fsl_package_base::internal::temporal_clock_selection_fields(held).3)
         .collect();
     for selection in derived {
-        let (_, _, _, span, _) =
+        let (clock, _, _, span, trace) =
             fsl_package_base::internal::temporal_clock_selection_fields(&selection);
         let hyper = hypers.clone().any(|(_, facts)| facts.span() == span);
-        if hyper && !named.contains(&span) {
+        let counted_model_clause =
+            trace.is_none() && matches!(clock, ClockConfiguration::EventPosition { .. });
+        if (hyper || counted_model_clause) && !named.contains(&span) {
             joined.push(selection);
         }
     }

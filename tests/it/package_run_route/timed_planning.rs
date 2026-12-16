@@ -951,7 +951,8 @@ fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
     ] {
         let (directory, unit, models, mut synthesis) = timed_plan_request(&model, formula, activation, 1);
         let unit = unit.replace("time M dense unit s", "time M tick M::Machine::tick period 2 s unit s")
-            .replace("Int[1,1]", "Int[2,2]");
+            .replace("Int[1,1]", "Int[2,2]")
+            .replace("satisfies { true }", "satisfies { Reach.elapsed = 2 s }");
         synthesis["i2"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(directory.path(), json!({
@@ -966,7 +967,12 @@ fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
             assert_eq!(document["synthesis"]["status"], expected, "{activation}: {document}");
             assert_eq!(document["synthesis"]["certificate"]["outcome"], "accepted", "{document}");
             if expected == "optimal" {
-                assert_eq!(document["synthesis"]["plan"]["elapsed"]["numerator"], "2", "{document}");
+                let steps = document["synthesis"]["plan"]["steps"].as_array().unwrap();
+                assert_eq!(steps.len(), 2, "{document}");
+                for (step, operation) in steps.iter().zip(["go", "tick"]) {
+                    assert_eq!(step["operation"], operation);
+                    assert_eq!(step["delay"]["numerator"], "0");
+                }
             }
         }
     }
