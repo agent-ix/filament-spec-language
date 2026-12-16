@@ -330,13 +330,13 @@ impl BarePackage<'_> {
             };
             let bad = || BareTimedModelFailure::Unread(place.metadata.node_id.clone());
             for object in types.objects() {
-                pay(preparation, original.declaring_type.len() as u128 + 1)?;
+                pay(preparation, (original.declaring_type.len() as u128).saturating_add(1))?;
                 if object.original_identity() != original.declaring_type.as_str() {
                     continue;
                 }
                 let mut declared = false;
                 for field in object.declared_clock_fields() {
-                    pay(preparation, original.member_identity.len() as u128 + 1)?;
+                    pay(preparation, (original.member_identity.len() as u128).saturating_add(1))?;
                     let (owner, member) = field.clock_place();
                     if member != original.member_identity.as_str() {
                         continue;
@@ -344,7 +344,12 @@ impl BarePackage<'_> {
                     let Some(owner_node) = graph_nodes.get(owner) else {
                         return Err(bad());
                     };
-                    pay(preparation, original.declaring_type.len() as u128 + name.len() as u128 + 1)?;
+                    pay(
+                        preparation,
+                        (original.declaring_type.len() as u128)
+                            .saturating_add(name.len() as u128)
+                            .saturating_add(1),
+                    )?;
                     if !matches!(owner_node.owner.as_ref(), Some(CheckedNodeOwner::Model { node, .. })
                         if node.as_ref() == original.declaring_type.as_str())
                         || field.name() != name.as_str()
@@ -360,7 +365,7 @@ impl BarePackage<'_> {
                     let mut nested = false;
                     if place.path.len() > 1 {
                         for field in object.fields() {
-                            pay(preparation, original.member_identity.len() as u128 + 1)?;
+                            pay(preparation, (original.member_identity.len() as u128).saturating_add(1))?;
                             if field.original_identity() == original.member_identity.as_str() {
                                 nested = true;
                                 break;

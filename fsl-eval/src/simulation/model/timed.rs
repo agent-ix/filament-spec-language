@@ -4580,7 +4580,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// # Errors
     /// Original work, storage, representation or cancellation failure.
     #[implements("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
-    pub fn tick_of_with_budget(
+    pub(crate) fn tick_of_with_budget(
         &self,
         operation: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,

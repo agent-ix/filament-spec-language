@@ -719,7 +719,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 frontier.push(state);
             }
         }
-        for (step, post) in prefix.steps.iter().zip(&prefix.states[1..]) {
+        for (step, post) in prefix.steps.iter().zip(prefix.states.iter().skip(1)) {
             if frontier.is_empty() {
                 break;
             }
@@ -1005,7 +1005,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                         if self
                             .random_parameters
                             .get(operation_index)
-                            .map_or(&[][..], Vec::as_slice)
+                            .map_or(&[], Vec::as_slice)
                             .contains(&position) =>
                     {
                         Some(FieldValue::Absent)

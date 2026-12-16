@@ -10,7 +10,7 @@ pub use super::plan_classification::{
     elapsed_objective_increases, is_field, is_step_sum, plan_time_boundaries, reads_field,
     step_sum_node,
 };
-pub use super::reader_source::{ReaderChildren, ReaderNode};
+pub use super::reader_source::ReaderNode;
 
 /// The original evaluator term operations needed by plan readers.
 /// Both implementations borrow admitted nodes; they construct no terms.

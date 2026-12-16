@@ -44,12 +44,14 @@ impl ExactSizeIterator for ReaderChildren<'_> {}
 
 impl<'arena> ReaderNode<'arena> {
     /// Whether both handles select the same original projected node.
-    pub fn same_node(self, other: Self) -> bool {
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(super) fn same_node(self, other: Self) -> bool {
         self.index == other.index && std::ptr::eq(self.projection, other.projection)
     }
 
     /// Whether this node borrows the exact supplied expression projection.
-    pub fn belongs_to(
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(crate) fn belongs_to(
         self,
         projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     ) -> bool {
@@ -57,7 +59,8 @@ impl<'arena> ReaderNode<'arena> {
     }
 
     /// The frame extent retained by this node's original projection.
-    pub fn frame_slots(self) -> usize {
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(crate) fn frame_slots(self) -> usize {
         self.projection.frame_slots()
     }
 

@@ -154,7 +154,8 @@ pub fn plan_clock_ratio(
 ///
 /// # Errors
 /// Original accounting, cancellation or native numeric storage failure.
-pub fn subtract_policy_times(
+#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1")]
+pub(crate) fn subtract_policy_times(
     system: &ModelSystem<'_>,
     left: &Rational,
     right: &Rational,

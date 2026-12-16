@@ -68,7 +68,6 @@ pub struct BareSynthesis {
     owner: std::sync::Arc<()>,
     plan_type: Option<ValueType>,
     grammar: Option<EffectiveId>,
-    grammar_node: Option<NodeKey>,
     population_bounds: Vec<(filament_checked::key::DeclarationKey, u64)>,
 }
 
@@ -80,18 +79,14 @@ impl BareSynthesis {
     }
 
     /// The original candidate's checked plan record type.
-    pub fn plan_type(&self) -> Option<&ValueType> {
+    #[implements("FR-1012-AC-18")]
+    pub(super) fn plan_type(&self) -> Option<&ValueType> {
         self.plan_type.as_ref()
     }
 
     /// Effective identity selected by this package declaration's grammar.
     pub fn grammar(&self) -> Option<&EffectiveId> {
         self.grammar.as_ref()
-    }
-
-    /// The package's original structural grammar node.
-    pub fn grammar_node(&self) -> Option<&NodeKey> {
-        self.grammar_node.as_ref()
     }
 
     /// Whether these original projections belong to this exact package owner.
@@ -248,7 +243,6 @@ impl BarePackage<'_> {
             owner: self.owner(),
             plan_type: None,
             grammar: None,
-            grammar_node: None,
             population_bounds: Vec::new(),
         })
     }

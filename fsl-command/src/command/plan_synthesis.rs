@@ -481,8 +481,11 @@ pub(super) fn run_package(
     let limits = effective.accounting.0;
     let identity = fsl_foundation::Setting::IdentityInputBytes;
     let identity = filament_semantic_value::identity_limits::IdentityLimits {
-        input_bytes: overrides.limits.and_then(|limits| limits.get(&identity).copied())
-            .or_else(|| identity.default_bound()).expect("published identity bound"),
+        input_bytes: overrides
+            .limits
+            .and_then(|limits| limits.get(&identity).copied())
+            .or_else(|| identity.default_bound())
+            .ok_or_else(|| method_failure("identity encoding has no published default bound"))?,
     };
     let emit_output_bytes = stated_emit(overrides).map_or_else(
         || u64::try_from(intake.remaining).map_err(|_| method_failure("native output allowance overflow")),
@@ -831,75 +834,11 @@ fn source_failure(
 #[implements("FR-259-AC-7")]
 #[implements("FR-1012-AC-19")]
 fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
-    use fsl_eval::{
-        automaton::{AutomatonError, PolicyStateError},
-        simulation::model::{ClauseOutcome, ModelKeyError, TimedStop},
-    };
+    use fsl_eval::simulation::model::ClauseOutcome;
     let error = match error {
-        PlanSearchError::RuleStopped(stop) if matches!(
-            stop.as_ref(),
-            RuleStop::NativePolicy(PolicyStateError::NativeKey(
-                ModelKeyError::Transition(_) | ModelKeyError::TransitionIdentity(_)
-            ))
-        ) => {
-            return match *stop {
-                RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::Transition(original))) => {
-                    RunCause::PlanTransition(original)
-                }
-                RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::TransitionIdentity(original))) => {
-                    RunCause::PlanTransitionIdentity(original)
-                }
-                _ => unreachable!("the prior guard selects a native transition refusal"),
-            };
-        }
+        PlanSearchError::RuleStopped(stop) => return plan_rule_failure(*stop),
         PlanSearchError::Encoding(original) => return RunCause::PlanEncoding(original),
         PlanSearchError::NativeKeyStorage(original) => return storage_failure(original),
-        PlanSearchError::RuleStopped(stop) if matches!(stop.as_ref(), RuleStop::NativeCopy(_)) => {
-            let RuleStop::NativeCopy(original) = *stop else {
-                unreachable!("the owned rule stop matches the preceding guard");
-            };
-            return storage_failure(original);
-        }
-        PlanSearchError::RuleStopped(stop)
-            if matches!(
-                stop.as_ref(),
-                RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(_))
-            ) =>
-        {
-            let RuleStop::Temporal(fsl_eval::temporal::TemporalRefusal::Encoding(original)) = *stop
-            else {
-                unreachable!("the owned rule stop matches the preceding guard");
-            };
-            return RunCause::PlanEncoding(original);
-        }
-        PlanSearchError::RuleStopped(stop) if matches!(
-            stop.as_ref(),
-            RuleStop::NativeTimed(TimedStop::PredicateReadingRefused(_))
-        ) => {
-            let RuleStop::NativeTimed(TimedStop::PredicateReadingRefused(original)) = *stop else {
-                unreachable!("the preceding guard retains this native timed reading");
-            };
-            return match &*original {
-                ClauseOutcome::Allocation { .. } => RunCause::NativeConstructionShared(original),
-                _ => RunCause::PlanTimedPredicate(
-                    fsl_eval::simulation::model::SharedClauseOutcome::from_reading(original),
-                ),
-            };
-        }
-        PlanSearchError::RuleStopped(stop) if matches!(
-            stop.as_ref(),
-            RuleStop::NativePolicy(
-                PolicyStateError::UnsupportedGoalComparison |
-                PolicyStateError::Automaton(AutomatonError::PastOverFuture |
-                    AutomatonError::RepeatedPunctualInterval | AutomatonError::ClockLimit { .. })
-            )
-        ) => return RunCause::SynthesisRequest {
-            last_stage: Some(fsl_replay::OutcomeStage::S5),
-            path: NATIVE_RUN_POINTER.to_owned(),
-            code: Code::UnsupportedConstruct,
-            cause: "not-yet-implemented",
-            reason: format!("{stop:?}"),
-        },
         PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                 requested,
@@ -928,28 +867,6 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
         }
         other => other,
     };
-    if let PlanSearchError::RuleStopped(stop) = &error {
-        if let RuleStop::NativeTimed(
-            fsl_eval::simulation::model::TimedStop::PredicateAllocation {
-                requested,
-                location,
-            },
-        ) = stop.as_ref()
-        {
-            return RunCause::NativeConstruction {
-                requested: *requested,
-                location: location.clone(),
-            };
-        }
-        if let RuleStop::NativeConstruction(stop) = stop.as_ref() {
-            if let Some(requested) = stop.allocation_requested {
-                return RunCause::NativeConstruction {
-                    requested,
-                    location: None,
-                };
-            }
-        }
-    }
     if let PlanSearchError::Expansion(stop) = &error {
         if let Some(requested) = stop.allocation_requested {
             return RunCause::NativeConstruction {
@@ -969,6 +886,65 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
             _ => "search-failed",
         },
         reason: error.to_string(),
+    }
+}
+
+#[implements("FR-262-AC-14", "FR-286-AC-43", "FR-259-AC-7", "FR-1012-AC-19")]
+fn plan_rule_failure(stop: RuleStop) -> RunCause {
+    use fsl_eval::{
+        automaton::{AutomatonError, PolicyStateError},
+        simulation::model::{ClauseOutcome, ModelKeyError, SharedClauseOutcome, TimedStop},
+        temporal::TemporalRefusal,
+    };
+
+    match stop {
+        RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::Transition(original))) => {
+            RunCause::PlanTransition(original)
+        }
+        RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::TransitionIdentity(original))) => {
+            RunCause::PlanTransitionIdentity(original)
+        }
+        RuleStop::NativeCopy(original) => storage_failure(original),
+        RuleStop::Temporal(TemporalRefusal::Encoding(original)) => RunCause::PlanEncoding(original),
+        RuleStop::NativeTimed(TimedStop::PredicateReadingRefused(original)) => match &*original {
+            ClauseOutcome::Allocation { .. } => RunCause::NativeConstructionShared(original),
+            _ => RunCause::PlanTimedPredicate(SharedClauseOutcome::from_reading(original)),
+        },
+        RuleStop::NativeTimed(TimedStop::PredicateAllocation { requested, location }) => {
+            RunCause::NativeConstruction { requested, location }
+        }
+        RuleStop::NativeConstruction(ref original) => {
+            match original.allocation_requested {
+                Some(requested) => RunCause::NativeConstruction { requested, location: None },
+                None => plan_rule_invariant(&stop),
+            }
+        }
+        RuleStop::NativePolicy(
+            PolicyStateError::UnsupportedGoalComparison
+            | PolicyStateError::Automaton(
+                AutomatonError::PastOverFuture
+                | AutomatonError::RepeatedPunctualInterval
+                | AutomatonError::ClockLimit { .. },
+            ),
+        ) => RunCause::SynthesisRequest {
+            last_stage: Some(fsl_replay::OutcomeStage::S5),
+            path: NATIVE_RUN_POINTER.to_owned(),
+            code: Code::UnsupportedConstruct,
+            cause: "not-yet-implemented",
+            reason: format!("{stop:?}"),
+        },
+        original => plan_rule_invariant(&original),
+    }
+}
+
+#[implements("FR-1012-AC-19")]
+fn plan_rule_invariant(stop: &RuleStop) -> RunCause {
+    RunCause::SynthesisRequest {
+        last_stage: None,
+        path: "/request/synthesis".to_owned(),
+        code: Code::RuntimeInvariant,
+        cause: "search-failed",
+        reason: format!("plan replay was stopped: {stop:?}"),
     }
 }
 

@@ -338,7 +338,10 @@ impl RunError {
                 let code = self
                     .cause
                     .plan_timed_predicate_catalog()
-                    .expect("typed timed predicate");
+                    .unwrap_or(filament_semantic_value::catalog::CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    ));
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),
@@ -350,14 +353,28 @@ impl RunError {
                 ])
             }
             RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => {
-                let code = self
-                    .cause
-                    .plan_transition_catalog()
-                    .expect("typed transition refusal");
-                let details = self
-                    .cause
-                    .plan_transition_details()
-                    .expect("typed fields fit native wire");
+                let code = self.cause.plan_transition_catalog().unwrap_or(
+                    filament_semantic_value::catalog::CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    ),
+                );
+                let details = match self.cause.plan_transition_details() {
+                    Ok(details) => details,
+                    Err(cause) => {
+                        return OutcomeDocument::new(
+                            operation,
+                            None,
+                            filament_semantic_value::catalog::Category::InternalFailure,
+                        )
+                        .with_diagnostics(vec![OutcomeDiagnostic::new(
+                            Some("established-invariant-broken"),
+                            Code::RuntimeInvariant.as_str(),
+                            None,
+                            cause.to_string(),
+                        )]);
+                    }
+                };
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
                     OutcomeDiagnostic::new(
                         Some(code.cause()),
