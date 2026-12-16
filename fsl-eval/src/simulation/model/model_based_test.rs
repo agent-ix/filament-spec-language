@@ -1660,20 +1660,10 @@ fn install_value_bits<'a>(
             member: "max_value_bits",
         });
     }
-    let prior = system
-        .max_value_bits
-        .swap(0, std::sync::atomic::Ordering::Relaxed);
     let needs_bound = additional_roots
         .iter()
         .any(|value_type| matches!(value_type, ValueType::Integer))
-        || (include_model_roots
-            && system
-                .rooted_domains()
-                .iter()
-                .any(|(_, _, value_type)| matches!(value_type, ValueType::Integer)));
-    system
-        .max_value_bits
-        .store(prior, std::sync::atomic::Ordering::Relaxed);
+        || (include_model_roots && system.model_based_test_needs_value_bits());
     match (needs_bound, requested) {
         (true, None) => return Err(ModelBasedTestError::MissingValueBits),
         (false, Some(_)) => return Err(ModelBasedTestError::UnknownValueBits),
