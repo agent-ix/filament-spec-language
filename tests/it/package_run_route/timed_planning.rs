@@ -866,14 +866,8 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
         ("eventually[0 s,2 s] holds(c.done)", "on origin"),
         ("once[1 s,2 s] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
     ];
-    let event_forms = [
-        ("always[0,2] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
-        ("always[0,2] holds(c.done) and eventually[0,2] holds(c.done)", "on origin"),
-    ];
     for (time, profile, clock, forms) in [
         ("dense unit s", "filament.temporal.timed/v1", "model-time", timed_forms),
-        ("tick M::Machine::go period 1 s unit s", "filament.temporal.timed/v1", "model-time", timed_forms),
-        ("dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", event_forms),
     ] {
         for (formula, activation) in forms {
             for length in [0, 1] {
@@ -900,6 +894,79 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
                     super::names(&document, "/request/synthesis/policy/0");
                     assert!(document["synthesis"].is_null(), "{document}");
                 }
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1012-AC-22", "FR-1012-AC-23")]
+fn fixed_tick_and_counted_plan_policy_words_agree_on_both_routes() {
+    let tick = "time M tick M::Machine::go period 2 s unit s";
+    for (time, profile, clock, length, activation, formula, expected) in [
+        (tick, "filament.temporal.timed/v1", "model-time", 0, "on origin", "eventually[2 s,2 s] holds(not c.done)", "optimal"),
+        (tick, "filament.temporal.timed/v1", "model-time", 0, "on origin", "eventually[1 s,1 s] holds(not c.done)", "infeasible"),
+        (tick, "filament.temporal.timed/v1", "model-time", 0, "on each (q: M::Machine) when (not q.done)", "eventually(0 s,2 s] holds(not c.done)", "optimal"),
+        ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 0, "on origin", "once[1,1] (not holds(not c.done))", "optimal"),
+        ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 1, "on each (q: M::Machine) when (q.done)", "capture e: Boolean = q.done; always[1,2] (once[1,1] holds(c.done = e) and eventually[1,1] holds(c.done))", "optimal"),
+        ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 1, "on each (q: M::Machine) when (q.done)", "capture e: Boolean = q.done; always[0,2] (once[1,1] holds(c.done = e) and eventually[1,1] holds(c.done))", "infeasible"),
+    ] {
+        let (directory, unit, models, mut synthesis) = timed_plan_request(GO_MODEL, formula, activation, 1);
+        let unit = unit.replace("filament.temporal.timed/v1", profile)
+            .replace("time M dense unit s", time)
+            .replace("model-time", clock)
+            .replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, 0, "{formula}: {document}");
+            assert_eq!(document["synthesis"]["status"], expected, "{formula}: {document}");
+            assert_eq!(document["synthesis"]["certificate"]["outcome"], "accepted", "{document}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1012-AC-23")]
+fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
+    let model = GO_MODEL.replace("        }\n        population", r#"
+            operation tick() modifies self.mark {
+                pre Waiting { self.done and self.mark = 0 };
+                post Ticked { self.mark = 1 };
+            }
+        }
+        population"#);
+    let formula = "capture e: Boolean = q.done and q.mark = 0; once[2 s,2 s] holds((c.done and c.mark = 0) = e)";
+    for (activation, expected) in [
+        ("on each (q: M::Machine) when (q.done)", "infeasible"),
+        ("on each (q: M::Machine) when (q.done and q.mark = 1)", "optimal"),
+    ] {
+        let (directory, unit, models, mut synthesis) = timed_plan_request(&model, formula, activation, 1);
+        let unit = unit.replace("time M dense unit s", "time M tick M::Machine::tick period 2 s unit s")
+            .replace("Int[1,1]", "Int[2,2]");
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, 0, "{activation}: {document}");
+            assert_eq!(document["synthesis"]["status"], expected, "{activation}: {document}");
+            assert_eq!(document["synthesis"]["certificate"]["outcome"], "accepted", "{document}");
+            if expected == "optimal" {
+                assert_eq!(document["synthesis"]["plan"]["elapsed"]["numerator"], "2", "{document}");
             }
         }
     }

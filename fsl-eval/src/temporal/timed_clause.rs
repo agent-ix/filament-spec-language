@@ -20,7 +20,7 @@ use filament_semantic_value::catalog::InternalFault;
 /// # Errors
 /// The original timed evaluator's trace, letter and condition refusals.
 #[implements("FR-1012-AC-17", "FR-259-AC-6", "FR-259-AC-7")]
-pub fn evaluate_timed_clause<L: TemporalLetters>(
+pub(crate) fn evaluate_timed_clause<L: TemporalLetters>(
     clause: &CheckedTemporalClause,
     trace: &TimedTrace,
     letters: &mut L,

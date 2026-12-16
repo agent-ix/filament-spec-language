@@ -513,7 +513,7 @@ evaluation stops:
 - `fsl_eval::automaton::policy::PolicyState` — represents one checker-owned policy monitor state.
 - `fsl_eval::automaton::policy::PolicyStateError` — carries typed policy-evaluation refusals.
 - `fsl_eval::automaton::policy::StepPolicy` — describes a supported policy compiled from the checked temporal clause.
-- `fsl_eval::automaton::policy_native::PolicyTraceIndex` — holds only the invoking reader's copied states.
+- `fsl_eval::automaton::policy_native::PolicyTraceIndex` — indexes only the invoking reader's copied state keys and original timestamps.
 - `fsl_eval::value::expression::evaluate::plan_nodes::PlanNode` and `fsl_eval::value::expression::plan_terms::PlanTerms` — borrow original checked bodies or authenticated native reader terms.
 - `fsl_eval::value::expression::TemporalUseFailure` — retains an original predicate-use refusal.
 
@@ -534,15 +534,15 @@ outcomes. They do not read producer search state or process-global state:
 The following functions in `fsl_eval::automaton::policy_native` retain
 values or histories with the invoking plan ledger:
 
-- `append_policy_state`, `copy_policy_delay`, `copy_policy_integer`,
-  `copy_policy_trace`,
+- `append_policy_stamp`, `append_policy_state`, `copy_policy_delay`, `copy_policy_integer`,
+  `copy_policy_stamps`, `copy_policy_trace`,
   `fund_plan_matrix`, `grow_policy_storage`, `policy_number`, and
   `retain_policy_trace` admit the caller's actual copies, scalar operations
   and allocations. A refused charge retains the original denial.
 - `plan_clock_bound`, `plan_clock_scale`, `plan_clock_ratio`, and
   `policy_tick_duration` borrow checked time data and convert the invoking
   reader's original time coordinates exactly.
-- `policy_states_equal`, `policy_timed_initial`, and
+- `policy_plan_quiescence`, `policy_states_equal`, `policy_timed_initial`, and
   `retain_complete_plan_actions` read the invoking reader's model states
   and native invocation distributions. The checker rebuilds
   these inputs from its own subject.
