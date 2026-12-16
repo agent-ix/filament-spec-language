@@ -15,13 +15,13 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, TemporalRefusal,
-    UndefinedCause, UndefinedEvaluation,
+    UndefinedCause,
 };
 use fsl_eval::value::TemporalUseFailure;
 use ix_trace_rs::implements;
 
 use super::formula::{invariant, lower_plan, AutomatonNodeId, FutureKind, Ir, LoweredPlan, Node};
-use crate::certificate::plan::RuleStop;
+use crate::certificate::plan::{undefined_outcome, RuleStop};
 
 #[derive(Clone, Copy)]
 pub(crate) enum PlanClock<'a> {
@@ -421,10 +421,7 @@ pub(super) fn native<T>(letters: &ClauseLetters<'_, '_>, result: Result<T, AtomS
 
 pub(super) fn undefined(position: i128, cause: UndefinedCause) -> Result<TemporalOutcome, RuleStop> {
     let position = u64::try_from(position).map_err(|_| TemporalRefusal::TraceTooLong)?;
-    Ok(TemporalOutcome::Undefined(UndefinedEvaluation {
-        at: TemporalPosition::new(position),
-        cause,
-    }))
+    Ok(undefined_outcome(TemporalPosition::new(position), cause))
 }
 
 #[implements("FR-1012-AC-22", "FR-1012-AC-23")]

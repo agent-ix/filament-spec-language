@@ -4,7 +4,7 @@
 mod coverage;
 pub(super) mod policies;
 
-use filament_exact::{Cancel, Integer, ObjectReference, Rational, Value};
+use filament_exact::{Cancel, Integer, ObjectReference, Rational, ReservationDenied, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::plan_zone::{JointClockZone};
 use fsl_eval::automaton::{
@@ -12,7 +12,7 @@ use fsl_eval::automaton::{
     policy_timed_initial, AutomatonError, PolicyStateError,
 };
 use fsl_eval::simulation::model::{
-    native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
+    native_plan_regions, ModelKeyError, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
 };
 use crate::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
@@ -24,6 +24,10 @@ pub(in crate::certificate) struct PlanZones<'s, 'a> {
     pub(in crate::certificate) cancel: &'s Cancel,
     pub(in crate::certificate) scale: &'s Integer,
     pub(in crate::certificate) cut: usize,
+}
+
+pub(in crate::certificate) fn reservation_stop(_: ReservationDenied) -> PolicyStateError {
+    PolicyStateError::NativeKey(ModelKeyError::Denied)
 }
 
 impl PlanZones<'_, '_> {
@@ -70,7 +74,7 @@ impl PlanZones<'_, '_> {
         let value = fund_plan_matrix(self.system, |admission, _| work(admission))?
             .map_err(dense_number_stop)?;
         fund_plan_matrix(self.system, |admission, _| admission.integer(&value))?
-            .map_err(PolicyStateError::from)?;
+            .map_err(reservation_stop)?;
         Ok(value)
     }
 
@@ -160,7 +164,7 @@ impl PlanZones<'_, '_> {
                 (None, None) => {}
                 (Some((actual, strict)), Some((expected, expected_strict))) if strict == *expected_strict => {
                     fund_plan_matrix(self.system, |admission, _| admission.integer(expected))?
-                        .map_err(PolicyStateError::from)?;
+                        .map_err(reservation_stop)?;
                     let same = self.order_dense(&actual, expected)?.is_eq();
                     if !same {
                         return Ok(false);
@@ -285,7 +289,7 @@ impl JointClockZone for PlanZones<'_, '_> {
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
         fund_plan_matrix(self.system, |admission, _| admission.work(1))?
-            .map_err(PolicyStateError::from)?;
+            .map_err(reservation_stop)?;
         Ok(())
     }
 

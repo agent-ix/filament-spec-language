@@ -10,6 +10,7 @@ pub(super) mod timed_regions;
 mod weighted_timed;
 pub(crate) mod reader;
 mod types;
+pub(super) use event_window::undefined_outcome;
 pub(crate) use types::RuleStop;
 
 pub use checker::{

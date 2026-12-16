@@ -6,7 +6,7 @@ use fsl_eval::automaton::{fund_plan_matrix, AutomatonError, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 
 use super::PlanZones;
-use crate::certificate::{automaton::Letter, zone::Zone};
+use crate::certificate::{automaton::Letter, plan::timed_regions::reservation_stop, zone::Zone};
 
 type Stop = PlanRegionFailure;
 type Cell = Zone<Integer>;
@@ -269,7 +269,7 @@ fn accepting<S: Eq>(
         fund_plan_matrix(owner.system, |admission, _| {
             admission.work(at_letter.dim() as u64)
         })?
-        .map_err(PolicyStateError::from)?;
+        .map_err(reservation_stop)?;
         at_letter.up();
         // This measures the actual delay to the next letter. Prefix steps
         // instead read their independently derived timestamps.
