@@ -19,7 +19,11 @@ pub(super) fn execute(
     work: &StateWork,
     cancel: &Cancel,
 ) -> Result<ClauseRunReport> {
-    let StateSelection::Frame { operation, invocation } = &work.selection else {
+    let StateSelection::Frame {
+        operation,
+        invocation,
+    } = &work.selection
+    else {
         unreachable!("the frame adapter is selected only for a frame")
     };
     fsl_replay::spine::run_package_frame(

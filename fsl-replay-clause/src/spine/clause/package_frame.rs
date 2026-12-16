@@ -15,8 +15,8 @@ use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::OperationMemberRecord;
 use fsl_semantics::model::intake::{type_identity_segment, ModelPackageInput};
 use fsl_semantics::model::observation::{
-    admit_prepared_frame_invocation, AdmittedInvocation, DocumentRef, FrameFacts, ObservationLimits,
-    OperationFacts, Provisions,
+    admit_prepared_frame_invocation, AdmittedInvocation, DocumentRef, FrameFacts,
+    ObservationLimits, OperationFacts, Provisions,
 };
 use ix_trace_rs::implements;
 
@@ -112,14 +112,21 @@ pub fn run_package_frame(
             form: "native-run-frame",
         },
     );
-    let Some(context) = find_context(&model, identity, &request.operation.object, &mut preparation)
-        .map_err(|failure| Box::new(ImportedClauseFailure::from(failure)))?
+    let Some(context) = find_context(
+        &model,
+        identity,
+        &request.operation.object,
+        &mut preparation,
+    )
+    .map_err(|failure| Box::new(ImportedClauseFailure::from(failure)))?
     else {
         return Ok(missing());
     };
     let name = request.operation.operation.as_str();
-    let OperationLookup::Declared { declaring, operation } =
-        input.operations.resolve(input.types, context.clone(), name)
+    let OperationLookup::Declared {
+        declaring,
+        operation,
+    } = input.operations.resolve(input.types, context.clone(), name)
     else {
         return Ok(missing());
     };
@@ -239,10 +246,14 @@ fn run_contracts(
                 Err(fault) => return Ok(Some(ClauseDisposition::EvaluateFault(fault))),
             };
             match evaluation.outcome {
-                FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(true))) => {
+                FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                    true,
+                ))) => {
                     continue;
                 }
-                FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(false))) => {
+                FamilyOutcome::Evaluated(filament_exact::Outcome::Completed(Value::Boolean(
+                    false,
+                ))) => {
                     return Ok(Some(ClauseDisposition::OperationContractViolation(
                         OperationContractViolation {
                             operation: declaration.key.clone(),
@@ -257,7 +268,8 @@ fn run_contracts(
                                 position: source.position,
                             },
                             member: fsl_semantics::model::operation::operation_clause_member_fields(
-                                kind, source.position,
+                                kind,
+                                source.position,
                             ),
                         },
                     )));
@@ -273,13 +285,24 @@ fn run_contracts(
             )
             .ok();
             let available = match &evaluation.location {
-                Some(location) if matches!(location.origin, ExpressionOwner::ModelOperationClause { .. }) =>
-                    clause_source.as_slice(),
+                Some(location)
+                    if matches!(
+                        location.origin,
+                        ExpressionOwner::ModelOperationClause { .. }
+                    ) =>
+                {
+                    clause_source.as_slice()
+                }
                 _ => request.sources,
             };
             let outcome = convert_outcome_resolving(
                 evaluation,
-                |location| projection.source_at_location(request.package, location).ok().flatten(),
+                |location| {
+                    projection
+                        .source_at_location(request.package, location)
+                        .ok()
+                        .flatten()
+                },
                 available,
             );
             return Ok(Some(match outcome {
