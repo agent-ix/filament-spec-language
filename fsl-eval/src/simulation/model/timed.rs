@@ -1177,6 +1177,10 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             else {
                 continue;
             };
+            if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+                live = live.saturating_add(super::clock_size::held_clock_count(shape, policy)?);
+                continue;
+            }
             // The steps through the innermost collection: the clock below
             // it is no data component to read.
             let through = field
@@ -1823,6 +1827,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         let Some(field) = self.model.and_then(|model| model.clock(place.clock)) else {
             return Ok(false);
         };
+        if let Some(shape) = self.system.selected_record_clock_shape(field, stored, policy)? {
+            return super::clock_size::held_clock_at(shape, &place.slots, policy);
+        }
         // An `Option<Clock>` place is live while its presence bit is set
         // (FR-230 "Presence bit").
         if field.presence_bit() && place.slots.is_empty() {

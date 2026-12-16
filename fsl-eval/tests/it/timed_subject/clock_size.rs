@@ -3,14 +3,11 @@
 
 use super::*;
 use filament_exact::{
-    Cancel, Charge, ChargePoint, LimitKind, Meter, ReservationDenied, Undefined, Value, WorkScope,
+    Cancel, Charge, ChargePoint, LimitKind, Meter, ReservationDenied, Value, WorkScope,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
-use fsl_eval::simulation::model::{
-    GuardedStep, ModelKeyBudget, ModelRestoreBudget, ModelSimState, TimedSite,
-};
+use fsl_eval::simulation::model::{GuardedStep, ModelKeyBudget, ModelRestoreBudget, ModelSimState};
 use fsl_eval::simulation::StateKey;
-use fsl_eval::temporal::UndefinedCause;
 use fsl_semantics::model::observation::{AdmissionFailure, PathStep};
 use std::collections::BTreeSet;
 
@@ -107,6 +104,13 @@ fn with_routes<R: Eq + std::fmt::Debug>(
         assert_eq!(source, package);
     });
     source
+}
+
+fn timed<'s, 'a>(system: &'s ModelSystem<'a>) -> TimedSystem<'s, 'a> {
+    let [model] = system.input().timed_models else {
+        panic!("one original timed model")
+    };
+    TimedSystem::new(system, model.model()).expect("the original timed subject admits")
 }
 
 fn guards(size: &str, presence: &str) -> String {
@@ -207,7 +211,7 @@ fn clock_size_counts_direct_and_optional_slots_on_source_and_strict_package() {
     for optional in [false, true] {
         let world = flat_collection_world(optional);
         with_routes(&world, true, |system, budget, cancel| {
-            let timed = TimedSystem::new(system, "M").expect("dense clock subject");
+            let timed = timed(system);
             let initial = timed
                 .initial_with_budget(IdentityLimits::default(), budget, cancel)
                 .expect("the held slots");
@@ -312,7 +316,7 @@ fn clock_size_reads_the_selected_record_shape_on_source_and_strict_package() {
             json!({"t": timer(0, None), "ts": {"sequence": [timer(1, Some(count))]}}),
         );
         let key = with_routes(&world, true, |system, budget, cancel| {
-            let timed = TimedSystem::new(system, "M").expect("dense clock subject");
+            let timed = timed(system);
             let [state] = timed
                 .initial_with_budget(IdentityLimits::default(), budget, cancel)
                 .expect("the supplied shape admits")
@@ -335,8 +339,9 @@ fn clock_size_reads_the_selected_record_shape_on_source_and_strict_package() {
 
 #[test]
 #[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
-fn clock_size_of_an_absent_outer_slot_is_undefined_on_source_and_strict_package() {
-    let world = try_world_of_mode(
+fn clock_size_preserves_the_outer_slot_presence_rule_on_both_routes() {
+    use fsl_semantics::check::{CheckCause, Obligation};
+    let refused = try_world_of_mode(
         nested_document(),
         "",
         &only(
@@ -347,28 +352,27 @@ fn clock_size_of_an_absent_outer_slot_is_undefined_on_source_and_strict_package(
             "t": timer(0, None), "ts": {"sequence": []}
         }))}]),
         CheckMode::Kernel,
-    )
-    .expect("kernel checking admits the runtime selection");
+    );
+    assert!(
+        matches!(refused, Err(refusals) if refusals.iter().any(|refusal| {
+            matches!(refusal.cause, CheckCause::Unproved(Obligation::Presence))
+        }))
+    );
+    let world = world_holding(
+        nested_document(), "", &only(&["work"],
+            "pre PresentOuter using v on M::Call::work { size(self.ts) >= 1 and size(self.ts[0].ys) = 0 }"),
+        json!({"t": timer(0, None), "ts": {"sequence": []}}),
+    );
     with_routes(&world, true, |system, budget, cancel| {
-        let timed = TimedSystem::new(system, "M").expect("dense clock subject");
+        let timed = timed(system);
         let [state] = timed
             .initial_with_budget(IdentityLimits::default(), budget, cancel)
             .expect("the empty outer sequence admits")
             .try_into()
             .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
-        let Err(TimedStop::Undecided(reading)) = run_steps(&timed, &state, budget, cancel) else {
-            panic!("selecting slot zero of an empty sequence must evaluate undefined");
-        };
-        assert_eq!(
-            reading.site,
-            TimedSite::Guard {
-                clause: "MissingOuter".to_owned()
-            }
-        );
-        assert_eq!(
-            reading.cause,
-            Some(UndefinedCause::Kernel(Undefined::NoElement))
-        );
+        assert!(run_steps(&timed, &state, budget, cancel)
+            .unwrap()
+            .is_empty());
     });
 }
 
@@ -484,7 +488,7 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             .expect("canonical owner row");
     let world = world_over(map_document(), "", &guards("size(self.keyed)", ""));
     with_routes(&world, false, |system, budget, cancel| {
-        let timed = TimedSystem::new(system, "M").expect("dense keyed clock subject");
+        let timed = timed(system);
         let mut readings = Vec::new();
         for names in [&[][..], &["north"][..], &["north", "west"][..]] {
             let entries: Vec<_> = names
@@ -597,12 +601,6 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
         .expect("one supplied set of shapes")
         .try_into()
         .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
-    let [(step, post)] = run_steps(&timed, &state, &mut budget, &cancel)
-        .expect("a concrete source step")
-        .try_into()
-        .unwrap_or_else(|steps: Vec<_>| panic!("the exact post guard admits one step: {steps:?}"));
-    assert_operation(&step, "work");
-
     let source = model_key(&system, state.discrete(), &mut budget, &cancel);
     let mut expected: Json = serde_json::from_slice(&source).unwrap();
     let rows = nested_key_fields(&mut expected);
@@ -611,12 +609,25 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
         assert_timer_key(row, n, count);
     }
     rows.remove(0);
+    let expansion = timed
+        .guarded_expansion_with_budget(
+            state.discrete(),
+            IdentityLimits::default(),
+            &mut budget,
+            &cancel,
+        )
+        .expect("the original caller funds the Source filter")
+        .expect("the Source filter expansion completes");
+    let [step] = expansion.steps.as_slice() else {
+        panic!("the exact Source postcondition admits one step: {expansion:?}");
+    };
+    assert_operation(step, "work");
     assert_eq!(
-        model_key(&system, post.discrete(), &mut budget, &cancel),
+        model_key(&system, step.post(), &mut budget, &cancel),
         canonical(&expected)
     );
     assert_eq!(timed.live_clocks(state.discrete()), 12);
-    assert_eq!(timed.live_clocks(post.discrete()), 10);
+    assert_eq!(timed.live_clocks(step.post()), 10);
 }
 
 #[test]
@@ -668,4 +679,143 @@ fn clock_size_keeps_the_filter_write_excluded_from_the_package() {
         ("unsupported_construct", "expression-form")
     );
     assert_eq!(&unit[span.start..span.end], FILTER_WRITE);
+}
+
+#[test]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4", "TC-1270")]
+fn clock_size_reads_the_frame_granted_successor_on_both_routes() {
+    let world = world_holding(
+        ungranted(
+            cells_document(
+                vec![],
+                vec![("q", CLOCK.to_owned(), Some(shape(Some(2), true, false)))],
+                &["q"],
+                &[],
+            ),
+            &["phase", "inflight", "late", "x"],
+        ),
+        "",
+        &only(
+            &["work"],
+            "pre Before using v on M::Call::work { size(self.q) = 1 }\n\
+             post After using v on M::Call::work { size(self.q) = 2 }",
+        ),
+        json!({"t": timer(0, None)}),
+    );
+    with_routes(&world, true, |system, budget, cancel| {
+        let timed = timed(system);
+        let initial = timed
+            .initial_with_budget(IdentityLimits::default(), budget, cancel)
+            .unwrap();
+        let mut cardinalities = Vec::new();
+        for state in &initial {
+            let Value::Integer(before) = field_of(state, "c", "q") else {
+                panic!("a bare clock count")
+            };
+            for (step, post) in run_steps(&timed, state, budget, cancel).unwrap() {
+                assert_operation(&step, "work");
+                let Value::Integer(after) = field_of(&post, "c", "q") else {
+                    panic!("a bare clock count")
+                };
+                cardinalities.push((before.to_u64().unwrap(), after.to_u64().unwrap()));
+            }
+        }
+        assert_eq!(cardinalities, [(1, 2)]);
+        cardinalities
+    });
+}
+
+#[test]
+#[trace("FR-226-AC-13", "FSpec-FR-772-AC-4")]
+fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
+    use filament_exact::ChargeAdmission;
+    let world = flat_collection_world(false);
+    with_routes(&world, true, |system, budget, cancel| {
+        let timed = timed(system);
+        let initial = timed
+            .initial_with_budget(IdentityLimits::default(), budget, cancel)
+            .unwrap();
+        let state = initial.iter().find(|state| {
+            matches!(field_of(state, "c", "q"), Value::Integer(count) if count.to_u64() == Some(1))
+        }).expect("an existing one-slot state");
+        let events = |limits, signal: &Cancel| {
+            system.cancel_plan_with(signal);
+            system.share_evaluation_meter(limits);
+            system
+                .evaluation_meter()
+                .enable_charge_capture(16_384, 32_768);
+            let result = timed.guarded_expansion(state.discrete());
+            let events = system
+                .evaluation_meter()
+                .take_charge_capture()
+                .unwrap()
+                .unwrap();
+            (result, events)
+        };
+        let (completed, charges) = events(METER, &Cancel::new());
+        assert_eq!(completed.unwrap().steps.len(), 1);
+        let before_lookup = charges
+            .events()
+            .iter()
+            .take_while(|event| event.point != ChargePoint::CollectionVisit);
+        let first = charges
+            .events()
+            .iter()
+            .position(|event| event.point == ChargePoint::CollectionVisit)
+            .expect("a metered clock shape lookup");
+        let work_units: u64 = before_lookup
+            .map(|event| event.work_units.to_u64().unwrap())
+            .sum();
+        let short = ScalarLimits {
+            work_units,
+            ..METER
+        };
+        let counting = Cancel::new();
+        let count = counting.count_charges();
+        let (limited, attempted) = events(short, &counting);
+        let at_lookup = counting.charges();
+        drop(count);
+        assert!(
+            limited.is_err()
+                || limited
+                    .as_ref()
+                    .is_ok_and(|expansion| expansion.steps.is_empty())
+        );
+        assert_eq!(
+            attempted.events()[first].point,
+            ChargePoint::CollectionVisit
+        );
+        assert_eq!(attempted.events()[first].admission, ChargeAdmission::Denied);
+        assert_eq!(&attempted.events()[..first], &charges.events()[..first]);
+
+        let holder = std::sync::Arc::new(std::sync::OnceLock::<Cancel>::new());
+        let observer = std::sync::Arc::downgrade(&holder);
+        let signal = Cancel::observing(move || {
+            let Some(holder) = observer.upgrade() else {
+                return;
+            };
+            let Some(cancel) = holder.get() else { return };
+            if cancel.charges() == at_lookup {
+                cancel.cancel(filament_exact::CancelCause::Requested);
+            }
+        });
+        assert!(holder.set(signal.clone()).is_ok());
+        let _count = signal.count_charges();
+        let (interrupted, attempted) = events(METER, &signal);
+        assert!(
+            interrupted.is_err()
+                || interrupted
+                    .as_ref()
+                    .is_ok_and(|expansion| expansion.steps.is_empty())
+        );
+        assert_eq!(
+            signal.tripped(),
+            Some(filament_exact::CancelCause::Requested)
+        );
+        assert_eq!(
+            attempted.events()[first].point,
+            ChargePoint::CollectionVisit
+        );
+        assert_eq!(attempted.events()[first].admission, ChargeAdmission::Denied);
+    });
 }

@@ -320,3 +320,118 @@ impl ModelSystem<'_> {
         Ok(())
     }
 }
+
+impl ModelSystem<'_> {
+    #[implements("FR-230-AC-67", "FR-230-AC-78")]
+    pub(super) fn selected_record_clock_shape<'a>(
+        &self,
+        field: &CheckedClockField,
+        object: &'a StateObject,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Option<&'a Value>, ExpansionStop> {
+        for selected in &self.clock_size_places {
+            work(policy)?;
+            if std::ptr::eq(selected.field, field) && selected.needs_snapshot_shape() {
+                return Ok(object.fields.get(&selected.cell));
+            }
+        }
+        Ok(None)
+    }
+}
+
+fn work(policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
+    policy.map_or(Ok(()), |policy| policy.work(1))
+}
+
+fn rows(shape: &Value) -> Option<&[Value]> {
+    let Value::Collection(rows) = shape else {
+        return None;
+    };
+    Some(rows.elements())
+}
+
+fn inner_count(
+    count: &filament_exact::Integer,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<u64, ExpansionStop> {
+    if let Some(policy) = policy {
+        policy.integer(count)?;
+    }
+    count.to_u64().ok_or_else(|| stop(BROKEN))
+}
+
+pub(super) fn held_clock_count(
+    shape: &Value,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<u64, ExpansionStop> {
+    let mut total = 0_u64;
+    for row in rows(shape).into_iter().flatten() {
+        work(policy)?;
+        match row {
+            Value::Integer(count) => total = total.saturating_add(inner_count(count, policy)?),
+            Value::Collection(bits) => {
+                for bit in bits.elements() {
+                    work(policy)?;
+                    total = total.saturating_add(u64::from(matches!(bit, Value::Boolean(true))));
+                }
+            }
+            _ => return Err(stop(BROKEN)),
+        }
+    }
+    Ok(total)
+}
+
+pub(super) fn held_clock_at(
+    shape: &Value,
+    slots: &[usize],
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<bool, ExpansionStop> {
+    work(policy)?;
+    let [outer, inner] = slots else {
+        return Err(stop(BROKEN));
+    };
+    match rows(shape).and_then(|rows| rows.get(*outer)) {
+        Some(Value::Integer(count)) => {
+            let inner = u64::try_from(*inner).map_err(|_| stop(BROKEN))?;
+            Ok(inner < inner_count(count, policy)?)
+        }
+        Some(Value::Collection(bits)) => Ok(matches!(
+            bits.elements().get(*inner),
+            Some(Value::Boolean(true))
+        )),
+        None => Ok(false),
+        _ => Err(stop(BROKEN)),
+    }
+}
+
+pub(super) fn held_clock_slots(
+    shape: &Value,
+    policy: Option<&dyn KeyPolicy>,
+    mut receive: impl FnMut(&[usize]) -> Result<bool, ExpansionStop>,
+) -> Result<(), ExpansionStop> {
+    for (outer, row) in rows(shape).into_iter().flatten().enumerate() {
+        work(policy)?;
+        match row {
+            Value::Integer(count) => {
+                let count =
+                    usize::try_from(inner_count(count, policy)?).map_err(|_| stop(BROKEN))?;
+                for inner in 0..count {
+                    work(policy)?;
+                    if !receive(&[outer, inner])? {
+                        return Ok(());
+                    }
+                }
+            }
+            Value::Collection(bits) => {
+                for (inner, bit) in bits.elements().iter().enumerate() {
+                    work(policy)?;
+                    if matches!(bit, Value::Boolean(true)) && !receive(&[outer, inner])? {
+                        return Ok(());
+                    }
+                }
+            }
+            _ => return Err(stop(BROKEN)),
+        }
+    }
+    Ok(())
+}

@@ -315,20 +315,25 @@ impl BarePackage<'_> {
         root: &TimedModelNodes,
         model: &TimedModelDraft,
         declarations: &ClockDeclarations,
+        clock_size_places: &[filament_exact::NodeKey],
     ) -> Result<TimedPlaceTables, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let mut places = Vec::new();
         let mut place_clocks = std::collections::BTreeMap::new();
         let mut joined = BTreeSet::new();
         for clock in model.clocks() {
-            let template = declarations
-                .source()
-                .clock_template_rows(clock.path(), clock.resolved_path())
-                .map_err(|_| bad())?;
-            let origin = declarations
-                .source()
-                .clock_origin_rows(clock.path(), clock.resolved_path())
-                .map_err(|_| bad())?;
+            use filament_checked::model::timed::ClockPlaceStep;
+            let mapped = clock.path().iter().any(|step| {
+                matches!(step, ClockPlaceStep::Slot(shape) if shape.is_map())
+            });
+            let normalized = if mapped {
+                None
+            } else {
+                Some((
+                    declarations.source().clock_template_rows(clock.path(), clock.resolved_path()).map_err(|_| bad())?,
+                    declarations.source().clock_origin_rows(clock.path(), clock.resolved_path()).map_err(|_| bad())?,
+                ))
+            };
             let mut matching = Vec::new();
             for place in &root.clock_places {
                 if place.model != root.model {
@@ -336,9 +341,27 @@ impl BarePackage<'_> {
                         place.metadata.node_id.clone(),
                     ));
                 }
-                if declarations.clock_template(place).map_err(|_| bad())? == template
-                    && declarations.clock_origin(place).map_err(|_| bad())? == origin
-                {
+                let place_mapped = place.path.iter().any(|step| {
+                    matches!(step, crate::ClockPathStep::Slot { collection, .. } if collection == "map")
+                });
+                if mapped != place_mapped {
+                    continue;
+                }
+                let same = if let Some((template, origin)) = &normalized {
+                    declarations.clock_template(place).map_err(|_| bad())? == *template
+                        && declarations.clock_origin(place).map_err(|_| bad())? == *origin
+                } else {
+                    // A map slot has a checked key domain and cannot use the
+                    // positional ClockReference normalization. Its selected
+                    // size joins the original path and declaring member rows.
+                    let key = self.node_key(&place.metadata.node_id).ok_or_else(bad)?;
+                    if !clock_size_places.contains(&key) {
+                        continue;
+                    }
+                    let (path, rows) = crate::clock_authority::clock_rows(place).map_err(|_| bad())?;
+                    path == clock.path() && rows == clock.resolved_path()
+                };
+                if same {
                     matching.push(place);
                 }
             }

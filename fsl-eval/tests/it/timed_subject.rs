@@ -8993,7 +8993,8 @@ fn a_clock_collection_size_guards_both_checked_routes() {
         json!({"t": timer}),
     );
     let check = |system: &ModelSystem<'_>| {
-        let timed = TimedSystem::new(system, "M").expect("the timed subject admits");
+        let [model] = system.input().timed_models else { panic!("one original timed model") };
+        let timed = TimedSystem::new(system, model.model()).expect("the timed subject admits");
         let mut decisions: Vec<_> = timed.initial().unwrap().iter().map(|state| {
             let filament_exact::Value::Integer(count) = field_of(state, "c", "m") else {
                 panic!("the initial state holds the clock-count carrier");

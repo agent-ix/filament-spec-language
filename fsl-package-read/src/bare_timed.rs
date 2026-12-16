@@ -406,7 +406,6 @@ impl BarePackage<'_> {
             let [CheckedTerm::Reference { target: operand }] = arguments.as_slice() else {
                 continue;
             };
-            preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
             let Some(CheckedTerm::Application { operation, arguments, .. }) =
                 graph_nodes.get(operand).map(|operand| &operand.body)
             else {
@@ -415,6 +414,7 @@ impl BarePackage<'_> {
             if operation.identity() != Some("filament.op.option.slots") {
                 continue;
             }
+            preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
             let [CheckedTerm::Reference { target: template }, ..] = arguments.as_slice() else {
                 return Err(failure());
             };
@@ -495,7 +495,7 @@ impl BarePackage<'_> {
                 operation_table,
                 shared_region,
             )?;
-            let (places, place_clocks, joined) = self.timed_places(root, &model, &declarations)?;
+            let (places, place_clocks, joined) = self.timed_places(root, &model, &declarations, &clock_size_places)?;
             let parameter_ranges =
                 self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
             let clauses = clauses::TimedClauses {
