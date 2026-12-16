@@ -428,21 +428,23 @@ fn generated_bounded_quantity_keeps_its_domain_with_or_without_an_integer_siblin
 
 #[test]
 #[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
-fn generated_carried_quantity_uses_its_declared_integer_carrier() {
+fn generated_carried_quantity_uses_its_declared_integral_carrier() {
     // Both legal magnitudes lie outside the sibling Integer's one-bit domain.
-    let source = gauge_program(
-        "Quantity<metre, Int[2, 3]>",
-        "convert<Quantity<metre>>(self.amount) >= 2 metre
-         and convert<Quantity<metre>>(self.amount) <= 3 metre",
-    );
-    for with_integer in [false, true] {
-        let documents = gauge_documents(with_integer);
-        let package = checked(&source, &documents.packages);
-        let mut inputs = gauge_inputs(&documents, Vec::new(), &package, &source);
-        inputs.max_value_bits = with_integer.then_some(1);
-        paired(&package, &mut inputs, with_integer, |record| {
-            assert_gauge_value_bound(record, with_integer);
-        });
+    for carrier in ["Int[2, 3]", "Rational[2, 3; 1, 1]"] {
+        let source = gauge_program(
+            &format!("Quantity<metre, {carrier}>"),
+            "convert<Quantity<metre>>(self.amount) >= 2 metre
+             and convert<Quantity<metre>>(self.amount) <= 3 metre",
+        );
+        for with_integer in [false, true] {
+            let documents = gauge_documents(with_integer);
+            let package = checked(&source, &documents.packages);
+            let mut inputs = gauge_inputs(&documents, Vec::new(), &package, &source);
+            inputs.max_value_bits = with_integer.then_some(1);
+            paired(&package, &mut inputs, with_integer, |record| {
+                assert_gauge_value_bound(record, with_integer);
+            });
+        }
     }
 }
 
@@ -496,10 +498,22 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
 #[test]
 #[trace("FR-753-AC-11", "FR-752-AC-25", "FSpec-FR-824-AC-7")]
 fn distinct_quantity_endpoints_preserve_the_unsupported_generation_root() {
+    assert_unsupported_quantity_root("Quantity<metre>[1 metre, 2 metre]");
+}
+
+#[test]
+#[trace("FR-753-AC-11", "FR-752-AC-25", "FSpec-FR-824-AC-7")]
+fn finite_nonintegral_carriers_preserve_the_unsupported_generation_root() {
+    for carrier in ["Decimal[1, 3; 0, 1; exact]", "Rational[1, 3; 1, 2]"] {
+        assert_unsupported_quantity_root(&format!("Quantity<metre, {carrier}>"));
+    }
+}
+
+fn assert_unsupported_quantity_root(amount_type: &str) {
     use fsl_analyze::analyze::document::PackageRunError;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
 
-    let source = gauge_program("Quantity<metre>[1 metre, 2 metre]", "self.amount = 1 metre");
+    let source = gauge_program(amount_type, "true");
     let documents = gauge_documents(false);
     let package = checked(&source, &documents.packages);
     let gauge = package

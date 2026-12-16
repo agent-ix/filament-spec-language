@@ -388,6 +388,10 @@ pub fn run_model_based_test(
   candidate post-state or result inside a size-bounded domain SHALL be
   counted as a value-bound cut and yields no successor; it is never a
   deadlock.
+  The state tester generates carried quantities over a finite Integer carrier
+  or a Rational carrier whose denominator is always one, and SHALL refuse
+  other finite Decimal and Rational generation roots as
+  `unsupported_construct`/`expression-form` with the original node and path.
 - When no initial snapshots are supplied for a state subject, FSL SHALL
   use FR-120's `ModelSystem::new_for_initial_domain` to draw each
   model-based-test initial state from FR-120's product of complete states
