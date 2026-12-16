@@ -254,12 +254,12 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
 
     let retained = source(vec![TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(0),
-        BackendId::new("backend"),
+        BackendId::new("kani-backend-1"),
         TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(retained)),
     ).expect("the retained parity cause is nonrefuting")]);
     let owned = source(vec![TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(0),
-        BackendId::new("backend"),
+        BackendId::new("kani-backend-1"),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(parity())),
     ).expect("the owned parity cause is nonrefuting")]);
     let TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(handle)) =

@@ -867,7 +867,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     use filament_semantic_value::model_transition::ModelTransition;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay::{
-        read_backend_provider_envelope, BackendProviderSource, BoundExceeded, ProofResultRefusal,
+        read_backend_provider_envelope, BoundExceeded, ProofResultRefusal,
         RecordedWarning, ReplayLimits,
     };
 
@@ -956,25 +956,32 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let extra = std::mem::size_of::<String>() + load.arguments()[0].len();
     candidates.push((vec![grown_store_arguments], Some(extra)));
 
-    let mut held = settled;
+    let (terminal, held) = fsl_replay::retain_model_terminal(
+        settled,
+        RequestIndex::new(0),
+        BackendId::new("en-1"),
+        &mut output_admission,
+        |diagnostics| {
+            assert!(diagnostics.is_none(), "this warning route has no diagnostic stream");
+            None::<fsl_replay::RecordedDiagnosticStream>
+        },
+    ).expect("the actual native proof retains its original value");
+    let mut original_value = terminal.into_value();
     for (index, (warnings, extra)) in candidates.into_iter().enumerate() {
-        held.warnings = warnings.into();
-        let (terminal, original) = fsl_replay::retain_model_terminal(
-            held,
-            RequestIndex::new(0),
-            BackendId::new("en-1"),
-            &mut output_admission,
-            |diagnostics| {
-                assert!(
-                    diagnostics.is_none(),
-                    "this legacy warning route has no diagnostic stream"
-                );
-                None::<fsl_replay::RecordedDiagnosticStream>
-            },
-        )
-        .expect("the same original settlement retains its native fields");
-        held = original;
-        let source = BackendProviderSource {
+        // Altered warning payloads exercise readback only. Their storage is
+        // admitted by the same canonical native retention operation, without
+        // replacing fields on the authentic model-check result.
+        let (_, returned, value, source) = fsl_replay::RecordWarnings::from(warnings)
+            .try_split_with_value(original_value, &mut output_admission)
+            .expect("the same original owner admits this warning observation");
+        original_value = returned;
+        let mut terminal = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
+            RequestIndex::new(0), BackendId::new("en-1"), value,
+        );
+        if let Some(source) = source {
+            terminal = terminal.with_retained_warnings(source);
+        }
+        let source = fsl_replay_base::proof_result::BackendProviderSource {
             backend_identity: "en-1".to_owned(),
             items: vec![terminal],
         };

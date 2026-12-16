@@ -29,8 +29,12 @@ fn terminal_retention_has_native_wire_label_and_preserves_record_storage() {
         .try_split_for_retention(&mut output)
         .expect("admitted source");
     let native = left.native_value() as *const TerminalValue;
-    let owned = TerminalRecord::from_value(RequestIndex::new(0), original());
-    let record = TerminalRecord::from_value(RequestIndex::new(0), left);
+    let owned = TerminalRecord::from_nonrefuting_value(
+        RequestIndex::new(0), fsl_foundation::BackendId::new("backend"), original(),
+    ).expect("the original unsupported value is nonrefuting");
+    let record = TerminalRecord::from_nonrefuting_value(
+        RequestIndex::new(0), fsl_foundation::BackendId::new("backend"), left,
+    ).expect("the retained unsupported value is nonrefuting");
     assert!(std::ptr::eq(record.value(), native));
     assert_eq!(record.value().category(), owned.value().category());
     assert_eq!(
@@ -117,20 +121,21 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
         OutcomeAxes::of_record(&proof, false),
         OutcomeAxes::of_record(proof.native_value(), false)
     );
-    let source = TerminalRecord::from_value(RequestIndex::new(0), proof);
+    let source = TerminalRecord::from_nonrefuting_value(
+        RequestIndex::new(0), BackendId::new("backend"), proof,
+    ).expect("the shared proof is nonrefuting");
     let wire =
         OutcomeItem::wire_from_terminal_using(&source, &mut output).expect("original proof wire");
     assert_eq!(wire["result"], "proved");
     assert_eq!(wire["certification"], "certified");
 
-    let record = TerminalRecord::of_hybrid(
+    let record = TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(1),
         BackendId::new("backend"),
         retained(
             TerminalValue::Unsupported(UnavailabilityCause::Disposition),
             &mut output,
         ),
-        None,
     ).expect("non-refuted outcome");
     assert!(record.settled_by_disposition());
     assert!(
@@ -141,11 +146,10 @@ fn shared_terminal_observations_preserve_scalar_verdict_and_evidence_guards() {
 
     let refuted = retained(TerminalValue::Refuted, &mut output);
     assert!(matches!(
-        TerminalRecord::of_hybrid(
+        TerminalRecord::from_nonrefuting_value(
             RequestIndex::new(2),
             BackendId::new("backend"),
             refuted,
-            None
         ),
         Err(TerminalRecordRefusal::RefutedWithoutCounterexample)
     ));
@@ -182,11 +186,10 @@ fn certification_policy_retains_basis_once_and_wire_view_keeps_same_source() {
     use crate::outcome::OutcomeItem;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay_settle::TerminalRecord;
-    let record = Box::new(TerminalRecord::of_hybrid(
+    let record = Box::new(TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(3),
         BackendId::new("backend"),
         uncertified_proof(),
-        None,
     ).expect("uncertified proof"));
     let address = record.as_ref() as *const TerminalRecord;
     let basis = reduction_buffer(record.value());
