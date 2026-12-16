@@ -623,6 +623,16 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
     };
     assert_operation(step, "reply");
     assert_eq!(
+        step.post().reached_by().unwrap().written,
+        [fsl_eval::simulation::model::WrittenSlots {
+            field: "ts".into(),
+            provenance: [1, 2].map(|slot| fsl_eval::value::Provenance::Carried {
+                field: "ts".into(),
+                slot,
+            }).into(),
+        }]
+    );
+    assert_eq!(
         model_key(&system, step.post(), &mut budget, &cancel),
         canonical(&expected)
     );

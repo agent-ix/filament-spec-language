@@ -11,6 +11,8 @@ use fsl_semantics::model::object_environment::{ClockSizeObservation, ClockSizeSh
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 
+pub(super) const SHAPE_CELL_PACKAGE: &str = "\0clock-size";
+
 pub(super) struct SelectedPlace<'a> {
     pub(super) key: &'a NodeKey,
     pub(super) field: &'a CheckedClockField,
@@ -53,7 +55,7 @@ pub(super) fn selected_places<'a>(input: &ModelCheckInput<'a>) -> Vec<SelectedPl
         } else {
             // This internal label lies outside the model identity grammar.
             DeclarationKey {
-                package: "\0clock-size".to_owned(),
+                package: SHAPE_CELL_PACKAGE.to_owned(),
                 node: selected.len().to_string(),
             }
         };
