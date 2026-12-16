@@ -1240,19 +1240,6 @@ pub struct PackageModelInput<'p> {
 }
 
 impl<'p> PackageModelInput<'p> {
-    /// The one admitted timed projection retained by the original input owner.
-    #[cfg(feature = "test-support")]
-    #[implements("FR-940-AC-77")]
-    pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
-        self.unavailable_sources.timed_model_nodes()
-    }
-
-    /// The original canonical key owner shared by repeated timed reads.
-    #[cfg(feature = "test-support")]
-    pub fn timed_model_keys(&self) -> &fsl_package_base::wire_id::WireGraph {
-        &self.timed_keys
-    }
-
     /// Prepare an original declaration key through the retained canonical graph.
     ///
     /// # Errors

@@ -9,6 +9,19 @@ use crate::simulation::model::ModelSystem;
 use ix_trace_rs::implements;
 
 impl PackageModelInput<'_> {
+    /// The one admitted timed projection retained by the original input owner.
+    #[cfg(feature = "test-support")]
+    #[implements("FR-940-AC-77")]
+    pub fn timed_model_nodes(&self) -> &[fsl_package_read::TimedModelNodes] {
+        self.unavailable_sources.timed_model_nodes()
+    }
+
+    /// The original canonical key owner shared by repeated timed reads.
+    #[cfg(feature = "test-support")]
+    pub fn timed_model_keys(&self) -> &fsl_package_base::wire_id::WireGraph {
+        &self.timed_keys
+    }
+
     /// Read a plan from this input's own admitted graph and world on the
     /// original native invocation and scalar evaluation allowances.
     pub fn project_plan(

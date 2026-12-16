@@ -1883,7 +1883,10 @@ impl RunError {
     /// file and never reads back the native result's JSON.
     #[implements("FR-287-AC-15")]
     pub fn outcome_document(&self) -> fsl_replay::OutcomeDocument {
-        let document = self.refusal_document().with_empty_lifecycle_members();
+        let document = self
+            .plan_refusal_document()
+            .unwrap_or_else(|| self.refusal_document())
+            .with_empty_lifecycle_members();
         match &self.recording_retained {
             Some(retained) => document.with_retained_recording_items(retained.items().clone()),
             None => document,
@@ -1909,10 +1912,6 @@ impl RunError {
     #[implements("FR-259-AC-7")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
-
-        if let Some(document) = self.plan_refusal_document() {
-            return document;
-        }
 
         let operation = self.operation;
         match &self.cause {

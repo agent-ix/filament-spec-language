@@ -2,8 +2,8 @@
 //! Read a record field or model attribute from its admitted declaration.
 
 use super::{
-    fault, operation, projection_reference, reference_target, BuildError, Context, NodeMap,
-    ReaderBuilder, UnsupportedReason,
+    fault, operation, print_effective_id, projection_reference, reference_target, BuildError,
+    Context, NodeMap, ReaderBuilder, UnsupportedReason,
 };
 use filament_checked::node::{CheckedLiteral, NodeKind, RecordField};
 use filament_contract_model::{
