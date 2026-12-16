@@ -2189,34 +2189,15 @@ fn admit_native(
             rational_in_domain(domain, value).map(Value::Rational)
         }
         (NativeKind::Decimal, filament_exact::ValueType::Decimal(domain)) => {
-            let value =
-                filament_exact::Decimal::from_representation(decimal_representation(native)?);
-            if domain.contains(&value) {
-                return Ok(Value::Decimal(value));
-            }
-            let representation = value.representation();
-            Err(admission_record(Code::InvalidRuntimeInput, "invalid-value")
-                .with(
-                    "expected",
-                    format!(
-                        "Decimal[{}, {}; {}, {}; {}]",
-                        domain.lower(),
-                        domain.upper(),
-                        domain.min_scale(),
-                        domain.max_scale(),
-                        domain.rounding().as_str()
-                    ),
-                )
-                .with("coefficient", representation.coefficient().to_string())
-                .with("scale", representation.scale().to_string()))
+            decimal_in_domain(domain, decimal_representation(native)?).map(Value::Decimal)
         }
-        // FR-505-AC-5, the unit sentence: a Quantity of the carried unit whose
-        // magnitude is a Rational admits as that quantity when the normalized
-        // magnitude is within the carrier's bounds.
+        // Match the carried unit and the magnitude's declared numeric domain.
         (NativeKind::Quantity, filament_exact::ValueType::CarriedQuantity(carried)) => {
-            let filament_exact::QuantityCarrier::Rational(domain) = carried.carrier() else {
+            use filament_exact::QuantityCarrier;
+
+            if matches!(carried.carrier(), QuantityCarrier::Integer { .. }) {
                 return Err(wrong("magnitude"));
-            };
+            }
             if unit_name(types, carried.unit().clone()).as_deref()
                 != Some(payload_text(native, "unit"))
             {
@@ -2225,15 +2206,19 @@ fn admit_native(
             let magnitude = native
                 .object("magnitude")
                 .ok_or_else(|| wrong("magnitude"))?;
-            // A Rational slot refuses a Decimal object (FR-106-AC-56), so its
-            // unit-bearing form takes only a Rational magnitude.
             let at =
                 |record: AdmissionRecord| record.at(vec![PathStep::Field("magnitude".to_owned())]);
-            let magnitude = match native_payload(magnitude).map_err(at)? {
-                NativeKind::Rational => rational_payload(magnitude).map_err(at)?,
+            let magnitude = match (carried.carrier(), native_payload(magnitude).map_err(at)?) {
+                (QuantityCarrier::Rational(domain), NativeKind::Rational) => {
+                    rational_in_domain(domain, rational_payload(magnitude).map_err(at)?)?
+                }
+                (QuantityCarrier::Decimal(domain), NativeKind::Decimal) => {
+                    let representation = decimal_representation(magnitude).map_err(at)?;
+                    let value = decimal_in_domain(domain, representation).map_err(at)?;
+                    value.representation().to_rational()
+                }
                 _ => return Err(wrong("magnitude")),
             };
-            let magnitude = rational_in_domain(domain, magnitude)?;
             Ok(Value::Quantity(filament_exact::Quantity::new(
                 magnitude,
                 carried.unit().clone(),
@@ -3289,6 +3274,31 @@ fn rational_in_domain(
             ),
         )
         .with("actual", value.to_string()))
+}
+
+fn decimal_in_domain(
+    domain: &filament_exact::DecimalType,
+    representation: filament_exact::DecimalRepresentation,
+) -> Result<filament_exact::Decimal, AdmissionRecord> {
+    let value = filament_exact::Decimal::from_representation(representation);
+    if domain.contains(&value) {
+        return Ok(value);
+    }
+    let representation = value.representation();
+    Err(admission_record(Code::InvalidRuntimeInput, "invalid-value")
+        .with(
+            "expected",
+            format!(
+                "Decimal[{}, {}; {}, {}; {}]",
+                domain.lower(),
+                domain.upper(),
+                domain.min_scale(),
+                domain.max_scale(),
+                domain.rounding().as_str()
+            ),
+        )
+        .with("coefficient", representation.coefficient().to_string())
+        .with("scale", representation.scale().to_string()))
 }
 
 /// The name of the first element type inside `value_type` (through `Option`
