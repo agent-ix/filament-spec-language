@@ -648,7 +648,7 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
         descriptor_of(&json!({"backend": BACKEND, "dynamics": ["hybrid"], "advertises": [
             {"kind": "temporal-satisfaction", "mode": "bounded"},
             {"kind": "temporal-satisfaction", "mode": "unbounded"}
-        ]})).unwrap(),
+        ], "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}})).unwrap(),
         BackendTool::new("selected-hybrid-process", "1").unwrap(),
         Box::new(Exchange),
     ).unwrap()];
