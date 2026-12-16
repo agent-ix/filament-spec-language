@@ -187,7 +187,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
                 backend,
                 fsl_replay::IncompleteCause::ResourceExhausted,
             )
-        } else if assessment.global.complete {
+        } else if assessment.global().complete {
             // `complete` is the typed fact of a proof: every obligation and
             // closure premise decided. The prefix has no qualified lifecycle,
             // so a proof is withheld as incomplete input.

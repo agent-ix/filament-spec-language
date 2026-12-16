@@ -18,7 +18,7 @@ pub(super) fn row_is_violated(
 ) -> bool {
     same_deciding
         && if position.is_some() {
-            replayed.trace_position == position
+            replayed.trace_position() == position
                 && replayed
                     .decisive_obligation()
                     .is_some_and(|row| row.verdict == RecordingVerdict::Violated)
@@ -37,7 +37,7 @@ pub(super) fn cut_reproduces_row(
     replayed: &RecordingAssessment,
     kept: &[usize],
 ) -> bool {
-    if replayed.global.label != "refuted" {
+    if replayed.global().label != "refuted" {
         return false;
     }
     let (Some(original), Some(replayed)) = (
