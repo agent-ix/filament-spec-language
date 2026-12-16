@@ -23,6 +23,8 @@ const LOCUS: NativeJoinLocus = NativeJoinLocus {
 /// in both bodies and determining that neither body calls a function.
 #[derive(Debug)]
 pub struct SelectedHybrid {
+    name: String,
+    declaration: CheckedNodeId,
     model: ReadHybridModel,
     claim: CheckedHybridClaim,
     occurrence: OccurrenceKey,
@@ -30,6 +32,16 @@ pub struct SelectedHybrid {
 }
 
 impl SelectedHybrid {
+    /// The selected authored clause name.
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The selected declaration's document-held ID in its admitted bytes.
+    pub fn declaration(&self) -> &CheckedNodeId {
+        &self.declaration
+    }
+
     /// The model named by the selected clause's typed over parameter.
     pub fn model(&self) -> &ReadHybridModel {
         &self.model
@@ -229,6 +241,8 @@ impl PackageHybridReader<'_> {
         };
         let locations = reader.locations(model_node, claim_node, row)?;
         Ok(Some(SelectedHybrid {
+            name: reader.native_result(native.text(&row.name))?,
+            declaration: reader.native_result(native.copy_id(&row.declaration))?,
             model,
             claim,
             occurrence,

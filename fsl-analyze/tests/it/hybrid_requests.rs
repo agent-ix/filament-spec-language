@@ -688,6 +688,153 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
 }
 
 #[test]
+#[trace("FR-447-AC-20", "FR-940-AC-67", "FR-751-AC-1")]
+fn package_hybrid_process_validation_preserves_its_original_stops() {
+    use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
+    use filament_contract_model::{
+        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_analyze::analyze::document::{settle_package_run, AnalyzeDocumentError, PackageRun, PackageRunError};
+    use fsl_analyze::analyze::{
+        AnalyzeLimits, AnalyzeRefusal, BackendTool, DeadlineSupply, Engines, HybridExchangeError,
+        HybridProcessExchange, SubjectBinding,
+    };
+    use fsl_package::{input_preparation::{InputPreparation, InputPreparationStop}, BarePackage, PackageAdmissionReaderFailure};
+    const BACKEND: &str = "hybrid-transport-stop";
+    #[derive(Debug, Default)]
+    struct Transport {
+        polls: AtomicUsize,
+        exchange_at: AtomicUsize,
+        frame_bytes: AtomicUsize,
+    }
+    #[derive(Debug)]
+    struct Exchange(Arc<Transport>);
+    impl HybridProcessExchange for Exchange {
+        fn exchange(&self, request: &[u8], _: &Cancel) -> Result<Vec<u8>, HybridExchangeError> {
+            self.0.frame_bytes.store(request.len(), Ordering::SeqCst);
+            self.0.exchange_at.store(self.0.polls.load(Ordering::SeqCst), Ordering::SeqCst);
+            Err(HybridExchangeError::TimedOut)
+        }
+    }
+    let ws = Workspace::new("hybrid-native-transport-stop");
+    let path = request(
+        &ws,
+        &braking(&claim("Bounded", "always holds(h.v < 30)")),
+        named("Bounded", BACKEND),
+        json!({}),
+    );
+    let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut members = document["request"].clone();
+    members["models"] = json!([]);
+    let (_, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
+    let bare = BarePackage::new(compiled.admitted());
+    let identities = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
+    let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+    let selections = [fsl_analyze::analyze::document::ItemSelection {
+        claim: Some("Bounded".to_owned()),
+        backend: Some(BACKEND.to_owned()),
+        ..Default::default()
+    }];
+    let run = |work, cancel_at| {
+        let tracked = Arc::new(Transport::default());
+        let token = Arc::new(Mutex::new(None::<Cancel>));
+        let cancel = Cancel::observing({
+            let tracked = Arc::clone(&tracked);
+            let token = Arc::clone(&token);
+            move || {
+                let poll = tracked.polls.fetch_add(1, Ordering::SeqCst);
+                if Some(poll) == cancel_at {
+                    token.lock().unwrap().take().unwrap().cancel(CancelCause::Requested);
+                }
+            }
+        });
+        *token.lock().unwrap() = Some(cancel.clone());
+        let descriptor = descriptor_of(&json!({
+            "backend": BACKEND, "dynamics": ["hybrid"],
+            "advertises": [
+                {"kind": "temporal-satisfaction", "mode": "bounded"},
+                {"kind": "temporal-satisfaction", "mode": "unbounded"}
+            ],
+            "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}
+        })).unwrap();
+        let mut engines = Engines::fsl().unwrap();
+        engines.with(Engine::hybrid_process(
+            descriptor,
+            BackendTool::new(BACKEND, "1").unwrap(),
+            Box::new(Exchange(Arc::clone(&tracked))),
+        ).unwrap()).unwrap();
+        let result = settle_package_run(
+            PackageRun {
+                package: &bare,
+                package_bytes: &bytes,
+                supply: fsl_replay::HandoffSupply {
+                    dependencies: &[],
+                    identities: &identities,
+                    equality: Some(&equality),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                },
+                subject: Default::default(),
+                binding: SubjectBinding {
+                    universe_selectors: Vec::new(),
+                    packages: compiled.packages(),
+                    snapshots: &snapshots,
+                    initial: Vec::new(),
+                    universes: Vec::new(),
+                },
+                items: Some(&selections),
+                engines: &engines,
+                limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+                budget: NativeJoinBudget::new(work, 1 << 24),
+                certification: Default::default(),
+                invocation: None,
+                source_observation: None,
+            },
+            &Fr290,
+            &cancel,
+        ).map_err(|failure| match failure {
+            PackageRunError::Document(error) => match *error {
+                AnalyzeDocumentError::Refused(refusal) => *refusal,
+                other => panic!("expected an original analyze refusal: {other:?}"),
+            },
+            other => panic!("expected the process validation boundary: {other:?}"),
+        });
+        let exchange_at = tracked.exchange_at.load(Ordering::SeqCst);
+        let frame_bytes = tracked.frame_bytes.load(Ordering::SeqCst);
+        (result, exchange_at, frame_bytes)
+    };
+    let (healthy, exchange_at, frame_bytes) = run(1 << 40, None);
+    assert!(healthy.is_ok() && frame_bytes > bytes.len() && exchange_at > 5);
+    let mut initial = NativeJoinBudget::new(1 << 40, 1 << 24);
+    let cancel = Cancel::new();
+    bare.hybrid_reader().select("Bounded", &mut InputPreparation::new(
+        Some(&mut initial),
+        &cancel,
+        NativeJoinLocus { source: NativeJoinLocusSource::Package, form: "hybrid-claim-selection" },
+    )).unwrap().unwrap();
+    let base = initial.consumed().work;
+    let encoded = bytes.len() / 3 * 4 + [0, 2, 3][bytes.len() % 3];
+    let strict_bound = base + u64::try_from(3 + bytes.len() + frame_bytes + 2 * encoded).unwrap();
+    let (limited, exchange, _) = run(strict_bound, None);
+    assert_eq!(exchange, 0);
+    let Err(AnalyzeRefusal::Package(original)) = limited else {
+        panic!("the strict transport byte read must reach its original native denial");
+    };
+    assert!(matches!(original.reader_failure.as_deref(),
+        Some(PackageAdmissionReaderFailure::BudgetIncomplete(_) | PackageAdmissionReaderFailure::Exhausted(_))));
+    let (cancelled, exchange, _) = run(1 << 40, Some(exchange_at - 5));
+    assert_eq!(exchange, 0);
+    let Err(AnalyzeRefusal::HybridProcessPreparation(original)) = cancelled else {
+        panic!("the selected transport validation must preserve the original cancellation");
+    };
+    assert!(matches!(original.stop(), Some(InputPreparationStop::Native(
+        CheckedTraversalBudgetError::Cancelled { cause: CancelCause::Requested, paid, .. }
+    )) if paid.work > strict_bound));
+}
+
+#[test]
 #[trace("FR-447-AC-20", "FR-447-AC-21")]
 fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
     let each = |guard: &str, capture: &str| format!(
@@ -935,8 +1082,8 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     let wire_value: Value = serde_json::from_slice(&bytes).unwrap();
     let mut missing = wire_value.clone();
     let last = *ordinals.last().unwrap();
-    let node = missing["semantic_graph"]["nodes"].as_array_mut().unwrap().iter_mut()
-        .find(|node| node["node_id"] == key).unwrap();
+    let position = usize::try_from(wire.index_of(&uses[0].node).unwrap()).unwrap();
+    let node = &mut missing["semantic_graph"]["nodes"][position];
     node["occurrences"].as_array_mut().unwrap().retain(|entry| !is_expression(entry, last));
     missing["source_map"].as_array_mut().unwrap().retain(|entry|
         !(entry["node_id"] == key && is_expression(entry, last)));

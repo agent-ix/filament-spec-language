@@ -62,6 +62,7 @@ enum HybridSubject<'a> {
         wire: &'a WireGraph,
         selected: &'a fsl_package::SelectedHybrid,
         supply: fsl_replay::HandoffSupply<'a>,
+        native_budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     },
 }
 
@@ -118,6 +119,7 @@ pub(super) fn package_item<'a>(
     bytes: &'a [u8],
     wire: &'a WireGraph,
     supply: fsl_replay::HandoffSupply<'a>,
+    native_budget: &'a std::sync::Mutex<filament_contract_model::NativeJoinBudget>,
     request_index: RequestIndex,
     form: &'a HybridItem,
     work_units: u64,
@@ -141,6 +143,7 @@ pub(super) fn package_item<'a>(
             wire,
             selected,
             supply,
+            native_budget,
         },
     )
 }
@@ -282,7 +285,27 @@ fn run_item<'a>(
                         deadline_ms: provider_limits.deadline_ms,
                         party: engine.descriptor().party(),
                     };
-                    match super::hybrid_process::answer(&call, cancel) {
+                    let composed = match &subject {
+                        HybridSubject::Source { .. } => super::hybrid_process::compose(&call, None, cancel),
+                        HybridSubject::Package { selected, native_budget, .. } => {
+                            let Ok(mut budget) = native_budget.lock() else {
+                                return Ok(broken());
+                            };
+                            super::hybrid_process::compose(&call, Some((selected, &mut budget)), cancel)
+                        }
+                    };
+                    use fsl_replay::HybridProcessRequestRefusal as Failure;
+                    let request = match composed {
+                        Ok(request) => request,
+                        Err(Failure::Preparation(original)) => {
+                            return Err(super::AnalyzeRefusal::HybridProcessPreparation(original));
+                        }
+                        Err(Failure::PackageBudget(original)) => {
+                            return Err(super::AnalyzeRefusal::Package(*original));
+                        }
+                        Err(_) => return Ok(super::hybrid_process::malformed_request()),
+                    };
+                    match super::hybrid_process::answer(&call, &request, cancel) {
                         Ok(answer) => answer,
                         Err(report) => return Ok(report),
                     }

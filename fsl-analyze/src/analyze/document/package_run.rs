@@ -1457,6 +1457,7 @@ fn with_package_settlement<R>(
         !binding.initial.is_empty() && is_invariant(claim)
     });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
+    let hybrid_process_budget = reference_budget.clone();
     let execute = Box::new(|| {
         let mut analyzed = Vec::with_capacity(negotiated.len());
         let work = if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
@@ -1507,7 +1508,7 @@ fn with_package_settlement<R>(
         for item in &negotiated {
             if let Some(selected) = hybrid_items.get(&item.item.request_index) {
                 let wire = hybrid_reader.wire().ok_or(AnalyzeDocumentError::Fault)?;
-                analyzed.push(hybrid::item(selected, package_bytes, wire, supply, item, engines, limits)?);
+                analyzed.push(hybrid::item(selected, package_bytes, wire, supply, &hybrid_process_budget, item, engines, limits)?);
             } else if let Some(work) = &work {
                 let route = routes.remove(&item.item.request_index);
                 analyzed.push(work.item(route, item, cancel));

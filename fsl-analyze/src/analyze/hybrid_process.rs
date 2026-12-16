@@ -86,9 +86,9 @@ pub(super) struct ProcessCall<'a> {
 )]
 pub(super) fn answer(
     call: &ProcessCall<'_>,
+    request: &HybridProcessRequest,
     cancel: &filament_exact::Cancel,
 ) -> Result<HybridAnswer, EngineReport> {
-    let request = compose(call)?;
     let exchanged = call.exchange.exchange(request.bytes(), cancel);
     // This item is still open at the exchange boundary. Cancellation wins
     // over both a provider deadline and bytes received after cancellation.
@@ -139,11 +139,24 @@ pub(super) fn answer(
     clippy::result_large_err,
     reason = "failure directly settles the item with its existing EngineReport API rather than an intermediate error"
 )]
-fn compose(call: &ProcessCall<'_>) -> Result<HybridProcessRequest, EngineReport> {
-    let node = call
-        .wire
-        .wire_value(call.claim.node())
-        .map_err(|_| tool_failed(ToolFailure::MalformedBody))?;
+pub(super) fn compose(
+    call: &ProcessCall<'_>,
+    mut selected: Option<(
+        &fsl_package::SelectedHybrid,
+        &mut filament_contract_model::NativeJoinBudget,
+    )>,
+    cancel: &filament_exact::Cancel,
+) -> Result<HybridProcessRequest, fsl_replay::HybridProcessRequestRefusal> {
+    use fsl_replay::HybridProcessRequestRefusal as Failure;
+    let node = match &selected {
+        Some((selected, _)) => {
+            serde_json::to_value(selected.declaration()).map_err(|_| Failure::MalformedRequest)?
+        }
+        None => call
+            .wire
+            .wire_value(call.claim.node())
+            .map_err(|_| Failure::MalformedRequest)?,
+    };
     let occurrence = call.claim.origin();
     let mut backends: Vec<&str> = call.candidates.iter().map(BackendId::as_str).collect();
     backends.sort_unstable();
@@ -161,19 +174,37 @@ fn compose(call: &ProcessCall<'_>) -> Result<HybridProcessRequest, EngineReport>
     let mut context = HybridProcessPackageContext::new();
     context.support_feature(SUPPORTED_FEATURE);
     for dependency in call.dependencies {
-        let package = context
-            .read_dependency_package(&dependency.package)
-            .map_err(|_| tool_failed(ToolFailure::MalformedBody))?;
-        context
-            .insert_dependency_package(dependency.identity.as_str(), package)
-            .map_err(|_| tool_failed(ToolFailure::MalformedBody))?;
+        let package = match selected.as_mut() {
+            Some((_, budget)) => {
+                context.read_dependency_package_funded(&dependency.package, budget, cancel)?
+            }
+            None => context.read_dependency_package(&dependency.package)?,
+        };
+        context.insert_dependency_package(dependency.identity.as_str(), package)?;
     }
     let stage = HybridProcessStage {
         manifest: call.manifest.to_vec(),
         dependencies: call.dependencies.to_vec(),
     };
-    HybridProcessRequest::compose(call.package, &context, call.deadline_ms, &[item], &stage)
-        .map_err(|_| tool_failed(ToolFailure::MalformedBody))
+    match selected {
+        Some((selected, budget)) => HybridProcessRequest::compose_selected(
+            call.package,
+            &context,
+            call.deadline_ms,
+            &item,
+            &stage,
+            selected,
+            budget,
+            cancel,
+        ),
+        None => {
+            HybridProcessRequest::compose(call.package, &context, call.deadline_ms, &[item], &stage)
+        }
+    }
+}
+
+pub(super) fn malformed_request() -> EngineReport {
+    tool_failed(ToolFailure::MalformedBody)
 }
 
 /// The one result entry of the outcome stage that answers item 0, and the
