@@ -24,7 +24,7 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
     for bound in ops.dense_policy_bounds(rules) {
         let (_, _, value) = plan_clock_bound(owner.system, owner.scale, 0, 0, 0, bound)
             .map_err(|error| convert(PlanRegionFailure::from(error)))?;
-        if owner.order(&value, &maximum)?.is_gt() {
+        if owner.order(&value, &maximum).map_err(convert)?.is_gt() {
             maximum = value;
         }
     }
