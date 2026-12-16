@@ -2,9 +2,9 @@
 //! The original state-model inputs and native operation identities used by planning.
 
 use filament_canonical::Limits as CanonicalLimits;
+use filament_checked::model::observation::Observation;
 use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_semantics::model::observation::Observation;
 use ix_trace_rs::implements;
 
 use super::{encode, frames, Application, ModelSimState, ModelSystem, PendingPackageForm};

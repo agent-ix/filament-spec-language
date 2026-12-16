@@ -246,8 +246,6 @@ impl<'a> CheckedPlanReader<'a> {
             operations.insert(text.to_owned(), index);
         }
         validate_finite_result_domains(package, synthesis, system, shape, facts.scope().operations())?;
-            }
-        }
         let native_operations = shape
             .operations()
             .iter()
@@ -2879,5 +2877,7 @@ fn validate_finite_result_domains(
                     profile,
                 });
             }
+        }
+    }
     Ok(())
 }
