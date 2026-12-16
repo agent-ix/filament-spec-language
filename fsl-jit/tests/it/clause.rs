@@ -105,13 +105,14 @@ fn orders_package_with_population_clause_source(
             redefines: None,
             position: 0,
         }),
-        DomainPackageRecord::Relationship(RelationshipRecord {
-            key: housing(),
-            declared_at: None,
-            source: end("Pump", "home"),
-            target: end("Tank", "pump"),
-            direction: RelationshipDirection::Undirected,
-        }),
+        DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+            housing(),
+            None,
+            end("Pump", "home"),
+            end("Tank", "pump"),
+            RelationshipDirection::Undirected,
+            false,
+        )),
         DomainPackageRecord::Population(PopulationRecord {
             key: key("pumps"),
             member_types: population_members
