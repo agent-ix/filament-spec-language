@@ -161,6 +161,7 @@ pub fn package_attribution_failure(
 }
 
 /// Retain the original admitted report binding after evaluation and diagnostics.
+#[implements("FR-267-AC-42")]
 pub fn admitted_binding(
     package: &filament_contract_model::CheckedPackageV2,
     name: &str,

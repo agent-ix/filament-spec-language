@@ -9,6 +9,7 @@ use fsl_semantics::model::observation::DocumentRef;
 use ix_trace_rs::implements;
 
 /// Preserve the observed counterexample gate of the original clause run.
+#[implements("FR-330-AC-18")]
 pub fn with_observed_counterexample(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     trace: &TraceInput,
