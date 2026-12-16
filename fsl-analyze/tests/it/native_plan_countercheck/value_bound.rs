@@ -347,18 +347,18 @@ fn finite_generated_roots_consume_no_value_bound() {
     });
 }
 
-fn gauge_program(upper_bound: u8) -> String {
+fn gauge_program(amount_type: &str, guard: &str) -> String {
     PROGRAM.replacen(
         "temporal Reaches",
         &format!(
             r#"dimension Length;
 unit metre : Length = rational(1, 1);
 object Gauge {{
-    amount: Quantity<metre>[1 metre, {upper_bound} metre];
+    amount: {amount_type};
     population gauges;
     operation inspect();
 }}
-pre OnlyUnitAmount using v on Gauge::inspect {{ self.amount = 1 metre }}
+pre AdmittedAmount using v on Gauge::inspect {{ {guard} }}
 temporal Reaches"#
         ),
         1,
@@ -377,10 +377,11 @@ fn gauge_documents(with_integer: bool) -> ModelDocuments {
 
 fn gauge_inputs<'a>(
     documents: &'a ModelDocuments,
+    initial: Vec<DocumentRef>,
     package: &CheckedPackage,
     source: &str,
 ) -> PlanInputs<'a> {
-    let mut inputs = plan_inputs(documents, Vec::new(), package, source);
+    let mut inputs = plan_inputs(documents, initial, package, source);
     inputs
         .bindings
         .get_mut("tested")
@@ -393,36 +394,84 @@ fn gauge_inputs<'a>(
     inputs
 }
 
+fn assert_gauge_value_bound(record: &ModelBasedTestRecord, with_integer: bool) {
+    assert!(
+        inspect_applied(record),
+        "the quantity must satisfy its inspect guard"
+    );
+    if with_integer {
+        assert_three_values(record, &[0, 0]);
+        let integer_owner =
+            fsl_semantics::model::key::model_node_key(MODEL_ID, "model", "object_type", WIDGET)
+                .expect("the selected Widget has a structural model identity");
+        assert_eq!(record.provenance.size_bounded[0].node, integer_owner);
+    } else {
+        assert!(record.provenance.size_bounded.is_empty());
+        assert_eq!(record.max_value_bits, None);
+    }
+}
+
 #[test]
 #[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
 fn generated_bounded_quantity_keeps_its_domain_with_or_without_an_integer_sibling() {
-    let source = gauge_program(1);
+    let source = gauge_program("Quantity<metre>[1 metre, 1 metre]", "self.amount = 1 metre");
     for with_integer in [false, true] {
         let documents = gauge_documents(with_integer);
         let package = checked(&source, &documents.packages);
-        let mut inputs = gauge_inputs(&documents, &package, &source);
+        let mut inputs = gauge_inputs(&documents, Vec::new(), &package, &source);
         inputs.max_value_bits = with_integer.then_some(1);
         paired(&package, &mut inputs, with_integer, |record| {
-            assert!(
-                inspect_applied(record),
-                "the generated quantity must satisfy its guard"
-            );
-            if with_integer {
-                assert_three_values(record, &[0, 0]);
-                let integer_owner = fsl_semantics::model::key::model_node_key(
-                    MODEL_ID,
-                    "model",
-                    "object_type",
-                    WIDGET,
-                )
-                .expect("the selected Widget has a structural model identity");
-                assert_eq!(record.provenance.size_bounded[0].node, integer_owner);
-            } else {
-                assert!(record.provenance.size_bounded.is_empty());
-                assert_eq!(record.max_value_bits, None);
-            }
+            assert_gauge_value_bound(record, with_integer);
         });
     }
+}
+
+#[test]
+#[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
+fn generated_carried_quantity_uses_its_declared_integer_carrier() {
+    // Both legal magnitudes lie outside the sibling Integer's one-bit domain.
+    let source = gauge_program(
+        "Quantity<metre, Int[2, 3]>",
+        "convert<Quantity<metre>>(self.amount) >= 2 metre
+         and convert<Quantity<metre>>(self.amount) <= 3 metre",
+    );
+    for with_integer in [false, true] {
+        let documents = gauge_documents(with_integer);
+        let package = checked(&source, &documents.packages);
+        let mut inputs = gauge_inputs(&documents, Vec::new(), &package, &source);
+        inputs.max_value_bits = with_integer.then_some(1);
+        paired(&package, &mut inputs, with_integer, |record| {
+            assert_gauge_value_bound(record, with_integer);
+        });
+    }
+}
+
+#[test]
+#[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
+fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
+    let source = gauge_program(
+        "Quantity<metre>[1 metre, 2 metre]",
+        "self.amount = rational(3, 2) metre",
+    );
+    let mut documents = gauge_documents(false);
+    let initial = documents.write(
+        "supplied-gauge",
+        MODEL_ID,
+        vec![
+            json!({"population": WIDGETS, "complete": true,
+            "objects": [{"key": "widget", "type": WIDGET, "fields": {"code": {"boolean": true}}}]}),
+            json!({"population": "gauges", "complete": true,
+            "objects": [{"key": "gauge", "type": "Gauge", "fields": {"amount": {
+                "kind": "quantity", "unit": "metre",
+                "magnitude": {"kind": "rational", "numerator": "3", "denominator": "2"}
+            }}}]}),
+        ],
+    );
+    let package = checked(&source, &documents.packages);
+    let mut inputs = gauge_inputs(&documents, vec![initial], &package, &source);
+    paired(&package, &mut inputs, false, |record| {
+        assert_gauge_value_bound(record, false);
+    });
 }
 
 #[test]
@@ -431,7 +480,7 @@ fn distinct_quantity_endpoints_preserve_the_unsupported_generation_root() {
     use fsl_analyze::analyze::document::PackageRunError;
     use fsl_semantics::model::domain_package::DomainPackageRecord;
 
-    let source = gauge_program(2);
+    let source = gauge_program("Quantity<metre>[1 metre, 2 metre]", "self.amount = 1 metre");
     let documents = gauge_documents(false);
     let package = checked(&source, &documents.packages);
     let gauge = package
@@ -458,7 +507,7 @@ fn distinct_quantity_endpoints_preserve_the_unsupported_generation_root() {
     let plans = emit_verification_plans(&package).expect("the checked plan emits");
     let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
     let cancel = Cancel::new();
-    let mut inputs = gauge_inputs(&documents, &package, &source);
+    let mut inputs = gauge_inputs(&documents, Vec::new(), &package, &source);
     let assert_root = |error: &ModelBasedTestError| {
         assert_eq!(
             error.catalog_code(),
