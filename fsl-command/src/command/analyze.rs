@@ -42,6 +42,25 @@ use super::{
     FileCounts, FormalSource, NativeResult, Result, RunCause, RunError, RunLimits, RunResult,
 };
 
+#[implements("FR-254-AC-17")]
+pub(super) fn emission_message(cause: &fsl_analyze::analyze::GraphUnavailable) -> String {
+    use fsl_analyze::analyze::GraphUnavailable;
+    match cause {
+        GraphUnavailable::EmitRefused(refusal)
+            if matches!(
+                refusal.as_ref(),
+                fsl_package_base::EmitRefusal::RequirementNotEmitted { .. }
+            ) =>
+        {
+            refusal.to_string()
+        }
+        _ => format!(
+            "the result's node identities could not be retained ({})",
+            cause.code()
+        ),
+    }
+}
+
 fn invalid(member: &str, reason: impl Into<String>) -> RunCause {
     RunCause::AnalyzeRequest {
         member: member.to_owned(),
@@ -3366,6 +3385,7 @@ pub(super) fn refuse_engine_conflict(
 fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
     use fsl_analyze::analyze::AnalyzeRefusal;
     match refusal {
+        AnalyzeRefusal::HybridProcessPreparation(original) => input_refusal::preparation_cause(*original),
         AnalyzeRefusal::EngineConflict { position, setting } => {
             engine_conflict((position, setting))
         }

@@ -607,13 +607,14 @@ fn timed_target_reaches_driver_preparer_before_clause_trace_kind_refusal() {
     .expect_err("an infinite-trace clause refuses a timed trace after target handoff");
     // Timed traces run (QSL-3110); `StaysLow` reads a finite, lasso or model
     // trace, so its admission names the supplied timed kind.
-    let text = error.to_string();
-    assert!(
-        text.contains("trace-kind-mismatch")
-            && text.contains("\"supplied\": \"timed\"")
-            && text.contains("finite,lasso,model"),
-        "{error}"
-    );
+    let document = error.outcome_document();
+    let [diagnostic] = document.diagnostics() else {
+        panic!("one trace admission diagnostic: {error}");
+    };
+    let details = diagnostic.details().expect("trace admission details");
+    assert_eq!(details["reason"], "trace-kind-mismatch");
+    assert_eq!(details["supplied"], "timed");
+    assert_eq!(details["expected"], "finite,lasso,model");
     assert!(prepared.get(), "driver target preparation runs first");
     assert_eq!(pulled.get(), 0, "the refusal precedes record reads");
 }

@@ -61,7 +61,10 @@ pub use hybrid::value_type_of as hybrid_value_type_of;
 pub(crate) use hybrid::{
     decimal_range_type_using, decimal_range_type_with_native, float_rounding_type_with_native,
 };
-pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
+pub use hybrid::{
+    read_hybrid_items, read_hybrids, HybridExpressionLocation, HybridExpressionOccurrence, HybridOccurrenceCount, HybridRead, HybridReadError,
+    PackageHybridReader, ReadHybridClaim, ReadHybridModel, SelectedHybrid, SelectedHybridReadError,
+};
 mod terminal;
 pub use terminal::{
     read_terminal, read_terminals, resolve_terminals, PackageTerminal, PackageTerminalDeclaration,

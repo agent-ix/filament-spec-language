@@ -467,6 +467,11 @@ impl Fixture {
         &self.clauses[index]
     }
 
+    /// The checked package selected by this fixture's model subject.
+    pub(crate) fn checked_package(&self) -> &CheckedPackage {
+        &self.package
+    }
+
     /// The letters of clause `index`, its atoms read by `atoms`, and the
     /// atoms in the order the clause's automaton numbers them.
     pub(crate) fn letters(&self, index: usize, atoms: Vec<Atom>) -> (Letters, Vec<FormulaNodeId>) {

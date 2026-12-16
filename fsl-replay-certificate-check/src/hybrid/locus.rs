@@ -20,7 +20,20 @@ pub fn hybrid_locus_wire(
     locus: &ExpressionLocus,
 ) -> Option<Value> {
     let model = graph.hybrid_claims().get(claim)?.model.get();
-    let home = match locus.site {
+    let home = hybrid_term_home(locus.site, model, claim);
+    let found = graph.hybrid_term_node(home, &locus.term.term)?;
+    Some(serde_json::json!({
+        "node": wire.wire_value(&found.node).ok()?,
+        "occurrence": {
+            "role": found.origin.role().as_str(),
+            "ordinal": found.origin.ordinal(),
+        },
+    }))
+}
+
+/// The checked construct that owns a hybrid evidence expression site.
+pub fn hybrid_term_home(site: ExpressionSite, model: usize, claim: usize) -> HybridTermHome {
+    match site {
         ExpressionSite::Initial { entry } => HybridTermHome::Initial { model, entry },
         ExpressionSite::Invariant { mode } => HybridTermHome::Invariant { model, mode },
         ExpressionSite::Rate { mode, variable } => HybridTermHome::Rate {
@@ -46,15 +59,7 @@ pub fn hybrid_locus_wire(
         ExpressionSite::Activation => HybridTermHome::Activation { claim },
         ExpressionSite::Capture { capture } => HybridTermHome::Capture { claim, capture },
         ExpressionSite::ClaimAtom { atom } => HybridTermHome::ClaimAtom { claim, atom },
-    };
-    let found = graph.hybrid_term_node(home, &locus.term.term)?;
-    Some(serde_json::json!({
-        "node": wire.wire_value(&found.node).ok()?,
-        "occurrence": {
-            "role": found.origin.role().as_str(),
-            "ordinal": found.origin.ordinal(),
-        },
-    }))
+    }
 }
 
 /// The inverse of [`hybrid_locus_wire`]: the expression site and term path of
@@ -73,7 +78,8 @@ pub fn hybrid_locus_site(
 ) -> Option<ExpressionLocus> {
     let model_index = graph.hybrid_claims().get(claim)?.model.get();
     let model = graph.hybrid_models().get(model_index)?;
-    let target = wire.key_of_value(locus.get("node")?).ok()?;
+    let (target, ordinal) =
+        fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(wire, locus)?;
     let checked = model.modes.get(mode)?;
     let mut homes = Vec::new();
     if let Some(variable) = variable {
@@ -132,7 +138,7 @@ pub fn hybrid_locus_site(
     }
     homes.into_iter().find_map(|(home, site)| {
         graph
-            .hybrid_term_path(home, &target)
+            .hybrid_term_path_at_occurrence(home, &target, ordinal)
             .map(|term| ExpressionLocus {
                 site,
                 term: TermLocus {

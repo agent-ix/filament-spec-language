@@ -39,7 +39,7 @@ mod unlisted_rejection_route_tests {
                 item_diagnostics: BTreeMap::new(),
                 precomputed_outcomes: BTreeMap::new(),
                 protocol_conformance: BTreeMap::new(),
-                graphs: super::super::DocumentGraphs::default(),
+                graphs: super::super::DocumentGraphs::default().into(),
             },
             BTreeMap::new(),
             &BTreeMap::new(),

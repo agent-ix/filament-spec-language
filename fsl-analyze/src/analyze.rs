@@ -2475,6 +2475,9 @@ pub enum AnalyzeRefusal {
     /// own code, cause and pointer, never an internal failure.
     #[error("the package the run compiled is not admitted: {}", .0.label())]
     Package(fsl_package::PackageAdmissionRefusal),
+    /// The original package process validation stopped before exchange.
+    #[error(transparent)]
+    HybridProcessPreparation(Box<fsl_package::input_preparation::InputPreparationFailure>),
     /// The host refused memory the package reader had admitted; this says
     /// nothing about the package.
     #[error(
@@ -2962,6 +2965,13 @@ impl AnalyzeRefusal {
                 }
                 OutcomeDocument::new(operation, Some(OutcomeStage::S4), refusal.code.category())
                     .with_diagnostics(vec![diagnostic])
+            }
+            Self::HybridProcessPreparation(failure) => {
+                let (code, cause) = failure.catalog();
+                OutcomeDocument::new(operation, Some(OutcomeStage::S4), code.category())
+                    .with_diagnostics(vec![OutcomeDiagnostic::new(
+                        cause, code.as_str(), None, failure.to_string(),
+                    )])
             }
             Self::HostAllocationFailed(_failure) => {
                 OutcomeDocument::new(operation, Some(OutcomeStage::S4), Category::InternalFailure)

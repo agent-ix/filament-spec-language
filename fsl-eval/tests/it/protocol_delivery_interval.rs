@@ -667,8 +667,8 @@ fn fifo_pending_states_keep_count_payload_and_distinct_keys() {
 }
 
 /// FR-509-AC-10 (TC-1304): work exhaustion preserves the send state on the
-/// frontier after exactly the d=0 and d=1 work, while unlimited expansion
-/// generates every count in ascending order.
+/// frontier after exactly the d=0 and d=1 work. Unlimited expansion publishes
+/// every count in canonical transition order.
 #[trace("FR-509-AC-10", "TC-1304")]
 #[test]
 fn interval_send_work_limit_keeps_frontier_and_unlimited_counts() {
@@ -688,7 +688,10 @@ fn interval_send_work_limit_keeps_frontier_and_unlimited_counts() {
         .iter()
         .map(|step| step.send_record().unwrap().count().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(counts, (0..=1000).collect::<Vec<_>>());
+    let mut expected: Vec<_> = (0_u64..=1000).collect();
+    // Count is a decimal string in the transition identity.
+    expected.sort_by_cached_key(u64::to_string);
+    assert_eq!(counts, expected);
 
     let mut d0 = fixture("[0,0]", 2, "reject", run);
     d0.max_candidates = 3;

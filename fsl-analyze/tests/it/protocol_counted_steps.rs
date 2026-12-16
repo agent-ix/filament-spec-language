@@ -231,9 +231,9 @@ impl Case {
             outcome,
             fsl_replay::ProtocolSettlementRequest {
                 limits: &ModelCheckLimits::default(),
-                certificate: &fsl_analyze::model_check::protocol_certificate_request(
+                certificate: &protocol_request_with_provision(
+                    self,
                     self.subject(protocol),
-                    &self.temporal_clock_selections,
                     ModelCheckItem::Clause {
                         clause: self.clause(),
                         letters,
@@ -242,8 +242,7 @@ impl Case {
                     None,
                     None,
                     None,
-                )
-                .expect("the protocol item names its package"),
+                ),
                 clocks: fsl_replay::SettlementClockSelection::Configured(
                     self.temporal_clock_selections.clone(),
                 ),
@@ -254,6 +253,32 @@ impl Case {
         )
         .expect("the fixture native construction succeeds")
     }
+}
+
+fn protocol_request_with_provision<'a>(
+    case: &'a Case,
+    subject: ProtocolSubject<'a>,
+    item: ModelCheckItem<'a>,
+    max_store_buffer: Option<u64>,
+    max_messages: Option<u64>,
+    max_live_instances: Option<u64>,
+    claim: Option<&'a OccurrenceKey>,
+) -> fsl_replay::ProtocolCertificateRequest<'a> {
+    let request = fsl_analyze::model_check::protocol_certificate_request(
+        subject,
+        &case.temporal_clock_selections,
+        item,
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+        claim,
+    )
+    .expect("the protocol item names its package");
+    crate::model_intake_support::with_protocol_certificate_provision(
+        request,
+        &case.checked,
+        &case.temporal_clock_selections,
+    )
 }
 
 /// FR-126-AC-34 (TC-3245): the temporal-satisfaction EN-1 route preserves
@@ -656,9 +681,9 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
         else {
             panic!("the producer's letters write a closure: {outcome:?}");
         };
-        let request = fsl_analyze::model_check::protocol_certificate_request(
+        let request = protocol_request_with_provision(
+            &case,
             case.subject("Fill"),
-            &case.temporal_clock_selections,
             ModelCheckItem::Clause {
                 clause: case.clause(),
                 letters: &letters,
@@ -667,8 +692,7 @@ fn protocol_closure_rejects_the_producers_lying_letters() {
             None,
             None,
             None,
-        )
-        .expect("the source package names its clause");
+        );
         let checked = check_protocol_closure(
             &request,
             certificate,
@@ -1825,9 +1849,9 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
     };
     let components = |case: &Case| {
         check_protocol_components(
-            &fsl_analyze::model_check::protocol_certificate_request(
+            &protocol_request_with_provision(
+                case,
                 case.subject("P"),
-                &case.temporal_clock_selections,
                 ModelCheckItem::Clause {
                     clause: case.clause(),
                     letters: &letters,
@@ -1836,8 +1860,7 @@ fn a_component_certificate_with_a_fair_uncounted_cycle_is_rejected_as_a_proof() 
                 None,
                 None,
                 None,
-            )
-            .expect("the protocol item names its package"),
+            ),
             &certificate,
             &ModelCheckLimits::default(),
             &Cancel::new(),
@@ -2114,9 +2137,9 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
                on each (q: M::Cell) { always[0,1] holds(k.v >= 0) }\n"),
     );
     let letters = CellV(|_| true);
-    let request = fsl_analyze::model_check::protocol_certificate_request(
+    let request = protocol_request_with_provision(
+        &case,
         case.subject("Fill"),
-        &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &letters,
@@ -2125,8 +2148,7 @@ fn a_protocol_subject_certificate_with_the_bounded_each_translation_is_refused()
         None,
         None,
         None,
-    )
-    .expect("the protocol item names its package");
+    );
     let refused = check_protocol_closure(
         &request,
         &fsl_replay::ClosureCertificate { states: Vec::new() },
@@ -2749,9 +2771,9 @@ fn a_future_tp3_clause_over_the_repaired_fill_keeps_the_older_deadline() {
 fn a_proof_that_relies_on_the_scheduler_is_not_accepted_for_the_adversarial_claim() {
     let letters = CellV(|value| value == 1);
     let check = |case: &Case, certificate: &_| {
-        let request = fsl_analyze::model_check::protocol_certificate_request(
+        let request = protocol_request_with_provision(
+            case,
             case.subject("P"),
-            &case.temporal_clock_selections,
             ModelCheckItem::Clause {
                 clause: case.clause(),
                 letters: &letters,
@@ -2760,8 +2782,7 @@ fn a_proof_that_relies_on_the_scheduler_is_not_accepted_for_the_adversarial_clai
             None,
             None,
             None,
-        )
-        .expect("the source package names its clause");
+        );
         check_protocol_closure(
             &request,
             certificate,
@@ -3270,9 +3291,9 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
     else {
         panic!("the finite read clause is proved with a closure: {outcome:?}");
     };
-    let request = fsl_analyze::model_check::protocol_certificate_request(
+    let request = protocol_request_with_provision(
+        &case,
         case.subject("Charge"),
-        &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &letters,
@@ -3281,8 +3302,7 @@ fn the_closure_checker_certifies_a_read_clause_at_its_own_positions() {
         None,
         None,
         None,
-    )
-    .expect("the protocol item names its package");
+    );
     let checked = fsl_replay::check_protocol_closure(
         &request,
         &certificate,
@@ -3355,9 +3375,9 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
     else {
         panic!("the Charge3 read clause is proved with a closure: {outcome:?}");
     };
-    let request = fsl_analyze::model_check::protocol_certificate_request(
+    let request = protocol_request_with_provision(
+        &case,
         case.subject("Charge3"),
-        &case.temporal_clock_selections,
         ModelCheckItem::Clause {
             clause: case.clause(),
             letters: &letters,
@@ -3366,8 +3386,7 @@ fn the_closure_checker_certifies_the_charge3_clause_that_reads_the_other_effect(
         None,
         None,
         None,
-    )
-    .expect("the protocol item names its package");
+    );
     let checked = fsl_replay::check_protocol_closure(
         &request,
         &certificate,
@@ -3501,7 +3520,9 @@ fn a_send_carries_its_message_and_a_receive_its_message_and_delivery() {
     );
     let transition = fsl_eval::simulation::protocol::transition_json(&received).expect("receive");
     assert_eq!(transition["delivery"], "0");
-    let read = at_receive.identity(Delivery, receive).expect("delivery read");
+    let read = at_receive
+        .identity(Delivery, receive)
+        .expect("delivery read");
     assert_eq!(
         crate::fill::json_of(read),
         serde_json::json!({
@@ -3806,9 +3827,9 @@ fn checker_refusal_with(
         .expect("the clause has letters");
     let claim = fsl_replay::node_occurrence(&case.checked.checked().temporal_clauses()[0]);
     check_protocol_closure(
-        &fsl_analyze::model_check::protocol_certificate_request(
+        &protocol_request_with_provision(
+            case,
             subject,
-            &case.temporal_clock_selections,
             ModelCheckItem::Clause {
                 clause: case.clause(),
                 letters: &letters,
@@ -3817,8 +3838,7 @@ fn checker_refusal_with(
             None,
             None,
             Some(&claim),
-        )
-        .expect("the protocol item names its package"),
+        ),
         certificate,
         &ModelCheckLimits::default(),
         &Cancel::new(),

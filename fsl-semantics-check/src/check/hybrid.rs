@@ -27,7 +27,9 @@ mod term;
 pub(super) use callee::Callees;
 pub use cause::{HybridCause, MalformedReason};
 pub(super) use claim::{check_claims, ClaimInputs};
-pub use claim::{hybrid_horizon, HorizonOutOfRange, HybridClaimDeclaration};
+pub use claim::{
+    hybrid_horizon, hybrid_horizon_with_funding, HorizonOutOfRange, HybridClaimDeclaration,
+};
 pub(super) use model::check_models;
 pub use model::HybridDeclaration;
 

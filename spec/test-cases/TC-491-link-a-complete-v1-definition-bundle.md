@@ -21,7 +21,7 @@ the relocated module with their FSpec tags (`FSpec-FR-131-AC-1` to
 ## Test Procedure
 
 Fixtures build `Definition`s with `ReaderAuthority::fixture()`: one per
-complete-V1 facet, together carrying the 176-capability inventory, with
+complete-V1 facet, together carrying the 179-capability inventory, with
 dependency edges between them.
 
 1. Link the full root set; read the bundle's definitions, facets,
@@ -32,7 +32,8 @@ dependency edges between them.
 3. Link two roots of one identity at two selections, a root whose closure
    reaches another selection of a root's identity, and a catalog with a
    dependency cycle.
-4. Link a closure missing one facet, and one missing one capability.
+4. Link a closure missing one facet, and one missing the newly required
+   `V1-TOOL-011` capability while retaining all facets.
 5. For each `PackageLimits` field, build and link at its bound and one
    past it; raise `definitions` above the default and build a catalog the
    default refuses.
@@ -49,7 +50,8 @@ dependency edges between them.
   naming both selections, and `invalid_package`/`definition-cycle` with
   the cycle in path order.
 - Step 4 refuses `invalid_package`/`feature-set-mismatch` naming the facet,
-  and `unknown_required_feature`/`unsupported-feature`.
+  and `unknown_required_feature`/`unsupported-feature` naming the missing
+  `V1-TOOL-011` capability.
 - Step 5 admits each bound and refuses one past it with
   `resource_exhausted`/`insufficient-next-charge`; the raised ceiling
   admits.
