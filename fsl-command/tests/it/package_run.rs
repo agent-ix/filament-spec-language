@@ -1981,14 +1981,20 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
         ("self.versionNumber > 5", "false", json!({}), 10, "violation"),
         ("self.versionNumber < 5", "self.versionNumber = pre(self.versionNumber)", json!({}), 10, "violation"),
         ("self.versionNumber < 5", "pre(self.versionNumber) < self.versionNumber", json!({}), 0, "success"),
-        ("true", "6 mod (self.versionNumber - 3) = 0", json!({}), 11, "undefined"),
-        ("true", "pre(self.versionNumber) < self.versionNumber", json!({"integer_bits": 0}), 22, "incomplete"),
+        ("true", "q(self.versionNumber - 3) = 0", json!({}), 10, "undefined"),
+        ("true", "convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1", json!({"integer_bits": 0}), 22, "incomplete"),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let model = compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
             let mut document = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert!(add_config_version_contract(&mut document, &[requires], &[ensures]));
             std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+            use std::io::Write as _;
+            let mut program = std::fs::OpenOptions::new()
+                .append(true)
+                .open(path.with_file_name("program.fsl"))
+                .unwrap();
+            writeln!(program, "function q using v(x: Integer): Integer pure {{ 6 mod x }}").unwrap();
         });
         let clause = json!({"selection": {"frame": {
             "operation": "Config::ConfigVersion::attemptUpdate", "invocation": "call"}},
