@@ -3,6 +3,55 @@
 
 use super::*;
 
+#[trace("FR-1038-AC-2", "FSpec-FR-824-AC-7")]
+#[test]
+fn a_supplied_passive_integer_refuses_an_extraneous_plan_value_bound() {
+    let model = r#"language "ix:native" edition "1-draft";
+domain "test/workflows";
+object Counter { n: Integer; }
+population counters: Counter;
+"#;
+    let program = r#"language "ix:native" edition "1-draft";
+profile v = "filament.model.complete/v1";
+model M = "test/workflows";
+invariant Ready using v on M::Counter at current { self.n = 0 }
+verify Release using v {
+  check tested claim Ready method model_based_test domain M::Counter bound 2;
+}
+"#;
+    let directory = fixture_with_model_and_program(model, program);
+    let root = directory.path();
+    emitted_plan(root);
+    let limits = BTreeMap::new();
+    let mut request = json!({"verification_plan": {
+        "plan": "Release", "initial": "initial.json", "max_trace_length": 1,
+    }});
+
+    for package in [false, true] {
+        if package {
+            std::fs::remove_file(root.join("program.native")).unwrap();
+            request = package_plan(request);
+        }
+        let (exit, admitted) = run(root, package, request.clone(), &limits);
+        assert_eq!(exit, 0, "{admitted}");
+        let step = &admitted["verification_plan"]["dispositions"]["tested"];
+        assert_eq!(step["status"], "tested", "{step}");
+        assert!(step["result"]["provenance"]["max_value_bits"].is_null());
+
+        let mut extraneous = request.clone();
+        extraneous["verification_plan"]["max_value_bits"] = json!(2);
+        let (exit, refused) = run(root, package, extraneous, &limits);
+        assert_eq!(exit, 20, "{refused}");
+        assert_eq!(refused["code"], "invalid_runtime_input");
+        assert_eq!(refused["cause"], "unknown-member");
+        assert_eq!(
+            refused["details"]["path"],
+            "/request/verification_plan/max_value_bits"
+        );
+        assert!(refused.get("verification_plan").is_none());
+    }
+}
+
 #[trace("FR-1039-AC-20", "FR-255-AC-59")]
 #[test]
 fn plan_routes_preserve_the_existing_spill_override_refusal_before_dispatch() {
