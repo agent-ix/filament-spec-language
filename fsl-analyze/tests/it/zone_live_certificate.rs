@@ -498,6 +498,79 @@ fn padding_edges_are_charged_against_the_edge_limit() {
     ));
 }
 
+/// The independent checker exhausts its own work counter on a genuine
+/// liveness product, even with edge and byte capacity. The same work
+/// operation must report a deadline if the original request is cancelled.
+#[trace("FR-239-AC-9", "FR-245-AC-2", "FR-255-AC-49")]
+#[test]
+fn the_liveness_checker_enforces_its_own_work_limit() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    use filament_exact::CancelCause;
+    use fsl_replay::{IncompleteCause, ModelCheckLimit};
+
+    let world = response(4, "");
+    let certificate = proved(decide(&world));
+    assert!(certificate.components.is_some());
+    let checked = fsl_replay::read_stored_certificate(&certificate).expect("genuine zones");
+    let enough = CertificateCheckLimits::default();
+    let work = u64::try_from(certificate.nodes.len() + certificate.edges.len())
+        .expect("small certificate");
+    let short = CertificateCheckLimits {
+        max_check_work: work,
+        ..enough
+    };
+    let check = |limits, cancel: &Cancel| {
+        let (request, obligation, limits) =
+            crate::zone_search::proof_inputs(&world, limits).expect("the original proof subject");
+        fsl_replay::check_zone_certificate(request, &obligation, &checked, limits, cancel)
+            .expect("the checker returns a verdict")
+    };
+    assert!(matches!(
+        check(enough, &Cancel::new()),
+        ZoneCertificateVerdict::Accepted
+    ));
+    let counted = Cancel::new();
+    let _counting = counted.count_charges();
+    let stopped = check(short, &counted);
+    let ZoneCertificateVerdict::Stopped(IncompleteCause::LimitReached {
+        limit,
+        value,
+        required: None,
+    }) = stopped
+    else {
+        panic!("expected the independent work stop, got {stopped:?}");
+    };
+    assert_eq!(limit, ModelCheckLimit::ZoneMaxCheckWork);
+    assert_eq!(limit.as_str(), "max_check_work");
+    assert_eq!(limit.setting(), "zone_check.max_check_work");
+    assert_eq!(value, work);
+
+    let final_poll = usize::try_from(counted.charges()).expect("poll count fits");
+    assert!(final_poll > 0);
+    let slot = Arc::new(OnceLock::<Cancel>::new());
+    let weak = Arc::downgrade(&slot);
+    let polls = AtomicUsize::new(0);
+    let deadline = Cancel::observing(move || {
+        if polls.fetch_add(1, Ordering::Relaxed) + 1 == final_poll {
+            weak.upgrade()
+                .expect("the test owns the slot")
+                .get()
+                .expect("the deadline handle is installed")
+                .cancel(CancelCause::Deadline);
+        }
+    });
+    slot.set(deadline.clone()).expect("initialize the deadline");
+    assert!(matches!(
+        check(short, &deadline),
+        ZoneCertificateVerdict::Stopped(IncompleteCause::Cancelled {
+            source: CancelCause::Deadline
+        })
+    ));
+    assert_eq!(deadline.tripped(), Some(CancelCause::Deadline));
+}
+
 /// FR-245 (SR-1647001 FND-004): a component numbering nested 200,000
 /// levels deep clones, compares and prints without recursion over the
 /// depth, as a crafted certificate that reaches a caller may be.

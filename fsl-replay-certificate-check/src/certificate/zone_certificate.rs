@@ -1570,6 +1570,8 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         refinement_failures: BTreeMap::new(),
         read: Cell::new(0),
         max_edges: limits.max_certificate_edges,
+        work: Cell::new(0),
+        max_work: limits.max_check_work,
         max_automaton_states: limits.max_automaton_states,
     };
     match checker.verify(limits, decision) {
@@ -1869,6 +1871,8 @@ struct Checker<'c, 'a, O> {
     /// divergence cycle again at each round of its repetition check.
     read: Cell<u64>,
     max_edges: u64,
+    work: Cell<u64>,
+    max_work: u64,
     max_automaton_states: u64,
 }
 
@@ -1916,6 +1920,7 @@ impl<O> Checker<'_, '_, O> {
         // budget, which counts edges.
         for (node, entry) in self.certificate.nodes.iter().enumerate() {
             self.poll()?;
+            self.charge_live_work(1)?;
             if !entry.zone.is_canonical() {
                 return reject(CertificateRule::Malformed, at_node(node));
             }
@@ -1931,6 +1936,7 @@ impl<O> Checker<'_, '_, O> {
             }
         }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
+            self.charge_live_work(1)?;
             self.leaving[edge.from].push(index);
         }
         self.initial()?;
@@ -1942,6 +1948,7 @@ impl<O> Checker<'_, '_, O> {
         };
         for node in 0..self.certificate.nodes.len() {
             self.poll()?;
+            self.charge_live_work(1)?;
             self.check_edge_bindings(node)?;
             if self.states[node].is_some() {
                 self.node(node, &divergent)?;
@@ -1987,6 +1994,31 @@ impl<O> Checker<'_, '_, O> {
             )));
         }
         self.read.set(read);
+        self.charge_live_work(count)
+    }
+
+    /// Charge actual liveness certificate work separately from edge reads.
+    #[implements("FR-239-AC-9")]
+    fn charge_live_work(&self, count: u64) -> Step<(), O> {
+        if self.live.is_none() {
+            return Ok(());
+        }
+        self.poll()?;
+        let Some(work) = self
+            .work
+            .get()
+            .checked_add(count)
+            .filter(|&work| work <= self.max_work)
+        else {
+            return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ZoneMaxCheckWork,
+                    value: self.max_work,
+                    required: None,
+                },
+            )));
+        };
+        self.work.set(work);
         Ok(())
     }
 
@@ -3711,6 +3743,7 @@ impl<O> Checker<'_, '_, O> {
                     let cell = self.cell_zone_of(&state, &zone)?;
                     let mut covered = None;
                     for &node in &certificate.initials {
+                        self.charge_live_work(1)?;
                         let listed = &certificate.nodes[node];
                         if listed.state_key == state_key
                             && listed.product == Some(mark)
@@ -3750,6 +3783,7 @@ impl<O> Checker<'_, '_, O> {
         while let Some(&node) = queue.get(next) {
             next += 1;
             self.poll()?;
+            self.charge_live_work(1)?;
             let Some(state) = self.states[node].clone() else {
                 continue;
             };
@@ -3783,6 +3817,7 @@ impl<O> Checker<'_, '_, O> {
             // covered by one target.
             let mut claimed = vec![false; successors.len()];
             for index in self.leaving[node].clone() {
+                self.charge_live_work(1)?;
                 let edge = &certificate.edges[index];
                 let target = &certificate.nodes[edge.to];
                 let mut matched = false;
@@ -3791,6 +3826,7 @@ impl<O> Checker<'_, '_, O> {
                         break;
                     }
                     for (position, successor) in successors.iter().enumerate() {
+                        self.charge_live_work(1)?;
                         if pass == 0 && claimed[position] {
                             continue;
                         }
@@ -4086,6 +4122,7 @@ impl<O> Checker<'_, '_, O> {
         let count = self.successors[node].as_ref().map_or(0, Vec::len);
         let mut covered = vec![false; count];
         for &index in &self.leaving[node] {
+            self.charge_live_work(1)?;
             if let Some(position) = self.covers[index] {
                 covered[position] = true;
             }
@@ -4119,9 +4156,13 @@ impl<O> Checker<'_, '_, O> {
                 continue;
             }
             let successor = &successors[position];
-            covered[position] = witnesses
-                .iter()
-                .any(|&other| equivalent_successor(successor, &successors[other]));
+            for &other in &witnesses {
+                self.charge_live_work(1)?;
+                if equivalent_successor(successor, &successors[other]) {
+                    covered[position] = true;
+                    break;
+                }
+            }
         }
         if covered.iter().any(|&covered| !covered) {
             return reject(CertificateRule::SuccessorMissing, at_node(node));
@@ -4339,6 +4380,7 @@ impl<O> Checker<'_, '_, O> {
         let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];
         let mut into: Vec<Vec<usize>> = vec![Vec::new(); count];
         for (index, edge) in self.certificate.edges.iter().enumerate() {
+            self.charge_live_work(1)?;
             if self.covers[index].is_some() {
                 if edge.to >= count || edge.from >= count {
                     return Err(fault(CheckerFault::Graph));
@@ -4352,11 +4394,18 @@ impl<O> Checker<'_, '_, O> {
             &edges,
             &into,
             Some(&within),
-            &mut |_| self.poll(),
+            &mut |_| {
+                if self.live.is_some() {
+                    self.charge_live_work(1)
+                } else {
+                    self.poll()
+                }
+            },
             || fault(CheckerFault::Graph),
         )?;
         let mut divergent = vec![false; count];
         for (node, divergent) in divergent.iter_mut().enumerate() {
+            self.charge_live_work(1)?;
             *divergent = self.states[node].is_some() && self.idles(node)?;
         }
         for component in &found {
@@ -4386,6 +4435,7 @@ impl<O> Checker<'_, '_, O> {
         let mut queue: Vec<usize> = (0..count).filter(|&node| divergent[node]).collect();
         while let Some(node) = queue.pop() {
             for &from in &into[node] {
+                self.charge_live_work(1)?;
                 if !divergent[from] {
                     divergent[from] = true;
                     queue.push(from);
@@ -4542,6 +4592,7 @@ impl<O> Checker<'_, '_, O> {
             return fails(at);
         };
         for &index in &witness.path {
+            self.charge_live_work(1)?;
             let edge = &self.certificate.edges[index];
             if edge.from != at || self.covers[index].is_none() {
                 return fails(at);
@@ -4809,6 +4860,7 @@ impl<O> Checker<'_, '_, O> {
     fn advancing_cycle(&self, at: usize, cycle: &[usize]) -> Step<bool, O> {
         let mut node = at;
         for &index in cycle {
+            self.charge_live_work(1)?;
             let edge = &self.certificate.edges[index];
             if edge.from != node || self.covers[index].is_none() {
                 return Ok(false);

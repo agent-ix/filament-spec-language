@@ -1427,8 +1427,8 @@ pub struct CertificateCheckLimits {
     /// (ADR-018 LA-5): reaching it stops the check as EN-6's own
     /// `max_automaton_states` stops the search (SR-1647001 FND-002).
     pub max_automaton_states: u64,
-    /// FSpec FR-418's `zone_check.max_check_work`: the work units of a
-    /// task-product check (default 100000).
+    /// `zone_check.max_check_work`: the work units of a liveness or
+    /// task-product certificate check (default 100000).
     pub max_check_work: u64,
 }
 

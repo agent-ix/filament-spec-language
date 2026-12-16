@@ -27,6 +27,7 @@ impl<O> Checker<'_, '_, O> {
         let mut meter = self.shape_meter();
         for &index in &self.leaving[node] {
             self.poll()?;
+            self.charge_live_work(1)?;
             if matches!(failure.as_ref().map(|failure| &failure.at),
                 Some(CertificateLocus::ZoneEdge { edge, .. }) if usize::try_from(*edge) == Ok(index))
             {
