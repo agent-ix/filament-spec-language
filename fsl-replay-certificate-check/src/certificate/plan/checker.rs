@@ -1030,7 +1030,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                             let package = system
                                 .source_package()
                                 .expect("the original checker subject");
-                            let mut reader = super::super::reader::CheckedPlanReader::new(
+                            let mut reader = super::super::reader::CheckedPlanReader::with_shared_meter(
                                 package,
                                 &package.checker_record().syntheses()[0],
                                 system,
