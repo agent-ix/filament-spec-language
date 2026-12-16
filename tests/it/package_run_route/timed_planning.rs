@@ -66,6 +66,38 @@ fn timed_plan_request(
     (directory, unit, models, synthesis)
 }
 
+#[test]
+#[trace("TC-3019", "FR-1039-AC-23")]
+fn a_package_plan_with_no_identity_witness_names_the_handoff() {
+    let (directory, mut unit, models, mut synthesis) =
+        timed_plan_request(GO_MODEL, "holds(c.done)", "on origin", 1);
+    unit.push_str("\nenum Mode { On, Off }\n");
+    synthesis.as_object_mut().unwrap().remove("policy");
+    compile(directory.path(), &unit, json!({"models":models}));
+
+    let (exit, refusal) = run(directory.path(), json!({
+        "models":models,
+        "package":{"file":"handoff/checked-package.json", "equality":"handoff/equality.json"},
+        "synthesis":synthesis,
+    }));
+    assert_eq!(exit, 20, "{refusal}");
+    assert_eq!(refusal["code"], "invalid_package");
+    assert_eq!(refusal["cause"], "missing-file");
+    assert_eq!(refusal["stage"], "request");
+    assert_eq!(refusal["details"]["path"], "/request/package");
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains("identities.json"), "{message}");
+    assert!(message.contains("package.directory"), "{message}");
+    assert!(refusal.get("synthesis").is_none());
+
+    let (exit, outcome) = run(directory.path(), json!({
+        "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+    }));
+    assert_eq!(exit, 0, "{outcome}");
+    assert_eq!(outcome["synthesis"]["certification"], "certified");
+    assert_eq!(outcome["synthesis"]["plan"]["length"], 1);
+}
+
 
 
 /// A snapshot bound applies even though neither the plan goal nor a policy
