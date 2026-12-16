@@ -82,11 +82,18 @@ fn retained_premise_findings_match_only_the_exact_entry_and_path() {
 #[trace("FR-1051-AC-9")]
 fn retained_premise_path_changes_are_named_by_spec_consistency() {
     let requirement = read(REQUIREMENT);
-    let changed = requirement.replace(
-        "`premises.0.Native.1.replay.ModelGraph.0`",
-        "`premises.new_path`",
-    );
-    let differences = spec::differences(&changed, &data::FSL);
+    assert!(!data::FSL.entries.iter().any(|entry| entry.row == "O-10"));
+    assert!(!data::FSL.exceptions.iter().any(|row| row.id == "O-10"));
+    const SYNTHETIC: &[Entry] = &[Entry {
+        row: "O-10",
+        rule: Rule::ProducerObject,
+        item: "fsl_replay_planner::planner::transfer::settle_transfer",
+        takes: "GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0",
+    }];
+    let differences = spec::differences(&requirement, &Policy {
+        entries: SYNTHETIC,
+        ..data::FSL
+    });
     assert!(has(&differences, "O-10 retained premise paths: the data has fsl_replay_planner::planner::transfer::settle_transfer GraphReplayResult through premises.0.Native.1.replay.ModelGraph.0, FR-1051 does not"), "{differences:#?}");
 }
 

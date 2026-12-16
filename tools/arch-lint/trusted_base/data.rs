@@ -687,20 +687,6 @@ const fn row(
 
 const EXCEPTIONS: &[ExceptionRow] = &[
     row(
-        "O-10",
-        Rule::ProducerObject,
-        &[
-            (
-                "step_safety.rs",
-                &["fsl-replay-settle/src/model_check/step_safety.rs"],
-            ),
-            (
-                "planner/transfer.rs",
-                &["fsl-replay-planner/src/planner/transfer.rs"],
-            ),
-        ],
-    ),
-    row(
         "S-1",
         Rule::SharedSemantics,
         &[
