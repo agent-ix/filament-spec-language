@@ -118,6 +118,8 @@ use crate::automaton::letter::{Atom, Letter};
 use crate::automaton::state::StateId;
 use crate::automaton::translate::{translate_position_negation, PropertyAutomaton};
 
+mod branches;
+
 /// Clausal endpoints were validated by the checked formula owner. Copying
 /// their owned representation need not reconstruct or revalidate an interval.
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -386,9 +388,8 @@ pub struct TimedClaim {
 }
 
 /// The lowering of a checked formula into the automaton's nodes.
-struct Lowering<'f, 'a, 'm> {
+struct Lowering<'f> {
     formula: &'f CheckedFormula,
-    funding: Funding<'a, 'm>,
     atoms: Vec<FormulaNodeId>,
     nodes: Vec<Node>,
     index: BTreeMap<Node, usize>,
@@ -397,35 +398,37 @@ struct Lowering<'f, 'a, 'm> {
     shapes: Vec<(usize, Shape)>,
 }
 
-impl Lowering<'_, '_, '_> {
-    fn add(&mut self, node: Node) -> Result<usize, TimedClaimError> {
+impl Lowering<'_> {
+    fn add(&mut self, funding: Funding<'_, '_>, node: Node) -> Result<usize, TimedClaimError> {
         let at = self.nodes.len();
-        if self.funding.is_metered() {
-            let insertion = match self
-                .funding
-                .locate(&self.metered_index, |(known, _)| Ok(known.cmp(&node)))?
-            {
-                Ok(found) => return Ok(self.metered_index[found].1),
-                Err(position) => position,
-            };
-            self.funding
-                .insert(&mut self.metered_index, insertion, (node.clone(), at))?;
+        if funding.is_metered() {
+            let insertion =
+                match funding.locate(&self.metered_index, |(known, _)| Ok(known.cmp(&node)))? {
+                    Ok(found) => return Ok(self.metered_index[found].1),
+                    Err(position) => position,
+                };
+            funding.insert(&mut self.metered_index, insertion, (node.clone(), at))?;
         } else {
             if let Some(&at) = self.index.get(&node) {
                 return Ok(at);
             }
             self.index.insert(node.clone(), at);
         }
-        self.funding.push(&mut self.nodes, node)?;
+        funding.push(&mut self.nodes, node)?;
         Ok(at)
     }
 
     /// An `until` or `release` occurrence of `shape`: never shared with an
     /// equal one elsewhere, whose starts it would mix with its own.
-    fn add_temporal(&mut self, node: Node, shape: Shape) -> Result<usize, TimedClaimError> {
+    fn add_temporal(
+        &mut self,
+        funding: Funding<'_, '_>,
+        node: Node,
+        shape: Shape,
+    ) -> Result<usize, TimedClaimError> {
         let at = self.nodes.len();
-        self.funding.push(&mut self.nodes, node)?;
-        self.funding.push(&mut self.shapes, (at, shape))?;
+        funding.push(&mut self.nodes, node)?;
+        funding.push(&mut self.shapes, (at, shape))?;
         Ok(at)
     }
 
@@ -438,9 +441,9 @@ impl Lowering<'_, '_, '_> {
             })
     }
 
-    fn atom(&self, id: FormulaNodeId) -> Result<usize, TimedClaimError> {
+    fn atom(&self, funding: Funding<'_, '_>, id: FormulaNodeId) -> Result<usize, TimedClaimError> {
         for (index, &known) in self.atoms.iter().enumerate() {
-            self.funding.work(1)?;
+            funding.work(1)?;
             if known == id {
                 return Ok(index);
             }
@@ -456,6 +459,7 @@ impl Lowering<'_, '_, '_> {
     /// operator lies above it.
     fn lower(
         &mut self,
+        funding: Funding<'_, '_>,
         id: FormulaNodeId,
         polarity: Polarity,
         occurrences: OccurrenceCount,
@@ -464,9 +468,8 @@ impl Lowering<'_, '_, '_> {
         let positive = false;
         let many = false;
         let _ = (polarity, occurrences);
-        let funding = self.funding;
         funding.walk(
-            &mut Lower(self),
+            &mut Lower(self, funding),
             LowerNode {
                 id,
                 positive,
@@ -478,12 +481,17 @@ impl Lowering<'_, '_, '_> {
 
     /// A past-only formula, its inner past operators tracked first;
     /// `deep` when a future operator lies above it.
-    fn past(&mut self, id: FormulaNodeId, deep: bool) -> Result<PastExpr, TimedClaimError> {
-        let funding = self.funding;
+    fn past(
+        &mut self,
+        funding: Funding<'_, '_>,
+        id: FormulaNodeId,
+        deep: bool,
+    ) -> Result<PastExpr, TimedClaimError> {
         funding.walk(
             &mut Past {
                 lowering: self,
                 deep,
+                funding,
             },
             id,
         )
@@ -493,6 +501,7 @@ impl Lowering<'_, '_, '_> {
     /// lies above it, so that it is read at positions after 0.
     fn tracker(
         &mut self,
+        funding: Funding<'_, '_>,
         guard: PastExpr,
         witness: PastExpr,
         window: Option<Window>,
@@ -500,14 +509,14 @@ impl Lowering<'_, '_, '_> {
     ) -> Result<usize, TimedClaimError> {
         let shape = match &window {
             Some(window) if deep && !from_zero(window) && !open(window) => {
-                if window.is_punctual(self.funding)? {
+                if window.is_punctual(funding)? {
                     return Err(AutomatonError::RepeatedPunctualInterval.into());
                 }
-                Shape::Blocks(spread(window, self.funding)? + 1)
+                Shape::Blocks(spread(window, funding)? + 1)
             }
             _ => Shape::Single,
         };
-        self.funding.push(
+        funding.push(
             &mut self.trackers,
             Tracker {
                 guard,
@@ -565,7 +574,7 @@ enum LowerFrame {
 
 /// [`Lowering::lower`] on a heap stack: each node's nodes are added after
 /// its operands', in the order the operands are lowered.
-struct Lower<'l, 'f, 'a, 'm>(&'l mut Lowering<'f, 'a, 'm>);
+struct Lower<'l, 'f, 'a, 'm>(&'l mut Lowering<'f>, Funding<'a, 'm>);
 
 impl Fold for Lower<'_, '_, '_, '_> {
     type Node = LowerNode;
@@ -584,6 +593,7 @@ impl Fold for Lower<'_, '_, '_, '_> {
             many,
             deep,
         } = node;
+        let funding = self.1;
         let lowering = &mut *self.0;
         let operand = |id, positive, many, deep| LowerNode {
             id,
@@ -591,7 +601,7 @@ impl Fold for Lower<'_, '_, '_, '_> {
             many,
             deep,
         };
-        lowering.funding.work(1)?;
+        funding.work(1)?;
         let formula = lowering.formula;
         let form = formula
             .nodes()
@@ -601,11 +611,11 @@ impl Fold for Lower<'_, '_, '_, '_> {
             })?;
         Ok(match form {
             FormulaNode::Constant(value) => {
-                Entered::Done(lowering.add(Node::Const(*value == positive))?)
+                Entered::Done(lowering.add(funding, Node::Const(*value == positive))?)
             }
             FormulaNode::Holds => {
-                let atom = lowering.atom(id)?;
-                Entered::Done(lowering.add(Node::Lit { atom, positive })?)
+                let atom = lowering.atom(funding, id)?;
+                Entered::Done(lowering.add(funding, Node::Lit { atom, positive })?)
             }
             FormulaNode::Aggregate => {
                 return Err(AutomatonError::Invariant {
@@ -643,18 +653,14 @@ impl Fold for Lower<'_, '_, '_, '_> {
                 interval,
                 operand: inner,
             } => {
-                let window = window_funded(interval.as_ref(), lowering.funding)?;
+                let window = window_funded(interval.as_ref(), funding)?;
                 match operator {
                     UnaryTemporal::Eventually | UnaryTemporal::Always => {
                         // `eventually` is `true until`; `always` is
                         // `false release`; negation swaps them.
                         let eventually = (*operator == UnaryTemporal::Eventually) == positive;
-                        let shape = future_shape_funded(
-                            window.as_ref(),
-                            many,
-                            eventually,
-                            lowering.funding,
-                        )?;
+                        let shape =
+                            future_shape_funded(window.as_ref(), many, eventually, funding)?;
                         // An `until`'s right operand is read once per
                         // instance; a `release`'s at many positions.
                         kids.push(operand(*inner, positive, many || !eventually, true));
@@ -666,24 +672,34 @@ impl Fold for Lower<'_, '_, '_, '_> {
                         })
                     }
                     UnaryTemporal::Once | UnaryTemporal::Historically => {
-                        let witness = lowering.past(*inner, deep)?;
+                        let witness = lowering.past(funding, *inner, deep)?;
                         // `once φ` is `true since φ`; `historically φ` is
                         // `not (true since not φ)`.
                         let tracker = if *operator == UnaryTemporal::Once {
-                            lowering.tracker(PastExpr::Const(true), witness, window, deep)?
+                            lowering.tracker(
+                                funding,
+                                PastExpr::Const(true),
+                                witness,
+                                window,
+                                deep,
+                            )?
                         } else {
                             lowering.tracker(
+                                funding,
                                 PastExpr::Const(true),
-                                PastExpr::Not(lowering.funding.boxed(witness)?),
+                                PastExpr::Not(funding.boxed(witness)?),
                                 window,
                                 deep,
                             )?
                         };
                         let value = (*operator == UnaryTemporal::Once) == positive;
-                        Entered::Done(lowering.add(Node::Past {
-                            tracker,
-                            positive: value,
-                        })?)
+                        Entered::Done(lowering.add(
+                            funding,
+                            Node::Past {
+                                tracker,
+                                positive: value,
+                            },
+                        )?)
                     }
                 }
             }
@@ -693,12 +709,11 @@ impl Fold for Lower<'_, '_, '_, '_> {
                 left,
                 right,
             } => {
-                let window = window_funded(interval.as_ref(), lowering.funding)?;
+                let window = window_funded(interval.as_ref(), funding)?;
                 match operator {
                     BinaryTemporal::Until | BinaryTemporal::Release => {
                         let until = (*operator == BinaryTemporal::Until) == positive;
-                        let shape =
-                            future_shape_funded(window.as_ref(), many, until, lowering.funding)?;
+                        let shape = future_shape_funded(window.as_ref(), many, until, funding)?;
                         // An `until` reads its left operand at many
                         // positions, a `release` its right.
                         kids.extend([
@@ -713,24 +728,30 @@ impl Fold for Lower<'_, '_, '_, '_> {
                         })
                     }
                     BinaryTemporal::Since | BinaryTemporal::Triggered => {
-                        let (guard, witness) =
-                            (lowering.past(*left, deep)?, lowering.past(*right, deep)?);
+                        let (guard, witness) = (
+                            lowering.past(funding, *left, deep)?,
+                            lowering.past(funding, *right, deep)?,
+                        );
                         // `triggered` is `not (not left since not right)`.
                         let tracker = if *operator == BinaryTemporal::Since {
-                            lowering.tracker(guard, witness, window, deep)?
+                            lowering.tracker(funding, guard, witness, window, deep)?
                         } else {
                             lowering.tracker(
-                                PastExpr::Not(lowering.funding.boxed(guard)?),
-                                PastExpr::Not(lowering.funding.boxed(witness)?),
+                                funding,
+                                PastExpr::Not(funding.boxed(guard)?),
+                                PastExpr::Not(funding.boxed(witness)?),
                                 window,
                                 deep,
                             )?
                         };
                         let value = (*operator == BinaryTemporal::Since) == positive;
-                        Entered::Done(lowering.add(Node::Past {
-                            tracker,
-                            positive: value,
-                        })?)
+                        Entered::Done(lowering.add(
+                            funding,
+                            Node::Past {
+                                tracker,
+                                positive: value,
+                            },
+                        )?)
                     }
                 }
             }
@@ -738,6 +759,7 @@ impl Fold for Lower<'_, '_, '_, '_> {
     }
 
     fn exit(&mut self, frame: LowerFrame, kids: &mut [usize]) -> Result<usize, TimedClaimError> {
+        let funding = self.1;
         let lowering = &mut *self.0;
         let operand = |at: usize| {
             kids.get(at).copied().ok_or(AutomatonError::Invariant {
@@ -748,11 +770,14 @@ impl Fold for Lower<'_, '_, '_, '_> {
             LowerFrame::Operand => operand(0)?,
             LowerFrame::Join { and } => {
                 let (left, right) = (operand(0)?, operand(1)?);
-                lowering.add(if and {
-                    Node::And(left, right)
-                } else {
-                    Node::Or(left, right)
-                })?
+                lowering.add(
+                    funding,
+                    if and {
+                        Node::And(left, right)
+                    } else {
+                        Node::Or(left, right)
+                    },
+                )?
             }
             LowerFrame::Temporal {
                 until,
@@ -761,11 +786,12 @@ impl Fold for Lower<'_, '_, '_, '_> {
                 shape,
             } => {
                 let (left, right) = if unary {
-                    (lowering.add(Node::Const(until))?, operand(0)?)
+                    (lowering.add(funding, Node::Const(until))?, operand(0)?)
                 } else {
                     (operand(0)?, operand(1)?)
                 };
                 lowering.add_temporal(
+                    funding,
                     if until {
                         Node::Until {
                             left,
@@ -809,8 +835,9 @@ enum PastFrame {
 /// added once its operands are built, before any tracker of an operator
 /// over it.
 struct Past<'l, 'f, 'a, 'm> {
-    lowering: &'l mut Lowering<'f, 'a, 'm>,
+    lowering: &'l mut Lowering<'f>,
     deep: bool,
+    funding: Funding<'a, 'm>,
 }
 
 impl Fold for Past<'_, '_, '_, '_> {
@@ -824,12 +851,12 @@ impl Fold for Past<'_, '_, '_, '_> {
         id: FormulaNodeId,
         kids: &mut Kids<'_, '_, FormulaNodeId>,
     ) -> Result<Entered<PastFrame, PastExpr>, TimedClaimError> {
-        let funding = self.lowering.funding;
+        let funding = self.funding;
         funding.work(1)?;
         let form = self.lowering.form(id)?;
         Ok(match form {
             FormulaNode::Constant(value) => Entered::Done(PastExpr::Const(*value)),
-            FormulaNode::Holds => Entered::Done(PastExpr::Lit(self.lowering.atom(id)?)),
+            FormulaNode::Holds => Entered::Done(PastExpr::Lit(self.lowering.atom(funding, id)?)),
             FormulaNode::Aggregate => {
                 return Err(AutomatonError::Invariant {
                     invariant: "timed-claim-no-aggregate",
@@ -907,7 +934,7 @@ impl Fold for Past<'_, '_, '_, '_> {
                 })
         };
         let deep = self.deep;
-        let funding = self.lowering.funding;
+        let funding = self.funding;
         Ok(match frame {
             PastFrame::Not => PastExpr::Not(funding.boxed(operand(0)?)?),
             PastFrame::And => {
@@ -922,6 +949,7 @@ impl Fold for Past<'_, '_, '_, '_> {
                 let witness = operand(0)?;
                 if once {
                     PastExpr::Tracker(self.lowering.tracker(
+                        funding,
                         PastExpr::Const(true),
                         witness,
                         window,
@@ -929,6 +957,7 @@ impl Fold for Past<'_, '_, '_, '_> {
                     )?)
                 } else {
                     PastExpr::Not(funding.boxed(PastExpr::Tracker(self.lowering.tracker(
+                        funding,
                         PastExpr::Const(true),
                         PastExpr::Not(funding.boxed(witness)?),
                         window,
@@ -939,9 +968,13 @@ impl Fold for Past<'_, '_, '_, '_> {
             PastFrame::Binary { since, window } => {
                 let (guard, witness) = (operand(0)?, operand(1)?);
                 if since {
-                    PastExpr::Tracker(self.lowering.tracker(guard, witness, window, deep)?)
+                    PastExpr::Tracker(
+                        self.lowering
+                            .tracker(funding, guard, witness, window, deep)?,
+                    )
                 } else {
                     PastExpr::Not(funding.boxed(PastExpr::Tracker(self.lowering.tracker(
+                        funding,
                         PastExpr::Not(funding.boxed(guard)?),
                         PastExpr::Not(funding.boxed(witness)?),
                         window,
@@ -1303,8 +1336,6 @@ impl PastCase {
 struct Branch {
     guard: Vec<PlaceConstraint>,
     resets: Vec<usize>,
-    /// The pending instances kept from the state read.
-    kept: Vec<usize>,
     /// The pending instances after the position.
     pending: Vec<usize>,
     /// The blocks after the position, by block-shaped node.
@@ -1328,7 +1359,6 @@ impl Branch {
         Ok(Self {
             guard: copy_guard(&self.guard, funding)?,
             resets: funding.copy(&self.resets)?,
-            kept: funding.copy(&self.kept)?,
             pending: funding.copy(&self.pending)?,
             blocks,
             started: funding.copy(&self.started)?,
@@ -1519,7 +1549,6 @@ impl TimedClaim {
         }
         let mut lowering = Lowering {
             formula,
-            funding,
             atoms,
             nodes: Vec::new(),
             index: BTreeMap::new(),
@@ -1531,6 +1560,7 @@ impl TimedClaim {
         // Under `on each` the negation is read once, at the activating
         // position the `until` below chooses, which is not position 0.
         let negation = lowering.lower(
+            funding,
             formula.root(),
             Polarity::Negative,
             OccurrenceCount::One,
@@ -1550,16 +1580,20 @@ impl TimedClaim {
             // `on each`: some activating position violates the body.
             let violation = match when {
                 Some(when) => {
-                    let lit = lowering.add(Node::Lit {
-                        atom: when.index(),
-                        positive: true,
-                    })?;
-                    lowering.add(Node::And(lit, negation))?
+                    let lit = lowering.add(
+                        funding,
+                        Node::Lit {
+                            atom: when.index(),
+                            positive: true,
+                        },
+                    )?;
+                    lowering.add(funding, Node::And(lit, negation))?
                 }
                 None => negation,
             };
-            let left = lowering.add(Node::Const(true))?;
+            let left = lowering.add(funding, Node::Const(true))?;
             lowering.add_temporal(
+                funding,
                 Node::Until {
                     left,
                     right: violation,
@@ -2026,602 +2060,6 @@ impl TimedClaim {
         }
         Ok(edges)
     }
-
-    /// The past trackers' cases at a position reading `letter`.
-    fn past_cases(
-        &self,
-        config: &Config,
-        letter: Letter,
-        funding: Funding<'_, '_>,
-    ) -> Result<Vec<PastCase>, TimedClaimError> {
-        let mut cases = Vec::new();
-        funding.push(
-            &mut cases,
-            PastCase {
-                guard: Vec::new(),
-                values: Vec::new(),
-                seen: Vec::new(),
-                held: Vec::new(),
-                witnesses: Vec::new(),
-                resets: Vec::new(),
-            },
-        )?;
-        for (at, tracker) in self.trackers.iter().enumerate() {
-            funding.work(1)?;
-            let mut next = Vec::new();
-            for case in cases {
-                funding.work(1)?;
-                if let (Shape::Blocks(capacity), Some(window), Some(clock)) =
-                    (tracker.shape, &tracker.window, tracker.clock)
-                {
-                    let witness =
-                        past_value_funded(&tracker.witness, letter, &case.values, funding)?;
-                    let guard = past_value_funded(&tracker.guard, letter, &case.values, funding)?;
-                    let previous = match (config.started && guard, config.witnesses.get(at)) {
-                        (true, Some(slots)) => slots.as_slice(),
-                        _ => &[],
-                    };
-                    for (mut case, slots, value) in
-                        witness_blocks(window, clock, capacity, previous, witness, case, funding)?
-                    {
-                        funding.push(&mut case.values, value)?;
-                        funding.push(&mut case.seen, false)?;
-                        funding.push(&mut case.held, false)?;
-                        funding.push(&mut case.witnesses, slots)?;
-                        funding.push(&mut next, case)?;
-                    }
-                    continue;
-                }
-                let mut case = case;
-                funding.push(&mut case.witnesses, Vec::new())?;
-                if tracker.origin && config.started {
-                    // Read at position 0 only.
-                    funding.push(&mut case.values, false)?;
-                    funding.push(&mut case.seen, false)?;
-                    funding.push(&mut case.held, false)?;
-                    funding.push(&mut next, case)?;
-                    continue;
-                }
-                let witness = past_value_funded(&tracker.witness, letter, &case.values, funding)?;
-                let guard = past_value_funded(&tracker.guard, letter, &case.values, funding)?;
-                let previous = config.started && config.seen.get(at).copied().unwrap_or(false);
-                if let (Some(window), Some(clock)) = (
-                    tracker.window.as_ref().filter(|window| open(window)),
-                    tracker.clock,
-                ) {
-                    let held = config.started && config.held.get(at).copied().unwrap_or(false);
-                    funding.extend(
-                        &mut next,
-                        open_tracker_cases(
-                            case,
-                            window,
-                            clock,
-                            OpenRead {
-                                settles: matches!(tracker.guard, PastExpr::Const(true)),
-                                held,
-                                previous,
-                                guard,
-                                witness,
-                            },
-                            funding,
-                        )?,
-                    )?;
-                    continue;
-                }
-                funding.push(&mut case.held, false)?;
-                if witness {
-                    funding.push(
-                        &mut case.values,
-                        tracker.window.as_ref().is_none_or(Window::contains_zero),
-                    )?;
-                    funding.push(&mut case.seen, true)?;
-                    if let Some(clock) = tracker.clock {
-                        funding.include(&mut case.resets, clock)?;
-                    }
-                    funding.push(&mut next, case)?;
-                } else if !guard || !previous {
-                    funding.push(&mut case.values, false)?;
-                    funding.push(&mut case.seen, false)?;
-                    funding.push(&mut next, case)?;
-                } else {
-                    match (&tracker.window, tracker.clock) {
-                        (Some(window), Some(clock)) => {
-                            for (inside, part) in [(true, Region::In), (false, Region::After)] {
-                                let Some(constraints) = region(window, clock, part, funding)?
-                                else {
-                                    continue;
-                                };
-                                let mut case = case.copied(funding)?;
-                                funding.extend(&mut case.guard, constraints)?;
-                                funding.push(&mut case.values, inside)?;
-                                // An expired witness stays expired.
-                                funding.push(&mut case.seen, inside)?;
-                                funding.push(&mut next, case)?;
-                            }
-                        }
-                        _ => {
-                            funding.push(&mut case.values, true)?;
-                            funding.push(&mut case.seen, true)?;
-                            funding.push(&mut next, case)?;
-                        }
-                    }
-                }
-            }
-            cases = next;
-        }
-        Ok(cases)
-    }
-
-    /// The branches of a position from `config` under the past `case`.
-    fn branches(
-        &self,
-        config: &Config,
-        case: &PastCase,
-        letter: Letter,
-        funding: Funding<'_, '_>,
-    ) -> Result<Vec<Branch>, TimedClaimError> {
-        let mut now = Vec::new();
-        if !config.started {
-            funding.push(&mut now, self.root)?;
-        }
-        let start = Branch {
-            guard: copy_guard(&case.guard, funding)?,
-            resets: funding.copy(&case.resets)?,
-            kept: Vec::new(),
-            pending: Vec::new(),
-            blocks: Vec::new(),
-            started: Vec::new(),
-            discharged: Vec::new(),
-            witnessed: Vec::new(),
-            now,
-        };
-        let mut branches = Vec::new();
-        funding.push(&mut branches, start)?;
-        // The pending instances, each in its clock's region.
-        for &node in &config.pending {
-            funding.work(1)?;
-            let (left, right, window, until) = match self.nodes.get(node) {
-                Some(Node::Until {
-                    left,
-                    right,
-                    window,
-                }) => (*left, *right, window.as_ref(), true),
-                Some(Node::Release {
-                    left,
-                    right,
-                    window,
-                }) => (*left, *right, window.as_ref(), false),
-                _ => {
-                    return Err(AutomatonError::Invariant {
-                        invariant: "timed-claim-pending-is-temporal",
-                    }
-                    .into())
-                }
-            };
-            let mut regions = Vec::new();
-            if let (Some(window), Some(clock)) = (window, self.clock_funded(node, funding)?) {
-                for part in [Region::Before, Region::In, Region::After] {
-                    if let Some(guard) = region(window, clock, part, funding)? {
-                        funding.push(&mut regions, (part, guard))?;
-                    }
-                }
-            } else {
-                funding.push(&mut regions, (Region::In, Vec::new()))?;
-            }
-            let lower_only = window.is_some_and(open);
-            let mut next = Vec::new();
-            for branch in branches {
-                for (part, constraints) in &regions {
-                    let mut base = branch.copied(funding)?;
-                    funding.extend(&mut base.guard, copy_guard(constraints, funding)?)?;
-                    // FR-1034: an open-window `until` keeps its newest
-                    // instance, which implies the older ones; a run that keeps
-                    // it pending at a position holding its right operand
-                    // fulfils it. Every instance it superseded is then
-                    // discharged on a time-divergent run (EN-6's divergence
-                    // set), as its left operand holds at every later
-                    // position and the right one infinitely often.
-                    if until && lower_only && *part != Region::After {
-                        let mut witness = base.copied(funding)?;
-                        funding.push(&mut witness.now, left)?;
-                        funding.push(&mut witness.now, right)?;
-                        funding.include(&mut witness.kept, node)?;
-                        funding.include(&mut witness.pending, node)?;
-                        funding.include(&mut witness.witnessed, node)?;
-                        funding.push(&mut next, witness)?;
-                    }
-                    match (until, part) {
-                        (true, Region::After) => {}
-                        (true, Region::Before) => {
-                            let mut keep = base;
-                            funding.push(&mut keep.now, left)?;
-                            funding.include(&mut keep.kept, node)?;
-                            funding.include(&mut keep.pending, node)?;
-                            funding.push(&mut next, keep)?;
-                        }
-                        (true, Region::In) => {
-                            let mut discharge = base.copied(funding)?;
-                            funding.push(&mut discharge.now, right)?;
-                            funding.include(&mut discharge.discharged, node)?;
-                            funding.push(&mut next, discharge)?;
-                            let mut keep = base;
-                            funding.push(&mut keep.now, left)?;
-                            funding.include(&mut keep.kept, node)?;
-                            funding.include(&mut keep.pending, node)?;
-                            funding.push(&mut next, keep)?;
-                        }
-                        (false, Region::After) => funding.push(&mut next, base)?,
-                        (false, before_or_in) => {
-                            if *before_or_in == Region::In {
-                                funding.push(&mut base.now, right)?;
-                            }
-                            let mut escape = base.copied(funding)?;
-                            funding.push(&mut escape.now, left)?;
-                            funding.push(&mut next, escape)?;
-                            let mut keep = base;
-                            funding.include(&mut keep.kept, node)?;
-                            funding.include(&mut keep.pending, node)?;
-                            funding.push(&mut next, keep)?;
-                        }
-                    }
-                }
-            }
-            branches = next;
-        }
-        // The pending blocks, oldest first.
-        for (node, slots) in &config.blocks {
-            funding.work(1)?;
-            let node = *node;
-            let (left, right, window, until, base) = self.blocked(node, funding)?;
-            for &slot in slots {
-                let (first, last) = (base + 2 * slot, base + 2 * slot + 1);
-                let mut next = Vec::new();
-                for branch in branches {
-                    let keep = |mut branch: Branch| {
-                        funding.keep_slot(&mut branch.blocks, node, slot)?;
-                        Ok::<_, TimedClaimError>(branch)
-                    };
-                    if until {
-                        // Alive while its first start's window lasts; it
-                        // may be discharged where its last start's window
-                        // has begun.
-                        let mut alive = branch;
-                        funding.extend(&mut alive.guard, upper_ok(window, first, funding)?)?;
-                        let mut discharge = alive.copied(funding)?;
-                        funding.extend(&mut discharge.guard, lower_ok(window, last, funding)?)?;
-                        push_now(&mut discharge, right, funding)?;
-                        funding.push(&mut next, discharge)?;
-                        push_now(&mut alive, left, funding)?;
-                        funding.push(&mut next, keep(alive)?)?;
-                    } else {
-                        let before = lower_fail(window, first, funding)?;
-                        let mut inside = lower_ok(window, first, funding)?;
-                        funding.extend(&mut inside, upper_ok(window, last, funding)?)?;
-                        for (guard, holds) in before
-                            .map(|guard| (guard, false))
-                            .into_iter()
-                            .chain([(inside, true)])
-                        {
-                            let mut base = branch.copied(funding)?;
-                            funding.extend(&mut base.guard, guard)?;
-                            if holds {
-                                push_now(&mut base, right, funding)?;
-                            }
-                            let mut escape = base.copied(funding)?;
-                            push_now(&mut escape, left, funding)?;
-                            funding.push(&mut next, escape)?;
-                            funding.push(&mut next, keep(base)?)?;
-                        }
-                        // Past every start's window: done.
-                        let mut after = branch;
-                        funding.extend(&mut after.guard, lower_ok(window, first, funding)?)?;
-                        funding.extend(&mut after.guard, upper_fail(window, last, funding)?)?;
-                        funding.push(&mut next, after)?;
-                    }
-                }
-                branches = next;
-            }
-        }
-        // The formulas the position must satisfy.
-        let mut done = Vec::new();
-        while let Some(mut branch) = branches.pop() {
-            funding.work(1)?;
-            let Some(node) = branch.now.pop() else {
-                funding.push(&mut done, branch)?;
-                continue;
-            };
-            match self.nodes.get(node) {
-                Some(Node::Const(true)) => funding.push(&mut branches, branch)?,
-                Some(Node::Const(false)) | None => {}
-                Some(Node::Lit { atom, positive }) => {
-                    if letter.holds(Atom::new(*atom)?) == *positive {
-                        funding.push(&mut branches, branch)?;
-                    }
-                }
-                Some(Node::Past { tracker, positive }) => {
-                    if case.values.get(*tracker).copied() == Some(*positive) {
-                        funding.push(&mut branches, branch)?;
-                    }
-                }
-                Some(Node::And(left, right)) => {
-                    funding.push(&mut branch.now, *left)?;
-                    funding.push(&mut branch.now, *right)?;
-                    funding.push(&mut branches, branch)?;
-                }
-                Some(Node::Or(left, right)) => {
-                    let mut other = branch.copied(funding)?;
-                    funding.push(&mut branch.now, *left)?;
-                    funding.push(&mut other.now, *right)?;
-                    funding.push(&mut branches, branch)?;
-                    funding.push(&mut branches, other)?;
-                }
-                Some(Node::Until { left, .. } | Node::Release { left, .. })
-                    if matches!(self.shape_funded(node, funding)?, Shape::Blocks(_)) =>
-                {
-                    // A block-shaped start, once per position.
-                    if !funding.include(&mut branch.started, node)? {
-                        funding.push(&mut branches, branch)?;
-                        continue;
-                    }
-                    let left = *left;
-                    let (_, _, window, until, base) = self.blocked(node, funding)?;
-                    let Shape::Blocks(capacity) = self.shape_funded(node, funding)? else {
-                        continue;
-                    };
-                    let slots = funding.slots(&branch.blocks, node)?;
-                    // A start's window misses 0, so it reads nothing now.
-                    if !until {
-                        let mut escape = branch.copied(funding)?;
-                        funding.push(&mut escape.now, left)?;
-                        funding.push(&mut branches, escape)?;
-                    } else {
-                        funding.push(&mut branch.now, left)?;
-                    }
-                    let newest = slots
-                        .last()
-                        .map(|slot| (base + 2 * slot, base + 2 * slot + 1));
-                    let free = free_slot(slots, capacity, funding)?;
-                    let mut fresh = branch.copied(funding)?;
-                    if let Some((first, last)) = newest {
-                        let mut join = branch;
-                        let overlap = if until {
-                            joins(window, first, funding)?
-                        } else {
-                            meets(window, last, true, funding)?
-                        };
-                        funding.push(&mut join.guard, overlap)?;
-                        funding.include(&mut join.resets, last)?;
-                        funding.push(&mut branches, join)?;
-                        if !until {
-                            funding.push(&mut fresh.guard, meets(window, last, false, funding)?)?;
-                        }
-                    }
-                    if let Some(slot) = free {
-                        funding.keep_slot(&mut fresh.blocks, node, slot)?;
-                        funding.include(&mut fresh.resets, base + 2 * slot)?;
-                        funding.include(&mut fresh.resets, base + 2 * slot + 1)?;
-                        funding.push(&mut branches, fresh)?;
-                    }
-                }
-                Some(Node::Until {
-                    left,
-                    right,
-                    window,
-                }) => {
-                    if window.as_ref().is_none_or(Window::contains_zero) {
-                        let mut now = branch.copied(funding)?;
-                        funding.push(&mut now.now, *right)?;
-                        funding.push(&mut branches, now)?;
-                    }
-                    funding.push(&mut branch.now, *left)?;
-                    // With an upper end from a closed 0 the older instance
-                    // implies the one started now; with no upper end the one
-                    // started now implies the older (FR-1034), so it is kept
-                    // and its clock reset.
-                    let newest = window.as_ref().is_some_and(open);
-                    if newest || !funding.contains(&branch.pending, node)? {
-                        funding.include(&mut branch.pending, node)?;
-                        if let Some(clock) = self.clock_funded(node, funding)? {
-                            funding.include(&mut branch.resets, clock)?;
-                        }
-                    }
-                    funding.push(&mut branches, branch)?;
-                }
-                Some(Node::Release {
-                    left,
-                    right,
-                    window,
-                }) => {
-                    if window.as_ref().is_none_or(Window::contains_zero) {
-                        funding.push(&mut branch.now, *right)?;
-                    }
-                    let mut escape = branch.copied(funding)?;
-                    funding.push(&mut escape.now, *left)?;
-                    funding.push(&mut branches, escape)?;
-                    // With an upper end the instance started now implies an
-                    // older one; with no upper end the older implies it
-                    // (FR-1034), so the older keeps its clock.
-                    let oldest = window.as_ref().is_some_and(open);
-                    if !(oldest && funding.contains(&branch.pending, node)?) {
-                        if let Some(clock) = self.clock_funded(node, funding)? {
-                            funding.include(&mut branch.resets, clock)?;
-                        }
-                    }
-                    funding.include(&mut branch.pending, node)?;
-                    funding.push(&mut branches, branch)?;
-                }
-            }
-        }
-        Ok(done)
-    }
-}
-
-impl TimedClaim {
-    /// A block-shaped node's operands, interval, kind (`until` or not) and
-    /// first clock.
-    fn blocked(
-        &self,
-        node: usize,
-        funding: Funding<'_, '_>,
-    ) -> Result<(usize, usize, &Window, bool, usize), TimedClaimError> {
-        let broken = AutomatonError::Invariant {
-            invariant: "timed-claim-block-has-interval-and-clock",
-        };
-        let base = self.clock_funded(node, funding)?.ok_or(broken)?;
-        match self.nodes.get(node) {
-            Some(Node::Until {
-                left,
-                right,
-                window: Some(window),
-            }) => Ok((*left, *right, window, true, base)),
-            Some(Node::Release {
-                left,
-                right,
-                window: Some(window),
-            }) => Ok((*left, *right, window, false, base)),
-            _ => Err(broken.into()),
-        }
-    }
-}
-
-/// Adds `node` to what the position must satisfy, once.
-fn push_now(
-    branch: &mut Branch,
-    node: usize,
-    funding: Funding<'_, '_>,
-) -> Result<(), TimedClaimError> {
-    if !has_slot(&branch.now, node, funding)? {
-        funding.push(&mut branch.now, node)?;
-    }
-    Ok(())
-}
-
-/// A block-shaped tracker's cases at a position: from its blocks
-/// `previous` (none when its guard failed now), each block before its
-/// window (kept), in it (kept, the tracker holds) or past it (dropped);
-/// then a witness now joins the newest block when their windows meet, or
-/// begins a new one. Each case is the past case extended, the blocks after
-/// the position and the tracker's value.
-fn witness_blocks(
-    window: &Window,
-    base: usize,
-    capacity: usize,
-    previous: &[usize],
-    witness: bool,
-    case: PastCase,
-    funding: Funding<'_, '_>,
-) -> Result<Vec<(PastCase, Vec<usize>, bool)>, TimedClaimError> {
-    let mut partial = Vec::new();
-    funding.push(&mut partial, (case, Vec::new(), false))?;
-    for &slot in previous {
-        funding.work(1)?;
-        let (first, last) = (base + 2 * slot, base + 2 * slot + 1);
-        let mut next = Vec::new();
-        for (case, slots, value) in partial {
-            if let Some(guard) = lower_fail(window, first, funding)? {
-                let mut before = (case.copied(funding)?, funding.copy(&slots)?, value);
-                funding.extend(&mut before.0.guard, guard)?;
-                funding.push(&mut before.1, slot)?;
-                funding.push(&mut next, before)?;
-            }
-            let mut inside = (case.copied(funding)?, funding.copy(&slots)?, true);
-            funding.extend(&mut inside.0.guard, lower_ok(window, first, funding)?)?;
-            funding.extend(&mut inside.0.guard, upper_ok(window, last, funding)?)?;
-            funding.push(&mut inside.1, slot)?;
-            funding.push(&mut next, inside)?;
-            let mut after = (case, slots, value);
-            funding.extend(&mut after.0.guard, lower_ok(window, first, funding)?)?;
-            funding.extend(&mut after.0.guard, upper_fail(window, last, funding)?)?;
-            funding.push(&mut next, after)?;
-        }
-        partial = next;
-    }
-    if !witness {
-        return Ok(partial);
-    }
-    let mut found = Vec::new();
-    for (case, slots, value) in partial {
-        let mut fresh = (case.copied(funding)?, funding.copy(&slots)?, value);
-        if let Some(&newest) = slots.last() {
-            let last = base + 2 * newest + 1;
-            let mut join = (case, slots, value);
-            funding.push(&mut join.0.guard, meets(window, last, true, funding)?)?;
-            funding.include(&mut join.0.resets, last)?;
-            funding.push(&mut found, join)?;
-            funding.push(&mut fresh.0.guard, meets(window, last, false, funding)?)?;
-        }
-        if let Some(slot) = free_slot(&fresh.1, capacity, funding)? {
-            funding.push(&mut fresh.1, slot)?;
-            funding.include(&mut fresh.0.resets, base + 2 * slot)?;
-            funding.include(&mut fresh.0.resets, base + 2 * slot + 1)?;
-            funding.push(&mut found, fresh)?;
-        }
-    }
-    Ok(found)
-}
-
-/// What an open-window tracker reads at a position.
-struct OpenRead {
-    /// Its guard is `true`, so once its lower guard holds it stays true.
-    settles: bool,
-    /// It has settled true.
-    held: bool,
-    /// A candidate was live before the position.
-    previous: bool,
-    guard: bool,
-    witness: bool,
-}
-
-/// The cases of `guard since[q, *] witness` at a position (FR-1034): one
-/// clock from the earliest live candidate, a witness with the guard at every
-/// later position. A false guard clears the candidate, and a witness then
-/// starts a new one; a witness while one is live keeps its clock. The
-/// operator is true where a candidate is live and its clock has reached the
-/// lower end.
-fn open_tracker_cases(
-    case: PastCase,
-    window: &Window,
-    clock: usize,
-    read: OpenRead,
-    funding: Funding<'_, '_>,
-) -> Result<Vec<PastCase>, TimedClaimError> {
-    let mut case = case;
-    if read.held {
-        funding.push(&mut case.values, true)?;
-        funding.push(&mut case.seen, true)?;
-        funding.push(&mut case.held, true)?;
-        let mut found = Vec::new();
-        funding.push(&mut found, case)?;
-        return Ok(found);
-    }
-    if read.previous && read.guard {
-        let mut found = Vec::new();
-        for (inside, part) in [(false, Region::Before), (true, Region::In)] {
-            let Some(constraints) = region(window, clock, part, funding)? else {
-                continue;
-            };
-            let mut case = case.copied(funding)?;
-            funding.extend(&mut case.guard, constraints)?;
-            funding.push(&mut case.values, inside)?;
-            funding.push(&mut case.seen, true)?;
-            funding.push(&mut case.held, inside && read.settles)?;
-            funding.push(&mut found, case)?;
-        }
-        return Ok(found);
-    }
-    if read.witness {
-        funding.push(&mut case.values, window.contains_zero())?;
-        funding.push(&mut case.seen, true)?;
-        funding.push(&mut case.held, false)?;
-        funding.include(&mut case.resets, clock)?;
-    } else {
-        funding.push(&mut case.values, false)?;
-        funding.push(&mut case.seen, false)?;
-        funding.push(&mut case.held, false)?;
-    }
-    let mut found = Vec::new();
-    funding.push(&mut found, case)?;
-    Ok(found)
 }
 
 /// Whether a conjunction of single-clock constraints has a solution.
@@ -2952,7 +2390,7 @@ mod tests {
     }
 
     /// The recursive lowering the walks replaced, kept as their oracle.
-    impl Lowering<'_, '_, '_> {
+    impl Lowering<'_> {
         /// `id` (negated when `!positive`) in negation normal form; `many`
         /// when the negation starts it at many positions, `deep` when a future
         /// operator lies above it.
@@ -2963,12 +2401,15 @@ mod tests {
             many: bool,
             deep: bool,
         ) -> Result<usize, TimedClaimError> {
+            let funding = Funding::ordinary();
             let form = self.form(id)?.clone();
             Ok(match form {
-                FormulaNode::Constant(value) => self.add(Node::Const(value == positive))?,
+                FormulaNode::Constant(value) => {
+                    self.add(funding, Node::Const(value == positive))?
+                }
                 FormulaNode::Holds => {
-                    let atom = self.atom(id)?;
-                    self.add(Node::Lit { atom, positive })?
+                    let atom = self.atom(funding, id)?;
+                    self.add(funding, Node::Lit { atom, positive })?
                 }
                 FormulaNode::Aggregate => {
                     return Err(AutomatonError::Invariant {
@@ -2982,33 +2423,42 @@ mod tests {
                         self.lower_recursive(left, positive, many, deep)?,
                         self.lower_recursive(right, positive, many, deep)?,
                     );
-                    self.add(if positive {
-                        Node::And(left, right)
-                    } else {
-                        Node::Or(left, right)
-                    })?
+                    self.add(
+                        funding,
+                        if positive {
+                            Node::And(left, right)
+                        } else {
+                            Node::Or(left, right)
+                        },
+                    )?
                 }
                 FormulaNode::Or(left, right) => {
                     let (left, right) = (
                         self.lower_recursive(left, positive, many, deep)?,
                         self.lower_recursive(right, positive, many, deep)?,
                     );
-                    self.add(if positive {
-                        Node::Or(left, right)
-                    } else {
-                        Node::And(left, right)
-                    })?
+                    self.add(
+                        funding,
+                        if positive {
+                            Node::Or(left, right)
+                        } else {
+                            Node::And(left, right)
+                        },
+                    )?
                 }
                 FormulaNode::Implies(left, right) => {
                     let (left, right) = (
                         self.lower_recursive(left, !positive, many, deep)?,
                         self.lower_recursive(right, positive, many, deep)?,
                     );
-                    self.add(if positive {
-                        Node::Or(left, right)
-                    } else {
-                        Node::And(left, right)
-                    })?
+                    self.add(
+                        funding,
+                        if positive {
+                            Node::Or(left, right)
+                        } else {
+                            Node::And(left, right)
+                        },
+                    )?
                 }
                 FormulaNode::Unary {
                     operator,
@@ -3031,8 +2481,9 @@ mod tests {
                             // instance; a `release`'s at many positions.
                             let operand =
                                 self.lower_recursive(operand, positive, many || !eventually, true)?;
-                            let left = self.add(Node::Const(eventually))?;
+                            let left = self.add(funding, Node::Const(eventually))?;
                             self.add_temporal(
+                                funding,
                                 if eventually {
                                     Node::Until {
                                         left,
@@ -3054,9 +2505,10 @@ mod tests {
                             // `once φ` is `true since φ`; `historically φ` is
                             // `not (true since not φ)`.
                             let tracker = if operator == UnaryTemporal::Once {
-                                self.tracker(PastExpr::Const(true), witness, window, deep)?
+                                self.tracker(funding, PastExpr::Const(true), witness, window, deep)?
                             } else {
                                 self.tracker(
+                                    funding,
                                     PastExpr::Const(true),
                                     PastExpr::Not(Box::new(witness)),
                                     window,
@@ -3064,10 +2516,13 @@ mod tests {
                                 )?
                             };
                             let value = (operator == UnaryTemporal::Once) == positive;
-                            self.add(Node::Past {
-                                tracker,
-                                positive: value,
-                            })?
+                            self.add(
+                                funding,
+                                Node::Past {
+                                    tracker,
+                                    positive: value,
+                                },
+                            )?
                         }
                     }
                 }
@@ -3094,6 +2549,7 @@ mod tests {
                                 self.lower_recursive(right, positive, many || !until, true)?,
                             );
                             self.add_temporal(
+                                funding,
                                 if until {
                                     Node::Until {
                                         left,
@@ -3117,9 +2573,10 @@ mod tests {
                             );
                             // `triggered` is `not (not left since not right)`.
                             let tracker = if operator == BinaryTemporal::Since {
-                                self.tracker(guard, witness, window, deep)?
+                                self.tracker(funding, guard, witness, window, deep)?
                             } else {
                                 self.tracker(
+                                    funding,
                                     PastExpr::Not(Box::new(guard)),
                                     PastExpr::Not(Box::new(witness)),
                                     window,
@@ -3127,10 +2584,13 @@ mod tests {
                                 )?
                             };
                             let value = (operator == BinaryTemporal::Since) == positive;
-                            self.add(Node::Past {
-                                tracker,
-                                positive: value,
-                            })?
+                            self.add(
+                                funding,
+                                Node::Past {
+                                    tracker,
+                                    positive: value,
+                                },
+                            )?
                         }
                     }
                 }
@@ -3144,10 +2604,11 @@ mod tests {
             id: FormulaNodeId,
             deep: bool,
         ) -> Result<PastExpr, TimedClaimError> {
+            let funding = Funding::ordinary();
             let form = self.form(id)?.clone();
             Ok(match form {
                 FormulaNode::Constant(value) => PastExpr::Const(value),
-                FormulaNode::Holds => PastExpr::Lit(self.atom(id)?),
+                FormulaNode::Holds => PastExpr::Lit(self.atom(funding, id)?),
                 FormulaNode::Aggregate => {
                     return Err(AutomatonError::Invariant {
                         invariant: "timed-claim-no-aggregate",
@@ -3180,6 +2641,7 @@ mod tests {
                             let witness = self.past_recursive(operand, deep)?;
                             if operator == UnaryTemporal::Once {
                                 PastExpr::Tracker(self.tracker(
+                                    funding,
                                     PastExpr::Const(true),
                                     witness,
                                     window,
@@ -3187,6 +2649,7 @@ mod tests {
                                 )?)
                             } else {
                                 PastExpr::Not(Box::new(PastExpr::Tracker(self.tracker(
+                                    funding,
                                     PastExpr::Const(true),
                                     PastExpr::Not(Box::new(witness)),
                                     window,
@@ -3213,9 +2676,12 @@ mod tests {
                                 self.past_recursive(right, deep)?,
                             );
                             if operator == BinaryTemporal::Since {
-                                PastExpr::Tracker(self.tracker(guard, witness, window, deep)?)
+                                PastExpr::Tracker(
+                                    self.tracker(funding, guard, witness, window, deep)?,
+                                )
                             } else {
                                 PastExpr::Not(Box::new(PastExpr::Tracker(self.tracker(
+                                    funding,
                                     PastExpr::Not(Box::new(guard)),
                                     PastExpr::Not(Box::new(witness)),
                                     window,
@@ -3298,10 +2764,9 @@ mod tests {
         RepeatedPunctualInterval,
     }
 
-    fn lowering(formula: &CheckedFormula) -> Lowering<'_, 'static, 'static> {
+    fn lowering(formula: &CheckedFormula) -> Lowering<'_> {
         Lowering {
             formula,
-            funding: Funding::ordinary(),
             atoms: formula
                 .nodes()
                 .iter()
@@ -3317,7 +2782,7 @@ mod tests {
         }
     }
 
-    fn built(lowering: &Lowering<'_, '_, '_>) -> String {
+    fn built(lowering: &Lowering<'_>) -> String {
         format!(
             "{:?} {:?} {:?} {:?}",
             lowering.nodes, lowering.index, lowering.trackers, lowering.shapes
@@ -3336,9 +2801,11 @@ mod tests {
         } else {
             NestingDepth::Shallow
         };
+        let funding = Funding::ordinary();
         let mut walked = lowering(formula);
         let mut oracle = lowering(formula);
         let got = walked.lower(
+            funding,
             formula.root(),
             Polarity::Negative,
             OccurrenceCount::One,
@@ -3365,7 +2832,7 @@ mod tests {
         if outcome == ClaimOracleOutcome::Accepted {
             let mut walked = lowering(formula);
             let mut oracle = lowering(formula);
-            let got = walked.past(formula.root(), false);
+            let got = walked.past(funding, formula.root(), false);
             let expected = oracle.past_recursive(formula.root(), false);
             assert_eq!(
                 format!("{got:?}"),

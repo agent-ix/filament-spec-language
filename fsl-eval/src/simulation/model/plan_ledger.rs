@@ -52,6 +52,27 @@ impl PlanLedger {
 }
 
 impl ModelSystem<'_> {
+    /// Replace the source evaluation session and its program preparation epoch.
+    pub(super) fn install_source_plan_meter(&self, meter: Meter) {
+        use std::sync::atomic::Ordering;
+        let limits = *meter.limits();
+        let meter = match self
+            .request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone()
+        {
+            Some(cancel) => meter.with_cancel(cancel),
+            None => meter,
+        };
+        let mut shared = self.shared_meter.lock().expect("evaluation meter lock");
+        *shared = meter;
+        self.plan_evaluation_epoch.fetch_add(1, Ordering::Relaxed);
+        drop(shared);
+        *self.shared_limits.lock().expect("evaluation limits lock") = limits;
+        self.shared_accounting.store(true, Ordering::Relaxed);
+    }
+
     /// Retain the active ledger for an independent check of this search.
     #[implements("FR-1011-AC-2")]
     pub fn plan_ledger(&self) -> PlanLedger {

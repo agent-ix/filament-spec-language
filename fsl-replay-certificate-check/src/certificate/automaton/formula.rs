@@ -582,7 +582,19 @@ impl<W: Copy + Ord> Ir<W> {
         storage: &mut LoweringStorage<'_, W>,
     ) -> Result<AutomatonNodeId, PlanRegionFailure> {
         let core = shifted
-            .map(|core| self.future_using(kind, core, left, right, None, storage))
+            .map(|window| {
+                storage.intern(
+                    self,
+                    Node::Future {
+                        kind,
+                        window,
+                        left,
+                        right,
+                    },
+                    true,
+                    None,
+                )
+            })
             .transpose()?;
         storage.intern(
             self,

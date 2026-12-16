@@ -2053,23 +2053,7 @@ impl ModelSystem<'_> {
             Some(accounting) => filament_exact::Meter::clone(&accounting.budget.meter()),
             None => filament_exact::Meter::new(limits),
         };
-        let limits = *meter.limits();
-        let meter = match self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock")
-            .clone()
-        {
-            Some(cancel) => meter.with_cancel(cancel),
-            None => meter,
-        };
-        let mut shared = self.shared_meter.lock().expect("evaluation meter lock");
-        *shared = meter;
-        self.plan_evaluation_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        drop(shared);
-        *self.shared_limits.lock().expect("evaluation limits lock") = limits;
-        self.shared_accounting
-            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.install_source_plan_meter(meter);
     }
     /// Native replay has its own evaluation allowance even after the search
     /// was cancelled. Its engine still enforces the independent replay bound.
