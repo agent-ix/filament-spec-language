@@ -5109,7 +5109,17 @@ pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
 ) -> Result<DomainPackage, Vec<ModelRefusal>> {
+    #[cfg(feature = "test-support")]
+    let mut phase_started = std::time::Instant::now();
     let graph_refusals = unresolved_package_references(&selection.identity, &document.tree);
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 package phase unresolved={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
+    }
     if !graph_refusals.is_empty() {
         return Err(graph_refusals);
     }
@@ -5117,9 +5127,25 @@ pub fn read_domain_package(
     let semantic = document.semantic.as_ref();
     let (records, reader_refusals, type_positions) =
         read_nodes_partial(&selection.identity, &document.tree, semantic, true);
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 package phase read_nodes={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
+    }
     let reader_clean = reader_refusals.is_empty();
     let mut reported = std::collections::BTreeSet::new();
     let mut reader_stopping_refusals = semantic_ir_preflight(&document.tree, &records);
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 package phase preflight={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
+    }
     for refusal in reader_refusals {
         // A node read once per path that reaches it (an alias chain over a
         // Decimal reaches it again) repeats one refusal.
@@ -5153,6 +5179,14 @@ pub fn read_domain_package(
         {
             return Err(vec![refusal]);
         }
+    }
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 package phase composite={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
     }
     sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let refused_nodes: std::collections::BTreeSet<String> = intake_refusals
@@ -5344,6 +5378,14 @@ pub fn read_domain_package(
             }
         }
     }
+    #[cfg(feature = "test-support")]
+    {
+        eprintln!(
+            "QSL-4830 package phase originals={:?}",
+            phase_started.elapsed()
+        );
+        phase_started = std::time::Instant::now();
+    }
     sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let declared_dimensions = document.tree.get("dimensions").and_then(Value::as_array);
     if let Some(dimensions) = declared_dimensions {
@@ -5410,6 +5452,8 @@ pub fn read_domain_package(
             })
         })
         .collect();
+    #[cfg(feature = "test-support")]
+    eprintln!("QSL-4830 package phase final={:?}", phase_started.elapsed());
     Ok(DomainPackage {
         model_selection: selection,
         records,
