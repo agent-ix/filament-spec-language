@@ -235,9 +235,10 @@ impl PlanZones<'_, '_> {
         mut zone: Zone<Integer>,
         minimize_elapsed: bool,
     ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
-        let mut scale = self.scale.clone();
+        let mut scale = self.add_dense(self.scale, &Integer::zero())?;
         let (lower, open) = self.bound(&zone, 0, self.cut)?.ok_or_else(broken)?;
-        let endpoint = rational(lower.neg(), &scale)?;
+        let lower = self.subtract_dense(&Integer::zero(), &lower)?;
+        let endpoint = fsl_eval::automaton::plan_clock_ratio(self.system, &lower, &scale)?;
         if minimize_elapsed && self.cut != 0 {
             self.fix_difference(&mut zone, 0, self.cut, &mut scale)?;
         }
@@ -258,39 +259,35 @@ impl PlanZones<'_, '_> {
     ) -> Result<Rational, PlanRegionFailure> {
         self.visit()?;
         let (low, open) = self.bound(zone, earlier, later)?.ok_or_else(broken)?;
-        let low = low.neg();
+        let low = self.subtract_dense(&Integer::zero(), &low)?;
         let value = if open {
-            let grid = low.add(&Integer::one());
+            let grid = self.add_dense(&low, &Integer::one())?;
             let high = match self.bound(zone, later, earlier)? {
-                Some((high, _)) => grid.min(high),
-                None => grid,
+                Some((high, _)) if self.order_dense(&high, &grid)?.is_lt() => high,
+                _ => grid,
             };
-            let sum = low.add(&high);
+            let sum = self.add_dense(&low, &high)?;
             let two = Integer::from(2_u64);
             if sum.is_even() {
-                sum.exact_div(
-                    filament_exact::NonZeroInteger::try_from(&two).map_err(|_| broken())?,
-                )
+                let divisor = filament_exact::NonZeroInteger::try_from(&two).map_err(|_| broken())?;
+                self.divide_dense(&sum, divisor)?.0
             } else {
-                zone.double_scale(|next| {
-                    fund_plan_matrix(self.system, |admission, _| {
-                        admission.work(1)?;
-                        admission.integer(next)
-                    })?
-                    .map_err(PolicyStateError::from)
-                })?;
-                *scale = scale.mul(&two);
+                fund_plan_matrix(self.system, |admission, cancel| {
+                    zone.double_scale(admission, cancel)
+                })?.map_err(PolicyStateError::NativeKey)?;
+                *scale = self.add_dense(scale, scale)?;
                 sum
             }
         } else {
             low
         };
-        self.constrain(zone, later, earlier, &value, false)?;
-        self.constrain(zone, earlier, later, &value.neg(), false)?;
+        let opposite = self.subtract_dense(&Integer::zero(), &value)?;
+        self.constrain_dense(zone, later, earlier, &value, false)?;
+        self.constrain_dense(zone, earlier, later, &opposite, false)?;
         if zone.is_empty() {
             return Err(broken());
         }
-        rational(value, scale)
+        Ok(fsl_eval::automaton::plan_clock_ratio(self.system, &value, scale)?)
     }
 }
 
@@ -300,10 +297,6 @@ fn dense_number_stop(original: filament_exact::IntegerReserveError) -> PlanRegio
         filament_exact::IntegerReserveError::Allocation { requested } =>
             PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation { requested }).into(),
     }
-}
-
-fn rational(value: Integer, scale: &Integer) -> Result<Rational, PlanRegionFailure> {
-    Rational::new(value, scale.clone()).map_err(|_| broken())
 }
 
 impl JointClockZone for PlanZones<'_, '_> {

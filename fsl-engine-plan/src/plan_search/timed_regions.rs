@@ -1,16 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's original DBM algebra for one dense native plan word.
 
-use filament_exact::{
-    Cancel, Charge, ChargePoint, Integer, LimitKind, ObjectReference, Rational, Value,
-};
+use super::plan_matrix::{Bound, Matrix};
+use filament_exact::{Cancel, Integer, NonZeroInteger, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_engine_kernel::zone_check::dbm::{Bound, ConstraintEffect, Dbm, DbmError};
-use fsl_eval::simulation::model::plan_zone::JointClockZone;
 use fsl_eval::automaton::{
     fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_scale, policy_states_equal,
     policy_timed_initial, AutomatonError, PolicyStateError,
 };
+use fsl_eval::simulation::model::plan_zone::JointClockZone;
 use fsl_eval::simulation::model::{
     native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
 };
@@ -25,17 +23,9 @@ pub(super) struct PlanZones<'s, 'a> {
 }
 
 impl PlanZones<'_, '_> {
-    fn matrix_storage(&mut self, dim: usize) -> Result<Vec<Bound>, PlanRegionFailure> {
-        let count = dim.checked_mul(dim).ok_or_else(capacity)?;
-        let mut bounds = Vec::new();
-        self.reserve(&mut bounds, count)?;
-        Ok(bounds)
-    }
-
-    pub(super) fn universe(&mut self) -> Result<Dbm, PlanRegionFailure> {
+    pub(super) fn universe(&mut self) -> Result<Matrix, PlanRegionFailure> {
         let dim = self.cut.checked_add(1).ok_or_else(capacity)?;
-        let storage = self.matrix_storage(dim)?;
-        Dbm::admitted_universe(dim, storage).ok_or_else(capacity)
+        Matrix::universe(self, dim)
     }
 
     pub(super) fn visit_units(&self, units: usize) -> Result<(), PlanRegionFailure> {
@@ -45,37 +35,19 @@ impl PlanZones<'_, '_> {
     }
 
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
-    pub(super) fn copy_bound(&self, bound: &Bound) -> Result<Bound, PlanRegionFailure> {
-        self.visit_units(1)?;
-        let Bound::Finite { value, .. } = bound else {
-            return Ok(Bound::Infinite);
-        };
-        if let Some(cause) = self.cancel.cause() {
-            return Err(PolicyStateError::Cancelled(cause).into());
-        }
-        self.system
-            .evaluation_meter()
-            .charge(
-                Charge::new(ChargePoint::ModelCandidate)
-                    .size(LimitKind::IntegerBits, value.bits()),
-            )
-            .map_err(PolicyStateError::Accounting)?;
-        let requested = bound.copy_storage_bytes().ok_or_else(capacity)?;
-        fund_plan_matrix(self.system, |admission, _| admission.reserve(requested))?
-            .map_err(|_| PolicyStateError::Invalid)?;
-        Ok(bound.clone())
-    }
-
-    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
-    pub(super) fn retain_cell(&mut self, zone: &Dbm, rejects: bool) -> Result<TimedCertificateCell, PlanRegionFailure> {
+    pub(super) fn retain_cell(
+        &mut self,
+        zone: &Matrix,
+        rejects: bool,
+    ) -> Result<TimedCertificateCell, PlanRegionFailure> {
         let dim = zone.dim();
         let mut cell = Vec::new();
         self.reserve(&mut cell, dim.checked_mul(dim).ok_or_else(capacity)?)?;
         for left in 0..dim {
             for right in 0..dim {
-                let bound = self.copy_bound(zone.bound(left, right).map_err(shape)?)?;
+                let bound = zone.bound(left, right)?.owned(self)?;
                 cell.push(match bound {
-                    Bound::Finite { value, strict } => Some((Integer::from_big(value), strict)),
+                    Bound::Finite { value, strict } => Some((value, strict)),
                     Bound::Infinite => None,
                 });
             }
@@ -84,23 +56,26 @@ impl PlanZones<'_, '_> {
     }
 
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
-    pub(super) fn extend_timestamps(&mut self, parent: &Dbm) -> Result<Dbm, PlanRegionFailure> {
+    pub(super) fn extend_timestamps(
+        &mut self,
+        parent: &Matrix,
+    ) -> Result<Matrix, PlanRegionFailure> {
         let new = parent.dim().checked_add(1).ok_or_else(capacity)?;
         if self.cut.checked_add(1) != Some(new) {
             return Err(broken());
         }
-        let storage = self.matrix_storage(new)?;
-        parent.append_admitted_timestamp(storage, |bound| self.copy_bound(bound))?
-            .ok_or_else(capacity)
+        parent.append_timestamp(self)
     }
 
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
-    pub(super) fn membership_bound(&self, zone: &Dbm, left: usize, right: usize)
-        -> Result<Option<(Rational, bool)>, PlanRegionFailure> {
-        match self.copy_bound(zone.bound(left, right).map_err(shape)?)? {
-            Bound::Finite { value, strict } => Ok(Some((
-                fsl_eval::automaton::plan_clock_ratio(self.system, &Integer::from_big(value), self.scale)?, strict,
-            ))),
+    pub(super) fn membership_bound(
+        &self,
+        zone: &Matrix,
+        left: usize,
+        right: usize,
+    ) -> Result<Option<(Rational, bool)>, PlanRegionFailure> {
+        match zone.bound(left, right)? {
+            Bound::Finite { value, strict } => Ok(Some((self.ratio(value, self.scale)?, *strict))),
             Bound::Infinite => Ok(None),
         }
     }
@@ -109,12 +84,12 @@ impl PlanZones<'_, '_> {
     /// For elapsed minimization fix total time first, without extrapolating it.
     pub(super) fn witness(
         &mut self,
-        mut zone: Dbm,
+        mut zone: Matrix,
         minimize_elapsed: bool,
     ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
-        let mut scale = self.scale.clone();
-        let (lower, open) = lower(&zone, 0, self.cut)?;
-        let endpoint = rational(lower, &scale)?;
+        let mut scale = self.sum(self.scale, &Integer::zero())?;
+        let (lower, open) = self.lower(&zone, 0, self.cut)?;
+        let endpoint = self.ratio(&lower, &scale)?;
         if minimize_elapsed && self.cut != 0 {
             self.fix_difference(&mut zone, 0, self.cut, &mut scale)?;
         }
@@ -128,65 +103,59 @@ impl PlanZones<'_, '_> {
 
     fn fix_difference(
         &mut self,
-        zone: &mut Dbm,
+        zone: &mut Matrix,
         earlier: usize,
         later: usize,
         scale: &mut Integer,
     ) -> Result<Rational, PlanRegionFailure> {
         self.visit()?;
-        let (low, open) = lower(zone, earlier, later)?;
+        let (low, open) = self.lower(zone, earlier, later)?;
         let value = if open {
-            let grid = low.add(&Integer::one());
-            let high = match zone.bound(later, earlier).map_err(shape)? {
-                Bound::Finite { value, .. } => grid.min(Integer::from_big(value.clone())),
-                Bound::Infinite => grid,
+            let grid = self.sum(&low, &Integer::one())?;
+            let high = match zone.bound(later, earlier)? {
+                Bound::Finite { value, .. } if self.order(value, &grid)?.is_lt() => value,
+                _ => &grid,
             };
-            let sum = low.add(&high);
+            let sum = self.sum(&low, high)?;
             let two = Integer::from(2_u64);
             if sum.is_even() {
-                sum.exact_div(
-                    filament_exact::NonZeroInteger::try_from(&two).expect("two is nonzero"),
-                )
+                let divisor = NonZeroInteger::try_from(&two).map_err(|_| broken())?;
+                self.scalar(|budget| sum.exact_div_reserved(divisor, budget))?
             } else {
-                let dim = zone.dim();
-                self.visit_units(dim.checked_mul(dim).ok_or_else(capacity)?)?;
-                zone.scale_by(two.as_big());
-                *scale = scale.mul(&two);
+                zone.double(self)?;
+                *scale = self.sum(scale, scale)?;
                 sum
             }
         } else {
             low
         };
-        let dim = zone.dim();
-        self.visit_units(
-            dim.checked_mul(dim)
-                .and_then(|n| n.checked_mul(4))
-                .ok_or_else(capacity)?,
-        )?;
-        zone.constrain(later, earlier, Bound::le(value.as_big().clone()))
-            .map_err(shape)?;
-        zone.constrain(earlier, later, Bound::le(-value.as_big().clone()))
-            .map_err(shape)?;
+        let negative = self.difference(&Integer::zero(), &value)?;
+        let exact = self.ratio(&value, scale)?;
+        zone.narrow(self, later, earlier, &Bound::closed(value))?;
+        zone.narrow(self, earlier, later, &Bound::closed(negative))?;
         if zone.is_empty() {
             return Err(broken());
         }
-        rational(value, scale)
+        Ok(exact)
     }
-}
 
-fn lower(zone: &Dbm, earlier: usize, later: usize) -> Result<(Integer, bool), PlanRegionFailure> {
-    match zone.bound(earlier, later).map_err(shape)? {
-        Bound::Finite { value, strict } => Ok((Integer::from_big(-value.clone()), *strict)),
-        Bound::Infinite => Err(broken()),
+    fn lower(
+        &self,
+        zone: &Matrix,
+        earlier: usize,
+        later: usize,
+    ) -> Result<(Integer, bool), PlanRegionFailure> {
+        match zone.bound(earlier, later)? {
+            Bound::Finite { value, strict } => {
+                Ok((self.difference(&Integer::zero(), value)?, *strict))
+            }
+            Bound::Infinite => Err(broken()),
+        }
     }
-}
-
-fn rational(value: Integer, scale: &Integer) -> Result<Rational, PlanRegionFailure> {
-    Rational::new(value, scale.clone()).map_err(|_| broken())
 }
 
 impl JointClockZone for PlanZones<'_, '_> {
-    type Zone = Dbm;
+    type Zone = Matrix;
     type Stop = PlanRegionFailure;
 
     fn reserve<T>(&mut self, entries: &mut Vec<T>, additional: usize) -> Result<(), Self::Stop> {
@@ -202,61 +171,35 @@ impl JointClockZone for PlanZones<'_, '_> {
         self.cancel
     }
 
-    fn copy_zone(&mut self, zone: &Dbm) -> Result<Dbm, Self::Stop> {
-        let bounds = self.matrix_storage(zone.dim())?;
-        zone.copy_admitted(bounds, |bound| self.copy_bound(bound))?.ok_or_else(capacity)
+    fn copy_zone(&mut self, zone: &Matrix) -> Result<Matrix, Self::Stop> {
+        zone.copied(self)
     }
 
     fn intersect(
         &mut self,
-        zone: &Dbm,
+        zone: &Matrix,
         position: usize,
         start: usize,
         bound: &Rational,
         reversed: bool,
         strict: bool,
-    ) -> Result<Option<Dbm>, Self::Stop> {
+    ) -> Result<Option<Matrix>, Self::Stop> {
         let (left, right, value) =
             plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
         let (left, right, value) = if reversed {
-            (right, left, value.neg())
+            (right, left, self.difference(&Integer::zero(), &value)?)
         } else {
             (left, right, value)
         };
-        let constraint = Bound::Finite {
-            value: value.as_big().clone(),
-            strict,
-        };
-        let effect = zone
-            .constraint_effect(left, right, &constraint)
-            .map_err(shape)?;
-        if zone.is_empty() || matches!(effect, ConstraintEffect::Empty) {
-            return Ok(None);
-        }
-        let mut refined = self.copy_zone(zone)?;
-        if matches!(effect, ConstraintEffect::Tightens) {
-            let dim = refined.dim();
-            self.visit_units(
-                dim.checked_mul(dim)
-                    .and_then(|n| n.checked_mul(2))
-                    .ok_or_else(capacity)?,
-            )?;
-            refined.constrain(left, right, constraint).map_err(shape)?;
-        }
-        Ok(Some(refined))
+        zone.restricted(self, left, right, &Bound::Finite { value, strict })
     }
 }
-
 
 fn capacity() -> PlanRegionFailure {
     PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity {
         requested: usize::MAX,
     })
     .into()
-}
-
-fn shape(_: DbmError) -> PlanRegionFailure {
-    broken()
 }
 
 fn broken() -> PlanRegionFailure {
@@ -269,10 +212,10 @@ fn broken() -> PlanRegionFailure {
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 pub(super) fn partition_goal_comparisons<'system, 'model>(
     owner: &mut PlanZones<'system, 'model>,
-    zone: Dbm,
+    zone: Matrix,
     cut: usize,
     goals: &[(bool, Rational)],
-    mut emit: impl FnMut(&mut PlanZones<'system, 'model>, Dbm) -> Result<(), PlanRegionFailure>,
+    mut emit: impl FnMut(&mut PlanZones<'system, 'model>, Matrix) -> Result<(), PlanRegionFailure>,
 ) -> Result<(), PlanRegionFailure> {
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1)?;
@@ -295,11 +238,11 @@ pub(super) fn partition_goal_comparisons<'system, 'model>(
 #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
 fn refine_goal(
     owner: &mut PlanZones<'_, '_>,
-    cells: Vec<Dbm>,
+    cells: Vec<Matrix>,
     position: usize,
     start: usize,
     bound: &Rational,
-) -> Result<Vec<Dbm>, PlanRegionFailure> {
+) -> Result<Vec<Matrix>, PlanRegionFailure> {
     use filament_checked::model::task::ClockOp;
     use fsl_eval::simulation::model::plan_zone::restrict_clock;
     let mut refined = Vec::new();
@@ -316,11 +259,11 @@ fn refine_goal(
 }
 
 /// Native model cells at one cut, before any policy reads a state or capture.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(super) struct Regions {
     pub(super) scale: Integer,
     pub(super) cut: usize,
-    pub(super) phases: Vec<Dbm>,
+    pub(super) phases: Vec<Matrix>,
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -354,8 +297,13 @@ pub(super) fn native_regions<'a, 'state>(
     let Some(initial) = matched else {
         return Ok(None);
     };
-    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound)
-        .chain(policy_bounds.into_iter().map(|bound| &*bound)))?;
+    let scale = plan_clock_scale(
+        timed,
+        goals
+            .iter()
+            .map(|(_, bound)| bound)
+            .chain(policy_bounds.into_iter().map(|bound| &*bound)),
+    )?;
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,
@@ -381,12 +329,7 @@ pub(super) fn native_regions<'a, 'state>(
             })
         },
     )?;
-    Ok((!phases.is_empty()).then_some(Regions {
-        scale,
-        cut,
-
-        phases,
-    }))
+    Ok((!phases.is_empty()).then_some(Regions { scale, cut, phases }))
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -403,12 +346,7 @@ pub(super) fn schedules(
     ),
     PlanRegionFailure,
 > {
-    let Regions {
-        scale,
-        cut,
-
-        phases,
-    } = regions;
+    let Regions { scale, cut, phases } = regions;
     let mut owner = PlanZones {
         system,
         cancel,

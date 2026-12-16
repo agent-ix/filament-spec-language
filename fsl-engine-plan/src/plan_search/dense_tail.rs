@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Dense continuation search for the producer's native negation automata.
 
+use super::plan_matrix::{Bound, Matrix};
 use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
-use fsl_engine_kernel::zone_check::dbm::{Bound, ConstraintEffect, Dbm};
-use fsl_eval::automaton::{
-    fund_plan_matrix, plan_clock_bound, AutomatonError, Letter, PolicyStateError, StateId,
-    TimedClaim,
-};
+use fsl_eval::automaton::{plan_clock_bound, AutomatonError, Letter, StateId, TimedClaim};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlaceConstraint, PlanRegionFailure};
 
 use super::timed_regions::PlanZones;
@@ -15,7 +12,7 @@ use super::timed_regions::PlanZones;
 type Stop = PlanRegionFailure;
 
 struct Prefix<'a> {
-    region: &'a Dbm,
+    region: &'a Matrix,
     resets: &'a [usize],
     cut: usize,
 }
@@ -37,77 +34,28 @@ fn broken() -> Stop {
     .into()
 }
 
-fn matrix(owner: &mut PlanZones<'_, '_>, dim: usize) -> Result<Dbm, Stop> {
-    let mut storage = Vec::new();
-    owner.reserve(&mut storage, dim.checked_mul(dim).ok_or_else(broken)?)?;
-    Dbm::admitted_universe(dim, storage).ok_or_else(broken)
-}
-
-fn narrow(
-    owner: &mut PlanZones<'_, '_>,
-    zone: &mut Dbm,
-    left: usize,
-    right: usize,
-    bound: &Bound,
-) -> Result<(), Stop> {
-    let effect = zone
-        .constraint_effect(left, right, bound)
-        .map_err(|_| broken())?;
-    match effect {
-        ConstraintEffect::Implied => {}
-        ConstraintEffect::Empty | ConstraintEffect::Tightens => {
-            let dim = zone.dim();
-            owner.visit_units(
-                dim.checked_mul(dim)
-                    .and_then(|cells| cells.checked_mul(2))
-                    .ok_or_else(broken)?,
-            )?;
-            let owned = owner.copy_bound(bound)?;
-            zone.constrain(left, right, owned).map_err(|_| broken())?;
-        }
-    }
-    Ok(())
-}
-
 fn limit(
     owner: &mut PlanZones<'_, '_>,
-    zone: &mut Dbm,
+    zone: &mut Matrix,
     left: usize,
     right: usize,
     value: Integer,
     strict: bool,
 ) -> Result<(), Stop> {
-    let bytes = usize::try_from(value.magnitude_bits().div_ceil(64).saturating_mul(8))
-        .map_err(|_| PolicyStateError::Invalid)?;
-    fund_plan_matrix(owner.system, |admission, _| {
-        admission.integer(&value)?;
-        admission.reserve(bytes)
-    })?
-    .map_err(|_| PolicyStateError::Invalid)?;
-    narrow(
-        owner,
-        zone,
-        left,
-        right,
-        &Bound::Finite {
-            value: value.as_big().clone(),
-            strict,
-        },
-    )
+    zone.narrow(owner, left, right, &Bound::Finite { value, strict })
 }
 
 /// Carry exact constraints in both directions of the affine reset-origin map.
-fn at_cut(owner: &mut PlanZones<'_, '_>, prefix: &Prefix<'_>) -> Result<Dbm, Stop> {
+fn at_cut(owner: &mut PlanZones<'_, '_>, prefix: &Prefix<'_>) -> Result<Matrix, Stop> {
     let dim = prefix.resets.len().checked_add(3).ok_or_else(broken)?;
-    let mut ages = matrix(owner, dim)?;
+    let mut ages = Matrix::universe(owner, dim)?;
     for left in 0..dim {
         for right in 0..dim {
             owner.visit()?;
             let source = prefix
                 .region
-                .bound(prefix.basis(right), prefix.basis(left))
-                .map_err(|_| broken())?;
-            narrow(owner, &mut ages, left, right, source)?;
+                .bound(prefix.basis(right), prefix.basis(left))?;
+            ages.narrow(owner, left, right, source)?;
         }
     }
     Ok(ages)
@@ -116,20 +64,14 @@ fn at_cut(owner: &mut PlanZones<'_, '_>, prefix: &Prefix<'_>) -> Result<Dbm, Sto
 fn on_prefix(
     owner: &mut PlanZones<'_, '_>,
     prefix: &Prefix<'_>,
-    ages: &Dbm,
-) -> Result<Option<Dbm>, Stop> {
+    ages: &Matrix,
+) -> Result<Option<Matrix>, Stop> {
     let mut input = owner.copy_zone(prefix.region)?;
     for left in 0..ages.dim() {
         for right in 0..ages.dim() {
             owner.visit()?;
-            let bound = ages.bound(left, right).map_err(|_| broken())?;
-            narrow(
-                owner,
-                &mut input,
-                prefix.basis(right),
-                prefix.basis(left),
-                bound,
-            )?;
+            let bound = ages.bound(left, right)?;
+            input.narrow(owner, prefix.basis(right), prefix.basis(left), bound)?;
             if input.is_empty() {
                 return Ok(None);
             }
@@ -139,28 +81,30 @@ fn on_prefix(
 }
 
 struct Piece {
-    region: Dbm,
-    intersection: Dbm,
+    region: Matrix,
+    intersection: Matrix,
 }
 
-struct Bin {
-    lower: Option<(Integer, bool)>,
-    upper: Option<(Integer, bool)>,
+struct Bin<'a> {
+    lower: Option<(&'a Integer, bool)>,
+    upper: Option<(&'a Integer, bool)>,
 }
 
-impl Bin {
+impl Bin<'_> {
     fn restrict(
         &self,
         owner: &mut PlanZones<'_, '_>,
-        zone: &mut Dbm,
+        zone: &mut Matrix,
         left: usize,
         right: usize,
     ) -> Result<(), Stop> {
-        if let Some((value, strict)) = &self.lower {
-            limit(owner, zone, right, left, value.neg(), *strict)?;
+        if let Some((value, strict)) = self.lower {
+            let complement = owner.difference(&Integer::zero(), value)?;
+            limit(owner, zone, right, left, complement, strict)?;
         }
-        if let Some((value, strict)) = &self.upper {
-            limit(owner, zone, left, right, value.clone(), *strict)?;
+        if let Some((value, strict)) = self.upper {
+            let copied = owner.sum(value, &Integer::zero())?;
+            limit(owner, zone, left, right, copied, strict)?;
         }
         Ok(())
     }
@@ -191,62 +135,60 @@ impl Bin {
 
 /// The producer uses the complete capped integer grid of clock differences.
 /// The grid classifies exact rational valuations. It supplies no tail delay.
-fn grid(owner: &mut PlanZones<'_, '_>, original: Dbm, max: &Integer) -> Result<Vec<Dbm>, Stop> {
+fn grid(
+    owner: &mut PlanZones<'_, '_>,
+    original: Matrix,
+    max: &Integer,
+) -> Result<Vec<Matrix>, Stop> {
     let dim = original.dim();
     let mut pieces = Vec::new();
     owner.reserve(&mut pieces, 1)?;
     pieces.push(Piece {
-        region: matrix(owner, dim)?,
+        region: Matrix::universe(owner, dim)?,
         intersection: original,
     });
-    let bottom = max.neg();
+    let bottom = owner.difference(&Integer::zero(), max)?;
     for left in 0..dim {
         for right in left + 1..dim {
             let mut next = Vec::new();
             for piece in &pieces {
                 Bin {
                     lower: None,
-                    upper: Some((bottom.clone(), true)),
+                    upper: Some((&bottom, true)),
                 }
                 .include(owner, piece, left, right, &mut next)?;
-                let lower = match piece
-                    .intersection
-                    .bound(right, left)
-                    .map_err(|_| broken())?
-                {
-                    Bound::Finite { value, .. } => bottom.clone().max(Integer::from_big(-value)),
-                    Bound::Infinite => bottom.clone(),
+                let lower = match piece.intersection.bound(right, left)? {
+                    Bound::Finite { value, .. } => owner.difference(&Integer::zero(), value)?,
+                    Bound::Infinite => owner.sum(&bottom, &Integer::zero())?,
                 };
-                let upper = match piece
-                    .intersection
-                    .bound(left, right)
-                    .map_err(|_| broken())?
-                {
-                    Bound::Finite { value, .. } => {
-                        max.clone().min(Integer::from_big(value.clone()))
-                    }
-                    Bound::Infinite => max.clone(),
+                let upper = match piece.intersection.bound(left, right)? {
+                    Bound::Finite { value, .. } if owner.order(value, max)?.is_lt() => value,
+                    _ => max,
                 };
-                let mut point = lower;
-                while point <= upper {
+                let mut point = if owner.order(&lower, &bottom)?.is_lt() {
+                    owner.sum(&bottom, &Integer::zero())?
+                } else {
+                    lower
+                };
+                while !owner.order(&point, upper)?.is_gt() {
                     owner.visit()?;
                     Bin {
-                        lower: Some((point.clone(), false)),
-                        upper: Some((point.clone(), false)),
+                        lower: Some((&point, false)),
+                        upper: Some((&point, false)),
                     }
                     .include(owner, piece, left, right, &mut next)?;
-                    let successor = point.add(&Integer::one());
-                    if &point < max {
+                    let successor = owner.sum(&point, &Integer::one())?;
+                    if owner.order(&point, max)?.is_lt() {
                         Bin {
-                            lower: Some((point, true)),
-                            upper: Some((successor.clone(), true)),
+                            lower: Some((&point, true)),
+                            upper: Some((&successor, true)),
                         }
                         .include(owner, piece, left, right, &mut next)?;
                     }
                     point = successor;
                 }
                 Bin {
-                    lower: Some((max.clone(), true)),
+                    lower: Some((max, true)),
                     upper: None,
                 }
                 .include(owner, piece, left, right, &mut next)?;
@@ -262,7 +204,7 @@ fn grid(owner: &mut PlanZones<'_, '_>, original: Dbm, max: &Integer) -> Result<V
 
 fn clock_guard(
     owner: &mut PlanZones<'_, '_>,
-    zone: &mut Dbm,
+    zone: &mut Matrix,
     guard: &PlaceConstraint,
     later: usize,
     earlier: usize,
@@ -272,23 +214,33 @@ fn clock_guard(
         ClockOp::Less => limit(owner, zone, later, earlier, value, true),
         ClockOp::LessOrEqual => limit(owner, zone, later, earlier, value, false),
         ClockOp::Equal => {
-            limit(owner, zone, earlier, later, value.neg(), false)?;
+            let negative = owner.difference(&Integer::zero(), &value)?;
+            limit(owner, zone, earlier, later, negative, false)?;
             limit(owner, zone, later, earlier, value, false)
         }
-        ClockOp::GreaterOrEqual => limit(owner, zone, earlier, later, value.neg(), false),
-        ClockOp::Greater => limit(owner, zone, earlier, later, value.neg(), true),
+        ClockOp::GreaterOrEqual | ClockOp::Greater => {
+            let negative = owner.difference(&Integer::zero(), &value)?;
+            limit(
+                owner,
+                zone,
+                earlier,
+                later,
+                negative,
+                guard.op() == ClockOp::Greater,
+            )
+        }
     }
 }
 
 /// Reindex the already closed result to the exact image of zero resets.
 fn reset(
     owner: &mut PlanZones<'_, '_>,
-    zone: &Dbm,
+    zone: &Matrix,
     resets: &[usize],
     pulse: usize,
     delay: usize,
     progress: bool,
-) -> Result<Dbm, Stop> {
+) -> Result<Matrix, Stop> {
     let mut indexes = Vec::new();
     owner.reserve(&mut indexes, zone.dim())?;
     indexes.extend(0..zone.dim());
@@ -303,17 +255,11 @@ fn reset(
     if progress {
         indexes[pulse] = 0;
     }
-    let mut image = matrix(owner, zone.dim())?;
+    let mut image = Matrix::universe(owner, zone.dim())?;
     for (left, &from) in indexes.iter().enumerate() {
         for (right, &to) in indexes.iter().enumerate() {
             owner.visit()?;
-            narrow(
-                owner,
-                &mut image,
-                left,
-                right,
-                zone.bound(from, to).map_err(|_| broken())?,
-            )?;
+            image.narrow(owner, left, right, zone.bound(from, to)?)?;
         }
     }
     Ok(image)
@@ -321,7 +267,7 @@ fn reset(
 
 struct Entry {
     state: StateId,
-    region: Dbm,
+    region: Matrix,
     edges: Vec<(usize, bool)>,
 }
 
@@ -330,12 +276,12 @@ fn divergent_run(
     native: &mut TimedClaim,
     final_letter: Letter,
     state: StateId,
-    region: Dbm,
+    region: Matrix,
     max: &Integer,
 ) -> Result<bool, Stop> {
     let pulse = native.clock_count() + 1;
     let delay = pulse + 1;
-    let progress_bound = owner.scale.neg();
+    let progress_bound = Bound::closed(owner.difference(&Integer::zero(), owner.scale)?);
     let mut entries = Vec::new();
     owner.reserve(&mut entries, 1)?;
     entries.push(Entry {
@@ -347,7 +293,7 @@ fn divergent_run(
     while cursor < entries.len() {
         owner.visit()?;
         let mut after_delay = owner.copy_zone(&entries[cursor].region)?;
-        after_delay.up();
+        after_delay.elapse(owner)?;
         limit(owner, &mut after_delay, 0, delay, Integer::zero(), true)?;
         for transition in native.successors(entries[cursor].state, final_letter)? {
             let mut held = owner.copy_zone(&after_delay)?;
@@ -362,14 +308,7 @@ fn divergent_run(
             for progress in [false, true] {
                 let mut candidate = owner.copy_zone(&held)?;
                 if progress {
-                    limit(
-                        owner,
-                        &mut candidate,
-                        0,
-                        pulse,
-                        progress_bound.clone(),
-                        false,
-                    )?;
+                    candidate.narrow(owner, 0, pulse, &progress_bound)?;
                 }
                 if candidate.is_empty() {
                     continue;
@@ -386,7 +325,9 @@ fn divergent_run(
                     let mut target = None;
                     for (index, entry) in entries.iter().enumerate() {
                         owner.visit()?;
-                        if entry.state == transition.target && entry.region == region {
+                        if entry.state == transition.target
+                            && entry.region.agrees(owner, &region)?
+                        {
                             target = Some(index);
                             break;
                         }
@@ -421,13 +362,17 @@ pub(super) fn bad_prefixes(
     final_letter: Letter,
     state: StateId,
     resets: &[usize],
-    schedules: &Dbm,
+    schedules: &Matrix,
     maximum: &Integer,
-) -> Result<Vec<Dbm>, Stop> {
+) -> Result<Vec<Matrix>, Stop> {
     if resets.len() != native.clock_count() {
         return Err(broken());
     }
-    let maximum = maximum.max(owner.scale);
+    let maximum = if owner.order(maximum, owner.scale)?.is_lt() {
+        owner.scale
+    } else {
+        maximum
+    };
     let prefix = Prefix {
         region: schedules,
         resets,
@@ -450,7 +395,7 @@ pub(super) fn bad_prefixes(
 struct LivePrefix {
     state: StateId,
     resets: Vec<usize>,
-    schedules: Dbm,
+    schedules: Matrix,
 }
 
 /// Enter the producer automaton at each real model position in its authored
@@ -459,9 +404,9 @@ pub(super) fn word_violations(
     owner: &mut PlanZones<'_, '_>,
     native: &mut TimedClaim,
     letters: &[Letter],
-    schedules: &Dbm,
+    schedules: &Matrix,
     maximum: &Integer,
-) -> Result<Vec<Dbm>, Stop> {
+) -> Result<Vec<Matrix>, Stop> {
     if schedules.dim() != letters.len() || letters.len().checked_sub(1) != Some(owner.cut) {
         return Err(broken());
     }
@@ -533,10 +478,10 @@ pub(super) fn word_violations(
 /// disjoint even when several counterexamples share schedules.
 pub(super) fn partition(
     owner: &mut PlanZones<'_, '_>,
-    mut undecided: Vec<Dbm>,
-    violations: &[Dbm],
-    rejected: &mut Vec<Dbm>,
-) -> Result<Vec<Dbm>, Stop> {
+    mut undecided: Vec<Matrix>,
+    violations: &[Matrix],
+    rejected: &mut Vec<Matrix>,
+) -> Result<Vec<Matrix>, Stop> {
     for violation in violations {
         let mut pending = Vec::new();
         for cell in undecided {
@@ -547,26 +492,19 @@ pub(super) fn partition(
                     if matching.is_empty() {
                         break;
                     }
-                    let constraint = violation.bound(left, right).map_err(|_| broken())?;
-                    if let Bound::Finite { strict, .. } = constraint {
+                    let constraint = violation.bound(left, right)?;
+                    if let Bound::Finite { value, strict } = constraint {
                         let mut outside = owner.copy_zone(&matching)?;
-                        let negation = owner.copy_bound(constraint)?;
-                        let Bound::Finite {
-                            value: negation, ..
-                        } = negation
-                        else {
-                            return Err(broken());
-                        };
                         let opposite = Bound::Finite {
-                            value: -negation,
+                            value: owner.difference(&Integer::zero(), value)?,
                             strict: !strict,
                         };
-                        narrow(owner, &mut outside, right, left, &opposite)?;
+                        outside.narrow(owner, right, left, &opposite)?;
                         if !outside.is_empty() {
                             owner.reserve(&mut pending, 1)?;
                             pending.push(outside);
                         }
-                        narrow(owner, &mut matching, left, right, constraint)?;
+                        matching.narrow(owner, left, right, constraint)?;
                     }
                 }
             }

@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's common timestamp cells for weighted native histories.
 
+use super::plan_matrix::Matrix;
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_engine_kernel::zone_check::dbm::Dbm;
-use fsl_eval::simulation::model::plan_zone::{
-    restrict_clock, JointClockZone,
-};
 use fsl_eval::automaton::{
-    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale, policy_states_equal,
-    policy_timed_initial, AutomatonError, PolicyStateError,
+    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale,
+    policy_states_equal, policy_timed_initial, AutomatonError, PolicyStateError,
 };
+use fsl_eval::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use fsl_eval::simulation::model::{
-    native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem, NativeWeightedPlanHistory,
-    NativeWeightedPlanScenario, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
+    native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem,
+    NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure, TimedState,
+    TimedStop, TimedSystem,
 };
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
@@ -33,7 +32,7 @@ pub(super) struct Timing {
 
 #[derive(Debug)]
 pub(super) struct Cell {
-    pub(super) zone: Dbm,
+    pub(super) zone: Matrix,
     pub(super) support: Vec<NativeWeightedPlanScenario>,
 }
 
@@ -45,7 +44,12 @@ impl Timing {
         cell: &Cell,
     ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
         let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
-        let mut owner = PlanZones { system, cancel, scale: &self.scale, cut };
+        let mut owner = PlanZones {
+            system,
+            cancel,
+            scale: &self.scale,
+            cut,
+        };
         let zone = owner.copy_zone(&cell.zone)?;
         let mut phases = Vec::new();
         partition_goal_comparisons(&mut owner, zone, cut, &self.goals, |owner, phase| {
@@ -56,7 +60,8 @@ impl Timing {
         let scale = fund_plan_matrix(system, |admission, _| {
             admission.integer(&self.scale)?;
             self.scale.add_reserved(&Integer::zero(), admission)
-        })?.map_err(|_| PolicyStateError::Invalid)?;
+        })?
+        .map_err(|_| PolicyStateError::Invalid)?;
         Ok(super::timed_regions::Regions { scale, cut, phases })
     }
 
@@ -66,7 +71,7 @@ impl Timing {
         cancel: &Cancel,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
-            recorded_delays: impl Iterator<Item = &'replay Rational>,
+        recorded_delays: impl Iterator<Item = &'replay Rational>,
     ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;

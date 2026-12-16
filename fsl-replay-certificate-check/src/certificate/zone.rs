@@ -146,21 +146,22 @@ impl Zone<Integer> {
     }
 
     /// Refine the integral scale by two, keeping strict inequalities strict.
-    /// The caller supplies the original admission for the new bound.
-    pub(crate) fn double_scale<E>(
+    /// The original admission covers each scalar before its operation.
+    pub(crate) fn double_scale(
         &mut self,
-        mut admit: impl FnMut(&Integer) -> Result<(), E>,
-    ) -> Result<(), E> {
-        let one = Integer::one();
-        for cell in self.cells.iter_mut().flatten() {
-            let doubled = cell.add(cell);
-            let next = if cell.is_even() {
-                doubled
-            } else {
-                doubled.sub(&one)
-            };
-            admit(&next)?;
-            *cell = next;
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<(), fsl_eval::simulation::model::ModelKeyError> {
+        for cell in &mut self.cells {
+            budget.work(1)?;
+            if let Some(encoded) = cell {
+                let doubled = sum_integer(encoded, encoded, false, budget, cancel)?;
+                *encoded = if encoded.is_even() {
+                    doubled
+                } else {
+                    sum_integer(&doubled, &Integer::one(), true, budget, cancel)?
+                };
+            }
         }
         Ok(())
     }

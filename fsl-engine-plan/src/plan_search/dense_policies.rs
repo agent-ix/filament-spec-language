@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Partition producer cells using the original timed negation on each word.
 
+use super::plan_matrix::Matrix;
 use filament_exact::Integer;
-use fsl_engine_kernel::zone_check::dbm::Dbm;
 use fsl_eval::automaton::{plan_clock_bound, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, ModelSimState, PlanRegionFailure};
 
@@ -14,17 +14,19 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
     owner: &mut PlanZones<'_, '_>,
     ops: &O,
     rules: &mut R,
-    mut undecided: Vec<Dbm>,
+    mut undecided: Vec<Matrix>,
     histories: &[Vec<&ModelSimState>],
     state_limit: u64,
-) -> Result<(Vec<Dbm>, Vec<Dbm>), O::Stop> {
+) -> Result<(Vec<Matrix>, Vec<Matrix>), O::Stop> {
     let convert = |error| ops.timed_read_stop(error);
     let mut rejected = Vec::new();
     let mut maximum = Integer::zero();
     for bound in ops.dense_policy_bounds(rules) {
         let (_, _, value) = plan_clock_bound(owner.system, owner.scale, 0, 0, 0, bound)
             .map_err(|error| convert(PlanRegionFailure::from(error)))?;
-        maximum = maximum.max(value);
+        if owner.order(&value, &maximum)?.is_gt() {
+            maximum = value;
+        }
     }
     for policy in 0..ops.policy_count(rules) {
         if !ops.is_dense_policy(rules, policy) {

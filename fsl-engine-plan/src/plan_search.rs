@@ -15,6 +15,7 @@ mod distribution;
 pub mod replay;
 mod dense_tail;
 mod dense_policies;
+mod plan_matrix;
 mod timed_regions;
 mod weighted_timed;
 
@@ -403,7 +404,7 @@ impl NodeKey {
 }
 
 /// One admitted search node.
-#[derive(Clone, Debug)]
+#[derive(Debug)]
 pub(crate) struct Node<K, S> {
     pub(crate) key: NodeKey,
     pub(crate) state: ModelSimState,
