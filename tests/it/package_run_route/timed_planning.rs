@@ -1016,7 +1016,7 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
         (
             0,
             "on origin",
-            "always[1 half,1 half] holds(c.done)",
+            "always[0.5 s,0.5 s] holds(c.done)",
             "infeasible",
         ),
         (
@@ -1052,12 +1052,7 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
     ] {
         let (directory, unit, models, mut synthesis) =
             timed_plan_request(GO_MODEL, formula, activation, 1);
-        let unit = unit
-            .replace(
-                "time M dense unit s;",
-                "unit half : Time = rational(1,2); time M dense unit s;",
-            )
-            .replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        let unit = unit.replace("Int[1,1]", &format!("Int[{length},{length}]"));
         synthesis["i2"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
