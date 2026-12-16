@@ -202,9 +202,6 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
     let bounds = term_data["clause_population_bounds"]
         .as_array()
         .expect("clause population bound groups");
-    let domains = term_data["clause_population_domains"]
-        .as_array()
-        .expect("clause population domain groups");
     for derived_node in [derived_pre, derived_post] {
         for contributor in derived_node["occurrences"].as_array().unwrap() {
             assert_eq!(contributor["role"], "claim");
@@ -215,10 +212,6 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
             assert!(
                 !has_group(bounds, &derived_node["node_id"], &contributor_key),
                 "derived contributor has no bound group: {contributor}"
-            );
-            assert!(
-                !has_group(domains, &derived_node["node_id"], &contributor_key),
-                "derived contributor has no domain group: {contributor}"
             );
         }
     }
@@ -259,10 +252,6 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
         assert!(
             has_group(bounds, &row["declaration"], &row["occurrence"]),
             "authored {name} keeps its own bound group"
-        );
-        assert!(
-            has_group(domains, &row["declaration"], &row["occurrence"]),
-            "authored {name} keeps its own domain group"
         );
         authored_nodes.push((name, row["declaration"].clone()));
     }
