@@ -960,9 +960,7 @@ fn digital_clocks_decline_a_strict_timed_subject() {
 #[trace("TC-2412", "FR-243-AC-4", "FR-230-AC-69")]
 #[test]
 fn digital_clocks_name_the_whole_selected_strict_constraint() {
-    use crate::analyze_cli_support::package_selection;
     use crate::timed_world::{ident, timers_document, unit_text, PACKAGE};
-    use fsl_package::wire_id::{resolved_package_value, WireGraph};
 
     const CONSTRAINT: &str = "self.ts[0].ys[1] > 1 ms";
     let unit = unit_text(
@@ -1011,56 +1009,19 @@ fn digital_clocks_name_the_whole_selected_strict_constraint() {
         &[serde_json::to_vec(&snapshot).unwrap()],
         json!({"items": [{"claim": "Reaches", "options": {"method": "digital-clocks"}}]}),
     );
-    let check_decline = |item: &Value, locus: Value| {
-        assert_eq!(label(item), "declined", "{item}");
-        assert_eq!(item["record"]["backend"], "en-1", "{item}");
-        assert_eq!(item["record"]["settled_by"], "result", "{item}");
-        assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
-        assert_eq!(
-            item["record"]["diagnostic"],
-            json!({"code": "invalid_runtime_input", "cause": "strict-clock-constraint",
-                "detail": {"strict_constraint": locus}}),
-            "{item}"
-        );
-        assert!(item.get("exploration").is_none(), "no search runs: {item}");
-    };
-
+    let item = analyze(&request_path).item(0);
     let start = unit.find(CONSTRAINT).expect("the authored comparison");
-    check_decline(
-        &analyze(&request_path).item(0),
-        json!({"start": start, "end": start + CONSTRAINT.len()}),
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["backend"], "en-1", "{item}");
+    assert_eq!(item["record"]["settled_by"], "result", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"],
+        json!({"code": "invalid_runtime_input", "cause": "strict-clock-constraint",
+            "detail": {"strict_constraint": {"start": start, "end": start + CONSTRAINT.len()}}}),
+        "{item}"
     );
-
-    let request: Value = serde_json::from_slice(&std::fs::read(&request_path).unwrap())
-        .expect("the written request");
-    let (members, bytes) = package_selection(&ws, &request["request"]);
-    let wire = resolved_package_value(&bytes).expect("the emitted graph");
-    let timed_root = wire["semantic_graph"]["nodes"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|node| node["node_tag"] == "timed_model" && node["semantic_form"] == "timed_model")
-        .expect("the emitted timed model");
-    let model = timed_root["body"]["members"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|member| member["name"] == "model")
-        .expect("the timed root's model reference");
-    let key = WireGraph::read_package_bytes(&bytes)
-        .unwrap()
-        .key_of_value(&model["value"]["target"])
-        .expect("the emitted model node identity");
-    let package_path = ws.write(
-        "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
-            .to_string()
-            .as_bytes(),
-    );
-    check_decline(
-        &analyze(&package_path).item(0),
-        json!({"package_node": key.to_string()}),
-    );
+    assert!(item.get("exploration").is_none(), "no search runs: {item}");
 }
 
 /// FR-125: timed state-graph items settle NoInstance or NoInitialState

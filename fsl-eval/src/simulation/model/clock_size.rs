@@ -414,6 +414,10 @@ fn rows(shape: &Value) -> Option<&[Value]> {
     Some(rows.elements())
 }
 
+pub(super) fn record_clock_shape_at(shape: &Value, outer: usize) -> Option<&Value> {
+    rows(shape)?.get(outer)
+}
+
 fn inner_count(
     count: &filament_exact::Integer,
     policy: Option<&dyn KeyPolicy>,
