@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independently reconstruct the exact cells of a native dense plan word.
 
+mod coverage;
+pub(super) mod policies;
+
 use filament_exact::{Cancel, Integer, ObjectReference, Rational, ReservationDenied, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::plan_zone::{JointClockZone};
@@ -16,14 +19,81 @@ use ix_trace_rs::implements;
 
 use crate::certificate::zone::{Zone, ZoneError};
 
-pub(super) struct PlanZones<'s, 'a> {
-    pub(super) system: &'s ModelSystem<'a>,
-    pub(super) cancel: &'s Cancel,
-    pub(super) scale: &'s Integer,
-    pub(super) cut: usize,
+pub(in crate::certificate) struct PlanZones<'s, 'a> {
+    pub(in crate::certificate) system: &'s ModelSystem<'a>,
+    pub(in crate::certificate) cancel: &'s Cancel,
+    pub(in crate::certificate) scale: &'s Integer,
+    pub(in crate::certificate) cut: usize,
+}
+
+pub(in crate::certificate) fn reservation_stop(_: ReservationDenied) -> PolicyStateError {
+    PolicyStateError::NativeKey(ModelKeyError::Denied)
 }
 
 impl PlanZones<'_, '_> {
+    pub(in crate::certificate) fn order_dense(
+        &self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<std::cmp::Ordering, PlanRegionFailure> {
+        fsl_eval::automaton::policy_number(self.system, |mut funding| {
+            left.compare_with_funding(right, &mut funding)
+        }).map_err(Into::into)
+    }
+
+    pub(in crate::certificate) fn add_dense(
+        &self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<Integer, PlanRegionFailure> {
+        self.dense_integer(|admission| left.add_reserved(right, admission))
+    }
+
+    pub(in crate::certificate) fn subtract_dense(
+        &self,
+        left: &Integer,
+        right: &Integer,
+    ) -> Result<Integer, PlanRegionFailure> {
+        self.dense_integer(|admission| left.sub_reserved(right, admission))
+    }
+
+    pub(in crate::certificate) fn divide_dense(
+        &self,
+        value: &Integer,
+        divisor: filament_exact::NonZeroInteger<'_>,
+    ) -> Result<(Integer, Integer), PlanRegionFailure> {
+        fund_plan_matrix(self.system, |admission, _| {
+            value.div_mod_floor_reserved(divisor, admission)
+        })?.map_err(dense_number_stop)
+    }
+
+    fn dense_integer(
+        &self,
+        work: impl FnOnce(&mut dyn fsl_eval::simulation::model::ModelKeyBudget) -> Result<Integer, filament_exact::IntegerReserveError>,
+    ) -> Result<Integer, PlanRegionFailure> {
+        let value = fund_plan_matrix(self.system, |admission, _| work(admission))?
+            .map_err(dense_number_stop)?;
+        fund_plan_matrix(self.system, |admission, _| admission.integer(&value))?
+            .map_err(reservation_stop)?;
+        Ok(value)
+    }
+
+    /// Use the exact scalar event stream for every addition in a dense policy
+    /// clock constraint, including its contradiction check and closure.
+    pub(in crate::certificate) fn constrain_dense(
+        &self,
+        zone: &mut Zone<Integer>,
+        left: usize,
+        right: usize,
+        value: &Integer,
+        strict: bool,
+    ) -> Result<(), PlanRegionFailure> {
+        fund_plan_matrix(self.system, |admission, cancel| {
+            zone.constrain_integer_with_budget(left, right, value, strict, admission, cancel)
+        })?
+        .map_err(|original| PolicyStateError::NativeKey(original).into())
+    }
+
     /// Partition this checker-owned cell at every independently derived cut.
     #[implements("FR-1012-AC-18", "FSpec-FR-808-AC-2")]
     pub(super) fn goal_cells(
@@ -93,11 +163,9 @@ impl PlanZones<'_, '_> {
             match (actual, claimed) {
                 (None, None) => {}
                 (Some((actual, strict)), Some((expected, expected_strict))) if strict == *expected_strict => {
-                    let same = fund_plan_matrix(self.system, |admission, _| {
-                        admission.integer(expected)?;
-                        admission.work(expected.magnitude_bits().min(actual.magnitude_bits()).div_ceil(32).max(1))?;
-                        Ok::<_, filament_exact::ReservationDenied>(actual == *expected)
-                    })?.map_err(reservation_denied)?;
+                    fund_plan_matrix(self.system, |admission, _| admission.integer(expected))?
+                        .map_err(reservation_stop)?;
+                    let same = self.order_dense(&actual, expected)?.is_eq();
                     if !same {
                         return Ok(false);
                     }
@@ -126,7 +194,7 @@ impl PlanZones<'_, '_> {
         Ok(Some((fsl_eval::automaton::plan_clock_ratio(self.system, &value, self.scale)?, strict)))
     }
 
-    fn bound(
+    pub(in crate::certificate) fn bound(
         &self,
         zone: &Zone<Integer>,
         left: usize,
@@ -139,29 +207,6 @@ impl PlanZones<'_, '_> {
         .map_err(shape)
     }
 
-    fn constrain(
-        &mut self,
-        zone: &mut Zone<Integer>,
-        left: usize,
-        right: usize,
-        value: &Integer,
-        strict: bool,
-    ) -> Result<(), PlanRegionFailure> {
-        let cells = zone.dim().checked_mul(zone.dim()).ok_or_else(capacity)?;
-        zone.constrain_with(
-            left,
-            right,
-            value,
-            strict,
-            |zone| {
-                fund_plan_matrix(self.system, |admission, _| admission.work(cells as u64))?
-                    .map_err(reservation_denied)?;
-                self.copy_zone(zone)
-            },
-            shape,
-        )
-    }
-
     /// Re-derive exact representative timestamps and the global lower endpoint
     /// of this complete cell from independently closed integer constraints.
     pub(super) fn witness(
@@ -169,9 +214,10 @@ impl PlanZones<'_, '_> {
         mut zone: Zone<Integer>,
         minimize_elapsed: bool,
     ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
-        let mut scale = self.scale.clone();
+        let mut scale = self.add_dense(self.scale, &Integer::zero())?;
         let (lower, open) = self.bound(&zone, 0, self.cut)?.ok_or_else(broken)?;
-        let endpoint = rational(lower.neg(), &scale)?;
+        let lower = self.subtract_dense(&Integer::zero(), &lower)?;
+        let endpoint = fsl_eval::automaton::plan_clock_ratio(self.system, &lower, &scale)?;
         if minimize_elapsed && self.cut != 0 {
             self.fix_difference(&mut zone, 0, self.cut, &mut scale)?;
         }
@@ -192,44 +238,46 @@ impl PlanZones<'_, '_> {
     ) -> Result<Rational, PlanRegionFailure> {
         self.visit()?;
         let (low, open) = self.bound(zone, earlier, later)?.ok_or_else(broken)?;
-        let low = low.neg();
+        let low = self.subtract_dense(&Integer::zero(), &low)?;
         let value = if open {
-            let grid = low.add(&Integer::one());
+            let grid = self.add_dense(&low, &Integer::one())?;
             let high = match self.bound(zone, later, earlier)? {
-                Some((high, _)) => grid.min(high),
-                None => grid,
+                Some((high, _)) if self.order_dense(&high, &grid)?.is_lt() => high,
+                _ => grid,
             };
-            let sum = low.add(&high);
+            let sum = self.add_dense(&low, &high)?;
             let two = Integer::from(2_u64);
             if sum.is_even() {
-                sum.exact_div(
-                    filament_exact::NonZeroInteger::try_from(&two).map_err(|_| broken())?,
-                )
+                let divisor = filament_exact::NonZeroInteger::try_from(&two).map_err(|_| broken())?;
+                self.divide_dense(&sum, divisor)?.0
             } else {
-                zone.double_scale(|next| {
-                    fund_plan_matrix(self.system, |admission, _| {
-                        admission.work(1)?;
-                        admission.integer(next)
-                    })?
-                    .map_err(reservation_denied)
-                })?;
-                *scale = scale.mul(&two);
+                fund_plan_matrix(self.system, |admission, cancel| {
+                    zone.double_scale(admission, cancel)
+                })?.map_err(PolicyStateError::NativeKey)?;
+                *scale = self.add_dense(scale, scale)?;
                 sum
             }
         } else {
             low
         };
-        self.constrain(zone, later, earlier, &value, false)?;
-        self.constrain(zone, earlier, later, &value.neg(), false)?;
+        let opposite = self.subtract_dense(&Integer::zero(), &value)?;
+        self.constrain_dense(zone, later, earlier, &value, false)?;
+        self.constrain_dense(zone, earlier, later, &opposite, false)?;
         if zone.is_empty() {
             return Err(broken());
         }
-        rational(value, scale)
+        Ok(fsl_eval::automaton::plan_clock_ratio(self.system, &value, scale)?)
     }
 }
 
-fn rational(value: Integer, scale: &Integer) -> Result<Rational, PlanRegionFailure> {
-    Rational::new(value, scale.clone()).map_err(|_| broken())
+pub(in crate::certificate) fn dense_number_stop(
+    original: filament_exact::IntegerReserveError,
+) -> PlanRegionFailure {
+    match original {
+        filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid.into(),
+        filament_exact::IntegerReserveError::Allocation { requested } =>
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation { requested }).into(),
+    }
 }
 
 impl JointClockZone for PlanZones<'_, '_> {
@@ -243,7 +291,7 @@ impl JointClockZone for PlanZones<'_, '_> {
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
         fund_plan_matrix(self.system, |admission, _| admission.work(1))?
-            .map_err(reservation_denied)?;
+            .map_err(reservation_stop)?;
         Ok(())
     }
 
@@ -270,22 +318,18 @@ impl JointClockZone for PlanZones<'_, '_> {
         let (left, right, value) =
             plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
         let (left, right, value) = if reversed {
-            (right, left, value.neg())
+            (right, left, self.subtract_dense(&Integer::zero(), &value)?)
         } else {
             (left, right, value)
         };
         let mut refined = self.copy_zone(zone)?;
-        self.constrain(&mut refined, left, right, &value, strict)?;
+        self.constrain_dense(&mut refined, left, right, &value, strict)?;
         Ok((!refined.is_empty()).then_some(refined))
     }
 }
 
 
 #[implements("FR-1012-AC-19", "FR-1051")]
-fn reservation_denied(ReservationDenied: ReservationDenied) -> PolicyStateError {
-    PolicyStateError::NativeKey(ModelKeyError::Denied)
-}
-
 fn capacity() -> PlanRegionFailure {
     PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity {
         requested: usize::MAX,
@@ -306,9 +350,9 @@ fn broken() -> PlanRegionFailure {
 
 /// Native model cells at one cut, before any policy reads a state or capture.
 pub(super) struct Regions {
-    scale: Integer,
-    cut: usize,
-    phases: Vec<Zone<Integer>>,
+    pub(super) scale: Integer,
+    pub(super) cut: usize,
+    pub(super) phases: Vec<Zone<Integer>>,
 }
 
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
@@ -319,6 +363,7 @@ pub(super) fn native_regions<'a, 'state>(
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     goals: &[(bool, Rational)],
+    policy_bounds: impl IntoIterator<Item = &'a Rational>,
 ) -> Result<Option<Regions>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
@@ -341,7 +386,8 @@ pub(super) fn native_regions<'a, 'state>(
     let Some(initial) = matched else {
         return Ok(None);
     };
-    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
+    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound)
+        .chain(policy_bounds.into_iter().map(|bound| &*bound)))?;
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,

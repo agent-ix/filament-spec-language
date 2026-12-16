@@ -261,6 +261,13 @@ impl PlanView<'_> {
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Debug)]
 pub enum RuleStop {
+    /// A selected timed clause refused its original native translation layout.
+    UnsupportedTimedPolicy {
+        /// The policy's ordinal in the request.
+        ordinal: usize,
+        /// The original unsupported operator shape or clock layout.
+        form: fsl_eval::automaton::AutomatonError,
+    },
     /// The original temporal refusal, without string projection or cancellation.
     Temporal(fsl_eval::temporal::TemporalRefusal),
     /// The original native atom refusal, without reducing it to policy false.
@@ -338,7 +345,11 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
-        Self::NativePolicy(original)
+        match original {
+            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::PolicyStateError::NativeCopy(original) => Self::NativeCopy(original),
+            other => Self::NativePolicy(other),
+        }
     }
 }
 

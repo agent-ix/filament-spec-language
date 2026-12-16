@@ -78,6 +78,33 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<Vec<(bool, Rational)>, RuleStop> {
         rules.timed_goal_bounds()
     }
+    fn dense_policy_bounds<'s>(
+        &self,
+        rules: &'s CheckedPlanReader<'a, T>,
+    ) -> impl Iterator<Item = &'s Rational> {
+        rules.dense_policy_bounds()
+    }
+    fn is_dense_policy(&self, rules: &CheckedPlanReader<'a, T>, policy: usize) -> bool {
+        rules.is_dense_policy(policy)
+    }
+    fn dense_policy_instances(
+        &self,
+        rules: &mut CheckedPlanReader<'a, T>,
+        policy: usize,
+    ) -> Result<usize, RuleStop> {
+        rules.dense_policy_instances(policy)
+    }
+    fn dense_policy_words<'r>(
+        &self,
+        rules: &'r mut CheckedPlanReader<'a, T>,
+        policy: usize,
+        instance: usize,
+        history: &[&ModelSimState],
+        state_limit: u64,
+        prefix: bool,
+    ) -> Result<(&'r mut fsl_eval::automaton::TimedClaim, Vec<Vec<fsl_eval::automaton::Letter>>), RuleStop> {
+        rules.dense_policy_words(policy, instance, history, state_limit, prefix)
+    }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
     }
@@ -339,8 +366,8 @@ pub(crate) fn stop_cause(
         )) => PlanStopCause::LimitReached {
             limit: limit_kind.as_str(), value: limit, setting: format!("accounting.{}", limit_kind.as_str()),
         },
-        RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
-            PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
+        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(stop)),
         )),
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::MaxClocks { max_clocks }) => {
             let limit = fsl_replay::ModelCheckLimit::MaxClocks;

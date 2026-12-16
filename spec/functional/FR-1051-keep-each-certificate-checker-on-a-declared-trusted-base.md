@@ -537,7 +537,7 @@ evaluation stops:
 - `fsl_eval::automaton::policy::PolicyState` — represents one checker-owned policy monitor state.
 - `fsl_eval::automaton::policy::PolicyStateError` — carries typed policy-evaluation refusals.
 - `fsl_eval::automaton::policy::StepPolicy` — describes a supported policy compiled from the checked temporal clause.
-- `fsl_eval::automaton::policy_native::PolicyTraceIndex` — holds only the invoking reader's copied states.
+- `fsl_eval::automaton::policy_native::PolicyTraceIndex` — indexes only the invoking reader's copied state keys and original timestamps.
 - `fsl_eval::value::expression::evaluate::plan_nodes::PlanNode` and `fsl_eval::value::expression::plan_terms::PlanTerms` — borrow original checked bodies or authenticated native reader terms.
 - `fsl_eval::value::expression::TemporalUseFailure` — retains an original predicate-use refusal.
 
@@ -558,9 +558,11 @@ outcomes. They do not read producer search state or process-global state:
 The invoking reader's own copies, storage and scalar operations use its
 original ledger. A refused charge retains the original denial.
 
+- `fsl_eval::automaton::policy_native::append_policy_stamp` — appends the caller's original timestamp under its storage allowance.
 - `fsl_eval::automaton::policy_native::append_policy_state` — appends the supplied state under the original storage allowance.
 - `fsl_eval::automaton::policy_native::copy_policy_delay` — copies an original exact delay under that allowance.
 - `fsl_eval::automaton::policy_native::copy_policy_integer` — copies an original integer under that allowance.
+- `fsl_eval::automaton::policy_native::copy_policy_stamps` — copies the caller's original timestamp word under its allowance.
 - `fsl_eval::automaton::policy_native::copy_policy_trace` — copies the invoking reader's original trace prefix.
 - `fsl_eval::automaton::policy_native::fund_plan_matrix` — lends the original native ledger for primitive matrix operations.
 - `fsl_eval::automaton::policy_native::grow_policy_storage` — admits the original requested storage before growth.
@@ -568,13 +570,14 @@ original ledger. A refused charge retains the original denial.
 - `fsl_eval::automaton::policy_native::retain_policy_trace` — retains that reader's original trace on its current ledger.
 
 Four operations borrow the original checked time data and convert exact
-coordinates. Four read original model state and invocation data. The
+coordinates. Five read original model state and invocation data. The
 checker obtains all inputs from its own subject.
 
 - `fsl_eval::automaton::policy_native::plan_clock_bound` — expresses an exact time comparison in the active coordinate system.
 - `fsl_eval::automaton::policy_native::plan_clock_scale` — reads the exact coordinate scale from original clock bounds.
 - `fsl_eval::automaton::policy_native::plan_clock_ratio` — expresses an original integer coordinate on its exact scale.
 - `fsl_eval::automaton::policy_native::policy_tick_duration` — reads the admitted operation's original tick duration.
+- `fsl_eval::automaton::policy_native::policy_plan_quiescence` — checks whether the caller's original final state admits idle continuation.
 - `fsl_eval::automaton::policy_native::policy_states_equal` — compares original admitted model states.
 - `fsl_eval::automaton::policy_native::policy_timed_initial` — reads original native initial states and clocks.
 - `fsl_eval::automaton::policy_native::retain_complete_plan_actions` — retains the original native invocation distributions.
@@ -798,6 +801,11 @@ these selections again in its actual subject.
   `control`, and `Guard::alternatives` in
   `fsl_eval::simulation::model::task_automaton`, return only their held
   members or references; no other task guard method is admitted.
+  The exact C-3 accessors on
+  `fsl_eval::simulation::model::PreparedClauseLetters` are `source` and
+  `package_capture_atoms`. They return the held original clause occurrence
+  and the held package indices whose authenticated Holds use binds a
+  capture. The counted checker selects and evaluates its own letters.
   The exact C-3 accessors on
   `model_check::replay::observations::ModelTraceSettlement` are
   `observation` and `into_observation`; those on `ModelTraceReplayResult`

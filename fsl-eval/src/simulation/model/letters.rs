@@ -151,6 +151,16 @@ impl<'a> PreparedClauseLetters<'_, 'a> {
         self.node.clause()
     }
 
+    /// The authenticated clause occurrence used in this preparation.
+    pub fn source(&self) -> ClauseSource<'_> {
+        self.node
+    }
+
+    /// Authenticated package indices whose Holds bind a capture.
+    pub fn package_capture_atoms(&self) -> &[usize] {
+        &self.capture_atoms
+    }
+
     /// Read with fresh transient state, borrowing only this checked preparation.
     #[must_use]
     #[implements("FSpec-FR-803-AC-3")]

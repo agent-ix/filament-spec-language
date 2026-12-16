@@ -11,6 +11,7 @@ use fsl_eval::simulation::model::{
     Action, Draw, ModelSimState, ModelSystem, PlanRegionFailure, ScheduledIdentity,
     SharedClauseOutcome, TimedSystem,
 };
+use fsl_eval::automaton::{Letter, TimedClaim};
 use fsl_replay_base::plan_certificate_transport::CertificateStep;
 use ix_trace_rs::implements;
 
@@ -81,6 +82,30 @@ pub trait PlanOperations<R> {
     /// Exact comparisons that separate the goal's continuous truth cells.
     fn timed_goal_bounds(&self, _rules: &R) -> Result<Vec<(bool, Rational)>, Self::Stop> {
         Ok(Vec::new())
+    }
+    /// The original policy endpoints included in the producer's dense scale.
+    fn dense_policy_bounds<'s>(&self, _rules: &'s R) -> impl Iterator<Item = &'s Rational> {
+        std::iter::empty()
+    }
+    /// Whether this policy is decided over the dense idle product.
+    fn is_dense_policy(&self, _rules: &R, _policy: usize) -> bool {
+        false
+    }
+    /// Number of original ordered instances for the dense policy.
+    fn dense_policy_instances(&self, _rules: &mut R, _policy: usize) -> Result<usize, Self::Stop> {
+        Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
+    }
+    /// Read the dense producer negation and original letters for one instance.
+    fn dense_policy_words<'r>(
+        &self,
+        _rules: &'r mut R,
+        _policy: usize,
+        _instance: usize,
+        _history: &[&ModelSimState],
+        _state_limit: u64,
+        _prefix: bool,
+    ) -> Result<(&'r mut TimedClaim, Vec<Vec<Letter>>), Self::Stop> {
+        Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
     /// Read the original native receiver and argument values of a step.
     fn native_values<'s>(

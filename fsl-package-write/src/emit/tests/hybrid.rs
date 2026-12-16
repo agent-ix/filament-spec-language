@@ -1187,8 +1187,8 @@ fn a_hybrid_claim_has_one_name_row_and_no_binding() {
 }
 
 /// FR-447-AC-18: equal hybrid clause bodies share their temporal node while
-/// retaining one name row at each claim occurrence.
-#[trace("FR-447-AC-18")]
+/// retaining the name and population authority of each claim occurrence.
+#[trace("FR-447-AC-18", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
 #[test]
 fn equal_hybrid_claim_bodies_keep_both_occurrence_names() {
     let declarations = format!(
@@ -1211,15 +1211,33 @@ fn equal_hybrid_claim_bodies_keep_both_occurrence_names() {
     assert_ne!(first.claim.ordinal(), second.claim.ordinal());
     let rows = wire["temporal_clause_names"].as_array().expect("name rows");
     assert_eq!(rows.len(), 2);
+    let term_data = &wire["checked_term_data"];
+    let domains = term_data["clause_population_domains"]
+        .as_array()
+        .expect("hybrid clause census rows");
+    let bounds = term_data["clause_population_bounds"]
+        .as_array()
+        .expect("hybrid clause bounds rows");
+    assert_eq!(domains.len(), 2);
+    assert_eq!(bounds.len(), 2);
     let mut expected = vec![
         (first.claim.ordinal(), "First"),
         (second.claim.ordinal(), "Second"),
     ];
     expected.sort_by_key(|(ordinal, _)| *ordinal);
-    for (row, (ordinal, name)) in rows.iter().zip(expected) {
+    for (at, (row, (ordinal, name))) in rows.iter().zip(expected).enumerate() {
         assert_eq!(row["declaration"], clause["node_id"]);
         assert_eq!(row["occurrence"].as_u64(), Some(ordinal));
         assert_eq!(row["name"], name);
+        let occurrence = json!({"role": "claim", "ordinal": ordinal});
+        assert_eq!(
+            domains[at],
+            json!({"clause": clause["node_id"], "occurrence": occurrence, "domains": []})
+        );
+        assert_eq!(
+            bounds[at],
+            json!({"clause": clause["node_id"], "occurrence": occurrence, "bounds": []})
+        );
     }
     assert!(wire.get("temporal_bindings").is_none());
     admitted(&emission);
