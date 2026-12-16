@@ -347,41 +347,60 @@ fn finite_generated_roots_consume_no_value_bound() {
     });
 }
 
+fn gauge_program(upper_bound: u8) -> String {
+    PROGRAM.replacen(
+        "temporal Reaches",
+        &format!(
+            r#"dimension Length;
+unit metre : Length = rational(1, 1);
+object Gauge {{
+    amount: Quantity<metre>[1 metre, {upper_bound} metre];
+    population gauges;
+    operation inspect();
+}}
+pre OnlyUnitAmount using v on Gauge::inspect {{ self.amount = 1 metre }}
+temporal Reaches"#
+        ),
+        1,
+    )
+}
+
+fn gauge_documents(with_integer: bool) -> ModelDocuments {
+    let mut model = widget_model();
+    let widget = widget(&mut model);
+    widget["operations"] = json!([]);
+    if !with_integer {
+        widget["fields"][0]["typeRef"] = json!("ix://filament/native/Boolean");
+    }
+    ModelDocuments::new(serde_json::to_vec(&model).unwrap())
+}
+
+fn gauge_inputs<'a>(
+    documents: &'a ModelDocuments,
+    package: &CheckedPackage,
+    source: &str,
+) -> PlanInputs<'a> {
+    let mut inputs = plan_inputs(documents, Vec::new(), package, source);
+    inputs
+        .bindings
+        .get_mut("tested")
+        .unwrap()
+        .universes
+        .push(PopulationUniverse {
+            population: crate::prob_world::source_population(package, "gauges"),
+            keys: vec!["gauge".into()],
+        });
+    inputs
+}
+
 #[test]
 #[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
 fn generated_bounded_quantity_keeps_its_domain_with_or_without_an_integer_sibling() {
-    let source = PROGRAM.replacen(
-        "temporal Reaches",
-        r#"dimension Length;
-unit metre : Length = rational(1, 1);
-object Gauge {
-    amount: Quantity<metre>[1 metre, 1 metre];
-    population gauges;
-    operation inspect();
-}
-pre OnlyUnitAmount using v on Gauge::inspect { self.amount = 1 metre }
-temporal Reaches"#,
-        1,
-    );
+    let source = gauge_program(1);
     for with_integer in [false, true] {
-        let mut model = widget_model();
-        let widget = widget(&mut model);
-        widget["operations"] = json!([]);
-        if !with_integer {
-            widget["fields"][0]["typeRef"] = json!("ix://filament/native/Boolean");
-        }
-        let documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
+        let documents = gauge_documents(with_integer);
         let package = checked(&source, &documents.packages);
-        let mut inputs = plan_inputs(&documents, Vec::new(), &package, &source);
-        inputs
-            .bindings
-            .get_mut("tested")
-            .unwrap()
-            .universes
-            .push(PopulationUniverse {
-                population: crate::prob_world::source_population(&package, "gauges"),
-                keys: vec!["gauge".into()],
-            });
+        let mut inputs = gauge_inputs(&documents, &package, &source);
         inputs.max_value_bits = with_integer.then_some(1);
         paired(&package, &mut inputs, with_integer, |record| {
             assert!(
@@ -403,6 +422,97 @@ temporal Reaches"#,
                 assert_eq!(record.max_value_bits, None);
             }
         });
+    }
+}
+
+#[test]
+#[trace("FR-753-AC-11", "FR-752-AC-25", "FSpec-FR-824-AC-7")]
+fn distinct_quantity_endpoints_preserve_the_unsupported_generation_root() {
+    use fsl_analyze::analyze::document::PackageRunError;
+    use fsl_semantics::model::domain_package::DomainPackageRecord;
+
+    let source = gauge_program(2);
+    let documents = gauge_documents(false);
+    let package = checked(&source, &documents.packages);
+    let gauge = package
+        .checker_record()
+        .source_packages()
+        .iter()
+        .flat_map(|source| &source.records)
+        .find_map(|record| match record {
+            DomainPackageRecord::ObjectType(gauge)
+                if gauge.key.node.rsplit('/').next() == Some("Gauge") =>
+            {
+                Some(&gauge.key)
+            }
+            _ => None,
+        })
+        .expect("the authored Gauge type is retained");
+    let gauge = fsl_semantics::model::key::model_node_key(
+        &gauge.package,
+        "model",
+        "object_type",
+        &gauge.node,
+    )
+    .expect("the source Gauge has a structural model identity");
+    let plans = emit_verification_plans(&package).expect("the checked plan emits");
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let cancel = Cancel::new();
+    let mut inputs = gauge_inputs(&documents, &package, &source);
+    let assert_root = |error: &ModelBasedTestError| {
+        assert_eq!(
+            error.catalog_code(),
+            CatalogCode::new("unsupported_construct", "expression-form")
+        );
+        let ModelBasedTestError::UnsupportedValueBound { node, path } = error else {
+            panic!("expected the original quantity generation refusal: {error:?}");
+        };
+        assert_eq!(node, &gauge);
+        assert_eq!(path, &[0, 0]);
+    };
+    for bits in [None, Some(1)] {
+        inputs.max_value_bits = bits;
+        let direct = run_model_based_test(
+            ModelBasedTestInput::Source(ModelCheckInput::source(&package)),
+            &direct_request(&package, &plans[0], &inputs, &limits),
+            &NativeAdmission,
+            &cancel,
+        )
+        .expect_err("a rational interval has no indexed native generator");
+        assert_root(&direct);
+
+        let negotiate = SingleCandidate::default();
+        let outcome = execute_plan(
+            &package,
+            &plans[0],
+            &inputs,
+            &Engines::default(),
+            &negotiate,
+            &limits,
+            &cancel,
+        )
+        .expect("the plan retains the tester's refusal on its step")
+        .into_value();
+        let [(name, step)] = outcome.dispositions.as_slice() else {
+            panic!(
+                "expected one tester disposition: {:?}",
+                outcome.dispositions
+            );
+        };
+        assert_eq!(name, "tested");
+        assert_eq!(step.status, PlanStatus::Unsupported);
+        let Some(PlanResult::PackageRefused {
+            failure: Some(failure),
+            ..
+        }) = &step.result
+        else {
+            panic!("expected the original tester failure: {step:?}");
+        };
+        let PackageRunError::ModelTestPreparation(original) = failure.as_ref() else {
+            panic!("expected the tester's preparation failure: {failure:?}");
+        };
+        assert_root(original);
+        assert!(negotiate.calls.borrow().is_empty());
     }
 }
 
