@@ -802,6 +802,11 @@ these selections again in its actual subject.
   `fsl_eval::simulation::model::task_automaton`, return only their held
   members or references; no other task guard method is admitted.
   The exact C-3 accessors on
+  `fsl_eval::simulation::model::PreparedClauseLetters` are `source` and
+  `package_capture_atoms`. They return the held original clause occurrence
+  and the held package indices whose authenticated Holds use binds a
+  capture. The counted checker selects and evaluates its own letters.
+  The exact C-3 accessors on
   `model_check::replay::observations::ModelTraceSettlement` are
   `observation` and `into_observation`; those on `ModelTraceReplayResult`
   are `settlement`, `hints`, `terminals` and `into_observations` (all in

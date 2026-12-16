@@ -1985,6 +1985,14 @@ fn update_upper(upper: &mut Option<(Rational, bool)>, value: Rational, closed: b
 }
 
 impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
+    fn has_fixed_word_policy(&self) -> bool {
+        self.policies.iter().enumerate().any(|(policy, node)| {
+            self.reads_policy_time(policy)
+                || (node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+                    && crate::certificate::automaton::plan_event_window(node.clause()).is_none())
+        })
+    }
+
     fn dense_policy_bounds(&self) -> impl Iterator<Item = &Rational> {
         use filament_checked::model::temporal::{CheckedInterval, FormulaNode};
         self.policies.iter().flat_map(|node| {
@@ -2026,6 +2034,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         instance: usize,
         states: &[&ModelSimState],
         cell: &crate::certificate::zone::Zone<Integer>,
+        prefix: bool,
     ) -> Result<Vec<crate::certificate::zone::Zone<Integer>>, RuleStop> {
         let cached = self.policy_instances.take().ok_or(PolicyStateError::Invalid)?;
         let result = (|| {
@@ -2033,12 +2042,15 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 .ok_or(PolicyStateError::Invalid)?;
             let node = self.policies.get(policy).copied().ok_or(PolicyStateError::Invalid)?;
             let prepared = self.prepared_policy_letters(policy, node)?;
-            let result = crate::certificate::automaton::dense_plan::bad_schedules(owner, &prepared, instance, states, cell);
+            let result = crate::certificate::automaton::dense_plan::bad_schedules(owner, &prepared, instance, states, cell, prefix);
             self.policy_letters[policy] = Some(prepared);
             result
         })();
         self.policy_instances = Some(cached);
-        result.map_err(|stop| self.policy_temporal_stop(stop))
+        match result {
+            Err(RuleStop::TemporalOutcome(fsl_eval::temporal::TemporalOutcome::Undefined(_))) if prefix => Ok(Vec::new()),
+            result => result.map_err(|stop| self.policy_temporal_stop(stop)),
+        }
     }
 
     fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {

@@ -250,6 +250,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
         instance: usize,
         states: &[&ModelSimState],
         maximum: u64,
+        prefix: bool,
     ) -> Result<(&mut TimedClaim, Vec<Vec<Letter>>), RuleStop> {
         if !self.is_dense_policy(policy) {
             return Err(self.policy_stop(PolicyStateError::Invalid));
@@ -270,10 +271,17 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 .get(policy)
                 .copied()
                 .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
-            let letters = self.prepared_policy_letters(policy, node)?;
             let negation = self
                 .timed_policies
                 .as_ref()
+                .and_then(|prepared| prepared.programs.get(policy))
+                .and_then(Option::as_ref)
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+            if prefix && !negation.is_plan_safety() {
+                return Ok(Vec::new());
+            }
+            let letters = self.prepared_policy_letters(policy, node)?;
+            let negation = self.timed_policies.as_ref()
                 .and_then(|prepared| prepared.programs.get(policy))
                 .and_then(Option::as_ref)
                 .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
@@ -286,7 +294,10 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 &mut self.system.evaluation_meter(),
             );
             self.policy_letters[policy] = Some(letters);
-            result
+            match result {
+                Err(RuleStop::TemporalOutcome(fsl_eval::temporal::TemporalOutcome::Undefined(_))) if prefix => Ok(Vec::new()),
+                result => result,
+            }
         })();
         self.policy_instances = Some(cached);
         let words = result?;

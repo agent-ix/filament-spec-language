@@ -101,8 +101,9 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
         instance: usize,
         history: &[&ModelSimState],
         state_limit: u64,
+        prefix: bool,
     ) -> Result<(&'r mut fsl_eval::automaton::TimedClaim, Vec<Vec<fsl_eval::automaton::Letter>>), RuleStop> {
-        rules.dense_policy_words(policy, instance, history, state_limit)
+        rules.dense_policy_words(policy, instance, history, state_limit, prefix)
     }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()

@@ -36,14 +36,25 @@ pub(in crate::certificate) fn bad_schedules(
     instance: &ModelInstance,
     states: &[&ModelSimState],
     schedules: &Zone<Integer>,
+    prefix: bool,
 ) -> Result<Vec<Zone<Integer>>, RuleStop> {
-    if states.len() != schedules.dim() || states.is_empty() {
+    if states.is_empty() || states.len() > schedules.dim() || (!prefix && states.len() != schedules.dim()) {
         return Err(PolicyStateError::Invalid.into());
     }
     let mut program = layout::compile(prepared.clause(), owner)?;
+    if prefix {
+        for expression in &program.expressions {
+            owner.visit()?;
+            if let layout::Formula::Future { until: false, layout, .. } = expression {
+                if layout.boundary.as_ref().is_none_or(|window| window.upper.is_none()) {
+                    return Ok(Vec::new());
+                }
+            }
+        }
+    }
     let system = owner.system;
     let mut result = Vec::new();
-    let bound = owner.add_dense(&program.maximum, &Integer::zero())?;
+    let bound = (!prefix).then(|| owner.add_dense(&program.maximum, &Integer::zero())).transpose()?;
     for (index, &state) in states.iter().enumerate() {
         if index != 0 && !program.each {
             break;
@@ -75,7 +86,7 @@ pub(in crate::certificate) fn bad_schedules(
         let letters = word(owner, &program, &reader, instance, states, index, &values)?;
         let initial = program.initial(owner)?;
         let bad =
-            product::violating_word(owner, &mut program, initial, &letters, schedules, &bound)?;
+            product::violating_word(owner, &mut program, initial, &letters, schedules, bound.as_ref())?;
         owner.reserve(&mut result, bad.len())?;
         result.extend(bad);
     }

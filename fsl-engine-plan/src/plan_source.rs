@@ -103,6 +103,7 @@ pub trait PlanOperations<R> {
         _instance: usize,
         _history: &[&ModelSimState],
         _state_limit: u64,
+        _prefix: bool,
     ) -> Result<(&'r mut TimedClaim, Vec<Vec<Letter>>), Self::Stop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }

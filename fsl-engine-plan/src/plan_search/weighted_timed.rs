@@ -345,7 +345,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     .weighted_timing
                     .as_ref()
                     .ok_or_else(|| translated(broken().into()))?;
-                let cells = timing
+                timing
                     .advance(
                         timed,
                         self.request.cancel,
@@ -354,23 +354,29 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         &scheduled,
                         None,
                     )
-                    .map_err(translated)?;
-                let mut retained = Vec::new();
-                grow_policy_storage(&mut retained, cells.len(), &mut system.evaluation_meter())
-                    .map_err(|stop| translated(stop.into()))?;
-                for cell in cells {
-                    let claim = timing
-                        .evidence(timed, self.request.cancel, &cell)
-                        .map_err(translated)?;
-                    retained.push((cell, claim));
-                }
-                retained
+                    .map_err(translated)?
             };
             let key = self
                 .ops
                 .step_key(self.rules, &step)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
-            for (cell, claim) in variants {
+            for cell in variants {
+                if self.has_dense_policies() {
+                    let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
+                    let regions = timing.goal_regions(system, self.request.cancel, &cell).map_err(translated)?;
+                    let words = super::dense_policies::weighted_histories(system, &cell.support)
+                        .map_err(translated)?;
+                    let mut parents = words;
+                    for history in &mut parents {
+                        history.pop();
+                    }
+                    if !self.dense_prefix_viable(&regions, &parents, None)? {
+                        continue;
+                    }
+                }
+                let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
+                let timed = self.ops.dense_timed_system(self.rules).ok_or_else(|| translated(broken().into()))?;
+                let claim = timing.evidence(timed, self.request.cancel, &cell).map_err(translated)?;
                 self.charge(super::PlanLimit::MaxWork)?;
                 let scenarios =
                     project_support(system, &self.nodes[parent].scenarios, &cell.support)

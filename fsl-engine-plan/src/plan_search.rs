@@ -771,6 +771,15 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
         for policy in 0..self.ops.policy_count(self.rules) {
             self.charge(PlanLimit::MaxWork)?;
+            if self.ops.is_dense_policy(self.rules, policy) {
+                let states = std::slice::from_ref(&start);
+                let Some(regions) = self.native_word_regions(states, &[], &[])? else {
+                    return Ok(());
+                };
+                if !self.dense_prefix_viable(&regions, &[vec![&start]], Some(policy))? {
+                    return Ok(());
+                }
+            }
             match self
                 .ops
                 .policy_start(self.rules, policy, &start)
@@ -1426,6 +1435,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let Some(regions) = self.native_word_regions(&states, &steps, &bounds)? else {
                 return Ok(());
             };
+            if self.has_dense_policies() {
+                let parent = dense_policies::history(self.system, states[..states.len() - 1].iter())
+                    .map_err(|original| Stop::Cause(self.ops.timed_region_stop(original)))?;
+                if !self.dense_prefix_viable(&regions, &[parent], None)? {
+                    return Ok(());
+                }
+            }
             Some(regions)
         } else {
             None
@@ -1468,6 +1484,13 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         else {
             return Ok(());
         };
+        let mut viable = None;
+        let mut weighted_regions = None;
+        let mut histories = None;
+        let states = std::cell::OnceCell::new();
+        let ops = self.ops;
+        let convert = |original| Stop::Cause(ops.timed_region_stop(original));
+        let mut next_dense = 0;
         for scenario in &mut scenarios {
             for outcome in &mut scenario.outcomes {
                 if !self.admissible(&outcome.state)? {
@@ -1475,6 +1498,38 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 }
                 for policy in 0..self.ops.policy_count(self.rules) {
                     self.charge(PlanLimit::MaxWork)?;
+                    if policy >= next_dense && self.ops.is_dense_policy(self.rules, policy) {
+                        if histories.is_none() && weighted_regions.is_none() {
+                            if let Some((cell, _)) = &weighted {
+                                let timing = self.weighted_timing.as_ref()
+                                    .ok_or_else(|| convert(fsl_eval::automaton::PolicyStateError::Invalid.into()))?;
+                                let regions = timing.goal_regions(self.system, self.request.cancel, cell).map_err(convert)?;
+                                let words = dense_policies::weighted_histories(self.system, &cell.support).map_err(convert)?;
+                                weighted_regions = Some((regions, words));
+                            } else if dense_regions.is_some() {
+                                let prefix = states.get_or_init(|| self.prefix_with(parent, &step, &state).0);
+                                histories = Some([dense_policies::history(self.system, prefix.iter()).map_err(convert)?]);
+                            }
+                        }
+                        let region = dense_regions.as_ref().zip(histories.as_ref().map(|words| words.as_slice()))
+                            .or_else(|| weighted_regions.as_ref().map(|(regions, words)| (regions, words.as_slice())));
+                        if let Some((regions, words)) = region {
+                            let mut owner = timed_regions::PlanZones { system: self.system, cancel: self.request.cancel, scale: &regions.scale, cut: regions.cut };
+                            let cells = match viable.take() {
+                                Some(cells) => cells,
+                                None => dense_policies::prefix_cells(&mut owner, &regions.phases).map_err(convert)?,
+                            };
+                            let (cells, _) = dense_policies::partition(
+                                &mut owner, self.ops, self.rules, cells, words,
+                                self.request.limits.get(PlanLimit::MaxStates), Some(policy),
+                            ).map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+                            if cells.is_empty() {
+                                return Ok(());
+                            }
+                            viable = Some(cells);
+                            next_dense = policy + 1;
+                        }
+                    }
                     let previous = outcome
                         .monitors
                         .get(policy)
@@ -1870,6 +1925,28 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     }
 
     #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-1", "FSpec-FR-808-AC-3")]
+    fn has_dense_policies(&self) -> bool {
+        (0..self.ops.policy_count(self.rules)).any(|policy| self.ops.is_dense_policy(self.rules, policy))
+    }
+
+    fn dense_prefix_viable(
+        &mut self,
+        regions: &timed_regions::Regions,
+        words: &[Vec<&ModelSimState>],
+        policy: Option<usize>,
+    ) -> Result<bool, Stop<O::Stop, O::Retained>> {
+        let mut owner = timed_regions::PlanZones {
+            system: self.system,
+            cancel: self.request.cancel,
+            scale: &regions.scale,
+            cut: regions.cut,
+        };
+        dense_policies::viable_prefix(
+            &mut owner, self.ops, self.rules, &regions.phases, words,
+            self.request.limits.get(PlanLimit::MaxStates), policy,
+        ).map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))
+    }
+
     fn native_word_regions(
         &self,
         states: &[ModelSimState],

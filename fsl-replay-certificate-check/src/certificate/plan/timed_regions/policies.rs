@@ -16,21 +16,45 @@ type Cell = Zone<Integer>;
 pub(in crate::certificate::plan) fn schedules(
     owner: &mut PlanZones<'_, '_>,
     rules: &mut impl PlanRules,
-    mut undecided: Vec<Cell>,
+    undecided: Vec<Cell>,
     histories: &[Vec<&ModelSimState>],
     minimize: bool,
     claimed: &[TimedCertificateCell],
 ) -> Result<Option<Vec<(Vec<Rational>, Rational, bool)>>, RuleStop> {
+    let (undecided, mut settled) = classify(owner, rules, undecided, histories, None)?;
+    owner.reserve(&mut settled, undecided.len())?;
+    settled.extend(undecided.into_iter().map(|cell| (cell, false)));
+    if !coverage::valid(owner, &settled, claimed)? {
+        return Ok(None);
+    }
+    let mut retained = Vec::new();
+    for (cell, rejects) in settled {
+        if !rejects {
+            let sample = owner.witness(cell, minimize)?;
+            owner.reserve(&mut retained, 1)?;
+            retained.push(sample);
+        }
+    }
+    Ok(Some(retained))
+}
+
+fn classify(
+    owner: &mut PlanZones<'_, '_>,
+    rules: &mut impl PlanRules,
+    mut undecided: Vec<Cell>,
+    histories: &[Vec<&ModelSimState>],
+    prefix_policy: Option<usize>,
+) -> Result<(Vec<Cell>, Vec<(Cell, bool)>), RuleStop> {
     let mut settled = Vec::new();
     for policy in 0..rules.policy_count() {
-        if !rules.is_dense_policy(policy) {
+        if prefix_policy.is_some_and(|selected| selected != policy) || !rules.is_dense_policy(policy) {
             continue;
         }
         for history in histories {
             if undecided.is_empty() {
                 break;
             }
-            if !rules.dense_policy_quiescent(history)? {
+            if prefix_policy.is_none() && !rules.dense_policy_quiescent(history)? {
                 owner.reserve(&mut settled, undecided.len())?;
                 settled.extend(undecided.drain(..).map(|cell| (cell, true)));
                 break;
@@ -41,7 +65,7 @@ pub(in crate::certificate::plan) fn schedules(
                     let mut remaining = Vec::new();
                     owner.reserve(&mut remaining, 1)?;
                     let violations =
-                        rules.dense_policy_bad(owner, policy, instance, history, &cell)?;
+                        rules.dense_policy_bad(owner, policy, instance, history, &cell, prefix_policy.is_some())?;
                     remaining.push(cell);
                     for violation in violations {
                         let mut outside = Vec::new();
@@ -65,20 +89,54 @@ pub(in crate::certificate::plan) fn schedules(
             }
         }
     }
-    owner.reserve(&mut settled, undecided.len())?;
-    settled.extend(undecided.into_iter().map(|cell| (cell, false)));
-    if !coverage::valid(owner, &settled, claimed)? {
-        return Ok(None);
-    }
-    let mut retained = Vec::new();
-    for (cell, rejects) in settled {
-        if !rejects {
-            let sample = owner.witness(cell, minimize)?;
-            owner.reserve(&mut retained, 1)?;
-            retained.push(sample);
+    Ok((undecided, settled))
+}
+
+pub(in crate::certificate::plan) fn viable_prefix(
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+    rules: &mut impl PlanRules,
+    regions: &Regions,
+    histories: &[Vec<&ModelSimState>],
+    policy: Option<usize>,
+) -> Result<bool, RuleStop> {
+    let mut viable = None;
+    for index in 0..rules.policy_count() {
+        if policy.is_some_and(|selected| selected != index) || !rules.is_dense_policy(index) {
+            continue;
+        }
+        if !advance_prefix(system, cancel, rules, regions, histories, index, &mut viable)? {
+            return Ok(false);
         }
     }
-    Ok(Some(retained))
+    Ok(!regions.phases.is_empty())
+}
+
+pub(in crate::certificate::plan) fn advance_prefix(
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+    rules: &mut impl PlanRules,
+    regions: &Regions,
+    histories: &[Vec<&ModelSimState>],
+    index: usize,
+    viable: &mut Option<Vec<Cell>>,
+) -> Result<bool, RuleStop> {
+    let mut owner = PlanZones { system, cancel, scale: &regions.scale, cut: regions.cut };
+    let input = match viable.take() {
+        Some(cells) => cells,
+        None => {
+            let mut cells = Vec::new();
+            owner.reserve(&mut cells, regions.phases.len())?;
+            for cell in &regions.phases {
+                cells.push(owner.copy_zone(cell)?);
+            }
+            cells
+        }
+    };
+    let (cells, _) = classify(&mut owner, rules, input, histories, Some(index))?;
+    let any = !cells.is_empty();
+    *viable = Some(cells);
+    Ok(any)
 }
 
 use filament_exact::Cancel;

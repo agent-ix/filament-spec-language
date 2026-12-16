@@ -6832,3 +6832,149 @@ fn dense_policy_preparation_uses_the_current_request_ledger() {
     cancel.cancel(CancelCause::Deadline);
     assert!(matches!(reader.has_empty_policy_instance(), Err(RuleStop::Cancelled(CancelCause::Deadline))));
 }
+
+#[test]
+#[trace("FR-1012-AC-23")]
+fn independent_tick_checker_rejects_forged_wins_at_wrong_ticks_and_activations() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/native-plan";
+        object Counter {
+            number: Int[0,3];
+            operation work() modifies self.number { pre Work { self.number = 0 }; post Worked { self.number = 2 }; }
+            operation tick() modifies self.number { pre Tick { self.number = 2 }; post Ticked { self.number = 3 }; }
+        }
+        population counters: Counter;"#;
+    let captured = "capture e: Boolean = q.number = 2; once[2 ms,2 ms] holds((c.number = 2) = e)";
+    let tick = ("filament.temporal.timed/v1", "model-time");
+    let word = |activation, formula| model_world::Clause { activation, formula };
+    for (length, clauses, rejection) in [
+        (0, [word("on origin", "eventually[2 ms,2 ms] holds(c.number = 0)"),
+             word("on origin", "eventually[1 ms,1 ms] holds(c.number = 0)")], CertificateRule::Goal),
+        (2, [word("on each (q: M::Counter) when (q.number = 3)", captured),
+             word("on each (q: M::Counter) when (q.number >= 2)", captured)], CertificateRule::Closure),
+    ] {
+        let world = native_plan_world_with_clock(
+            model,
+            &format!("dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::tick period 2 ms unit ms; type Lengths = Int[{length},{length}]; synthesis Reach using planProfile grammar M::Counter domain Lengths satisfies {{ true }};"),
+            tick,
+            &clauses,
+            &[("c", json!({"number":{"integer":"0"}}))],
+        );
+        let synthesis = &world.package.checker_record().syntheses()[0];
+        let policies = world.package.checked().temporal_clauses();
+        let supplied = &policies[0];
+        for (checked, expected) in [(&policies[0], None), (&policies[1], Some(rejection))] {
+            let system = world_system(&world);
+            let policy = [checked];
+            let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policy);
+            let mut checker = CheckedPackagePlanCertificateChecker::new(
+                fsl_replay::checked_subject(&world.subject_populations(&[("counters", &["c"])], UNLIMITED).simulation, Vec::new()).unwrap(),
+                fsl_replay::PlanCertificateSelection::Source(selection),
+                checker_stop_cause,
+                fsl_replay::check_plan_certificate,
+            );
+            let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(&world.package, synthesis, &system, vec![supplied], UNLIMITED).unwrap();
+            let result = search(&system, &mut rules, &NativePlanOperations, &mut checker, PlanSearchRequest {
+                lengths: PlanLengths::new(length, length).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            }).unwrap();
+            assert!(result.plan.is_some(), "the producer supplied the genuine sibling witness: {result:?}");
+            let outcome = result.certificate.expect("actual independent certificate verdict").outcome;
+            match expected {
+                None => assert_eq!(outcome, CertificateOutcome::Accepted),
+                Some(expected) => assert_eq!(outcome, CertificateOutcome::Rejected { rule: expected, entry: 0 }),
+            }
+        }
+    }
+}
+
+#[test]
+fn native_tick_word_funds_the_original_allocation_prefix() {
+    use filament_exact::{ChargePoint, LimitKind};
+    use fsl_eval::simulation::model::{read_prepared_tick_plan_clause, ClauseSource};
+    use fsl_eval::temporal::{TemporalOutcome, TimedTrace};
+
+    for activation in ["on origin", "on each (q: M::Counter)"] {
+        let world = native_plan_world_with_clock(
+            POLICY_DIAMOND_MODEL,
+            "dimension Time; unit ms : Time = rational(1,1); time M tick M::Counter::right period 2 ms unit ms; type Lengths = Int[0,0]; synthesis Reach using planProfile grammar M::Counter domain Lengths satisfies { true };",
+            ("filament.temporal.timed/v1", "model-time"),
+            &[model_world::Clause { activation, formula: "eventually[64 ms,64 ms] true" }],
+            &[("c", json!({"number":{"integer":"0"}}))],
+        );
+        let system = world_system(&world);
+        let clause = &world.package.checked().temporal_clauses()[0];
+        let states = system.try_initial().unwrap();
+        let instances = system.instances_with_meter(&clause.clause().over().1, &mut system.fresh_meter()).unwrap();
+        let letters = system.prepare_plan_clause_letters(ClauseSource::Source(clause), &mut system.fresh_meter()).unwrap();
+        let trace = TimedTrace::lasso(vec![integer(0)], 0, integer(2)).unwrap();
+        let read = || read_prepared_tick_plan_clause::<RuleStop>(&letters, &instances, &states, &trace, &mut system.evaluation_meter()).unwrap();
+
+        system.share_evaluation_meter(UNLIMITED);
+        assert!(matches!(read(), TemporalOutcome::Holds), "{activation}");
+        let (work, exact) = preparation_totals(&system);
+        assert!(exact > 0 && work > 0);
+        system.share_evaluation_meter(ScalarLimits { result_units: exact, ..UNLIMITED });
+        assert!(matches!(read(), TemporalOutcome::Holds), "{activation}");
+        assert_eq!(preparation_totals(&system), (work, exact));
+        for bound in [0, exact - 1] {
+            system.share_evaluation_meter(ScalarLimits { result_units: bound, ..UNLIMITED });
+            let TemporalOutcome::Incomplete(first) = read() else { panic!("{activation} did not deny storage at {bound}") };
+            let (prefix_work, prefix_storage) = preparation_totals(&system);
+            assert_eq!(first.limit_kind, LimitKind::ResultUnits);
+            assert_eq!(first.charge_point, ChargePoint::ModelCandidate);
+            assert_eq!(first.limit, bound);
+            assert_eq!(first.consumed, prefix_storage);
+            assert!(first.consumed + first.next_charge.to_u64().unwrap() > bound);
+            assert!(prefix_work < work);
+        }
+        let cancel = Cancel::new();
+        system.share_evaluation_meter(UNLIMITED);
+        system.cancel_plan_with(&cancel);
+        cancel.cancel(CancelCause::Requested);
+        assert!(matches!(read(), TemporalOutcome::Incomplete(first) if first.consumed == 0));
+        assert_eq!(preparation_totals(&system), (0, 0));
+        assert_eq!(system.plan_cancel_cause(), Some(CancelCause::Requested));
+    }
+}
+
+#[test]
+#[trace("FR-1012-AC-22")]
+fn independent_counted_checker_requires_the_reported_value_to_have_a_goal() {
+    let clock = (model_world::BOUNDED, "model-steps");
+    let world = native_plan_world_with_clock(
+        POLICY_DIAMOND_MODEL,
+        "type Lengths = Int[0,0]; synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };",
+        clock,
+        &[
+            model_world::Clause { activation: "on origin", formula: "eventually[1,1] (holds(c.number = 0) and holds(true))" },
+            model_world::Clause { activation: "on origin", formula: "eventually[1,1] (holds(c.number != 0) and holds(true))" },
+        ],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    let synthesis = &world.package.checker_record().syntheses()[0];
+    let policies = world.package.checked().temporal_clauses();
+    for (checked, expected) in [(&policies[0], CertificateOutcome::Accepted),
+                                (&policies[1], CertificateOutcome::Rejected { rule: CertificateRule::Goal, entry: 0 })] {
+        let system = world_system(&world);
+        let policy = [checked];
+        let selection = fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &policy);
+        let mut checker = CheckedPackagePlanCertificateChecker::new(
+            fsl_replay::checked_subject(&world.subject_populations(&[("counters", &["c"])], UNLIMITED).simulation, Vec::new()).unwrap(),
+            fsl_replay::PlanCertificateSelection::Source(selection),
+            checker_stop_cause,
+            fsl_replay::check_plan_certificate,
+        );
+        let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(&world.package, synthesis, &system, vec![&policies[0]], UNLIMITED).unwrap();
+        let result = search(&system, &mut rules, &NativePlanOperations, &mut checker, PlanSearchRequest {
+            lengths: PlanLengths::new(0, 0).unwrap(),
+            limits: PlanSearchLimits::default(),
+            cancel: &Cancel::new(),
+            fault: None,
+        }).unwrap();
+        assert!(result.plan.is_some(), "the producer supplied the genuine sibling witness: {result:?}");
+        assert_eq!(result.certificate.unwrap().outcome, expected);
+    }
+}

@@ -727,6 +727,100 @@ mod tests {
         );
     }
 
+    #[test]
+    fn wide_tick_endpoint_uses_the_exact_original_storage_and_cancellation() {
+        use filament_exact::{CancelCause, ChargePoint, Integer, LimitKind};
+        use fsl_eval::automaton::{policy_number, PolicyStateError};
+        use crate::certificate::automaton::plan_word::tick_endpoint;
+
+        with_system("", |system, _| {
+            let wide: Integer = "170141183460469231731687303715884105727".parse().unwrap();
+            let integer = |n| Rational::from_integer(n);
+            let endpoint = integer(wide.add(&Integer::from(2_i64)));
+            let period = integer(wide);
+            let scalar = system.meter_limits();
+            system.share_evaluation_meter(scalar);
+            let _ratio = policy_number(system, |mut budget| endpoint.div_with_funding(&period, &mut budget))
+                .unwrap().unwrap();
+            let ratio_storage = system.evaluation_meter().consumed(LimitKind::ResultUnits);
+            system.share_evaluation_meter(scalar);
+            assert_eq!(tick_endpoint(system, &endpoint, &period, true).unwrap(), 2);
+            let exact = system.evaluation_meter().consumed(LimitKind::ResultUnits);
+            assert!(exact > ratio_storage, "floor division allocates beyond forming the ratio");
+
+            system.share_evaluation_meter(ScalarLimits { result_units: exact, ..scalar });
+            assert_eq!(tick_endpoint(system, &endpoint, &period, true).unwrap(), 2);
+            system.share_evaluation_meter(ScalarLimits { result_units: exact - 1, ..scalar });
+            let Err(RuleStop::NativePolicy(PolicyStateError::Accounting(first))) =
+                tick_endpoint(system, &endpoint, &period, true)
+            else {
+                panic!("one short result byte must deny the original division reservation")
+            };
+            assert_eq!(first.limit_kind, LimitKind::ResultUnits);
+            assert_eq!(first.limit, exact - 1);
+            assert_eq!(first.consumed, system.evaluation_meter().consumed(LimitKind::ResultUnits));
+            assert_eq!(first.consumed + first.next_charge.to_u64().unwrap(), exact);
+            assert_eq!(first.charge_point, ChargePoint::ModelCandidate);
+
+            let cancel = Cancel::new();
+            system.share_evaluation_meter(scalar);
+            system.cancel_plan_with(&cancel);
+            cancel.cancel(CancelCause::Requested);
+            assert!(matches!(
+                tick_endpoint(system, &endpoint, &period, true),
+                Err(RuleStop::Cancelled(CancelCause::Requested))
+            ));
+            assert_eq!(system.evaluation_meter().consumed(LimitKind::ResultUnits), 0);
+        });
+    }
+
+
+    #[test]
+    #[trace("FR-1012-AC-22")]
+    fn independent_compound_counted_reader_retains_original_undefined_precedence() {
+        use fsl_eval::simulation::model::{read_prepared_plan_clause, ClauseSource};
+        use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
+        use crate::certificate::automaton::plan_word::{self, PlanClock};
+
+        let profile = "profile positions = \"filament.temporal.event-position.false-extension/v1\";\n";
+        for (activation, formula, expected) in [
+            ("on origin", "always[0,0] (holds(c.value = 1) or holds(q(c.value - 1) >= 0))", "undefined-zero"),
+            ("on origin", "always[0,0] (holds(false) and holds(q(c.value - 1) >= 0))", "undefined-zero"),
+            ("on origin", "always[0,0] (holds(c.value = 1) and holds(q(c.value - 2) >= 0))", "holds"),
+            ("on origin", "always[0,1] (holds(q(c.value - 2) > 0) and holds(true))", "violated"),
+            ("on origin", "always[0,1] (holds(q(c.value - 2) >= 0) and holds(true))", "undefined-one"),
+            ("on origin", "once[1,1] (eventually[1,1] (holds(c.value = 1) or holds(q(c.value - 2) >= 0)))", "undefined-one"),
+            ("on each (q0: M::Counter) when (q0.value < 0)", "capture e: Integer = q(q0.value - 1); always[0,0] (holds(q(c.value - 1) >= 0) or holds(e >= 0))", "undefined-zero"),
+        ] {
+            let authored = format!(
+                "post Advance using v on M::Counter::inc {{ self.value = 2 }}\n\
+                 pre NoDouble using v on M::Counter::double {{ false }}\n\
+                 temporal P using positions over (c: M::Counter) clock \"model-steps\" {activation} {{ {formula} }}\n"
+            );
+            with_system_identity(&authored, Default::default(), profile, |system, initial| {
+                let (_, next) = one_steps(system, &initial).pop().unwrap();
+                let states = [initial, next];
+                let clause = &system.source_package().unwrap().checked().temporal_clauses()[0];
+                let mut meter = system.fresh_meter();
+                let instances = system.instances_with_meter(&clause.clause().over().1, &mut meter).unwrap();
+                let letters = system.prepare_plan_clause_letters(ClauseSource::Source(clause), &mut meter).unwrap();
+                let original = read_prepared_plan_clause::<RuleStop>(&letters, &instances, &states, true, &mut meter).unwrap();
+                let checked = plan_word::read(system, &letters, &instances, &states, PlanClock::Positions, true).unwrap();
+                match (expected, original, checked) {
+                    ("undefined-zero" | "undefined-one", TemporalOutcome::Undefined(original), TemporalOutcome::Undefined(checked)) => {
+                        assert_eq!(original.at, TemporalPosition::new(u64::from(expected == "undefined-one")));
+                        assert_eq!(checked, original);
+                    }
+                    ("holds", TemporalOutcome::Holds, TemporalOutcome::Holds) => {}
+                    ("violated", TemporalOutcome::Violated { at: original }, TemporalOutcome::Violated { at: checked }) => {
+                        assert_eq!(original, TemporalPosition::new(0));
+                        assert_eq!(checked, original);
+                    }
+                    other => panic!("{activation} {formula}: {other:?}"),
+                }
+            });
+        }
+    }
     fn with_system_identity(
         contract: &str,
         identity: filament_semantic_value::identity_limits::IdentityLimits,
@@ -1229,9 +1323,53 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
                 "profile positions = \"filament.temporal.event-position.false-extension/v1\";\n",
                 false,
-                |request, system, initial| check_event_window_routes(request, system, initial, terminal),
+                |request, system, initial| check_event_window_routes(
+                    request, system, initial, terminal, &[
+                        ("Before", PlanCertificateOutcome::Accepted),
+                        ("After", PlanCertificateOutcome::Accepted),
+                        ("Stutter", PlanCertificateOutcome::Rejected { rule: PlanCertificateRule::GoalFree, entry: 1 }),
+                    ],
+                ),
             );
         }
+    }
+
+    #[test]
+    #[trace("FR-1012-AC-22")]
+    fn independent_compound_counted_routes_agree_on_required_undefined_letters() {
+        let declarations = r#"
+            type Lengths = Int[1,1];
+            post Advance using v on M::Counter::inc { self.value = 2 }
+            pre IncEnabled using v on M::Counter::inc { self.value = 1 }
+            pre NoDouble using v on M::Counter::double { false }
+            synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };
+            temporal Masked using positions over (c: M::Counter) clock "model-steps" on origin {
+                always[0,0] (holds(c.value = 1) or holds(q(c.value - 1) >= 0))
+            }
+            temporal Outside using positions over (c: M::Counter) clock "model-steps" on origin {
+                always[0,0] (holds(c.value = 1) and holds(q(c.value - 2) >= 0))
+            }
+            temporal Refuted using positions over (c: M::Counter) clock "model-steps" on origin {
+                always[0,1] (holds(q(c.value - 2) > 0) and holds(true))
+            }
+            temporal Inactive using positions over (c: M::Counter) clock "model-steps"
+                on each (q0: M::Counter) when (q0.value < 0) {
+                capture e: Integer = q(q0.value - 1);
+                always[0,0] (holds(q(c.value - 1) >= 0) or holds(e >= 0))
+            }
+        "#;
+        with_counter_subject(
+            declarations,
+            Default::default(),
+            "profile positions = \"filament.temporal.event-position.false-extension/v1\";\n",
+            false,
+            |request, system, initial| check_event_window_routes(request, system, initial, true, &[
+                ("Masked", PlanCertificateOutcome::Accepted),
+                ("Outside", PlanCertificateOutcome::Rejected { rule: PlanCertificateRule::GoalFree, entry: 1 }),
+                ("Refuted", PlanCertificateOutcome::Rejected { rule: PlanCertificateRule::Initial, entry: 0 }),
+                ("Inactive", PlanCertificateOutcome::Accepted),
+            ]),
+        );
     }
 
     fn check_event_window_routes(
@@ -1239,6 +1377,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
         system: &ModelSystem<'_>,
         initial: ModelSimState,
         terminal: bool,
+        cases: &[(&str, PlanCertificateOutcome)],
     ) {
         use std::sync::{Arc, Mutex};
 
@@ -1337,11 +1476,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
             entry.key.monitors = vec![monitor];
         }
 
-        for (name, expected) in [
-            ("Before", PlanCertificateOutcome::Accepted),
-            ("After", PlanCertificateOutcome::Accepted),
-            ("Stutter", PlanCertificateOutcome::Rejected { rule: PlanCertificateRule::GoalFree, entry: 1 }),
-        ] {
+        for &(name, ref expected) in cases {
             let policy = policy_nodes.iter().find(|node| node.clause().name() == name).unwrap();
             let source_policies = [policy];
             let source_selection = PlanCertificateSelection::Source(
@@ -1371,7 +1506,7 @@ temporal NonReference using positions over (c: Local) clock "events" on origin {
                     cancel: &cancel,
                     plan_value: None,
                 }).unwrap_or_else(|stop| panic!("{route} {name}, terminal={terminal}: {stop:?}"));
-                assert_eq!(checked, expected, "{route} {name}, terminal={terminal}");
+                assert_eq!(&checked, expected, "{route} {name}, terminal={terminal}");
             }
         }
     }

@@ -72,6 +72,19 @@ impl IdleNegation for Program {
         state.marks[set]
     }
 
+    fn completed_witness(&self, state: &Control, owner: &mut PlanZones<'_, '_>) -> Result<bool, Stop> {
+        if !state.started || (self.each && !state.chosen) {
+            return Ok(false);
+        }
+        for (expression, slots) in self.expressions.iter().zip(&state.live) {
+            owner.visit()?;
+            if matches!(expression, Formula::Future { .. }) && !slots.is_empty() {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     fn successors(
         &mut self,
         state: &Control,

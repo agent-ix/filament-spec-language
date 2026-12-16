@@ -38,6 +38,7 @@ pub(super) trait IdleNegation {
     ) -> Result<Self::State, Stop>;
     fn acceptance_sets(&self) -> usize;
     fn accepting(&self, state: &Self::State, set: usize) -> bool;
+    fn completed_witness(&self, state: &Self::State, owner: &mut PlanZones<'_, '_>) -> Result<bool, Stop>;
     fn successors(
         &mut self,
         state: &Self::State,
@@ -485,9 +486,11 @@ pub(super) fn violating_word<S: Eq>(
     initial: S,
     letters: &[Letter],
     timestamps: &Cell,
-    maximum: &Integer,
+    maximum: Option<&Integer>,
 ) -> Result<Vec<Cell>, Stop> {
-    if letters.len() != timestamps.dim() || owner.cut.checked_add(1) != Some(letters.len()) {
+    if letters.is_empty() || timestamps.dim() != owner.cut + 1 || letters.len() > timestamps.dim()
+        || (maximum.is_some() && timestamps.dim() != letters.len())
+    {
         return Err(broken());
     }
     let mut resets = Vec::new();
@@ -537,7 +540,14 @@ pub(super) fn violating_word<S: Eq>(
     }
     let final_letter = *letters.last().ok_or_else(broken)?;
     let mut bad = Vec::new();
-    for branch in &frontier {
+    for branch in frontier {
+        let Some(maximum) = maximum else {
+            if machine.completed_witness(&branch.state, owner)? {
+                owner.reserve(&mut bad, 1)?;
+                bad.push(branch.schedules);
+            }
+            continue;
+        };
         let pieces = violating(
             owner,
             machine,

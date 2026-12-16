@@ -422,9 +422,11 @@ pub(super) fn word_violations(
     native: &mut TimedClaim,
     letters: &[Letter],
     schedules: &Matrix,
-    maximum: &Integer,
+    maximum: Option<&Integer>,
 ) -> Result<Vec<Matrix>, Stop> {
-    if schedules.dim() != letters.len() || letters.len().checked_sub(1) != Some(owner.cut) {
+    if letters.is_empty() || schedules.dim() != owner.cut + 1 || letters.len() > schedules.dim()
+        || (maximum.is_some() && schedules.dim() != letters.len())
+    {
         return Err(broken());
     }
     let final_letter = *letters.last().ok_or_else(broken)?;
@@ -475,6 +477,13 @@ pub(super) fn word_violations(
     }
     let mut result = Vec::new();
     for prefix in frontier {
+        let Some(maximum) = maximum else {
+            if native.refutes_plan_prefix(prefix.state) {
+                owner.reserve(&mut result, 1)?;
+                result.push(prefix.schedules);
+            }
+            continue;
+        };
         let pieces = bad_prefixes(
             owner,
             native,

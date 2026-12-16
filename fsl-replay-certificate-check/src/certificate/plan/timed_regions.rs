@@ -270,7 +270,9 @@ impl PlanZones<'_, '_> {
     }
 }
 
-fn dense_number_stop(original: filament_exact::IntegerReserveError) -> PlanRegionFailure {
+pub(in crate::certificate) fn dense_number_stop(
+    original: filament_exact::IntegerReserveError,
+) -> PlanRegionFailure {
     match original {
         filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid.into(),
         filament_exact::IntegerReserveError::Allocation { requested } =>

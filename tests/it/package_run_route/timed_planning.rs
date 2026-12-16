@@ -1784,3 +1784,219 @@ fn a_dense_policy_reads_every_positive_weighted_word() {
         }
     }
 }
+#[test]
+#[trace("FR-1012-AC-17")]
+fn dense_each_reads_each_instances_captured_prehistory() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            active: Boolean;
+            settled: Boolean;
+            mark: Int[0,1];
+            x: Clock;
+            operation go() modifies self.active, self.done {
+                pre Before { not self.active and not self.settled };
+                post Active { self.active and (self.done = (self.mark = 0)) };
+            }
+            operation settle() modifies self.active, self.settled {
+                pre During { self.active };
+                post Settled { not self.active and self.settled };
+            }
+        }
+        population machines: Machine;"#;
+    let activation = "on each (q: M::Machine) when (q.active)";
+    // Neither post-state can witness its own body. The first instance reads
+    // its false initial value, and the second must read its own true value.
+    let body = "capture e: Boolean = q.mark = 0; once[0 s,2 s] holds(((c.mark = 0) = e) and (c.done = not e))";
+    for (second_initial, expected) in [(true, "optimal"), (false, "infeasible")] {
+        let (directory, unit, models, mut synthesis) = timed_plan_request(model, body, activation, 2);
+        let path = directory.path().join("initial.json");
+        let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let objects = snapshot["populations"][0]["objects"].as_array_mut().unwrap();
+        for (index, object) in objects.iter_mut().enumerate() {
+            object["fields"]["done"] = json!({"boolean": index == 1 && second_initial});
+            object["fields"]["active"] = json!({"boolean":false});
+            object["fields"]["settled"] = json!({"boolean":false});
+        }
+        std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let unit = unit
+            .replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1)
+            .replace("Int[2,2]", "Int[4,4]").replace(
+            "satisfies { true }", "satisfies { Reach.elapsed = 2 s }",
+        ) + r#"
+            pre StartAt using ops on M::Machine::go {
+                (self.mark = 0 and self.x = 1 s) or (self.mark = 1 and self.x = 2 s)
+            }
+            pre SettleAt using ops on M::Machine::settle {
+                (self.mark = 0 and self.x = 1 s) or (self.mark = 1 and self.x = 2 s)
+            }
+            "#;
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, if expected == "optimal" { 0 } else { 10 }, "second initial {second_initial}: {document}");
+            let outcome = &document["synthesis"];
+            assert_eq!(outcome["status"], expected, "second initial {second_initial}: {document}");
+            assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+            if expected == "optimal" {
+                assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
+                assert_eq!(outcome["plan"]["length"], 4, "{document}");
+                let steps = outcome["plan"]["steps"].as_array().unwrap();
+                for (step, operation) in steps.iter().zip(["go", "settle", "go", "settle"]) {
+                    assert_eq!(step["operation"], operation, "{document}");
+                }
+                for (step, delay) in steps.iter().zip(["1", "0", "1", "0"]) {
+                    assert_eq!(step["delay"]["numerator"], delay, "{document}");
+                    assert_eq!(step["delay"]["denominator"], "1", "{document}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_safety_prunes_at_the_first_decisive_model_position() {
+    for (formula, length, work, expected) in [
+        ("always[0 s,1 s] holds(c.done)", 1, 1, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 2, 3, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 1, 100, "optimal"),
+    ] {
+        let model = GO_MODEL.replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;");
+        let (directory, unit, models, mut synthesis) = timed_plan_request(&model, formula, "on origin", 1);
+        let unit = unit.replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        // At 1 s the existing goal has both a boundary and an open region.
+        // Pin the rejecting controls, and leave the viable chamber free.
+        let unit = if work == 3 {
+            unit.replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1)
+                .replace("satisfies { true }", "satisfies { Reach.elapsed = 0 s }")
+                + "\npre AtStart using ops on M::Machine::go { self.x = 0 s }\n"
+        } else { unit };
+        synthesis["limits"] = json!({"max_work":work});
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, if expected == "optimal" { 0 } else { 10 }, "{formula}: {document}");
+            let outcome = &document["synthesis"];
+            assert_eq!(outcome["status"], expected, "{formula}: {document}");
+            assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+            if expected == "infeasible" {
+                assert_eq!(outcome["explored"]["work"], work, "{document}");
+                assert_eq!(outcome["explored"]["states"], 1, "{document}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            mark: Int[0,1];
+            reached: Boolean;
+            x: Clock;
+            operation mark_dirty() modifies self.done {
+                pre Clean { not self.done };
+                post Dirty { self.done };
+            }
+            operation early() modifies self.reached {
+                pre PendingEarly { self.done and not self.reached };
+                post Early { self.reached };
+            }
+            operation late() modifies self.reached {
+                pre PendingLate { self.done and not self.reached };
+                post Late { self.reached };
+            }
+        }
+        population machines: Machine;"#;
+    let formula = "always[0 s,1 s] holds(not c.done)";
+    let (directory, unit, models, mut synthesis) = timed_plan_request(model, formula, "on origin", 1);
+    let initial = directory.path().join("initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&initial).unwrap()).unwrap();
+    snapshot["populations"][0]["objects"][0]["fields"]["reached"] = json!({"boolean":false});
+    std::fs::write(initial, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let unit = unit.replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1)
+        .replace("Int[1,1]", "Int[2,2]")
+        .replace("satisfies { true }", "satisfies { Reach.final.reached }") + r#"
+        pre MarkAt using ops on M::Machine::mark_dirty { self.x <= 2 s }
+        pre EarlyAt using ops on M::Machine::early { self.x <= 1 s }
+        pre LateAt using ops on M::Machine::late { self.x >= 2 s }
+    "#;
+    // Initial policy, three authored trials per expanded node, two admitted
+    // policy updates, one terminal goal and one objective. Early is a raw
+    // trial at the live mark node, with no admitted timed child to update.
+    synthesis["limits"] = json!({"max_work":11});
+    synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    let from_source = run(directory.path(), json!({
+        "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+    }));
+    compile(directory.path(), &unit, json!({"models":models}));
+    assert!(!directory.path().join("unit.native").exists());
+    let from_package = run(directory.path(), json!({
+        "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+    }));
+    for (exit, document) in [from_source, from_package] {
+        assert_eq!(exit, 0, "{document}");
+        let outcome = &document["synthesis"];
+        assert_eq!(outcome["status"], "optimal", "{document}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+        assert_eq!(outcome["explored"]["work"], 11, "{document}");
+        assert_eq!(outcome["explored"]["states"], 3, "{document}");
+        assert_eq!(outcome["plan"]["steps"][0]["operation"], "mark_dirty", "{document}");
+        assert_eq!(outcome["plan"]["steps"][1]["operation"], "late", "{document}");
+    }
+}
+#[test]
+#[trace("FR-1012-AC-17")]
+fn dense_each_cannot_skip_its_final_position_at_one_second() {
+    let model = GO_MODEL.replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;");
+    for body in [
+        "once[2 s,3 s] holds(c.done)",
+        "capture e: Boolean = q.done; once[2 s,3 s] holds(c.done = e)",
+    ] {
+        for (guard, expected) in [("q.done", "infeasible"), ("q.done and q.mark = 1", "optimal")] {
+            let activation = format!("on each (q: M::Machine) when ({guard})");
+            let (directory, unit, models, mut synthesis) = timed_plan_request(&model, body, &activation, 1);
+            let unit = unit.replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1).replace("satisfies { true }", "satisfies { Reach.final.done and Reach.elapsed = 1 s }")
+                + "\npre AtOne using ops on M::Machine::go { self.x = 1 s }\n";
+            synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+            std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+            let from_source = run(directory.path(), json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }));
+            compile(directory.path(), &unit, json!({"models":models}));
+            assert!(!directory.path().join("unit.native").exists());
+            let from_package = run(directory.path(), json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+            }));
+            for (exit, document) in [from_source, from_package] {
+                assert_eq!(exit, if expected == "optimal" { 0 } else { 10 }, "{guard} {body}: {document}");
+                let outcome = &document["synthesis"];
+                assert_eq!(outcome["status"], expected, "{document}");
+                assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+                if expected == "optimal" {
+                    assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "1", "{document}");
+                    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
+                }
+            }
+        }
+    }
+}

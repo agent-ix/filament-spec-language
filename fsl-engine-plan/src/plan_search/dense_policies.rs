@@ -17,18 +17,19 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
     mut undecided: Vec<Matrix>,
     histories: &[Vec<&ModelSimState>],
     state_limit: u64,
+    prefix_policy: Option<usize>,
 ) -> Result<(Vec<Matrix>, Vec<Matrix>), O::Stop> {
     let convert = |error| ops.timed_read_stop(error);
     let mut rejected = Vec::new();
     let mut maximum = Integer::zero();
-    for bound in ops.dense_policy_bounds(rules) {
+    for bound in ops.dense_policy_bounds(rules).filter(|_| prefix_policy.is_none()) {
         let (_, _, value) = plan_clock_bound(owner.system, owner.scale, 0, 0, 0, bound)
             .map_err(|error| convert(PlanRegionFailure::from(error)))?;
         if owner.order(&value, &maximum).map_err(convert)?.is_gt() {
             maximum = value;
         }
     }
-    for policy in 0..ops.policy_count(rules) {
+    for policy in prefix_policy.into_iter().chain((0..ops.policy_count(rules)).filter(|_| prefix_policy.is_none())) {
         if !ops.is_dense_policy(rules, policy) {
             continue;
         }
@@ -36,16 +37,7 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
             if undecided.is_empty() {
                 break;
             }
-            let timed = ops
-                .dense_timed_system(rules)
-                .ok_or_else(|| O::Stop::from(PolicyStateError::Invalid))?;
-            let last = history
-                .last()
-                .copied()
-                .ok_or_else(|| O::Stop::from(PolicyStateError::Invalid))?;
-            let quiet = fsl_eval::automaton::policy_plan_quiescence(timed, last)?
-                .map_err(|error| convert(PlanRegionFailure::from(error)))?;
-            if !quiet {
+            if prefix_policy.is_none() && !quiescent(ops, rules, history)? {
                 owner
                     .reserve(&mut rejected, undecided.len())
                     .map_err(convert)?;
@@ -54,7 +46,7 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
             }
             for instance in 0..ops.dense_policy_instances(rules, policy)? {
                 let (machine, words) =
-                    ops.dense_policy_words(rules, policy, instance, history, state_limit)?;
+                    ops.dense_policy_words(rules, policy, instance, history, state_limit, prefix_policy.is_some())?;
                 for letters in &words {
                     let started = {
                         let mut meter = owner.system.evaluation_meter();
@@ -67,7 +59,7 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
                     let mut pieces = Vec::new();
                     for cell in &undecided {
                         let bad =
-                            dense_tail::word_violations(owner, machine, letters, cell, &maximum)
+                            dense_tail::word_violations(owner, machine, letters, cell, prefix_policy.is_none().then_some(&maximum))
                                 .map_err(convert)?;
                         owner.reserve(&mut pieces, bad.len()).map_err(convert)?;
                         pieces.extend(bad);
@@ -85,6 +77,13 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
         }
     }
     Ok((undecided, rejected))
+}
+
+fn quiescent<R, O: PlanOperations<R>>(ops: &O, rules: &R, history: &[&ModelSimState]) -> Result<bool, O::Stop> {
+    let timed = ops.dense_timed_system(rules).ok_or(PolicyStateError::Invalid)?;
+    let last = history.last().copied().ok_or(PolicyStateError::Invalid)?;
+    fsl_eval::automaton::policy_plan_quiescence(timed, last)?
+        .map_err(|error| ops.timed_read_stop(error.into()))
 }
 
 use filament_exact::Cancel;
@@ -162,7 +161,7 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
         dense_cells.push(Matrix::from_schedule(&mut owner, &phase).map_err(convert)?);
     }
     let (admitted, rejected) =
-        partition(&mut owner, ops, rules, dense_cells, histories, state_limit)?;
+        partition(&mut owner, ops, rules, dense_cells, histories, state_limit, None)?;
     let mut schedules = Vec::new();
     let mut evidence = Vec::new();
     for (cell, rejects) in rejected
@@ -223,6 +222,40 @@ pub(super) fn accepts_at<R, O: PlanOperations<R>>(
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1).map_err(convert)?;
     cells.push(exact);
-    let (_, rejected) = partition(&mut owner, ops, rules, cells, histories, state_limit)?;
+    let (_, rejected) = partition(&mut owner, ops, rules, cells, histories, state_limit, None)?;
     Ok(rejected.is_empty())
+}
+
+pub(super) fn viable_prefix<R, O: PlanOperations<R>>(
+    owner: &mut PlanZones<'_, '_>,
+    ops: &O,
+    rules: &mut R,
+    phases: &[fsl_engine_kernel::zone_check::dbm::Dbm],
+    histories: &[Vec<&ModelSimState>],
+    state_limit: u64,
+    policy: Option<usize>,
+) -> Result<bool, O::Stop> {
+    let mut cells = prefix_cells(owner, phases).map_err(|failure| ops.timed_read_stop(failure))?;
+    for index in 0..ops.policy_count(rules) {
+        if policy.is_some_and(|selected| selected != index) || !ops.is_dense_policy(rules, index) {
+            continue;
+        }
+        (cells, _) = partition(owner, ops, rules, cells, histories, state_limit, Some(index))?;
+        if cells.is_empty() {
+            return Ok(false);
+        }
+    }
+    Ok(!cells.is_empty())
+}
+
+pub(super) fn prefix_cells(
+    owner: &mut PlanZones<'_, '_>,
+    phases: &[fsl_engine_kernel::zone_check::dbm::Dbm],
+) -> Result<Vec<Matrix>, PlanRegionFailure> {
+    let mut cells = Vec::new();
+    owner.reserve(&mut cells, phases.len())?;
+    for phase in phases {
+        cells.push(Matrix::from_schedule(owner, phase)?);
+    }
+    Ok(cells)
 }

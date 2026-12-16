@@ -496,6 +496,10 @@ impl StepTotal {
 /// `Ok(None)` when the evaluation is undefined (FSpec FR-800 "The goal",
 /// FR-802), and [`RuleStop`] when a meter or cancellation stops it.
 pub(crate) trait PlanRules {
+    fn has_fixed_word_policy(&self) -> bool {
+        false
+    }
+
     fn dense_policy_bounds(&self) -> impl Iterator<Item = &Rational> {
         std::iter::empty()
     }
@@ -519,6 +523,7 @@ pub(crate) trait PlanRules {
         _instance: usize,
         _states: &[&ModelSimState],
         _cell: &crate::certificate::zone::Zone<filament_exact::Integer>,
+        _prefix: bool,
     ) -> Result<Vec<crate::certificate::zone::Zone<filament_exact::Integer>>, RuleStop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }

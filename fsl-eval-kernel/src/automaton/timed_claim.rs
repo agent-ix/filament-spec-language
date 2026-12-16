@@ -385,6 +385,7 @@ pub struct TimedClaim {
     metered_expansions: Vec<((usize, Letter), Vec<ClockedEdge>)>,
     max_states: u64,
     plan_mode: bool,
+    plan_safety: bool,
 }
 
 /// The lowering of a checked formula into the automaton's nodes.
@@ -1570,6 +1571,18 @@ impl TimedClaim {
                 NestingDepth::Shallow
             },
         )?;
+        let mut plan_safety = explicit_each_activation;
+        if plan_safety {
+            for node in &lowering.nodes {
+                funding.work(1)?;
+                if let Node::Release { window, .. } = node {
+                    if window.as_ref().is_none_or(open) {
+                        plan_safety = false;
+                        break;
+                    }
+                }
+            }
+        }
         let when = match clause.activation() {
             Activation::Each { guarded } if guarded || explicit_each_activation => {
                 Some(Atom::new(lowering.atoms.len())?)
@@ -1679,6 +1692,7 @@ impl TimedClaim {
             metered_expansions: Vec::new(),
             max_states,
             plan_mode: explicit_each_activation,
+            plan_safety,
         })
     }
 
@@ -1845,6 +1859,18 @@ impl TimedClaim {
     /// The state numbered `index`, once reached.
     pub fn reached_state(&self, index: usize) -> Option<StateId> {
         (index < self.states.len()).then(|| StateId::new(index))
+    }
+
+    /// Whether the original plan body can be refuted on a finite prefix.
+    pub fn is_plan_safety(&self) -> bool {
+        self.plan_safety
+    }
+
+    /// Whether this reached negation run has completed its witness.
+    pub fn refutes_plan_prefix(&self, state: StateId) -> bool {
+        self.plan_safety && self.states.get(state.index()).is_some_and(|config| {
+            config.started && config.pending.is_empty() && config.blocks.is_empty()
+        })
     }
 
     fn intern(&mut self, config: Config) -> Result<StateId, AutomatonError> {

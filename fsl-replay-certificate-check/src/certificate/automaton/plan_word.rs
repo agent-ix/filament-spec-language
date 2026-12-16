@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Independent window judgments for counted and tick plan words.
 
+mod counted;
+
 use filament_checked::model::temporal::{
     Activation, CheckedInterval, CheckedTemporalClause, FormulaNode, TemporalProfile,
 };
@@ -71,7 +73,8 @@ impl Bounds {
     }
 }
 
-fn tick_endpoint(
+#[implements("FR-1011-AC-2", "FR-1012-AC-23")]
+pub(in crate::certificate) fn tick_endpoint(
     system: &ModelSystem<'_>,
     value: &Rational,
     period: &Rational,
@@ -81,16 +84,14 @@ fn tick_endpoint(
         value.div_with_funding(period, &mut budget)
     })?
     .ok_or_else(|| invariant("positive-tick-period"))?;
-    fund_plan_matrix(system, |budget, _| {
-        budget.integer(ratio.numerator())?;
-        budget.integer(ratio.denominator())?;
-        let limbs = ratio.numerator().magnitude_bits().div_ceil(32).max(1);
-        budget.work(limbs.saturating_mul(ratio.denominator().magnitude_bits().div_ceil(32).max(1)))
-    })?
-    .map_err(|_| PolicyStateError::Invalid)?;
     let denominator = NonZeroInteger::try_from(ratio.denominator())
         .map_err(|_| invariant("valid-tick-window-ratio"))?;
-    let (whole, remainder) = ratio.numerator().div_mod_floor(denominator);
+    let (whole, remainder) = fund_plan_matrix(system, |budget, _| {
+        budget.integer(ratio.numerator())?;
+        budget.integer(ratio.denominator())?;
+        ratio.numerator().div_mod_floor_reserved(denominator, budget)
+    })?
+    .map_err(super::super::plan::timed_regions::dense_number_stop)?;
     let whole = whole.to_u64().ok_or(TemporalRefusal::TraceTooLong)?;
     Ok(i128::from(whole) + i128::from(ceil && !remainder.is_zero()))
 }
@@ -330,9 +331,10 @@ impl Values<'_, '_> {
         Ok(match node {
             Node::Constant(false) => Truth::False,
             Node::Constant(true) => Truth::True,
-            Node::Atom(atom) if pos >= 0 => self.letters
-                [usize::try_from(pos.min(self.last)).map_err(|_| TemporalRefusal::TraceTooLong)?]
-            .read(atom),
+            Node::Atom(atom) if pos >= 0 => self
+                .letters
+                .get(usize::try_from(pos.min(self.last)).map_err(|_| TemporalRefusal::TraceTooLong)?)
+                .map_or(Truth::Open, |letter| letter.read(atom)),
             Node::Atom(_) => Truth::False,
             Node::Not(inner) => self.read(inner, pos).negated(),
             Node::And(left, right) => self.read(left, pos).min(self.read(right, pos)),
@@ -460,6 +462,9 @@ pub(crate) fn read(
     let formula = PlanFormula::prepare(system, clause, clock, last)?;
     let mut meter = system.evaluation_meter();
     let meter = &mut *meter;
+    if clock.counted() {
+        return counted::read(prepared, instances, states, &formula, closed, meter);
+    }
     let mut undecided = None;
     for instance in instances {
         let letters = prepared.reader();
@@ -530,11 +535,9 @@ pub(crate) fn read(
                 meter,
             }
             .solve(at)?;
-            if !clock.counted() {
-                if let Some(original) = undefined_atom.take() {
-                    undecided.get_or_insert(original);
-                    break;
-                }
+            if let Some(original) = undefined_atom {
+                undecided.get_or_insert(original);
+                break;
             }
             match result {
                 Truth::True => {
@@ -545,7 +548,7 @@ pub(crate) fn read(
                 }
                 Truth::False => {}
                 Truth::Open => {
-                    undecided.get_or_insert(undefined_atom.unwrap_or(TemporalOutcome::Pending));
+                    undecided.get_or_insert(TemporalOutcome::Pending);
                 }
             }
         }
