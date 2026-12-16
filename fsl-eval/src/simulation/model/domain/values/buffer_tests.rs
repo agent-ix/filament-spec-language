@@ -199,6 +199,7 @@ fn reference_domain_capacity_is_not_filtered_initialized_length() {
                 clocks: &[],
                 populations: None,
                 clock_populations: None,
+                tester_quantities: false,
                 fund: None,
                 stopped: RefCell::new(None),
                 values: RefCell::new(Some(Values {
@@ -263,6 +264,7 @@ fn origin_funded_domain_without_physical_capability_refuses_before_allocation() 
         clocks: &[],
         populations: None,
         clock_populations: None,
+        tester_quantities: false,
         fund: Some(&fund),
         stopped: RefCell::new(None),
         values: RefCell::new(None),

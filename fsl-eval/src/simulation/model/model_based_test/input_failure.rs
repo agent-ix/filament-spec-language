@@ -11,6 +11,9 @@ use fsl_package_read::{BareClauseRefusal, BareSelectionFailure, BareUseProjectio
 pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<CatalogCode> {
     Some(match error {
         ModelBasedTestError::Fault(original) => original.catalog_code(),
+        ModelBasedTestError::UnsupportedValueBound { .. } => {
+            code(Code::UnsupportedConstruct, "expression-form")
+        }
         ModelBasedTestError::PackageClause { failure, .. } => match failure.as_ref() {
             super::super::PendingClauseForm::Use(original) => original.catalog_code(),
             super::super::PendingClauseForm::BudgetUnavailable => {

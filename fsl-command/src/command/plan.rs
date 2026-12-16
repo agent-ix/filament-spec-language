@@ -335,6 +335,7 @@ pub(super) fn run_selected(
         seed: first(&consumers.seed),
         max_trace_length: first(&consumers.max_trace_length),
         max_value_bits: first(&consumers.max_value_bits),
+        allows_unused_value_bits: consumers.allows_unused_value_bits,
     })?;
     let dispositions = if plan_request.execute {
         let outcome = execute_plan(
