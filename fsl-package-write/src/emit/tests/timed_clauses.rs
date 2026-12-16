@@ -1652,7 +1652,7 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
             &["0", "1"][..],
         ),
     ] {
-        let (_, checked) = checked(&document, &pre(body));
+        let (unit, checked) = checked(&document, &pre(body));
         let emission = emit_checked(&CheckedPackage::link(checked.expect("slot presence is proved")))
             .expect("the guard emits");
         let wire = wire(&emission);
@@ -1679,7 +1679,11 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
             .expect("literal slots");
         let actual: Vec<_> = slots
             .iter()
-            .map(|slot| literal_slot(&wire, slot))
+            .map(|slot| {
+                let value = literal_slot(&wire, slot);
+                assert_eq!(located(&wire, target(&wire, slot), &unit), value);
+                value
+            })
             .collect();
         assert_eq!(actual, expected_slots);
         read_presence_package(&document, emission.package().bytes(), &wire)
@@ -1696,7 +1700,11 @@ fn selected_clock_guards_keep_each_slot_presence_proof() {
     let [invariant] = timed(&wire, "time_invariant")[..] else {
         panic!("one invariant");
     };
-    assert_eq!(member(&invariant["body"], "binders")["members"], json!([]));
+    assert!(invariant["body"]["members"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|row| row["name"] != "binders"));
     let [bound] = member(&invariant["body"], "bounds")["members"]
         .as_array()
         .expect("the invariant bounds")

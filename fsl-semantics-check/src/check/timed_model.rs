@@ -643,6 +643,34 @@ pub fn invariant_site(model: &str, invariant: usize, alternative: usize) -> Stri
     format!("timed {model} invariant {invariant} {alternative}")
 }
 
+/// The site of an authored clock selector retained after its comparison
+/// has been cut from the clause's data predicate.
+pub(crate) fn clock_selector_site(owner: &EffectiveId, span: Span) -> String {
+    let original = owner.original();
+    format!(
+        "timed {} {} selector {} {}",
+        original.package(),
+        original.node(),
+        span.start,
+        span.end,
+    )
+}
+
+fn retain_selector_sites(
+    sites: &mut Vec<(String, fsl_forms::ExpressionSpans)>,
+    owner: &EffectiveId,
+    constraints: &[ClockConstraintDraft],
+) {
+    for span in constraints
+        .iter()
+        .flat_map(|constraint| constraint.site.selector_spans())
+    {
+        if let Ok(spans) = fsl_forms::ExpressionSpans::new(*span) {
+            sites.push((clock_selector_site(owner, *span), spans));
+        }
+    }
+}
+
 /// The root location of the predicate site `site`.
 pub(crate) fn site_location(site: &str) -> filament_semantic_value::location::ExpressionLocation {
     filament_semantic_value::location::ExpressionLocation::root(
@@ -2509,10 +2537,19 @@ fn clock_atom(
         if located.reads_clock(constant) {
             return Err(timed(TemporalCause::ClockComparison { span }));
         }
+        let selectors = slots.iter().map(|slot| slot.span).collect();
         let slots = proved_read_slots(located.form, &slots).map_err(timed)?;
         let bound = located.constant(constant, clocks).map_err(timed)?;
-        let constraint =
-            ClockConstraintDraft::from_parts(clock, Vec::new(), slots, None, op, bound, span, None);
+        let constraint = ClockConstraintDraft {
+            clock,
+            via: Vec::new(),
+            slots,
+            binding: None,
+            op,
+            bound,
+            site: TimedSite::SourceWithSelectors { span, selectors },
+            parameter: None,
+        };
         let negative = clock_op_negated(op)
             .into_iter()
             .map(|op| {
@@ -4036,10 +4073,17 @@ fn time_invariant(
         match form_bound {
             fsl_forms::TimeInvariantBoundForm::Clock(bound) => {
                 let root = bound.clock.expression.root_id();
-                let (clock, slots) = if let Some((clock, slots)) =
+                let (clock, slots, site) = if let Some((clock, slots)) =
                     clocks.positional_read(&bound.clock, root, context)
                 {
-                    (clock, proved_read_slots(&form.guard, &slots).map_err(timed)?)
+                    (
+                        clock,
+                        proved_read_slots(&form.guard, &slots).map_err(timed)?,
+                        TimedSite::SourceWithSelectors {
+                            span: bound.span,
+                            selectors: slots.iter().map(|slot| slot.span).collect(),
+                        },
+                    )
                 } else {
                     let clock = clocks
                         .read(&bound.clock, root, context)
@@ -4051,7 +4095,7 @@ fn time_invariant(
                                 .unwrap_or(bound.span),
                         })
                         .map_err(timed)?;
-                    (clock, Vec::new())
+                    (clock, Vec::new(), TimedSite::Source(bound.span))
                 };
                 bounds.push(ClockConstraintDraft {
                     parameter: None,
@@ -4065,7 +4109,7 @@ fn time_invariant(
                         ClockOp::LessOrEqual
                     },
                     bound: clocks.quantity(&bound.bound).map_err(timed)?,
-                    site: TimedSite::Source(bound.span),
+                    site,
                 });
             }
             fsl_forms::TimeInvariantBoundForm::Quantified(bound) => {
@@ -5561,6 +5605,7 @@ pub(crate) fn check(
             let mut checked = Vec::with_capacity(parts.len());
             let mut checked_facts = Vec::with_capacity(parts.len());
             for (at, part) in parts.into_iter().enumerate() {
+                retain_selector_sites(&mut sites, &clause.context, &part.clocks);
                 // Each part's data predicate is typed at its own site, so
                 // that S3 lowers it located (FSpec FR-322 "Clause nodes").
                 let site = guard_part_site(&draft.model, guards.len(), at);
@@ -5647,6 +5692,7 @@ pub(crate) fn check(
             let Some(context) = context else {
                 continue;
             };
+            retain_selector_sites(&mut sites, &context, &invariant.bounds);
             let (alternatives, alternative_facts): (Vec<_>, Vec<_>) =
                 alternatives.into_iter().unzip();
             let (bounds, bound_sites) = ClockConstraintDraft::split(invariant.bounds);

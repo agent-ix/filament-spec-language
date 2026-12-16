@@ -33,6 +33,13 @@ use crate::value::member::AcceptedPoint;
 pub enum TimedSite {
     /// A form read from source, located by byte span.
     Source(Span),
+    /// A clock constraint and the authored literals selecting its slots.
+    SourceWithSelectors {
+        /// The constraint's source span.
+        span: Span,
+        /// The selectors' original source spans, in path order.
+        selectors: Vec<Span>,
+    },
     /// A form read from an admitted package, located by its checked node.
     PackageOrigin(NodeKey),
 }
@@ -41,8 +48,16 @@ impl TimedSite {
     /// The source location when the form originated in source.
     pub const fn source_span(&self) -> Option<Span> {
         match self {
-            Self::Source(span) => Some(*span),
+            Self::Source(span) | Self::SourceWithSelectors { span, .. } => Some(*span),
             Self::PackageOrigin(_) => None,
+        }
+    }
+
+    /// The authored source location of each positional selector.
+    pub(crate) fn selector_spans(&self) -> &[Span] {
+        match self {
+            Self::SourceWithSelectors { selectors, .. } => selectors,
+            _ => &[],
         }
     }
 }

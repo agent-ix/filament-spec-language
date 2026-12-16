@@ -645,8 +645,19 @@ impl Lowering<'_> {
             constraint
                 .slots()
                 .iter()
-                .map(|slot| match slot {
-                    ClockSlotRef::Held(index) => self.slot_literal_node(*index, location),
+                .enumerate()
+                .map(|(ordinal, slot)| match slot {
+                    ClockSlotRef::Held(index) => {
+                        let span = site.selector_spans().get(ordinal).ok_or_else(|| {
+                            super::fault(location, KeyFault::UnkeyableRequirements)
+                        })?;
+                        let site = crate::check::timed_model::site_location(
+                            &crate::check::timed_model::clock_selector_site(&context, *span),
+                        );
+                        let key = self.slot_literal_node(*index, &site)?;
+                        self.record(key.clone(), OccurrenceRole::Generated, site);
+                        Ok(key)
+                    }
                     ClockSlotRef::Family => {
                         Err(super::fault(location, KeyFault::UnkeyableRequirements))
                     }
