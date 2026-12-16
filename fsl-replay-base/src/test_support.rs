@@ -29,10 +29,7 @@ pub fn function_source_documents(
 ) -> Vec<Vec<u8>> {
     let invocation_document = serde_json::json!({
         "format": "filament.state.invocation/v1",
-        "identity": {
-            "authority": invocation.authority,
-            "identity": invocation.identity,
-        },
+        "identity": invocation,
         "context": "ix://test/fixture/Context",
         "operation": "run",
         "self": {"population": "ix://test/fixture/items", "key": "item"},
