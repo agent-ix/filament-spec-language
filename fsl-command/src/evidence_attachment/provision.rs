@@ -15,15 +15,15 @@ use fsl_foundation::source::provenance::RawSourceRef;
 use super::{AttachmentBudget, EvidenceAttachmentError as Fault};
 
 pub(super) struct Provision<'a> {
-    pub(super) identity: &'a RawSourceRef,
+    identity: RefCell<Option<RawSourceRef>>,
     pub(super) budget: RefCell<AttachmentBudget<'a>>,
     first: RefCell<Option<Fault>>,
 }
 
 impl<'a> Provision<'a> {
-    pub(super) fn new(identity: &'a RawSourceRef, budget: AttachmentBudget<'a>) -> Self {
+    pub(super) fn new(identity: RawSourceRef, budget: AttachmentBudget<'a>) -> Self {
         Self {
-            identity,
+            identity: RefCell::new(Some(identity)),
             budget: RefCell::new(budget),
             first: RefCell::new(None),
         }
@@ -31,13 +31,47 @@ impl<'a> Provision<'a> {
 
     pub(super) fn at(&self, pointer: JsonPointer) -> Locus {
         Locus::Artifact {
-            identity: self.identity.clone(),
+            identity: self
+                .identity
+                .borrow_mut()
+                .take()
+                .expect("the terminal refusal owns the document identity"),
             pointer,
         }
     }
 
     pub(super) fn root(&self) -> Locus {
         self.at(JsonPointer::root())
+    }
+
+    pub(super) fn pointer(
+        &self,
+        tokens: impl IntoIterator<Item = impl AsRef<str>> + Clone,
+    ) -> Result<JsonPointer, Fault> {
+        let mut capacity = 0_usize;
+        for token in tokens.clone() {
+            let token = token.as_ref();
+            self.charge(Charge::Work, token.len() as u128 + 1)?;
+            let escaped = token
+                .bytes()
+                .filter(|byte| matches!(*byte, b'/' | b'~'))
+                .count();
+            capacity = capacity
+                .checked_add(token.len())
+                .and_then(|size| size.checked_add(escaped))
+                .and_then(|size| size.checked_add(1))
+                .ok_or_else(|| self.allocation())?;
+        }
+        self.charge(Charge::Work, capacity as u128)?;
+        self.charge(Charge::Storage, capacity as u128)?;
+        let mut pointer = JsonPointer::root();
+        pointer
+            .try_reserve_exact(capacity)
+            .map_err(|_| self.allocation())?;
+        for token in tokens {
+            pointer = pointer.key(token.as_ref());
+        }
+        Ok(pointer)
     }
 
     pub(super) fn poll(&self) -> Result<(), Fault> {
@@ -182,7 +216,19 @@ impl<'a> Provision<'a> {
             let pointer = match &source {
                 filament_canonical::ReadError::DuplicateName { pointer, .. }
                 | filament_canonical::ReadError::NumberOutOfRange { pointer, .. } => {
-                    pointer.parse().unwrap_or_else(|_| JsonPointer::root())
+                    let pointer = (|| {
+                        self.charge(Charge::Work, (pointer.len() as u128) * 2)?;
+                        self.charge(Charge::Storage, pointer.len() as u128)?;
+                        let mut copy = String::new();
+                        copy.try_reserve_exact(pointer.len())
+                            .map_err(|_| self.allocation())?;
+                        copy.push_str(pointer);
+                        Ok(JsonPointer::try_from(copy).unwrap_or_else(|_| JsonPointer::root()))
+                    })();
+                    match pointer {
+                        Ok(pointer) => pointer,
+                        Err(stop) => return stop,
+                    }
                 }
                 _ => JsonPointer::root(),
             };

@@ -452,46 +452,82 @@ mod tests {
     use super::*;
     use crate::command::{with_analyze_execution, RunLimits};
     use filament_exact::Cancel;
+    use fsl_foundation::{Setting, SettingLimits};
     use ix_trace_rs::trace;
 
-    #[test]
-    #[trace("FR-621-AC-45")]
-    fn evidence_attachment_original_capacity_denial() {
-        let directory = fixture("source");
+    fn completed_with_storage<R>(
+        directory: &std::path::Path,
+        storage: u64,
+        visit: impl FnOnce(&AnalyzeReadContext<'_>, &RunResult) -> R,
+    ) -> Option<R> {
+        let mut caller = caller_limits();
+        assert!(caller.set_bound(Setting::I2NativeJoinStorage, storage));
         with_analyze_execution(
-            &directory.path().join("analyze.json"),
+            &directory.join("analyze.json"),
             RunLimits::default(),
-            &caller_limits(),
+            &caller,
             &NativeOnly,
             Vec::new(),
             &Default::default(),
             &Cancel::new(),
             |execution| {
                 let (context, operation) = execution.into_parts();
-                let result = operation.execute().expect("genuine recording completed");
-                assert_eq!(
-                    result.value.as_value()["items"][0]["instance_recovery"][0]["outcome"],
-                    "recovered"
-                );
-                let funding = ProjectionFunding::new(
-                    context.selection(),
-                    RequestIndex::new(0),
-                    context.selection().recording_read_byte_ceiling().unwrap(),
-                    "evidence-attachment-outcome-encode",
-                );
-                let requested = usize::MAX;
-                assert!(ProjectionReservation(&funding).reserve(requested).is_err());
-                let first = funding.stop.borrow_mut().take().unwrap();
-                assert!(
-                    matches!(&first, Prefix::Budget { denied, consumed, limits, locus }
-                    if denied.kind == Charge::Storage && denied.amount == requested as u128
-                        && consumed.storage > 0 && limits.storage == 1_000_000_000
-                        && *locus == Some(funding.locus))
-                );
-                assert!(matches!(funding.charge(Charge::Work, 1),
-                    Err(AnalyzeReadError::NativePrefix(repeated)) if repeated == first));
+                let result = operation.execute().ok()?;
+                (result.value.as_value()["items"][0]["instance_recovery"][0]["outcome"]
+                    == "recovered")
+                    .then(|| visit(&context, &result))
             },
         )
-        .expect("original native input admitted");
+        .ok()
+        .flatten()
+    }
+
+    #[test]
+    #[trace("FR-621-AC-45")]
+    fn evidence_attachment_original_capacity_denial() {
+        let directory = fixture("source");
+        let mut low = 0_u64;
+        let mut high = 1_000_000_000;
+        assert!(completed_with_storage(directory.path(), high, |_, _| ()).is_some());
+        // Find a genuine complete execution with no spare storage for its
+        // first attachment projection. Only the last execution enters the binder.
+        while high - low > 1 {
+            let middle = low + (high - low) / 2;
+            if completed_with_storage(directory.path(), middle, |_, _| ()).is_some() {
+                high = middle;
+            } else {
+                low = middle;
+            }
+        }
+        let item = RequestIndex::new(0);
+        completed_with_storage(directory.path(), high, |context, result| {
+            let failure = context.recording_attachment(result, item).unwrap_err();
+            let RecordingAttachmentError::Admission(AnalyzeReadError::NativePrefix(first)) =
+                failure
+            else {
+                panic!("the original projection denial should survive: {failure:?}");
+            };
+            let expected_locus = NativeJoinLocus {
+                source: NativeJoinLocusSource::AdapterRow(item.get()),
+                form: "evidence-attachment-outcome-encode",
+            };
+            assert!(
+                matches!(&first, Prefix::Budget { denied, consumed, limits, locus }
+                if denied.kind == Charge::Storage
+                    && denied.amount == (8 * std::mem::size_of::<&Value>()) as u128
+                    && consumed.storage == high && limits.storage == high
+                    && *locus == Some(expected_locus)),
+                "{first:?}"
+            );
+            assert_eq!(
+                context
+                    .selection()
+                    .admit_recording_read(Charge::Work, 0, expected_locus)
+                    .unwrap_err(),
+                first,
+            );
+            println!("public attachment projection denial: {first:?}");
+        })
+        .expect("original recording recovered at its measured storage bound");
     }
 }

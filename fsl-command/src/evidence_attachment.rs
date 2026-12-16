@@ -105,6 +105,7 @@ pub struct AttachmentBudget<'a> {
 
 /// Attach the graph to the supplied original recording items.
 ///
+/// The document identity moves into a refusal without allocating on a stop.
 /// Original conflicts precede wire admission. The four FR-310 graph causes
 /// precede local custody faults and are reported in document order.
 ///
@@ -114,7 +115,7 @@ pub struct AttachmentBudget<'a> {
 #[implements("FSpec-FR-310-AC-1", "FSpec-FR-310-AC-4")]
 pub fn attach_evidence(
     bytes: &[u8],
-    document: &RawSourceRef,
+    document: RawSourceRef,
     originals: &[RecordingAttachment<'_>],
     budget: AttachmentBudget<'_>,
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
@@ -136,6 +137,10 @@ impl EvidenceAttachmentResult {
     pub fn canonical_bytes(&self) -> &[u8] {
         &self.bytes
     }
+    /// Move the checked claims and their canonical bytes to a consumer.
+    pub fn into_parts(self) -> (Vec<ClaimAttachment>, Vec<u8>) {
+        (self.claims, self.bytes)
+    }
 }
 
 /// A claim identity in an attachment result.
@@ -153,17 +158,29 @@ impl ClaimIdentity {
     pub fn name(&self) -> &str {
         &self.0
     }
+    /// Move the exact claim name to a consumer.
+    pub fn into_name(self) -> String {
+        self.0
+    }
 }
 impl DecisionIdentity {
     /// Exact decision name.
     pub fn name(&self) -> &str {
         &self.0
     }
+    /// Move the exact decision name to a consumer.
+    pub fn into_name(self) -> String {
+        self.0
+    }
 }
 impl EvidenceIdentity {
     /// Exact evidence name.
     pub fn name(&self) -> &str {
         &self.0
+    }
+    /// Move the exact evidence name to a consumer.
+    pub fn into_name(self) -> String {
+        self.0
     }
 }
 

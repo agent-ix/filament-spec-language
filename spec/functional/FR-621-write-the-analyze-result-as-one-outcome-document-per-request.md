@@ -565,10 +565,15 @@ graph's nodes. An unbound protected graph name is
 `invalid-request/unbound-evidence-identity` at the node's `name`. An edge
 whose admitted endpoints have no matching original association is
 `invalid-request/unbound-evidence-relation` at its `to`. Both carry the
-offending JSON pointer in `details.member`. A successful attachment
+offending JSON pointer in `details.member`. The caller transfers its
+attachment document identity into the check. Refusals retain that identity
+without copying it after a stop, and a member pointer is funded before it
+is materialized. A successful attachment
 classifies support in the graph and leaves the native disposition unchanged.
 Claim, evidence and decision objects retain their separate kinds even when
-their names coincide.
+their names coincide. Qualification takes ownership of the product's
+canonical bytes and funds its structured comparison from the attachment's
+output allowance.
 
 ## Acceptance Criteria
 

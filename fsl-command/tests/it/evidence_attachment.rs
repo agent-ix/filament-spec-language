@@ -195,7 +195,7 @@ fn check(
 ) -> Result<EvidenceAttachmentResult, EvidenceAttachmentError> {
     attach_evidence(
         bytes,
-        &document(),
+        document(),
         originals,
         AttachmentBudget {
             graph: &mut NativeJoinBudget::new(1 << 24, 1 << 24),
@@ -354,10 +354,20 @@ fn genuine_originals_refuse_crossing_and_preserve_graph_precedence() {
 #[trace("FR-621-AC-44")]
 fn refuses_foreign_result_and_conflicting_logical_run() {
     recording(false, None, &Cancel::new(), |first, original| {
-        recording(true, None, &Cancel::new(), |second, other| {
-            assert!(
-                matches!(first.recording_attachment(other, RequestIndex::new(ITEM)), Err(RecordingAttachmentError::WrongSession { item }) if item.get() == ITEM)
+        recording(false, None, &Cancel::new(), |second, other| {
+            assert_eq!(
+                original.value.to_bytes().unwrap(),
+                other.value.to_bytes().unwrap()
             );
+            assert!(
+                matches!(first.recording_attachment(other, RequestIndex::new(ITEM)),
+                Err(RecordingAttachmentError::WrongSession { item }) if item.get() == ITEM)
+            );
+            assert!(second
+                .recording_attachment(other, RequestIndex::new(ITEM))
+                .is_ok());
+        });
+        recording(true, None, &Cancel::new(), |second, other| {
             let a = bind(first, original);
             let b = bind(second, other);
             assert_eq!(a.run(), b.run());
@@ -393,6 +403,13 @@ fn refuses_kind_unknown_duplicate_and_unbound_identity() {
         let original = bind(context, result);
         let base = original_graph(&original);
         let owners = [original];
+        let mut altered = base.clone();
+        altered["edges"][1]["relation"] = json!("");
+        graph_refusal(
+            attach(&altered, &owners).unwrap_err(),
+            EvidenceAttachmentCause::UnsupportedRelation,
+            "/edges/1/relation",
+        );
         let mut altered = base.clone();
         altered["edges"][1]["to"] = base["nodes"][4].clone();
         graph_refusal(
@@ -443,6 +460,45 @@ fn refuses_kind_unknown_duplicate_and_unbound_identity() {
             );
         }
     });
+}
+
+#[test]
+#[trace("FSpec-FR-310-AC-4", "FR-621-AC-46")]
+fn graph_denial_moves_caller_sized_document_identity() {
+    let document = RawSourceRef::new("a".repeat(1 << 18), "b".repeat(1 << 18)).unwrap();
+    let authority = document.authority().as_ptr();
+    let name = document.identity().as_ptr();
+    let budget = &mut NativeJoinBudget::new(0, 0);
+    let result = attach_evidence(
+        br#"{"edges":[],"format":"evidence-attachment/1","nodes":[]}"#,
+        document,
+        &[],
+        AttachmentBudget {
+            graph: budget,
+            max_input_bytes: 1024,
+            output: &mut OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 0,
+                output_bytes: 0,
+            }),
+            cancel: &Cancel::new(),
+        },
+    );
+    let Err(EvidenceAttachmentError::GraphLimit {
+        denial,
+        locus: Locus::Artifact { identity, pointer },
+    }) = result
+    else {
+        panic!("expected the first graph denial: {result:?}");
+    };
+    assert_eq!(Some(denial), budget.first_unpaid());
+    assert_eq!(
+        denial.kind,
+        filament_contract_model::NativeJoinChargeKind::Work
+    );
+    assert_eq!(pointer.as_str(), "");
+    assert_eq!(identity.authority().as_ptr(), authority);
+    assert_eq!(identity.identity().as_ptr(), name);
+    println!("attachment graph denial: {denial:?}, member {pointer:?}");
 }
 
 #[test]
@@ -538,7 +594,7 @@ fn strict_document_admission_and_effective_graph_budgets() {
         }
         let result = attach_evidence(
             payload,
-            &document(),
+            document(),
             &[],
             AttachmentBudget {
                 max_input_bytes: 1 << 20,

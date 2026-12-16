@@ -5,7 +5,7 @@ use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_command::command::{self, RunLimits};
 use fsl_command::evidence_attachment::{
-    attach_evidence, AttachmentBudget, EvidenceAttachmentError,
+    attach_evidence, AttachmentBudget, ClaimAttachment, EvidenceAttachmentError, UnresolvedReason,
 };
 use fsl_foundation::{
     budget::{OutputAdmission, OutputAdmissionLimits},
@@ -16,7 +16,7 @@ use fsl_foundation::{
 };
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use ix_trace_rs::implements;
-use serde_json::json;
+use serde_json::{json, Map, Value};
 
 use super::{Execution, Failure, InputKind, Inputs, Partition};
 
@@ -90,7 +90,7 @@ pub(super) fn execute(
                 .map_err(|error| Failure::decode(&request.path, error))?;
             let checked = attach_evidence(
                 graph,
-                &source,
+                source,
                 &[original],
                 AttachmentBudget {
                     max_input_bytes: limits.replay.input_bytes,
@@ -101,9 +101,13 @@ pub(super) fn execute(
             );
             match checked {
                 Ok(value) => {
-                    let bytes = value.canonical_bytes().to_vec();
-                    let actual = fsl_foundation::unique_json::read(&bytes)
-                        .map_err(|message| Failure::decode(&file.path, message))?;
+                    let (claims, bytes) = value.into_parts();
+                    let actual = Comparison {
+                        output: &mut output,
+                        cancel,
+                        path: &file.path,
+                    }
+                    .claims(claims)?;
                     Ok(Execution {
                         actual,
                         bytes: Some(bytes),
@@ -124,6 +128,118 @@ pub(super) fn execute(
     .map_err(|error| Failure::decode(&request.path, error))?
 }
 
+struct Comparison<'a> {
+    output: &'a mut OutputAdmission,
+    cancel: &'a fsl_replay::Cancel,
+    path: &'a str,
+}
+
+impl Comparison<'_> {
+    fn denied(&self, error: impl std::fmt::Debug) -> Failure {
+        Failure {
+            code: "stage_limit_exceeded",
+            cause: Some("attachment-comparison-output"),
+            pointer: self.path.to_owned(),
+            message: format!("attachment comparison output: {error:?}"),
+        }
+    }
+
+    fn admit(&mut self, work: usize, storage: usize) -> Result<(), Failure> {
+        if self.cancel.poll() {
+            return Err(Failure::decode(
+                self.path,
+                "attachment comparison cancelled",
+            ));
+        }
+        let work = u64::try_from(work).map_err(|error| self.denied(error))?;
+        self.output
+            .admit_work(work)
+            .map_err(|error| self.denied(error))?;
+        self.output
+            .admit_output_materialization(storage)
+            .map_err(|error| self.denied(error))
+    }
+
+    fn array(&mut self, entries: usize) -> Result<Vec<Value>, Failure> {
+        let bytes = entries
+            .checked_mul(std::mem::size_of::<Value>())
+            .ok_or_else(|| self.denied("array size"))?;
+        self.admit(entries, bytes)?;
+        let mut output = Vec::new();
+        output
+            .try_reserve_exact(entries)
+            .map_err(|error| self.denied(error))?;
+        Ok(output)
+    }
+
+    fn text(&mut self, value: &'static str) -> Result<Value, Failure> {
+        self.admit(value.len(), value.len())?;
+        Ok(Value::String(value.to_owned()))
+    }
+
+    fn object<const N: usize>(
+        &mut self,
+        fields: [(&'static str, Value); N],
+    ) -> Result<Value, Failure> {
+        // Each closed object has at most four entries. Charge its field
+        // slots and key text before constructing the comparison view.
+        let keys = fields.iter().map(|(name, _)| name.len()).sum::<usize>();
+        self.admit(N + keys, N * std::mem::size_of::<(String, Value)>() + keys)?;
+        Ok(Value::Object(Map::from_iter(
+            fields.map(|(key, value)| (key.to_owned(), value)),
+        )))
+    }
+
+    fn identity(&mut self, kind: &'static str, name: String) -> Result<Value, Failure> {
+        let kind = self.text(kind)?;
+        self.object([("kind", kind), ("name", Value::String(name))])
+    }
+
+    fn claims(
+        &mut self,
+        claims: Vec<ClaimAttachment>,
+    ) -> Result<fsl_foundation::unique_json::Deep, Failure> {
+        let mut entries = self.array(claims.len())?;
+        for claim in claims {
+            let entry = match claim {
+                ClaimAttachment::Discharged {
+                    claim,
+                    decision,
+                    evidence,
+                } => {
+                    let claim = self.identity("claim", claim.into_name())?;
+                    let decision = self.identity("decision", decision.into_name())?;
+                    let mut supporting = self.array(evidence.len())?;
+                    for item in evidence {
+                        supporting.push(self.identity("evidence", item.into_name())?);
+                    }
+                    let state = self.text("discharged")?;
+                    self.object([
+                        ("claim", claim),
+                        ("decision", decision),
+                        ("evidence", Value::Array(supporting)),
+                        ("state", state),
+                    ])?
+                }
+                ClaimAttachment::Unresolved { claim, reason } => {
+                    let claim = self.identity("claim", claim.into_name())?;
+                    let reason = self.text(match reason {
+                        UnresolvedReason::NoIndependentEvidence => "no-independent-evidence",
+                        UnresolvedReason::NoDecision => "no-decision",
+                    })?;
+                    let state = self.text("unresolved")?;
+                    self.object([("claim", claim), ("reason", reason), ("state", state)])?
+                }
+            };
+            entries.push(entry);
+        }
+        let format = self.text("evidence-attachment-result/1")?;
+        let document = self.object([("claims", Value::Array(entries)), ("format", format)])?;
+        self.admit(0, 0)?;
+        Ok(fsl_foundation::unique_json::Deep::new(document))
+    }
+}
+
 fn refused(pair: CatalogCode, member: &str) -> Execution {
     Execution {
         actual: fsl_foundation::unique_json::Deep::new(json!({
@@ -140,11 +256,10 @@ fn refused(pair: CatalogCode, member: &str) -> Execution {
 mod tests {
     use super::*;
     use crate::qualification::{ConsumerType, Operation};
+    use fsl_foundation::{Setting, SettingLimits};
     use ix_trace_rs::trace;
 
-    #[test]
-    #[trace("FR-350-AC-43", "FSpec-FR-310-AC-5")]
-    fn qualification_dispatches_original_recording_attachment() {
+    fn dispatch(graph: &[u8], output_limit: Option<u64>) -> Result<Execution, Failure> {
         macro_rules! fixture {
             ($file:literal) => {
                 include_bytes!(concat!(
@@ -154,7 +269,6 @@ mod tests {
                 .as_slice()
             };
         }
-        let graph = br#"{"edges":[{"from":{"kind":"run","name":"r"},"provenance":"test","relation":"evaluates","scope":"claim","to":{"kind":"run","name":"r"}}],"format":"evidence-attachment/1","nodes":[{"kind":"run","name":"r"}]}"#;
         let files = [
             (InputKind::Input, "analyze.json", fixture!("analyze.json")),
             (InputKind::Model, "model.json", fixture!("model.json")),
@@ -169,7 +283,7 @@ mod tests {
                 "snapshot-0.json",
                 fixture!("snapshot-0.json"),
             ),
-            (InputKind::Bytes, "attachment.json", graph.as_slice()),
+            (InputKind::Bytes, "attachment.json", graph),
         ]
         .map(|(kind, name, bytes)| {
             (
@@ -201,8 +315,14 @@ mod tests {
             "i2.native_join_storage=1000000000",
             "i2.read_storage_bytes=1000000000",
         ];
-        let supplied = fsl_replay::CallerLimits::from_operands(limits).unwrap();
-        let actual = super::super::library_subjects::execute(
+        let mut supplied = fsl_replay::CallerLimits::from_operands(limits).unwrap();
+        if let Some(output_limit) = output_limit {
+            assert!(supplied
+                .spine
+                .package
+                .set_bound(Setting::EmitOutputBytes, output_limit));
+        }
+        super::super::library_subjects::execute(
             &inputs,
             ConsumerType::Tool,
             &Operation::Other("attach-evidence".into()),
@@ -215,9 +335,52 @@ mod tests {
             &supplied,
         )
         .expect("the tool subject has a dispatch arm")
-        .expect("original recording and product checker ran");
+    }
+
+    #[test]
+    #[trace("FR-350-AC-43", "FSpec-FR-310-AC-5")]
+    fn qualification_dispatches_original_recording_attachment() {
+        let graph = br#"{"edges":[{"from":{"kind":"run","name":"r"},"provenance":"test","relation":"evaluates","scope":"claim","to":{"kind":"run","name":"r"}}],"format":"evidence-attachment/1","nodes":[{"kind":"run","name":"r"}]}"#;
+        let actual = dispatch(graph, None).expect("original recording and product checker ran");
         assert_eq!(actual.actual["code"], "invalid_evidence_attachment");
         assert_eq!(actual.actual["cause"], "kind-mismatch");
         assert_eq!(actual.actual["details"]["member"], "/edges/0/to");
+    }
+
+    #[test]
+    #[trace("FR-350-AC-43", "FSpec-FR-310-AC-4")]
+    fn qualification_dispatch_retains_canonical_attachment_and_funds_comparison() {
+        let graph = br#"{"edges":[],"format":"evidence-attachment/1","nodes":[{"kind":"claim","name":"c"}]}"#;
+        let wire = br#"{"claims":[{"claim":{"kind":"claim","name":"c"},"reason":"no-independent-evidence","state":"unresolved"}],"format":"evidence-attachment-result/1"}"#;
+        let accepted = dispatch(graph, None).expect("bound recording dispatched");
+        assert_eq!(accepted.bytes.as_deref(), Some(wire.as_slice()));
+        assert_eq!(
+            *accepted.actual,
+            serde_json::from_slice::<Value>(wire).unwrap()
+        );
+        let mut product_only = OutputAdmission::new(OutputAdmissionLimits {
+            work_units: 1 << 20,
+            output_bytes: 1 << 20,
+        });
+        let product = attach_evidence(
+            graph,
+            RawSourceRef::new("test", "attachment").unwrap(),
+            &[],
+            AttachmentBudget {
+                max_input_bytes: 1024,
+                graph: &mut filament_contract_model::NativeJoinBudget::new(1 << 20, 1 << 20),
+                output: &mut product_only,
+                cancel: &fsl_replay::Cancel::new(),
+            },
+        )
+        .expect("product-only allowance measured");
+        assert_eq!(product.canonical_bytes(), wire);
+        let denial = dispatch(graph, Some(product_only.output_bytes())).unwrap_err();
+        assert_eq!(
+            denial.cause,
+            Some("attachment-comparison-output"),
+            "{denial:?}"
+        );
+        assert_eq!(denial.pointer, "attachment.json");
     }
 }

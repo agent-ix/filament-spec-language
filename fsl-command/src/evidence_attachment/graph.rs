@@ -10,7 +10,7 @@ use super::{
     ArtifactMember, AttachmentBindingCause as Binding, AttachmentBudget,
     AttachmentShapeCause as Shape, ClaimAttachment, ClaimIdentity, DecisionIdentity,
     EvidenceAttachmentCause as Cause, EvidenceAttachmentError as Fault, EvidenceAttachmentRefusal,
-    EvidenceAttachmentResult, EvidenceIdentity, JsonPointer, RawSourceRef, RecordingAttachment,
+    EvidenceAttachmentResult, EvidenceIdentity, Locus, RawSourceRef, RecordingAttachment,
     UnresolvedReason,
 };
 
@@ -146,33 +146,69 @@ struct Edge {
     relation: Relation,
 }
 
-fn member(group: &str, index: usize, field: &str) -> JsonPointer {
-    let pointer = JsonPointer::root().key(group).key(&index.to_string());
-    if field.is_empty() {
-        pointer
-    } else {
-        pointer.key(field)
+#[derive(Clone, Copy, Default)]
+struct Path<'a> {
+    indexed: Option<(&'static str, usize)>,
+    fields: [Option<&'a str>; 2],
+}
+
+impl<'a> Path<'a> {
+    fn member(group: &'static str, index: usize, field: &'a str) -> Self {
+        Self {
+            indexed: Some((group, index)),
+            fields: [(!field.is_empty()).then_some(field), None],
+        }
+    }
+
+    fn key(mut self, name: &'a str) -> Self {
+        if self.fields[0].is_none() {
+            self.fields[0] = Some(name);
+        } else {
+            self.fields[1] = Some(name);
+        }
+        self
+    }
+
+    fn locus(self, owner: &Provision<'_>) -> Result<Locus, Fault> {
+        let mut digits = [0; usize::BITS as usize];
+        let mut tokens = [None; 4];
+        if let Some((group, index)) = self.indexed {
+            owner.charge(Charge::Work, u128::from(usize::BITS))?;
+            let mut cursor = std::io::Cursor::new(&mut digits[..]);
+            std::io::Write::write_fmt(&mut cursor, format_args!("{index}"))
+                .map_err(|_| owner.allocation())?;
+            let length = usize::try_from(cursor.position()).map_err(|_| owner.allocation())?;
+            tokens[0] = Some(group);
+            tokens[1] =
+                Some(std::str::from_utf8(&digits[..length]).map_err(|_| owner.allocation())?);
+        }
+        tokens[2..].copy_from_slice(&self.fields);
+        Ok(owner.at(owner.pointer(tokens.into_iter().flatten())?))
     }
 }
-fn refused(owner: &Provision<'_>, cause: Cause, pointer: JsonPointer) -> Fault {
-    EvidenceAttachmentRefusal {
-        cause,
-        locus: ArtifactMember(owner.at(pointer)),
+
+fn refused(owner: &Provision<'_>, cause: Cause, path: Path<'_>) -> Fault {
+    match path.locus(owner) {
+        Ok(locus) => EvidenceAttachmentRefusal {
+            cause,
+            locus: ArtifactMember(locus),
+        }
+        .into(),
+        Err(stop) => stop,
     }
-    .into()
 }
-fn shape(owner: &Provision<'_>, cause: Shape, pointer: JsonPointer) -> Fault {
-    Fault::Shape {
-        cause,
-        locus: owner.at(pointer),
+fn shape(owner: &Provision<'_>, cause: Shape, path: Path<'_>) -> Fault {
+    match path.locus(owner) {
+        Ok(locus) => Fault::Shape { cause, locus },
+        Err(stop) => stop,
     }
 }
 
 fn fields<'a, const N: usize>(
     owner: &Provision<'_>,
     object: NodeRef<'a>,
-    names: [&str; N],
-    at: impl Fn() -> JsonPointer,
+    names: [&'static str; N],
+    at: impl Fn() -> Path<'a>,
 ) -> Result<[NodeRef<'a>; N], Fault> {
     let Node::Object(members) = object.node() else {
         return Err(shape(owner, Shape::Object, at()));
@@ -181,7 +217,6 @@ fn fields<'a, const N: usize>(
     for (name, value) in members {
         owner.charge(Charge::Work, name.len() as u128 + N as u128)?;
         let Some(index) = names.iter().position(|key| *key == name) else {
-            owner.charge(Charge::Storage, name.len() as u128 * 2)?;
             return Err(shape(owner, Shape::UnknownMember, at().key(name)));
         };
         found[index] = Some(value);
@@ -197,7 +232,7 @@ fn fields<'a, const N: usize>(
 fn nonempty<'a>(
     owner: &Provision<'_>,
     node: NodeRef<'a>,
-    at: impl FnOnce() -> JsonPointer,
+    at: impl FnOnce() -> Path<'a>,
 ) -> Result<&'a str, Fault> {
     match node.node() {
         Node::String("") => Err(shape(owner, Shape::EmptyString, at())),
@@ -209,7 +244,7 @@ fn nonempty<'a>(
 fn read_identity<'a>(
     owner: &Provision<'_>,
     node: NodeRef<'a>,
-    at: impl Fn() -> JsonPointer,
+    at: impl Fn() -> Path<'a>,
 ) -> Result<Identity<'a>, Fault> {
     let [kind, name] = fields(owner, node, ["kind", "name"], &at)?;
     let kind = nonempty(owner, kind, || at().key("kind"))?;
@@ -223,32 +258,33 @@ fn read_graph<'a>(
     owner: &Provision<'_>,
     root: NodeRef<'a>,
 ) -> Result<(Vec<Identity<'a>>, Vec<EdgeDraft<'a>>), Fault> {
-    let [edges, format, nodes] =
-        fields(owner, root, ["edges", "format", "nodes"], JsonPointer::root)?;
-    if nonempty(owner, format, || JsonPointer::root().key("format"))? != "evidence-attachment/1" {
+    let [edges, format, nodes] = fields(owner, root, ["edges", "format", "nodes"], Path::default)?;
+    if nonempty(owner, format, || Path::default().key("format"))? != "evidence-attachment/1" {
         return Err(shape(
             owner,
             Shape::WrongFormat,
-            JsonPointer::root().key("format"),
+            Path::default().key("format"),
         ));
     }
     let Node::Array(edges) = edges.node() else {
-        return Err(shape(owner, Shape::Array, JsonPointer::root().key("edges")));
+        return Err(shape(owner, Shape::Array, Path::default().key("edges")));
     };
     let Node::Array(nodes) = nodes.node() else {
-        return Err(shape(owner, Shape::Array, JsonPointer::root().key("nodes")));
+        return Err(shape(owner, Shape::Array, Path::default().key("nodes")));
     };
     let mut known = Vec::new();
     owner.reserve(&mut known, nodes.len())?;
     for (index, node) in nodes.enumerate() {
         owner.charge(Charge::Work, 1)?;
-        known.push(read_identity(owner, node, || member("nodes", index, ""))?);
+        known.push(read_identity(owner, node, || {
+            Path::member("nodes", index, "")
+        })?);
     }
     let mut drafts = Vec::new();
     owner.reserve(&mut drafts, edges.len())?;
     for (index, edge) in edges.enumerate() {
         owner.charge(Charge::Work, 1)?;
-        let at = |field| member("edges", index, field);
+        let at = |field| Path::member("edges", index, field);
         let [from, provenance, relation, scope, to] = fields(
             owner,
             edge,
@@ -259,7 +295,9 @@ fn read_graph<'a>(
         let to = read_identity(owner, to, || at("to"))?;
         nonempty(owner, provenance, || at("provenance"))?;
         nonempty(owner, scope, || at("scope"))?;
-        let relation = nonempty(owner, relation, || at("relation"))?;
+        let Node::String(relation) = relation.node() else {
+            return Err(shape(owner, Shape::String, at("relation")));
+        };
         drafts.push(EdgeDraft { from, to, relation });
     }
     Ok((known, drafts))
@@ -314,7 +352,7 @@ fn check_graph(
     owner.reserve(&mut edges, drafts.len())?;
     // JCS orders edges before nodes, and from before relation before to.
     for (index, edge) in drafts.iter().enumerate() {
-        let at = |field| member("edges", index, field);
+        let at = |field| Path::member("edges", index, field);
         let from = position(owner, nodes, &ordered, edge.from)?
             .map_err(|_| refused(owner, Cause::UnknownIdentity, at("from")))?;
         let relation = Relation::read(edge.relation)
@@ -337,7 +375,7 @@ fn check_graph(
         return Err(refused(
             owner,
             Cause::DuplicateIdentity,
-            member("nodes", index, ""),
+            Path::member("nodes", index, ""),
         ));
     }
     Ok(edges)
@@ -428,14 +466,14 @@ fn check_custody(
         if !allowed {
             return Err(Fault::Unbound {
                 cause: Binding::UnboundRelation,
-                locus: owner.at(member("edges", index, "to")),
+                locus: Path::member("edges", index, "to").locus(owner)?,
             });
         }
     }
     if let Some(index) = bound.iter().position(|bound| !bound) {
         return Err(Fault::Unbound {
             cause: Binding::UnboundIdentity,
-            locus: owner.at(member("nodes", index, "name")),
+            locus: Path::member("nodes", index, "name").locus(owner)?,
         });
     }
     Ok(())
@@ -623,7 +661,7 @@ impl Encode for ResultWire<'_> {
 
 pub(super) fn attach(
     bytes: &[u8],
-    document: &RawSourceRef,
+    document: RawSourceRef,
     originals: &[RecordingAttachment<'_>],
     budget: AttachmentBudget<'_>,
 ) -> Result<EvidenceAttachmentResult, Fault> {
