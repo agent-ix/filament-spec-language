@@ -564,6 +564,67 @@ fn a_node_repeated_outside_a_repeat_is_a_settled_violation_as_the_finite_item() 
     assert_eq!(summary["protocol"]["global"]["label"], "refuted");
 }
 
+/// The admitted violation keeps its native terminal when the next fetch is cancelled.
+#[test]
+#[trace("FR-289-AC-3", "FR-644-AC-29", "FR-644-AC-34", "FR-895-AC-68")]
+fn cancellation_after_the_second_send_retains_the_admitted_refutation() {
+    let case = Case::new(PROTOCOL);
+    let path = case.request(json!({}));
+    let cancel = Cancel::new();
+    let records = [
+        observe(send(), None),
+        observe(second_send(), None),
+        json!({"end": true}),
+    ];
+    let bytes = lines(&records);
+    let records = bytes
+        .split(|byte| *byte == b'\n')
+        .filter(|line| !line.is_empty())
+        .map(|line| Ok(line.to_vec()));
+    let mut events = Vec::new();
+    let summary = run_with(&path, records, &cancel, &mut |event| {
+        events.push(event.clone());
+        if event["settled"] == true && event["row"]["verdict"] == "violated" {
+            cancel.cancel(CancelCause::Requested);
+        }
+    })
+    .expect("the admitted violation survives cancellation of the next fetch");
+    assert_eq!(summary["records"], 2, "{summary}");
+    assert_eq!(summary["refused"], 0, "{summary}");
+    assert_eq!(summary["cancelled"], "requested", "{summary}");
+    assert_eq!(
+        summary["protocol"]["global"]["label"], "refuted",
+        "{summary}"
+    );
+    assert_eq!(
+        summary["protocol"]["terminal"]["result"], "refuted",
+        "{summary}"
+    );
+    assert!(
+        summary["protocol"].get("item").is_none(),
+        "no later finite run: {summary}"
+    );
+    let violated: Vec<_> = events
+        .iter()
+        .filter(|event| event["row"]["verdict"] == "violated")
+        .collect();
+    assert!(
+        !violated.is_empty(),
+        "the actual second send admitted the violation: {events:?}"
+    );
+    assert!(
+        violated
+            .iter()
+            .any(|event| event["row"]["witness"] == json!([0, 1])),
+        "{violated:?}"
+    );
+    assert!(summary["protocol"]["obligations"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|row| row["verdict"] == "violated" && row["witness"] == json!([0, 1])));
+}
+
 /// FR-644-AC-32: one refusal event; the rest equals the stream without it.
 #[test]
 #[trace("FR-644-AC-32", "FR-644-AC-2")]

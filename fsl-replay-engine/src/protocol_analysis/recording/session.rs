@@ -163,6 +163,7 @@ fn capture_charge(
     let original = input.reference_budget().ok_or_else(|| {
         RecordingRefusal::unavailable("package recording requires original invocation authority")
     })?;
+    let original = (Arc::clone(original.0), original.1);
     let locus = filament_contract_model::NativeJoinLocus {
         source: filament_contract_model::NativeJoinLocusSource::AdapterRow(0),
         form: "recording_native_assessment",
@@ -175,7 +176,7 @@ fn capture_charge(
         ),
     ] {
         fsl_replay_base::proof_result::native_prefix_refusal::admit_recording_read_charge(
-            original, cancel, kind, amount, locus,
+            &original, cancel, kind, amount, locus,
         )
         .map_err(RecordingRefusal::native_prefix_failure)?;
     }
