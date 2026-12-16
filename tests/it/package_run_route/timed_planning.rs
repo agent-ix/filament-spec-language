@@ -909,14 +909,18 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
     let (directory, unit, models, mut synthesis) =
         timed_plan_request(&model, "holds(c.done)", "on origin", 1);
     let unit = unit.replacen("profile v", "profile guards = \"filament.model.complete/v1\"; profile v", 1)
-        .replace("satisfies { true }", "satisfies { Reach.final.done }")
+        .replace("satisfies { true }", "satisfies { Reach.final.done and (Reach.elapsed = 2 s or Reach.elapsed = 1 s) }")
         + r#"
         pre EarlyDelay using guards on M::Machine::earlier { self.x = 2 s }
-        pre LateDelay using guards on M::Machine::later { self.x = 1 s }
+        pre LateDelay using guards on M::Machine::later { self.mark = 0 and self.x = 1 s }
         "#;
     synthesis.as_object_mut().unwrap().remove("policy");
     synthesis["i2"] = json!({"work_units":100_000_000_u64});
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    let snapshot = directory.path().join("initial.json");
+    let initial = std::fs::read(&snapshot).unwrap();
+    let mut earlier_only: Value = serde_json::from_slice(&initial).unwrap();
+    earlier_only["populations"][0]["objects"][0]["fields"]["mark"] = json!({"integer":"1"});
 
     for package in [false, true] {
         let input = if package {
@@ -928,7 +932,7 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
         };
         let mut request = json!({"models": models, "synthesis": synthesis});
         request.as_object_mut().unwrap().extend(input.as_object().unwrap().clone());
-        let (exit, document) = run(directory.path(), request);
+        let (exit, document) = run(directory.path(), request.clone());
         let outcome = &document["synthesis"];
         assert_eq!(exit, 0, "{document}");
         assert_eq!(outcome["status"], "optimal", "{outcome}");
@@ -953,6 +957,21 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
             assert_eq!(certificate["rule"], "closure", "{document}");
             assert_eq!(certificate["entry"], 0, "{document}");
         }
+
+        // Restrict the same model to the other goal arm through its native
+        // precondition. Losing either disjunct changes a winning plan.
+        std::fs::write(&snapshot, serde_json::to_vec(&earlier_only).unwrap()).unwrap();
+        let (exit, document) = run(directory.path(), request);
+        let outcome = &document["synthesis"];
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(outcome["status"], "optimal", "{outcome}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+        assert_eq!(outcome["plan"]["length"], 1, "{outcome}");
+        assert_eq!(outcome["plan"]["steps"][0]["operation"], "earlier", "{outcome}");
+        assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "2", "{outcome}");
+        assert_eq!(outcome["plan"]["steps"][0]["delay"]["denominator"], "1", "{outcome}");
+        assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
+        std::fs::write(&snapshot, &initial).unwrap();
     }
 }
 
@@ -965,7 +984,7 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
     let unit = unit.replacen("profile v", "profile guards = \"filament.model.complete/v1\"; profile v", 1)
         .replace("satisfies { true }", "minimize Reach.elapsed satisfies { Reach.final.done }")
         + r#"
-        pre StrictDelay using guards on M::Machine::go { self.x > 340282366920938463463374607431768211455 s }
+        pre StrictDelay using guards on M::Machine::go { self.x > 170141183460469231731687303715884105729 s }
         "#;
     synthesis.as_object_mut().unwrap().remove("policy");
     synthesis["i2"] = json!({"work_units":100_000_000_u64});
@@ -993,7 +1012,7 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
                 assert_eq!(outcome["status"], "feasible", "{outcome}");
                 assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
                 assert_eq!(outcome["bound"]["attained"], false, "{outcome}");
-                assert_eq!(outcome["bound"]["value"]["numerator"], "340282366920938463463374607431768211455", "{outcome}");
+                assert_eq!(outcome["bound"]["value"]["numerator"], "170141183460469231731687303715884105729", "{outcome}");
                 assert_eq!(outcome["bound"]["value"]["denominator"], "1", "{outcome}");
             } else {
                 assert_eq!(exit, 22, "{document}");
@@ -1009,7 +1028,7 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
                 assert_eq!(outcome["plan"]["length"], 1, "{outcome}");
                 assert_eq!(outcome["plan"]["steps"][0]["operation"], "go", "{outcome}");
                 assert_eq!(outcome["replay"], json!({"outcome": "reproduced", "steps": 1}), "{outcome}");
-                assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "680564733841876926926749214863536422911", "{outcome}");
+                assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "340282366920938463463374607431768211459", "{outcome}");
                 assert_eq!(outcome["plan"]["steps"][0]["delay"]["denominator"], "2", "{outcome}");
                 assert_eq!(outcome["objective"]["value"], outcome["plan"]["steps"][0]["delay"], "{outcome}");
             } else {

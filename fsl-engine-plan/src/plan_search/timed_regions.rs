@@ -2,7 +2,7 @@
 //! The producer's original DBM algebra for one dense native plan word.
 
 use filament_exact::{
-    Cancel, Charge, ChargePoint, IdentityCopyError, Integer, IntegerReserveError, LimitKind,
+    Cancel, Charge, ChargePoint, IdentityCopyError, Integer, IntegerReserveError, LimitKind, Meter,
     NonZeroInteger, ObjectReference, Rational, Value,
 };
 use filament_semantic_value::model_transition::ModelTransition;
@@ -52,7 +52,7 @@ impl PlanZones<'_, '_> {
             return Ok(Bound::Infinite);
         };
         self.admit_scalar(
-            value.bits(),
+            None,
             limb_work(value.bits()),
             bound.copy_storage_bytes(),
         )?;
@@ -62,7 +62,7 @@ impl PlanZones<'_, '_> {
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn admit_scalar(
         &self,
-        bits: u64,
+        scalar: Option<(ChargePoint, u64)>,
         work: u64,
         bytes: Option<usize>,
     ) -> Result<(), PlanRegionFailure> {
@@ -70,20 +70,7 @@ impl PlanZones<'_, '_> {
             return Err(PolicyStateError::Cancelled(cause).into());
         }
         let bytes = u64::try_from(bytes.ok_or_else(capacity)?).map_err(|_| capacity())?;
-        let mut meter = self.system.evaluation_meter();
-        meter
-            .charge(
-                Charge::new(ChargePoint::ModelCandidate)
-                    .size(LimitKind::IntegerBits, bits.max(1))
-                    .work(Integer::from(work))
-                    .results(bytes),
-            )
-            .map_err(|original| {
-                meter.cancel().and_then(Cancel::tripped).map_or(
-                    PolicyStateError::Accounting(original),
-                    PolicyStateError::Cancelled,
-                )
-            })?;
+        admit_witness_charge(&mut self.system.evaluation_meter(), scalar, work, bytes)?;
         Ok(())
     }
 
@@ -104,7 +91,8 @@ impl PlanZones<'_, '_> {
                 } else {
                     Some(0)
                 };
-                self.admit_scalar(bits, limb_work(bits), bytes)?;
+                let scalar = reverse.then_some((ChargePoint::IntegerArithmeticArithmetic, bits));
+                self.admit_scalar(scalar, limb_work(bits), bytes)?;
                 Ok(Some((
                     Integer::from_big(if reverse { -value } else { value }),
                     strict,
@@ -163,7 +151,7 @@ impl PlanZones<'_, '_> {
     ) -> Result<(Vec<Rational>, Rational, bool), PlanRegionFailure> {
         let bits = self.scale.magnitude_bits();
         self.admit_scalar(
-            bits,
+            None,
             limb_work(bits),
             Some(self.scale.copy_footprint().bytes),
         )?;
@@ -202,10 +190,12 @@ impl PlanZones<'_, '_> {
         let value = if open {
             // The path's timestamps are nondecreasing, and the grid selects
             // a high endpoint no more than one unit beyond this lower bound.
-            let bits = low
-                .magnitude_bits()
-                .saturating_add(u64::from(!low.is_zero()));
-            self.admit_scalar(bits, limb_work(bits), Some(0))?;
+            let bits = low.magnitude_bits().saturating_add(1);
+            self.admit_scalar(
+                Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
+                limb_work(bits),
+                Some(0),
+            )?;
             let grid = fund_plan_matrix(self.system, |admission, _| {
                 low.add_reserved(&Integer::one(), admission)
             })?
@@ -214,7 +204,12 @@ impl PlanZones<'_, '_> {
                 Some((high, _)) => grid.min(high),
                 None => grid,
             };
-            self.admit_scalar(bits, limb_work(bits), Some(0))?;
+            let bits = low.magnitude_bits().max(high.magnitude_bits()).saturating_add(1);
+            self.admit_scalar(
+                Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
+                limb_work(bits),
+                Some(0),
+            )?;
             let sum = fund_plan_matrix(self.system, |admission, _| {
                 low.add_reserved(&high, admission)
             })?
@@ -222,7 +217,12 @@ impl PlanZones<'_, '_> {
             let two = Integer::from(2_u64);
             if sum.is_even() {
                 let divisor = NonZeroInteger::try_from(&two).map_err(|_| broken())?;
-                self.admit_scalar(bits, limb_work(bits), Some(0))?;
+                let bits = sum.magnitude_bits().max(two.magnitude_bits());
+                self.admit_scalar(
+                    Some((ChargePoint::IntegerDivisionArithmetic, bits)),
+                    limb_work(bits),
+                    Some(0),
+                )?;
                 fund_plan_matrix(self.system, |admission, _| {
                     sum.exact_div_reserved(divisor, admission)
                 })?
@@ -230,9 +230,19 @@ impl PlanZones<'_, '_> {
             } else {
                 let dim = zone.dim();
                 self.visit_units(dim.checked_mul(dim).ok_or_else(capacity)?)?;
-                zone.double_admitted(|bits, work, bytes| self.admit_scalar(bits, work, bytes))?;
-                let bits = scale.magnitude_bits().saturating_add(1);
-                self.admit_scalar(bits, limb_work(bits), Some(0))?;
+                zone.double_admitted(|bits, work, bytes| {
+                    self.admit_scalar(
+                        Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
+                        work,
+                        bytes,
+                    )
+                })?;
+                let bits = scale.magnitude_bits().saturating_add(two.magnitude_bits());
+                self.admit_scalar(
+                    Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
+                    limb_work(bits),
+                    Some(0),
+                )?;
                 *scale = fund_plan_matrix(self.system, |admission, _| {
                     scale.mul_reserved(&two, admission)
                 })?
@@ -261,16 +271,22 @@ impl PlanZones<'_, '_> {
         let image = digits
             .and_then(|bytes| bytes.checked_add(core::mem::size_of::<Bound>()))
             .and_then(|bytes| bytes.checked_add(value.copy_footprint().bytes));
-        self.admit_scalar(bits, limb_work(bits), image)?;
+        self.admit_scalar(None, limb_work(bits), image)?;
         for (left, right, reverse) in [(later, earlier, false), (earlier, later, true)] {
-            self.admit_scalar(bits, limb_work(bits), digits)?;
+            self.admit_scalar(None, limb_work(bits), digits)?;
             let coordinate = value.as_big().clone();
             let bound = Bound::le(if reverse { -coordinate } else { coordinate });
             zone.constrain_admitted(
                 left,
                 right,
                 bound,
-                |bits, work, bytes| self.admit_scalar(bits, work, bytes),
+                |bits, work, bytes| {
+                    self.admit_scalar(
+                        Some((ChargePoint::IntegerArithmeticArithmetic, bits)),
+                        work,
+                        bytes,
+                    )
+                },
                 shape,
             )?;
         }
@@ -281,9 +297,85 @@ impl PlanZones<'_, '_> {
     }
 }
 
+#[implements("FR-1011-AC-2", "FR-1012-AC-19")]
+fn admit_witness_charge(
+    meter: &mut Meter,
+    scalar: Option<(ChargePoint, u64)>,
+    work: u64,
+    bytes: u64,
+) -> Result<(), PolicyStateError> {
+    let mut charge = |charge| {
+        meter.charge(charge).map_err(|original| {
+            meter.cancel().and_then(Cancel::tripped).map_or(
+                PolicyStateError::Accounting(original),
+                PolicyStateError::Cancelled,
+            )
+        })
+    };
+    if let Some((point, bits)) = scalar {
+        charge(Charge::new(point).size(LimitKind::IntegerBits, bits.max(1)))?;
+    }
+    charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::from(work)))?;
+    if bytes != 0 {
+        charge(Charge::new(ChargePoint::ModelCandidate).work(Integer::zero()).results(bytes))?;
+    }
+    Ok(())
+}
+
 #[implements("FR-1011-AC-2")]
 fn limb_work(bits: u64) -> u64 {
     bits.div_ceil(32).max(1)
+}
+
+#[cfg(test)]
+mod witness_charge_tests {
+    use filament_exact::ScalarLimits;
+
+    use super::*;
+
+    #[test]
+    fn witness_storage_denial_preserves_the_admitted_limb_work() {
+        let cancel = Cancel::new();
+        let arithmetic = ChargePoint::IntegerArithmeticArithmetic;
+        let candidate = ChargePoint::ModelCandidate;
+        for result_units in [28, 27] {
+            let mut meter = Meter::new(ScalarLimits {
+                integer_bits: 129,
+                decimal_digits: 0,
+                scale_expansion: 0,
+                text_input_bytes: 0,
+                text_scalars: 0,
+                normalized_scalars: 0,
+                unit_edges: 0,
+                value_occurrences: 0,
+                work_units: 8,
+                result_units,
+                projection_bytes: 0,
+            })
+            .with_cancel(cancel.clone());
+            meter.charge(Charge::new(candidate).work(Integer::from(2_u64))).unwrap();
+            meter.charge(Charge::new(candidate).work(Integer::zero()).results(4)).unwrap();
+
+            let result = admit_witness_charge(&mut meter, Some((arithmetic, 129)), 5, 24);
+
+            assert_eq!(meter.consumed(LimitKind::WorkUnits), 8);
+            assert_eq!(meter.consumed(LimitKind::IntegerBits), 129);
+            if result_units == 28 {
+                result.unwrap();
+                assert_eq!(meter.consumed(LimitKind::ResultUnits), 28);
+            } else {
+                let Err(PolicyStateError::Accounting(original)) = result else {
+                    panic!("expected the original storage refusal, got {result:?}");
+                };
+                assert_eq!(original.limit_kind, LimitKind::ResultUnits);
+                assert_eq!(original.limit, 27);
+                assert_eq!(original.consumed, 4);
+                assert_eq!(original.next_charge, Integer::from(24_u64));
+                assert_eq!(original.charge_point, candidate);
+                assert_eq!(meter.consumed(LimitKind::ResultUnits), 4);
+            }
+        }
+    }
 }
 
 #[implements("FR-1011-AC-2")]
