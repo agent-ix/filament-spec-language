@@ -47,6 +47,7 @@ use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
 use fsl_replay_base::refinement::vocabulary::{CandidateFairState, CandidateFairStep};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
 type CandidateStepEvidence = (usize, Vec<u8>, ModelTransition, Vec<Vec<PlaceConstraint>>);
@@ -1519,6 +1520,7 @@ impl Product<'_, '_> {
     /// FR-241: the lasso of the stem to `entry` and the loop `cycle` of
     /// arcs from it, which violates `class`, or `None` when it does not
     /// concretise.
+    #[implements("FR-430-AC-5", "FR-899-AC-9")]
     fn lasso(
         &self,
         run: &mut Run<'_, '_, '_>,
@@ -1550,7 +1552,7 @@ impl Product<'_, '_> {
             RefinementFailure::HiddenUnfair {
                 constraint: constraint.clone(),
             }
-        } else if taking || constraint.kind() == FairnessKind::Strong {
+        } else if taking {
             RefinementFailure::AbstractUnfair { constraint }
         } else {
             RefinementFailure::Divergence {

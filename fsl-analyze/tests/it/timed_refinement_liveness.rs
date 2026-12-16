@@ -553,9 +553,9 @@ fn an_idle_tail_that_never_takes_an_enabled_class_refutes() {
     ));
 }
 
-/// FR-899-AC-3 on the timed path: strong abstract fairness refutes a
-/// time-divergent loop that leaves the class enabled and untaken.
-#[trace("TC-1170", "FR-430-AC-5", "FR-899-AC-3")]
+/// Strong abstract fairness refutes the time-divergent poll loop. Poll
+/// maps to an abstract stutter, so replay must reproduce divergence.
+#[trace("TC-1170", "FR-899-AC-9", "FR-145-AC-11")]
 #[test]
 fn the_timed_liveness_half_honours_strong_abstract_fairness() {
     let rows = "step M::Call::poll -> stutter;\nensure fair strong A::Call::send;";
@@ -572,26 +572,30 @@ fn the_timed_liveness_half_honours_strong_abstract_fairness() {
     else {
         panic!("strong fairness refutes the timed liveness half");
     };
-    assert!(
-        matches!(
-            counterexample.refinement.as_ref(),
-            Some(RefinementFailure::AbstractUnfair { constraint })
-                if constraint.kind() == filament_semantic_value::fairness::FairnessKind::Strong
-        ),
-        "strong fairness failure: {:?}",
-        counterexample.refinement
+    let Some(
+        recorded @ RefinementFailure::Divergence {
+            constraint: Some(constraint),
+            protocol_class: None,
+        },
+    ) = counterexample.refinement.as_ref()
+    else {
+        panic!("strong fairness failure: {:?}", counterexample.refinement);
+    };
+    assert_eq!(
+        constraint.kind(),
+        filament_semantic_value::fairness::FairnessKind::Strong
     );
+    let lasso = counterexample
+        .lasso
+        .as_ref()
+        .expect("a strong fairness lasso");
+    assert!(!lasso.terminal_stutter);
+    assert_eq!(&names(&counterexample)[lasso.entry..], &["poll"]);
     let replayed = replay(&strong, &counterexample);
-    assert!(
-        matches!(
-            replayed,
-            RefinementTraceSettlement::Reproduced {
-                failure: RefinementFailure::AbstractUnfair { .. },
-                ..
-            }
-        ),
-        "strong fairness replay: {replayed:?}"
-    );
+    let RefinementTraceSettlement::Reproduced { failure, .. } = replayed else {
+        panic!("strong fairness replay: {replayed:?}");
+    };
+    assert_eq!(&failure, recorded);
     let model = document(&["x"], &[("send", &["inflight"]), ("poll", &["x"])]);
     let body = refinement("self.inflight")
         .replace(" late = self.late;", "")

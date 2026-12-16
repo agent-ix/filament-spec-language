@@ -1496,7 +1496,7 @@ fn bare_operation_selection_uses_a_finite_caller_budget_and_keeps_its_typed_limi
     );
     assert!(matches!(
         failure.native(),
-        fsl_package::NativeJoinFailure::Rows(error)
+        fsl_package::NativeJoinCause::Rows(error)
             if error.code() == fsl_package::NativeRowErrorCode::WorkLimit
                 && error.locus().is_some_and(|locus| locus.form == "source-operation-clause")
     ));

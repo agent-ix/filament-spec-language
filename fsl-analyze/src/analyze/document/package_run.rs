@@ -25,11 +25,14 @@ use std::collections::BTreeMap;
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
+use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::RoleBinding;
-use fsl_eval::simulation::model::{PackageModelInput, PendingClauseForm, PendingPackageForm};
+use fsl_eval::simulation::model::{
+    PackageModelInput, PendingClauseForm, PendingPackageForm, PreparedTimedSource,
+};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package::{AnalysisView, BarePackage, CheckedNodeId, UnreadModelForm};
 use fsl_replay::value_check::ValueTarget;
@@ -453,6 +456,7 @@ enum Route<'a> {
     ProtocolAnalysis,
     SuppliedProtocol(String),
     Deadlock,
+    TimeLock(&'a CheckedTimeSourceRef),
     /// An authored clause read from its original admitted requirement row.
     StateClause,
     StateGraph(Box<PackageStateGraphSubject<'a>>),
@@ -1017,7 +1021,8 @@ fn with_package_settlement<R>(
                             graph_claims.push(occurrence);
                         }
                         Some(Route::ProtocolAnalysis | Route::SuppliedProtocol(_)) => protocol_claims.push(occurrence),
-                        Some(Route::Deadlock | Route::ProtocolFreedom { .. }) | None => {}
+                        Some(Route::Deadlock | Route::TimeLock(_) | Route::ProtocolFreedom { .. })
+                        | None => {}
                     }
                     if let Some(route) = route { routes.insert(index, route); }
                     resolved.push(ResolvedItem::Claim(claim));
@@ -3687,7 +3692,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         kind: ItemKind,
         selection: &ItemSelection,
-    ) -> Result<Resolution<()>, PackageRunError> {
+    ) -> Result<Resolution<Option<&'r CheckedTimeSourceRef>>, PackageRunError> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         if temporal.max_depth.is_some() {
             // FSpec FR-368-AC-20: a derived item carries no `max_depth`.
@@ -3709,15 +3714,35 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         {
             return Ok(Resolution::Settled(refusal));
         }
-        if kind != ItemKind::DeadlockFreedom || model_opts_out(self.package, name)? {
-            return Ok(Resolution::Settled(invalid_kind(
-                index,
-                Some(name),
-                "inapplicable-kind",
-            )));
-        }
+        let inapplicable =
+            || Resolution::Settled(invalid_kind(index, Some(name), "inapplicable-kind"));
+        let source = match kind {
+            ItemKind::DeadlockFreedom if !model_opts_out(self.package, name)? => None,
+            ItemKind::TimeLockFreedom => match PackageModelInput::prepared_timed_source(
+                self.input.ok_or(AnalyzeDocumentError::Fault)?,
+                name,
+            )
+            .map_err(input_refusal)?
+            {
+                PreparedTimedSource::Available(source) => Some(source),
+                PreparedTimedSource::Untimed => return Ok(inapplicable()),
+                PreparedTimedSource::Unavailable(model, fault) => {
+                    return Ok(Resolution::Settled(ResolvedItem::Settled {
+                        claim_name: Some(name.to_owned()),
+                        scoped: false,
+                        record: Box::new(source_availability::refusal(index, model, fault)),
+                    }));
+                }
+            },
+            _ => return Ok(inapplicable()),
+        };
         let claim = model_deadlock_claim(name)?;
-        self.deadlock_item(index, name, claim, selection)
+        Ok(
+            match self.deadlock_item(index, name, claim, selection, source.is_some())? {
+                Resolution::Claim(claim, ()) => Resolution::Claim(claim, source),
+                Resolution::Settled(settled) => Resolution::Settled(settled),
+            },
+        )
     }
 
     /// FR-173's derived item of the model subject `identity` that a hyper item
@@ -3732,14 +3757,23 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         resolved: &[ResolvedItem],
     ) -> Result<Option<Resolution<()>>, PackageRunError> {
         let claim = model_deadlock_claim(identity)?;
-        let written = resolved.iter().any(
-            |item| matches!(item, ResolvedItem::Claim(written) if written.item.claim == claim),
-        );
+        let written = resolved.iter().any(|item| {
+            matches!(
+                item,
+                ResolvedItem::Claim(written)
+                    if written.item.claim == claim
+                        && matches!(
+                            &written.item.form,
+                            Some(ItemForm::Temporal(form))
+                                if form.item_kind == ItemKind::DeadlockFreedom
+                        )
+            )
+        });
         if written || model_opts_out(self.package, identity)? {
             return Ok(None);
         }
         let selection = deadlock_selection(identity.to_owned());
-        let mut resolution = self.deadlock_item(index, identity, claim, &selection)?;
+        let mut resolution = self.deadlock_item(index, identity, claim, &selection, false)?;
         if let Resolution::Claim(derived, ()) = &mut resolution {
             derived.claim_name.clear();
         }
@@ -3754,6 +3788,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         name: &str,
         claim: OccurrenceKey,
         selection: &ItemSelection,
+        timed: bool,
     ) -> Result<Resolution<()>, PackageRunError> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let own_subject = self.own_subject(index, selection)?;
@@ -3771,7 +3806,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let candidates = self.registry.restrict_to_timing(
             self.registry
                 .candidates(Capability::TemporalSatisfaction, named.as_ref()),
-            false,
+            timed,
         );
         let mut form = temporal_settings(&temporal);
         form.pending_reductions.clone_from(&selection.reductions);
@@ -3814,7 +3849,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 claim_name: name.to_owned(),
                 candidates,
                 unrouted: selection.unrouted()
-                    || reads_no_clocks(selection)
+                    || super::reads_no_clocks(timed, &temporal)
                     || !own_subject.same_model(self.subject),
                 subject: own_subject,
             }),
@@ -3939,6 +3974,18 @@ struct WorkInputs<'w, 'a> {
 }
 
 impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
+    fn model_item_inputs(&self) -> PackageItemInputs<'a> {
+        PackageItemInputs {
+            input: self.input,
+            package_bytes: self.package_bytes,
+            supply: self.supply,
+            binding: self.binding.clone(),
+            limits: self.limits,
+            invocation: self.invocation.cloned(),
+            source_observation: self.source_observation.cloned(),
+        }
+    }
+
     #[implements("FR-940-AC-28")]
     fn uses_authored_contract_checker(negotiated: &NegotiatedItem) -> bool {
         negotiated.item.kind == Capability::OperationContract
@@ -4024,6 +4071,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
     ) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
+        let time_lock_route = matches!(route.as_ref(), Some(Route::TimeLock(_)));
         let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
         if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
@@ -4243,20 +4291,24 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     },
                 )
             }
+            (Some(ItemForm::Temporal(form)), Some(Route::TimeLock(source)))
+                if item.kind == Capability::TemporalSatisfaction
+                    && form.item_kind == ItemKind::TimeLockFreedom =>
+            {
+                super::super::timed_item::package_zone_time_lock_item(
+                    self.model_item_inputs(),
+                    source,
+                    &item.claim,
+                    item.request_index,
+                    form,
+                )
+            }
             (Some(ItemForm::Temporal(form)), Some(Route::Deadlock))
                 if item.kind == Capability::TemporalSatisfaction
                     && form.item_kind == ItemKind::DeadlockFreedom =>
             {
                 PackageDeadlockSubject::new_with_invocation(
-                    PackageItemInputs {
-                        input: self.input,
-                        package_bytes: self.package_bytes,
-                        supply: self.supply,
-                        binding: self.binding.clone(),
-                        limits: self.limits,
-                        invocation: self.invocation.cloned(),
-                        source_observation: self.source_observation.cloned(),
-                    },
+                    self.model_item_inputs(),
                     &item.claim,
                     form,
                 )
@@ -4317,23 +4369,11 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                     )
                     | None => self.limits.engines.temporal_item(),
                 };
-                PackageInvariantSubject::new(
-                    PackageItemInputs {
-                        input: self.input,
-                        package_bytes: self.package_bytes,
-                        supply: self.supply,
-                        binding: self.binding.clone(),
-                        limits: self.limits,
-                        invocation: self.invocation.cloned(),
-                        source_observation: self.source_observation.cloned(),
-                    },
-                    &item.claim,
-                    &form,
-                )
-                .map_or_else(
-                    || AnalyzeItem::unadapted(item.request_index, item.kind, family),
-                    |subject| subject.item(item.request_index),
-                )
+                PackageInvariantSubject::new(self.model_item_inputs(), &item.claim, &form)
+                    .map_or_else(
+                        || AnalyzeItem::unadapted(item.request_index, item.kind, family),
+                        |subject| subject.item(item.request_index),
+                    )
             }
             (_, Some(Route::Schedule(route))) if item.kind == Capability::Schedulability => {
                 self.schedule_item(route, negotiated, family)
@@ -4396,6 +4436,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         };
         let expected = match &item.form {
             _ if operation_contract_route => Some(crate::contract_check::manifest::BACKEND_ID),
+            _ if time_lock_route => Some(crate::zone_check::manifest::BACKEND_ID),
             _ if matches!(
                 item.kind,
                 Capability::GlobalConformance

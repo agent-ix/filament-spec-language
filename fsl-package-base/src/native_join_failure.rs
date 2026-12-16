@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original owner refusals from the shared native admission pass.
 
-use fsl_foundation::Code;
+use fsl_foundation::{diagnostic::LimitExceeded, Code, Setting};
 use ix_trace_rs::implements;
 
 use crate::native_row::NativeRowError;
@@ -19,6 +19,15 @@ pub enum NativeJoinFailure {
     /// A resource denial with its owner error and original configured ceiling.
     #[error(transparent)]
     Limit(Box<crate::NativeJoinLimitError>),
+    /// A row budget denial with its projected stage limit held inline.
+    #[error("{limit}: {row}")]
+    RowsLimit {
+        /// The original row denial and its non-owning locus.
+        #[source]
+        row: NativeRowError,
+        /// The stage limit with the original bound and attempted total.
+        limit: LimitExceeded,
+    },
     /// FSL producer row materialization refused before an allocation.
     #[error(transparent)]
     Rows(#[from] NativeRowError),
@@ -43,6 +52,31 @@ pub enum NativeJoinFailure {
         /// The stage limit diagnostic: bound the catalog error's `limit`,
         /// attempted total its `consumed`.
         limit: fsl_foundation::diagnostic::LimitExceeded,
+    },
+}
+
+/// A borrowed view of the native owner, independent of stage limit storage.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NativeJoinCause<'a> {
+    /// Identity or Exact type projection refused.
+    Projection(&'a filament_contract_model::ExactTypeProjectionError),
+    /// The admitted equality reader refused a charge or an input.
+    Equality(&'a filament_contract_model::AdmittedEqualityReadError),
+    /// FSL producer row materialization refused.
+    Rows(&'a NativeRowError),
+    /// Enum catalog construction or lookup refused.
+    SourceEnum(&'a crate::SourceEnumCatalogError),
+    /// The read of unit definitions exhausted the native allowance.
+    UnitDefinitions {
+        /// The exhausted allowance's setting.
+        setting: Setting,
+    },
+    /// The selected-model population catalog exhausted the native allowance.
+    PopulationCatalog {
+        /// The exhausted allowance's setting.
+        setting: Setting,
+        /// The population catalog's original stage diagnostic.
+        limit: &'a LimitExceeded,
     },
 }
 
@@ -81,31 +115,47 @@ impl NativeJoinFailure {
     /// Attach the stage diagnostic using the same caller budget that refused.
     /// Semantic refusals remain unchanged. Already attached diagnostics are
     /// retained, so a later budget use cannot rewrite their attempted count.
+    #[implements("FR-531-AC-30", "FR-895-AC-57")]
     pub fn with_budget(self, budget: &filament_contract_model::NativeJoinBudget) -> Self {
-        if matches!(self, Self::Limit(_) | Self::PopulationCatalog { .. }) {
+        if self.limit().is_some() {
             return self;
         }
-        match crate::NativeJoinLimits::from_budget(budget).refusal(self.clone(), budget) {
-            Some(error) => Self::Limit(Box::new(error)),
-            None => self,
+        let Some(limit) =
+            crate::NativeJoinLimits::from_budget(budget).project_refusal(&self, budget)
+        else {
+            return self;
+        };
+        match self {
+            Self::Rows(row) => Self::RowsLimit { row, limit },
+            native => Self::Limit(Box::new(crate::NativeJoinLimitError { native, limit })),
         }
     }
 
-    /// The original owner refusal, without the stage diagnostic envelope.
+    /// Borrow the original native cause through any stage limit envelope.
     #[must_use]
-    pub fn native(&self) -> &Self {
+    pub fn native(&self) -> NativeJoinCause<'_> {
         match self {
             Self::Limit(error) => error.native.native(),
-            native => native,
+            Self::Projection(error) => NativeJoinCause::Projection(error),
+            Self::Equality(error) => NativeJoinCause::Equality(error),
+            Self::Rows(row) | Self::RowsLimit { row, .. } => NativeJoinCause::Rows(row),
+            Self::SourceEnum(error) => NativeJoinCause::SourceEnum(error),
+            Self::UnitDefinitions { setting } => {
+                NativeJoinCause::UnitDefinitions { setting: *setting }
+            }
+            Self::PopulationCatalog { setting, limit } => NativeJoinCause::PopulationCatalog {
+                setting: *setting,
+                limit,
+            },
         }
     }
 
     /// The stage diagnostic attached at admission, if this was a resource denial.
     #[must_use]
-    pub fn limit(&self) -> Option<&fsl_foundation::diagnostic::LimitExceeded> {
+    pub fn limit(&self) -> Option<&LimitExceeded> {
         match self {
             Self::Limit(error) => Some(&error.limit),
-            Self::PopulationCatalog { limit, .. } => Some(limit),
+            Self::RowsLimit { limit, .. } | Self::PopulationCatalog { limit, .. } => Some(limit),
             Self::Projection(_)
             | Self::Equality(_)
             | Self::Rows(_)
@@ -115,14 +165,16 @@ impl NativeJoinFailure {
     }
 
     /// The stage setting for an actual resource denial, otherwise `None`.
-    pub fn setting(&self) -> Option<fsl_foundation::Setting> {
+    pub fn setting(&self) -> Option<Setting> {
         match self {
             Self::UnitDefinitions { setting } | Self::PopulationCatalog { setting, .. } => {
                 Some(*setting)
             }
             Self::Limit(error) => error.native.setting(),
             Self::Projection(error) => fsl_semantics::model::intake::native_budget_setting(error),
-            Self::Rows(error) | Self::SourceEnum(crate::SourceEnumCatalogError::Native(error)) => {
+            Self::Rows(error)
+            | Self::RowsLimit { row: error, .. }
+            | Self::SourceEnum(crate::SourceEnumCatalogError::Native(error)) => {
                 error.denied().map(|charge| match charge.kind {
                     filament_contract_model::NativeJoinChargeKind::Work => {
                         fsl_foundation::Setting::I2WorkUnits
