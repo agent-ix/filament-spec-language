@@ -1001,7 +1001,9 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
         // The independent proof has its own intermediate arithmetic under
         // the caller's bound. First exercise it with sufficient room, then
         // locate the producer's midpoint boundary by its retained replay.
-        for bits in [512, 129, 128] {
+        // The 129-bit midpoint must also pass a direct DBM addition during
+        // witness closure. That addition's declared allowance is 130 bits.
+        for bits in [512, 130, 129, 128] {
             synthesis["accounting"] = json!({"integer_bits": bits});
             let mut request = json!({"models": models, "synthesis": synthesis});
             request.as_object_mut().unwrap().extend(input.as_object().unwrap().clone());
@@ -1024,7 +1026,7 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
                 assert!(outcome["bound"].is_null() && outcome["certificate"].is_null(), "{outcome}");
             }
             assert_eq!(outcome["explored"]["states"], 2, "{outcome}");
-            if bits >= 129 {
+            if bits >= 130 {
                 assert_eq!(outcome["plan"]["length"], 1, "{outcome}");
                 assert_eq!(outcome["plan"]["steps"][0]["operation"], "go", "{outcome}");
                 assert_eq!(outcome["replay"], json!({"outcome": "reproduced", "steps": 1}), "{outcome}");

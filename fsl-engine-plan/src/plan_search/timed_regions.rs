@@ -378,6 +378,66 @@ mod witness_charge_tests {
             }
         }
     }
+
+    #[test]
+    fn dbm_opposite_sign_sum_admits_the_named_integer_addition_width() {
+        let lower = Integer::one().shifted_left(127).add(&Integer::one());
+        let point = ChargePoint::IntegerArithmeticArithmetic;
+        for integer_bits in [128, 129] {
+            let mut meter = Meter::new(ScalarLimits {
+                integer_bits,
+                decimal_digits: 0,
+                scale_expansion: 0,
+                text_input_bytes: 0,
+                text_scalars: 0,
+                normalized_scalars: 0,
+                unit_edges: 0,
+                value_occurrences: 0,
+                work_units: 100,
+                result_units: 256,
+                projection_bytes: 0,
+            })
+            .with_cancel(Cancel::new());
+            let mut zone = Dbm::universe(2);
+            let negative_lower = Bound::le(-lower.as_big());
+            zone.constrain(0, 1, negative_lower.clone()).unwrap();
+            let upper = Bound::le(lower.as_big().clone());
+            let mut first_charge = None;
+
+            let result = zone.constrain_admitted(
+                1,
+                0,
+                upper.clone(),
+                |bits, work, bytes| {
+                    first_charge.get_or_insert((bits, work, bytes));
+                    let bytes = u64::try_from(bytes.unwrap()).unwrap();
+                    admit_witness_charge(&mut meter, Some((point, bits)), work, bytes)
+                },
+                |bad| panic!("unexpected DBM shape refusal: {bad}"),
+            );
+
+            assert_eq!(first_charge, Some((129, 4, Some(16))));
+            if integer_bits == 128 {
+                let Err(PolicyStateError::Accounting(original)) = result else {
+                    panic!("expected the original integer width refusal, got {result:?}");
+                };
+                assert_eq!(original.limit_kind, LimitKind::IntegerBits);
+                assert_eq!(original.limit, 128);
+                assert_eq!(original.consumed, 0);
+                assert_eq!(original.next_charge, Integer::from(129_u64));
+                assert_eq!(original.charge_point, point);
+                assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
+                assert_eq!(meter.consumed(LimitKind::ResultUnits), 0);
+                assert_eq!(zone.bound(1, 0).unwrap(), &Bound::Infinite);
+            } else {
+                result.unwrap();
+                assert!(!zone.is_empty());
+                assert_eq!(meter.consumed(LimitKind::IntegerBits), 129);
+                assert_eq!(zone.bound(0, 1).unwrap(), &negative_lower);
+                assert_eq!(zone.bound(1, 0).unwrap(), &upper);
+            }
+        }
+    }
 }
 
 #[implements("FR-1011-AC-2")]

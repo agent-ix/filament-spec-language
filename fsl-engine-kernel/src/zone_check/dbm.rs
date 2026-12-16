@@ -542,9 +542,9 @@ impl Dbm {
             {
                 let width = a.bits().max(b.bits());
                 let growth = a.sign() == b.sign() && width != 0;
-                let bits = width.saturating_add(u64::from(growth));
+                let storage_bits = width.saturating_add(u64::from(growth));
                 let digits = digit_count(width);
-                let result_digits = digit_count(bits);
+                let result_digits = digit_count(storage_bits);
                 let storage = if digits > 1 && result_digits > digits {
                     // BigUint first copies the longer operand, then grows its
                     // digit vector for a carry across the native digit boundary.
@@ -555,7 +555,10 @@ impl Dbm {
                 } else {
                     digit_storage(result_digits)
                 };
-                admit(bits.max(1), width.div_ceil(32).max(1), storage)?;
+                // Opposite signs can avoid a carry in storage. The named
+                // addition event still admits max(bits(a), bits(b)) + 1.
+                let arithmetic_bits = width.max(1).saturating_add(1);
+                admit(arithmetic_bits, width.div_ceil(32).max(1), storage)?;
             }
             Ok(left.sum(right))
         })
