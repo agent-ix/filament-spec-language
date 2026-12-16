@@ -19,7 +19,7 @@ use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package_read::{BarePackage, BareSelectionFailure};
+use fsl_package_read::{reader_protocol_projection::UnsupportedReason, BarePackage, BareSelectionFailure};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -194,7 +194,7 @@ fn run_package_resolving(
             return Err(Box::new(RunRefusal::UnsupportedResult {
                 function: call.function.clone(),
                 reason: match view.reason() {
-                    fsl_package_read::UnsupportedReason::MissingSourceRecordWitness => {
+                    UnsupportedReason::MissingSourceRecordWitness => {
                         UnsupportedResultReason::MissingSourceRecordWitness
                     }
                     _ => UnsupportedResultReason::PackageResultType,

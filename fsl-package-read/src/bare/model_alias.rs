@@ -65,6 +65,10 @@ impl ReadIdentityRows {
         package: &CheckedPackageV2,
         budget: &mut NativeJoinBudget,
     ) -> Result<(), IdentityFileRefusal> {
+        if self.model_aliases.is_empty() {
+            return Ok(());
+        }
+        let parser = fsl_cst::ParserContext::new();
         let mut unique = BTreeSet::new();
         for (index, row) in self.model_aliases.iter().enumerate() {
             let locus = NativeJoinLocus {
@@ -73,7 +77,7 @@ impl ReadIdentityRows {
             };
             charge::work(budget, locus, (row.alias.len() as u128) + 1)?;
             charge::items(budget, locus, 1)?;
-            if Identifier::new(&row.alias).is_err() || !unique.insert(row.alias.as_str()) {
+            if !parser.admits_identifier(&row.alias) || !unique.insert(row.alias.as_str()) {
                 return Err(IdentityFileRefusal::Malformed {
                     member: IdentityMember::ModelAliases,
                 });

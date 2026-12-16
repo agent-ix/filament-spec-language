@@ -33,15 +33,15 @@ pub(super) fn prepare(
     );
     package
         .imported_operation_clauses(model, world, keys, &mut preparation)
-        .map_err(|failure| match failure {
-            ImportedClauseFailure::Preparation(stop) => stop.into(),
-            ImportedClauseFailure::Selection(failure) => {
-                PendingPackageForm::World(Box::new(failure))
-            }
-            ImportedClauseFailure::Use(failure) => {
-                PendingPackageForm::ImportedUse(Box::new(failure))
-            }
-        })
+        .map_err(package_form)
+}
+
+fn package_form(failure: ImportedClauseFailure) -> PendingPackageForm {
+    match failure {
+        ImportedClauseFailure::Preparation(stop) => stop.into(),
+        ImportedClauseFailure::Selection(failure) => PendingPackageForm::World(Box::new(failure)),
+        ImportedClauseFailure::Use(failure) => PendingPackageForm::ImportedUse(Box::new(failure)),
+    }
 }
 
 impl<'a> ModelCheckInput<'a> {
@@ -80,9 +80,10 @@ impl PackageModelInput<'_> {
         declaring: &filament_checked::key::DeclarationKey,
         operation: &str,
         preparation: &mut InputPreparation<'_>,
-    ) -> Result<Option<filament_exact::NodeKey>, ImportedClauseFailure> {
+    ) -> Result<Option<filament_exact::NodeKey>, PendingPackageForm> {
         self.package
-            .operation_frame_node(declaring, operation, preparation)?
+            .operation_frame_node(declaring, operation, preparation)
+            .map_err(package_form)?
             .map(|node| {
                 self.timed_keys
                     .try_key_native(node, preparation)

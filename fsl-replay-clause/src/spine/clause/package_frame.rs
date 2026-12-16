@@ -8,8 +8,8 @@ use filament_exact::{Cancel, Meter, ScalarLimits, Value};
 use filament_semantic_value::location::{ExpressionOwner, OperationClauseKind};
 use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
 use fsl_foundation::{Source, SourceIdentity};
-use fsl_package::input_preparation::InputPreparation;
-use fsl_package::{BarePackage, ImportedClauseFailure};
+use fsl_package::input_preparation::{InputPreparation, InputPreparationFailure};
+use fsl_package::BarePackage;
 use fsl_replay_spine::spine::call::convert_outcome_resolving;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::domain_package::OperationMemberRecord;
@@ -56,9 +56,6 @@ pub enum PackageFrameFailure {
     /// The original model input preparation stop.
     #[error(transparent)]
     Model(#[from] Box<PendingPackageForm>),
-    /// The original frame node selection and its preparation stop.
-    #[error(transparent)]
-    Selection(#[from] Box<ImportedClauseFailure>),
     /// A selected operation's declared contract has no corresponding projection.
     #[error("the package holds no checked {kind:?} clause at position {position}")]
     MissingContract {
@@ -116,7 +113,7 @@ pub fn run_package_frame(
         &request.operation.object,
         &mut preparation,
     )
-    .map_err(|failure| Box::new(ImportedClauseFailure::from(failure)))?
+    .map_err(preparation_failure)?
     else {
         return Ok(missing());
     };
@@ -131,7 +128,7 @@ pub fn run_package_frame(
     let Some(owner) = model
         .refinement_model()
         .declaration_key_with_work(&declaring, &mut |work| preparation.work(work.into()))
-        .map_err(|failure| Box::new(ImportedClauseFailure::from(failure)))?
+        .map_err(preparation_failure)?
     else {
         return Ok(missing());
     };
@@ -187,6 +184,12 @@ pub fn run_package_frame(
     result.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
     settle_frame_fields(&mut result, Some(&admitted));
     Ok(result)
+}
+
+fn preparation_failure(
+    failure: fsl_package::input_preparation::InputPreparationStop,
+) -> Box<PendingPackageForm> {
+    Box::new(InputPreparationFailure::from(failure).into())
 }
 
 fn find_context(

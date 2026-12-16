@@ -2075,6 +2075,7 @@ fn package_frame_distinguishes_absent_alias_metadata_and_invalid_handoffs() {
         ("omitted", None),
         ("duplicate", Some(json!([binding, binding]))),
         ("invalid", Some(json!([{"alias": "X::Y", "model": "example/config-version"}]))),
+        ("reserved", Some(json!([{"alias": "model", "model": "example/config-version"}]))),
         ("foreign", Some(json!([{"alias": "Config", "model": "example/foreign"}]))),
         ("unknown-member", Some(json!([{"alias": "Config", "model": "example/config-version", "extra": true}]))),
         ("old-format", Some(json!([binding]))),

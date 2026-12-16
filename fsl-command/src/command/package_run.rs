@@ -446,13 +446,11 @@ pub(super) fn prepare(
     })
 }
 
-/// FR-1039: prepare a `clause` request over a selected package. The package
-/// form reads a `temporal` selection of a clause: over a finite trace or a
-/// lasso of record samples, or over snapshots of its model world (a finite
-/// trace, a lasso or a model-arm behaviour). Any other selection refuses here,
-/// before a file is opened. A run builds states over the package's model
-/// world, so a `{file}` selection refuses it.
+/// FR-1039: prepare an observation-based selection over the package handoff.
+/// A frame over a lone file retains the strict package admission result
+/// before reporting the unavailable alias table.
 #[ix_trace_rs::string_edge]
+#[implements("FR-1039-AC-19")]
 fn prepare_clause(
     directory: &Path,
     request: &wire::Request,
@@ -472,6 +470,11 @@ fn prepare_clause(
             "tl_lowering, call and clause are mutually exclusive",
         ));
     }
+    if package.file.is_some() && clause.selection.frame.is_none() {
+        return Err(RunCause::RequiresDirectory {
+            member: "clause".to_owned(),
+        });
+    }
     let not_read = |member: &str| {
         invalid(
             member,
@@ -486,11 +489,6 @@ fn prepare_clause(
         ClauseSelectionPartsKind::Frame { operation, .. } => Some(operation.clone()),
         _ => None,
     };
-    if package.file.is_some() && frame.is_none() {
-        return Err(RunCause::RequiresDirectory {
-            member: "clause".to_owned(),
-        });
-    }
     if frame.is_none()
         && !matches!(
             parts,
