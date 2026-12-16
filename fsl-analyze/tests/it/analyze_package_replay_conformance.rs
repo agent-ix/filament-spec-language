@@ -232,8 +232,17 @@ fn both_routes_with_protocol_expect(
 ) -> (Run, Run) {
     let ws = Workspace::new(name);
     let path = litmus_request(&ws, protocol, json!({"items": items}));
+    both_routes_from_request(&ws, &path, documents, expected_exit)
+}
+
+fn both_routes_from_request(
+    ws: &Workspace,
+    path: &std::path::Path,
+    documents: &[(&str, Value)],
+    expected_exit: i32,
+) -> (Run, Run) {
     let mut request: Value =
-        serde_json::from_slice(&std::fs::read(&path).expect("request")).expect("json");
+        serde_json::from_slice(&std::fs::read(path).expect("request")).expect("json");
     for (file, document) in documents {
         ws.write(file, document.to_string().as_bytes());
         request["request"]["documents"]
@@ -252,6 +261,7 @@ fn both_routes_with_protocol_expect(
             if item["kind"] == "global-conformance"
                 && item.get("execution_instance").is_some()
                 && item.get("recording").is_some()
+                && item.get("assessed_root").is_none()
             {
                 let protocol = item["claim"].as_str().expect("protocol claim");
                 let source = std::fs::read_to_string(ws.path("program.fsl"))
@@ -261,12 +271,12 @@ fn both_routes_with_protocol_expect(
         }
     }
     ws.write("analyze.json", request.to_string().as_bytes());
-    let source = analyze(&path);
+    let source = analyze(path);
     assert_eq!(source.exit, expected_exit, "{}", source.document());
-    let (members, bytes) = package_selection(&ws, &request["request"]);
+    let (members, bytes) = package_selection(ws, &request["request"]);
     for (_, document) in documents {
         if document["format"] == "filament.protocol-recording/1" {
-            assert_recording_charge_parity(&ws, &bytes, document);
+            assert_recording_charge_parity(ws, &bytes, document);
         }
     }
     std::fs::remove_file(ws.path("program.fsl")).expect("the authored unit is removed");
@@ -794,7 +804,7 @@ fn finite_replay_reads_both_authored_claims_at_one_structural_node() {
         "requires temporal Later;\nrequires temporal Earlier;",
         "requires temporal Earlier;\nrequires temporal Earlier;\nrequires temporal Later;",
     );
-    let checked = crate::litmus::package_kernel(&protocol);
+    let checked = crate::litmus::package_called("analyze-unit", &protocol);
     let clauses = checked.checked().temporal_clauses();
     let same_node = clauses
         .iter()
@@ -1364,9 +1374,10 @@ fn a_conformance_recording_settles_as_the_source_route() {
 #[test]
 #[trace("FR-895-AC-67", "FR-850-AC-2", "FSpec-FR-464-AC-29")]
 fn authored_shared_node_requirements_publish_equal_closed_and_open_recordings() {
+    let profile = "profile ev = \"filament.temporal.event-position.false-extension/v1\";\n";
     let temporal = |name| format!(
-        "temporal {name} using t0 over (a: Ack) clock \"events\" \
-         on each (trigger: Ack) when (not trigger.ok) {{ always holds(a.ok) }}\n"
+        "temporal {name} using ev over (a: Ack) clock \"events\" \
+         on each (trigger: Ack) when (not trigger.ok) {{ always[0,0] holds(a.ok) }}\n"
     );
     let protocol = format!(
         "{}{}{}",
@@ -1377,22 +1388,31 @@ fn authored_shared_node_requirements_publish_equal_closed_and_open_recordings() 
             "requires temporal Never;\nrequires temporal Twin;\nrun sequence Main {",
         ),
     );
-    let checked = crate::litmus::package_called("analyze-unit", &protocol);
+    let checked = crate::litmus::package_called_with_profiles("analyze-unit", profile, &protocol);
     let clauses = checked.checked().temporal_clauses();
     assert_eq!(clauses.len(), 2);
     assert_eq!(clauses[0].identity(), clauses[1].identity());
     assert_ne!(clauses[0].claim(), clauses[1].claim());
     let mut recording = recording_document("Flow");
     recording["lifecycle"] = order_recording_lifecycle(&mut recording, &checked, "Flow");
+    let mut item = recording_item();
+    item["assessed_root"] = selected_recording_root(&crate::litmus::unit_text(&recording_order_protocol()), "Flow");
+    let program = crate::litmus::unit_text_with(profile, &protocol);
+    let model = crate::litmus::resulting_document();
+    let snapshots = crate::litmus::Documents::new().snapshots.into_values().collect::<Vec<_>>();
     for (closure, exit, verdict) in [("closed", 0, "satisfied"), ("open", 22, "pending")] {
         let mut recording = recording.clone();
         if closure == "open" {
             recording["closure"] = json!({"state":"open","premises":[]});
         }
-        let (source, package) = both_routes_with_protocol_expect(
-            &format!("exact-requirement-recording-{closure}"),
-            &protocol,
-            json!([recording_item()]),
+        let ws = Workspace::new(&format!("exact-requirement-recording-{closure}"));
+        let path = request_over(&ws, &program, &model, &snapshots, json!({
+            "items": [item],
+            "clocks": {"events": {"kind": "event_position", "sequence_authority": "events"}},
+        }));
+        let (source, package) = both_routes_from_request(
+            &ws,
+            &path,
             &[("recording.json", recording)],
             exit,
         );
