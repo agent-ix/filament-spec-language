@@ -488,7 +488,7 @@ impl Lowering<'_> {
     ) -> Result<NodeKey, SemanticCheckRefusal> {
         let anchor = super::AnchorInput {
             declaring: operation.declaring().clone(),
-            operation: &operation.declaration(),
+            operation: operation.declaration(),
             location,
             reference: location,
         };
@@ -583,7 +583,7 @@ impl Lowering<'_> {
         };
         let anchor = super::AnchorInput {
             declaring: operation.declaring().clone(),
-            operation: &operation.declaration(),
+            operation: operation.declaration(),
             location,
             reference: location,
         };

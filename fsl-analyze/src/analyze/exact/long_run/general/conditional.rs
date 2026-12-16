@@ -43,7 +43,7 @@ impl From<UnboundedError> for Failure {
 }
 impl From<ProductRefusal> for Failure {
     fn from(value: ProductRefusal) -> Self {
-        Self::Source(kernel::SourceError::Product(value))
+        Self::Source(kernel::SourceError::Product(Box::new(value)))
     }
 }
 
@@ -1031,17 +1031,22 @@ pub(super) fn run_in_scope(
     );
     let (parts, mut document) = match prepared {
         Ok(prepared) => prepared,
-        Err(Failure::Document(ProbabilityDocumentError::UndefinedPredicate(_)))
-        | Err(Failure::Source(kernel::SourceError::Document(
-            ProbabilityDocumentError::UndefinedPredicate(_),
-        )))
-        | Err(Failure::Source(kernel::SourceError::Timed(
-            fsl_eval::simulation::model::TimedStop::Undefined(_)
-            | fsl_eval::simulation::model::TimedStop::Undecided(_),
-        )))
-        | Err(Failure::Source(kernel::SourceError::Kernel(
-            crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay,
-        ))) => {
+        Err(error)
+            if matches!(
+                &error,
+                Failure::Document(ProbabilityDocumentError::UndefinedPredicate(_))
+                    | Failure::Source(kernel::SourceError::Document(
+                        ProbabilityDocumentError::UndefinedPredicate(_)
+                    ))
+                    | Failure::Source(kernel::SourceError::Timed(
+                        fsl_eval::simulation::model::TimedStop::Undefined(_)
+                            | fsl_eval::simulation::model::TimedStop::Undecided(_)
+                    ))
+            ) || matches!(
+                &error,
+                Failure::Source(kernel::SourceError::Kernel(error))
+                    if matches!(error.as_ref(), crate::exact_probabilistic::reset_long_run::BuildError::UndefinedReplay)
+            ) => {
             return super::super::run_in_scope(
                 request,
                 cancel,
@@ -1060,10 +1065,10 @@ pub(super) fn run_in_scope(
             return unbounded_failure(error, &request.limits, subject)
         }
         Err(Failure::Source(kernel::SourceError::Product(error))) => {
-            return build_refusal(error, subject)
+            return build_refusal(*error, subject)
         }
         Err(Failure::Source(kernel::SourceError::Kernel(error))) => {
-            return reset_long_run::build_error(error, subject)
+            return reset_long_run::build_error(*error, subject)
         }
         Err(Failure::Source(kernel::SourceError::Timed(error))) => {
             return reset_long_run::build_error(

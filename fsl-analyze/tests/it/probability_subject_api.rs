@@ -418,7 +418,7 @@ fn the_long_run_entries_observe_every_phase_and_keep_the_identity_limit() {
                     &mut stop,
                 );
                 assert!(
-                    matches!(stopped, Err(ProbabilityDocumentError::Cancelled(cause))),
+                    matches!(stopped, Err(ProbabilityDocumentError::Cancelled(_cause))),
                     "{route}: stop at {phase:?}"
                 );
             }

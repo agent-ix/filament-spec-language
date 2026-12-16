@@ -600,7 +600,7 @@ mod tests {
         .expect("the checker graph is acyclic and closed");
         assert_eq!(
             result,
-            ExactProbabilityCertificateCheck::Accepted(ExactProbabilityAcceptance {
+            ExactProbabilityCertificateCheck::Accepted(Box::new(ExactProbabilityAcceptance {
                 initial_values: None,
                 bound: None,
                 policy: Vec::new(),
@@ -610,7 +610,7 @@ mod tests {
                 certificate: certificate(
                     Rational::new(Integer::from(4_i64), Integer::from(5_i64)).unwrap()
                 ),
-            })
+            }))
         );
 
         let rejected_result = check_exact_reachability(

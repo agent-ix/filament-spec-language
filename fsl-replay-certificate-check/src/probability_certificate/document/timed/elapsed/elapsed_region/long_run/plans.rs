@@ -558,6 +558,246 @@ pub(super) fn laws_at_fire(
     Ok(result)
 }
 
+
+
+/// Each returned Fire target has a full strictly lawful assignment to EVERY
+/// eligible original racer. All original minimum ties and every ordered
+/// current-draw/post tree are fixed before closure. Candidate cells sharing
+/// the same complete Fire law use the first canonical feasible completion.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+pub(super) fn enumerate(
+    ready: &Frame,
+    given: &[(Schedule, u64)],
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<Vec<Plan>, Error> {
+    let super::SourceContext {
+        timed, caps, scale, ..
+    } = *source;
+    if ready.commit.is_some() {
+        return Err(unavailable());
+    }
+    let eligible = eligible_racers(ready, given, source, budget)?;
+    if eligible.is_empty() {
+        return Ok(Vec::new());
+    }
+    let (cells, ages, live_caps) = complete_cells(ready, given, &eligible, source, budget)?;
+    if cells.is_empty() {
+        return Err(unavailable());
+    }
+    let deadline = !given.is_empty();
+    let bound = given.iter().map(|(_, ticks)| *ticks).min().unwrap_or(0);
+    let destinations = targets(ready, bound, deadline, caps, timed, scale, budget)?;
+    let mut result = Vec::new();
+    for target in destinations {
+        let actual = physical_choices_from_templates(&target, &eligible, timed, scale, budget)?;
+        let mut selected = vec![false; eligible.len()];
+        loop {
+            let mut at = 0;
+            while at < selected.len() && selected[at] {
+                selected[at] = false;
+                at += 1;
+            }
+            if at == selected.len() {
+                break;
+            }
+            selected[at] = true;
+            budget.work(selected.len())?;
+            let tie_indices = selected
+                .iter()
+                .enumerate()
+                .filter_map(|(index, selected)| selected.then_some(index))
+                .collect::<Vec<_>>();
+            let tie = tie_indices
+                .iter()
+                .map(|index| eligible[*index].schedule.clone())
+                .collect::<Vec<_>>();
+            if tie
+                .iter()
+                .any(|schedule| !actual.iter().any(|choice| &choice.schedule == schedule))
+            {
+                continue;
+            }
+            let mut certified = None;
+            for cell in &cells {
+                let mut branch = cell.fork(budget)?;
+                branch.minimum(&tie_indices, budget)?;
+                let mut target_caps = live_caps.clone();
+                target_caps.push(bound.checked_add(1).ok_or_else(unavailable)?);
+                if !branch.prefire_region(
+                    &target.region,
+                    &ready.live_slots,
+                    &target_caps,
+                    &ages,
+                    bound,
+                    budget,
+                )? {
+                    continue;
+                }
+                if !given::ordered_tree(&mut branch, &target, &ages, &tie, &actual, source, budget)?
+                {
+                    continue;
+                }
+                if !branch.covers_ready(
+                    &ready.region,
+                    &ready.live_slots,
+                    &live_caps,
+                    caps.len(),
+                    budget,
+                )? {
+                    continue;
+                }
+                if !branch.operation_corners(&ages, ready, &target, deadline, budget)? {
+                    continue;
+                }
+                certified = Some(branch);
+                break;
+            }
+            if let Some(cell) = certified {
+                let choices = actual
+                    .iter()
+                    .filter(|choice| tie.binary_search(&choice.schedule).is_ok())
+                    .cloned()
+                    .collect();
+                budget.retain(
+                    std::mem::size_of::<Plan>().saturating_add(
+                        tie.iter()
+                            .map(|schedule| schedule.as_bytes().len())
+                            .sum::<usize>(),
+                    ),
+                )?;
+                result.push(Plan {
+                    frame: target.clone(),
+                    tie,
+                    choices,
+                    cell,
+                    _alternatives: Vec::new(),
+                    _given_probability: Rational::from_integer(filament_exact::Integer::from(
+                        1_u64,
+                    )),
+                    _actual_ready: None,
+                    _given: Vec::new(),
+                    _inventory: Vec::new(),
+                    _remaining: Vec::new(),
+                    _elapsed: None,
+                    _current_ages: Vec::new(),
+                });
+            }
+        }
+    }
+    if result.is_empty() {
+        return Err(unavailable());
+    }
+    Ok(result)
+}
+
+/// Admit only a complete lawful Fire law at the current canonical Free
+/// point. Before the first public draw, virtual choices can be sampled by
+/// the original controller before it starts the corresponding physical wait.
+#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
+pub(super) fn fire_at_current(
+    graph: &mut super::SourceGraph,
+    current_key: &crate::ProbabilityProductKey,
+    current: &super::SourceNode,
+    ready_key: &crate::ProbabilityProductKey,
+    source: &super::SourceContext<'_, '_, '_>,
+    budget: &mut Budget<'_>,
+) -> Result<(), Error> {
+    let ready = graph.nodes.get(ready_key).ok_or_else(unavailable)?;
+    if !matches!(ready.control, super::GeneralLongRunControl::Ready { .. })
+        || ready.binding != current.binding
+        || ready.activation != current.activation
+        || ready.control.held() != current.control.held()
+    {
+        return Err(unavailable());
+    }
+    if !graph.ready_plans.contains_key(ready_key) {
+        let plans = enumerate(&ready.frame, &[], source, budget)?;
+        budget.retain(
+            ready_key
+                .as_bytes()
+                .len()
+                .saturating_add(128)
+                .saturating_add(
+                    plans
+                        .len()
+                        .saturating_mul(std::mem::size_of::<crate::ProbabilityProductKey>()),
+                ),
+        )?;
+        let mut fires = Vec::with_capacity(plans.len());
+        // targets() used the same lawful wait primitives that expand Free.
+        // Every registered target will therefore receive its original Free
+        // edge. Authentication is performed once for the whole Ready law,
+        // before any candidate cell is reused by a later accounting point.
+        for plan in plans {
+            let fire = graph.admit(
+                source,
+                super::SourceNode {
+                    frame: plan.frame,
+                    control: super::GeneralLongRunControl::Fire {
+                        held: current.control.held(),
+                        ready: ready_key.clone(),
+                        given: Vec::new(),
+                        tie: plan.tie,
+                    },
+                    binding: current.binding.clone(),
+                    activation: current.activation.clone(),
+                    pending: None,
+                    tail: super::DigitalTail::Running,
+                    payload: super::Payload::Fire(plan.choices),
+                    actions: Vec::new(),
+                },
+                budget,
+            )?;
+            if !graph.law_cells.contains_key(&fire) {
+                budget.retain(
+                    fire.as_bytes()
+                        .len()
+                        .saturating_add(std::mem::size_of::<law_cell::LawCell>())
+                        .saturating_add(128),
+                )?;
+                graph.law_cells.insert(fire.clone(), plan.cell);
+            }
+            budget.retain(fire.as_bytes().len())?;
+            fires.push(fire);
+        }
+        graph.ready_plans.insert(ready_key.clone(), fires);
+    }
+    let count = graph
+        .ready_plans
+        .get(ready_key)
+        .ok_or_else(unavailable)?
+        .len();
+    for index in 0..count {
+        budget.work(1)?;
+        let fire = graph
+            .ready_plans
+            .get(ready_key)
+            .and_then(|keys| keys.get(index))
+            .ok_or_else(unavailable)?;
+        let target = graph.nodes.get(fire).ok_or_else(unavailable)?;
+        if target.frame.region != current.frame.region
+            || target.frame.corner != current.frame.corner
+        {
+            continue;
+        }
+        budget.retain(fire.as_bytes().len().saturating_mul(2))?;
+        let fire = fire.clone();
+        graph.action(
+            current_key,
+            super::SourceAction::deterministic(
+                crate::ProductAction::PostState(fire.clone()),
+                fire,
+                filament_exact::Rational::from_integer(filament_exact::Integer::from(0_u64)),
+                None,
+                false,
+            ),
+            budget,
+        )?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1777,242 +2017,4 @@ mod tests {
             assert_eq!(*budget.storage, spent);
         }
     }
-}
-
-/// Each returned Fire target has a full strictly lawful assignment to EVERY
-/// eligible original racer. All original minimum ties and every ordered
-/// current-draw/post tree are fixed before closure. Candidate cells sharing
-/// the same complete Fire law use the first canonical feasible completion.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-pub(super) fn enumerate(
-    ready: &Frame,
-    given: &[(Schedule, u64)],
-    source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
-) -> Result<Vec<Plan>, Error> {
-    let super::SourceContext {
-        timed, caps, scale, ..
-    } = *source;
-    if ready.commit.is_some() {
-        return Err(unavailable());
-    }
-    let eligible = eligible_racers(ready, given, source, budget)?;
-    if eligible.is_empty() {
-        return Ok(Vec::new());
-    }
-    let (cells, ages, live_caps) = complete_cells(ready, given, &eligible, source, budget)?;
-    if cells.is_empty() {
-        return Err(unavailable());
-    }
-    let deadline = !given.is_empty();
-    let bound = given.iter().map(|(_, ticks)| *ticks).min().unwrap_or(0);
-    let destinations = targets(ready, bound, deadline, caps, timed, scale, budget)?;
-    let mut result = Vec::new();
-    for target in destinations {
-        let actual = physical_choices_from_templates(&target, &eligible, timed, scale, budget)?;
-        let mut selected = vec![false; eligible.len()];
-        loop {
-            let mut at = 0;
-            while at < selected.len() && selected[at] {
-                selected[at] = false;
-                at += 1;
-            }
-            if at == selected.len() {
-                break;
-            }
-            selected[at] = true;
-            budget.work(selected.len())?;
-            let tie_indices = selected
-                .iter()
-                .enumerate()
-                .filter_map(|(index, selected)| selected.then_some(index))
-                .collect::<Vec<_>>();
-            let tie = tie_indices
-                .iter()
-                .map(|index| eligible[*index].schedule.clone())
-                .collect::<Vec<_>>();
-            if tie
-                .iter()
-                .any(|schedule| !actual.iter().any(|choice| &choice.schedule == schedule))
-            {
-                continue;
-            }
-            let mut certified = None;
-            for cell in &cells {
-                let mut branch = cell.fork(budget)?;
-                branch.minimum(&tie_indices, budget)?;
-                let mut target_caps = live_caps.clone();
-                target_caps.push(bound.checked_add(1).ok_or_else(unavailable)?);
-                if !branch.prefire_region(
-                    &target.region,
-                    &ready.live_slots,
-                    &target_caps,
-                    &ages,
-                    bound,
-                    budget,
-                )? {
-                    continue;
-                }
-                if !given::ordered_tree(&mut branch, &target, &ages, &tie, &actual, source, budget)?
-                {
-                    continue;
-                }
-                if !branch.covers_ready(
-                    &ready.region,
-                    &ready.live_slots,
-                    &live_caps,
-                    caps.len(),
-                    budget,
-                )? {
-                    continue;
-                }
-                if !branch.operation_corners(&ages, ready, &target, deadline, budget)? {
-                    continue;
-                }
-                certified = Some(branch);
-                break;
-            }
-            if let Some(cell) = certified {
-                let choices = actual
-                    .iter()
-                    .filter(|choice| tie.binary_search(&choice.schedule).is_ok())
-                    .cloned()
-                    .collect();
-                budget.retain(
-                    std::mem::size_of::<Plan>().saturating_add(
-                        tie.iter()
-                            .map(|schedule| schedule.as_bytes().len())
-                            .sum::<usize>(),
-                    ),
-                )?;
-                result.push(Plan {
-                    frame: target.clone(),
-                    tie,
-                    choices,
-                    cell,
-                    _alternatives: Vec::new(),
-                    _given_probability: Rational::from_integer(filament_exact::Integer::from(
-                        1_u64,
-                    )),
-                    _actual_ready: None,
-                    _given: Vec::new(),
-                    _inventory: Vec::new(),
-                    _remaining: Vec::new(),
-                    _elapsed: None,
-                    _current_ages: Vec::new(),
-                });
-            }
-        }
-    }
-    if result.is_empty() {
-        return Err(unavailable());
-    }
-    Ok(result)
-}
-
-/// Admit only a complete lawful Fire law at the current canonical Free
-/// point. Before the first public draw, virtual choices can be sampled by
-/// the original controller before it starts the corresponding physical wait.
-#[implements("FR-921-AC-33", "FSpec-FR-725-AC-16", "FSpec-FR-725-AC-18")]
-pub(super) fn fire_at_current(
-    graph: &mut super::SourceGraph,
-    current_key: &crate::ProbabilityProductKey,
-    current: &super::SourceNode,
-    ready_key: &crate::ProbabilityProductKey,
-    source: &super::SourceContext<'_, '_, '_>,
-    budget: &mut Budget<'_>,
-) -> Result<(), Error> {
-    let ready = graph.nodes.get(ready_key).ok_or_else(unavailable)?;
-    if !matches!(ready.control, super::GeneralLongRunControl::Ready { .. })
-        || ready.binding != current.binding
-        || ready.activation != current.activation
-        || ready.control.held() != current.control.held()
-    {
-        return Err(unavailable());
-    }
-    if !graph.ready_plans.contains_key(ready_key) {
-        let plans = enumerate(&ready.frame, &[], source, budget)?;
-        budget.retain(
-            ready_key
-                .as_bytes()
-                .len()
-                .saturating_add(128)
-                .saturating_add(
-                    plans
-                        .len()
-                        .saturating_mul(std::mem::size_of::<crate::ProbabilityProductKey>()),
-                ),
-        )?;
-        let mut fires = Vec::with_capacity(plans.len());
-        // targets() used the same lawful wait primitives that expand Free.
-        // Every registered target will therefore receive its original Free
-        // edge. Authentication is performed once for the whole Ready law,
-        // before any candidate cell is reused by a later accounting point.
-        for plan in plans {
-            let fire = graph.admit(
-                source,
-                super::SourceNode {
-                    frame: plan.frame,
-                    control: super::GeneralLongRunControl::Fire {
-                        held: current.control.held(),
-                        ready: ready_key.clone(),
-                        given: Vec::new(),
-                        tie: plan.tie,
-                    },
-                    binding: current.binding.clone(),
-                    activation: current.activation.clone(),
-                    pending: None,
-                    tail: super::DigitalTail::Running,
-                    payload: super::Payload::Fire(plan.choices),
-                    actions: Vec::new(),
-                },
-                budget,
-            )?;
-            if !graph.law_cells.contains_key(&fire) {
-                budget.retain(
-                    fire.as_bytes()
-                        .len()
-                        .saturating_add(std::mem::size_of::<law_cell::LawCell>())
-                        .saturating_add(128),
-                )?;
-                graph.law_cells.insert(fire.clone(), plan.cell);
-            }
-            budget.retain(fire.as_bytes().len())?;
-            fires.push(fire);
-        }
-        graph.ready_plans.insert(ready_key.clone(), fires);
-    }
-    let count = graph
-        .ready_plans
-        .get(ready_key)
-        .ok_or_else(unavailable)?
-        .len();
-    for index in 0..count {
-        budget.work(1)?;
-        let fire = graph
-            .ready_plans
-            .get(ready_key)
-            .and_then(|keys| keys.get(index))
-            .ok_or_else(unavailable)?;
-        let target = graph.nodes.get(fire).ok_or_else(unavailable)?;
-        if target.frame.region != current.frame.region
-            || target.frame.corner != current.frame.corner
-        {
-            continue;
-        }
-        budget.retain(fire.as_bytes().len().saturating_mul(2))?;
-        let fire = fire.clone();
-        graph.action(
-            current_key,
-            super::SourceAction::deterministic(
-                crate::ProductAction::PostState(fire.clone()),
-                fire,
-                filament_exact::Rational::from_integer(filament_exact::Integer::from(0_u64)),
-                None,
-                false,
-            ),
-            budget,
-        )?;
-    }
-    Ok(())
 }

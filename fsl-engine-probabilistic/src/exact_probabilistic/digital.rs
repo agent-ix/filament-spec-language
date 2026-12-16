@@ -233,6 +233,15 @@ pub struct WindowKeyProbe {
     pub member: Vec<u8>,
 }
 
+/// The residual shape selected by a window-key probe.
+#[cfg(feature = "test-support")]
+pub(super) struct WindowKeyProbeOptions {
+    /// The residual's requested nesting depth.
+    pub(super) depth: usize,
+    /// Whether the residual is constructed in normal form.
+    pub(super) sorted: bool,
+}
+
 /// Key the first initial state of a window claim with a residual `depth`
 /// levels deep (`sorted`: in normal form; otherwise a refused member) through
 /// the builder's own `check_window_key` and `certificate_key`, so a test can
@@ -245,10 +254,10 @@ pub(super) fn probe_window_keys<'s, 'a, N: ProbabilityOperations>(
     claim: fsl_semantics::source::ClaimRef<'_>,
     limits: &ExactProbLimits,
     cancel: &'s Cancel,
-    depth: usize,
-    sorted: bool,
+    options: WindowKeyProbeOptions,
     operations: N,
 ) -> Result<WindowKeyProbe, ProductRefusal> {
+    let WindowKeyProbeOptions { depth, sorted } = options;
     let builder = configured(system, timed, claim, limits, cancel, None, operations)?;
     let into_refusal = |halt: Halt| match halt {
         Halt::Refusal(refusal) => refusal,

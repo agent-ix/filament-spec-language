@@ -440,7 +440,6 @@ fn package_route_returns_malformed_for_a_deep_held_id_then_bad_index_on_512_kib_
 fn source_package_node_count(unit: &str) -> usize {
     use filament_exact::Cancel;
     use fsl_foundation::SourceIdentity;
-    use fsl_model_intake::package_input;
     use fsl_replay::spine::{DependencyInput, ParseRequest, SpineLimits};
 
     let limits = SpineLimits::default();

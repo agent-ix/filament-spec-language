@@ -152,7 +152,7 @@ impl Policy {
                 .packages
                 .iter()
                 .find(|entry| entry.name == rule.package);
-            if package.map_or(true, |entry| entry.layer != "repository-tool")
+            if package.is_none_or(|entry| entry.layer != "repository-tool")
                 || rule.ticket.is_empty()
                 || !tooling_packages.insert(rule.package.as_str())
             {

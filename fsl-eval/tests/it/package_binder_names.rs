@@ -6,7 +6,6 @@
 
 use filament_checked::node::NodeKind;
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_model_intake::package_input;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::library::LibraryName;

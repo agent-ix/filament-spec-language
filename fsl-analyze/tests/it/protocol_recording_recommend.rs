@@ -164,9 +164,11 @@ fn assess_in(
             authority: "test".into(),
             identity: "recording".into(),
         },
-        &Default::default(),
-        selection,
-        bindings,
+        fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+            compensation_limits: &Default::default(),
+            execution_instance: selection,
+            workflow_bindings: bindings,
+        },
         budget,
         cancel,
         NativeJoinLocus {

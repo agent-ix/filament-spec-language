@@ -203,10 +203,10 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     fn begin_replay(&self, rules: &mut CheckedPlanReader<'a>) {
         PlanRules::begin_replay(rules)
     }
-    fn from_transition(&self, invocation: ModelTransition) -> Self::Step {
+    fn wrap_transition(&self, invocation: ModelTransition) -> Self::Step {
         PlanStep::from(invocation)
     }
-    fn from_native(
+    fn retain_native_step(
         &self,
         invocation: ModelTransition,
         ordinal: Option<u64>,
@@ -217,7 +217,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
         PlanStep::from_native(invocation, ordinal, receiver, arguments, system)
     }
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    fn from_action(
+    fn retain_action_step(
         &self,
         action: &Action,
         draw: &Draw,
@@ -240,7 +240,7 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     fn scheduled_identity<'s>(&self, step: &'s Self::Step) -> Option<&'s ScheduledIdentity> {
         step.scheduled_identity()
     }
-    fn into_certificate_step(&self, step: Self::Step) -> CertificateStep {
+    fn certificate_step(&self, step: Self::Step) -> CertificateStep {
         step.into_certificate_step()
     }
     fn accounting_stop(&self, counter: &'static str, value: u64) -> Self::Stop {

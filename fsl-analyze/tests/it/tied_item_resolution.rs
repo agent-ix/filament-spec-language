@@ -130,7 +130,7 @@ fn an_undecided_tie_settles_ambiguous_backend() {
             Vec<fsl_analyze::provider::ProviderAnswer>,
             fsl_foundation::budget::OutputAdmissionFailure,
         > {
-            Ok((|| panic!("an ambiguous item is sent to no provider"))())
+            panic!("an ambiguous item is sent to no provider")
         }
     }
     let provider = fsl_analyze::analyze::Engine::external(
@@ -216,7 +216,7 @@ fn a_provider_registers_for_the_kinds_it_advertises() {
             Vec<fsl_analyze::provider::ProviderAnswer>,
             fsl_foundation::budget::OutputAdmissionFailure,
         > {
-            Ok((|| panic!("registration calls no provider"))())
+            panic!("registration calls no provider")
         }
     }
     let build = |descriptor| {

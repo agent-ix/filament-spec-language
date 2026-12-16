@@ -1,25 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyzer request adapter for engine-owned workflow binding values.
 
+#![cfg_attr(
+    feature = "test-support",
+    expect(
+        clippy::result_large_err,
+        reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording; these adapters and funded callbacks propagate the original 272-byte RecordingRefusal without allocating a new error carrier."
+    )
+)]
+
 pub use fsl_engine_protocol::protocol_analysis::recording_workflow_bindings::{
     RecordingWorkflowBinding, RecordingWorkflowBindings, WorkflowBindingsShapeError,
 };
 #[cfg(feature = "test-support")]
 use super::recording::{
-    assess_selected_recording_native, assess_selected_recording_native_prefixes, NativeSubject,
-    RecordingAssessment, RecordingRefusal, RecordingSelection,
+    assess_selected_recording_native, assess_selected_recording_native_prefixes, AssessedPrefixes,
+    NativeSubject, RecordingAssessment, RecordingPackageSelection, RecordingRefusal,
+    RecordingSelection,
 };
 #[cfg(feature = "test-support")]
 use fsl_engine_protocol::protocol_analysis::recording_input::Input as CheckedPackage;
 #[cfg(feature = "test-support")]
-use fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensationLimits;
-#[cfg(feature = "test-support")]
-use fsl_foundation::WorkflowInstanceKey;
-#[cfg(feature = "test-support")]
 use std::sync::Arc;
 #[cfg(feature = "test-support")]
 use ix_trace_rs::implements;
-#[cfg(feature = "test-support")]
 
 /// Assess an original native source/package subject through the production
 /// raw-row projector and the same crate-private lifecycle entry.
@@ -32,13 +36,16 @@ pub fn recording_assessment_native<'a, M: fsl_eval::simulation::protocol::Memory
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
     bytes: &[u8],
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingPackageSelection<'_, '_, '_>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
 ) -> Result<Arc<RecordingAssessment>, RecordingRefusal> {
+    let RecordingPackageSelection {
+        execution_instance: selected_execution_instance,
+        workflow_bindings: selected_workflow_bindings,
+        compensation_limits,
+    } = selection;
     let actual = system.model().input();
     if actual.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(
@@ -102,19 +109,16 @@ pub fn recording_assessment_native_prefixes<
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'a, M>,
     bytes: &[u8],
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
-    compensation_limits: &RecordingCompensationLimits,
-    selected_execution_instance: Option<&WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<&RecordingWorkflowBindings>,
+    selection: RecordingPackageSelection<'_, '_, '_>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<
-    (
-        Arc<RecordingAssessment>,
-        Option<Vec<Arc<RecordingAssessment>>>,
-    ),
-    RecordingRefusal,
-> {
+) -> Result<AssessedPrefixes, RecordingRefusal> {
+    let RecordingPackageSelection {
+        execution_instance: selected_execution_instance,
+        workflow_bindings: selected_workflow_bindings,
+        compensation_limits,
+    } = selection;
     let actual = system.model().input();
     if actual.reference_budget().is_none() {
         return Err(RecordingRefusal::unavailable(

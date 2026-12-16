@@ -140,7 +140,9 @@ impl OperatorParityResult {
 #[implements("FR-357-AC-7", "FR-357-AC-8", "FR-357-AC-9", "FR-357-AC-10")]
 fn compare(claim: &OperatorIdentity) -> Result<OperatorParityResult, InternalFault> {
     let generated = match &claim.generated {
-        NativeOutcome::Completed(value) => ScalarOutcome::Value(Value::Integer(value.clone())),
+        NativeOutcome::Completed(value) => {
+            ScalarOutcome::Value(Box::new(Value::Integer(value.clone())))
+        }
         NativeOutcome::RefusedOutOfRange => ScalarOutcome::OutOfRange,
         NativeOutcome::Undefined => ScalarOutcome::Undefined,
         NativeOutcome::Incomplete => {

@@ -10,11 +10,8 @@ use fsl_eval::execution::{
 use fsl_package::ReferenceCatalog;
 use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationLimitKind};
 use fsl_semantics::model::intake::ModelPackageInput;
-use fsl_semantics::model::object_environment::ObjectEnvironment;
-use fsl_semantics::model::observation::{admit_current_snapshot, DocumentRef, ObservationLimits};
 use serde_json::json;
 
-use crate::reference_fixture as domain;
 
 use super::fixture::fixture;
 
@@ -36,18 +33,18 @@ impl IntegerDecimalBudget for ConversionWork {
 #[test]
 fn canonical_run_conversion_and_execution_share_one_limit() {
     let fixture = fixture(None);
-    let models = fixture.compiled.models.selected_models();
+    let models = fixture._compiled.models.selected_models();
     let cancel = Cancel::new();
     let mut catalog_budget = super::NormalizationReferenceBudget::source(
         models,
         NormalizationChargePoint::ReferenceCatalog,
     );
     let catalog =
-        ReferenceCatalog::from_checked_call(&fixture.compiled.package, models, &mut catalog_budget)
+        ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &mut catalog_budget)
             .unwrap();
     let codec = ReferenceCodec::for_checked_call(
         &catalog,
-        &fixture.compiled.package,
+        &fixture._compiled.package,
         models,
         &fixture.objects,
     )
@@ -59,10 +56,10 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
     let wire = codec
         .encode_reference(reference, &mut wire_budget, &cancel, 64)
         .unwrap();
-    let scope = fixture.compiled.package.checked().scope();
+    let scope = fixture._compiled.package.checked().scope();
     let forms = super::Forms::new(scope.types(), scope.enums());
     let callable = fixture
-        .compiled
+        ._compiled
         .package
         .checked()
         .functions()
@@ -89,7 +86,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
     };
     let mut execution_only = SuppliedRun::new(SuppliedLimits::default(), cancel.clone()).unwrap();
     execute(
-        &fixture.compiled.package,
+        &fixture._compiled.package,
         &request,
         &SuppliedBackends::default(),
         &execution,
@@ -106,7 +103,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
     let limits = SuppliedLimits::default().with_admission_work_units(ceiling);
     let mut execution_only = SuppliedRun::new(limits, cancel.clone()).unwrap();
     execute(
-        &fixture.compiled.package,
+        &fixture._compiled.package,
         &request,
         &SuppliedBackends::default(),
         &execution,
@@ -133,7 +130,7 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         .admit_supplied(&mut combined, 0, declared, &value)
         .expect("canonical boundary membership alone fits the same ceiling");
     let failure = execute(
-        &fixture.compiled.package,
+        &fixture._compiled.package,
         &request,
         &SuppliedBackends::default(),
         &execution,
@@ -155,17 +152,17 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
 fn canonical_run_catalog_preserves_normalization_work_denial() {
     let baseline = fixture(None);
     let consumed = baseline
-        .compiled
+        ._compiled
         .models
         .selected_models()
         .consumed(NormalizationLimitKind::WorkUnits);
     let fixture = fixture(Some(consumed));
-    let models = fixture.compiled.models.selected_models();
+    let models = fixture._compiled.models.selected_models();
     let mut budget = super::NormalizationReferenceBudget::source(
         models,
         NormalizationChargePoint::ReferenceCatalog,
     );
-    ReferenceCatalog::from_checked_call(&fixture.compiled.package, models, &mut budget)
+    ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &mut budget)
         .expect_err("catalog cannot replace the original normalization allowance");
     let denial = budget
         .take_normalization_failure()
@@ -242,16 +239,16 @@ fn review_fix_canonical_staging_admits_conversion_before_allocation() {
 #[test]
 fn review_fix_codec_depth_policy_has_no_implicit_ceiling() {
     let fixture = fixture(None);
-    let models = fixture.compiled.models.selected_models();
+    let models = fixture._compiled.models.selected_models();
     let mut owner = super::NormalizationReferenceBudget::source(
         models,
         NormalizationChargePoint::ReferenceCatalog,
     );
     let catalog =
-        ReferenceCatalog::from_checked_call(&fixture.compiled.package, models, &mut owner).unwrap();
+        ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &mut owner).unwrap();
     let codec = ReferenceCodec::for_checked_call(
         &catalog,
-        &fixture.compiled.package,
+        &fixture._compiled.package,
         models,
         &fixture.objects,
     )

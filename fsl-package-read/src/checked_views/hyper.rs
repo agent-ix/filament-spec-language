@@ -31,6 +31,7 @@ use crate::protocol_view::{group_member, reference, text};
 use crate::{BareClauseRefusal, BarePackage};
 
 type Nodes<'p> = BTreeMap<&'p CheckedNodeId, &'p CheckedSemanticNodeV2>;
+type HyperSubjects = (Vec<String>, BTreeMap<String, Arc<str>>);
 
 /// A selected wrapper and its resolved prefix. The body uses the same
 /// claim, model identities and cumulative work as its quantifiers.
@@ -179,7 +180,7 @@ impl BarePackage<'_> {
         claim: &OccurrenceKey,
         node: &CheckedSemanticNodeV2,
         nodes: &Nodes<'_>,
-    ) -> Result<(Vec<String>, BTreeMap<String, Arc<str>>), BareClauseRefusal> {
+    ) -> Result<HyperSubjects, BareClauseRefusal> {
         let selected_models = self.model_selections();
         let selected_identities: BTreeSet<&str> = selected_models
             .iter()

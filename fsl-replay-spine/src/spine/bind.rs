@@ -251,7 +251,9 @@ test_support_public!(pub(crate),
 /// Everything that stops a binding short of `Bound`.
 #[derive(Debug)]
 enum Halt {
+    /// The original runtime or resource refusal.
     Run(Box<RunRefusal>),
+    /// The original argument-binding refusal.
     Refused(BindRefusal),
 }
 );
@@ -315,10 +317,13 @@ test_support_public!(pub(crate),
 /// The entry's inputs that describe the package.
 #[derive(Clone, Copy)]
 struct Package<'a> {
+    /// The original admitted checked-package tables.
     pub admitted: &'a CheckedPackageV2,
     /// `admitted`'s graph, against which its ids' index segments resolve.
     pub graph: &'a WireGraph,
+    /// The original admitted model packages available to the call.
     pub models: &'a AdmittedModels,
+    /// The checked source package that owns the selected callable.
     pub checked: &'a CheckedPackage,
 }
 );
@@ -496,6 +501,7 @@ struct Resolver<'a> {
 
 impl<'a> Resolver<'a> {
     test_support_public!(pub(crate),
+    /// Resolve the original callable and supplied arguments against this package.
     fn new(
         package: &Package<'a>,
         call: &Call,

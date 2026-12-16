@@ -1070,46 +1070,6 @@ fn encoding_product_stop(halt: fsl_eval::hyper::HyperProductHalt) -> ProductClos
     }
 }
 
-#[cfg(test)]
-mod identity_stop_tests {
-    use super::{encoding_product_stop, ProductClosureRefusal};
-    use fsl_eval::hyper::HyperProductHalt;
-    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
-    use fsl_foundation::Setting;
-    use ix_trace_rs::trace;
-
-    /// The recorded-halt conversion used after start and canonicalization
-    /// keeps the byte ceiling; physical allocation remains a separate stop.
-    #[test]
-    #[trace("FR-255-AC-1", "FR-259-AC-7")]
-    fn a_recorded_encoding_halt_keeps_its_limit_at_the_product_stop() {
-        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
-        let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
-            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Limit(
-                limit.clone(),
-            )))
-        else {
-            panic!("the recorded encoding halt keeps its typed limit");
-        };
-        assert_eq!(carried, limit);
-        let allocation =
-            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Allocation {
-                requested: 64,
-            }));
-        assert_eq!(allocation.allocation_requested(), Some(64));
-        assert!(matches!(
-            allocation,
-            ProductClosureRefusal::NativeConstruction(_)
-        ));
-        assert!(matches!(
-            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::NoEncoding(
-                "non-finite float".to_owned()
-            ))),
-            ProductClosureRefusal::Identity(EncodingRefusal::NoEncoding(_))
-        ));
-    }
-}
-
 impl TransitionSystem for Product<'_, '_> {
     type State = HyperState;
     type TransitionId = HyperTransition;
@@ -1341,4 +1301,44 @@ fn fairness_graph(
         }
     }
     Ok((graph, constraints))
+}
+
+#[cfg(test)]
+mod identity_stop_tests {
+    use super::{encoding_product_stop, ProductClosureRefusal};
+    use fsl_eval::hyper::HyperProductHalt;
+    use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded};
+    use fsl_foundation::Setting;
+    use ix_trace_rs::trace;
+
+    /// The recorded-halt conversion used after start and canonicalization
+    /// keeps the byte ceiling; physical allocation remains a separate stop.
+    #[test]
+    #[trace("FR-255-AC-1", "FR-259-AC-7")]
+    fn a_recorded_encoding_halt_keeps_its_limit_at_the_product_stop() {
+        let limit = LimitExceeded::new(Setting::IdentityInputBytes, 7, 9);
+        let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
+            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Limit(
+                limit.clone(),
+            )))
+        else {
+            panic!("the recorded encoding halt keeps its typed limit");
+        };
+        assert_eq!(carried, limit);
+        let allocation =
+            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::Allocation {
+                requested: 64,
+            }));
+        assert_eq!(allocation.allocation_requested(), Some(64));
+        assert!(matches!(
+            allocation,
+            ProductClosureRefusal::NativeConstruction(_)
+        ));
+        assert!(matches!(
+            encoding_product_stop(HyperProductHalt::Encoding(EncodingRefusal::NoEncoding(
+                "non-finite float".to_owned()
+            ))),
+            ProductClosureRefusal::Identity(EncodingRefusal::NoEncoding(_))
+        ));
+    }
 }

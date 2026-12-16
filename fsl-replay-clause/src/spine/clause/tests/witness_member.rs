@@ -6,11 +6,10 @@
 
 use super::frame_replay::unit_for;
 use super::*;
-pub(super) use crate::history_fixture::{run_current, run_pre_call, run_post_invocation};
-use crate::history_fixture::{CLAUSES, history_domain_document, packages, unit_text, snapshot, mid, request, run_invocation};
+pub(super) use crate::history_fixture::{run_current, run_pre_call};
+use crate::history_fixture::{history_domain_document, packages, unit_text, snapshot, run_invocation};
 use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
-use fsl_semantics::model::observation::SelectedObject;
 
 
 #[trace("FR-003-AC-9")]

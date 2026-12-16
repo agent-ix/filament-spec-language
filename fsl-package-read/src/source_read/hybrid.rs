@@ -399,25 +399,6 @@ fn is_text(text: &str, expected: &str) -> bool {
     text == expected
 }
 
-/// The `Float32`/`Float64` type with a rounding mode that the
-/// `bounded_domain/float_rounding` node `id` declares (FR-397), as the exact
-/// type its parameters and results carry.
-///
-/// # Errors
-///
-/// A named FR-390 fault where the admitted node is not a float-rounding
-/// domain, binds no catalogued `rounding` mode, or has a semantic type other
-/// than `Float32` or `Float64`.
-/// Original scalar-domain policy with the actual reader caller attached.
-#[implements("FR-226-AC-13")]
-pub(crate) fn float_rounding_type_using(
-    package: &CheckedPackageV2,
-    id: &CheckedNodeId,
-    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
-) -> Result<ValueType, crate::reader_protocol_projection::TypeError> {
-    float_rounding_type_with_native(package, id, caller, None)
-}
-
 /// The exact Decimal type declared by an admitted decimal-range node.
 #[implements("FR-226-AC-13")]
 pub(crate) fn decimal_range_type(

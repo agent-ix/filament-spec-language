@@ -129,13 +129,13 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     )
     .expect("actual checked emission strictly reads");
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual joined native identities");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -627,13 +627,13 @@ fn reference_operation_fixture(run: impl FnOnce(ModelSystem<'_>, ModelSystem<'_>
     )
     .expect("original checked emission/read");
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("actual identities");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )

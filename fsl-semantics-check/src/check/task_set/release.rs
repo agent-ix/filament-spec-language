@@ -17,7 +17,6 @@ use super::{TaskSetDeclaration, TaskSetsDraft};
 use crate::check::probabilistic::{ProbabilisticInput, Unresolved};
 use crate::check::refusal::TemporalCause;
 use filament_checked::construct;
-use filament_checked::model::task::ProbabilisticOperation;
 
 /// Check the unit's `release` declarations against its task sets and the
 /// operations `input` resolves, recording each valid one in `model`.

@@ -903,6 +903,11 @@ struct ProbabilisticParts<'p> {
         Option<fsl_semantics::model::clock_reference::normalization::ClockDeclarationTable>,
 }
 
+struct ProbabilisticPackageInputs<'p, 'i> {
+    package: &'p BarePackage<'p>,
+    packages: &'i fsl_semantics::model::intake::ModelPackageInput,
+}
+
 impl<'p> ProbabilisticParts<'p> {
     /// With `source_objects`, the unit's own object types are declared in the
     /// type environment and their rebuilt source packages are selected beside
@@ -915,8 +920,7 @@ impl<'p> ProbabilisticParts<'p> {
         "FR-940-AC-77"
     )]
     fn read(
-        package: &'p BarePackage<'p>,
-        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        inputs: ProbabilisticPackageInputs<'p, '_>,
         normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
         cancel: &filament_exact::Cancel,
         source_objects: bool,
@@ -924,6 +928,7 @@ impl<'p> ProbabilisticParts<'p> {
         mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
         keys: Option<&fsl_package_base::wire_id::WireGraph>,
     ) -> Result<Self, PendingPackageForm> {
+        let ProbabilisticPackageInputs { package, packages } = inputs;
         let mut world = if let Some(budget) = native_budget.as_deref_mut() {
             if source_objects {
                 package.world_with_source_objects_and_native_budget(budget)
@@ -1026,7 +1031,7 @@ impl<'p> ProbabilisticParts<'p> {
                 },
             )));
         }
-        unavailable_sources.retain_available(&mut nodes, native_budget.as_deref_mut(), cancel)?;
+        unavailable_sources.retain_available(&mut nodes, native_budget, cancel)?;
         let (probabilistic, _) =
             package_probabilistic_model(&model, &operations, &nodes, Vec::new())
                 .map_err(PendingPackageForm::Probabilistic)?;
@@ -1782,8 +1787,7 @@ impl<'p> PackageModelInput<'p> {
             unit_names,
             clock_declarations,
         } = ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             cancel,
             source_objects,
@@ -2034,8 +2038,7 @@ impl<'p> PackageModelInput<'p> {
             });
         }
         Ok(ProbabilisticParts::read(
-            package,
-            packages,
+            ProbabilisticPackageInputs { package, packages },
             normalization,
             &filament_exact::Cancel::new(),
             true,

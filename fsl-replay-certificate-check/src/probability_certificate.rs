@@ -670,7 +670,7 @@ impl ProbabilityValueFreeAcceptance {
 pub enum ExactProbabilityCertificateCheck {
     /// Every value matches the independently evaluated graph and the initial
     /// value satisfies the claim bound.
-    Accepted(ExactProbabilityAcceptance),
+    Accepted(Box<ExactProbabilityAcceptance>),
     /// Activation is unreachable; this certified proof has no numeric value.
     AcceptedVacuous(ProbabilityValueFreeAcceptance),
     /// Every scheduler's expected time is infinite, as the checker rederives
@@ -2280,7 +2280,7 @@ fn check_reachability_values(
     }
     poll_cancel(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2291,7 +2291,7 @@ fn check_reachability_values(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        },
+        }),
     ))
 }
 
@@ -2461,7 +2461,7 @@ fn check_exact_terminal_rewards(
     };
     let accepted = |value: &Rational| {
         Ok(ExactProbabilityCertificateCheck::Accepted(
-            ExactProbabilityAcceptance {
+            Box::new(ExactProbabilityAcceptance {
                 initial_values: None,
                 bound: None,
                 policy: Vec::new(),
@@ -2469,7 +2469,7 @@ fn check_exact_terminal_rewards(
                 value: value.clone(),
                 certificate: certificate.clone(),
                 side,
-            },
+            }),
         ))
     };
     if meets_bound || !relation.tests_threshold() {

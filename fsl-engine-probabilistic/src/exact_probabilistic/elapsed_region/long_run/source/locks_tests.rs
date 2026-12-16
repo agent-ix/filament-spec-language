@@ -260,7 +260,7 @@ fn native_fire_lock_scan_keeps_complete_commit_shape_and_exact_zero_test<
         let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
         let timed = TimedSystem::new(&system, "M").unwrap();
         let instance = system
-            .claim_bindings(&claim.over().unwrap().1)
+            .claim_bindings(claim.over().unwrap().1)
             .unwrap()
             .into_instances()
             .pop()

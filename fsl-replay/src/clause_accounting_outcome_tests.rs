@@ -1,11 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-255 accounting-boundary details across calls, temporal rules and state rules.
 
-use super::*;
 use crate::clause_request_fixture::{
-    config_version_current_selection, config_version_document_ref, config_version_request,
-    config_version_snapshot,
+    config_version_current_selection, config_version_request, config_version_snapshot,
 };
+use crate::temporal_fixture::config_version_document_ref;
 use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind};
 use fsl_replay_clause::spine::clause::{run_clause, ClauseDisposition};
 use fsl_replay_spine::spine::default_accounting;

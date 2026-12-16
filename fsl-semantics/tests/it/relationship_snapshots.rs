@@ -15,7 +15,6 @@ use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::OperationEffect;
-use filament_checked::model::operation::OperationDeclaration;
 use filament_exact::ObjectReference;
 use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::relationship_extent::Resolution;

@@ -95,7 +95,7 @@ mod tests {
         reason = "prior-derived oracle payloads are observed through Debug"
     )]
     enum Derived {
-        Evaluate(CallOutcome),
+        Evaluate(Box<CallOutcome>),
         MissingName {
             name: String,
         },
@@ -136,7 +136,9 @@ mod tests {
                         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(
                             value,
                         ))),
-                        Derived::Evaluate(CallOutcome::Completed(CallValue::Boolean(value))),
+                        Derived::Evaluate(Box::new(CallOutcome::Completed(CallValue::Boolean(
+                            value,
+                        )))),
                     ),
                     None => (
                         ClauseDisposition::MissingName {

@@ -7,9 +7,9 @@ use crate::proof_result::solver_basis::{ClaimHorizon, NegativeHorizon, SolverCov
 use crate::proof_result::bound_dimension::BoundDimension;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use crate::outcome::OutcomeItem;
-use filament_exact::{CancelCause, Integer, LimitKind, NonZeroInteger, Rational};
+use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
-use fsl_foundation::{BackendId, RequestIndex, SourceIdentity};
+use fsl_foundation::{RequestIndex, SourceIdentity};
 use fsl_semantics::check::{SourceCheckedGraph, CheckedHybridClaim, PackageDeclarations};
 use ix_trace_rs::trace;
 use serde_json::json;

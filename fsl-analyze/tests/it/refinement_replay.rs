@@ -793,13 +793,6 @@ fn a_loop_that_does_not_close_in_the_product_is_refused() {
     );
 }
 
-fn proved(certification: Certification) -> TerminalValue {
-    TerminalValue::Proved {
-        basis: ProofBasis::Exhaustive,
-        certification,
-    }
-}
-
 /// FR-144-AC-2 (TC-549 step 2) and FR-144-AC-7 (TC-556 step 5):
 /// `CasRefinesCounter` settles `proved`, `closed-scope`, `Uncertified`, its
 /// safety half `Certified` and its liveness half `Uncertified`; without its
@@ -1825,7 +1818,7 @@ fn an_undefined_contract_replays_and_settles_refuted() {
             panic!("{clause}: an undefined contract: {:?}", payload.refinement);
         };
         assert_eq!(named, clause);
-        let settlement = replay(&subject, &payload).expect("replays");
+        let settlement = replay(&subject, payload).expect("replays");
         assert!(
             matches!(
                 &settlement,
@@ -1873,7 +1866,7 @@ fn an_undefined_abstract_guard_under_an_any_row_replays_and_settles_refuted() {
         panic!("an undefined contract: {:?}", payload.refinement);
     };
     assert_eq!(clause, "AbsGuard");
-    let settlement = replay(&subject, &payload).expect("replays");
+    let settlement = replay(&subject, payload).expect("replays");
     assert!(
         matches!(
             &settlement,

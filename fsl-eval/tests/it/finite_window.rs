@@ -321,7 +321,7 @@ impl TemporalLetters for Letters<'_> {
                     .formula()
                     .node_id(*index)
                     .is_some_and(|id| {
-                        matches!(nodes.get(*index), Some(FormulaNode::Holds { .. }))
+                        matches!(nodes.get(*index), Some(FormulaNode::Holds))
                             && self.name(id) == name
                     })
             })
@@ -382,13 +382,6 @@ fn at(index: u64) -> TemporalPosition {
 
 fn violated(index: u64) -> WindowVerdict {
     WindowVerdict::Violated { at: at(index) }
-}
-
-fn pending(index: u64, deadline: u64) -> WindowVerdict {
-    WindowVerdict::Pending {
-        at: at(index),
-        deadline,
-    }
 }
 
 struct GuardProvenanceLetters<'a> {
@@ -615,7 +608,7 @@ fn atom_id(fixture: &Fixture) -> FormulaNodeId {
         .formula()
         .nodes()
         .iter()
-        .position(|node| matches!(node, FormulaNode::Holds { .. }))
+        .position(|node| matches!(node, FormulaNode::Holds))
         .expect("an atom");
     fixture.clause.formula().node_id(index).expect("a node id")
 }

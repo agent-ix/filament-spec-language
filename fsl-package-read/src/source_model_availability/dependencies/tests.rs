@@ -13,7 +13,7 @@ fn fixture(check: impl FnOnce(&BarePackage<'_>)) {
         .into_iter()
         .find(|(name, _)| *name == path)
         .unwrap();
-    let envelope = serde_json::from_slice(&bytes).unwrap();
+    let envelope = serde_json::from_slice(bytes).unwrap();
     let admitted = crate::source_read::tests::admitted_fixture(
         "fixtures/positive-timed-clause-nodes.json",
         &envelope,
@@ -91,9 +91,10 @@ fn source_dependency_walk_observes_cancellation_after_projection() {
     fixture(|bare| {
         let mut original = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let cancel = Cancel::new();
-        let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus(0));
-        let (positions, mut reverse) = indices(bare, &mut preparation).unwrap();
-        drop(preparation);
+        let (positions, mut reverse) = {
+            let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus(0));
+            indices(bare, &mut preparation).unwrap()
+        };
         let before = original.consumed();
         let polls = Arc::new(AtomicUsize::new(0));
         let retained = Arc::new(OnceLock::<Cancel>::new());

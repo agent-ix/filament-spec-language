@@ -2079,10 +2079,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
         let verify = |values: &BTreeMap<ProbabilityProductKey, Rational>,
                       ranks: &BTreeMap<ProbabilityProductKey, u64>,
                       budget: &mut Budget<'_>| {
-            let values = values
-                .iter()
-                .map(|(key, value)| (key, value))
-                .collect::<BTreeMap<_, _>>();
+            let values = values.iter().collect::<BTreeMap<_, _>>();
             let ranks = ranks
                 .iter()
                 .map(|(key, rank)| (key, *rank))

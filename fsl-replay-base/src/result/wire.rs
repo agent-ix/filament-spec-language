@@ -370,7 +370,9 @@ impl CauseWire<ElementSlot> {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
-enum HybridDisagreementWire {
+/// Raw serialized hybrid-disagreement data; semantic reading remains model-bound.
+#[doc(hidden)]
+pub enum HybridDisagreementWire {
     NotReproduced {
         #[serde(deserialize_with = "crate::shared_wire::unique_value")]
         counterexample: serde_json::Value,
@@ -426,7 +428,8 @@ fn counterexample_wire(
 /// proof or replay verdict is never `undefined` (FR-285), so the reader
 /// refuses that label and every label `Category` does not spell.
 #[derive(Clone, Copy)]
-struct VerdictWire(Category);
+#[doc(hidden)]
+pub struct VerdictWire(Category);
 
 impl VerdictWire {
     fn of(verdict: ReplayResultVerdict) -> Self {
@@ -479,11 +482,12 @@ mod verdict_tests {
     }
 }
 
-/// An occurrence key: `node_id`, `role`, `ordinal` (FSpec FR-322).
+/// The raw serialized mismatch or separating-witness fields of a disagreement.
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "failure", rename_all = "kebab-case", deny_unknown_fields)]
-enum FailureWire {
+#[doc(hidden)]
+pub enum FailureWire {
     Mismatch,
     Separation { step: StepName, reason: ReasonWire },
 }
@@ -491,7 +495,8 @@ enum FailureWire {
 /// FR-268's step names.
 #[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
-enum StepName {
+#[doc(hidden)]
+pub enum StepName {
     Quantifier,
     Domain,
     Element,
@@ -500,7 +505,9 @@ enum StepName {
 
 #[derive(Serialize, Deserialize)]
 #[serde(tag = "reason", rename_all = "kebab-case", deny_unknown_fields)]
-enum ReasonWire {
+/// Raw serialized separation-reason fields; the reader retains catalog validation.
+#[doc(hidden)]
+pub enum ReasonWire {
     Unmet,
     UndefinedEvaluation {
         expression: ExpressionLocationWire,
@@ -605,16 +612,6 @@ fn is_spelling(text: &str) -> bool {
                     .bytes()
                     .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
         })
-}
-
-/// A structural identity read back from its text spelling, or the refusal
-/// naming the member.
-pub(super) fn spelled<T>(
-    read: fn(&str) -> Option<T>,
-    text: &str,
-    member: &'static str,
-) -> Result<T, CauseCodecError> {
-    read(text).ok_or(CauseCodecError::Digest(member))
 }
 
 #[cfg(test)]

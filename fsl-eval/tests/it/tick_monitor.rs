@@ -50,7 +50,7 @@ impl Plan {
             .nodes()
             .iter()
             .enumerate()
-            .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+            .filter(|(_, node)| matches!(node, FormulaNode::Holds))
             .map(|(index, _)| index)
             .collect()
     }

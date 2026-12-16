@@ -65,7 +65,7 @@ fn clause_terminal_and_claim_entries_read_the_actual_current_state() {
         let mut terminal_meter = Meter::new(UNLIMITED);
         let terminal = evaluate_terminal_predicate(
             &world.package,
-            &terminal,
+            terminal,
             &current.environment,
             Some(reference.clone()),
             &mut terminal_meter,

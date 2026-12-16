@@ -168,6 +168,10 @@ pub trait ZoneCertificateWire<O>: Sized {
     ///
     /// # Errors
     /// Retains certificate shape, reference, resource and cancellation failures.
+    #[expect(
+        clippy::result_large_err,
+        reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials."
+    )]
     fn to_wire_with_references(
         &self,
         identity: Value,
@@ -180,6 +184,10 @@ pub trait ZoneCertificateWire<O>: Sized {
     ///
     /// # Errors
     /// Retains certificate shape, reference, resource and cancellation failures.
+    #[expect(
+        clippy::result_large_err,
+        reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials."
+    )]
     fn from_wire_with_references(
         value: &Value,
         obligation: O,
@@ -236,7 +244,10 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
         source: Option<&TimedSystem<'_, '_>>,
         references: &mut crate::ReferenceScope<'_, '_, '_, '_>,
     ) -> Result<Value, ZoneCertificateReferenceError> {
-        references.carrier(|references| write_references(self, identity, source, references))
+        references.carrier(
+            #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
+            |references| write_references(self, identity, source, references),
+        )
     }
 
     fn from_wire_with_references(
@@ -247,7 +258,10 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
     ) -> Result<(ZoneCertificate<O>, Value), ZoneCertificateReferenceError> {
         let mut resources = WireResources::new(references, Into::into, Into::into);
         let names = source
-            .map(|source| source_names(source, &mut resources))
+            .map(
+                #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
+                |source| source_names(source, &mut resources),
+            )
             .transpose()?;
         let task_product = value
             .get("task_product")
@@ -269,6 +283,10 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
             names.as_ref(),
             task_product,
             &mut resources,
+            #[expect(
+                clippy::result_large_err,
+                reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials."
+            )]
             |resources, value, pointer| {
                 if value.get("type").and_then(Value::as_str) == Some("task-transition-template") {
                     Ok((
@@ -365,6 +383,10 @@ impl<O> ZoneCertificateWire<O> for ZoneCertificate<O> {
 
 #[implements("FR-277-AC-14")]
 #[implements("FR-244-AC-9")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials."
+)]
 pub(super) fn write_references<O>(
     certificate: &ZoneCertificate<O>,
     identity: Value,
@@ -373,7 +395,10 @@ pub(super) fn write_references<O>(
 ) -> Result<Value, ZoneCertificateReferenceError> {
     let mut resources = WireResources::new(references, Into::into, Into::into);
     let names = source
-        .map(|source| source_names(source, &mut resources))
+        .map(
+            #[expect(clippy::result_large_err, reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials.")]
+            |source| source_names(source, &mut resources),
+        )
         .transpose()?;
     let task_product = certificate
         .task_product
@@ -396,6 +421,10 @@ pub(super) fn write_references<O>(
         names.as_ref(),
         task_product,
         &mut resources,
+        #[expect(
+            clippy::result_large_err,
+            reason = "FR-277-AC-13 forbids allocation after a denied scalar reservation or checked overflow; preserve the inline ZoneCertificateReferenceError, including nested TaskProduct reference denials."
+        )]
         |resources, edge, pointer| match (&edge.transition, &edge.task_transition) {
             (Some(transition), None) => Ok(resources
                 .references

@@ -49,7 +49,7 @@ fn edges(
         let Some(ConcreteTransition::Protocol(step)) = &edge.transition else {
             return None;
         };
-        (step.kind() == kind).then_some((step, &edge.taken))
+        (step.kind() == kind).then_some((step.as_ref(), &edge.taken))
     })
 }
 

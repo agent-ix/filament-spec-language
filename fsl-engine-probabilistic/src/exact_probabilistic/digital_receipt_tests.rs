@@ -26,7 +26,7 @@ mod receipt_tests {
     ) {
         let (request, claim, _) = scenario.fixture(0);
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = scenario.exact_limits();
         let mut builder = configured(
@@ -83,7 +83,7 @@ mod receipt_tests {
     ) {
         let (request, claim, _) = scenario.fixture(0);
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = scenario.exact_limits();
         let mut builder = configured(
@@ -141,7 +141,7 @@ mod receipt_tests {
     ) {
         let (request, claim, _) = scenario.fixture(0);
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let cancel = Cancel::new();
         let limits = scenario.exact_limits();
         // The retained admission must drop before these ledgers.

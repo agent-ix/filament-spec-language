@@ -6,7 +6,6 @@ use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2, TemporalC
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_base::TemporalClockSelection;
-use fsl_package_read::analysis_view::AnalysisView;
 use ix_trace_rs::implements;
 
 use super::subject::{CheckedSubject, SettlementClockSelection, SubjectPackage};
@@ -352,6 +351,7 @@ mod tests {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_eval::simulation::model::PackageModelInput;
     use fsl_package_base::{EmitLimits, V2ReadLimits};
+    use fsl_package_read::analysis_view::AnalysisView;
     use fsl_package_read::bare::{BarePackage, BareSupply};
     use fsl_package_write::EmitRequest;
     use ix_trace_rs::trace;

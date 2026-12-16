@@ -10,7 +10,7 @@ use fsl_analyze::model_check::manifest as en1;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest, SubjectContext};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_replay::{
-    replay_refinement_trace, settle_refinement_safety, ModelCheckLimits, RefinementFailure,
+    settle_refinement_safety, ModelCheckLimits, RefinementFailure,
     SafetyOutcome, SimulationCertificateRequest, SubjectIdentity, TerminalValue,
 };
 use fsl_route::deadlock::{ModelRefinementItem, ObligationKind};

@@ -785,7 +785,7 @@ pub(crate) fn validate_wire_target(
 }
 
 fn decode_with_target(
-    mut wire: ReplayRequestWire,
+    wire: ReplayRequestWire,
     limits: ReplayLimits,
     provision: Provision,
     model_subject_target: Option<ModelSubjectTarget>,

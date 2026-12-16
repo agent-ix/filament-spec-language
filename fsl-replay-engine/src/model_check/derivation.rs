@@ -2,23 +2,19 @@
 //! FR-265: shared derivation of state-clause separating witnesses.
 
 use fsl_replay_base::result::SeparatingWitnessRecordExt as _;
-use fsl_replay_base::result::TemporalDecisiveExt as _;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind, Visit};
 use filament_checked::CheckedNode;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::value::{ClauseEvaluation, StopReport};
 use fsl_semantics::check::SourceCheckedGraph;
-use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_base::result::SeparatingWitnessRecord;
-use crate::{model_check, spine};
 
 /// FR-265's output for a clause that completed a Boolean: the basis, and
 /// the record exactly when the basis is decisive.
