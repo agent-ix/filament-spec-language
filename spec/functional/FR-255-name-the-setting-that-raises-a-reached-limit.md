@@ -408,7 +408,7 @@ its row (FR-315 "Size limits").
 | `zone_check.max_symbolic_transitions` | `max_symbolic_transitions` | EN-6 zone search | `ZoneCheckLimits` max_symbolic_transitions | 16777216 edges | FR-239 |
 | `zone_check.max_automaton_states` | `max_automaton_states` | EN-6 zone search | `ZoneCheckLimits` max_automaton_states | 1048576 states | FR-239 |
 | `zone_check.max_zone_bytes` | `max_zone_bytes` | EN-6 zone search | `ZoneCheckLimits` max_zone_bytes | 1073741824 bytes | FR-239 |
-| `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass and certificate checker | `CertificateCheckLimits` max_check_work | 100000 work units | FR-239 |
+| `zone_check.max_check_work` | `max_check_work` | EN-6 task-product search pass, liveness product when explicitly supplied, and certificate checker | `ZoneCheckLimits` and `CertificateCheckLimits` max_check_work | 100000 work units for task-product search and certificate checking | FR-239 |
 | `task_product.max_work` | `max_work` | EN-6 timed task-product search | `TaskProductSearchLimits` max_work | 100000 expansions | FR-249 |
 | `analysis.retained_bytes` | `retained_bytes` | analysis item retained exploration state | the item's retained-byte allowance, carried in `AnalyzeLimits.engines` | 4294967296 bytes | FR-255 |
 | `certificate_check.max_certificate_edges` | `max_certificate_edges` | certificate checkers | `CertificateCheckLimits` max_certificate_edges | 16777216 edges | FR-245 |

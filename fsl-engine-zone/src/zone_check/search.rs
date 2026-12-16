@@ -867,6 +867,7 @@ fn zone_end(cause: &ZoneStop) -> End {
             ZoneCheckLimit::MaxSymbolicStates(_)
             | ZoneCheckLimit::MaxSymbolicTransitions(_)
             | ZoneCheckLimit::MaxZoneBytes(_)
+            | ZoneCheckLimit::MaxCheckWork(_)
             | ZoneCheckLimit::MaxClocks(_),
         ) => End::Run { cancel: false },
         ZoneStop::LimitReached(ZoneCheckLimit::MaxAutomatonStates(_)) => End::Instance,
@@ -1399,6 +1400,26 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             return Err(self.stop(ZoneStop::Cancelled));
         }
         Ok(())
+    }
+
+    /// Check the shared request budget before processing a liveness product
+    /// vertex, guard part or covering candidate.
+    #[implements("FR-239-AC-9")]
+    pub(super) fn live_work(&self) -> Result<(), Halt> {
+        let Some(bound) = self.limits.max_check_work else {
+            return self.poll();
+        };
+        self.budget
+            .charge(Setting::ZoneCheckMaxCheckWork, 1)
+            .map_err(|stop| match stop {
+                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
+                BudgetStop::Limit(_) => {
+                    self.stop(ZoneStop::LimitReached(ZoneCheckLimit::MaxCheckWork(bound)))
+                }
+                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
+                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
+                }
+            })
     }
 
     #[implements("FR-230-AC-78")]

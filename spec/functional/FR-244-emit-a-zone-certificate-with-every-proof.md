@@ -111,6 +111,9 @@ pub struct RefinementPart {                     // FR-430
   taken by no edge inside it. A strong fairness constraint SHALL state its
   reason by a nested numbering of the component with the nodes that enable
   it removed.
+- **Divergence observer.** In a dense liveness product, the last clock's
+  lower LU bound SHALL carry its scaled reset threshold (FR-240). The
+  upper LU bound SHALL be at least that threshold.
 - **Undefined positions.** A node past an undefined reading (FR-239) that
   refutes nothing, either under a declared fairness or, with none, where no
   time-divergent behaviour passes the reading, SHALL carry the reserved

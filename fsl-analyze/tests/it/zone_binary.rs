@@ -43,6 +43,7 @@ mod litmus;
 )]
 mod model_intake_support;
 mod model_settle_support;
+mod open_upper_rover;
 mod provider_schema_support;
 #[path = "../../../tests/support/published_fspec.rs"]
 pub(crate) mod published_fspec;

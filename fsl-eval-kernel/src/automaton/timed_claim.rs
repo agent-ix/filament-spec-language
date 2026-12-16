@@ -2365,6 +2365,26 @@ impl PositionAutomaton {
         }
     }
 
+    /// The largest lower bound of a timed operator with no upper bound.
+    pub fn open_upper_maximum(&self) -> Option<&Rational> {
+        let Self::Timed(claim) = self else {
+            return None;
+        };
+        let future = claim.nodes.iter().filter_map(|node| match node {
+            Node::Until { window, .. } | Node::Release { window, .. } => window.as_ref(),
+            _ => None,
+        });
+        let past = claim
+            .trackers
+            .iter()
+            .filter_map(|tracker| tracker.window.as_ref());
+        future
+            .chain(past)
+            .filter(|window| open(window))
+            .map(Window::lower)
+            .max()
+    }
+
     /// Every constant the automaton's guards compare a clock with.
     pub fn all_constants(&self) -> Vec<Rational> {
         match self {

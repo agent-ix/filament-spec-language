@@ -59,6 +59,12 @@ state from which time cannot diverge.
   automaton (FR-242) and add a divergence acceptance set by the non-Zeno
   emptiness construction, so an accepting SCC passes only when it holds a
   cycle with positive total delay.
+- For a dense claim product, the divergence observer SHALL reset after
+  at least one model-time unit. When the claim has a lower-bounded interval
+  with no upper bound, use the maximum of one model-time unit and all such
+  lower bounds (FR-1034). A time-divergent run can repeatedly accumulate
+  any fixed positive delay, and every infinite sequence of these resets
+  proves divergence. This threshold constrains only the auxiliary clock.
 - Before the SCC phase, the engine SHALL split each symbolic state by the
   guards of the claim's fairness constraints, so each constraint is enabled
   at every valuation of a split state or at none.

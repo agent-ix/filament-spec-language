@@ -492,11 +492,6 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
     constraints: &[Constraint],
     cancel: &Cancel,
 ) -> Result<BTreeSet<Vertex>, FairnessError> {
-    struct Level {
-        components: std::vec::IntoIter<Vec<usize>>,
-        removed: BTreeSet<Identity>,
-    }
-
     let poll = || {
         if cancel.poll() {
             Err(FairnessError::Cancelled)
@@ -504,14 +499,32 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
             Ok(())
         }
     };
+    fair_component_vertices_with_work(graph, within, constraints, poll, |_| Ok(()), |error| error)
+}
+
+/// The same fair-component traversal with work charged by the caller.
+pub(super) fn fair_component_vertices_with_work<K: Clone + Ord, E>(
+    graph: &ProductGraph<K>,
+    within: &BTreeSet<Vertex>,
+    constraints: &[Constraint],
+    poll: impl Fn() -> Result<(), E>,
+    work: impl Fn(u64) -> Result<(), E>,
+    malformed: impl Fn(FairnessError) -> E,
+) -> Result<BTreeSet<Vertex>, E> {
+    struct Level {
+        components: std::vec::IntoIter<Vec<usize>>,
+        removed: BTreeSet<Identity>,
+    }
+
     let decompose = |within: &BTreeSet<Vertex>, removed: BTreeSet<Identity>| {
         // Match the original fairness phase: one poll per decomposition and
         // one before each first DFS entry, without adding an edge-work tariff.
         poll()?;
         let count = graph.states.len();
         for vertex in within {
+            work(1)?;
             if vertex.index() >= count {
-                return Err(FairnessError::UnknownVertex { vertex: *vertex });
+                return Err(malformed(FairnessError::UnknownVertex { vertex: *vertex }));
             }
         }
         if within.is_empty() {
@@ -529,11 +542,12 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
         for vertex in within {
             let source = vertex.index();
             for edge in graph.edges_from(*vertex) {
+                work(1)?;
                 let target = edge.target.index();
                 if target >= count {
-                    return Err(FairnessError::UnknownVertex {
+                    return Err(malformed(FairnessError::UnknownVertex {
                         vertex: edge.target,
-                    });
+                    }));
                 }
                 if selected[target] && edge_is_live(edge, &removed) {
                     edges[source].push(target);
@@ -545,10 +559,12 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
             &edges,
             &reverse,
             Some(&selected),
-            &mut |_| Ok(()),
+            &mut |_| work(1),
             &mut |_| poll(),
-            || FairnessError::UnknownVertex {
-                vertex: Vertex::new(count),
+            || {
+                malformed(FairnessError::UnknownVertex {
+                    vertex: Vertex::new(count),
+                })
             },
         )?;
         Ok(Level {
@@ -575,6 +591,15 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
                 })
             })
         };
+        // Each pass over the component's outgoing edges is bounded by this
+        // adjacency size. Test passes can short-circuit.
+        let adjacency = members.iter().fold(0_u64, |total, &vertex| {
+            total.saturating_add(u64::try_from(graph.edges_from(vertex).len()).unwrap_or(u64::MAX))
+        });
+        let member_count = u64::try_from(members.len()).unwrap_or(u64::MAX);
+        let constraint_count = u64::try_from(constraints.len()).unwrap_or(u64::MAX);
+        let acceptance_count = u64::try_from(graph.acceptance.len()).unwrap_or(u64::MAX);
+        work(adjacency.saturating_add(member_count.saturating_mul(acceptance_count)))?;
         if !inside(&|_| true) || graph.acceptance.iter().any(|set| set.is_disjoint(&members)) {
             continue;
         }
@@ -586,6 +611,10 @@ pub(crate) fn fair_component_vertices<K: Clone + Ord>(
                 .unwrap_or(false)
         };
         let taken = |constraint: &Constraint| inside(&|label| is_taken_by(constraint, label));
+        work(
+            (adjacency.saturating_mul(2).saturating_add(member_count))
+                .saturating_mul(constraint_count),
+        )?;
         if constraints.iter().any(|constraint| {
             constraint.obligation == Obligation::Enablement(Strength::Weak)
                 && members.iter().all(|vertex| enabled(*vertex, constraint))

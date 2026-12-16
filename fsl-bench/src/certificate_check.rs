@@ -250,6 +250,7 @@ fn zone(mutation: u8, index: usize) {
                 max_symbolic_transitions: 256,
                 max_automaton_states: 16,
                 max_zone_bytes: DOCUMENT_BYTES,
+                max_check_work: None,
             },
             reductions: &Default::default(),
         },

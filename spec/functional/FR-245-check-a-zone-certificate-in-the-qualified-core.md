@@ -168,6 +168,11 @@ member forms; the member `lu_bounds` is written `bounds`.
   - the certificate's LU bounds are at least the bounds the checker
     computes from the recompiled model and the claim automaton, built by
     `fsl-eval`'s property-automaton translation (ADR-018 LA-5);
+  - for a dense liveness product, the last clock's lower LU bound SHALL
+    be at least the scale factor (one model-time unit), and its upper
+    bound SHALL be at least its lower bound. The checker SHALL use that
+    lower bound as the auxiliary divergence reset threshold when it
+    independently computes successors and checks witness paths;
   - the initial symbolic state is covered by the named initial node; in a refinement form, each concrete initial state `i`'s symbolic state is covered by `initials[i]`;
     - no node is bad unless it is marked `locked`, and from each `locked`
     node no quiescent node and no node of a component with a cycle of

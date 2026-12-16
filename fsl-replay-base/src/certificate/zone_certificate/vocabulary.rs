@@ -404,7 +404,8 @@ pub struct ZoneCertificate<O, Z> {
     /// for `c / scale` time units.
     pub scale: Integer,
     /// Each clock place's `L` and `U`, in scaled units: the search uses one
-    /// pair per place for every discrete state.
+    /// pair per place for every discrete state. In a dense liveness product,
+    /// the last clock's `L` is the auxiliary divergence reset threshold.
     pub lu_bounds: LuBounds,
     /// The nodes, in discovery order.
     pub nodes: Vec<CertNode<Z>>,

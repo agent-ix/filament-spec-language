@@ -988,8 +988,8 @@ pub struct TemporalLimitsSelection {
     /// `max_task_product_work` (FSpec FR-415).
     #[serde(default, deserialize_with = "read_max_task_product_work")]
     pub max_task_product_work: Option<NonZeroU64>,
-    /// `max_check_work`, FSpec FR-418's checker work limit (setting
-    /// `zone_check.max_check_work`, FR-461).
+    /// `max_check_work`, EN-6's search-pass and certificate checker work
+    /// bound (setting `zone_check.max_check_work`, FR-239).
     #[serde(default, deserialize_with = "read_max_check_work")]
     pub max_check_work: Option<NonZeroU64>,
     /// `max_store_buffer` (FSpec FR-439).
@@ -3686,6 +3686,7 @@ fn temporal_settings(selection: &TemporalSelection) -> TemporalItem {
         );
         set(limits.max_walk_steps, &mut item.limits.max_walk_steps);
         item.max_clocks = limits.max_clocks;
+        item.max_check_work = limits.max_check_work;
         item.max_store_buffer = limits.max_store_buffer.map(NonZeroU64::get);
         item.max_messages = limits.max_messages.map(NonZeroU64::get);
         item.max_live_instances = limits.max_live_instances.map(NonZeroU64::get);
