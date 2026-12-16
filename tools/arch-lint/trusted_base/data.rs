@@ -768,6 +768,14 @@ const EXCEPTIONS: &[ExceptionRow] = &[
             ],
         )],
     ),
+    row(
+        "P-12",
+        Rule::ProducerCall,
+        &[(
+            "fsl_replay_certificate_check::certificate::subject::subject_simulation",
+            &["fsl_replay_certificate_check::certificate::subject::subject_simulation"],
+        )],
+    ),
 ];
 
 const ROUTES: &[&str] = &[

@@ -379,15 +379,12 @@ fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
                 output_bytes: if work { 1_000_000 } else { 0 },
             });
             owner.admit_work(7).unwrap();
-            let error = fold(&selected, &cancel, Some(candidate(&payload)), owner)
-                .expect_err("the original owner refuses before a Base refutation exists");
+            let error = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+                &selected, payload.initial_state, &payload, &cancel, &mut owner,
+            )
+            .expect_err("the original owner refuses hypothesis preparation before a Base refutation exists");
             let failure = match &error {
-                StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(
-                    failure,
-                )) => Some(*failure),
-                StepSimulationRefusal::Settlement(original) => {
-                    original.admission_failure().copied()
-                }
+                ReplayRefusal::OutputAdmission(failure) => Some(*failure),
                 _ => None,
             };
             match failure {
@@ -403,6 +400,12 @@ fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
                 }) if !work && requested > 0 => {}
                 other => panic!("the first original owner denial survives: {other:?}, {error:?}"),
             }
+            if work {
+                assert_eq!(owner.work_units(), 7);
+            } else {
+                assert!(owner.work_units() > 7);
+            }
+            assert_eq!(owner.output_bytes(), 0);
         }
     });
 }
