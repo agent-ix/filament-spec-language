@@ -348,6 +348,7 @@ fn a_hyper_subject_that_intends_every_terminal_state_adds_no_deadlock_item() {
     }
 }
 
+#[trace("FR-232-AC-1")]
 #[test]
 fn a_named_time_lock_item_keeps_the_hyper_subjects_distinct_deadlock_item() {
     use crate::analyze_cli_support::{counter_snapshot, request_over};

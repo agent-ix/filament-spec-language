@@ -229,7 +229,7 @@ fn unit(formula: &str) -> String {
     )
 }
 
-#[trace("FR-626-AC-3", "FSpec-FR-368-AC-22")]
+#[trace("FR-626-AC-3")]
 #[test]
 fn an_unread_timed_model_cannot_route_an_untimed_subject() {
     let ws = Workspace::new("package-time-lock-untimed-subject");

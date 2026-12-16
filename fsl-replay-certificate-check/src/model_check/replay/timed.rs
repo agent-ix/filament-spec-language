@@ -59,6 +59,7 @@ pub(super) fn timed_subject<'s, 'a>(
 }
 
 /// Rebuild the timed subject under the authenticated typed target's package.
+#[implements("FR-1051-AC-43")]
 pub(super) fn timed_subject_in_package<'s, 'a>(
     system: &'s ModelSystem<'a>,
     model: &str,

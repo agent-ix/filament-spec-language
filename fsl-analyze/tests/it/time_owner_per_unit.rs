@@ -127,6 +127,7 @@ fn time_owner_uses_the_declaring_units_package_for_a_repeated_alias() {
     assert_eq!(region.end(), u64::try_from(start + "Call".len()).unwrap());
 }
 
+#[trace("FR-480-AC-22", "FR-626-AC-3")]
 #[test]
 fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_alias() {
     use fsl_analyze::analyze::document::{

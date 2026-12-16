@@ -303,6 +303,7 @@ impl ProtocolReading {
 impl SubjectReading {
     /// The reading of a subject over `package` that reads the
     /// `model_selections` rows whose identities `reads` holds for.
+    #[implements("FR-480-AC-22")]
     pub fn read(package: &SourceCheckedGraph, reads: impl Fn(&str) -> bool) -> Self {
         let own = |model: &str| {
             package

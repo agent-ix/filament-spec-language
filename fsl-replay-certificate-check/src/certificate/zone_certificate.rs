@@ -1070,6 +1070,7 @@ fn auxiliary_source<'c, 'a, O>(
     Ok(auxiliary)
 }
 
+#[implements("FR-1051-AC-43")]
 fn certificate_timed_subject<'s, 'a>(
     system: &'s ModelSystem<'a>,
     request: &ZoneCertificateRequest<'a>,
