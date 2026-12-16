@@ -713,7 +713,7 @@ mod dense_time {
                 &format!("when {{ self.on{} }}", " and self.on".repeat(1_000)),
             );
             std::fs::write(unit_path, unit).unwrap();
-            assert_work_bound_is_tight(N, &path);
+            assert_work_bound_is_tight(N, &path, "dense/TLA");
         });
     }
 
@@ -3435,7 +3435,7 @@ fn the_deep_tableau_conjunction_work_unit_bound_is_tight() {
             response.repeat(1_000)
         );
         let (_dir, path) = tableau_request_with_formula(Target::Tla, &["c"], &formula);
-        assert_work_bound_is_tight(N, &path);
+        assert_work_bound_is_tight(N, &path, "tableau/TLA");
     });
 }
 
