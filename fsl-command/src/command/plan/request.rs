@@ -404,13 +404,17 @@ mod tests {
             max_value_bits: Some("needs_bits"),
             ..unsupported
         };
-        let Err(RunCause::PlanRequest { path, cause, reason, .. }) =
-            without_bound.close_by_plan(&mixed)
+        let Err(RunCause::PlanRequest {
+            path,
+            cause: rejection_cause,
+            reason,
+            ..
+        }) = without_bound.close_by_plan(&mixed)
         else {
             panic!("another step still requires the bound");
         };
         assert_eq!(path, "/request/verification_plan/max_value_bits");
-        assert_eq!(cause, "missing-member");
+        assert_eq!(rejection_cause, "missing-member");
         assert_eq!(reason, "the step `needs_bits` consumes `max_value_bits`");
         assert!(request.close_by_plan(&mixed).is_ok());
         for (member, pointer) in [
