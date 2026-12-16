@@ -74,6 +74,50 @@ fn results(document: &Value) -> Vec<String> {
 }
 
 #[test]
+#[trace("TC-2066", "FR-1049-AC-12", "FSpec-FR-406-AC-2")]
+#[ignore = "make examples-check: requires the authoritative filament-examples corpus"]
+fn rover_staged_vote_probability_missed_reports_not_markov() {
+    let rover = crate::examples::examples_root().join("examples/rover");
+    let outcome = analyze(&rover.join("requests/staged-vote-probability-missed.json"));
+    let document = &outcome.document;
+    assert_eq!(outcome.exit, 21, "{document}");
+    assert_eq!(document["category"], "unsupported");
+    assert_eq!(document["last_stage"], "S6c");
+    assert_eq!(document.get("result"), Some(&Value::Null));
+    assert_eq!(document["diagnostics"], json!([]));
+    let [item] = document["items"]
+        .as_array()
+        .expect("analyze items")
+        .as_slice()
+    else {
+        panic!("expected one unsupported item: {document}");
+    };
+    assert_eq!(item["category"], "unsupported");
+    assert_eq!(item["record"]["result"], "unsupported");
+    let cause = &item["record"]["cause"];
+    assert_eq!(cause["kind"], "not-markov");
+    assert_eq!(cause["post_state_count"], 8004);
+    assert_eq!(cause["post_states"].as_array().unwrap().len(), 2);
+
+    let mut expected: Value = serde_json::from_slice(
+        &std::fs::read(rover.join("expected/staged-vote-probability-missed.json"))
+            .expect("the authoritative rover outcome"),
+    )
+    .expect("the rover outcome is JSON");
+    let expected_cause = &mut expected["items"][0]["record"]["cause"];
+    let receiver_identity = &mut expected_cause["transition"]["receiver"]["identity"];
+    // The example records the decoded receiver identity. FSpec FR-181
+    // writes its UTF-8 bytes as lowercase hexadecimal on the command wire.
+    assert_eq!(*receiver_identity, "r1");
+    *receiver_identity = json!("7231");
+    assert_eq!(cause, &*expected_cause);
+    for member in ["certificate", "counterexample", "replay"] {
+        assert!(item.get(member).is_none(), "{item}");
+        assert!(item["record"].get(member).is_none(), "{item}");
+    }
+}
+
+#[test]
 #[trace("FR-620-AC-18", "FR-620-AC-19")]
 fn admitted_analyze_executes_the_original_owner_and_lends_its_registry() {
     use fsl_command::command::{self, CommandLimits};
