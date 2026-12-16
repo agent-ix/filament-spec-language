@@ -1970,11 +1970,20 @@ fn the_emitted_record_carries_the_population_domain_and_no_universe() {
             reaches_two("")
         ),
     );
-    let (_, _, requirements) = record_of(&bounded);
+    let (graph, _, requirements) = record_of(&bounded);
     let ClaimExtent::Unbounded(domains) = requirements.extent() else {
         panic!("the formula is infinite-trace");
     };
     assert_eq!(domains.len(), 1);
+    let [checked] = clauses_of(&graph) else {
+        panic!("one bounded temporal clause");
+    };
+    let Some([population]) = graph.temporal_clause_populations(checked.identity(), checked.claim())
+    else {
+        panic!("the exact temporal claim carries its population authority");
+    };
+    let (label, maximum, _) = population.bound.as_ref().expect("the authored population bound");
+    assert_eq!((label.as_str(), *maximum), ("Cap", 3));
 }
 
 /// The body of the `Over` clause every activation test shares.

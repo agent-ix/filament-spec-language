@@ -3,15 +3,13 @@
 
 pub(crate) mod accounting;
 
-use crate::contract_check::{ContractOutcome, ContractReport, ContractWire};
 use crate::exact_probabilistic::{ProductRefusal, ProductStop};
 use crate::extent_failure::{classify_extent_failure, ExtentFailureDisposition};
 use crate::value_check::{ValueCounterexample, ValueOutcome, ValueReport};
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::simulation::NotSimulated;
-use fsl_replay::contract_check::ContractCounterexample;
 use fsl_replay::settle::zone_check::ZoneSettleRefusal;
-use fsl_replay::settle::{settle_contract_outcome, settle_value_outcome};
+use fsl_replay::settle::settle_value_outcome;
 use fsl_replay::statistical::SubjectLimits;
 use fsl_replay::{
     settle_exact_prob_build_issue, ExactProbBuildIssue, ExactProbBuildRecord, NotStochasticState,
@@ -154,39 +152,6 @@ pub(crate) fn value(
             });
             (record, counterexample)
         }
-    }
-}
-
-/// Settle a contract arm report and retain its reproduced counterexample.
-#[implements("FSpec-FR-483-AC-3")]
-pub(crate) fn contract(
-    report: ContractReport<fsl_replay::contract_check::ReproducedContractViolation>,
-    index: fsl_foundation::RequestIndex,
-    backend: fsl_foundation::BackendId,
-) -> (
-    fsl_replay::TerminalRecord,
-    Option<(ContractCounterexample, ContractWire)>,
-) {
-    match report {
-        ContractReport::Unsupported(form, reason) => (
-            settle_contract_outcome(
-                index,
-                backend,
-                ContractOutcome::Unsupported { form, reason },
-            )
-            .0,
-            None,
-        ),
-        ContractReport::CrossModelState(form, models) => (
-            settle_contract_outcome(
-                index,
-                backend,
-                ContractOutcome::CrossModelState { form, models },
-            )
-            .0,
-            None,
-        ),
-        ContractReport::Found(outcome) => settle_contract_outcome(index, backend, outcome),
     }
 }
 

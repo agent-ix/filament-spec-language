@@ -10,7 +10,7 @@ use fsl_replay_base::proof_result::{
     BoundsExploration, BoundsMethod, Certification, InconclusiveCause,
 };
 use fsl_foundation::RequestIndex;
-use fsl_replay_settle::TerminalRecord;
+use fsl_replay_base::proof_result::TerminalRecord;
 use fsl_replay_base::proof_result::{TerminalValue};
 use filament_exact::{Integer, Rational};
 use fsl_foundation::budget::{OutputAdmissionFailure, OutputAdmissionLimits};

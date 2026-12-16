@@ -270,7 +270,7 @@ fn run(
             Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
         };
         if let (Some(payload), Some(replayed)) = (
-            settled.record.counterexample.as_deref(),
+            settled.record.counterexample(),
             settled.replay_settlement.as_ref(),
         ) {
             if let RefinementTraceSettlement::Reproduced { mapped, .. } = replayed.borrowed_settlement() {

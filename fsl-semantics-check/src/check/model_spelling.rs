@@ -493,6 +493,19 @@ impl ModelSpellings {
         }
     }
 
+    /// The declarations considered by an object-type lookup in this qualifier.
+    pub(crate) fn object_namespace<'a>(
+        &'a self,
+        unit: Option<&RawSourceRef>,
+        spelling: &'a str,
+    ) -> (&'a str, impl Iterator<Item = (&'a str, Option<&'a EffectiveId>)>) {
+        let alias = spelling.split_once("::").map_or(super::source_model::ALIAS, |(alias, _)| alias);
+        let entries = self.package(unit, alias).into_iter().flat_map(|package| {
+            package.names.iter().map(|(name, row)| (name.as_str(), row.object.as_ref()))
+        });
+        (alias, entries)
+    }
+
     /// The type's declared model spelling, independent of a source import
     /// alias. Source-model types keep their one-segment name.
     #[implements("FR-363-AC-9")]

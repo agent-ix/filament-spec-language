@@ -687,20 +687,6 @@ const fn row(
 
 const EXCEPTIONS: &[ExceptionRow] = &[
     row(
-        "O-10",
-        Rule::ProducerObject,
-        &[
-            (
-                "step_safety.rs",
-                &["fsl-replay-settle/src/model_check/step_safety.rs"],
-            ),
-            (
-                "planner/transfer.rs",
-                &["fsl-replay-planner/src/planner/transfer.rs"],
-            ),
-        ],
-    ),
-    row(
         "S-1",
         Rule::SharedSemantics,
         &[
@@ -768,6 +754,14 @@ const EXCEPTIONS: &[ExceptionRow] = &[
             ],
         )],
     ),
+    row(
+        "P-12",
+        Rule::ProducerCall,
+        &[(
+            "fsl_replay_certificate_check::certificate::subject::subject_simulation",
+            &["fsl_replay_certificate_check::certificate::subject::subject_simulation"],
+        )],
+    ),
 ];
 
 const ROUTES: &[&str] = &[
@@ -827,11 +821,23 @@ pub(crate) const FSL: Policy = Policy {
         "fsl_replay_settle::model_check::hyper_settle::settle_model_relation_check",
         "fsl_replay_settle::model_check::hyper_settle::settle_package_hyper_check",
         "fsl_replay_settle::model_check::graph_settle::settle_state_graph",
+        "fsl_replay_settle::model_check::graph_settle::settle_graph_refutation",
+        "fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion",
+        "fsl_replay_settle::model_check::digital_graph_settle::settle_digital_graph_completion",
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement",
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety",
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay",
         "fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay",
         "fsl_replay_settle::settle::zone_check::settle_zone_check",
+        "fsl_replay_settle::model_check::task_settle::settle_task_counterexample",
+        "fsl_replay_settle::settle::plugin::plugin_counterexample_record",
+        "fsl_replay_settle::settle::hybrid::settle_hybrid_answer",
+        "fsl_replay_settle::settle::mismatch::settle_source_interface_mismatch",
+        "fsl_replay_settle::settle::mismatch::settle_package_interface_mismatch",
+        "fsl_replay_settle::settle::mismatch::settle_source_declared_mismatch",
+        "fsl_replay_settle::settle::mismatch::settle_package_declared_mismatch",
+        "fsl_replay_settle::settle::composition::settle_source_component_refutation",
+        "fsl_replay_settle::settle::composition::settle_package_component_refutation",
         "fsl_replay_settle::settle::zone_check::settle_timed_refinement",
         "fsl_replay_settle::model_check::step_safety::settle_step_records",
         "fsl_replay_settle::model_check::settle::settle_smt_proof",
@@ -857,6 +863,9 @@ pub(crate) const FSL: Policy = Policy {
         "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
         "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
         "fsl_replay_settle::model_check::existential_settle::settle_closed",
+        "fsl_replay_settle::settle::protocol_analysis::settle_protocol_projection",
+        "fsl_replay_settle::settle::protocol_analysis::settle_protocol_realizability",
+        "fsl_replay_settle::settle::protocol_analysis::settle_recording_native",
     ],
     codec: lists::CODEC,
     codec_classes: &["C-1", "C-2", "C-3", "C-4"],

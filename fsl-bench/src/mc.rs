@@ -1125,9 +1125,11 @@ mod tests {
                 );
             }
             if axis == "state_graph" {
+                let state_writes = counts.raw_state_encodes;
+                let successors = counts.generated_successors;
                 assert!(
-                    counts.raw_state_encodes <= counts.generated_successors + 1,
-                    "at most one initial write and one write per generated successor"
+                    state_writes <= successors + 1,
+                    "{state_writes} raw state writes exceed one initial write plus {successors} generated successors"
                 );
                 assert_eq!(
                     counts.budgeted_state_encodes + counts.tree_state_encodes,

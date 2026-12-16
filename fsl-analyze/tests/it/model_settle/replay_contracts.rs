@@ -64,13 +64,13 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
         if intended {
             let settled = record(case, &mut output);
             assert!(matches!(
-                settled.value.proof_view(),
+                settled.value().proof_view(),
                 Some((
                     fsl_replay::ProofBasis::Exhaustive,
                     fsl_replay::Certification::Certified
                 ))
             ));
-            assert!(settled.counterexample.is_none());
+            assert!(settled.counterexample().is_none());
         } else {
             let witness = counterexample(&case);
             assert_eq!(witness.kind, CounterexampleKind::Deadlock);
@@ -111,12 +111,12 @@ fn terminal_predicates_do_not_turn_enabled_states_into_early_terminal_states() {
             ));
             let settled = record(case, &mut output);
             assert!(matches!(
-                settled.value.native_value(),
+                settled.value().native_value(),
                 TerminalValue::Refuted
             ));
-            assert_eq!(settled.basis, SettlementBasis::DecisiveCounterexample);
-            assert_eq!(settled.truth, Truth::Violated);
-            assert_eq!(settled.counterexample.as_deref(), Some(&witness));
+            assert_eq!(settled.basis(), SettlementBasis::DecisiveCounterexample);
+            assert_eq!(settled.truth(), Truth::Violated);
+            assert_eq!(settled.counterexample().as_deref(), Some(&witness));
         }
     }
 }
@@ -190,12 +190,12 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     let (node, occurrence) = deadlock_freedom_clause();
     let settled = record(undefined, &mut output);
     assert!(matches!(
-        settled.value.native_value(),
+        settled.value().native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(settled.basis, SettlementBasis::DecisiveCounterexample);
+    assert_eq!(settled.basis(), SettlementBasis::DecisiveCounterexample);
     let witness = settled
-        .counterexample
+        .counterexample()
         .expect("refutation has its replayed counterexample");
     let CounterexampleKind::UndefinedEvaluation(evaluation) = &witness.kind else {
         panic!("the reached terminal predicate divides by zero")
@@ -209,7 +209,7 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
         crate::model_intake_support::replay_model_trace(
             wire,
             &replay_subject,
-            &envelope_at(witness.as_ref(), node, occurrence),
+            &envelope_at(witness, node, occurrence),
             None,
             ReplayLimits::default(),
             &filament_exact::Cancel::new()
@@ -241,17 +241,17 @@ fn returned_undefined_and_actual_state_limit_runs_settle_without_invented_outcom
     )
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        settled.value.native_value(),
+        settled.value().native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
             required: None,
         })
     ));
-    assert_eq!(settled.label, ResultLabel::Failed);
-    assert_eq!(settled.execution, Execution::ResourceIncomplete);
-    assert_eq!(settled.truth, Truth::Unavailable);
-    assert!(settled.counterexample.is_none());
+    assert_eq!(settled.label(), ResultLabel::Failed);
+    assert_eq!(settled.execution(), Execution::ResourceIncomplete);
+    assert_eq!(settled.truth(), Truth::Unavailable);
+    assert!(settled.counterexample().is_none());
 }
 
 /// `inc` may add one or two, so its one transition identity has two

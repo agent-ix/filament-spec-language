@@ -737,8 +737,3 @@ pub(super) fn reencode_clause_document(bytes: &[u8]) -> Vec<u8> {
     let parsed = filament_canonical::read(&json, u64::MAX).expect("canonical read");
     filament_canonical::to_vec(&parsed.root(), Limits::new(u64::MAX)).expect("canonical write")
 }
-
-#[cfg(test)]
-mod protocol {
-    mod tests;
-}

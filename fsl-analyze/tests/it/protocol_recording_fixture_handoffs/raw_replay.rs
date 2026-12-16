@@ -284,32 +284,32 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                 )
                 .unwrap_or_else(|error| panic!("{route}/{name}: original raw admission: {error}"));
                 assert_eq!(
-                    assessed.trace_position, None,
+                    assessed.trace_position(), None,
                     "{route}/{name}: no observed separating position; rows={:?}",
-                    assessed.obligations
+                    assessed.obligations()
                 );
                 if eligible {
-                    assert_eq!(assessed.global.label, "refuted", "{route}/{name}");
+                    assert_eq!(assessed.global().label, "refuted", "{route}/{name}");
                     assert!(
                         same_node,
                         "{route}/{name}: original selected target is actual Finish: {:?}",
-                        assessed.obligations
+                        assessed.obligations()
                     );
                 } else {
                     use fsl_analyze::protocol_analysis::recording::RecordingVerdict;
-                    assert_eq!(assessed.global.label, "inconclusive", "{route}/{name}");
+                    assert_eq!(assessed.global().label, "inconclusive", "{route}/{name}");
                     assert_eq!(
-                        assessed.global.cause.as_deref(),
+                        assessed.global().cause.as_deref(),
                         Some("incomplete-closure-scope"),
                         "{route}/{name}"
                     );
-                    assert!(!assessed.global.complete, "{route}/{name}");
+                    assert!(!assessed.global().complete, "{route}/{name}");
                     assert!(
                         !same_node,
                         "{route}/{name}: no actual deciding Finish exists"
                     );
                     let closure: Vec<_> = assessed
-                        .obligations
+                        .obligations()
                         .iter()
                         .filter(|row| row.obligation.kind == "closure")
                         .collect();
@@ -331,7 +331,7 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                             .1
                     );
                     let missing_finish: Vec<_> = assessed
-                        .obligations
+                        .obligations()
                         .iter()
                         .filter(|row| {
                             row.obligation.kind == "constraint"
@@ -344,12 +344,12 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                         "{route}/{name}: the unobserved Finish has no complete scope: {missing_finish:?}");
                     assert!(
                         assessed
-                            .obligations
+                            .obligations()
                             .iter()
                             .filter(|row| !row.witness.is_empty())
                             .all(|row| row.verdict == RecordingVerdict::Satisfied),
                         "{route}/{name}: all observed actions are satisfied: {:?}",
-                        assessed.obligations
+                        assessed.obligations()
                     );
                 }
                 assert_eq!(actual_eligibility, eligible, "{route}/{name}");

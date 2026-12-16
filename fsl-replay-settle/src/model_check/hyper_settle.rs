@@ -74,37 +74,129 @@ pub struct UsedLimit {
 }
 
 /// One hyper item's terminal record (FR-182 Outputs).
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_settle::model_check::hyper_settle::HyperRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn relabel(mut record: HyperRecord) { record.value = TerminalValue::Refuted; }
+/// ```
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_settle::model_check::hyper_settle::HyperRecord;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn replace_evidence(mut record: HyperRecord) { record.counterexample = None; }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::model_check::hyper_settle::HyperRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe(record: &HyperRecord) -> &TerminalValue { record.value() }
+/// ```
 #[derive(Debug)]
+#[implements("FR-289-AC-3")]
 pub struct HyperRecord {
     /// The product certificates accepted for a certified proof.
-    pub certificates: Vec<fsl_replay_base::model_check::outcome::ProductClosureCertificate>,
+    pub(crate) certificates: Vec<fsl_replay_base::model_check::outcome::ProductClosureCertificate>,
     /// Explicit-state exploration counts, absent for a solver settlement.
-    pub exploration: Option<fsl_replay_base::model_check::outcome::RunStats>,
+    pub(crate) exploration: Option<fsl_replay_base::model_check::outcome::RunStats>,
     /// The terminal value.
-    pub value: TerminalValue,
+    pub(crate) value: TerminalValue,
     /// Its FSpec FR-360 result label.
-    pub label: ResultLabel,
+    pub(crate) label: ResultLabel,
     /// Its FSpec FR-243 basis.
-    pub basis: SettlementBasis,
+    pub(crate) basis: SettlementBasis,
     /// The execution status.
-    pub execution: Execution,
+    pub(crate) execution: Execution,
     /// The truth.
-    pub truth: Truth,
+    pub(crate) truth: Truth,
     /// The settlement method: [`EXPLICIT_STATE`] for an EN-1 run,
     /// [`K_INDUCTION`] for an EN-3 induction run.
-    pub method: &'static str,
+    pub(crate) method: &'static str,
     /// The search horizon a V-5 record states.
-    pub depth: Option<u64>,
+    pub(crate) depth: Option<u64>,
     /// What a V-5 record's horizon covers.
-    pub covers: Option<BoundCovers>,
+    pub(crate) covers: Option<BoundCovers>,
     /// Each limit of the run, FR-126's and FR-184's, with the value it used.
-    pub limits: [UsedLimit; 5],
+    pub(crate) limits: [UsedLimit; 5],
     /// The limit the run reached, when one stopped it.
-    pub limit_reached: Option<ReachedLimit>,
+    pub(crate) limit_reached: Option<ReachedLimit>,
     /// The count a counted budget reached (FR-184): one past its value.
-    pub count: Option<u64>,
+    pub(crate) count: Option<u64>,
     /// The counterexample a `refuted` record carries.
-    pub counterexample: Option<HyperCounterexample>,
+    pub(crate) counterexample: Option<HyperCounterexample>,
+}
+
+impl HyperRecord {
+    /// The certificates accepted for this result.
+    pub fn certificates(
+        &self,
+    ) -> &[fsl_replay_base::model_check::outcome::ProductClosureCertificate] {
+        &self.certificates
+    }
+    /// The original exploration counts.
+    pub fn exploration(&self) -> Option<fsl_replay_base::model_check::outcome::RunStats> {
+        self.exploration
+    }
+    /// The unchanged native terminal value.
+    #[implements("FR-289-AC-3")]
+    pub fn value(&self) -> &TerminalValue {
+        &self.value
+    }
+    /// Its result label.
+    pub fn label(&self) -> ResultLabel {
+        self.label
+    }
+    /// Its settlement basis.
+    pub fn basis(&self) -> SettlementBasis {
+        self.basis
+    }
+    /// Its execution status.
+    pub fn execution(&self) -> Execution {
+        self.execution
+    }
+    /// Its truth status.
+    pub fn truth(&self) -> Truth {
+        self.truth
+    }
+    /// The method actually used.
+    pub fn method(&self) -> &'static str {
+        self.method
+    }
+    /// The original search horizon.
+    pub fn depth(&self) -> Option<u64> {
+        self.depth
+    }
+    /// What that horizon covers.
+    pub fn covers(&self) -> Option<BoundCovers> {
+        self.covers
+    }
+    /// The original run limits.
+    pub fn limits(&self) -> &[UsedLimit; 5] {
+        &self.limits
+    }
+    /// The original reached limit.
+    pub fn limit_reached(&self) -> Option<ReachedLimit> {
+        self.limit_reached
+    }
+    /// The counted budget's reached count.
+    pub fn count(&self) -> Option<u64> {
+        self.count
+    }
+    /// The counterexample independently reproduced for this result.
+    #[implements("FR-289-AC-3")]
+    pub fn counterexample(&self) -> Option<&HyperCounterexample> {
+        self.counterexample.as_ref()
+    }
+    /// Move the original counterexample, consuming its native result owner.
+    #[implements("FR-289-AC-3")]
+    pub fn into_counterexample(self) -> Option<HyperCounterexample> {
+        self.counterexample
+    }
 }
 
 /// One canonical settlement with exclusive custody of its holding evidence.

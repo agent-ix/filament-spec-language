@@ -23,6 +23,8 @@ relationships:
     type: depends_on
   - target: "ix://agent-ix/filament-specification/FR-331"
     type: depends_on
+  - target: "ix://agent-ix/filament-specification/FR-492"
+    type: references
 ---
 # FR-289: Keep results unchanged by installing, removing or reordering providers
 
@@ -44,9 +46,13 @@ the change touches (ADR-029 PV-2):
    not advertise an item's kind leaves that item's candidate set and record
    unchanged. For a probabilistic item, adding or removing an evidence kind
    changes candidacy only for items naming that exact evidence kind.
-4. **Meaning.** A `refuted` record always comes from a counterexample that
-   S6a replay reproduced, whichever provider produced it. A `proved` record
-   names the `BackendId` of the provider that produced it.
+4. **Meaning.** A `refuted` record comes from the owning settlement arm's
+   established evidence for its checked claim and subject. A process
+   provider's counterexample requires the independently reproducing S6a
+   replay. Native value and contract refutations, checked closed-form misses,
+   structural protocol refutations and planner declaration mismatches retain
+   their own specified evidence. A `proved` record names the `BackendId` of
+   the provider that produced it.
 
 ## Inputs
 
@@ -65,10 +71,39 @@ Candidate sets (FR-075) and FR-331 terminal records.
   requirement is added to or removed from a registry, layer R shall give that
   item the same candidate set. For a probabilistic item, the matching
   requirement includes its exact evidence kind.
-- FSL's terminal record shall hold the value `refuted` only together with the
-  S6a replay result that reproduced its counterexample.
+- FSL's authoritative terminal record shall hold the value `refuted` only
+  after the owning settlement arm establishes its specified evidence against
+  the original checked claim, subject and selected instance. Raw verdicts,
+  candidate documents, decoded result observations and the mere presence of
+  a counterexample shall not grant native settlement authority.
+- A process provider's counterexample requires the S6a replay result that
+  reproduced it. This does not require every native refutation to carry an
+  S6a replay result: the native value and operation-contract checks retain
+  their reproduced violations; the closed-form checker retains its checked
+  miss and claim occurrence; protocol structural checks retain their bound
+  native evidence; and a planner's declared interface mismatch is checked
+  from the declaration under FSpec FR-492. Reuse of a refuted component
+  requires that component's established result and original selected slot.
+- Public observations and consuming projections shall not permit another
+  verdict, claim or source to be substituted into an authoritative record.
+  A decoded result remains observational or supplied-origin even when it
+  declares a first-party backend. Its byte-read certification cap is
+  irreversible and does not establish native refutation authority.
 - FSL's terminal record shall hold the value `proved` only together with the
   producing provider's `BackendId`.
+- A native recording publication hook may supply output or stop publication,
+  but shall not supply terminal standing or omit the issuer's mandatory
+  absence, deciding-key, candidate-replay debit and parity checks. The issuer
+  performs each required check once under the original resources, retaining
+  its first error even if a later hook fails. A skipped check runs before
+  native retention and sealing; its publication-continuation Boolean is not
+  evidence. The genuine publication path keeps its existing funded raw-output,
+  check, wire/metadata and retention order.
+- A native stream captures its bound completion at the admitted step before
+  committing that step. Its prefix may retain an established refutation or a
+  nonproof, never a proof without native coverage. A later cancelled summary
+  borrows the already held terminal without another assessment, charge or
+  promotion. Generic session observations grant no such completion.
 - A process provider's counterexample is canonical assignments (ADR-029
   PL-7, "Counterexamples"). Its item settles `refuted`, naming the provider's
   `BackendId`, only when the S6a replay of those assignments reproduces the
@@ -105,7 +140,7 @@ Candidate sets (FR-075) and FR-331 terminal records.
 | --- | --- | --- |
 | FR-289-AC-1 | Compiling `tests/fixtures/spine-compile.native` in a test that also builds an empty registry, and in one that builds a registry from three manifests, gives byte-equal `package` output and equal `check` outcomes. | Test (TC-773) |
 | FR-289-AC-2 | For a property-generated set of manifests and items, adding a manifest that advertises none of an item's matching requirements leaves that item's candidate set equal, and adding one that advertises the required capability adds exactly that backend to it; for a probabilistic item, the manifest must also advertise its exact evidence kind. | Test (TC-773) |
-| FR-289-AC-3 | A terminal record built with the value `refuted` and no reproducing replay result, or with the value `proved` and no `BackendId`, cannot be constructed through FSL's public API (`compile_fail` doctests with compiling controls); a record built from a reproducing replay result reads back `refuted` with that replay result. | Test (TC-773) |
+| FR-289-AC-3 | FSL's public API cannot construct or mutate an authoritative terminal record to `refuted` from a raw verdict, candidate or decoded observation without its owning arm's established evidence bound to the original checked claim and subject; consuming parts, changing a result's label, or re-pairing an observation cannot grant that authority. Each exposed construction or promotion path has a `compile_fail` control and a genuine compiling control. Genuine independently replayed process counterexamples retain their reproducing replay result; native value, operation-contract, checked closed-form, structural protocol and declaration-mismatch refutations retain their specified evidence without a universal replay-result-field requirement. A checked closed-form result for a foreign claim cannot be sealed for the current claim. A `proved` record without its producing `BackendId` cannot be constructed. | Test (TC-773) |
 | FR-289-AC-4 | A process provider's counterexample whose replay as canonical assignments reproduces the violation settles `refuted` with the provider's `BackendId` and that replay result. | Test (TC-773) |
 | FR-289-AC-5 | A process provider's counterexample whose replay settles `inconclusive` settles `inconclusive` with cause `replay-parity` and keeps no replay result. | Test (TC-773) |
 | FR-289-AC-6 | A replay refusal of a process provider's counterexample settles as the `From<&ReplayRefusal>` conversion to `TerminalValue` does, a fault `failed`. | Test (TC-773) |

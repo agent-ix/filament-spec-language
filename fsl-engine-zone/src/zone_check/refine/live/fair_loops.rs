@@ -22,7 +22,7 @@ use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_engine_kernel::model_check::refinement_kernel::AbstractClass;
+use fsl_replay_engine::contract_execution::refinement_kernel::AbstractClass;
 use fsl_eval::fairness::{EdgeLabel, Identity, Vertex};
 use fsl_replay_base::certificate::simulation::vocabulary::CandidateStep;
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;

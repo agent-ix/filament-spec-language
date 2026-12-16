@@ -148,7 +148,7 @@ fn premise_options_preserve_unstated_and_empty_on_both_routes() {
 fn native_premise_presence_reaches_structural_keys() {
     use fsl_analyze::analyze::document::{resolve_items, settle_run, AnalyzeRun};
     use fsl_analyze::analyze::Engines;
-    use fsl_replay::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
+    use fsl_replay::protocol_analysis::ProtocolAnalysisKey;
 
     let ws = Workspace::new("premise-native-keys");
     let mut knowledge = premise_item();
@@ -255,16 +255,23 @@ fn native_premise_presence_reaches_structural_keys() {
         else {
             panic!("typed protocol inconclusive cause is retained")
         };
-        let result: fsl_replay::protocol_analysis::ProtocolAnalysisResult<(), ()> =
-            fsl_replay::protocol_analysis::ProtocolAnalysisResult {
-                key: record.protocol_analysis_key().expect("native key").clone(),
-                outcome: fsl_replay::protocol_analysis::AnalysisOutcome::Inconclusive(
-                    cause.clone(),
-                ),
-            };
-        let settlement = fsl_replay::spine::ProtocolAnalysisSettlement::of(&result);
+        // This is an observational wire view of the actual settled record,
+        // not another native completion or a result-to-terminal conversion.
+        let settlement = fsl_replay::spine::ProtocolAnalysisSettlement {
+            value: fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::ProtocolAnalysis(cause.clone()),
+            ),
+            label: fsl_replay_base::proof_result::verdict_label::ResultLabel::Inconclusive,
+            basis: fsl_replay::SettlementBasis::Unsettled,
+            execution: fsl_replay_base::proof_result::verdict_label::Execution::Completed,
+            truth: fsl_replay_base::proof_result::verdict_label::Truth::Pending,
+        };
         assert!(is_expected_cause(&settlement.value));
-        let wire = fsl_replay::spine::ProtocolAnalysisRecord::new(result.key, &settlement, None)
+        let wire = fsl_replay::spine::ProtocolAnalysisRecord::new(
+            record.protocol_analysis_key().expect("native key").clone(),
+            &settlement,
+            None,
+        )
             .expect("native key and settlement have a protocol wire record")
             .to_bytes()
             .expect("protocol record encodes");

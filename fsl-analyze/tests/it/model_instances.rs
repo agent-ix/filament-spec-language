@@ -2611,7 +2611,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
         &Cancel::new(),
     )
     .expect("replay binds the key the engine listed");
-    assert_eq!(held.record.label, ResultLabel::Proved);
+    assert_eq!(held.record.label(), ResultLabel::Proved);
     let mut original = held
         .into_source()
         .expect("the same witnessed source returns after settlement");

@@ -24,6 +24,7 @@ mod composition_analysis;
 #[cfg(test)]
 mod corpus_subject_tests;
 mod decided_contracts;
+mod evidence_attachment;
 mod export;
 mod export_bindings;
 mod incremental_monitor;

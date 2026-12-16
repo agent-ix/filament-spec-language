@@ -126,18 +126,32 @@
 //! let _ = TerminalRecord::new(RequestIndex::new(0), TerminalValue::Refuted);
 //! ```
 //!
-//! A replay result supplies the evidence required by the constructor.
+//! A caller-produced replay result cannot construct a native terminal record.
 //!
-//! ```no_run
+//! ```compile_fail,E0599
 //! use fsl_foundation::BackendId;
 //! use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
+//! use ix_trace_rs::trace;
 //!
-//! # let replay: ReplayResult = unimplemented!();
-//! let _ = TerminalRecord::new(
-//!     RequestIndex::new(0),
-//!     BackendId::new("backend"),
-//!     replay,
-//! );
+//! #[trace("FR-289-AC-3")]
+//! fn supplied(replay: ReplayResult) {
+//!     let _ = TerminalRecord::new(
+//!         RequestIndex::new(0), BackendId::new("backend"), replay,
+//!     );
+//! }
+//! ```
+//!
+//! The request-data entry performs the original replay before settlement.
+//!
+//! ```
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{ReplayJob, RequestIndex, TerminalRecord};
+//! use fsl_replay::settle::plugin_counterexample_record;
+//! use ix_trace_rs::trace;
+//! #[trace("FR-289-AC-3", "FR-289-AC-4")]
+//! fn replay_original(job: ReplayJob<'_>) -> TerminalRecord {
+//!     plugin_counterexample_record(RequestIndex::new(0), BackendId::new("backend"), job)
+//! }
 //! ```
 //!
 //! A successful proof likewise requires a producing backend.  There is no
@@ -552,7 +566,6 @@ pub use fsl_replay_base::test_support;
 #[cfg(test)]
 extern crate self as fsl_replay;
 
-
 // ADR-020 §8 CasRefinesCounter fixture, compiled once for every unit test
 // module that reads it.
 #[cfg(test)]
@@ -588,10 +601,6 @@ use fsl_replay_base::heavy_test;
 use fsl_replay_certificate_check::certificate;
 pub use fsl_replay_certificate_check::contract_check;
 use fsl_replay_certificate_check::hybrid;
-/// Project kernel-only test evaluations through the same conversion as a checked call.
-#[cfg(feature = "test-support")]
-#[doc(hidden)]
-pub use fsl_replay_spine::spine::call::convert_outcome as convert_outcome_for_test;
 /// Canonical checked-expression atom labels shared by lowering and reporting.
 pub use fsl_replay_clause::canonical_atom;
 use fsl_replay_clause::clause_evaluation;
@@ -601,6 +610,10 @@ use fsl_replay_engine::execute;
 use fsl_replay_settle::call_replay_context;
 pub use fsl_replay_spine::backends;
 use fsl_replay_spine::build_inventory;
+/// Project kernel-only test evaluations through the same conversion as a checked call.
+#[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use fsl_replay_spine::spine::call::convert_outcome as convert_outcome_for_test;
 #[cfg(test)]
 mod hybrid_outcome_tests;
 #[cfg(test)]
@@ -680,6 +693,7 @@ use fsl_replay_engine::scalar;
 /// Wire values shared by the replay readers and writers.
 pub mod shared_wire {
     pub use fsl_replay_base::model_check::bound::{BoundForm, ProbabilisticBound};
+    pub use fsl_replay_base::model_check::graph_evidence;
     pub(crate) use fsl_replay_base::shared_wire::diagnostic;
     pub use fsl_replay_base::shared_wire::{
         join_pointer_with, node_id_text, protocol_send_record_wire,
@@ -691,7 +705,6 @@ pub mod shared_wire {
         RecordedDiagnosticCause, RecordedDiagnosticStream, StateLocus, TransitionIdentity,
         WireDefect, WireDefectKind,
     };
-    pub use fsl_replay_base::model_check::graph_evidence;
 }
 pub use shared_wire::diagnostic::output_admission_catalog;
 pub use shared_wire::{
@@ -744,17 +757,17 @@ pub mod spine {
     pub use fsl_replay_spine::spine::package_with_temporal_selections_and_probe;
     pub use fsl_replay_spine::spine::{
         admit_canonical_value_form, admit_parsed_unit_list, canonical_function_arguments,
-        classify_clause_run, classify_compile, classify_refusal, core_vocabulary,
-        default_accounting, effective_form, extension_forms, from_source_diagnostic,
-        invalid_snapshot_relationship_identity, item_run_disposition_value, item_run_result_value,
-        node_key_form, parse, parse_selecting_extensions, parse_selecting_extensions_context,
-        parse_with_context, parse_with_extensions, parse_with_extensions_context,
-        preflight_unit_list, query_proof, read_canonical_clause_run_request,
-        read_clause_run_request, read_clause_selection, read_cover, read_evidence_ledger,
-        read_labelled, read_ledger, read_lower_boundary, read_native_run_result,
-        read_native_run_result_bounded, read_outcome_diagnostics, read_progress_assertion,
-        read_route_result, read_sample_text, read_trace_binding, refusal_or_fault,
-        relationship_call_outcome, relationship_package_selection, run_package,
+        classify_clause_run, classify_compile, classify_refusal,
+        core_vocabulary, default_accounting, effective_form, extension_forms,
+        from_source_diagnostic, invalid_snapshot_relationship_identity, item_run_disposition_value,
+        item_run_result_value, node_key_form, parse,
+        parse_selecting_extensions, parse_selecting_extensions_context, parse_with_context,
+        parse_with_extensions, parse_with_extensions_context, preflight_unit_list, query_proof,
+        read_canonical_clause_run_request, read_clause_run_request, read_clause_selection,
+        read_cover, read_evidence_ledger, read_labelled, read_ledger, read_lower_boundary,
+        read_native_run_result, read_native_run_result_bounded, read_outcome_diagnostics,
+        read_progress_assertion, read_route_result, read_sample_text, read_trace_binding,
+        refusal_or_fault, relationship_call_outcome, relationship_package_selection, run_package,
         same_clause_run_disposition, sample_position, select, select_units,
         snapshot_relationship_member, temporal_disposition_json, tl_support_of,
         undefined_item_disposition_value, universe_form, unknown_snapshot_relationship,
@@ -815,6 +828,10 @@ pub mod spine {
         DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
         EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT, SAMPLE_AUTHORITY,
     };
+    pub use fsl_replay_spine::spine::{PositionCheckOptions, PreparedPositionInputs};
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub use fsl_replay_spine::spine::lifecycle::UNIT_FINISHES as POSITION_UNIT_FINISHES;
     pub(crate) use fsl_replay_spine::spine::{call_requirements, compile};
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_spine::spine::{
@@ -992,7 +1009,8 @@ pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
-    CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
+    CertifiedItem, CheckedStateGraphCertificate, CheckerFault, ComponentReason, Components,
+    DivergenceWitness, DivergentTarget,
     EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, StoredCertNode,
@@ -1077,8 +1095,8 @@ pub use fsl_replay_certificate_check::execute::refusal::causes::{
     DependencySelectionsCause, FrameIdentityMismatch, MalformedOperationReason, PackageReadRefusal,
     ParityBoundRefusal, ScalarIdentityMismatch,
 };
+pub use fsl_replay_engine::graph_settlement_replay::GraphReplaySelection;
 pub use fsl_replay_engine::source_replay::{
-    GraphSourceReplayEvidence, ProtocolModelSubjectSelection, ProtocolReplayEvidence,
     check_closed_form, check_probability_certificate, check_probability_certificate_package,
     check_probability_certificate_source, replay_model_graph,
     replay_model_graph_with_cancel_and_temporal_selections,
@@ -1086,8 +1104,8 @@ pub use fsl_replay_engine::source_replay::{
     replay_model_trace_with_temporal_selections,
     replay_protocol_model_subject_with_temporal_selections,
     replay_protocol_trace_from_model_subject, replay_protocol_trace_with_temporal_selections,
+    GraphSourceReplayEvidence, ProtocolModelSubjectSelection, ProtocolReplayEvidence,
 };
-pub use fsl_replay_engine::graph_settlement_replay::GraphReplaySelection;
 pub use fsl_replay_settle::hybrid_plugin_proof_record;
 pub use fsl_replay_settle::settle::exact_probabilistic::settle_exact_prob_build_issue;
 pub use fsl_replay_settle::settle::exact_probabilistic::ExactProbBuildRecord;
@@ -1229,10 +1247,9 @@ pub use model_check::replay::{
     replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
-    ReplayControls, ReplayRequestInput,
     ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
     ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject, StrongFairnessHint,
+    ProtocolTraceRun, ProtocolTraceSubject, ReplayControls, ReplayRequestInput, StrongFairnessHint,
 };
 pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
@@ -1240,8 +1257,9 @@ pub use model_check::settle::{
     settle_model_check, settle_model_check_over_stutter_closure, settle_protocol_check,
     settle_protocol_verdict_before_diagnostics, settle_smt_proof, settle_smt_proof_with_evidence,
     smt_query_digest, try_map_model_diagnostics, GlobalConformanceRequest,
-    ModelCheckTerminalRetentionError, ModelSettlementRequest, ProtocolSettlementRequest,
-    SmtProofSettlement, ModelTraceReplaySelection, TraceReplayData, TraceReplayRoute, Truth, EXPLICIT_STATE, K_INDUCTION,
+    ModelCheckTerminalRetentionError, ModelSettlementRequest, ModelTraceReplaySelection,
+    ProtocolSettlementRequest, SmtProofSettlement, TraceReplayData, TraceReplayRoute, Truth,
+    EXPLICIT_STATE, K_INDUCTION,
 };
 #[cfg(feature = "test-support")]
 pub use model_check::settle::{
@@ -1262,7 +1280,7 @@ pub use model_check::step_safety::{
     StepCertificationError, StepRecordVerdict, StepRecordsSettlement, StepSafety,
 };
 pub use model_check::step_settle::{
-    settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
+    BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 pub use model_check::subject_identity::SubjectIdentity;
@@ -1288,13 +1306,15 @@ pub use refinement_query::{
     RefinementQueryRequest, RefinementQuerySubject, RefinementUniverse,
 };
 
+pub use fsl_replay_base::certificate::simulation::vocabulary::{
+    ConcreteFairness, ConcreteTransition,
+};
 pub use fsl_replay_base::model_check::counterexample::refinement::{
     ObservationField, ObservationLabel, TerminalSuccessDirection,
 };
 pub use fsl_replay_base::model_check::counterexample::{
     MappingRowRef, ObjectKey, RefinementFailure, StepArgument, StepRejection,
 };
-pub use fsl_replay_base::certificate::simulation::vocabulary::{ConcreteFairness, ConcreteTransition};
 pub use fsl_replay_base::refinement::protocol_system::vocabulary::AbstractProtocolSystem;
 pub use fsl_replay_base::refinement::read::vocabulary::{
     FieldMapping, HistoryRow, HistoryRows, HistoryUpdate, MappingExpression, MappingTarget,
@@ -1303,14 +1323,14 @@ pub use fsl_replay_base::refinement::read::vocabulary::{
 };
 pub use proof_result::refinement_values::RefinementTraceSettlement;
 pub use refinement::{
-    read_package_refinement, AbstractClass, AbstractInitial, ProtocolBindingData,
-    AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember, AssumptionSide,
-    AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
-    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot, HistoryValues,
-    LivenessHalf, MappedState, MappingFailure, MappingUndetermined, OpenArgumentRows,
-    PackageRefinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
-    ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
-    ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
+    read_package_refinement, AbstractClass, AbstractInitial, AssumptionIdentity, AssumptionOrigin,
+    AssumptionSelectedMember, AssumptionSide, AssumptionTarget, CandidateFairHop,
+    CandidateFairState, CandidateFairStep, CandidateLivenessError, CandidateStep, ConcreteStep,
+    EvalFailure, HiddenSlot, HistoryValues, LivenessHalf, MappedState, MappingFailure,
+    MappingUndetermined, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
+    PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionFairness,
+    ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolBindingData, ProtocolCandidate,
+    ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
     ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
     ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
     RefinementSystems, RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement,
@@ -1587,8 +1607,8 @@ pub use request::{
 
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
-    CauseCodecError, DecidingElement, DisagreementCause, FailureEvidence, EvaluatedValue, HybridReplayRecord,
-    HybridReplayResult, HybridReplaySettlement, HybridTraceDisagreement,
+    CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, FailureEvidence,
+    HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, HybridTraceDisagreement,
     IncompleteProjectionNativeFailure, InputArmResult, InputSettlement, ObservedTemporalParity,
     ObservedTemporalResult, ObservedTemporalSettlement, ReplayResult, ReplayResultVerdict,
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, TemporalDecisive,

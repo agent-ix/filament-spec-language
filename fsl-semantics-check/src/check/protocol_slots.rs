@@ -268,6 +268,8 @@ struct Checker<'c, 'a> {
     /// `Reference` to the role's object type.
     role_binders: BTreeMap<usize, (String, ValueType)>,
     formed_units: filament_semantic_value::quantity::UnitTable,
+    profile: Option<&'c str>,
+    profiles: &'c [fsl_foundation::selection::AuthoredProfileSelection],
 }
 
 impl Checker<'_, '_> {
@@ -479,6 +481,46 @@ impl Checker<'_, '_> {
             .as_deref()
             .or(role_bound.as_deref())
             .unwrap_or(&self.bound);
+        if let (Some(query), Some(profile), Some(span)) = (
+            self.declarations.scope.authoring.as_ref().filter(|query|
+                self.declarations.unit.is_none_or(|owner| owner == query.source().reference())
+            ),
+            self.profile,
+            slot.form.spans.at(&[]),
+        ) {
+            let mut profile = profile;
+            if slot.kind == SlotKind::Condition {
+                if let SlotOwner::Node(node) = slot.owner {
+                    if let Some(check) = self.protocol.checks.iter()
+                        .take_while(|_| query.admit_source_work())
+                        .find(|check| check.declaration == node)
+                    {
+                        if let Some(selected) = self.profiles.iter()
+                            .take_while(|_| query.admit_source_work())
+                            .find(|selection| selection.selection.alias == check.using.alias)
+                        {
+                            profile = &selected.selection.identity;
+                        }
+                    }
+                }
+            }
+            let canonical = protocol_location(&self.protocol.name.name, ProtocolSite::Declaration);
+            let reads: Box<dyn Iterator<Item = (usize, crate::check::claims::BinderSite)> + '_> =
+                if let SlotOwner::Role(index) = slot.owner {
+                    let role = self.protocol.roles.get(index);
+                    Box::new((0..self.roots).map(|index| {
+                        (index, crate::check::authoring::binding_site(&canonical, index))
+                    }).chain(role.map(|role| {
+                        let at = protocol_location(&self.protocol.name.name, ProtocolSite::Role(&role.name.name));
+                        (self.roots, crate::check::authoring::binding_site(&at, self.roots))
+                    })))
+                } else {
+                    Box::new(slot.readable.iter().copied().filter(|index|
+                        self.binders.get(*index).is_some_and(|binder| binder.unreadable.is_none())
+                    ).map(|index| (index, crate::check::authoring::binding_site(&canonical, index))))
+                };
+            query.protocol_scope(declarations.location, span, profile, reads);
+        }
         let typed = type_named_body(
             slot.form,
             bound,
@@ -1054,6 +1096,7 @@ pub(crate) fn check(
     cx: &mut CheckContext<'_, ClauseDeclarations<'_>>,
     regions: &crate::check::DeclarationRegions,
     profile: Option<&str>,
+    profiles: &[fsl_foundation::selection::AuthoredProfileSelection],
 ) -> Slots {
     let scope = declarations.scope;
     let types = scope.for_declaration(&protocol.name.name);
@@ -1153,7 +1196,7 @@ pub(crate) fn check(
     // A replicated role whose type is no object type is refused by
     // `protocol_clause::content` (no type) or `protocol_controls` (another
     // kind of type), so it has no binder here.
-    let role_binders = protocol
+    let role_binders: BTreeMap<usize, (String, ValueType)> = protocol
         .roles
         .iter()
         .enumerate()
@@ -1166,8 +1209,37 @@ pub(crate) fn check(
             ))
         })
         .collect();
+    if let Some(query) = declarations.scope.authoring.as_ref().filter(|query|
+        declarations.unit.is_none_or(|owner| owner == query.source().reference())
+    ) {
+        let canonical = protocol_location(&protocol.name.name, ProtocolSite::Declaration);
+        for (index, binder) in binders.iter().enumerate() {
+            if !query.admit_source_work() { break; }
+            if let Some(span) = binder_span(protocol, binder) {
+                if let Some(profile) = profile {
+                    query.direct_context(span, profile, profile);
+                }
+                query.definition_with(span, || crate::check::authoring::Target::Binder(
+                    crate::check::authoring::binding_site(&canonical, index),
+                ));
+            }
+        }
+        for &index in role_binders.keys() {
+            if !query.admit_source_work() { break; }
+            let role = &protocol.roles[index];
+            let at = protocol_location(&protocol.name.name, ProtocolSite::Role(&role.name.name));
+            if let Some(profile) = profile {
+                query.direct_context(role.name.span, profile, profile);
+            }
+            query.definition_with(role.name.span, || crate::check::authoring::Target::Binder(
+                crate::check::authoring::binding_site(&at, roots),
+            ));
+        }
+    }
     let mut checker = Checker {
         protocol,
+        profile,
+        profiles,
         declarations,
         bound: binders
             .iter()

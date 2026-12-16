@@ -178,7 +178,7 @@ fn untyped_cause(untyped: &super::check::UntypedMember) -> CheckCause {
 /// FR-363: the `Navigate` node `r.name` over `end` checks to, and its static
 /// type, which the destination end's multiplicity gives. The direction is
 /// decided before the multiplicity.
-fn navigation(
+pub(super) fn navigation(
     end: &Navigable<'_>,
     reference: NodeId,
 ) -> Result<(NodeKind<NodeId>, ValueType), CheckCause> {
@@ -215,6 +215,81 @@ fn navigation(
         unique: multiplicity.unique,
     };
     Ok((kind, value_type))
+}
+
+type AttributeCandidates<'a> = (
+    Option<filament_semantic_value::declaration::EffectiveAttribute<'a>>,
+    Vec<Navigable<'a>>,
+);
+
+pub(super) fn attribute_candidates<'a>(
+    scope: &'a Scope,
+    object: &filament_exact::EffectiveId,
+    member: &str,
+    derefed: bool,
+    mut fund: impl FnMut(usize) -> bool,
+) -> Option<AttributeCandidates<'a>> {
+    let attributes = scope.types().attributes(object.clone());
+    let mut field = None;
+    for attribute in attributes.iter().flat_map(|attributes| attributes.iter()) {
+        if !fund(0) {
+            return None;
+        }
+        if attribute.field().name() == member {
+            field = Some(attribute);
+            break;
+        }
+    }
+    // An explicit dereference names the object, which has no relationship ends.
+    let ends = if derefed {
+        Vec::new()
+    } else {
+        scope.relationships().navigable_while(
+            scope.types(), object.clone(), member, || fund(std::mem::size_of::<Navigable<'_>>()),
+        ).collect()
+    };
+    fund(0).then_some((field, ends))
+}
+
+pub(super) enum DispatchLookup<'a> {
+    Untyped(&'a super::check::UntypedMember),
+    Missing,
+    WrongArity,
+    Selected(usize, &'a filament_checked::model::dispatch::DispatchOperation),
+}
+
+pub(super) fn dispatch_lookup<'a>(
+    scope: &'a Scope,
+    receiver: &filament_exact::EffectiveId,
+    member: &str,
+    arity: usize,
+    before: impl FnMut() -> bool,
+) -> DispatchLookup<'a> {
+    dispatch_lookup_in(scope, scope.dispatch_operations().iter(), receiver, member, arity, before)
+}
+
+pub(super) fn dispatch_lookup_in<'a>(
+    scope: &'a Scope,
+    operations: impl Iterator<Item = &'a filament_checked::model::dispatch::DispatchOperation>,
+    receiver: &filament_exact::EffectiveId,
+    member: &str,
+    arity: usize,
+    mut before: impl FnMut() -> bool,
+) -> DispatchLookup<'a> {
+    if let Some(untyped) = scope.untyped_member_while(receiver, member, UntypedKind::Operation, &mut before) {
+        return DispatchLookup::Untyped(untyped);
+    }
+    let Some((index, operation)) = operations
+        .enumerate()
+        .take_while(|_| before())
+        .find(|(_, operation)| &operation.receiver_type == receiver && operation.member == member)
+    else {
+        return DispatchLookup::Missing;
+    };
+    if !(operation.required_arity..=operation.parameters.len()).contains(&arity) {
+        return DispatchLookup::WrongArity;
+    }
+    DispatchLookup::Selected(index, operation)
 }
 
 /// Every field and relationship end a name matched, field first (FR-363,
@@ -335,16 +410,10 @@ impl FamilyContract for StateModelFamily {
                     let ValueType::Reference(object) = value_type else {
                         return Err(mismatch(operand_location));
                     };
-                    let declared = scope.types().attribute(object.clone(), field);
-                    // `deref(r)` names the object, and a relationship end is
-                    // no member of it: only `r.name` navigates (FR-363).
-                    let ends: Vec<Navigable<'_>> = if *derefed {
-                        Vec::new()
-                    } else {
-                        scope
-                            .relationships()
-                            .navigable(scope.types(), object.clone(), field)
-                            .collect()
+                    let Some((declared, ends)) =
+                        attribute_candidates(scope, object, field, *derefed, |_| true)
+                    else {
+                        return Err(fault(location));
                     };
                     match (declared, ends.as_slice()) {
                         (None, []) if scope.history_names.contains(field) => {
@@ -597,29 +666,18 @@ impl FamilyContract for StateModelFamily {
                     };
                     // FR-056-AC-43: an operation with a parameter or result of
                     // no checked type is refused at the call.
-                    if let Some(untyped) =
-                        scope.untyped_member(receiver_type, member, UntypedKind::Operation)
-                    {
-                        return Err(refuse(location, untyped_cause(untyped)));
-                    }
-                    let (index, operation) = scope
-                        .dispatch_operations()
-                        .iter()
-                        .enumerate()
-                        .find(|(_, operation)| {
-                            operation.receiver_type == *receiver_type && operation.member == *member
-                        })
-                        .ok_or_else(|| {
+                    match dispatch_lookup(scope, receiver_type, member, *arity, || true) {
+                        DispatchLookup::Untyped(untyped) => return Err(refuse(location, untyped_cause(untyped))),
+                        DispatchLookup::Missing => {
                             let mut refusal = missing(member);
                             if let CheckCause::StateModel(model) = refusal.cause.as_mut() {
                                 model.receiver = Some(receiver_type.clone());
                             }
-                            refusal
-                        })?;
-                    if *arity < operation.required_arity || *arity > operation.parameters.len() {
-                        return Err(mismatch(location));
+                            return Err(refusal);
+                        }
+                        DispatchLookup::WrongArity => return Err(mismatch(location)),
+                        DispatchLookup::Selected(index, _) => Checked::Operation(index),
                     }
-                    Checked::Operation(index)
                 }
                 Form::Dispatch {
                     receiver,

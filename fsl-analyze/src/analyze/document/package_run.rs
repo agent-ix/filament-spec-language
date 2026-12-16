@@ -962,7 +962,6 @@ fn with_package_settlement<R>(
     };
     let mut groups = Vec::new();
     let mut composition_claims: Vec<OccurrenceKey> = Vec::new();
-    let mut declared_mismatches = BTreeMap::new();
     let reads = ClaimReads {
         package,
         input: input.as_ref(),
@@ -1020,7 +1019,6 @@ fn with_package_settlement<R>(
                     super::composition_item::select(&compositions, facts, index, selection);
                 if let ResolvedItem::Composition(claim) = &selected.item {
                     composition_claims.push(claim.claim.item.claim.clone());
-                    declared_mismatches.insert(index, facts.declared_mismatch.clone());
                 }
                 resolved.push(selected.item);
                 groups.push((index, selected.premises));
@@ -1293,7 +1291,7 @@ fn with_package_settlement<R>(
                 limits,
                 family: &family,
                 inputs: &premise_inputs,
-                declared_mismatches: &declared_mismatches,
+                composition_budget: &reference_budget,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
                 streamed,
@@ -1472,6 +1470,14 @@ fn with_package_settlement<R>(
             engines,
             operation,
             &limits,
+            input.as_ref().map(|input| {
+                (
+                    fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(
+                        input,
+                    ),
+                    &binding,
+                )
+            }),
             model_input
                 .as_ref()
                 .and_then(|input| input.reference_budget())
@@ -1490,7 +1496,10 @@ fn with_package_settlement<R>(
                 claim_names: selection.claim_names,
                 routes: admitted_routes,
                 required: selection.required,
-                reference_budget: Some((reference_budget, reference_identity)),
+                reference_budget: Some((
+                    std::sync::Arc::clone(&reference_budget),
+                    reference_identity,
+                )),
                 cancel: Some(cancel.clone()),
                 source_owner: None,
                 admitted_owner: Some(package),
@@ -3530,7 +3539,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                     item: Some(PendingPackageItem::new(index, name, kind)),
                     family: PendingFamily::OperationContractRequirementRecord,
                     node: Some(declaration.clone()),
-                    note: Some(fact.fact().to_owned()),
+                    note: Some(fact.to_string()),
                 }))
             })?;
             let extent = operation_contract.extent().ok_or_else(fault)?;
@@ -4018,6 +4027,8 @@ fn tie(
 /// What every package-route analysis item reads.
 struct WorkInputs<'w, 'a> {
     engines: &'w Engines,
+    composition_budget:
+        &'w std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
     admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
@@ -4030,9 +4041,6 @@ struct WorkInputs<'w, 'a> {
     /// The model-check input of each premise item, which runs over its
     /// component package rather than the request's (FR-1044).
     inputs: &'w BTreeMap<RequestIndex, &'a PackageModelInput<'a>>,
-    /// Interface mismatches recomputed from each selected admitted package
-    /// composition for external-provider verdict admission.
-    declared_mismatches: &'w BTreeMap<RequestIndex, Option<fsl_replay::planner::InterfaceMismatch>>,
     invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<&'w fsl_semantics::model::observation::DocumentRef>,
     /// The recording a protocol monitor stream settles its one recording item
@@ -4070,6 +4078,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             self.input,
             super::super::request::simulation(&self.input.input(), self.binding, &self.limits),
             item.options.max_cases,
+            &self.binding.universe_selectors,
         )
     }
 
@@ -4167,6 +4176,8 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             backend.id(),
                             std::sync::Arc::clone(admitted),
                             crate::provider::PackageCompositionProviderInput {
+                                package: self.input.package(),
+                                budget: std::sync::Arc::clone(self.composition_budget),
                                 family,
                                 packages: self.binding.packages,
                                 routed,
@@ -4177,12 +4188,6 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                     form.premises.clone(),
                                     form.assumptions.clone(),
                                     form.components.clone(),
-                                )
-                                .with_declared_mismatch(
-                                    self.declared_mismatches
-                                        .get(&item.request_index)
-                                        .cloned()
-                                        .flatten(),
                                 ),
                             },
                         )
@@ -4407,6 +4412,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                                 &self.limits,
                             ),
                             item.options.max_cases,
+                            &self.binding.universe_selectors,
                         )
                     }
                     None => crate::analyze::package_step_relation_item(
