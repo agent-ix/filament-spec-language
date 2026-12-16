@@ -73,8 +73,8 @@ impl<'a> FiniteReplayAcquisition<'a> {
             Self::Source(source) => crate::analyze::trace_replay_data(
                 fsl_replay::TraceReplayRoute::Source {
                     bytes: source.provision.wire_entries(),
-                    dependencies: crate::analyze::request::dependency_wires(source.package),
-                    emission_selections: crate::analyze::acquire_clock_selections(
+                    dependencies: fsl_replay_engine::source_acquisition::dependency_wires(source.package),
+                    emission_selections: fsl_replay_engine::source_acquisition::acquire_clock_selections(
                         source.package,
                         source.provision,
                     ),
@@ -309,7 +309,7 @@ impl Run<'_, '_> {
         );
         let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
         let on_each = self.protocol_activates_on_each();
-        let wire = record.counterexample.as_deref().and_then(|_| {
+        let wire = record.counterexample().and_then(|_| {
             over_reference(self.subject.simulation(), self.protocol.name(), &over).map(|over| {
                 ProtocolWire {
                     protocol: self.protocol.name().to_owned(),
@@ -587,8 +587,7 @@ fn refute_package<'a>(
     }
     let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
     let wire = record
-        .counterexample
-        .as_deref()
+        .counterexample()
         .and_then(|_| over_reference(run.simulation(), &trace.protocol, &trace.over))
         .map(|over| ProtocolWire {
             protocol: trace.protocol,

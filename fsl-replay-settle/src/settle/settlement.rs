@@ -4,7 +4,6 @@
 //! a settlement's own record (ADR-039). They are settle, not envelopes.
 
 use fsl_package::ObligationIdentity;
-use fsl_replay_base::hybrid_replay::counterexample::HybridCounterexample;
 use fsl_replay_certificate_check::model_check::finite_hyper_replay::ReproducedFiniteHyperRefutation;
 use fsl_replay_certificate_check::probability_certificate::{
     ExactProbabilityAcceptance, ExactProbabilityCertificateCheck, ReproducedProbabilityWitness,
@@ -58,6 +57,15 @@ pub trait ProofBasisSettlement: Sized {
 /// The terminal records a checker's accepted certificate, a reproduced
 /// refutation or a settlement's own record yields.
 pub trait TerminalRecordSettlement: Sized {
+    /// Retain only a closed state-graph settlement, returning its original
+    /// record and the request owner's native failure on denial.
+    fn of_state_graph(
+        request_index: RequestIndex,
+        backend: BackendId,
+        record: crate::model_check::graph_settle::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
+        (crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>;
     /// FR-203: a `proved` record with basis `ExactValue` for an exact
     /// probability the EN-5 certificate checker accepted. The accepted check
     /// is the only evidence taken: its value is the record's value, and a
@@ -140,20 +148,6 @@ pub trait TerminalRecordSettlement: Sized {
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<(Self, Box<HyperRecord>), HyperTerminalRetentionError>;
 
-    /// The record of a hybrid item settled by FR-250 and FR-450: `value`
-    /// produced by `backend`, a `refuted` value only with the replayed
-    /// `counterexample` it carries.
-    ///
-    /// # Errors
-    ///
-    /// [`TerminalRecordRefusal::RefutedWithoutCounterexample`] for a
-    /// `refuted` value without a counterexample.
-    fn of_hybrid(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        counterexample: Option<&HybridCounterexample>,
-    ) -> Result<Self, TerminalRecordRefusal>;
 }
 
 impl ProofBasisSettlement for ProofBasis {
@@ -390,6 +384,17 @@ fn interval_entries(
 }
 
 impl TerminalRecordSettlement for TerminalRecord {
+    #[implements("FR-289-AC-3", "FSpec-FR-331-AC-87")]
+    fn of_state_graph(
+        request_index: RequestIndex,
+        backend: BackendId,
+        record: crate::model_check::graph_settle::StateGraphRecord,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<(Self, crate::model_check::graph_settle::StateGraphRecord),
+        (crate::model_check::graph_settle::StateGraphRecord, fsl_foundation::budget::OutputAdmissionFailure)>
+    {
+        record.retain_terminal(request_index, backend, owner)
+    }
     fn proved_by_exact_certificate(
         request_index: RequestIndex,
         backend: BackendId,
@@ -551,17 +556,6 @@ impl TerminalRecordSettlement for TerminalRecord {
             }
         }
     }
-    fn of_hybrid(
-        request_index: RequestIndex,
-        backend: BackendId,
-        value: TerminalValue,
-        counterexample: Option<&HybridCounterexample>,
-    ) -> Result<Self, TerminalRecordRefusal> {
-        if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
-            return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
-        }
-        Ok(of_value(request_index, backend, value))
-    }
 }
 
 /// The record of a value whose `refuted` form the caller has already tied to
@@ -604,5 +598,3 @@ mod graph_retention_tests;
 #[cfg(test)]
 mod hyper_retention_tests;
 
-#[cfg(test)]
-mod verdict_cancellation_tests;

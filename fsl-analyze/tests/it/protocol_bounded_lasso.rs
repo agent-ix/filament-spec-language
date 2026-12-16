@@ -2122,7 +2122,7 @@ fn an_on_each_tp3_debt_after_the_origin_is_judged_by_the_fair_uncounted_loop() {
     );
     match (fair
         .record("Echo", &letters, fair_outcome, &mut protocol_owner)
-        .value)
+        .value())
         .native_value()
     {
         TerminalValue::Proved {

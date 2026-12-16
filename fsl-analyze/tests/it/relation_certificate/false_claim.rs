@@ -38,7 +38,7 @@ fn r39_a_closure_forged_for_a_false_relation_is_rejected_violating_member() {
     assert_eq!(rejection.rule, CertificateRule::ViolatingMember);
     let record = fixture.settle(proof, ModelCheckLimits::default(), &mut output_admission);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::CertificateRejected { .. })
     ));
 }

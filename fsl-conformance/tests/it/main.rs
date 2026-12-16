@@ -4,6 +4,9 @@
 #[path = "../../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
 
+#[path = "../../../tests/support/input_replay_fixture.rs"]
+mod input_replay_fixture;
+
 mod admitted_unit_equivalences;
 #[path = "../../../fsl-replay/tests/it/altered_clause.rs"]
 #[expect(

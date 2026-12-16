@@ -235,14 +235,14 @@ fn an_inductive_outcome_with_an_empty_match_settles_proved_uncertified() {
     let record = settle(&world, "v", "v", HyperSmtResult::Inductive { depth: 1 })
         .expect("the outcome answers the item");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Proved {
             basis: ProofBasis::Inductive { depth: 1 },
             certification: Certification::Uncertified,
         }
     ));
-    assert_eq!(record.basis, SettlementBasis::DecisiveWitness);
-    assert_eq!(record.method, "k-induction");
+    assert_eq!(record.basis(), SettlementBasis::DecisiveWitness);
+    assert_eq!(record.method(), "k-induction");
 }
 
 /// An `Inductive` outcome whose clause has a non-empty `μ_U` and no accepted
@@ -254,7 +254,7 @@ fn an_inductive_outcome_with_a_match_and_no_witness_is_vacuous() {
     let record = settle(&world, "v", "v", HyperSmtResult::Inductive { depth: 1 })
         .expect("the outcome answers the item");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch)
     ));
 }
@@ -288,7 +288,7 @@ fn an_empty_initial_list_settles_no_initial_state() {
     let record = settle(&world, "v", "v", HyperSmtResult::Inductive { depth: 1 })
         .expect("the outcome answers the item");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
 }
@@ -305,7 +305,7 @@ fn an_empty_initial_list_settles_no_initial_state_at_every_universe_key() {
         let record = settle(&world, key, key, HyperSmtResult::Inductive { depth: 1 })
             .expect("the outcome answers the item");
         assert!(matches!(
-            (record.value).native_value(),
+            (record.value()).native_value(),
             TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
         ));
     }
@@ -324,7 +324,7 @@ fn an_unclosed_induction_is_inconclusive() {
     )
     .expect("the outcome answers the item");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
     ));
 }
@@ -337,12 +337,12 @@ fn bounded_unrolling_records_the_joint_step_bound() {
     let record = settle(&world, "v", "v", HyperSmtResult::BoundReached { depth: 2 })
         .expect("the outcome answers the item");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 2 })
     ));
-    assert_eq!(record.method, "smt-unrolling");
-    assert_eq!(record.depth, Some(2));
-    assert_eq!(record.covers, Some(BoundCovers::JointSteps));
+    assert_eq!(record.method(), "smt-unrolling");
+    assert_eq!(record.depth(), Some(2));
+    assert_eq!(record.covers(), Some(BoundCovers::JointSteps));
 }
 
 /// FR-182-AC-12: an undecided solver result is not proof evidence.
@@ -361,10 +361,10 @@ fn solver_unknown_timeout_cancellation_and_fault_keep_their_distinct_rows() {
     )
     .unwrap();
     assert!(matches!(
-        (unknown.value).native_value(),
+        (unknown.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })
     ));
-    assert_eq!(unknown.method, "k-induction");
+    assert_eq!(unknown.method(), "k-induction");
 
     let timed_out = settle(
         &world,
@@ -376,10 +376,10 @@ fn solver_unknown_timeout_cancellation_and_fault_keep_their_distinct_rows() {
     )
     .unwrap();
     assert!(matches!(
-        (timed_out.value).native_value(),
+        (timed_out.value()).native_value(),
         TerminalValue::Incomplete(IncompleteCause::TimedOut)
     ));
-    assert_eq!(timed_out.method, "smt-unrolling");
+    assert_eq!(timed_out.method(), "smt-unrolling");
 
     let cancelled = settle(
         &world,
@@ -392,7 +392,7 @@ fn solver_unknown_timeout_cancellation_and_fault_keep_their_distinct_rows() {
     )
     .unwrap();
     assert!(matches!(
-        (cancelled.value).native_value(),
+        (cancelled.value()).native_value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })
@@ -408,10 +408,10 @@ fn solver_unknown_timeout_cancellation_and_fault_keep_their_distinct_rows() {
     )
     .unwrap();
     assert!(matches!(
-        (fault.value).native_value(),
+        (fault.value()).native_value(),
         TerminalValue::Failed
     ));
-    assert_eq!(fault.execution, fsl_replay::Execution::Failed);
+    assert_eq!(fault.execution(), fsl_replay::Execution::Failed);
 }
 
 /// FR-182-AC-12 and AC-14: only solver step/time limits bound an SMT run.
@@ -433,7 +433,7 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
     )
     .unwrap();
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::SmtMaxSolverSteps,
             value: 1000,
@@ -441,7 +441,7 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
         })
     ));
     assert_eq!(
-        record.limit_reached,
+        record.limit_reached(),
         Some(ReachedLimit {
             limit: ModelCheckLimit::SmtMaxSolverSteps,
             value: 1000,
@@ -461,9 +461,9 @@ fn smt_limit_stops_are_named_and_non_smt_limits_refuse() {
         },
     )
     .unwrap();
-    assert_eq!(time_record.method, "smt-unrolling");
+    assert_eq!(time_record.method(), "smt-unrolling");
     assert!(matches!(
-        (time_record.value).native_value(),
+        (time_record.value()).native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::SmtMaxSolverTime,
             value: 5,
@@ -531,7 +531,7 @@ fn encoding_refusals_keep_their_distinct_rows() {
     )
     .unwrap();
     assert!(matches!(
-        (match_refusal.value).native_value(),
+        (match_refusal.value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::MatchUndetermined)
     ));
 
@@ -551,7 +551,7 @@ fn encoding_refusals_keep_their_distinct_rows() {
     )
     .unwrap();
     assert!(matches!(
-        (too_large.value).native_value(),
+        (too_large.value()).native_value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::SmtEncodingMaxConstants,
             value: 7,
@@ -589,7 +589,7 @@ fn encoding_refusals_keep_their_distinct_rows() {
     )
     .unwrap();
     assert!(matches!(
-        (unsupported.value).native_value(),
+        (unsupported.value()).native_value(),
         TerminalValue::Unsupported(fsl_replay::UnavailabilityCause::UnsupportedSmtFragment)
     ));
 }
@@ -646,7 +646,7 @@ fn smt_counterexample_over_no_initial_state_is_replay_refused() {
     )
     .expect("the outcome answers the item");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
     ));
 }
@@ -663,8 +663,8 @@ fn an_inductive_outcome_checks_the_match_witness_itself() {
         loop_entry: 0,
     };
     let accepted = settle_with_witness(&world, &witness);
-    assert!(matches!(accepted.value, TerminalValue::Proved { .. }));
-    assert_eq!(accepted.basis, SettlementBasis::DecisiveWitness);
+    assert!(matches!(accepted.value(), TerminalValue::Proved { .. }));
+    assert_eq!(accepted.basis(), SettlementBasis::DecisiveWitness);
 }
 
 fn settle_with_witness(
@@ -718,8 +718,8 @@ fn a_match_witness_binds_its_instance_behind_another_population() {
         loop_entry: 0,
     };
     let accepted = settle_with_witness(&world, &witness);
-    assert!(matches!(accepted.value, TerminalValue::Proved { .. }));
-    assert_eq!(accepted.basis, SettlementBasis::DecisiveWitness);
+    assert!(matches!(accepted.value(), TerminalValue::Proved { .. }));
+    assert_eq!(accepted.basis(), SettlementBasis::DecisiveWitness);
 }
 
 /// A refused, mismatched or over-limit witness is not proof evidence.
@@ -735,7 +735,7 @@ fn rejected_and_over_limit_match_witnesses_remain_vacuous() {
     let mut other_instance = witness.clone();
     other_instance.instance = instance("w");
     assert!(matches!(
-        (settle_with_witness(&world, &other_instance).value).native_value(),
+        (settle_with_witness(&world, &other_instance).value()).native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch)
     ));
     assert!(matches!(
@@ -744,7 +744,7 @@ fn rejected_and_over_limit_match_witnesses_remain_vacuous() {
             &witness,
             fsl_replay::ReplayLimits::default().with_input_bytes(0),
         )
-        .value)
+        .value())
             .native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch)
     ));
@@ -777,12 +777,12 @@ fn a_reproduced_smt_counterexample_settles_refuted() {
     )
     .expect("the outcome answers the item");
     assert!(matches!(
-        (record.value).native_value(),
+        (record.value()).native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-    assert_eq!(record.method, "smt-unrolling");
-    assert!(record.counterexample.is_some());
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+    assert_eq!(record.method(), "smt-unrolling");
+    assert!(record.counterexample().is_some());
 }
 
 /// A counterexample whose replay does not reproduce remains inconclusive.
@@ -818,8 +818,8 @@ fn an_smt_counterexample_with_a_wrong_post_state_key_is_replay_refused() {
     )
     .expect("a refused replay settles inconclusive");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(_))
     ));
-    assert!(record.counterexample.is_none());
+    assert!(record.counterexample().is_none());
 }

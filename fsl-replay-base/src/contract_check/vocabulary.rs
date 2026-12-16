@@ -25,6 +25,10 @@ use crate::certificate::subject::CheckedSubject;
 use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 use crate::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 
+/// The operation-contract descriptor's existing `check.limits.max_cases` default.
+pub const CONTRACT_DEFAULT_MAX_CASES: std::num::NonZeroU64 =
+    std::num::NonZeroU64::new(65_536).unwrap();
+
 /// Route facts used by the shared operation-contract checker for a simulation.
 ///
 /// The route supplies authenticated rows and the already admitted model inputs;
@@ -388,6 +392,8 @@ pub enum CaseVerdict {
 /// Why an operation-contract item settles without a check.
 #[derive(Debug)]
 pub enum ContractRefusal {
+    /// The original invocation refused a newly retained native input copy.
+    OutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),
     /// Preserve the original native construction stop before evidence exists.
     Expansion(fsl_eval::simulation::ExpansionStop),
     /// The form or an element it reads lies outside the supported reading.

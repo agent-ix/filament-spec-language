@@ -183,11 +183,14 @@ fn malformed_not_markov_evidence_fails_before_terminal_serialization() {
             BackendId::new("en-5"),
             unsupported.clone(),
         );
-        let planner = TerminalRecord::from_value(
+        let planner = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::Unsupported(unsupported),
         );
-        for mut record in [settled, direct, planner] {
+        fn assert_failed<A>(
+            mut record: fsl_replay_base::proof_result::TerminalStorage<A>,
+            count: u64,
+        ) {
             assert!(
                 matches!(record.value(), TerminalValue::Failed),
                 "count {count}"
@@ -198,6 +201,9 @@ fn malformed_not_markov_evidence_fails_before_terminal_serialization() {
             assert_eq!(wire["cause"]["kind"], "established-invariant-broken");
             assert!(wire["cause"].get("post_state_count").is_none(), "{wire}");
         }
+        assert_failed(settled, count);
+        assert_failed(direct, count);
+        assert_failed(planner, count);
     }
 }
 

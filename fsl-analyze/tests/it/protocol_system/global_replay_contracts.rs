@@ -765,8 +765,8 @@ fn global_settlement_retains_the_original_native_key_denial_on_both_routes() {
                     if !exhausted {
                         let record = settled
                             .expect("funded global settlement reproduces the genuine violation");
-                        assert_eq!(record.label, ResultLabel::Refuted);
-                        assert!(record.counterexample.is_some());
+                        assert_eq!(record.label(), ResultLabel::Refuted);
+                        assert!(record.counterexample().is_some());
                         assert!(budget.lock().unwrap().consumed().work > before.work);
                         continue;
                     }

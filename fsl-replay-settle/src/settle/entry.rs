@@ -107,13 +107,12 @@ impl ClaimKind {
 }
 /// The largest FR-331 count, 2^53 - 1.
 pub const MAX_COUNT: u64 = (1 << 53) - 1;
-use crate::settling::{refuted_record, settled_record, SettledEvidence};
-use crate::TerminalRecord;
 use fsl_replay_base::not_digitisable::vocabulary::NotDigitisable;
 use fsl_replay_base::outcome::recording::{
     is_recording_result_entry, is_recording_result_member, read_recording_result_entry,
 };
 use fsl_replay_base::outcome::recording_vocabulary::{OutcomeReadError, RecordingResultCause};
+use fsl_replay_base::proof_result::TerminalRecord;
 use fsl_replay_base::proof_result::{
     child, name_order, Certification, DeclineCode, InconclusiveCause, PluginResultRefusal,
     ProofBasis, ProofRefusalCause, TerminalValue, UnavailabilityCause, ValueFault,
@@ -142,6 +141,41 @@ pub struct LimitFacts {
 
 /// One FR-331 result entry as the planner holds it.
 #[derive(Debug)]
+/// Decoding a first-party result does not issue a native settlement.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::settle::entry::{read_result_entry, ProviderParty};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn native(bytes: &serde_json::Value) -> fsl_replay_settle::TerminalRecord {
+///     read_result_entry(bytes, 0, ProviderParty::FirstParty).unwrap().record
+/// }
+/// ```
+///
+/// The analyzer reader has the same observational output, including when its
+/// caller reports that counterexample bytes are present.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::settle::entry::{read_analyze_record, ProviderParty};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn native(bytes: &serde_json::Value) -> fsl_replay_settle::TerminalRecord {
+///     read_analyze_record(bytes, 0, "operation-contract", ProviderParty::FirstParty, true)
+///         .unwrap().record
+/// }
+/// ```
+///
+/// Strict decoding and inspection remain available.
+///
+/// ```
+/// use fsl_replay_settle::settle::entry::{read_result_entry, ProviderParty};
+/// use fsl_replay_base::proof_result::TerminalRecord;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observation(bytes: &serde_json::Value) -> TerminalRecord {
+///     read_result_entry(bytes, 0, ProviderParty::FirstParty).unwrap().read_from_bytes().record
+/// }
+/// ```
 pub struct ResultEntry {
     /// The entry's `request_index`.
     pub request_index: u64,
@@ -1683,6 +1717,7 @@ fn read_diagnostic(value: &Value, pointer: &str) -> Result<Diagnostic, Defect> {
 }
 
 #[ix_trace_rs::string_edge]
+#[implements("FR-289-AC-3")]
 #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
 fn assemble(
     result: ResultValue,
@@ -1722,18 +1757,19 @@ fn assemble(
             ProviderParty::ThirdParty => {
                 TerminalRecord::from_plugin_proof(index, backend.clone(), basis)?
             }
-            ProviderParty::FirstParty => settled_record(
+            ProviderParty::FirstParty => TerminalRecord::decoded_observation(
                 index,
                 backend.clone(),
                 TerminalValue::Proved {
                     basis,
                     certification: certification.unwrap_or(Certification::Uncertified),
                 },
-                SettledEvidence::default(),
             ),
         },
         (ResultValue::Tested, _) => TerminalRecord::tested(index, backend.clone()),
-        (ResultValue::Refuted, _) => refuted_record(index, backend.clone(), None),
+        (ResultValue::Refuted, _) => {
+            TerminalRecord::decoded_observation(index, backend.clone(), TerminalValue::Refuted)
+        }
         (ResultValue::Inconclusive, Main::Cause(CauseValue::Inconclusive(cause))) => match origin {
             ProviderParty::ThirdParty => {
                 TerminalRecord::from_plugin_inconclusive(index, backend.clone(), cause)?

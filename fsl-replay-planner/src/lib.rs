@@ -5,3 +5,17 @@
 
 pub mod plan_certificate;
 pub mod planner;
+
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/world.rs"]
+mod shared_world;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/letters.rs"]
+mod letters;
+#[cfg(test)]
+#[allow(dead_code, reason = "the private native-refutation fixture uses part of the shared counter inputs")]
+#[path = "../../fsl-analyze/tests/support/counter.rs"]
+mod counter;
+#[cfg(test)]
+#[path = "../../fsl-replay-settle/tests/support/native_refutation.rs"]
+mod native_refutation_fixture;

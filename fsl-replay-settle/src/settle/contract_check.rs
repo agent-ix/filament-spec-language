@@ -1,19 +1,158 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-286's mapping from operation-contract outcomes to terminal records.
 
-use fsl_replay_certificate_check::contract_check::{ContractCheckUnsupported, ContractForm, ReproducedContractViolation};
-use fsl_replay_certificate_check::contract_check::{ContractCounterexample, ReadDocument};
-use fsl_replay_base::outcome::engine::ContractOutcome;
 use crate::settling::refuted_record;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use crate::TerminalRecord;
-use fsl_replay_base::proof_result::{InconclusiveCause, };
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay_base::outcome::engine::ContractOutcome;
+use fsl_replay_base::proof_result::InconclusiveCause;
+use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_replay_certificate_check::contract_check::{
+    ContractCheckUnsupported, ContractForm, ReproducedContractViolation,
+};
+use fsl_replay_certificate_check::contract_check::{ContractCounterexample, ReadDocument};
 use ix_trace_rs::implements;
 
-type ContractWire = Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>;
+/// The original checked report when its owner refuses context retention.
+pub struct ContractRecordRefusal<'r, 'p> {
+    pub original: fsl_replay_engine::contract_execution::ContractReport<'r, 'p>,
+    pub failure: fsl_foundation::budget::OutputAdmissionFailure,
+}
+
+impl std::fmt::Debug for ContractRecordRefusal<'_, '_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ContractRecordRefusal")
+            .field("failure", &self.failure)
+            .finish_non_exhaustive()
+    }
+}
+
+/// Consume only a completion issued by the actual native contract execution.
+/// Its original checked selection, rather than a result-taking caller, earns
+/// the operation-contract custody used by refinement rows and hypotheses.
+#[implements("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8", "FR-1030-AC-13")]
+pub fn settle_contract_report<'r, 'p>(
+    index: RequestIndex,
+    backend: BackendId,
+    report: fsl_replay_engine::contract_execution::ContractReport<'r, 'p>,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<
+    (
+        TerminalRecord,
+        Option<(ContractCounterexample, ContractWire)>,
+        Option<fsl_replay_base::contract_check::vocabulary::ContractRefusal>,
+    ),
+    ContractRecordRefusal<'r, 'p>,
+> {
+    use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
+    use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+    let request = report.request();
+    let package = match request.subject.package {
+        SubjectPackage::Source { package, .. } => package.checked().package_name(),
+        SubjectPackage::Package(owner) => owner.package().package().name(),
+    };
+    if let Err(failure) = crate::settling::admit_transfer_context(
+        package,
+        &request.claim,
+        &request.subject.binding,
+        Some(&request.abstract_initial),
+        output,
+    ) {
+        return Err(ContractRecordRefusal {
+            original: report,
+            failure,
+        });
+    }
+    let (outcome, request, selected, part) = report.into_parts();
+    let (mut terminal, witness, original_refusal) = match outcome {
+        Ok(outcome) => {
+            let (record, witness) = settle_contract_outcome(index, backend, outcome);
+            (record, witness, None)
+        }
+        Err(fsl_replay_base::contract_check::vocabulary::ContractRefusal::Unsupported(
+            form,
+            reason,
+        )) => {
+            let (record, witness) = settle_contract_outcome(
+                index,
+                backend,
+                ContractOutcome::Unsupported { form, reason },
+            );
+            (record, witness, None)
+        }
+        Err(fsl_replay_base::contract_check::vocabulary::ContractRefusal::CrossModelState(
+            form,
+            models,
+        )) => {
+            let (record, witness) = settle_contract_outcome(
+                index,
+                backend,
+                ContractOutcome::CrossModelState { form, models },
+            );
+            (record, witness, None)
+        }
+        Err(original) => {
+            use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
+            let record = match &original {
+                ContractRefusal::OutputAdmission(failure) => {
+                    let (code, cause) =
+                        fsl_replay_base::shared_wire::diagnostic::output_admission_catalog(failure);
+                    TerminalRecord::failed_with(
+                        index,
+                        backend,
+                        filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause),
+                    )
+                }
+                ContractRefusal::Expansion(stop) => match stop.allocation_requested {
+                    Some(requested) => TerminalRecord::allocation_failed_with_location(
+                        index, backend, requested, None,
+                    ),
+                    None => TerminalRecord::failed_with(index, backend, stop.cause),
+                },
+                ContractRefusal::Admission => TerminalRecord::failed_with(
+                    index,
+                    backend,
+                    filament_semantic_value::catalog::CatalogCode::new(
+                        "invalid_runtime_input",
+                        "invalid-value",
+                    ),
+                ),
+                ContractRefusal::Fault(fault) => {
+                    TerminalRecord::failed_with(index, backend, fault.catalog_code())
+                }
+                ContractRefusal::Unsupported(_, _) | ContractRefusal::CrossModelState(_, _) => {
+                    unreachable!("native structured refusals retain their ordinary cause above")
+                }
+            };
+            (record, None, Some(original))
+        }
+    };
+    let owner = match request.subject.package {
+        SubjectPackage::Source { package, .. } => TransferOwner::Source(package.shared_graph()),
+        SubjectPackage::Package(owner) => TransferOwner::Admitted {
+            binding: owner.package().package().admission_binding(),
+            package: owner.package().package().name().to_owned(),
+        },
+    };
+    let context = crate::settling::transfer_context(
+        owner,
+        &request.claim,
+        &request.subject.binding,
+        Some(&request.abstract_initial),
+        false,
+        terminal.value(),
+        filament_checked::model::capability::Capability::OperationContract,
+        Some(selected),
+        part,
+    );
+    terminal = crate::settling::retain_transfer_context(terminal, Some(context));
+    Ok((terminal, witness, original_refusal))
+}
+
+type ContractWire =
+    Result<serde_json::Value, fsl_replay_base::outcome::counterexample::CounterexampleWireError>;
 type ContractOutcomeInput = ContractOutcome<
     Box<ReproducedContractViolation>,
     Box<ContractWire>,
@@ -51,6 +190,14 @@ pub(super) fn settle_contract_outcome(
         )
     };
     match outcome {
+        ContractOutcome::ReplayRefused => (
+            TerminalRecord::inconclusive(
+                index,
+                backend,
+                InconclusiveCause::ReplayRefused(fsl_foundation::Code::UnsupportedProjection),
+            ),
+            None,
+        ),
         ContractOutcome::Proved { .. } => (TerminalRecord::exhaustive(index, backend), None),
         ContractOutcome::Refuted(reproduced, wire) => (
             refuted_by_contract(index, backend, &reproduced),
@@ -116,7 +263,10 @@ pub(super) fn settle_contract_outcome(
             TerminalRecord::unsupported(
                 index,
                 backend,
-                fsl_replay_base::proof_result::UnavailabilityCause::ContractCrossModelState { form, models },
+                fsl_replay_base::proof_result::UnavailabilityCause::ContractCrossModelState {
+                    form,
+                    models,
+                },
             ),
             None,
         ),

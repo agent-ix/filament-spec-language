@@ -817,7 +817,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 &mut output_admission,
             )
             .expect("the fixture native construction succeeds");
-            assert_eq!(failed.label, ResultLabel::Failed);
+            assert_eq!(failed.label(), ResultLabel::Failed);
 
             let mut sibling = copied_subject(route);
             sibling.protocol = "Safe".to_owned();
@@ -847,7 +847,7 @@ fn a_compensation_replay_fault_fails_only_its_item_beside_a_normal_sibling() {
                 &mut output_admission,
             )
             .expect("the fixture native construction succeeds");
-            assert_eq!(normal.label, ResultLabel::Proved);
+            assert_eq!(normal.label(), ResultLabel::Proved);
             let backend_name = fsl_analyze::model_check::manifest::BACKEND_ID;
             output_admission
                 .admit_output_materialization(backend_name.len() * 2)

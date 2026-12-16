@@ -919,7 +919,7 @@ fn a_branching_compensated_choreography_runs_end_to_end() {
         "{outcome:?}"
     );
     let settled = case.settle("Pay", outcome, &mut output_owner);
-    assert_eq!(settled.label, ResultLabel::Proved, "{settled:?}");
+    assert_eq!(settled.label(), ResultLabel::Proved, "{settled:?}");
 }
 
 /// FR-211-AC-5 (TC-656): committing before the first compensation attempt
@@ -975,7 +975,7 @@ fn a_closed_compensation_attempt_can_expire() {
     let outcome = case.deadlock("Pay");
     assert!(matches!(outcome, ModelCheckOutcome::Holds { .. }));
     let record = case.settle("Pay", outcome, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
 }
 
 /// ADR-027 PX-2: a deadlock counterexample whose prefix takes `cattempt`

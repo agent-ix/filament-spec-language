@@ -207,7 +207,7 @@ fn fr192_ac9_fixed_n_preflight_settles_required_count_without_partial_basis() {
             limit: fsl_replay::ModelCheckLimit::Statistical(StatisticalLimit::MaxSamples),
             value: 1_000_000,
             required: Some(settled_required),
-        }) = &record.value
+        }) = record.value()
         else {
             panic!("preflight settlement keeps limit, value and required count");
         };

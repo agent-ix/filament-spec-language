@@ -10,7 +10,6 @@ pub mod instance_end;
 pub mod product;
 pub mod protocol_certificate;
 pub mod reduce;
-pub mod refinement_kernel;
 pub mod refusal;
 pub mod scc;
 #[cfg(any(test, feature = "test-support"))]
