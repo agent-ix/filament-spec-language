@@ -3445,9 +3445,10 @@ type PopulationPaths = std::collections::BTreeMap<DocumentRef, std::sync::Arc<st
 
 /// Read the supplied `documents` through `intake`, each under its declared
 /// or stated identity (FR-821), and refuse an item `trace` or `recording`
-/// naming no provisioned document (FR-636). Invocation documents retain
-/// their four-label identity in the bytes while the document provision uses
-/// its authority/identity key.
+/// naming no provisioned document (FR-636). Invocation documents keep their
+/// two-label identity in the bytes; the separate Analyze request reference
+/// carries the four-label identity while document provision uses its
+/// authority/identity key.
 #[implements("FR-620-AC-17", "FR-071-AC-33")]
 #[implements("FSpec-FR-520-AC-15", "FSpec-FR-739-AC-3")]
 #[implements("FR-941-AC-12")]
@@ -3635,6 +3636,8 @@ pub(super) fn read_documents(
 enum DocumentIdentityError {
     #[error(transparent)]
     Shape(#[from] serde_json::Error),
+    #[error("invocation identity must be a JSON object")]
+    ExpectedObject,
     #[error("invocation identity labels must be nonempty")]
     EmptyLabel,
 }
@@ -3669,17 +3672,59 @@ fn read_provisioned_document_identity(
     value: &serde_json::Value,
 ) -> std::result::Result<fsl_analyze::analyze::document::DocumentSelection, DocumentIdentityError> {
     if format == Some("filament.state.invocation/v1") {
-        let selected = serde_json::from_value::<wire::InvocationSelection>(value.clone())?;
-        let reference = selected.document_ref();
-        if !reference.is_named() {
+        if !value.is_object() {
+            return Err(DocumentIdentityError::ExpectedObject);
+        }
+        let selection = serde_json::from_value::<fsl_analyze::analyze::document::DocumentSelection>(
+            value.clone(),
+        )?;
+        if selection.authority.is_empty() || selection.identity.is_empty() {
             return Err(DocumentIdentityError::EmptyLabel);
         }
-        Ok(fsl_analyze::analyze::document::DocumentSelection {
-            authority: reference.authority,
-            identity: reference.identity,
-        })
+        Ok(selection)
     } else {
         Ok(serde_json::from_value(value.clone())?)
+    }
+}
+
+#[cfg(test)]
+mod provisioned_invocation_identity_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+    use serde_json::json;
+
+    #[test]
+    #[trace("FR-071-AC-33", "FR-620-AC-17")]
+    fn invocation_document_identity_is_a_closed_nonempty_object_pair() {
+        let format = Some("filament.state.invocation/v1");
+        let selected = read_provisioned_document_identity(
+            format,
+            &json!({"authority": "agent-ix", "identity": "ix://test/run"}),
+        )
+        .expect("canonical invocation document identity");
+        assert_eq!(selected.authority, "agent-ix");
+        assert_eq!(selected.identity, "ix://test/run");
+
+        for malformed in [
+            json!(["agent-ix", "ix://test/run"]),
+            json!({"authority": "agent-ix"}),
+            json!({"authority": "", "identity": "ix://test/run"}),
+            json!({"authority": "agent-ix", "identity": "ix://test/run", "extra": "x"}),
+            json!({"authority": "agent-ix", "identity": "ix://test/run", "revision_namespace": "test", "revision": "1"}),
+        ] {
+            let refusal = provisioned_identity(1, format, &malformed, false)
+                .expect_err("malformed invocation document identity must refuse");
+            assert!(
+                matches!(refusal, RunCause::AnalyzeRequest { ref member, ref reason }
+                    if member == "/documents/1/identity"
+                        && reason.starts_with("document identity is malformed:")),
+                "unexpected refusal for {malformed}: {refusal:?}"
+            );
+        }
+
+        // The four-label request reference is an independent wire contract.
+        let request = json!({"authority": "agent-ix", "identity": "ix://test/run", "revision_namespace": "test", "revision": "1"});
+        assert!(serde_json::from_value::<wire::InvocationSelection>(request).is_ok());
     }
 }
 
