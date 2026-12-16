@@ -205,7 +205,7 @@ pub fn plan_clock_bound(
     let value = fund_plan_matrix(system, |admission, cancel| {
         let value = scaled_clock_integer(admission, cancel, scale, bound)?;
         if position <= cut && start <= cut {
-            return Ok(value);
+            return Ok::<_, PolicyStateError>(value);
         }
         let time = Integer::from(position.saturating_sub(cut) as u64);
         let origin = Integer::from(start.saturating_sub(cut) as u64);

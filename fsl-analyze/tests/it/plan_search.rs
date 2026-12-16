@@ -6617,3 +6617,60 @@ fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
         );
     }
 }
+#[test]
+#[trace("FR-1012-AC-24")]
+fn an_unbounded_dense_source_window_holds_on_every_divergent_tail() {
+    let world = native_plan_world_with_clock(
+        POLICY_DIAMOND_MODEL,
+        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms; type Lengths = Int[0,0]; synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };",
+        ("filament.temporal.timed/v1", "model-time"),
+        &[model_world::Clause {
+            activation: "on origin",
+            formula: "eventually(3 ms,*) holds(c.number = 0)",
+        }],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    let system = world_system(&world);
+    let synthesis = &world.package.checker_record().syntheses()[0];
+    let policy = &world.package.checked().temporal_clauses()[0];
+    let selection =
+        fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &[policy]).unwrap();
+    let mut checker = CheckedPackagePlanCertificateChecker::new(
+        fsl_replay::checked_subject(
+            &world
+                .subject_populations(&[("counters", &["c"])], UNLIMITED)
+                .simulation,
+            Vec::new(),
+        )
+        .unwrap(),
+        fsl_replay::PlanCertificateSelection::Source(selection),
+        checker_stop_cause,
+        fsl_replay::check_plan_certificate,
+    );
+    let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(
+        &world.package,
+        synthesis,
+        &system,
+        vec![policy],
+        UNLIMITED,
+    )
+    .unwrap();
+    let result = fsl_analyze::plan_search::search(
+        &system,
+        &mut rules,
+        &mut checker,
+        PlanSearchRequest {
+            lengths: PlanLengths::new(0, 0).unwrap(),
+            limits: PlanSearchLimits::default(),
+            cancel: &Cancel::new(),
+            fault: None,
+        },
+    )
+    .unwrap();
+    assert_eq!(result.status, PlanStatus::Optimal, "{result:?}");
+    assert!(result.plan.unwrap().steps.is_empty());
+    assert_eq!(
+        result.certificate.unwrap().outcome,
+        CertificateOutcome::Accepted
+    );
+}
