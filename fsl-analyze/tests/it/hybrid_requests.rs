@@ -894,6 +894,27 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
 
     let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let key = wire.wire_value(&uses[0].node).unwrap();
+    let unsupported = |ordinal| json!({
+        "result": "unsupported",
+        "diagnostic": {"code": "unsupported_construct", "cause": "expression-form", "detail": {
+            "form": "literal", "mode": "Moving", "locus": {
+                "node": key, "occurrence": {"role": "expression", "ordinal": ordinal}
+            }
+        }}
+    });
+    for input in [
+        fsl_replay::HybridInput::source(graph, &graph.hybrid_claims()[0]).unwrap(),
+        fsl_replay::HybridInput::package(&admitted),
+    ] {
+        assert!(matches!(
+            HybridAnswer::read_entry_for(&unsupported(uses[0].origin.ordinal()), &[], input, &wire),
+            Ok(HybridAnswer { verdict: HybridVerdict::Unsupported(_), .. }),
+        ));
+        let forged = HybridAnswer::read_entry_for(
+            &unsupported(uses[1].origin.ordinal()), &[], input, &wire,
+        ).unwrap_err();
+        assert!(format!("{forged:?}").contains("/diagnostic/detail/locus"));
+    }
     let is_expression = |entry: &Value, ordinal| {
         entry["role"] == "expression" && entry["ordinal"].as_u64() == Some(ordinal)
     };

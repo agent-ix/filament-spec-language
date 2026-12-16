@@ -105,6 +105,12 @@ pub struct HybridTermNode {
 
 const CALL: &str = "filament.op.function.call";
 
+#[derive(Clone, Copy)]
+enum VisitOrder {
+    Enter,
+    Leave,
+}
+
 impl SourceCheckedGraph {
     /// The emitted node `path` names under `home`, with its `expression`
     /// occurrence at the construct, or `None` when the model or claim has no
@@ -139,14 +145,16 @@ impl SourceCheckedGraph {
     ) -> Option<Vec<usize>> {
         let (root, _) = self.hybrid_term_root(home)?;
         let mut found = None;
-        self.walk_terms(&root, |node, path| {
+        self.walk_terms(&root, VisitOrder::Leave, |node, path| {
             if node == target
                 && self
                     .hybrid_term_node(home, path)
                     .is_some_and(|term| term.origin.ordinal() == ordinal)
             {
                 found = Some(path.to_vec());
+                return false;
             }
+            true
         });
         found
     }
@@ -179,13 +187,14 @@ impl SourceCheckedGraph {
             let Some((root, _)) = self.hybrid_term_root(slot) else {
                 continue;
             };
-            self.walk_terms(&root, |candidate, child| {
+            self.walk_terms(&root, VisitOrder::Leave, |candidate, child| {
                 if candidate == node {
                     if slot == home && child == path {
                         rank = Some(count);
                     }
                     count += 1;
                 }
+                true
             });
         }
         (count == origins.len()).then_some(())?;
@@ -294,17 +303,19 @@ impl SourceCheckedGraph {
         let (root, _) = self.hybrid_term_root(home)?;
         let mut visit = 0_u64;
         let mut wanted = None;
-        let mut pending = vec![(root, Vec::new())];
-        while let Some((node, child)) = pending.pop() {
+        self.walk_terms(&root, VisitOrder::Enter, |node, child| {
             if child == path {
                 wanted = Some(visit);
-                break;
+                return false;
             }
-            if matches!(self.body_of(&node), Some(BodyTerm::Application(_))) {
-                visit = visit.checked_add(1)?;
+            if matches!(self.body_of(node), Some(BodyTerm::Application(_))) {
+                let Some(next) = visit.checked_add(1) else {
+                    return false;
+                };
+                visit = next;
             }
-            self.push_operands(&mut pending, &node, &child);
-        }
+            true
+        });
         let claim = self.hybrid_claim_sites().get(claim)?;
         let mut budget = super::key_order::UnmeteredBudget;
         let mut rows = self
@@ -319,40 +330,44 @@ impl SourceCheckedGraph {
         None
     }
 
-    fn walk_terms(&self, root: &NodeKey, mut visit: impl FnMut(&NodeKey, &[usize])) {
-        let mut pending = vec![(root.clone(), Vec::new(), false)];
-        while let Some((node, path, leave)) = pending.pop() {
+    fn walk_terms(
+        &self,
+        root: &NodeKey,
+        order: VisitOrder,
+        mut visit: impl FnMut(&NodeKey, &[usize]) -> bool,
+    ) {
+        let mut pending = vec![(root.clone(), None, false)];
+        let mut path = Vec::new();
+        while let Some((node, position, leave)) = pending.pop() {
             if leave {
-                visit(&node, &path);
+                if matches!(order, VisitOrder::Leave) && !visit(&node, &path) {
+                    return;
+                }
+                if position.is_some() {
+                    path.pop();
+                }
                 continue;
             }
-            let mut operands = Vec::new();
-            self.push_operands(&mut operands, &node, &path);
-            pending.push((node, path, true));
-            pending.extend(operands.into_iter().map(|(node, path)| (node, path, false)));
+            if let Some(position) = position {
+                path.push(position);
+            }
+            if matches!(order, VisitOrder::Enter) && !visit(&node, &path) {
+                return;
+            }
+            pending.push((node.clone(), position, true));
+            let begin = pending.len();
+            let mut operand = 0;
+            while let Some(child) = self.operand(&node, operand) {
+                pending.push((child, Some(operand), false));
+                operand += 1;
+            }
+            pending[begin..].reverse();
         }
     }
 
-    fn push_operands(
-        &self,
-        stack: &mut Vec<(NodeKey, Vec<usize>)>,
-        node: &NodeKey,
-        path: &[usize],
-    ) {
-        let begin = stack.len();
-        let mut position = 0;
-        while let Some(child) = self.operand(node, position) {
-            let mut child_path = path.to_vec();
-            child_path.push(position);
-            stack.push((child, child_path));
-            position += 1;
-        }
-        stack[begin..].reverse();
-    }
-
-    /// A term path from `home`'s root to the node `target`, the inverse of
-    /// [`Self::hybrid_term_node`]: the first path in operand order, or `None`
-    /// when no term of that expression is `target`.
+    /// The first structural path to `target` in an expression, independently
+    /// of its authored occurrence. Use [`Self::hybrid_term_path_at_occurrence`]
+    /// when the input includes an occurrence.
     pub fn hybrid_term_path(&self, home: HybridTermHome, target: &NodeKey) -> Option<Vec<usize>> {
         let (root, _) = self.hybrid_term_root(home)?;
         let mut path = Vec::new();

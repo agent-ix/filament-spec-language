@@ -2,8 +2,7 @@
 //! Expression coordinates in an admitted hybrid selection.
 
 use filament_contract_model::{
-    CheckedOccurrenceRole, CheckedSourceRegion, CheckedUseLocationRoot, CheckedUseLocationSlot,
-    CheckedUseSemanticLocation,
+    CheckedOccurrenceRole, CheckedSourceRegion, CheckedUseLocationSlot, CheckedUseSemanticLocation,
 };
 use fsl_semantics::check::HybridTermHome;
 
@@ -306,15 +305,16 @@ impl Reader<'_, '_> {
         owner: ClaimUse<'_>,
     ) -> Result<(), HybridReadError> {
         let native = shape(self.native)?;
-        let use_root = CheckedUseLocationRoot {
-            declaration: self.native_result(native.copy_id(&owner.claim.declaration))?,
-            occurrence: owner.claim.occurrence,
-            slot: owner.slot,
-        };
         let rows = self.native_result(native.apply(|input| {
             use crate::bare_term::ImportedClauseFailure;
             use crate::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
-            match crate::occurrence_source::admitted_use_rows(self.package, &use_root, input) {
+            match crate::occurrence_source::admitted_use_rows_native(
+                self.package,
+                &owner.claim.declaration,
+                owner.claim.occurrence,
+                owner.slot,
+                input,
+            ) {
                 Ok(rows) => Ok(Ok(Some(rows.rows()))),
                 Err(ImportedClauseFailure::Preparation(original)) => Err(original),
                 Err(ImportedClauseFailure::Use(UseSourceRefusal::Source(

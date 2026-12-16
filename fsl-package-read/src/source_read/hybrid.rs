@@ -123,7 +123,7 @@ pub enum HybridReadError {
 }
 
 /// A malformed checked package's hybrid expression occurrence count.
-#[derive(Debug, thiserror::Error)]
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error(
     "hybrid-occurrence-count for {node:?} at {region:?}: expected {expected}, observed {observed}"
 )]
