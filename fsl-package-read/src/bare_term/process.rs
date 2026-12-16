@@ -4,7 +4,9 @@
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
-use filament_contract_model::{CheckedNodeId, SelectedExactIdentities};
+use filament_contract_model::{
+    CheckedNodeId, NativeJoinLocus, NativeJoinLocusSource, SelectedExactIdentities,
+};
 use filament_exact::{EffectiveId, ValueType};
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
@@ -14,15 +16,16 @@ use super::{
 };
 use crate::input_preparation::InputPreparation;
 use crate::reader_protocol_projection::{
-    preparation::native_type::NativeTypeProvision, LookupPreparation, TypeError, TypeReader,
-    UnsupportedView,
+    node_value_type, preparation::native_type::NativeTypeProvision, LookupPreparation, TypeError,
+    TypeReader, UnsupportedView,
 };
 use crate::wire_id::WireGraph;
 
 pub(super) struct PreparedStateClauseTypes<'a> {
     pub(super) graph: &'a WireGraph,
     model: &'a StateModel,
-    native: &'a dyn NativeTypeProvision,
+    pub(super) native: &'a dyn NativeTypeProvision,
+    pub(super) source_objects: &'a BTreeMap<CheckedNodeId, EffectiveId>,
 }
 
 impl BarePackage<'_> {
@@ -39,14 +42,16 @@ impl BarePackage<'_> {
     ) -> Result<Vec<super::BareStateClauseDeclaration>, ImportedClauseFailure> {
         let preparation = RefCell::new(preparation);
         let native = LookupPreparation::new(&preparation);
-        let result = self.read_state_clause_declarations(
-            Some(PreparedStateClauseTypes {
-                graph,
-                model,
-                native: &native,
-            }),
-            None,
-        );
+        let result = self
+            .prepared_source_object_ids(&native.types())
+            .and_then(|source_objects| {
+                self.read_state_clause_declarations(Some(PreparedStateClauseTypes {
+                    graph,
+                    model,
+                    native: &native,
+                    source_objects: &source_objects,
+                }))
+            });
         if let Some(stop) = native.take_failure() {
             return Err(stop.into());
         }
@@ -77,10 +82,26 @@ impl BarePackage<'_> {
         &self,
         types: &TypeReader<'_>,
         receiver: &CheckedNodeId,
-    ) -> Result<Option<ValueType>, BareSelectionFailure> {
-        types
-            .process_receiver_type(receiver)
-            .map_err(|error| self.clause_type_failure(types, receiver, error))
+    ) -> Result<ValueType, BareSelectionFailure> {
+        let native = types
+            .native_preparation
+            .expect("prepared receiver has its native owner");
+        native
+            .work_at(
+                1,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "model-state-clause-receiver",
+                },
+            )
+            .map_err(|error| self.clause_type_failure(types, receiver, error))?;
+        match node_value_type(types, receiver) {
+            Err(TypeError::Unsupported) => types
+                .process_receiver_type(receiver)
+                .and_then(|value| value.ok_or(TypeError::Unsupported)),
+            result => result,
+        }
+        .map_err(|error| self.clause_type_failure(types, receiver, error))
     }
 
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
@@ -90,11 +111,11 @@ impl BarePackage<'_> {
         context: &CheckedNodeId,
     ) -> Result<Option<EffectiveId>, BareSelectionFailure> {
         types
-            .process_identity(context)
+            .state_context_identity(context)
             .map_err(|error| self.clause_type_failure(types, context, error))
     }
 
-    fn clause_type_failure(
+    pub(super) fn clause_type_failure(
         &self,
         types: &TypeReader<'_>,
         node: &CheckedNodeId,

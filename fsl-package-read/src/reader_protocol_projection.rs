@@ -24,7 +24,7 @@ pub(crate) use preparation::compare_node_ids;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
 pub(crate) mod native_index;
-pub(crate) use native_index::LookupPreparation;
+pub(crate) use native_index::{room as native_input_room, LookupPreparation};
 mod callable;
 
 use crate::wire_id::WireGraph;
@@ -6247,6 +6247,21 @@ impl TypeReader<'_> {
         };
         native.model_type_identity(model, identity, node)?
             .map(Some).ok_or(TypeError::Unsupported)
+    }
+
+    pub(crate) fn state_context_identity(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Result<Option<filament_exact::EffectiveId>, TypeError> {
+        if let Some(filament_contract_model::SelectedExactIdentity::Object(identity)) =
+            self.selected(id)
+        {
+            return self.effective_copy(identity).map(Some).ok_or(TypeError::Preparation);
+        }
+        if let Some(identity) = self.source_identity(id) {
+            return self.effective_copy(identity).map(Some).ok_or(TypeError::Preparation);
+        }
+        self.process_identity(id)
     }
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn literal_read<'a>(

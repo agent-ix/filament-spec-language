@@ -4598,19 +4598,14 @@ fn retain_clause_population_rows(
         CheckedClausePopulationDomains,
     };
     let invariant = || fsl_package_base::EmitRefusal::SourceMapInvariant;
-    let sites: BTreeMap<_, _> = graph
-        .occurrences()
-        .filter(|(_, origin, _)| origin.role().as_str() == "claim")
-        .map(|(key, origin, site)| (site, (key, origin)))
-        .collect();
     let keys: BTreeMap<_, _> = nodes
         .iter()
         .zip(canonical_keys)
         .map(|(node, key)| (&node.node_id, key))
         .collect();
     let mut rows = Vec::new();
-    for (site, census, populations) in graph.clause_populations() {
-        let (key, origin) = sites.get(site).ok_or_else(invariant)?;
+    for (authority, census, populations) in graph.clause_populations() {
+        let (key, origin) = authority.ok_or_else(invariant)?;
         let clause = emitted.get(key).ok_or_else(invariant)?;
         let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
         let mut domains = Vec::new();

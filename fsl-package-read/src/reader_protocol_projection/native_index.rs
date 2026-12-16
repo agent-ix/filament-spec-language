@@ -32,7 +32,7 @@ fn reserve(
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-39")]
-pub(super) fn room<T>(
+pub(crate) fn room<T>(
     values: &mut Vec<T>,
     preparation: &mut InputPreparation<'_>,
 ) -> Result<(), InputPreparationFailure> {
@@ -141,7 +141,7 @@ impl<'ctx, 'input, 'budget> LookupPreparation<'ctx, 'input, 'budget> {
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
-    fn types(&self) -> NativeTypePreparation<'_> {
+    pub(crate) fn types(&self) -> NativeTypePreparation<'_> {
         NativeTypePreparation::borrowed(self, &self.failure)
     }
 }
@@ -478,6 +478,9 @@ impl CheckedTraversalBudget for ReferenceFunding<'_, '_> {
 }
 
 impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
+    fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
+        self.types().work_at(units, locus)
+    }
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
     fn model_type_identity(
         &self,

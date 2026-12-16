@@ -12,7 +12,8 @@ use filament_contract_model::{
 };
 use ix_trace_rs::implements;
 
-use crate::BarePackage;
+use crate::input_preparation::InputPreparation;
+use crate::{BarePackage, ImportedClauseFailure};
 
 /// A form of a package the package route's model-check input does not read
 /// yet.
@@ -107,34 +108,24 @@ impl BarePackage<'_> {
     pub fn first_unread_protocol_refinement_form(
         &self,
         refinements: &[crate::RefinementView<'_>],
-        model: Option<&fsl_semantics::model::state::StateModel>,
+        model: Option<(
+            &fsl_semantics::model::state::StateModel,
+            &crate::BareWorld,
+            &crate::wire_id::WireGraph,
+        )>,
         budget: &mut crate::NativeJoinBudget,
-    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, crate::BareSelectionFailure> {
-        self.first_unread_protocol_refinement_using(refinements, model, budget, false)
-    }
-
-    /// The ordinary item projection leaves hybrid declarations to their
-    /// separately selected input. Whole-package simulation remains strict.
-    #[doc(hidden)]
-    pub fn first_unread_item_protocol_refinement_form(
-        &self,
-        refinements: &[crate::RefinementView<'_>],
-        model: Option<&fsl_semantics::model::state::StateModel>,
-        budget: &mut crate::NativeJoinBudget,
-    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, crate::BareSelectionFailure> {
-        self.first_unread_protocol_refinement_using(refinements, model, budget, true)
-    }
-
-    fn first_unread_protocol_refinement_using(
-        &self,
-        refinements: &[crate::RefinementView<'_>],
-        model: Option<&fsl_semantics::model::state::StateModel>,
-        budget: &mut crate::NativeJoinBudget,
+        cancel: &filament_exact::Cancel,
         item_scope: bool,
-    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, crate::BareSelectionFailure> {
+    ) -> Result<Option<(UnreadModelForm, &CheckedNodeId)>, ImportedClauseFailure> {
         let locus = transition_locus();
-        crate::native_row::start(budget, locus.form)
-            .map_err(|error| transition_denial(error, budget))?;
+        crate::native_row::start(budget, locus.form).map_err(|original| {
+            crate::BareSelectionFailure::NativeJoin(
+                fsl_package_base::NativeJoinFailure::Rows(original).with_budget(budget),
+            )
+        })?;
+        let mut preparation = InputPreparation::new(Some(budget), cancel, locus);
+        let budget = &mut preparation;
+        budget.work(0)?;
         let mut selected = Vec::new();
         for refinement in refinements {
             transition_work(budget)?;
@@ -163,19 +154,8 @@ impl BarePackage<'_> {
                 selected.push(*refinement);
             }
         }
-        // These are the original own declarations, also consumed by
-        // PackageModelInput and projected by the operation evaluator.
-        for row in self.package().claim_names().unwrap_or_default() {
-            transition_work(budget)?;
-            crate::native_row::node(budget, locus, &row.declaration)
-                .map_err(|error| transition_denial(error, budget))?;
-            crate::native_row::text(budget, locus, &row.name)
-                .map_err(|error| transition_denial(error, budget))?;
-        }
-        transition_items(
-            budget,
-            self.package().claim_names().unwrap_or_default().len(),
-        )?;
+
+        let mut clauses = Vec::new();
         for node in &self.package().resolved_graph().nodes {
             transition_work(budget)?;
             let Some(form) = unread(self, node) else {
@@ -184,13 +164,16 @@ impl BarePackage<'_> {
             if form == UnreadModelForm::State
                 && self.package().node_kind(&node.node_id)
                     == Some(CheckedNodeKind::State(StateForm::Transition))
-                && transition_is_covered(self, node, &selected, model, budget)?
+                && transition_is_covered(self, node, &selected, model.map(|(model, _, _)| model), &mut clauses, budget)?
             {
                 continue;
             }
             if form != UnreadModelForm::TimedModel && !(item_scope && form == UnreadModelForm::Hybrid) {
                 return Ok(Some((form, &node.node_id)));
             }
+        }
+        if let Some((model, world, graph)) = model {
+            self.validate_transition_clauses(&clauses, graph, world, model, locus, budget)?;
         }
         Ok(self
             .supply()
@@ -276,42 +259,40 @@ fn transition_locus() -> filament_contract_model::NativeJoinLocus {
     }
 }
 
-#[implements("FR-630-AC-13")]
-fn transition_denial(
-    error: crate::NativeRowError,
-    budget: &crate::NativeJoinBudget,
-) -> crate::BareSelectionFailure {
-    crate::BareSelectionFailure::NativeJoin(
-        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
-    )
+fn transition_clause_locus() -> filament_contract_model::NativeJoinLocus {
+    filament_contract_model::NativeJoinLocus {
+        source: filament_contract_model::NativeJoinLocusSource::Package,
+        form: "protocol_refinement_transition_clause",
+    }
 }
 
 #[implements("FR-630-AC-13")]
 fn transition_work(
-    budget: &mut crate::NativeJoinBudget,
-) -> Result<(), crate::BareSelectionFailure> {
-    crate::native_row::work(budget, transition_locus(), 1)
-        .map_err(|error| transition_denial(error, budget))
+    budget: &mut InputPreparation<'_>,
+) -> Result<(), ImportedClauseFailure> {
+    Ok(budget.work(1)?)
 }
 
 #[implements("FR-630-AC-13")]
 fn transition_items(
-    budget: &mut crate::NativeJoinBudget,
+    budget: &mut InputPreparation<'_>,
     count: usize,
-) -> Result<(), crate::BareSelectionFailure> {
-    crate::native_row::items(budget, transition_locus(), count)
-        .map_err(|error| transition_denial(error, budget))
+) -> Result<(), ImportedClauseFailure> {
+    Ok(crate::native_row::items(budget, transition_locus(), count)?)
 }
 
 #[implements("FR-630-AC-13")]
 fn transition_node<'a>(
     package: &'a BarePackage<'_>,
     id: &CheckedNodeId,
-    budget: &mut crate::NativeJoinBudget,
-) -> Result<Option<&'a CheckedSemanticNodeV2>, crate::BareSelectionFailure> {
+    budget: &mut InputPreparation<'_>,
+) -> Result<Option<&'a CheckedSemanticNodeV2>, ImportedClauseFailure> {
     for node in &package.package().resolved_graph().nodes {
         transition_work(budget)?;
-        if node.node_id == *id {
+        if crate::wire_id::compare_node_ids_native(&node.node_id, id, budget)
+            .map_err(crate::input_preparation::InputPreparationFailure::from)?
+            .is_eq()
+        {
             return Ok(Some(node));
         }
     }
@@ -346,13 +327,14 @@ fn transition_clause<'a>(
 }
 
 #[implements("FR-630-AC-13")]
-fn transition_is_covered(
-    package: &BarePackage<'_>,
+fn transition_is_covered<'p>(
+    package: &'p BarePackage<'_>,
     node: &CheckedSemanticNodeV2,
     refinements: &[crate::RefinementView<'_>],
     model: Option<&fsl_semantics::model::state::StateModel>,
-    budget: &mut crate::NativeJoinBudget,
-) -> Result<bool, crate::BareSelectionFailure> {
+    clauses: &mut Vec<(&'p CheckedSemanticNodeV2, &'p filament_contract_model::ClaimNameRow)>,
+    budget: &mut InputPreparation<'_>,
+) -> Result<bool, ImportedClauseFailure> {
     use crate::protocol_view::{argument, reference};
     use filament_contract_model::StateClauseKind;
     let CheckedTerm::Application {
@@ -511,16 +493,15 @@ fn transition_is_covered(
         {
             return Ok(false);
         }
-        crate::native_row::node(budget, transition_locus(), id)
-            .map_err(|error| transition_denial(error, budget))?;
-        let Some(key) = package.node_key(id) else {
+        let Some(row) = budget.at_locus(transition_clause_locus(), |budget| {
+            transition_clause_row(package, id, budget)
+        })? else {
             return Ok(false);
         };
-        let declarations = package.state_clause_declarations_for_node(id)?;
-        let Some(declaration) = declarations.iter().find(|clause| clause.identity == key) else {
-            return Ok(false);
-        };
-        package.project_state_clause(&key, &declaration.name)?;
+        if model.is_some() {
+            crate::reader_protocol_projection::native_input_room(clauses, budget)?;
+            clauses.push((clause_node, row));
+        }
     }
     if pre.iter().any(|term| reference(term).is_none()) {
         return Ok(false);
@@ -583,4 +564,70 @@ fn transition_is_covered(
         }
     }
     Ok(false)
+}
+
+/// The transition selects its attached state clause by exact node identity.
+/// Only that node's admitted claim rows can supply the occurrence name.
+#[implements("FR-630-AC-13", "FR-940-AC-67")]
+fn transition_clause_row<'p>(
+    package: &'p BarePackage<'_>,
+    id: &CheckedNodeId,
+    budget: &mut InputPreparation<'_>,
+) -> Result<Option<&'p filament_contract_model::ClaimNameRow>, ImportedClauseFailure> {
+    use filament_contract_model::CheckedOccurrenceRole;
+    let admitted = package.package();
+    let rows = admitted.claim_names().unwrap_or_default();
+    let locus = transition_clause_locus();
+    let Some(key) = admitted
+        .structural_key_with_budget(id, budget, locus)
+        .map_err(crate::input_preparation::InputPreparationFailure::from)?
+    else {
+        return Ok(None);
+    };
+    // Strict admission orders rows by structural node and then occurrence.
+    let (mut first, mut end) = (0, rows.len());
+    while first < end {
+        let middle = first + (end - first) / 2;
+        budget.work(1)?;
+        let Some(candidate) = admitted
+            .structural_key_with_budget(&rows[middle].declaration, budget, locus)
+            .map_err(crate::input_preparation::InputPreparationFailure::from)?
+        else {
+            return Ok(None);
+        };
+        let order = crate::wire_id::compare_node_ids_native(candidate, key, budget)
+            .map_err(crate::input_preparation::InputPreparationFailure::from)?;
+        if order.is_lt() {
+            first = middle + 1;
+        } else {
+            end = middle;
+        }
+    }
+    let mut selected: Option<&filament_contract_model::ClaimNameRow> = None;
+    for row in &rows[first..] {
+        budget.work(1)?;
+        if !crate::wire_id::compare_node_ids_native(&row.declaration, id, budget)
+            .map_err(crate::input_preparation::InputPreparationFailure::from)?
+            .is_eq() {
+            break;
+        }
+        if row.occurrence.role != CheckedOccurrenceRole::Claim {
+            continue;
+        }
+        let candidate = &row.declaration_region;
+        if let Some(previous) = selected {
+            let held = &previous.declaration_region;
+            budget.work(
+                1 + candidate.source.authority.len().min(held.source.authority.len()) as u128
+                    + candidate.source.identity.len().min(held.source.identity.len()) as u128,
+            )?;
+            if (&candidate.source.authority, &candidate.source.identity, candidate.start)
+                >= (&held.source.authority, &held.source.identity, held.start)
+            {
+                continue;
+            }
+        }
+        selected = Some(row);
+    }
+    Ok(selected)
 }

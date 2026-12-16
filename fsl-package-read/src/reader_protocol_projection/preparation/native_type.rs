@@ -20,6 +20,7 @@ use crate::wire_id::{WireGraph, WireGraphPreparationError};
 /// Primitive funding of the original type interpretation. No evaluator or
 /// diagnostic custody capability is implied by this native input capability.
 pub(crate) trait NativeTypeProvision {
+    fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError>;
     #[implements("FR-940-AC-67", "FR-940-AC-77")]
     fn node<'p>(
         &self,
@@ -431,6 +432,9 @@ impl fsl_package_base::internal::native_row::NativeRowFunding for RowFunding<'_,
 }
 
 impl NativeTypeProvision for NativeTypePreparation<'_> {
+    fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
+        self.apply(|input| input.at_locus(locus, |input| input.work(units as u128)).map_err(Into::into))
+    }
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
     fn model_type_identity(
         &self,

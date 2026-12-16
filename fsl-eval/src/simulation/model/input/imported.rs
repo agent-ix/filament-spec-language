@@ -58,7 +58,7 @@ pub(super) fn prepare(
         .map_err(package_form)
 }
 
-fn package_form(failure: ImportedClauseFailure) -> PendingPackageForm {
+pub(super) fn package_form(failure: ImportedClauseFailure) -> PendingPackageForm {
     match failure {
         ImportedClauseFailure::Preparation(stop) => stop.into(),
         ImportedClauseFailure::Selection(failure) => PendingPackageForm::World(Box::new(failure)),

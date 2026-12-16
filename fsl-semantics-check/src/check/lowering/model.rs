@@ -3642,6 +3642,7 @@ impl<'a> Lowering<'a> {
     pub(super) fn clause_population_domains(
         &mut self,
         location: &Location,
+        claim_record: usize,
         census: bool,
         domains: impl IntoIterator<Item = filament_checked::model::population::PopulationDomain>,
     ) -> Result<(), SemanticCheckRefusal> {
@@ -3689,7 +3690,11 @@ impl<'a> Lowering<'a> {
             left.bound.as_ref().map(|(label, _, _)| label)
                 .cmp(&right.bound.as_ref().map(|(label, _, _)| label))
         });
-        self.clause_populations.insert(location.clone(), (census, populations));
+        self.clause_populations.insert(location.clone(), super::super::ClausePopulationAuthority {
+            claim_record,
+            census,
+            domains: populations,
+        });
         Ok(())
     }
 

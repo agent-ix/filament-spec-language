@@ -352,7 +352,14 @@ impl BarePackage<'_> {
         if let Some(failure) = lookup.take_failure() {
             return Err(failure.into());
         }
-        result.map_err(|failure| match failure {
+        result.map_err(prepared_projection_failure)
+    }
+}
+
+pub(super) fn prepared_projection_failure(
+    failure: BareProtocolPreparationError,
+) -> ImportedClauseFailure {
+    match failure {
             BareProtocolPreparationError::Selection(selection) => selection.into(),
             BareProtocolPreparationError::Identity(error) => {
                 InputPreparationFailure::Codec(error).into()
@@ -372,6 +379,5 @@ impl BarePackage<'_> {
                 _ => fault("imported-clause-literal-is-admitted").into(),
             },
             BareProtocolPreparationError::ForeignWorld => malformed(),
-        })
     }
 }

@@ -151,7 +151,9 @@ fn observations(dir: &Path, case: FlowCase) {
     });
 }
 
-fn assert_population_record(dir: &Path) {
+fn admit_flow(
+    dir: &Path,
+) -> (filament_contract_model::CheckedPackageV2, fsl_semantics::model::intake::ModelPackageInput) {
     let bytes = std::fs::read(dir.join("handoff/checked-package.json")).unwrap();
     let model = std::fs::read(dir.join("spine-model.semantic-ir.json")).unwrap();
     let documents = fsl_model_intake::package_input([model.as_slice()]).unwrap();
@@ -165,6 +167,11 @@ fn assert_population_record(dir: &Path) {
         &mut limits.native_join_budget(),
     )
     .expect("strict package admission retains the process population");
+    (package, documents)
+}
+
+fn assert_population_record(dir: &Path) {
+    let (package, _) = admit_flow(dir);
     let process = package
         .resolved_graph()
         .nodes
@@ -208,7 +215,7 @@ fn selection(operation: &str) -> Value {
 }
 
 #[test]
-#[trace("FR-1039-AC-19", "FR-940-AC-77")]
+#[trace("FR-1039-AC-19")]
 fn an_object_frame_prepares_authored_and_imported_process_clauses() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
@@ -228,6 +235,97 @@ fn a_populated_process_has_an_exact_admitted_operation_population() {
     let directory = tempfile::tempdir().unwrap();
     compile_flow(directory.path(), Some(FlowCase::AttemptOnly));
     assert_population_record(directory.path());
+}
+
+#[test]
+#[trace("FR-1039-AC-19")]
+fn an_admitted_process_receiver_stops_at_its_first_unpaid_lookup() {
+    use filament_contract_model::{
+        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus,
+        NativeJoinLocusSource,
+    };
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::simulation::model::PackageModelInput;
+    use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
+    use fsl_package::{BarePackage, BareSupply, ImportedClauseFailure, ReadEqualityRows, ReadIdentityRows};
+
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    compile_config_version_with_model(dir, Case::Unchanged, |path| {
+        edit_json(path, |model| install_flow(model, Some(FlowCase::AttemptOnly)));
+        std::fs::write(
+            dir.join("program.fsl"),
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile v = \"filament.model.complete/v1\";\n\
+             model Config = \"example/config-version\";\n\
+             bound FlowCount on Config::flows [3]\n\
+             pre ReceiverProbe using v on Config::Flow::go { true }\n",
+        ).unwrap();
+    });
+    let (admitted, documents) = admit_flow(dir);
+    let mut setup = V2ReadLimits::fixture().native_join_budget();
+    let identities = ReadIdentityRows::read(
+        &std::fs::read(dir.join("handoff/identities.json")).unwrap(), &admitted, &mut setup,
+    ).unwrap();
+    let equality = ReadEqualityRows::read(
+        &std::fs::read(dir.join("handoff/equality.json")).unwrap(), &admitted,
+    ).unwrap();
+    let bare = BarePackage::new(&admitted).with_supply(
+        BareSupply { identities: &identities, equality: Some(&equality) }, &mut setup,
+    ).unwrap();
+    let model = PackageModelInput::of(&bare, &documents, Default::default()).unwrap();
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "model-state-clause-declarations",
+    };
+    let read = |budget: &mut NativeJoinBudget, cancel: &Cancel| {
+        let mut input = InputPreparation::new(Some(budget), cancel, locus);
+        bare.state_clause_declarations_in_model(model.refinement_model(), model.timed_model_keys(), &mut input)
+    };
+    let cancel = Cancel::new();
+    let mut complete = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    let rows = read(&mut complete, &cancel).unwrap();
+    let [row] = rows.as_slice() else { panic!("one authentic process receiver") };
+    assert_eq!(row.name, "ReceiverProbe");
+    assert_eq!(row.context.original().node(), OWNER);
+
+    let mut allowance = 0;
+    let receiver_prefix = loop {
+        assert!(allowance < complete.consumed().work, "receiver boundary was never reached");
+        let mut limited = NativeJoinBudget::new(allowance, u64::MAX);
+        let Err(ImportedClauseFailure::Preparation(failure)) = read(&mut limited, &cancel) else {
+            panic!("the first stop must precede receiver publication");
+        };
+        let Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+            denied, locus: stopped_at, paid, bound,
+        })) = failure.stop() else { panic!("original work denial: {failure:?}") };
+        assert_eq!(paid, limited.consumed());
+        assert_eq!(bound, allowance);
+        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+        if stopped_at.form == "model-state-clause-receiver" {
+            assert_eq!(stopped_at.source, NativeJoinLocusSource::Package);
+            assert_eq!(paid.work, allowance);
+            assert_eq!(denied.amount, 1);
+            break paid.work;
+        }
+        allowance = u64::try_from(u128::from(paid.work) + denied.amount).unwrap();
+    };
+    assert!(receiver_prefix > 0);
+
+    let mut interrupted = NativeJoinBudget::new(u64::MAX, u64::MAX);
+    interrupted.accounted_charge(NativeJoinChargeKind::Work, receiver_prefix.into(), locus).unwrap();
+    let prefix = interrupted.consumed();
+    cancel.cancel(CancelCause::Requested);
+    let Err(ImportedClauseFailure::Preparation(failure)) = read(&mut interrupted, &cancel) else {
+        panic!("cancelled preparation must not start the lookup");
+    };
+    assert!(matches!(
+        failure.stop(),
+        Some(InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+            cause: CancelCause::Requested, locus: stopped_at, paid, ..
+        })) if stopped_at == locus && paid == prefix
+    ));
+    assert_eq!(interrupted.consumed(), prefix);
 }
 
 #[test]

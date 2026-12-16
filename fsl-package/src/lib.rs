@@ -142,6 +142,8 @@ pub use fsl_package_read::bare_term::{
     BareFairnessRefusal, BareFrameOperation, BareStateClause, BareStateClauseDeclaration,
     ClauseBinder, DeclaredComposite, DeclaredShape,
 };
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use fsl_package_read::ImportedClauseFailure;
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_terminal::{
     BareTerminal, BareTerminalDeclaration, BareTerminalPredicate,

@@ -560,7 +560,7 @@ impl Lowering<'_> {
             ),
             _ => Vec::new(),
         };
-        self.clause_population_domains(&claim, true, populations)?;
+        self.clause_population_domains(&claim, claim_record, true, populations)?;
         if self.scope.authoring.is_some() {
             let declaration = |slot| match (slot, clause.trigger().is_some()) {
                 (0, _) => at(TemporalSite::Over),

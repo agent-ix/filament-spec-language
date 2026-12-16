@@ -424,6 +424,7 @@ impl Lowering<'_> {
         if clause.imported_operation_position.is_none() {
             self.clause_population_domains(
                 location,
+                claim_record,
                 clause.kind == StateClauseKind::Constraint,
                 clause
                     .claims
