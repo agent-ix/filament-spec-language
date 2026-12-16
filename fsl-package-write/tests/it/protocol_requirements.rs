@@ -117,11 +117,11 @@ fn checked(name: &str, order: [usize; 3]) -> CheckedPackage {
 }
 
 fn read(emission: &Emission, bytes: &[u8]) -> CheckedPackageDispatchResult {
-    read_checked_package(
-        bytes,
-        CheckedPackageReadLimits::bounded(),
-        emission.evidence(),
-    )
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document("acme/orders", MODEL)
+        .unwrap();
+    read_checked_package(bytes, CheckedPackageReadLimits::bounded(), &evidence)
 }
 
 #[test]
