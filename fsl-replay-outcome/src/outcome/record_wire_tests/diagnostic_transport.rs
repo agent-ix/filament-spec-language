@@ -2,6 +2,7 @@
 //! Diagnostic streams carried from a terminal record into the outcome document.
 
 use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 use fsl_replay_settle::settle::cross_check::TerminalRecordCrossCheck;
 use fsl_replay_base::proof_result::diagnostic_transport_tests::{grant, source, with_stop};
 use fsl_replay_base::proof_result::*;
@@ -121,7 +122,12 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
             basis: ProofBasis::BoundedComplete { depth: 1 },
             certification: Certification::Uncertified,
         };
-        let mut terminal = TerminalRecord::from_value(RequestIndex::new(0), value)
+        let mut terminal = TerminalRecord::from_nonrefuting_value(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("diagnostic-fixture"),
+            value,
+        )
+            .expect("the original failed observation is nonrefuting")
             .with_load_buffering_diagnostics(stream);
         assert!(matches!(
             terminal.value(),

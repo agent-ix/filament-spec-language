@@ -4448,8 +4448,8 @@ impl OutcomeItem {
     /// Fund an analyze item's complete wire form while borrowing its original
     /// terminal evidence and diagnostic stream from the same request.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn wire_from_analyze_using(
-        record: &TerminalRecord,
+    pub fn wire_from_analyze_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
