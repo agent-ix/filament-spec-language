@@ -8,9 +8,7 @@ use filament_contract_model::{
 };
 use filament_exact::OriginalDeclarationKey;
 
-mod refusal;
 mod visits;
-pub(in super::super) use refusal::DispatchRefusal;
 
 pub(in super::super) struct Dispatch {
     member: String,
@@ -30,44 +28,6 @@ struct Candidate {
 }
 
 impl ReaderProtocolProjection {
-    /// Only a term of a reached body or guard needs a captured location.
-    /// Literal bodies have no such rows. QSL-4832 owns captures for functions
-    /// whose declaration belongs to a different model package.
-    #[implements("FR-940-AC-86", "FR-226-AC-13")]
-    pub(in super::super) fn retain_dispatch_locations(
-        &mut self,
-        package: &str,
-        caller: Option<MapFunding<'_>>,
-    ) -> Result<(), BuildError> {
-        for call in &self.dispatch {
-            for table in &call.tables {
-                if let Some(caller) = caller {
-                    caller.work(1)?;
-                }
-                for candidate in &table.candidates {
-                    for index in std::iter::once(candidate.body).chain(candidate.guard) {
-                        let function = self
-                            .functions
-                            .get_mut(index)
-                            .ok_or_else(|| fault("reader-dispatch-function-is-retained"))?;
-                        function.retain_dispatch_refusal(&self.nodes, package, caller)?;
-                    }
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// A retained missing-location refusal belongs only to the function
-    /// entered by the evaluator, never to another candidate or its guard.
-    #[implements("FR-390-AC-41", "FR-940-AC-86")]
-    pub fn dispatch_refusal(
-        &self,
-        index: usize,
-    ) -> Option<impl filament_semantic_value::catalog::CatalogCoded + 'static> {
-        self.functions.get(index)?.dispatch_refusal.clone()
-    }
-
     /// Charge the distinct operations before resolving the runtime receiver.
     /// The result names the member, selected body and effective precondition
     /// for the call's own expression occurrence.
