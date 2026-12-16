@@ -86,17 +86,18 @@ use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
-    read_clause, run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
-    run_model_based_test, run_model_based_test_with_system, run_model_based_test_with_value_bits,
+    model_based_test_types_need_value_bits, read_clause, run_model_based_state_invariant,
+    run_model_based_state_invariant_with_value_bits, run_model_based_test,
+    run_model_based_test_in_model, run_model_based_test_with_system, run_model_based_test_with_value_bits,
     ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
     ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
     ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
     ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
     ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
-    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord,
+    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput,
+    ModelBasedTestRecord,
     ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
-    ModelBasedTestInput,
-    ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
+    ModelBasedTestValueBits, ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
     ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
@@ -1536,6 +1537,12 @@ enum InitialSet {
     Domain,
 }
 
+enum MemberDomainView {
+    Declared,
+    ModelBasedTest,
+    Classified,
+}
+
 #[derive(Default)]
 struct TransitionKeys {
     entries: BTreeMap<ModelTransition, std::sync::Arc<[u8]>>,
@@ -1658,6 +1665,8 @@ pub struct ModelSystem<'a> {
     /// The active FR-190 size bound, zero when no size-bounded roots are
     /// admitted for this system call.
     max_value_bits: std::sync::atomic::AtomicU8,
+    /// Admit exact singleton bounded quantities during a state tester run.
+    tester_quantities: std::sync::atomic::AtomicBool,
     /// EN-1's explicit integer-range proof bounds, keyed by the same root
     /// identity FR-331 uses for the subject's unbounded extent.
     proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
@@ -2619,6 +2628,9 @@ impl<'a> ModelSystem<'a> {
     fn granted(&self) -> BTreeSet<DeclarationKey> {
         let mut granted = BTreeSet::new();
         for declaration in self.types.object_types() {
+            if self.model.type_key(declaration.key()).is_none() {
+                continue;
+            }
             for operation in self.operations.declared_by(declaration.key()) {
                 let effect = operation.effect();
                 granted.extend(effect.written_fields().cloned());
@@ -2767,10 +2779,7 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
     ) -> Result<Self, AdmissionFailure> {
         let selections = request.input.model_inputs();
-        let system =
-            Self::over_without_replay(request, selections, None, None, None, InitialSet::Domain)?;
-        system.check_rewards_with_cancel(None)?;
-        Ok(system)
+        Self::over_with_initial_set(request, selections, None, None, InitialSet::Domain)
     }
 
     /// [`Self::new`] over the `model_selections` rows the subject reads: those
@@ -3114,7 +3123,7 @@ impl<'a> ModelSystem<'a> {
         cancel: Option<&filament_exact::Cancel>,
     ) -> Result<Self, AdmissionFailure> {
         if request.input.model_selections.len() > 1 {
-            Self::over_model_of(request, identity, true, cancel)
+            Self::over_model_of(request, identity, true, cancel, InitialSet::Snapshots)
         } else {
             let selections = request.input.model_inputs();
             Self::over(request, selections, cancel, None)
@@ -3135,7 +3144,7 @@ impl<'a> ModelSystem<'a> {
         request: ModelSimulationRequest<'a>,
         model: &str,
     ) -> Result<Self, AdmissionFailure> {
-        Self::over_model_of(request, model, false, None)
+        Self::over_model_of(request, model, false, None, InitialSet::Snapshots)
     }
 
     /// [`Self::over_model`] with the original caller cancellation supplied to
@@ -3149,7 +3158,25 @@ impl<'a> ModelSystem<'a> {
         model: &str,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, AdmissionFailure> {
-        Self::over_model_of(request, model, false, Some(cancel))
+        Self::over_model_of(request, model, false, Some(cancel), InitialSet::Snapshots)
+    }
+
+    /// Admit the tester's selected model, generating initial states only
+    /// when the caller supplied no initial snapshot.
+    ///
+    /// # Errors
+    /// Returns the selected model's original admission failure.
+    #[implements("FR-752-AC-12", "FSpec-FR-824-AC-7")]
+    pub fn for_model_based_test_in_model(
+        request: ModelSimulationRequest<'a>,
+        model: &str,
+    ) -> Result<Self, AdmissionFailure> {
+        let initial = if request.initial.is_empty() {
+            InitialSet::Domain
+        } else {
+            InitialSet::Snapshots
+        };
+        Self::over_model_of(request, model, false, None, initial)
     }
 
     /// [`Self::over_model`], skipping each universe of a population that
@@ -3164,6 +3191,7 @@ impl<'a> ModelSystem<'a> {
         model: &str,
         skip_other_models: bool,
         cancel: Option<&filament_exact::Cancel>,
+        initial: InitialSet,
     ) -> Result<Self, AdmissionFailure> {
         let selected: Vec<_> = request
             .input
@@ -3195,11 +3223,12 @@ impl<'a> ModelSystem<'a> {
         } else {
             None
         };
-        Self::over(
+        Self::over_with_initial_set(
             request,
             fsl_semantics::model::observation::ModelSelections::new(&selected, sources),
             cancel,
             others.as_ref(),
+            initial,
         )
     }
 
@@ -3209,13 +3238,29 @@ impl<'a> ModelSystem<'a> {
         cancel: Option<&filament_exact::Cancel>,
         other_models: Option<&StateModel>,
     ) -> Result<Self, AdmissionFailure> {
+        Self::over_with_initial_set(
+            request,
+            selections,
+            cancel,
+            other_models,
+            InitialSet::Snapshots,
+        )
+    }
+
+    fn over_with_initial_set(
+        request: ModelSimulationRequest<'a>,
+        selections: fsl_semantics::model::observation::ModelSelections<'_>,
+        cancel: Option<&filament_exact::Cancel>,
+        other_models: Option<&StateModel>,
+        initial: InitialSet,
+    ) -> Result<Self, AdmissionFailure> {
         let system = Self::over_without_replay(
             request,
             selections,
             cancel,
             other_models,
             None,
-            InitialSet::Snapshots,
+            initial,
         )?;
         system.check_rewards_with_cancel(cancel)?;
         Ok(system)
@@ -3666,6 +3711,7 @@ impl<'a> ModelSystem<'a> {
             applied: application::AppliedMemo::default(),
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
+            tester_quantities: std::sync::atomic::AtomicBool::new(false),
             proof_integer_ranges: BTreeMap::new(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
             cut_capture: std::sync::Mutex::new(None),
@@ -5209,14 +5255,20 @@ impl<'a> ModelSystem<'a> {
             0 => None,
             bits => Some(bits),
         };
-        Ok(domain::Domain::of_bounded_with_clock_references(
+        let references = domain::ReferenceDomains::plain(objects, &clock_references)
+            .with_tester_quantities(self.tester_quantities());
+        Ok(domain::Domain::of_bounded_with_references(
             value_type,
-            objects,
-            &clock_references,
+            &references,
             self.types,
             &self.record_orders,
             bits,
         ))
+    }
+
+    fn tester_quantities(&self) -> bool {
+        self.tester_quantities
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(super) fn reset_value_bound_cuts(&self) {
@@ -5339,14 +5391,14 @@ impl<'a> ModelSystem<'a> {
     /// which the root sits (FSpec FR-331): empty for a population, `[0, f]`
     /// for a field, `[1, o, p]` for a parameter, `[2, o]` for a result.
     pub fn rooted_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
-        self.member_domains(false)
+        self.member_domains(MemberDomainView::Classified)
     }
 
     /// FR-190 bounded roots, retaining each declared value type rather than
     /// reducing non-enumerable domains to the requires-bound marker type.
     /// Includes operation results, which are computed rather than generated.
-    pub fn generation_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
-        self.member_domains(true)
+    fn generation_domains(&self) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
+        self.member_domains(MemberDomainView::Declared)
     }
 
     #[implements("FSpec-FR-331-AC-50")]
@@ -5371,13 +5423,21 @@ impl<'a> ModelSystem<'a> {
 
     #[implements("FR-281-AC-22", "FR-120-AC-38")]
     #[implements("FSpec-FR-331-AC-50")]
-    fn member_domains(&self, preserve_types: bool) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
+    fn member_domains(&self, view: MemberDomainView) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
+        let declared = matches!(view, MemberDomainView::Declared);
+        let classified = matches!(view, MemberDomainView::Classified);
+        let tester_quantities = classified && self.tester_quantities();
+        let finite = if tester_quantities {
+            domain::finite_tester_domain
+        } else {
+            domain::finite
+        };
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {
             let Some(node) = node else {
                 return;
             };
-            if preserve_types {
+            if declared {
                 roots.push((node, base, value_type.clone()));
                 return;
             }
@@ -5392,7 +5452,21 @@ impl<'a> ModelSystem<'a> {
                     .unwrap_or_else(|| value_type.clone()),
                 _ => value_type.clone(),
             };
-            let value_type = root_classification_type(&value_type);
+            if !classified {
+                roots.push((node, base, value_type));
+                return;
+            }
+            let value_type =
+                if tester_quantities
+                    && matches!(
+                        value_type,
+                        ValueType::BoundedQuantity(_) | ValueType::CarriedQuantity(_)
+                    )
+                {
+                    value_type
+                } else {
+                    root_classification_type(&value_type)
+                };
             let size_bits = self
                 .max_value_bits
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -5400,7 +5474,7 @@ impl<'a> ModelSystem<'a> {
                 || domain::enumerable(&value_type)
             {
                 value_type
-            } else if domain::finite(&value_type, self.types) {
+            } else if finite(&value_type, self.types) {
                 // A finite enum, record or tuple (STD-508), its extent
                 // read whole.
                 ValueType::Boolean
@@ -5438,6 +5512,9 @@ impl<'a> ModelSystem<'a> {
         };
         for declaration in self.types.object_types() {
             let owner = declaration.key();
+            if self.model.type_key(owner.clone()).is_none() {
+                continue;
+            }
             let declared = self.operations.declared_by(owner.clone());
             let mut names: Vec<&str> = declared.iter().map(|operation| operation.name()).collect();
             names.sort_unstable();
@@ -5568,7 +5645,7 @@ impl<'a> ModelSystem<'a> {
         // grants it: with no declared maximum it is then unbounded. An
         // ungranted one ranges its initial count up to `max_clocks` (FR-230
         // "Initial element count").
-        let root_fields: Vec<_> = if preserve_types || self.initial_domain {
+        let root_fields: Vec<_> = if declared || self.initial_domain {
             field_types.keys().copied().collect()
         } else {
             granted.iter().collect()
@@ -5577,7 +5654,7 @@ impl<'a> ModelSystem<'a> {
             // FR-190 classes E/C keep clock-bearing roots under FR-230;
             // their eval-side count/presence encoding is not a size-bound
             // mathematical Integer generation domain.
-            if preserve_types
+            if !classified
                 && self
                     .input
                     .timed_models

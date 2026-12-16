@@ -289,6 +289,16 @@ fn diagnostic(value: &Diagnostic) -> types::Diagnostic<'_> {
     }
 }
 
+#[implements("FR-752-AC-25", "FR-753-AC-11")]
+pub(super) fn request_member_details(cause: &RunCause, path: &str) -> serde_json::Map<String, Value> {
+    let mut details =
+        serde_json::Map::from_iter([("path".to_owned(), Value::String(path.to_owned()))]);
+    if let RunCause::ModelBasedTestRequest { root: Some(root), .. } = cause {
+        details.insert("root".to_owned(), serde_json::json!(root));
+    }
+    details
+}
+
 #[implements("FR-026-AC-3")]
 #[implements("FR-026-AC-4")]
 #[implements("FR-267-AC-35")]
@@ -469,10 +479,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         | RunCause::SynthesisRequest { path, .. }
         | RunCause::ModelBasedTestRequest { path, .. } => (
             types::Stage::Request,
-            types::Details::Object(serde_json::Map::from_iter([(
-                "path".to_owned(),
-                Value::String(path.clone()),
-            )])),
+            types::Details::Object(request_member_details(&error.cause, path)),
         ),
         RunCause::ExportProtocolRequest { path, .. } => (
             types::Stage::Request,

@@ -1208,6 +1208,8 @@ pub enum RunCause {
         path: String,
         /// The FR-805 cause retained by the evaluator.
         cause: &'static str,
+        /// The checked generation root, when the evaluator names one.
+        root: Option<Box<wire::model_based_test_result::Root>>,
     },
     /// FR-312: a clause request member cannot form a typed selection.
     #[error("invalid clause request member {member}: {reason}")]
@@ -2575,10 +2577,7 @@ impl RunError {
                         None,
                         self.outcome_message(),
                     )
-                    .with_details(Some(serde_json::Map::from_iter([(
-                        "path".to_owned(),
-                        serde_json::Value::String(path.clone()),
-                    )]))),
+                    .with_details(Some(output::request_member_details(&self.cause, path))),
                 ])
             }
             RunCause::MissingMembers { .. } | RunCause::FormatNotRead { .. } => {

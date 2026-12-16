@@ -27,6 +27,9 @@ mod temporal_target;
 use temporal_target::TemporalTarget;
 mod input_failure;
 mod source_input;
+mod value_bound;
+pub use value_bound::{model_based_test_types_need_value_bits, ModelBasedTestValueBits};
+use value_bound::install_value_bits;
 use source_input::source_owner;
 pub(in crate::simulation::model) mod preparation;
 use graph_reads::{function_name, state_clause_of};
@@ -711,13 +714,38 @@ pub fn run_model_based_test(
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
+    run_model_based_test_with_model(package, request, None, admission, cancel)
+}
+
+/// Run the model-based test over the plan step's selected domain model.
+///
+/// # Errors
+/// Preserves the selected model's admission failures and native tester errors.
+#[implements("FR-753-AC-5", "FR-752-AC-12")]
+pub fn run_model_based_test_in_model(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    model: &str,
+    admission: &dyn RootAdmission,
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
+    run_model_based_test_with_model(package, request, Some(model), admission, cancel)
+}
+
+fn run_model_based_test_with_model(
+    package: ModelBasedTestInput<'_>,
+    request: &ModelBasedTestRequest<'_>,
+    model: Option<&str>,
+    admission: &dyn RootAdmission,
+    cancel: &filament_exact::Cancel,
+) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
     let mut record = match &package {
         ModelBasedTestInput::Source(input) => {
             let source = source_owner(input).map_err(request_error)?;
-            run_selected_clause(source, input.clone(), request, admission, cancel)?
+            run_selected_clause(source, input.clone(), request, model, admission, cancel)?
         }
         ModelBasedTestInput::Package(input) => {
-            run_selected_package_clause(input, request, admission, cancel)?
+            run_selected_package_clause(input, request, model, admission, cancel)?
         }
     };
     record.clause_node.clone_from(&request.clause);
@@ -767,6 +795,7 @@ fn request_identity<'r>(
 fn run_selected_package_clause(
     package: &super::PackageModelInput<'_>,
     request: &ModelBasedTestRequest<'_>,
+    model: Option<&str>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
@@ -790,7 +819,7 @@ fn run_selected_package_clause(
     let frame = match selected { preparation::Selection::State { frame, .. } => frame, _ => None };
     run_model_subject(
         package.input(), request, identity,
-        frame, admission, cancel,
+        frame, model, admission, cancel,
     )
 }
 
@@ -799,6 +828,7 @@ fn run_selected_clause(
     package: &fsl_package_base::CheckedPackage,
     input: ModelCheckInput<'_>,
     request: &ModelBasedTestRequest<'_>,
+    model: Option<&str>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
@@ -888,6 +918,7 @@ fn run_selected_clause(
                 operation.declaration().name().to_owned(),
             )
         }),
+        model,
         admission,
         cancel,
     )
@@ -898,6 +929,7 @@ fn run_model_subject(
     request: &ModelBasedTestRequest<'_>,
     identity: &NodeKey,
     frame: Option<(EffectiveId, String)>,
+    model: Option<&str>,
     admission: &dyn RootAdmission,
     cancel: &filament_exact::Cancel,
 ) -> Result<ModelBasedTestRecord, ModelBasedTestError> {
@@ -926,10 +958,10 @@ fn run_model_subject(
             emit: request.emit,
         },
     };
-    let system = if subject.initial.is_empty() {
-        ModelSystem::new_for_initial_domain(simulation)
-    } else {
-        ModelSystem::new(simulation)
+    let system = match (model, subject.initial.is_empty()) {
+        (Some(model), _) => ModelSystem::for_model_based_test_in_model(simulation, model),
+        (None, true) => ModelSystem::new_for_initial_domain(simulation),
+        (None, false) => ModelSystem::new(simulation),
     }
     .map_err(subject_error)?;
     let _initial_bits = if subject.initial.is_empty() {
@@ -1155,6 +1187,14 @@ pub enum ModelBasedTestError {
     /// The request supplied a size bound but has no unbounded integer root.
     #[error("max_value_bits does not bound a generation root")]
     UnknownValueBits,
+    /// The native generator cannot enumerate this class S root.
+    #[error("size-bounded generation is unavailable for {node:?} at {path:?}")]
+    UnsupportedValueBound {
+        /// Declaring node of the unavailable generation root.
+        node: NodeKey,
+        /// The root's FR-331 domain path within the declaration.
+        path: Vec<u32>,
+    },
     /// The checked clause is valid, but its native model-based semantics are
     /// awaiting the FR-752 contract/value ruling.
     #[error(
@@ -1636,61 +1676,6 @@ fn validate_case_limit(max_cases: u64) -> Result<(), ModelBasedTestError> {
     Ok(())
 }
 
-struct ValueBitsGuard<'a> {
-    system: &'a ModelSystem<'a>,
-    previous: u8,
-}
-
-impl Drop for ValueBitsGuard<'_> {
-    fn drop(&mut self) {
-        self.system
-            .max_value_bits
-            .store(self.previous, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-fn install_value_bits<'a>(
-    system: &'a ModelSystem<'a>,
-    requested: Option<u64>,
-    additional_roots: &[ValueType],
-    include_model_roots: bool,
-) -> Result<ValueBitsGuard<'a>, ModelBasedTestError> {
-    if requested.is_some_and(|bits| !(1..=64).contains(&bits)) {
-        return Err(ModelBasedTestError::InvalidLimit {
-            member: "max_value_bits",
-        });
-    }
-    let prior = system
-        .max_value_bits
-        .swap(0, std::sync::atomic::Ordering::Relaxed);
-    let needs_bound = additional_roots
-        .iter()
-        .any(|value_type| matches!(value_type, ValueType::Integer))
-        || (include_model_roots
-            && system
-                .rooted_domains()
-                .iter()
-                .any(|(_, _, value_type)| matches!(value_type, ValueType::Integer)));
-    system
-        .max_value_bits
-        .store(prior, std::sync::atomic::Ordering::Relaxed);
-    match (needs_bound, requested) {
-        (true, None) => return Err(ModelBasedTestError::MissingValueBits),
-        (false, Some(_)) => return Err(ModelBasedTestError::UnknownValueBits),
-        _ => {}
-    }
-    let value = match requested {
-        Some(bits) => u8::try_from(bits).map_err(|_| ModelBasedTestError::InvalidLimit {
-            member: "max_value_bits",
-        })?,
-        None => 0,
-    };
-    let previous = system
-        .max_value_bits
-        .swap(value, std::sync::atomic::Ordering::Relaxed);
-    Ok(ValueBitsGuard { system, previous })
-}
-
 fn size_domain_count(bits: u64) -> Integer {
     Integer::one()
         .shifted_left(bits.saturating_add(1))
@@ -1951,11 +1936,8 @@ fn model_size_bounded_roots(
     let Some(bits) = max_value_bits else {
         return Vec::new();
     };
-    let previous = system
-        .max_value_bits
-        .swap(0, std::sync::atomic::Ordering::Relaxed);
-    let roots: Vec<_> = system
-        .rooted_domains()
+    system
+        .member_domains(super::MemberDomainView::ModelBasedTest)
         .into_iter()
         .filter(|(_, _, value_type)| matches!(value_type, ValueType::Integer))
         .map(|(node, path, value_type)| ModelBasedSizeBoundedRoot {
@@ -1964,11 +1946,7 @@ fn model_size_bounded_roots(
             measures: size_measures(&value_type),
             values: size_domain_count(bits).to_string(),
         })
-        .collect();
-    system
-        .max_value_bits
-        .store(previous, std::sync::atomic::Ordering::Relaxed);
-    roots
+        .collect()
 }
 
 fn validate_value_bound<'a>(
