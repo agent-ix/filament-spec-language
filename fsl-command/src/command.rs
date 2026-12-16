@@ -1365,7 +1365,7 @@ pub enum RunCause {
     /// an item is analyzed over, has no admitted emission, so the document's
     /// node ids cannot be held. The run stops with the limit or the reader's
     /// own category and writes no document, never an internal failure.
-    #[error("{}", analyze_emission_message(.0))]
+    #[error("{}", analyze::emission_message(.0))]
     AnalyzeEmission(fsl_analyze::analyze::GraphUnavailable),
     /// FR-644: a monitor run faulted.
     #[error("the monitor run faulted")]
@@ -1729,22 +1729,6 @@ impl RunCause {
             Self::Replay(failure) => failure.outcome.category(),
             _ => self.code().category(),
         }
-    }
-}
-
-#[implements("FR-254-AC-17")]
-fn analyze_emission_message(cause: &fsl_analyze::analyze::GraphUnavailable) -> String {
-    use fsl_analyze::analyze::GraphUnavailable;
-    match cause {
-        GraphUnavailable::EmitRefused(refusal)
-            if matches!(
-                refusal.as_ref(),
-                fsl_package_base::EmitRefusal::RequirementNotEmitted { .. }
-            ) =>
-        {
-            refusal.to_string()
-        }
-        _ => format!("the result's node identities could not be retained ({})", cause.code()),
     }
 }
 
