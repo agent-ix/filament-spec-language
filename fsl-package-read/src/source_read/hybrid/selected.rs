@@ -132,15 +132,16 @@ impl PackageHybridReader<'_> {
         native: &NativeTypePreparation<'_>,
     ) -> Result<Option<&TemporalClauseName>, HybridReadError> {
         native.work(1).map_err(|_| HybridReadError::Preparation)?;
+        let mut selected = None;
         for row in self.package.temporal_clause_names().unwrap_or_default() {
             native
                 .work(1 + name.len().max(row.name.len()))
                 .map_err(|_| HybridReadError::Preparation)?;
-            if row.name.as_ref() == name {
-                return Ok(Some(row));
+            if row.name.as_ref() == name && selected.replace(row).is_some() {
+                return Err(HybridReadError::Fault(SHAPE));
             }
         }
-        Ok(None)
+        Ok(selected)
     }
 
     fn read(

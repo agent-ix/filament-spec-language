@@ -60,7 +60,7 @@ pub(super) fn unsupported(
             CatalogCode::new("unsupported_construct", "not-yet-implemented"),
             Map::from_iter([
                 ("form".to_owned(), json!(form)),
-                ("node".to_owned(), json!(node)),
+                ("node".to_owned(), json!(fsl_package_base::wire_id::structural_id(&node))),
             ]),
         )),
     }

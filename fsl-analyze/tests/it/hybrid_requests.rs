@@ -410,6 +410,193 @@ fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
     }
 }
 
+#[test]
+#[trace("FR-447-AC-20", "FR-940-AC-67")]
+fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
+    use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
+    use filament_contract_model::{
+        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_analyze::analyze::document::{settle_package_run, PackageRun, PackageRunError};
+    use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SubjectBinding};
+    use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_package::input_preparation::{InputPreparation, InputPreparationStop};
+    use fsl_package::BarePackage;
+    let ws = Workspace::new("hybrid-original-preparation");
+    let path = request(
+        &ws,
+        &braking(&claim("Bounded", "always holds(h.v < 30)")),
+        named("Bounded", "hybrid-fixture"),
+        json!({}),
+    );
+    let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut members = document["request"].clone();
+    members["models"] = json!([]);
+    let (_, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
+    let bare = BarePackage::new(compiled.admitted());
+    let identity = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
+    let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();
+    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
+    let selections = serde_json::from_value::<Vec<_>>(members["items"].clone()).unwrap();
+    let (engine, seen) = answering("hybrid-fixture", |_| panic!("preparation must stop"));
+    let mut engines = Engines::fsl().unwrap();
+    engines.with(engine).unwrap();
+    let run = |budget, cancel: &Cancel| {
+        let result = settle_package_run(
+            PackageRun {
+                package: &bare,
+                package_bytes: &bytes,
+                supply: fsl_replay::HandoffSupply {
+                    dependencies: &[],
+                    identities: &identity,
+                    equality: Some(&equality),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                },
+                subject: Default::default(),
+                binding: SubjectBinding {
+                    universe_selectors: Vec::new(),
+                    packages: compiled.packages(),
+                    snapshots: &snapshots,
+                    initial: Vec::new(),
+                    universes: Vec::new(),
+                },
+                items: Some(&selections),
+                engines: &engines,
+                limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
+                budget,
+                certification: Default::default(),
+                invocation: None,
+                source_observation: None,
+            },
+            &Fr290,
+            cancel,
+        );
+        let Err(PackageRunError::Input(PendingPackageForm::Preparation(original))) = result else {
+            panic!("expected the original preparation stop");
+        };
+        assert_eq!(seen.calls(), 0);
+        original.stop().expect("preparation retained its stop")
+    };
+    let live = Cancel::new();
+    let storage = 1 << 24;
+    let mut complete = NativeJoinBudget::new(1 << 40, storage);
+    let mut context = InputPreparation::new(
+        Some(&mut complete),
+        &live,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "hybrid-claim-selection",
+        },
+    );
+    assert!(bare.hybrid_reader().select("Bounded", &mut context).unwrap().is_some());
+    let one_short = complete.consumed().work - 1;
+    for bound in [0, one_short] {
+        assert!(matches!(
+            run(NativeJoinBudget::new(bound, storage), &live),
+            InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+                bound: original, denied, paid, ..
+            }) if original == bound && u128::from(paid.work) + denied.amount == u128::from(bound) + 1
+        ));
+    }
+    let cancelled = Cancel::new();
+    cancelled.cancel(CancelCause::Requested);
+    assert!(matches!(
+        run(NativeJoinBudget::new(1 << 40, storage), &cancelled),
+        InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+            cause: CancelCause::Requested, paid, ..
+        }) if paid.work == 0
+    ));
+}
+
+#[test]
+#[trace("FR-447-AC-20", "FR-751-AC-1")]
+fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() {
+    use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
+    use filament_exact::{Cancel, CancelCause};
+    let ws = Workspace::new("hybrid-cancel-independent-check");
+    let source = request(
+        &ws,
+        &braking(&claim("Bounded", "always holds(h.v < 30)")),
+        named("Bounded", "hybrid-fixture"),
+        json!({}),
+    );
+    let document: Value = serde_json::from_slice(&std::fs::read(&source).unwrap()).unwrap();
+    let mut members = document["request"].clone();
+    members["models"] = json!([]);
+    let (package, _) = package_selection_named(&ws, &members, "hybrid-unit");
+    let package = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": package}).to_string().as_bytes(),
+    );
+    for path in [source, package] {
+        if path.file_name().unwrap() == "package-analyze.json" {
+            std::fs::remove_file(ws.path("unit.fsl")).unwrap();
+            std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+        }
+        let returned = Arc::new(AtomicBool::new(false));
+        let polls = Arc::new(AtomicUsize::new(0));
+        let observer_token = Arc::new(Mutex::new(None::<Cancel>));
+        let cancel = Cancel::observing({
+            let returned = Arc::clone(&returned);
+            let polls = Arc::clone(&polls);
+            let observer_token = Arc::clone(&observer_token);
+            move || {
+                if returned.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
+                    observer_token.lock().unwrap().take().unwrap().cancel(CancelCause::Requested);
+                }
+            }
+        });
+        *observer_token.lock().unwrap() = Some(cancel.clone());
+        let (engine, seen) = answering("hybrid-fixture", move |_| {
+            let certificate = inductive_entry("20")["certificate"].clone();
+            returned.store(true, Ordering::SeqCst);
+            HybridAnswer {
+                verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
+                    method: fsl_replay::SolverMethod::InductiveEnclosure,
+                    outcome: fsl_replay::SolverOutcome::EnclosureDisjoint,
+                    coverage: fsl_replay::SolverCoverage::Inductive,
+                }),
+                certificate: Some(certificate),
+            }
+        });
+        let run = Run::from_analyze_result(fsl_command::command::analyze_with_providers(
+            &path, &Fr290, vec![engine], &Default::default(), &cancel,
+        ));
+        assert_eq!(seen.calls(), 1, "{}", run.document());
+        assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
+        assert!(polls.load(Ordering::SeqCst) >= 2);
+        assert_eq!(run.exit, 22, "{}", run.document());
+        assert!(find(&run.document(), "certification").is_none(), "{}", run.document());
+    }
+}
+
+#[test]
+#[trace("FR-447-AC-17", "FR-447-AC-20")]
+fn package_hybrid_ignores_unselected_capture_and_runs_an_ordinary_sibling() {
+    let unit = braking(&format!(
+        "{}
+         profile v = \"filament.value.complete/v1\";\n+         function Ordinary using v(b: Boolean): Boolean pure {{ b or not b }}\n+         temporal Unread using p over (h: Braking) clock \"model-time\" \
+         on each (q: Braking) {{ capture unused: Rational[0, 20; 1, 1] = q.v; always holds(h.v < 30) }}",
+        claim("Bounded", "always holds(h.v < 30)"),
+    ));
+    let items = json!([
+        {"claim": "Bounded", "backend": "fsl-hybrid-reference"},
+        {"claim": "Ordinary", "kind": "value-validity"},
+    ]);
+    let (source, package) = from_source_and_package(
+        "hybrid-with-ordinary-sibling", &unit, items, json!({}),
+        || vec![Engine::hybrid_reference().unwrap()],
+    );
+    assert_eq!(source.exit, 0, "{}", source.document());
+    assert_eq!(package.exit, 0, "{}", package.document());
+    for index in 0..2 {
+        assert_eq!(package.item(index), source.item(index));
+        assert_eq!(package.item(index)["record"]["result"], "proved");
+    }
+}
+
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
 /// `proved`, `bounded-solver`, `uncertified`, naming the fixture.
 #[test]
