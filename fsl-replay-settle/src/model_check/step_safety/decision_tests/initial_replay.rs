@@ -6,6 +6,7 @@ use crate::refinement_fixture::UNLIMITED;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, RefinementFailure, TemporalCounterexample,
 };
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 fn initial_failure(world: &World) -> TemporalCounterexample {
     let concrete = world.concrete_system(UNLIMITED);

@@ -13,6 +13,7 @@ use fsl_replay_base::proof_result::TerminalValue;
 use ix_trace_rs::trace;
 
 mod initial_replay;
+mod retained_rules;
 
 fn output_owner() -> OutputAdmission {
     OutputAdmission::new(OutputAdmissionLimits {
