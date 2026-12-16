@@ -21,7 +21,8 @@ fn native_edges(
     letter: Letter,
 ) -> Result<Vec<ClockedEdge>, Stop> {
     let mut meter = owner.system.evaluation_meter();
-    native.plan_successors(state, letter, &mut meter)
+    native
+        .plan_successors(state, letter, &mut meter)
         .map_err(PolicyStateError::from)
         .map_err(Into::into)
 }
@@ -81,7 +82,7 @@ fn on_prefix(
     prefix: &Prefix<'_>,
     ages: &Matrix,
 ) -> Result<Option<Matrix>, Stop> {
-    let mut input = owner.copy_zone(prefix.region)?;
+    let mut input = prefix.region.copied(owner)?;
     for left in 0..ages.dim() {
         for right in 0..ages.dim() {
             owner.visit()?;
@@ -133,10 +134,10 @@ impl Bin<'_> {
         output: &mut Vec<Piece>,
     ) -> Result<(), Stop> {
         owner.visit()?;
-        let mut intersection = owner.copy_zone(&piece.intersection)?;
+        let mut intersection = piece.intersection.copied(owner)?;
         self.restrict(owner, &mut intersection, left, right)?;
         if !intersection.is_empty() {
-            let mut region = owner.copy_zone(&piece.region)?;
+            let mut region = piece.region.copied(owner)?;
             self.restrict(owner, &mut region, left, right)?;
             owner.reserve(output, 1)?;
             output.push(Piece {
@@ -307,11 +308,11 @@ fn divergent_run(
     let mut cursor = 0;
     while cursor < entries.len() {
         owner.visit()?;
-        let mut after_delay = owner.copy_zone(&entries[cursor].region)?;
+        let mut after_delay = entries[cursor].region.copied(owner)?;
         after_delay.elapse(owner)?;
         limit(owner, &mut after_delay, 0, delay, Integer::zero(), true)?;
         for transition in native_edges(owner, native, entries[cursor].state, final_letter)? {
-            let mut held = owner.copy_zone(&after_delay)?;
+            let mut held = after_delay.copied(owner)?;
             for guard in &transition.guard {
                 owner.visit()?;
                 let clock = guard.place().checked_add(1).ok_or_else(broken)?;
@@ -321,7 +322,7 @@ fn divergent_run(
                 continue;
             }
             for progress in [false, true] {
-                let mut candidate = owner.copy_zone(&held)?;
+                let mut candidate = held.copied(owner)?;
                 if progress {
                     candidate.narrow(owner, 0, pulse, &progress_bound)?;
                 }
@@ -396,7 +397,7 @@ pub(super) fn bad_prefixes(
     let ages = at_cut(owner, &prefix)?;
     let mut bad = Vec::new();
     for region in grid(owner, ages, maximum)? {
-        let initial = owner.copy_zone(&region)?;
+        let initial = region.copied(owner)?;
         if divergent_run(owner, native, final_letter, state, initial, maximum)? {
             if let Some(piece) = on_prefix(owner, &prefix, &region)? {
                 owner.reserve(&mut bad, 1)?;
@@ -433,7 +434,7 @@ pub(super) fn word_violations(
     let initial = LivePrefix {
         state: native.reached_state(0).ok_or_else(broken)?,
         resets,
-        schedules: owner.copy_zone(schedules)?,
+        schedules: schedules.copied(owner)?,
     };
     let mut frontier = Vec::new();
     owner.reserve(&mut frontier, 1)?;
@@ -443,7 +444,7 @@ pub(super) fn word_violations(
         for prefix in frontier {
             owner.visit()?;
             for edge in native_edges(owner, native, prefix.state, letter)? {
-                let mut piece = owner.copy_zone(&prefix.schedules)?;
+                let mut piece = prefix.schedules.copied(owner)?;
                 for guard in &edge.guard {
                     owner.visit()?;
                     let reset = prefix
@@ -510,7 +511,7 @@ pub(super) fn partition(
                     }
                     let constraint = violation.bound(left, right)?;
                     if let Bound::Finite { value, strict } = constraint {
-                        let mut outside = owner.copy_zone(&matching)?;
+                        let mut outside = matching.copied(owner)?;
                         let opposite = Bound::Finite {
                             value: owner.difference(&Integer::zero(), value)?,
                             strict: !strict,

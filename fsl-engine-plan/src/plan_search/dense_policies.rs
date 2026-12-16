@@ -154,15 +154,15 @@ pub(super) fn schedules<R, O: PlanOperations<R>>(
         cut,
     };
     let convert = |original| ops.timed_read_stop(original);
-    let mut schedules = Vec::new();
+    let mut dense_cells = Vec::new();
     owner
-        .reserve(&mut schedules, phases.len())
+        .reserve(&mut dense_cells, phases.len())
         .map_err(convert)?;
     for phase in phases {
-        schedules.push(Matrix::from_schedule(&mut owner, &phase).map_err(convert)?);
+        dense_cells.push(Matrix::from_schedule(&mut owner, &phase).map_err(convert)?);
     }
     let (admitted, rejected) =
-        partition(&mut owner, ops, rules, schedules, histories, state_limit)?;
+        partition(&mut owner, ops, rules, dense_cells, histories, state_limit)?;
     let mut schedules = Vec::new();
     let mut evidence = Vec::new();
     for (cell, rejects) in rejected

@@ -1042,15 +1042,26 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
 #[test]
 #[trace("FR-1012-AC-21")]
 fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
+    use fsl_eval::automaton::AutomatonError;
+
     let timed_forms = [
-        ("eventually[0 s,2 s] always[1 s,1 s] holds(c.done)", "on origin"),
-        ("once[1 s,2 s] eventually[0 s,1 s] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
+        (
+            "eventually[0 s,2 s] always[1 s,1 s] holds(c.done)",
+            "on origin",
+            Some(AutomatonError::RepeatedPunctualInterval),
+        ),
+        (
+            "once[1 s,2 s] eventually[0 s,1 s] holds(c.done)",
+            "on each (q: M::Machine) when (q.done)",
+            Some(AutomatonError::PastOverFuture),
+        ),
+        ("always[0 s,1 s] holds(c.done)", "on origin", None),
     ];
     for (time, forms) in [
         ("dense unit s", &timed_forms[..]),
         ("tick M::Machine::go period 2 s unit s", &timed_forms[1..]),
     ] {
-        for &(formula, activation) in forms {
+        for &(formula, activation, expected) in forms {
             for length in [0, 1] {
                 let (directory, unit, models, mut synthesis) =
                     timed_plan_request(GO_MODEL, formula, activation, 1);
@@ -1071,13 +1082,24 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
                     "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
                 }));
                 for (exit, document) in [from_source, from_package] {
-                    assert_eq!(exit, 21, "{time}, length {length}, {formula}: {document}");
-                    assert_eq!(document["code"], "unsupported_construct", "{document}");
-                    assert_eq!(document["cause"], "not-yet-implemented", "{document}");
-                    super::names(&document, "/request/synthesis/policy/0");
-                    assert!(document["synthesis"].is_null(), "{document}");
+                    let context = format!("{time}, length {length}, {formula}: {document}");
+                    if expected.is_some() {
+                        assert_eq!(exit, 21, "{context}");
+                        assert_eq!(document["code"], "unsupported_construct", "{context}");
+                        assert_eq!(document["cause"], "not-yet-implemented", "{context}");
+                        super::names(&document, "/request/synthesis/policy/0");
+                        assert!(document["synthesis"].is_null(), "{context}");
+                    } else {
+                        assert_eq!(exit, 10, "{context}");
+                        assert_eq!(document["synthesis"]["status"], "infeasible", "{context}");
+                        assert_eq!(
+                            document["synthesis"]["certificate"]["outcome"],
+                            "accepted",
+                            "{context}"
+                        );
+                    }
                 }
-                directly_check_excluded_policy(directory.path(), &unit, length, true);
+                directly_check_policy_admission(directory.path(), &unit, length, expected);
             }
         }
     }
@@ -1361,14 +1383,18 @@ fn dense_policy_requires_an_admitted_idle_tail_after_the_actual_final_state() {
     }
 }
 
-fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, length: u64, timed: bool) {
+fn directly_check_policy_admission(
+    directory: &std::path::Path,
+    unit: &str,
+    length: u64,
+    expected: Option<fsl_eval::automaton::AutomatonError>,
+) {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
-    use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::{Cancel, Meter, Origin, Role};
     use filament_semantic_value::{identity_limits::IdentityLimits, provenance::OccurrenceKey};
-    use fsl_eval::automaton::{AutomatonError, PolicyStateError};
+    use fsl_eval::automaton::PolicyStateError;
     use fsl_eval::simulation::model::{
         plan_ledger::PlanLedger, ExpansionLimits, ModelCheckInput, ModelSimulationRequest,
         PackageModelInput, PopulationUniverse, SubjectRunLimits,
@@ -1465,7 +1491,6 @@ fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, lengt
             cancel: &cancel, plan_value: None,
         })
     };
-    let expected = if timed { TemporalProfile::Timed } else { TemporalProfile::EventPositionFalseExtension };
     let source_policies = [source_policy];
     let package_policies = [(&policy.declaration, occurrence)];
     for with_policy in [false, true] {
@@ -1477,12 +1502,12 @@ fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, lengt
             policies: if with_policy { &package_policies } else { &[] },
         };
         for result in [check(&source_subject, &source), check(&package_subject, &packaged)] {
-            if with_policy {
+            if let Some(expected) = expected.filter(|_| with_policy) {
                 assert!(matches!(&result,
                     Err(PlanCertificateCheckStop::NativeFailure(original)) if matches!(original.as_ref(),
                         PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Automaton(
-                            AutomatonError::ProfileNotTranslated { profile }
-                        )) if *profile == expected
+                            error
+                        )) if *error == expected
                     )
                 ), "length {length}, expected {expected:?}: {result:?}");
             } else {

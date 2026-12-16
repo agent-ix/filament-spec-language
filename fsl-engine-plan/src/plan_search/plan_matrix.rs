@@ -353,17 +353,22 @@ impl PlanZones<'_, '_> {
         let (lower, open) = self.lower(&zone, 0, self.cut)?;
         let endpoint = self.ratio(&lower, &scale)?;
         if minimize_elapsed && self.cut != 0 {
-            self.fix_difference(&mut zone, 0, self.cut, &mut scale)?;
+            self.fix_dense_difference(&mut zone, 0, self.cut, &mut scale)?;
         }
         let mut delays = Vec::new();
         self.reserve(&mut delays, self.cut)?;
         for position in 1..=self.cut {
-            delays.push(self.fix_difference(&mut zone, position - 1, position, &mut scale)?);
+            delays.push(self.fix_dense_difference(
+                &mut zone,
+                position - 1,
+                position,
+                &mut scale,
+            )?);
         }
         Ok((delays, endpoint, !open))
     }
 
-    fn fix_difference(
+    fn fix_dense_difference(
         &mut self,
         zone: &mut Matrix,
         earlier: usize,

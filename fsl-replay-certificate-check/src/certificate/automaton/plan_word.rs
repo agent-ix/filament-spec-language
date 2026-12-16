@@ -152,6 +152,15 @@ pub(crate) fn admits(clause: &CheckedTemporalClause, timed: bool) -> bool {
         })
 }
 
+/// Check the tick fragment before any initial state reaches a policy word.
+pub(in crate::certificate) fn validate_ticks(
+    clause: &CheckedTemporalClause,
+    meter: &mut Meter,
+) -> Result<(), RuleStop> {
+    lower_plan(clause.formula(), false, meter)?;
+    Ok(())
+}
+
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Truth {
     False,

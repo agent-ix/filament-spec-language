@@ -2254,6 +2254,11 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                     system: self.system, cancel: &cancel, scale: &scale, cut: 0,
                 };
                 crate::certificate::automaton::dense_plan::validate(policy.clause(), &mut owner)?;
+            } else if policy.clause().profile() == TemporalProfile::Timed {
+                crate::certificate::automaton::plan_word::validate_ticks(
+                    policy.clause(),
+                    &mut self.system.evaluation_meter(),
+                )?;
             }
             let over = &policy.clause().over().1;
             let instances = if matches!(over, ValueType::Reference(_)) {

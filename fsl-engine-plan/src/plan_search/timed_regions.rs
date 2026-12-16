@@ -600,7 +600,7 @@ pub(super) fn native_regions<'a, 'state, 'policy>(
     timed: &TimedSystem<'_, '_>,
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
-    goals: &[(bool, Rational)],
+    goals: &'policy [(bool, Rational)],
     policy_bounds: impl Iterator<Item = &'policy Rational>,
 ) -> Result<Option<Regions>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
