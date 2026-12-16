@@ -54,7 +54,7 @@ use crate::model::domain_package::{
     ValueBoundRecord, ValueTypeRef, VariantRecord,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
-use crate::model::refusal::{IntakeLimit, MemberPath, MemberRoot};
+use crate::model::refusal::{IntakeLimit, MemberPath, MemberRoot, MemberSegment};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
@@ -5505,10 +5505,7 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
             true
         }
         ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
-            if member
-                .to_string()
-                .starts_with("TypeDefinition.relationships[")
-                && member.to_string().ends_with(".composite") =>
+            if is_inline_relationship_composite_member(member) =>
         {
             true
         }
@@ -5544,6 +5541,21 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
         }
         _ => false,
     }
+}
+
+/// The inline relationship ownership flag is a member-schema edge: identify
+/// its exact typed path without parsing the human-readable refusal spelling.
+#[ix_trace_rs::string_edge]
+fn is_inline_relationship_composite_member(member: &MemberPath) -> bool {
+    member.root() == MemberRoot::TypeDefinition
+        && matches!(
+            member.segments(),
+            [
+                MemberSegment::Name(array),
+                MemberSegment::Index(_),
+                MemberSegment::Name(field),
+            ] if array == "relationships" && field == "composite"
+        )
 }
 
 #[derive(Clone, Copy)]
@@ -5606,6 +5618,12 @@ fn validate_composite_cycles(
     type_positions: &HashMap<String, usize>,
 ) -> Option<ModelRefusal> {
     let types = document.get("types")?.as_array()?;
+    // Duplicate type identities remain owned by the existing conflicting
+    // binding admission boundary. The identity index is ambiguous in that
+    // case, so do not assign a composite edge to another raw declaration.
+    if type_positions.len() != types.len() {
+        return None;
+    }
     let edge_count = records.iter().try_fold(0usize, |count, record| {
         let is_edge = matches!(record, DomainPackageRecord::Relationship(value) if value.composite && value.declared_at.is_some());
         if is_edge { count.checked_add(1) } else { Some(count) }

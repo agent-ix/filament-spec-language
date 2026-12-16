@@ -1958,6 +1958,123 @@ fn composite_self_cycle_with_prior_members(package_identity: &str) -> ModelPacka
     ModelPackageDocument::from_value(document)
 }
 
+fn duplicate_composite_owner_document(
+    package_identity: &str,
+    second_relationship: bool,
+) -> ModelPackageDocument {
+    let owner = format!("ix://{package_identity}/C0");
+    let relationship = |verb: &str, source: &str, line: u64| {
+        serde_json::json!({
+            "category": "structural",
+            "composite": true,
+            "direction": "source-to-target",
+            "identity": format!("ix://{package_identity}/relationship/C0-{verb}-C0"),
+            "origin": {"source": {
+                "sourceIdentity": source,
+                "path": "orders.md",
+                "startLine": line,
+                "startColumn": 5,
+            }},
+            "sourceEnd": {
+                "role": "has",
+                "type": owner,
+                "multiplicity": {"lower": 0, "ordered": false, "unique": false},
+            },
+            "targetEnd": {
+                "role": "part_of",
+                "type": owner,
+                "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+            },
+        })
+    };
+    let kind = serde_json::json!({"module": package_identity, "name": "object_type"});
+    let declaration = |relationships: Value| {
+        wire_type(
+            &owner,
+            kind.clone(),
+            serde_json::json!({
+                "supertypes": [],
+                "fields": [],
+                "operations": [],
+                "relationships": relationships,
+            }),
+        )
+    };
+    let first = relationship("has", "ix://acme/orders/first-source", 11);
+    let second = relationship("owns", "ix://acme/orders/second-source", 22);
+    let types = serde_json::json!([
+        declaration(serde_json::json!([first])),
+        declaration(if second_relationship {
+            serde_json::json!([second])
+        } else {
+            serde_json::json!([])
+        }),
+    ]);
+    ModelPackageDocument::from_value(wire_envelope(
+        package_identity,
+        serde_json::json!([wire_construct(
+            package_identity,
+            "object_type",
+            meaning::OBJECT_TYPE,
+            serde_json::json!({}),
+        )]),
+        types,
+    ))
+}
+
+fn assert_duplicate_type_binding(package: DomainPackage, identity: &str) {
+    let Err(fsl_semantics::model::admitted::AdmitFailure::Refused(refusals)) =
+        fsl_semantics::model::admitted::AdmittedModelPackage::admit(package, &mut default_meter())
+    else {
+        panic!("duplicate type identities retain the admitted-package duplicate refusal");
+    };
+    assert_eq!(refusals.len(), 1, "{refusals:?}");
+    assert_eq!(refusals[0].code, Code::InvalidModelBinding);
+    assert!(matches!(
+        &refusals[0].cause,
+        fsl_semantics::model::refusal::ModelRefusalCause::ConflictingBinding { key, .. }
+            if key.node == identity
+    ));
+    assert_eq!(
+        refusals[0].detail,
+        format!("{identity} is declared more than once")
+    );
+}
+
+/// Duplicate type identities are refused by admitted-package binding. They
+/// must not make either neutral reader assign a cycle edge to the last raw
+/// declaration: that yields a wrong origin when both slots exist and panics
+/// when the last declaration has no matching slot.
+#[trace("TC-731", "FR-260-AC-3")]
+#[test]
+fn duplicate_type_identities_keep_the_existing_conflicting_binding_boundary() {
+    let package_identity = "acme/orders";
+    let identity = format!("ix://{package_identity}/C0");
+    for second_relationship in [false, true] {
+        let document = duplicate_composite_owner_document(package_identity, second_relationship);
+        let records = read_records(package_identity, &document)
+            .expect("ambiguous type identities do not enter composite-cycle traversal");
+        assert_duplicate_type_binding(
+            DomainPackage::new(
+                DomainPackageRef {
+                    identity: package_identity.to_owned(),
+                },
+                records,
+            ),
+            &identity,
+        );
+
+        let package = read_domain_package(
+            DomainPackageRef {
+                identity: package_identity.to_owned(),
+            },
+            &document,
+        )
+        .expect("the package reader leaves duplicate binding to admitted-package intake");
+        assert_duplicate_type_binding(package, &identity);
+    }
+}
+
 fn malformed_composite_document(
     package_identity: &str,
     composite: Option<Value>,
