@@ -2097,6 +2097,11 @@ fn native_plan_world_with_clock(
     .expect("the authored native model source admits");
     let packages = fsl_model_intake::package_input_from_sources([("test/native-plan", &source)])
         .expect("the authored model compiles without modifying emitted JSON");
+    let profiles = if profile_and_clock.1 == "model-time" {
+        "profile planProfile = \"filament.temporal.complete/v1\";"
+    } else {
+        ""
+    };
     World::with_profiles(
         Domain {
             package: "test/native-plan",
@@ -2112,7 +2117,7 @@ fn native_plan_world_with_clock(
         },
         contracts,
         profile_and_clock.0,
-        "",
+        profiles,
         profile_and_clock.1,
         clauses,
         start,
@@ -6493,9 +6498,10 @@ fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
         (0, tick_source, tick, "on origin", "eventually[2 ms,2 ms] holds(c.number = 0)"),
         (1, tick_source, tick, "on each (q: M::Counter) when (q.number >= 0)", "eventually(0 ms,2 ms] holds(c.number >= 0)"),
     ] {
+        let synthesis_profile = if time.is_empty() { "v" } else { "planProfile" };
         let world = native_plan_world_with_clock(
             POLICY_DIAMOND_MODEL,
-            &format!("{time} type Lengths = Int[{length},{length}]; synthesis Reach using v grammar M::Counter domain Lengths satisfies {{ true }};"),
+            &format!("{time} type Lengths = Int[{length},{length}]; synthesis Reach using {synthesis_profile} grammar M::Counter domain Lengths satisfies {{ true }};"),
             clock,
             &[model_world::Clause { activation, formula }],
             &[("c", json!({"number":{"integer":"0"}}))],
@@ -6561,7 +6567,7 @@ fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
     ] {
         let world = native_plan_world_with_clock(
             POLICY_DIAMOND_MODEL,
-            "dimension Time; unit ms : Time = rational(1,1); unit half : Time = rational(1,2) * ms; time M dense unit ms; type Lengths = Int[0,0]; synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };",
+            "dimension Time; unit ms : Time = rational(1,1); unit half : Time = rational(1,2) * ms; time M dense unit ms; type Lengths = Int[0,0]; synthesis Reach using planProfile grammar M::Counter domain Lengths satisfies { true };",
             clock,
             &[model_world::Clause { activation: "on origin", formula }],
             &[("c", json!({"number":{"integer":"0"}}))],
@@ -6624,7 +6630,7 @@ fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
 fn an_unbounded_dense_source_window_holds_on_every_divergent_tail() {
     let world = native_plan_world_with_clock(
         POLICY_DIAMOND_MODEL,
-        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms; type Lengths = Int[0,0]; synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };",
+        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms; type Lengths = Int[0,0]; synthesis Reach using planProfile grammar M::Counter domain Lengths satisfies { true };",
         ("filament.temporal.timed/v1", "model-time"),
         &[model_world::Clause {
             activation: "on origin",
