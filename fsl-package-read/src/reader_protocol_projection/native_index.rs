@@ -58,6 +58,39 @@ use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTy
 use std::cell::RefCell;
 
 pub(crate) trait NativeLookup: NativeTypeProvision {
+    fn text(&self, value: &str) -> Result<String, TypeError>;
+    fn text_literal(
+        &self,
+        value: &str,
+        ty: &filament_exact::TextType,
+    ) -> Result<Option<filament_exact::Text>, TypeError>;
+    fn json_object_literal(
+        &self,
+        value: &str,
+    ) -> Result<Option<filament_exact::JsonObject>, TypeError>;
+    fn binders<'p>(
+        &self,
+        package: &'p CheckedPackageV2,
+        scope: &CheckedTerm,
+        name: Option<&str>,
+    ) -> Result<Vec<&'p CheckedSemanticNodeV2>, BuildError>;
+    fn references<'p>(&self, term: &'p CheckedTerm) -> Result<Vec<&'p CheckedNodeId>, TypeError>;
+    fn rational(
+        &self,
+        numerator: &filament_exact::Integer,
+        denominator: &filament_exact::Integer,
+    ) -> Result<Option<filament_exact::Rational>, TypeError>;
+    fn compare_keys(
+        &self,
+        left: &NodeKey,
+        right: &NodeKey,
+    ) -> Result<std::cmp::Ordering, TypeError>;
+    fn admit_type_copy(&self, value: &ValueType) -> Result<(), TypeError>;
+    fn admit_key_copy(&self, value: &NodeKey) -> Result<(), TypeError>;
+    fn admit_unit_copy(&self, value: &filament_exact::UnitId) -> Result<(), TypeError>;
+    fn admit_integer_copy(&self, value: &filament_exact::Integer) -> Result<(), TypeError>;
+    fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, TypeError>;
+    fn codec_failure(&self, original: WireGraphPreparationError) -> TypeError;
     fn take_failure(&self) -> Option<InputPreparationFailure>;
     fn entries<'p>(
         &self,
@@ -124,6 +157,154 @@ impl InputLoan for LookupPreparation<'_, '_, '_> {
 }
 
 impl NativeLookup for LookupPreparation<'_, '_, '_> {
+    #[implements("FR-752-AC-26")]
+    fn text(&self, value: &str) -> Result<String, TypeError> {
+        self.work(value.len())?;
+        self.storage(1, value.len())?;
+        self.permit(value.len())?;
+        let mut result = String::new();
+        self.allocation(result.try_reserve_exact(value.len()))?;
+        result.push_str(value);
+        Ok(result)
+    }
+    #[implements("FR-752-AC-26")]
+    fn binders<'p>(
+        &self,
+        package: &'p CheckedPackageV2,
+        scope: &CheckedTerm,
+        name: Option<&str>,
+    ) -> Result<Vec<&'p CheckedSemanticNodeV2>, BuildError> {
+        let mut found = Vec::new();
+        crate::introduced_binders::reach_term_input(
+            &mut |id| self.node(package, id).map_err(BuildError::from),
+            scope,
+            name,
+            &mut |node| {
+                if let Some(wanted) = name {
+                    self.work(1).map_err(BuildError::from)?;
+                    let Some(actual) = parameter_name(&node.body) else {
+                        return Ok(());
+                    };
+                    self.work(actual.len()).map_err(BuildError::from)?;
+                    self.work(wanted.len()).map_err(BuildError::from)?;
+                    if actual != wanted {
+                        return Ok(());
+                    }
+                }
+                MapFunding::Native(self).room(&mut found)?;
+                found.push(node);
+                Ok(())
+            },
+            self,
+        )?;
+        Ok(found)
+    }
+    #[implements("FR-752-AC-26")]
+    fn references<'p>(&self, term: &'p CheckedTerm) -> Result<Vec<&'p CheckedNodeId>, TypeError> {
+        self.types().apply(|input| {
+            let mut references = Vec::new();
+            term.visit_reference_targets_with_budget(
+                &mut ReferenceFunding(input),
+                body_locus(),
+                |id, funding| {
+                    room(&mut references, funding.0)?;
+                    references.push(id);
+                    Ok(())
+                },
+            )
+            .map_err(|original| match original {
+                filament_contract_model::CheckedReferenceTraversalError::Budget(original) => {
+                    original
+                }
+                filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                    requested,
+                } => InputPreparationFailure::Codec(WireGraphPreparationError::References(
+                    filament_contract_model::CheckedReferenceTraversalError::Allocation {
+                        requested,
+                    },
+                )),
+            })?;
+            Ok(references)
+        })
+    }
+    #[implements("FR-752-AC-26")]
+    fn rational(
+        &self,
+        numerator: &filament_exact::Integer,
+        denominator: &filament_exact::Integer,
+    ) -> Result<Option<filament_exact::Rational>, TypeError> {
+        self.types()
+            .apply(|input| input.rational(numerator, denominator))
+    }
+    #[implements("FR-752-AC-26")]
+    fn text_literal(
+        &self,
+        value: &str,
+        ty: &filament_exact::TextType,
+    ) -> Result<Option<filament_exact::Text>, TypeError> {
+        self.types()
+            .apply(|input| {
+                input.value_with_funding(|mut before| {
+                    filament_exact::text_from_str_with_funding(value, ty, &mut before)
+                })
+            })
+            .map(filament_exact::Outcome::completed)
+    }
+    #[implements("FR-752-AC-26")]
+    fn json_object_literal(
+        &self,
+        value: &str,
+    ) -> Result<Option<filament_exact::JsonObject>, TypeError> {
+        self.types()
+            .apply(|input| {
+                input.value_with_funding(|mut before| {
+                    filament_exact::JsonObject::from_json_text_with_funding(value, &mut before)
+                })
+            })
+            .map(Result::ok)
+    }
+    #[implements("FR-752-AC-26")]
+    fn compare_keys(
+        &self,
+        left: &NodeKey,
+        right: &NodeKey,
+    ) -> Result<std::cmp::Ordering, TypeError> {
+        self.types().apply(|input| {
+            crate::wire_id::compare_node_keys_native(left, right, input).map_err(Into::into)
+        })
+    }
+    #[implements("FR-752-AC-26")]
+    fn admit_type_copy(&self, value: &ValueType) -> Result<(), TypeError> {
+        self.types().rows(|rows| {
+            fsl_package_base::internal::native_row::value_type(rows, body_locus(), value)
+        })
+    }
+    #[implements("FR-752-AC-26")]
+    fn admit_key_copy(&self, _value: &NodeKey) -> Result<(), TypeError> {
+        self.types().work(1)?;
+        self.types().storage(1, std::mem::size_of::<NodeKey>())
+    }
+    #[implements("FR-752-AC-26")]
+    fn admit_unit_copy(&self, value: &filament_exact::UnitId) -> Result<(), TypeError> {
+        self.types()
+            .rows(|rows| fsl_package_base::internal::native_row::unit(rows, body_locus(), value))
+    }
+    #[implements("FR-752-AC-26")]
+    fn admit_integer_copy(&self, value: &filament_exact::Integer) -> Result<(), TypeError> {
+        self.types()
+            .rows(|rows| fsl_package_base::internal::native_row::integer(rows, body_locus(), value))
+    }
+    #[implements("FR-752-AC-26")]
+    fn copy_id(&self, original: &CheckedNodeId) -> Result<CheckedNodeId, TypeError> {
+        self.types().copy_id(original)
+    }
+
+    #[implements("FR-752-AC-26")]
+    fn codec_failure(&self, original: WireGraphPreparationError) -> TypeError {
+        self.types()
+            .apply::<()>(|_| Err(original.into()))
+            .expect_err("codec failure is retained")
+    }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn take_failure(&self) -> Option<InputPreparationFailure> {
         LookupPreparation::take_failure(self)
@@ -242,14 +423,19 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
                     preparation
                         .work(name.len() as u128 + declaration.qualified_name[0].len() as u128)?;
                     if declaration.qualified_name[0].as_ref() == name
-                        && admitted.node_kind_with_budget(
-                            &node.node_id,
-                            preparation,
-                            NativeJoinLocus {
-                                source: NativeJoinLocusSource::Package,
-                                form: "probability-expression-index",
-                            },
-                        )? == Some(CheckedNodeKind::Function(FunctionForm::PureFunction))
+                        && matches!(
+                            admitted.node_kind_with_budget(
+                                &node.node_id,
+                                preparation,
+                                NativeJoinLocus {
+                                    source: NativeJoinLocusSource::Package,
+                                    form: "probability-expression-index",
+                                },
+                            )?,
+                            Some(CheckedNodeKind::Function(
+                                FunctionForm::PureFunction | FunctionForm::Predicate
+                            ))
+                        )
                     {
                         let earlier = match selected {
                             Some(original) => crate::wire_id::compare_node_ids_native(
@@ -272,6 +458,22 @@ impl NativeLookup for LookupPreparation<'_, '_, '_> {
             })
             .ok()
             .flatten()
+    }
+}
+
+fn body_locus() -> NativeJoinLocus {
+    NativeJoinLocus {
+        source: NativeJoinLocusSource::Package,
+        form: "callable-body-read",
+    }
+}
+
+struct ReferenceFunding<'a, 'budget>(&'a mut InputPreparation<'budget>);
+impl CheckedTraversalBudget for ReferenceFunding<'_, '_> {
+    type Error = InputPreparationFailure;
+    #[implements("FR-752-AC-26")]
+    fn charge(&mut self, event: CheckedTraversalCharge) -> Result<(), Self::Error> {
+        self.0.charge(event).map_err(Into::into)
     }
 }
 

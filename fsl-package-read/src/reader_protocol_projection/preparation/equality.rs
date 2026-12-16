@@ -23,6 +23,8 @@ enum Seen<'id> {
 
 struct Admission<'a> {
     caller: Option<&'a mut dyn IntegerDecimalBudget>,
+    native: Option<&'a dyn super::super::native_index::NativeLookup>,
+    failure: Option<BuildError>,
 }
 
 #[implements("FR-226-AC-13")]
@@ -43,8 +45,20 @@ fn push<'id>(
 }
 
 impl Admission<'_> {
+    #[implements("FR-752-AC-26")]
+    fn retain_failure(&mut self, original: BuildError) -> WireGraphPreparationError {
+        if self.failure.is_none() {
+            self.failure = Some(original);
+        }
+        WireGraphPreparationError::Denied
+    }
     #[implements("FR-226-AC-13")]
     fn work(&mut self, units: usize) -> Result<(), WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            native
+                .work(units)
+                .map_err(|original| self.retain_failure(original.into()))?;
+        }
         if let Some(caller) = &mut self.caller {
             caller
                 .work(u64::try_from(units).map_err(|_| WireGraphPreparationError::SizeOverflow)?)
@@ -58,6 +72,17 @@ impl Admission<'_> {
         values: &mut Vec<&'id CheckedNodeId>,
         id: &'id CheckedNodeId,
     ) -> Result<(), WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            let funding = super::map_funding::MapFunding::Native(native);
+            funding
+                .work(1)
+                .map_err(|original| self.retain_failure(original))?;
+            funding
+                .room(values)
+                .map_err(|original| self.retain_failure(original))?;
+            values.push(id);
+            return Ok(());
+        }
         match &mut self.caller {
             None => {
                 values.push(id);
@@ -76,6 +101,22 @@ impl Admission<'_> {
         match seen {
             Seen::Existing(seen) => Ok(seen.insert(id.clone())),
             Seen::Caller(seen) => {
+                if let Some(native) = self.native {
+                    for held in seen.iter() {
+                        native
+                            .work(1)
+                            .map_err(|original| self.retain_failure(original.into()))?;
+                        if native
+                            .compare_ids(held, id)
+                            .map_err(|original| self.retain_failure(original.into()))?
+                            .is_eq()
+                        {
+                            return Ok(false);
+                        }
+                    }
+                    self.push(seen, id)?;
+                    return Ok(true);
+                }
                 let Some(caller) = &mut self.caller else {
                     unreachable!("a paid seen list retains its caller");
                 };
@@ -98,6 +139,11 @@ impl Admission<'_> {
         index: &WireIndex<'wire>,
         id: &CheckedNodeId,
     ) -> Result<Option<&'wire CheckedSemanticNodeV2>, WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            return native
+                .node(index.admitted, id)
+                .map_err(|original| self.retain_failure(original.into()));
+        }
         let Some(caller) = &mut self.caller else {
             return Ok(index.node(id));
         };
@@ -118,6 +164,15 @@ impl Admission<'_> {
         term: &'term CheckedTerm,
         pending: &mut Vec<&'term CheckedNodeId>,
     ) -> Result<(), WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            for id in native
+                .references(term)
+                .map_err(|original| self.retain_failure(original.into()))?
+            {
+                self.push(pending, id)?;
+            }
+            return Ok(());
+        }
         match &mut self.caller {
             None => {
                 pending.extend(term.reference_targets());
@@ -170,6 +225,13 @@ impl Admission<'_> {
         index: &WireIndex<'_>,
         id: &CheckedNodeId,
     ) -> Result<Option<EqualityWitnessRefusal>, WireGraphPreparationError> {
+        if self.native.is_some() {
+            return match index.equality_decision_ref_using(id, None) {
+                Ok(_) => Ok(None),
+                Err(BuildError::Equality(original)) => Ok(Some(original)),
+                Err(original) => Err(self.retain_failure(original)),
+            };
+        }
         let Some(caller) = &mut self.caller else {
             return Ok(match index.equality_decision_ref_using(id, None) {
                 Err(BuildError::Equality(refusal)) => Some(refusal),
@@ -195,8 +257,16 @@ pub(in crate::reader_protocol_projection) fn refusal_existing(
     index: &WireIndex<'_>,
     root: &CheckedNodeId,
 ) -> Option<EqualityWitnessRefusal> {
-    refusal_using(index, root, &mut Admission { caller: None })
-        .expect("the ordinary equality precheck has no caller-admission failure")
+    refusal_using(
+        index,
+        root,
+        &mut Admission {
+            caller: None,
+            native: None,
+            failure: None,
+        },
+    )
+    .expect("the ordinary equality precheck has no caller-admission failure")
 }
 
 #[implements("FR-226-AC-13")]
@@ -210,6 +280,8 @@ pub(in crate::reader_protocol_projection) fn refusal_with(
         root,
         &mut Admission {
             caller: Some(caller),
+            native: None,
+            failure: None,
         },
     )
 }
@@ -226,7 +298,7 @@ fn refusal_using<'walk, 'wire: 'walk>(
     root: &'walk CheckedNodeId,
     admission: &mut Admission<'_>,
 ) -> Result<Option<EqualityWitnessRefusal>, WireGraphPreparationError> {
-    let mut seen = if admission.caller.is_some() {
+    let mut seen = if admission.caller.is_some() || admission.native.is_some() {
         Seen::Caller(Vec::new())
     } else {
         Seen::Existing(BTreeSet::new())
@@ -263,6 +335,30 @@ fn refusal_using<'walk, 'wire: 'walk>(
         }
     }
     Ok(first)
+}
+
+#[implements("FR-752-AC-26")]
+pub(in crate::reader_protocol_projection) fn refusal_native(
+    index: &WireIndex<'_>,
+    root: &CheckedNodeId,
+    native: &dyn super::super::native_index::NativeLookup,
+) -> Result<Option<EqualityWitnessRefusal>, BuildError> {
+    let mut admission = Admission {
+        caller: None,
+        native: Some(native),
+        failure: None,
+    };
+    let result = refusal_using(index, root, &mut admission);
+    if let Some(original) = admission.failure {
+        return Err(original);
+    }
+    result.map_err(|original| {
+        if matches!(original, WireGraphPreparationError::Denied) {
+            BuildError::Preparation
+        } else {
+            native.codec_failure(original).into()
+        }
+    })
 }
 
 #[cfg(test)]

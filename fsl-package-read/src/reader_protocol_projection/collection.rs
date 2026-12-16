@@ -59,13 +59,9 @@ impl ReaderBuilder<'_, '_> {
         let slot = self.next_slot(context, locals)?;
         let binder = self.binder_of(id, name.as_ref(), value, slot, context)?;
         let source = self.project_argument(id, source_term, context, locals)?;
-        let mut body_locals = locals
-            .copy(self.preparation)
-            .map_err(|_| BuildError::Preparation)?;
+        let mut body_locals = locals.copy(self.map_funding())?;
         if let Some(binder) = binder {
-            body_locals
-                .insert(0, binder, slot, self.preparation)
-                .map_err(|_| BuildError::Preparation)?;
+            body_locals.insert(0, binder, slot, self.map_funding())?;
         }
         let body = self.project_argument(id, value, context, &body_locals)?;
         let children = self.copy_indices(&[source, body])?;
@@ -168,18 +164,14 @@ impl ReaderBuilder<'_, '_> {
         let binder = accumulator
             .checked_add(1)
             .ok_or_else(|| fault("reader-fold-binder-fits"))?;
-        let mut scope = locals
-            .copy(self.preparation)
-            .map_err(|_| BuildError::Preparation)?;
+        let mut scope = locals.copy(self.map_funding())?;
         // The single-binder cache is keyed by application, so look up each name separately.
         for (name, slot) in [(outer, accumulator), (inner, binder)] {
             let filament_contract_model::CheckedBindingNameKind::Other(_) = name.kind() else {
                 return Err(fault("reader-fold-uses-named-bindings").into());
             };
             if let Some(node) = self.binder_node(name.as_ref(), step, slot, context)? {
-                scope
-                    .insert(0, node, slot, self.preparation)
-                    .map_err(|_| BuildError::Preparation)?;
+                scope.insert(0, node, slot, self.map_funding())?;
             }
         }
         self.grow_frame(
