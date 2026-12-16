@@ -228,9 +228,7 @@ fn owning_world_uses_the_cumulative_native_work_budget() {
     let mut first_denial = NativeJoinBudget::new(0, 1_000_000);
     assert!(matches!(
         bare.world_with_native_budget(&mut first_denial),
-        Err(BareSelectionFailure::NativeJoin(
-            crate::NativeJoinFailure::Limit(_)
-        ))
+        Err(BareSelectionFailure::NativeJoin(failure)) if failure.limit().is_some()
     ));
     assert_eq!(first_denial.consumed().work, 0);
     assert_eq!(
@@ -251,9 +249,7 @@ fn owning_world_uses_the_cumulative_native_work_budget() {
     crate::native_row::work(&mut later_denial, locus, 1).expect("the prior phase is admitted");
     assert!(matches!(
         bare.world_with_native_budget(&mut later_denial),
-        Err(BareSelectionFailure::NativeJoin(
-            crate::NativeJoinFailure::Limit(_)
-        ))
+        Err(BareSelectionFailure::NativeJoin(failure)) if failure.limit().is_some()
     ));
     assert!(later_denial.consumed().work >= 1);
     assert_eq!(

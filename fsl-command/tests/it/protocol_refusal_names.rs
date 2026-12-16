@@ -14,6 +14,128 @@ use ix_trace_rs::trace;
 use serde_json::Value;
 
 #[test]
+#[trace("FR-895-AC-57", "FR-531-AC-30")]
+fn recording_latched_native_denial_performs_no_allocation_or_new_charge() {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+    use fsl_analyze::protocol_analysis::recording::RecordingAllowanceProbe;
+    use fsl_foundation::Setting;
+    use fsl_package_base::{NativeJoinCause, NativeJoinFailure, NativeRowError};
+    use std::error::Error;
+
+    let _ = allocation_counter::measure(|| {});
+    let mut measured_totals = [(0, 0); 2];
+    for (index, (kind, paid, attempt, later_kind)) in [
+        (
+            NativeJoinChargeKind::Work,
+            2,
+            2,
+            NativeJoinChargeKind::Storage,
+        ),
+        (
+            NativeJoinChargeKind::Storage,
+            5,
+            3,
+            NativeJoinChargeKind::Work,
+        ),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let probe = RecordingAllowanceProbe::new(3, 7);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(7),
+            form: "recording-package-metadata",
+        };
+        probe.charge(kind, paid, locus).unwrap();
+        let first = probe.charge(kind, attempt, locus).unwrap_err();
+        let before = probe.snapshot();
+        assert_eq!(before.first_denial.unwrap().kind, kind);
+        assert_eq!(before.first_denial.unwrap().amount, attempt);
+        assert_eq!(before.first_denial_locus, Some(locus));
+        assert_eq!(
+            (before.work_consumed, before.storage_consumed),
+            match kind {
+                NativeJoinChargeKind::Work => (2, 0),
+                NativeJoinChargeKind::Storage => (0, 5),
+            }
+        );
+
+        let (setting, bound, actual, cause) = match kind {
+            NativeJoinChargeKind::Work => (Setting::I2WorkUnits, 3, 4, "work-budget-exceeded"),
+            NativeJoinChargeKind::Storage => (
+                Setting::I2NativeJoinStorage,
+                7,
+                8,
+                "logical-storage-exceeded",
+            ),
+        };
+        assert!(first.is_limit());
+        assert_eq!(first.code().code(), "stage_limit_exceeded");
+        let native = first.native_join().expect("first native budget refusal");
+        assert_eq!(native.setting(), Some(setting));
+        let limit = native
+            .limit()
+            .expect("first refusal has a stage diagnostic");
+        assert_eq!(limit.setting(), setting);
+        assert_eq!(limit.configured_bound(), bound);
+        assert_eq!(limit.actual(), actual);
+        assert_eq!(
+            limit.catalog_code(),
+            CatalogCode::new("stage_limit_exceeded", cause)
+        );
+        let source = first
+            .source()
+            .and_then(|source| source.downcast_ref::<NativeJoinFailure>())
+            .expect("first refusal keeps its concrete native source");
+        assert!(std::ptr::eq(source, native));
+        let row = source
+            .source()
+            .and_then(|source| source.downcast_ref::<NativeRowError>())
+            .expect("first refusal keeps its concrete row source");
+        let NativeJoinCause::Rows(retained_row) = native.native() else {
+            panic!("first refusal exposes the original native row");
+        };
+        assert!(std::ptr::eq(row, retained_row));
+        assert_eq!(row.denied(), before.first_denial);
+        assert_eq!(row.configured_bound(), Some(bound));
+        assert_eq!(row.locus(), Some(locus));
+
+        let mut later = None;
+        let measured = allocation_counter::measure(|| {
+            later = Some(probe.charge(
+                later_kind,
+                999,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::AdapterRow(99),
+                    form: "later-refused-copy",
+                },
+            ));
+        });
+        let later = later.unwrap().unwrap_err();
+        assert_eq!(
+            probe.snapshot(),
+            before,
+            "latched denial changes no ledger state"
+        );
+        assert_eq!(later, first, "later charge retains the first typed stop");
+        assert_eq!(later.native_join(), first.native_join());
+        let original_source = later
+            .source()
+            .unwrap()
+            .downcast_ref::<fsl_package_base::NativeJoinFailure>()
+            .expect("latched denial keeps its concrete native owner source");
+        assert!(std::ptr::eq(original_source, later.native_join().unwrap()));
+        measured_totals[index] = (measured.count_total, measured.bytes_total);
+    }
+    assert_eq!(
+        measured_totals,
+        [(0, 0), (0, 0)],
+        "work then storage latched denials must allocate nothing (count, bytes)"
+    );
+}
+
+#[test]
 #[trace("FR-895-AC-57")]
 fn recording_latched_refusal_carrier_performs_no_allocation_or_new_charge() {
     use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
@@ -99,6 +221,43 @@ fn recording_latched_refusal_carrier_performs_no_allocation_or_new_charge() {
         [(0, 0), (0, 0)],
         "work then storage refusal carrier construction must allocate nothing (count, bytes)"
     );
+}
+
+#[test]
+#[trace("FR-895-AC-57")]
+fn recording_poisoned_original_budget_returns_static_fault_without_allocation() {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_analyze::protocol_analysis::recording::RecordingAllowanceProbe;
+    use std::error::Error;
+
+    let probe = RecordingAllowanceProbe::new(3, 7);
+    let locus = NativeJoinLocus {
+        source: NativeJoinLocusSource::AdapterRow(7),
+        form: "recording-package-metadata",
+    };
+    probe.charge(NativeJoinChargeKind::Work, 2, locus).unwrap();
+    probe.poison();
+    let _ = allocation_counter::measure(|| {});
+
+    let mut stopped = None;
+    let measured = allocation_counter::measure(|| {
+        stopped = Some(probe.charge(NativeJoinChargeKind::Work, 1, locus));
+    });
+    let refusal = stopped.unwrap().unwrap_err();
+    assert!(refusal.is_fault());
+    assert_eq!(
+        refusal.code(),
+        CatalogCode::new("runtime_invariant", "established-invariant-broken")
+    );
+    assert_eq!(refusal.cause(), "recording-package-original-budget");
+    assert_eq!(
+        refusal.to_string(),
+        "runtime_invariant/established-invariant-broken: original native-join allowance is unavailable"
+    );
+    assert!(refusal.source().is_none());
+    assert!(!refusal.header_admitted());
+    assert_eq!((measured.count_total, measured.bytes_total), (0, 0));
 }
 
 /// The spine-model unit with the protocol profile and `run` as the body of

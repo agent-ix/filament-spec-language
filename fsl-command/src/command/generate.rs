@@ -782,7 +782,7 @@ impl GeneratePackageItemError {
             Self::CompositionAllocation(_) | Self::FairnessAllocation(_)
         ) || matches!(
             native_join.map(fsl_package_base::NativeJoinFailure::native),
-            Some(fsl_package_base::NativeJoinFailure::SourceEnum(
+            Some(fsl_package_base::NativeJoinCause::SourceEnum(
                 fsl_package_base::SourceEnumCatalogError::Allocation,
             ))
         );
