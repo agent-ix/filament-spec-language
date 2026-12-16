@@ -829,6 +829,7 @@ fn source_failure(
 /// failures (FSpec FR-650), and other search failures remain invariant faults.
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-1012-AC-19")]
 fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
     use fsl_eval::{
         automaton::{AutomatonError, PolicyStateError},

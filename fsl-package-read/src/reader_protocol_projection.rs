@@ -5720,6 +5720,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     /// model object read through `model.deref` (FR-107's charged read).
     #[implements("FR-531-AC-64", "FR-531-AC-65")]
     #[implements("FR-752-AC-26")]
+    #[implements("FR-390-AC-18", "FR-1012-AC-18")]
     fn projection(
         &mut self,
         id: &CheckedNodeId,
@@ -6006,6 +6007,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         ))
     }
 
+    #[implements("FR-390-AC-18", "FR-1012-AC-18")]
     fn source_record_presence(
         &self,
         use_node: &CheckedNodeId,

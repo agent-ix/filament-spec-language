@@ -1171,6 +1171,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     #[implements("FR-262-AC-14")]
     #[implements("FR-090-AC-27")]
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    #[implements("FR-1012-AC-19")]
     fn actions_at(
         &mut self,
         state: &ModelSimState,
