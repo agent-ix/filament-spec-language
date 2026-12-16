@@ -122,6 +122,7 @@ impl BarePackage<'_> {
 
     /// Identify the selected native domain view by its authenticated object identity.
     /// The selected views are the original owners retained by model admission.
+    #[implements("FR-1012-AC-15", "FR-940-AC-67")]
     pub fn plan_model_view<'a>(
         &self,
         synthesis: &BareSynthesis,
@@ -162,6 +163,7 @@ impl BarePackage<'_> {
     }
 
     /// Admit the existing checked metadata through S3 on the original native input.
+    #[implements("FR-1012-AC-15", "FR-1012-AC-18")]
     #[allow(clippy::too_many_arguments)]
     pub fn admit_plan_shape(
         &self,

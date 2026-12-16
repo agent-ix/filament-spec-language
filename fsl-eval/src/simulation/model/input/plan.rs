@@ -43,6 +43,7 @@ impl PackageModelInput<'_> {
     }
 
     /// Select the actual retained world that declares the plan's grammar.
+    #[implements("FR-1012-AC-15", "FR-940-AC-67")]
     pub fn plan_view(
         &self,
         projected: &fsl_package_read::BareSynthesis,
@@ -100,6 +101,7 @@ impl PackageModelInput<'_> {
     }
 
     /// Admit source-free shape metadata on the original native preparation ledger.
+    #[implements("FR-1012-AC-15", "FR-1012-AC-18")]
     pub fn admit_plan_shape(
         &self,
         projected: &fsl_package_read::BareSynthesis,

@@ -533,6 +533,7 @@ impl<'a> CheckedPlanReader<'a> {
 
 impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
     /// Bind the original projected terms, independently admitted shape and native model.
+    #[implements("FR-1012-AC-15", "FR-1012-AC-18")]
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn in_package(
         input: &'a fsl_eval::simulation::model::PackageModelInput<'a>,

@@ -505,6 +505,7 @@ impl CheckedPackage {
     }
 
     /// Whether both original expression bodies belong to one plan of this package.
+    #[implements("FR-060-AC-14", "FSpec-FR-802-AC-7")]
     pub fn owns_source_plan_terms(
         &self,
         goal: &filament_checked::CheckedBody,
