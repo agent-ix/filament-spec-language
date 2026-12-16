@@ -5,7 +5,6 @@
 
 use filament_semantic_value::catalog::{Category, InternalFault};
 use fsl_foundation::BackendId;
-use fsl_replay::settle::plugin_counterexample_record;
 use fsl_replay::{
     read_backend_provider_envelope, BackendProviderSource, CallSiteRefusal, DeclineCode,
     EvaluatedValue, InconclusiveCause, InputArmResult, ProofRefusalCause, ReplayRefusal,
@@ -357,98 +356,6 @@ fn a_call_site_fault_built_through_the_facade_settles_failed() {
     assert_eq!(settled.category(), Category::InternalFailure);
 }
 
-fn input_replay(replayed: Category, value: Option<EvaluatedValue>) -> ReplayResult {
-    ReplayResult::Input(InputArmResult::settle(
-        ReplayResultVerdict::from_category(Category::Violation),
-        ReplayResultVerdict::from_category(replayed),
-        replayed,
-        value,
-        WitnessCheck::Agrees(None),
-        Vec::new(),
-        fsl_replay::spine::default_accounting(0),
-    ))
-}
-
-/// FR-289-AC-4 to AC-7 / TC-773: a reproduced plugin counterexample settles
-/// `refuted`, names the plugin and keeps the replay result; a
-/// non-reproduction settles `replay-parity`; a refusal goes through
-/// `TerminalValue::from(&ReplayRefusal)`; a fault is `failed`.
-#[trace("TC-773", "FR-289-AC-4", "FR-289-AC-5", "FR-289-AC-6", "FR-289-AC-7")]
-#[test]
-fn plugin_counterexample_settles_by_its_replay() {
-    let plugin = || BackendId::new("acme-prover");
-    let index = RequestIndex::new(3);
-
-    let reproduced = Ok(input_replay(
-        Category::Violation,
-        Some(EvaluatedValue::Boolean(false)),
-    ));
-    let Ok(ReplayResult::Input(original)) = &reproduced else {
-        unreachable!("the fixture is an input replay");
-    };
-    let charges = original.charges();
-    let record = plugin_counterexample_record(index, plugin(), reproduced);
-    assert!(matches!(record.value(), TerminalValue::Refuted));
-    assert_eq!(record.backend(), Some(&plugin()));
-    let Some(ReplayResult::Input(actual)) = record.replay_result() else {
-        panic!("the reproduced input arm must be retained");
-    };
-    assert_eq!(
-        actual.settlement(),
-        fsl_replay::InputSettlement::ReproducedWithoutWitness
-    );
-    assert_eq!(actual.category(), Category::Violation);
-    assert_eq!(actual.value(), Some(EvaluatedValue::Boolean(false)));
-    assert!(actual.disagreement().is_none());
-    assert!(actual.resolved_regions().is_empty());
-    assert_eq!(actual.charges(), charges);
-    assert!(actual.limit().is_none());
-    assert!(actual.pre_call_limit().is_none());
-    assert!(actual.function_parameter_paths().is_empty());
-
-    for replayed in [
-        input_replay(Category::Success, Some(EvaluatedValue::Boolean(true))),
-        input_replay(Category::Violation, None),
-    ] {
-        let record = plugin_counterexample_record(index, plugin(), Ok(replayed));
-        assert!(matches!(
-            record.value(),
-            TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
-        ));
-        assert_eq!(record.value().category(), Category::Inconclusive);
-        assert!(record.replay_result().is_none());
-    }
-
-    let refusal = ReplayRefusal::Fault(InternalFault::new("plugin-arm", "replay"));
-    let record = plugin_counterexample_record(index, plugin(), Err(refusal));
-    assert!(matches!(record.value(), TerminalValue::Failed));
-
-    let witness = Ok(violating_replay());
-    let record = plugin_counterexample_record(index, plugin(), witness);
-    assert!(matches!(record.value(), TerminalValue::Failed));
-}
-
-/// FR-289-AC-6 / TC-773: a non-fault replay refusal settles
-/// `inconclusive` `replay-refused`, like any counterexample's.
-#[trace("TC-773", "FR-289-AC-6")]
-#[test]
-fn plugin_counterexample_refusal_matches_the_replay_refusal_conversion() {
-    let refusal = || ReplayRefusal::Cancelled(fsl_replay::CancelCause::Requested);
-    let record = plugin_counterexample_record(
-        RequestIndex::new(0),
-        BackendId::new("acme-prover"),
-        Err(refusal()),
-    );
-    let TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(expected)) =
-        TerminalValue::from(&refusal())
-    else {
-        panic!("the non-fault refusal must settle replay-refused");
-    };
-    assert!(matches!(record.value(),
-        TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(actual))
-            if *actual == expected));
-}
-
 /// FR-289-AC-10 / TC-773: a plugin proof is `proved`, `trusted`, names the
 /// plugin and reads back through the envelope; the Kani check-count basis is
 /// refused.
@@ -631,35 +538,6 @@ fn plugin_inconclusive_refuses_fsl_only_causes() {
         kept.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
-}
-
-/// FR-289-AC-8 / TC-773: a replay that reproduced something other than a
-/// violation refutes nothing and settles `failed` with no replay result.
-#[trace("TC-773", "FR-289-AC-8")]
-#[test]
-fn reproduced_non_violation_settles_failed() {
-    let success = ReplayResultVerdict::from_category(Category::Success);
-    let violation = ReplayResultVerdict::from_category(Category::Violation);
-    // Both verdicts agree on success; and verdicts agree on violation but the
-    // arm's category is success (the category guard alone stops `refuted`).
-    for (proved, replayed) in [(success, success), (violation, violation)] {
-        let replay = ReplayResult::Input(InputArmResult::settle(
-            proved,
-            replayed,
-            Category::Success,
-            Some(EvaluatedValue::Boolean(true)),
-            WitnessCheck::Agrees(None),
-            Vec::new(),
-            fsl_replay::spine::default_accounting(0),
-        ));
-        let record = plugin_counterexample_record(
-            RequestIndex::new(0),
-            BackendId::new("acme-prover"),
-            Ok(replay),
-        );
-        assert!(matches!(record.value(), TerminalValue::Failed));
-        assert!(record.replay_result().is_none());
-    }
 }
 
 /// FR-289-AC-14 / TC-773: a refused plugin result carries the
