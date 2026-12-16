@@ -1484,6 +1484,63 @@ fn an_attempt_is_the_model_application_over_its_selected_clauses() {
     );
 }
 
+/// A free Boolean operation result can satisfy an attempt binder constraint
+/// on both source and package routes; when no result can satisfy the
+/// constraint, the blocked thread keeps cause `constraint`.
+#[trace("TC-651", "FR-206-AC-2", "FSpec-FR-426-AC-5", "FSpec-FR-181-AC-7")]
+#[test]
+fn a_free_boolean_result_can_satisfy_an_attempt_constraint_on_both_routes() {
+    for (constraint, expect_step) in [("result", true), ("false", false)] {
+        let run = format!(
+            "sequence Main {{ {} }}",
+            attempt("X", "flag", "FlagPre, FlagPost", "result", constraint)
+        );
+        let case = p_case(&run, 0);
+        crate::package_protocol_forms::with_routes(
+            &case.checked,
+            || case.subject("P"),
+            "P",
+            |source, package, _| {
+                for (route, package_route) in [(source, false), (package, true)] {
+                    let model =
+                        ModelSystem::new(route.model.simulation.clone()).expect("the subject admits");
+                    let system = if package_route {
+                        ProtocolSystem::new_package(model, route, Sc)
+                    } else {
+                        ProtocolSystem::new(model, route, Sc)
+                    }
+                    .expect("the route builds");
+                    let start = &system.try_initial().expect("the initial state settles")[0];
+                    let successors = system.successors(start).expect("the state expands");
+                    let attempt_steps: Vec<_> = successors
+                        .successors
+                        .iter()
+                        .filter(|(transition, _)| transition.kind() == StepKind::Attempt)
+                        .collect();
+
+                    assert_eq!(
+                        !attempt_steps.is_empty(),
+                        expect_step,
+                        "constraint {constraint:?}, package_route={package_route}"
+                    );
+                    if expect_step {
+                        assert_eq!(attempt_steps.len(), 1);
+                        assert!(matches!(
+                            attempt_steps[0].0.binder_record(),
+                            Some(filament_exact::Value::Boolean(true))
+                        ));
+                    } else {
+                        assert_eq!(
+                            system.blocked(start, &[]).expect("blocked threads")[0].cause,
+                            WaitCause::Constraint
+                        );
+                    }
+                }
+            },
+        );
+    }
+}
+
 /// The `parallel` `Both` of `branches` (label, body) with its `join`.
 fn parallel(branches: &[(&str, String)], join: &str) -> String {
     let branches: String = branches
