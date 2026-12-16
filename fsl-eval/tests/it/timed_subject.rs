@@ -6846,6 +6846,67 @@ fn a_permutation_renames_a_clock_place_argument() {
     );
 }
 
+/// A guarded operation reads the size of a clock collection in the record
+/// selected by the first presence proof.
+#[test]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+fn a_precondition_reads_the_size_of_nested_clock_slots() {
+    let mut document: Json =
+        serde_json::from_slice(&timer_sequence_document(Some(3))).expect("JSON");
+    let timer_type = document["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == ident("Timer"))
+        .expect("Timer type");
+    let mut ys = timer_type["fields"][0].clone();
+    ys["identity"] = json!(ident("Timer/ys"));
+    ys["origin"] = origin(&ident("Timer/ys"));
+    ys["name"] = json!("ys");
+    ys["multiplicity"] = shape(Some(2), true, false);
+    timer_type["fields"].as_array_mut().unwrap().push(ys);
+
+    let timer = json!({"record": {"type": ident("Timer"), "fields": {"n": {"integer": "0"}}}});
+    let world = world_holding(
+        ungranted(serde_json::to_vec(&document).unwrap(), &["ts"]),
+        "",
+        &only(
+            &["work"],
+            "pre Size using v on M::Call::work { size(self.ts) >= 1 and size(self.ts[0].ys) >= 2 }",
+        ),
+        json!({"t": timer, "ts": {"sequence": [timer]}}),
+    );
+    let emitted = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .expect("the checked precondition emits");
+    let wire: Json = serde_json::from_slice(emitted.package().bytes()).expect("package JSON");
+    let applications: Vec<_> = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("checked graph nodes")
+        .iter()
+        .filter(|node| {
+            matches!(
+                node["body"]["operation"]["identity"].as_str(),
+                Some("filament.op.collection.size" | "filament.op.option.slots")
+            )
+        })
+        .collect();
+    eprintln!("AC-67 writer applications: {applications:#?}");
+
+    let system = system(&world);
+    let timed = TimedSystem::new(&system, "M").expect("the timed subject admits");
+    let initial = timed.initial().expect("the initial states admit");
+    assert!(!initial.is_empty());
+    for state in &initial {
+        let steps = timed
+            .guarded_steps(state.discrete())
+            .expect("the nested clock size precondition evaluates");
+        assert!(steps.is_empty(), "an empty inner collection disables work");
+    }
+}
+
 /// `Call` with `q: Sequence<Option<Clock>>[0, 2]` (a presence-optional
 /// `Clock` field of multiplicity `[0, 2]`), `work` writing the fields
 /// `granted`.
