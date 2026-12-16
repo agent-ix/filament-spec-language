@@ -8,7 +8,7 @@ use fsl_command::evidence_attachment::{
     attach_evidence, AttachmentBudget, ClaimAttachment, EvidenceAttachmentError, UnresolvedReason,
 };
 use fsl_foundation::{
-    budget::{OutputAdmission, OutputAdmissionLimits},
+    budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits},
     diagnostic::Locus,
     source::provenance::RawSourceRef,
     wire_format::WireFormat,
@@ -135,10 +135,11 @@ struct Comparison<'a> {
 }
 
 impl Comparison<'_> {
-    fn denied(&self, error: impl std::fmt::Debug) -> Failure {
+    fn denied(&self, error: OutputAdmissionFailure) -> Failure {
+        let pair = error.catalog_code();
         Failure {
-            code: "stage_limit_exceeded",
-            cause: Some("attachment-comparison-output"),
+            code: pair.code(),
+            cause: Some(pair.cause()),
             pointer: self.path.to_owned(),
             message: format!("attachment comparison output: {error:?}"),
         }
@@ -151,7 +152,7 @@ impl Comparison<'_> {
                 "attachment comparison cancelled",
             ));
         }
-        let work = u64::try_from(work).map_err(|error| self.denied(error))?;
+        let work = u64::try_from(work).map_err(|error| Failure::decode(self.path, error))?;
         self.output
             .admit_work(work)
             .map_err(|error| self.denied(error))?;
@@ -163,12 +164,12 @@ impl Comparison<'_> {
     fn array(&mut self, entries: usize) -> Result<Vec<Value>, Failure> {
         let bytes = entries
             .checked_mul(std::mem::size_of::<Value>())
-            .ok_or_else(|| self.denied("array size"))?;
+            .ok_or_else(|| Failure::decode(self.path, "attachment comparison array size"))?;
         self.admit(entries, bytes)?;
         let mut output = Vec::new();
         output
             .try_reserve_exact(entries)
-            .map_err(|error| self.denied(error))?;
+            .map_err(|error| Failure::decode(self.path, error))?;
         Ok(output)
     }
 
@@ -376,11 +377,8 @@ mod tests {
         .expect("product-only allowance measured");
         assert_eq!(product.canonical_bytes(), wire);
         let denial = dispatch(graph, Some(product_only.output_bytes())).unwrap_err();
-        assert_eq!(
-            denial.cause,
-            Some("attachment-comparison-output"),
-            "{denial:?}"
-        );
+        assert_eq!(denial.cause, Some("output-bytes-exceeded"), "{denial:?}");
         assert_eq!(denial.pointer, "attachment.json");
+        assert!(denial.message.starts_with("attachment comparison output:"));
     }
 }
