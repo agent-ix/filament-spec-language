@@ -502,7 +502,10 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             missing.catalog,
             CatalogCode::new("invalid_runtime_input", "missing-member")
         );
-        assert_eq!(missing.path.last(), Some(&PathStep::Field("keyed".to_owned())));
+        assert_eq!(
+            missing.path.last(),
+            Some(&PathStep::Field("keyed".to_owned()))
+        );
         assert_eq!(
             missing.fields.get("path").map(String::as_str),
             Some("/populations/0/objects/0/fields/keyed")
@@ -565,6 +568,42 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             );
         }
         readings
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-772-AC-4", "FR-120-AC-38")]
+fn a_frame_granted_clock_map_requires_bound_on_both_routes() {
+    use filament_semantic_value::bound::{DomainKey, DomainKind};
+
+    let mut document: Json = serde_json::from_slice(&map_document()).unwrap();
+    let work = document["types"][1]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|operation| operation["name"] == "work")
+        .unwrap();
+    work["frame"]["modifies"] = json!([ident("Call/keyed")]);
+    let world = world_over(
+        document.to_string().into_bytes(),
+        "",
+        &guards("size(self.keyed)", ""),
+    );
+    with_routes(&world, false, |system, _, _| {
+        let Err(NotSimulated::RequiresBound(bound)) = check_model_bounds(system, BOUND_POSITIONS)
+        else {
+            panic!("a frame cannot generate a clock-bearing Map");
+        };
+        let owner = fsl_semantics::model::key::object_type_node_key(&clock_fixture_key("Call"))
+            .expect("the original Call type");
+        let domains = bound
+            .domains
+            .expect("the original Map member's collection domain");
+        assert_eq!(domains.iter().count(), 1);
+        assert!(domains.iter().any(|(key, kind)| {
+            matches!(key, DomainKey::Node { node, path } if node == &owner && path.first() == Some(&0))
+                && kind == DomainKind::Collection
+        }));
     });
 }
 
@@ -639,8 +678,15 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
         .expect("the original caller funds the Source filter")
         .expect("the Source filter expansion completes");
     assert!(expansion.undefined.is_none() && expansion.refused.is_none());
-    let step = expansion.steps.first().expect("the Source filter is enabled");
+    let step = expansion
+        .steps
+        .first()
+        .expect("the Source filter is enabled");
     let expected = canonical(&expected);
+    assert_eq!(
+        model_key(&system, step.post(), &mut budget, &cancel),
+        expected
+    );
     let written = [fsl_eval::simulation::model::WrittenSlots {
         field: "ts".into(),
         provenance: [1, 2]
@@ -654,7 +700,6 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
     for candidate in &expansion.steps {
         assert_operation(candidate, "reply");
         assert_eq!(candidate.post().reached_by().unwrap().written, written);
-        assert_eq!(model_key(&system, candidate.post(), &mut budget, &cancel), expected);
         assert_eq!(timed.live_clocks(candidate.post()), 10);
     }
     let after = timed
@@ -662,7 +707,10 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
         .unwrap()
         .unwrap();
     assert!(after.undefined.is_none() && after.refused.is_none());
-    assert!(!after.steps.is_empty(), "work reads the exact successor shapes");
+    assert!(
+        !after.steps.is_empty(),
+        "work reads the exact successor shapes"
+    );
     for work in &after.steps {
         assert_operation(work, "work");
     }

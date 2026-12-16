@@ -5627,7 +5627,19 @@ impl<'a> ModelSystem<'a> {
             if let (Some(value_type), Some((owner, ordinal))) =
                 (field_types.get(key), field_homes.get(key))
             {
-                root(type_node(owner), vec![0, *ordinal], value_type);
+                if granted.contains(key) && clock_size::selected_map(&self.clock_size_places, key) {
+                    // FR-230 classifies a frame-granted clock map as an
+                    // unbounded collection domain. No finite ordinal count
+                    // can substitute for its unavailable clock values.
+                    let unbounded = ValueType::collection(filament_exact::CollectionType::new(
+                        filament_exact::CollectionKind::Sequence,
+                        ValueType::Boolean,
+                        None,
+                    ));
+                    root(type_node(owner), vec![0, *ordinal], &unbounded);
+                } else {
+                    root(type_node(owner), vec![0, *ordinal], value_type);
+                }
             }
         }
         let held: BTreeSet<&DeclarationKey> = self

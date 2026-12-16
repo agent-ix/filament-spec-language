@@ -636,11 +636,26 @@ pub struct PlacePresences {
     /// holding the place and the union case whose payload it is (`None` for
     /// an `Option<Clock>` field).
     pub places: BTreeMap<(ObjectReference, String, Option<String>), bool>,
-    /// Each `Sequence<Option<Clock>>`'s element bits, by the owning object
-    /// and the field, one for each element the collection holds.
-    pub slots: BTreeMap<(ObjectReference, String), Vec<bool>>,
-    /// Extents selected by admitted clock-collection size reads.
-    pub clock_sizes: Vec<ClockSizeObservation>,
+    /// Held slot bits and the shapes selected by checked size reads.
+    pub slots: BTreeMap<ClockSlotKey, ClockSlotObservation>,
+}
+
+/// The kind of lookup in an original timed observation's slot table.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum ClockSlotKey {
+    /// The selected size shapes, held together under the same state loan.
+    SelectedSizes,
+    /// One optional sequence's owning object and member.
+    Member(ObjectReference, String),
+}
+
+/// Slot evidence held by the timed observation.
+#[derive(Clone, Debug)]
+pub enum ClockSlotObservation {
+    /// One bit for each held optional sequence element.
+    OptionalBits(Vec<bool>),
+    /// The selected shapes, shared when the observation is cloned.
+    Sizes(Arc<Vec<ClockSizeObservation>>),
 }
 
 /// Shapes held at one checked place in one original timed observation.
@@ -831,13 +846,24 @@ impl ObjectEnvironment {
 
     /// The authenticated shapes of the collections selected by a clock size use.
     pub fn clock_size_observations(&self) -> &[ClockSizeObservation] {
-        &self.place_presence.clock_sizes
+        match self.place_presence.slots.get(&ClockSlotKey::SelectedSizes) {
+            Some(ClockSlotObservation::Sizes(shapes)) => shapes.as_slice(),
+            _ => &[],
+        }
+    }
+
+    /// The slot-table extent used to fund a lookup or an insertion.
+    pub fn clock_slot_rows(&self) -> usize {
+        self.place_presence.slots.len()
     }
 
     /// Attach the original timed state's shapes when its ordinary observation
     /// is already present. Scalar clock presence and slot bits keep their owner.
-    pub fn set_clock_size_observations(&mut self, observations: Vec<ClockSizeObservation>) {
-        self.place_presence.clock_sizes = observations;
+    pub fn set_clock_size_observations(&mut self, observations: Arc<Vec<ClockSizeObservation>>) {
+        self.place_presence.slots.insert(
+            ClockSlotKey::SelectedSizes,
+            ClockSlotObservation::Sizes(observations),
+        );
     }
 
     /// Add candidate field slots over this environment while sharing its
@@ -897,10 +923,11 @@ impl ObjectEnvironment {
     /// The presence bit of each element of the `Sequence<Option<Clock>>`
     /// `field` of `object`, when recorded.
     pub fn slot_presences(&self, object: &ObjectReference, field: &str) -> Option<&[bool]> {
-        self.place_presence
-            .slots
-            .get(&(object.clone(), field.to_owned()))
-            .map(Vec::as_slice)
+        let key = ClockSlotKey::Member(object.clone(), field.to_owned());
+        match self.place_presence.slots.get(&key) {
+            Some(ClockSlotObservation::OptionalBits(bits)) => Some(bits),
+            _ => None,
+        }
     }
 
     /// Records the history fields a refinement keeps for these objects, so

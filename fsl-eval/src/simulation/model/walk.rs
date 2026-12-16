@@ -2352,9 +2352,16 @@ fn expand<'s>(
     walk.post_presence = selection.post_presence;
     walk.clock_selectors = selection.clock_selectors;
     if !system.clock_size_places.is_empty() {
-        walk.observation.to_mut().environment.set_clock_size_observations(
-            system.clock_size_observations(state.state(), key_policy)?,
-        );
+        if let Some(observations) = system.clock_size_observations(
+            state.state(),
+            walk.observation.environment.clock_slot_rows(),
+            key_policy,
+        )? {
+            walk.observation
+                .to_mut()
+                .environment
+                .set_clock_size_observations(observations);
+        }
     }
     let mut budget = system.budget();
     budget.cancel = system

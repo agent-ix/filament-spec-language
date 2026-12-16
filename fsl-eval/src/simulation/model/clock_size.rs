@@ -7,9 +7,12 @@ use super::{DeclarationKey, ModelCheckInput, ModelSystem, BROKEN};
 use crate::simulation::ExpansionStop;
 use filament_checked::model::timed::{CheckedClockField, ClockCollectionShape, ClockPlaceStep};
 use filament_exact::{NodeKey, Value};
-use fsl_semantics::model::object_environment::{ClockSizeObservation, ClockSizeShape};
+use fsl_semantics::model::object_environment::{
+    ClockSizeObservation, ClockSizeShape, ClockSlotKey, ClockSlotObservation,
+};
 use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
+use std::sync::Arc;
 
 pub(super) const SHAPE_CELL_PACKAGE: &str = "\0clock-size";
 
@@ -30,7 +33,9 @@ impl SelectedPlace<'_> {
 }
 
 pub(super) fn selected_map(places: &[SelectedPlace<'_>], field: &DeclarationKey) -> bool {
-    places.iter().any(|place| place.needs_snapshot_map() && place.field.field() == field)
+    places
+        .iter()
+        .any(|place| place.needs_snapshot_map() && place.field.field() == field)
 }
 
 #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
@@ -77,10 +82,11 @@ impl ModelSystem<'_> {
     pub(super) fn clock_size_observations(
         &self,
         state: &ModelState,
+        slot_rows: usize,
         policy: Option<&dyn KeyPolicy>,
-    ) -> Result<Vec<ClockSizeObservation>, ExpansionStop> {
+    ) -> Result<Option<Arc<Vec<ClockSizeObservation>>>, ExpansionStop> {
         if self.clock_size_places.is_empty() {
-            return Ok(Vec::new());
+            return Ok(None);
         }
         let Some(policy) = policy else {
             let cancel = self
@@ -90,7 +96,7 @@ impl ModelSystem<'_> {
             return super::timed::initial_nested::funded(
                 &mut self.evaluation_meter(),
                 &cancel,
-                |policy| self.clock_size_observations(state, Some(policy)),
+                |policy| self.clock_size_observations(state, slot_rows, Some(policy)),
             );
         };
         let mut rows = Vec::new();
@@ -131,7 +137,17 @@ impl ModelSystem<'_> {
                 }
             }
         }
-        Ok(rows)
+        if rows.is_empty() {
+            return Ok(None);
+        }
+        super::timed::local_admission::map_entry::<ClockSlotKey, ClockSlotObservation>(
+            Some(policy),
+            slot_rows,
+        )?;
+        policy.admit(
+            std::mem::size_of::<Vec<ClockSizeObservation>>() + 2 * std::mem::size_of::<usize>(),
+        )?;
+        Ok(Some(Arc::new(rows)))
     }
 }
 

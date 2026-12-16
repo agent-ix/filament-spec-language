@@ -183,6 +183,14 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
             return Err(invariant("clock-size-has-checked-owner"));
         };
         let objects = self.objects_for(size.operand)?;
+        // The slot table lookup compares only the control key's variant.
+        // Admit a complete visit over its bounded table before the lookup.
+        funded_work(
+            self.meter,
+            ValueFundingRequest::Work {
+                units: objects.clock_slot_rows().saturating_add(1) as u64,
+            },
+        )?;
         for row in objects.clock_size_observations() {
             super::charge_visit(self.meter)?;
             if !row

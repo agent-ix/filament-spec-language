@@ -76,7 +76,7 @@ struct TimedCandidateInput<'v, 'i> {
 }
 
 use filament_checked::key::DeclarationKey;
-use fsl_semantics::model::object_environment::PlacePresences;
+use fsl_semantics::model::object_environment::{ClockSlotKey, ClockSlotObservation, PlacePresences};
 use fsl_semantics::model::state::ModelState;
 
 use super::encode::declaration_text;
@@ -94,7 +94,7 @@ mod guarded_memo;
 pub(super) mod initial_nested;
 mod layout;
 use layout::Layout;
-mod local_admission;
+pub(super) mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};
 use local_admission::{map_entry, text_copy, visit};
 mod over_time;
@@ -1577,8 +1577,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
             super::key_budget::admit_reference_clone(&holder.object, policy)?;
             let name = text_copy(name, policy)?;
-            map_entry::<(ObjectReference, String), Vec<bool>>(policy, slots.len())?;
-            slots.insert((holder.object.clone(), name), present);
+            map_entry::<ClockSlotKey, ClockSlotObservation>(policy, slots.len())?;
+            slots.insert(
+                ClockSlotKey::Member(holder.object.clone(), name),
+                ClockSlotObservation::OptionalBits(present),
+            );
         }
         let mut places = std::collections::BTreeMap::new();
         for place in &self.places {
@@ -1607,11 +1610,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 self.live_in_policy(place, state, policy)?,
             );
         }
-        Ok(PlacePresences {
-            places,
-            slots,
-            clock_sizes: self.system.clock_size_observations(state, policy)?,
-        })
+        if let Some(observations) = self.system.clock_size_observations(state, slots.len(), policy)? {
+            slots.insert(
+                ClockSlotKey::SelectedSizes,
+                ClockSlotObservation::Sizes(observations),
+            );
+        }
+        Ok(PlacePresences { places, slots })
     }
 
     /// Whether the presence bit of every element of a
