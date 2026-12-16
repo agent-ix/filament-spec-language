@@ -474,19 +474,12 @@ mod tests {
                 TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked),
             );
             let record = AnalyzeRecord::of(index, AnalysisSettlement::Terminal(Box::new(terminal)));
-            let original = record
-                .try_map_terminal(|terminal| {
-                    let terminal = (*terminal)
-                        .try_map_load_buffering_diagnostics(|original| {
-                            assert!(original.is_none());
-                            Ok::<_, (Option<fsl_replay::RecordedDiagnosticStream>, ())>(Some(
-                                stream,
-                            ))
-                        })
-                        .expect("the typed cause takes the canonical terminal field");
-                    Ok::<_, (Box<_>, core::convert::Infallible)>(terminal)
+            let original = record.map_terminal(|terminal| {
+                (*terminal).map_load_buffering_diagnostics(|original| {
+                    assert!(original.is_none());
+                    Some(stream)
                 })
-                .expect("the original terminal keeps its concrete diagnostic cause");
+            });
             let refusal = finish_projected_native_protocol_record((original, None, None, None))
                 .expect_err("dynamic admission payloads require shared storage");
             assert!(matches!(
