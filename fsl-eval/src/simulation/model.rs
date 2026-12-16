@@ -94,10 +94,10 @@ pub use model_based_test::{
     ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
     ModelBasedRunLimits, ModelBasedSizeBoundedRoot, ModelBasedTestCause, ModelBasedTestChecks,
     ModelBasedTestCounts, ModelBasedTestDefect, ModelBasedTestDiscardCount,
-    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestRecord,
+    ModelBasedTestDiscardReason, ModelBasedTestError, ModelBasedTestEvidence, ModelBasedTestInput,
+    ModelBasedTestRecord,
     ModelBasedTestRefusal, ModelBasedTestRequest, ModelBasedTestResult, ModelBasedTestSubject,
-    ModelBasedTestInput,
-    ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
+    ModelBasedTestValueBits, ModelBasedTraceEvidence, ModelBasedUndefined, ModelBasedValueBoundCut,
     ModelBasedValueBoundCuts, NativeAdmission, RootAdmission, MAX_CASES_COUNT,
 };
 mod key_budget;
@@ -1665,6 +1665,8 @@ pub struct ModelSystem<'a> {
     /// The active FR-190 size bound, zero when no size-bounded roots are
     /// admitted for this system call.
     max_value_bits: std::sync::atomic::AtomicU8,
+    /// Admit exact singleton bounded quantities during a state tester run.
+    tester_quantities: std::sync::atomic::AtomicBool,
     /// EN-1's explicit integer-range proof bounds, keyed by the same root
     /// identity FR-331 uses for the subject's unbounded extent.
     proof_integer_ranges: BTreeMap<DomainKey, IntegerInterval>,
@@ -3709,6 +3711,7 @@ impl<'a> ModelSystem<'a> {
             applied: application::AppliedMemo::default(),
             key_names: encode::KeyNames::default(),
             max_value_bits: std::sync::atomic::AtomicU8::new(0),
+            tester_quantities: std::sync::atomic::AtomicBool::new(false),
             proof_integer_ranges: BTreeMap::new(),
             value_bound_cuts: std::sync::Mutex::new(Vec::new()),
             cut_capture: std::sync::Mutex::new(None),
@@ -5252,14 +5255,20 @@ impl<'a> ModelSystem<'a> {
             0 => None,
             bits => Some(bits),
         };
-        Ok(domain::Domain::of_bounded_with_clock_references(
+        let references = domain::ReferenceDomains::plain(objects, &clock_references)
+            .with_tester_quantities(self.tester_quantities());
+        Ok(domain::Domain::of_bounded_with_references(
             value_type,
-            objects,
-            &clock_references,
+            &references,
             self.types,
             &self.record_orders,
             bits,
         ))
+    }
+
+    fn tester_quantities(&self) -> bool {
+        self.tester_quantities
+            .load(std::sync::atomic::Ordering::Relaxed)
     }
 
     pub(super) fn reset_value_bound_cuts(&self) {
@@ -5417,6 +5426,12 @@ impl<'a> ModelSystem<'a> {
     fn member_domains(&self, view: MemberDomainView) -> Vec<(NodeKey, Vec<u32>, ValueType)> {
         let declared = matches!(view, MemberDomainView::Declared);
         let classified = matches!(view, MemberDomainView::Classified);
+        let tester_quantities = classified && self.tester_quantities();
+        let finite = if tester_quantities {
+            domain::finite_tester_domain
+        } else {
+            domain::finite
+        };
         let mut roots = Vec::new();
         let mut root = |node: Option<NodeKey>, base: Vec<u32>, value_type: &ValueType| {
             let Some(node) = node else {
@@ -5441,7 +5456,12 @@ impl<'a> ModelSystem<'a> {
                 roots.push((node, base, value_type));
                 return;
             }
-            let value_type = root_classification_type(&value_type);
+            let value_type =
+                if tester_quantities && matches!(value_type, ValueType::BoundedQuantity(_)) {
+                    value_type
+                } else {
+                    root_classification_type(&value_type)
+                };
             let size_bits = self
                 .max_value_bits
                 .load(std::sync::atomic::Ordering::Relaxed);
@@ -5449,7 +5469,7 @@ impl<'a> ModelSystem<'a> {
                 || domain::enumerable(&value_type)
             {
                 value_type
-            } else if domain::finite(&value_type, self.types) {
+            } else if finite(&value_type, self.types) {
                 // A finite enum, record or tuple (STD-508), its extent
                 // read whole.
                 ValueType::Boolean

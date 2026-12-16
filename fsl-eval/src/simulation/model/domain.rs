@@ -43,6 +43,8 @@ use combinations_impl::combinations;
 #[cfg(kani)]
 use combinations_impl::small_binomial;
 
+mod tester_quantity;
+pub(super) use tester_quantity::finite_tester_domain;
 #[cfg(test)]
 mod value_tests;
 pub(super) mod values;
@@ -58,18 +60,20 @@ pub(super) struct ReferenceDomains<'a> {
     clocks: &'a [ClockPlaceReference],
     populations: Option<&'a [NodeKey]>,
     clock_populations: Option<&'a [NodeKey]>,
+    tester_quantities: bool,
     fund: Option<&'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>>,
     stopped: RefCell<Option<ModelKeyExpansionError>>,
     values: RefCell<Option<values::Values<'a>>>,
 }
 
 impl<'a> ReferenceDomains<'a> {
-    fn plain(objects: &'a [ObjectReference], clocks: &'a [ClockPlaceReference]) -> Self {
+    pub(super) fn plain(objects: &'a [ObjectReference], clocks: &'a [ClockPlaceReference]) -> Self {
         Self {
             objects,
             clocks,
             populations: None,
             clock_populations: None,
+            tester_quantities: false,
             fund: None,
             stopped: RefCell::new(None),
             values: RefCell::new(None),
@@ -89,6 +93,7 @@ impl<'a> ReferenceDomains<'a> {
             clocks,
             populations: Some(populations),
             clock_populations: Some(clock_populations),
+            tester_quantities: false,
             fund: Some(fund),
             stopped: RefCell::new(None),
             values: RefCell::new(None),
@@ -1340,6 +1345,7 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
         let leaf = |domain| Ok(Entered::Done(Built::Domain(domain)));
         match value_type {
             ValueType::Boolean => leaf(Domain::Boolean),
+            ValueType::BoundedQuantity(bounds) => leaf(self.references.singleton_quantity(bounds)?),
             ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
             ValueType::Int(interval) => {
                 let (span, lower) = match self.references.values.borrow_mut().as_mut() {
@@ -3098,20 +3104,18 @@ impl Domain {
         orders: &RecordOrders,
         max_value_bits: Option<u8>,
     ) -> Option<Self> {
-        Self::of_bounded_with_clock_references(
+        Self::of_bounded_with_references(
             value_type,
-            objects,
-            &[],
+            &ReferenceDomains::plain(objects, &[]),
             types,
             orders,
             max_value_bits,
         )
     }
 
-    pub(super) fn of_bounded_with_clock_references(
+    pub(super) fn of_bounded_with_references(
         value_type: &ValueType,
-        objects: &[ObjectReference],
-        clock_references: &[ClockPlaceReference],
+        references: &ReferenceDomains<'_>,
         types: &TypeEnvironment,
         orders: &RecordOrders,
         max_value_bits: Option<u8>,
@@ -3120,9 +3124,7 @@ impl Domain {
             ValueType::Integer => Some(Self::SizeInteger {
                 bits: max_value_bits?,
             }),
-            _ => {
-                Self::of_with_clock_references(value_type, objects, clock_references, types, orders)
-            }
+            _ => Self::of_references(value_type, references, types, orders),
         }
     }
 
@@ -3176,6 +3178,7 @@ impl Domain {
                 clocks: references.clocks,
                 populations: references.populations,
                 clock_populations: references.clock_populations,
+                tester_quantities: references.tester_quantities,
                 fund: references.fund,
                 stopped: RefCell::new(None),
                 values: RefCell::new(Some(values::Values {
@@ -4756,13 +4759,12 @@ mod tests {
             .expect("checked native clock reference target")
             .key();
         let value_type = ValueType::Reference(target);
-        let owners_only = Domain::of_bounded_with_clock_references(
+        let owners_only = Domain::of_with_clock_references(
             &value_type,
             &references,
             &[],
             graph.scope().types(),
             &RecordOrders::new(),
-            None,
         )
         .expect("a clock reference domain is finite");
         assert_eq!(
@@ -4784,13 +4786,12 @@ mod tests {
             .expect("a supplied canonical clock-place identity")
         });
         let candidates = [c1.clone(), c2.clone()];
-        let supplied = Domain::of_bounded_with_clock_references(
+        let supplied = Domain::of_with_clock_references(
             &value_type,
             &candidates,
             &clock_places,
             graph.scope().types(),
             &RecordOrders::new(),
-            None,
         )
         .expect("a clock reference domain is finite");
         assert_eq!(supplied.len(), 2);

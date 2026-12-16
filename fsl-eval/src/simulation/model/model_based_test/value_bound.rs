@@ -21,7 +21,7 @@ pub fn model_based_test_types_need_value_bits(
     types: &TypeEnvironment,
 ) -> Result<bool, InternalFault> {
     for root in &roots {
-        if class_s(root, types)? {
+        if classify(root, types)?.class_s {
             return Ok(true);
         }
     }
@@ -32,26 +32,49 @@ pub fn model_based_test_types_need_value_bits(
 struct ValueBounds {
     required: bool,
     unsupported: Option<(NodeKey, Vec<u32>)>,
+    dense_quantity: Option<(NodeKey, Vec<u32>)>,
+}
+
+/// Admission of `max_value_bits` for a selected state tester.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ModelBasedTestValueBits {
+    /// No root consumes the bound.
+    Unused,
+    /// A class-S root needs the bound.
+    Required,
+    /// Presence or absence leads to the same unsupported generation domain.
+    Optional,
 }
 
 impl ModelSystem<'_> {
-    /// Whether this state-model tester needs a value bound before applying it.
+    /// How this state-model tester admits a value bound before applying it.
     ///
     /// # Errors
     /// Returns the original type-owner fault if an admitted composite is absent.
     #[implements("FR-1038-AC-4", "FSpec-FR-824-AC-7")]
-    pub fn model_based_test_needs_value_bits(&self) -> Result<bool, InternalFault> {
-        Ok(self.model_based_test_value_bounds()?.required)
+    pub fn model_based_test_value_bits(&self) -> Result<ModelBasedTestValueBits, InternalFault> {
+        let bounds = self.model_based_test_value_bounds()?;
+        Ok(if bounds.dense_quantity.is_some() {
+            ModelBasedTestValueBits::Optional
+        } else if bounds.required {
+            ModelBasedTestValueBits::Required
+        } else {
+            ModelBasedTestValueBits::Unused
+        })
     }
 
     fn model_based_test_value_bounds(&self) -> Result<ValueBounds, InternalFault> {
         let mut bounds = ValueBounds::default();
         for (node, path, value_type) in self.member_domains(MemberDomainView::ModelBasedTest) {
-            if class_s(&value_type, self.types)? {
+            let kind = classify(&value_type, self.types)?;
+            if kind.dense_quantity {
+                bounds.dense_quantity = Some((node, path));
+                break;
+            }
+            if kind.class_s {
                 bounds.required = true;
-                if !matches!(value_type, ValueType::Integer) {
+                if bounds.unsupported.is_none() && !matches!(value_type, ValueType::Integer) {
                     bounds.unsupported = Some((node, path));
-                    break;
                 }
             }
         }
@@ -62,6 +85,7 @@ impl ModelSystem<'_> {
 pub(super) struct ValueBitsGuard<'a> {
     system: &'a ModelSystem<'a>,
     previous: u8,
+    previous_tester_quantities: Option<bool>,
 }
 
 impl Drop for ValueBitsGuard<'_> {
@@ -69,6 +93,11 @@ impl Drop for ValueBitsGuard<'_> {
         self.system
             .max_value_bits
             .store(self.previous, Ordering::Relaxed);
+        if let Some(previous) = self.previous_tester_quantities {
+            self.system
+                .tester_quantities
+                .store(previous, Ordering::Relaxed);
+        }
     }
 }
 
@@ -90,6 +119,9 @@ pub(super) fn install_value_bits<'a>(
     } else {
         ValueBounds::default()
     };
+    if let Some((node, path)) = bounds.dense_quantity {
+        return Err(ModelBasedTestError::UnsupportedValueBound { node, path });
+    }
     let needs_bound = bounds.required
         || additional_roots
             .iter()
@@ -107,38 +139,57 @@ pub(super) fn install_value_bits<'a>(
             member: "max_value_bits",
         })?;
     let previous = system.max_value_bits.swap(bits, Ordering::Relaxed);
-    Ok(ValueBitsGuard { system, previous })
+    let previous_tester_quantities =
+        include_model_roots.then(|| system.tester_quantities.swap(true, Ordering::Relaxed));
+    Ok(ValueBitsGuard {
+        system,
+        previous,
+        previous_tester_quantities,
+    })
 }
 
-fn class_s(root: &ValueType, types: &TypeEnvironment) -> Result<bool, InternalFault> {
+#[derive(Default)]
+struct GenerationKind {
+    class_s: bool,
+    dense_quantity: bool,
+}
+
+fn classify(root: &ValueType, types: &TypeEnvironment) -> Result<GenerationKind, InternalFault> {
     let mut pending = vec![(root, Vec::new())];
-    let mut unbounded = false;
+    let mut kind = GenerationKind::default();
+    let mut clock = false;
     while let Some((value_type, mut ancestors)) = pending.pop() {
         match value_type {
             ValueType::Integer
             | ValueType::Quantity(_)
             | ValueType::String
             | ValueType::Bytes
-            | ValueType::JsonObject => unbounded = true,
+            | ValueType::JsonObject => kind.class_s = true,
             ValueType::BoundedQuantity(quantity) => {
-                unbounded |= quantity.min().is_none() || quantity.max().is_none();
+                if let Some((lower, upper)) = quantity.min().zip(quantity.max()) {
+                    // An interval of distinct exact rational magnitudes has no
+                    // finite enumeration under an integer size bound.
+                    kind.dense_quantity |= lower != upper;
+                } else {
+                    kind.class_s = true;
+                }
             }
             // Clock-bearing roots belong to E or C, even if an enclosing
             // collection has no declared maximum.
-            ValueType::ClockReference => return Ok(false),
+            ValueType::ClockReference => clock = true,
             ValueType::Option(element) => pending.push((element, ancestors)),
             ValueType::Collection(collection) => {
-                unbounded |= collection.bound().is_none();
+                kind.class_s |= collection.bound().is_none();
                 pending.push((collection.element(), ancestors));
             }
             ValueType::Map(map) => {
-                unbounded |= map.bound().is_none();
+                kind.class_s |= map.bound().is_none();
                 pending.push((map.key(), ancestors.clone()));
                 pending.push((map.values(), ancestors));
             }
             ValueType::Composite(key) => {
                 if ancestors.contains(key) {
-                    unbounded = true;
+                    kind.class_s = true;
                     continue;
                 }
                 ancestors.push(key.clone());
@@ -175,5 +226,6 @@ fn class_s(root: &ValueType, types: &TypeEnvironment) -> Result<bool, InternalFa
             | ValueType::Population(_) => {}
         }
     }
-    Ok(unbounded)
+    kind.class_s &= !clock;
+    Ok(kind)
 }

@@ -28,7 +28,7 @@ use temporal_target::TemporalTarget;
 mod input_failure;
 mod source_input;
 mod value_bound;
-pub use value_bound::model_based_test_types_need_value_bits;
+pub use value_bound::{model_based_test_types_need_value_bits, ModelBasedTestValueBits};
 use value_bound::install_value_bits;
 use source_input::source_owner;
 pub(in crate::simulation::model) mod preparation;
@@ -1187,7 +1187,7 @@ pub enum ModelBasedTestError {
     /// The request supplied a size bound but has no unbounded integer root.
     #[error("max_value_bits does not bound a generation root")]
     UnknownValueBits,
-    /// The native generator cannot apply the supplied bound to this class S root.
+    /// The native generator cannot enumerate this class S root.
     #[error("size-bounded generation is unavailable for {node:?} at {path:?}")]
     UnsupportedValueBound {
         /// Declaring node of the unavailable generation root.

@@ -1063,7 +1063,8 @@ impl<'s, 'a> Walk<'s, 'a> {
             &clocks.values,
             &clocks.populations,
             &fund,
-        );
+        )
+        .with_tester_quantities(self.system.tester_quantities());
         let bits = match self
             .system
             .max_value_bits

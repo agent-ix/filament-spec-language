@@ -407,8 +407,8 @@ pub struct PlanConsumers {
     pub seed: Vec<String>,
     /// Each `model_based_test` step whose claim's subject is a state model.
     pub max_trace_length: Vec<String>,
-    /// Each `model_based_test` step with a generation root or an operation
-    /// result of no finite bound (FSpec FR-190 "Value domains").
+    /// Each tester that requires the value bound, and blocked quantity
+    /// testers when the request supplies it.
     pub max_value_bits: Vec<String>,
 }
 
@@ -462,7 +462,7 @@ pub fn plan_consumers(
         if !state_subject {
             continue;
         }
-        use fsl_eval::simulation::model::ModelSystem;
+        use fsl_eval::simulation::model::{ModelBasedTestValueBits, ModelSystem};
         let bounded_tester = tester && node.bound.is_some();
         let simulation = crate::analyze::request::simulation(&input, binding, limits);
         let system = if bounded_tester {
@@ -473,12 +473,18 @@ pub fn plan_consumers(
         match system {
             Ok(system) => {
                 admitted_initial |= !binding.initial.is_empty();
-                if bounded_tester
-                    && system
-                        .model_based_test_needs_value_bits()
-                        .map_err(StageFailure::Fault)?
-                {
-                    consumers.max_value_bits.push(node.name.clone());
+                if bounded_tester {
+                    let bound = system
+                        .model_based_test_value_bits()
+                        .map_err(StageFailure::Fault)?;
+                    let use_bound = match bound {
+                        ModelBasedTestValueBits::Required => true,
+                        ModelBasedTestValueBits::Optional => inputs.max_value_bits.is_some(),
+                        ModelBasedTestValueBits::Unused => false,
+                    };
+                    if use_bound {
+                        consumers.max_value_bits.push(node.name.clone());
+                    }
                 }
             }
             Err(cause) if !binding.initial.is_empty() => {
