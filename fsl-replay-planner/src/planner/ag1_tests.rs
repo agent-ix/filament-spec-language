@@ -446,10 +446,7 @@ fn the_native_route_settles_from_its_own_premise_records_as_the_planner_would() 
         .expect("the liveness slot is discharged");
     assert_eq!(liveness["by"], json!({"slot": COMPONENT_PRODUCER}));
 
-    let refuted = fsl_replay_settle::TerminalRecord::from_value(
-        RequestIndex::new(6),
-        fsl_replay_base::proof_result::TerminalValue::Refuted,
-    );
+    let refuted = crate::native_refutation_fixture::refuted(RequestIndex::new(6), false);
     let result = settle_native(
         declaration,
         records(refuted),
@@ -674,10 +671,7 @@ fn the_native_route_refutes_on_its_premise_items_real_counterexample() {
                 COMPONENT_PRODUCER,
                 NativePremise {
                     request_index: 6,
-                    record: fsl_replay_settle::TerminalRecord::from_value(
-                        RequestIndex::new(6),
-                        TerminalValue::Refuted,
-                    ),
+                    record: crate::native_refutation_fixture::refuted(RequestIndex::new(6), false),
                     bounds: Vec::new(),
                     counterexamples,
                     subject: None,

@@ -11,6 +11,19 @@ use super::finite_window::Valuation;
 use super::position::TemporalPosition;
 use super::window::{InsufficientData, WindowLimitReached, WindowRefusal};
 
+/// Preserve a cancellation already recorded before position admission without
+/// changing the successful letter's work charges or injection points.
+pub(super) fn enter_position(
+    letters: &mut impl TemporalLetters,
+    position: TemporalPosition,
+    meter: &mut Meter,
+) -> Result<(), LetterStop> {
+    if meter.cancel().is_some_and(|cancel| cancel.cause().is_some()) {
+        meter.charge(filament_exact::Charge::new(filament_exact::ChargePoint::TemporalVisit))?;
+    }
+    letters.begin_position(position)
+}
+
 /// What reading the captures of an activation gave (FR-337 "Capture
 /// observation").
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -55,6 +68,13 @@ pub enum AtomReading {
 /// Why a letter cannot give a reading: the run stops, with no truth value.
 #[derive(Debug)]
 pub enum LetterStop {
+    /// A live admitted position exceeded an authored population bound.
+    PopulationRefused {
+        /// The first affected position.
+        at: TemporalPosition,
+        /// The original cardinality refusal.
+        refusal: filament_exact::Refusal,
+    },
     /// The original native allocation outcome, including its available checked point.
     NativeConstruction(Box<crate::simulation::model::ClauseOutcome>),
     /// A source identity read stopped under the operation allowance.
@@ -103,6 +123,12 @@ impl From<InternalFault> for LetterStop {
 /// charges one work unit for the read itself. An exhausted meter is
 /// returned as `Err(LetterStop::Incomplete)`, never as a reading.
 pub trait TemporalLetters {
+    /// Admit a live position before reading its guard, captures or atoms.
+    /// Letters over record samples or precomputed valuations need no check.
+    fn begin_position(&mut self, _position: TemporalPosition) -> Result<(), LetterStop> {
+        Ok(())
+    }
+
     /// The `holds` atom `atom` at the represented `position`.
     fn atom(
         &mut self,

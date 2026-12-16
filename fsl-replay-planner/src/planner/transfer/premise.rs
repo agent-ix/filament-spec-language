@@ -4,6 +4,7 @@
 use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::implements;
 use serde_json::Value;
+use fsl_replay_settle::settle::premise::PremiseDecision;
 
 use super::super::{
     read_premise_item, read_result_entry, Fault, ItemKey, ProviderParty, RequestRefusal,
@@ -11,31 +12,30 @@ use super::super::{
 
 /// One native record selector or one immutable supplied-pair admission.
 #[derive(Clone, Copy)]
-pub struct TransferPremise<'a>(Origin<'a>);
-
-#[derive(Clone, Copy)]
-enum Origin<'a> {
-    Native(&'a ItemKey, &'a TerminalRecord),
-    Supplied(&'a SuppliedTransferPremise),
+pub struct TransferPremise<'a> {
+    key: &'a ItemKey,
+    decision: PremiseDecision<'a>,
+    supplied: bool,
 }
 
 impl<'a> TransferPremise<'a> {
     /// Select an original native record. This grants no custody: settlement
     /// checks the record's retained origin and complete selected key.
-    #[implements("FR-1030-AC-13")]
+    #[implements("FR-1030-AC-13", "FR-289-AC-3")]
     pub fn native(key: &'a ItemKey, record: &'a TerminalRecord) -> Self {
-        Self(Origin::Native(key, record))
-    }
-
-    pub(super) fn parts(self) -> (&'a ItemKey, &'a TerminalRecord) {
-        match self.0 {
-            Origin::Native(key, record) => (key, record),
-            Origin::Supplied(pair) => (&pair.key, &pair.record),
+        Self {
+            key,
+            decision: PremiseDecision::native(record),
+            supplied: false,
         }
     }
 
+    pub(super) fn parts(self) -> (&'a ItemKey, PremiseDecision<'a>) {
+        (self.key, self.decision)
+    }
+
     pub(super) fn is_supplied(self) -> bool {
-        matches!(self.0, Origin::Supplied(_))
+        self.supplied
     }
 }
 
@@ -53,7 +53,7 @@ impl<'a> TransferPremise<'a> {
 #[derive(Debug)]
 pub struct SuppliedTransferPremise {
     key: ItemKey,
-    record: TerminalRecord,
+    record: fsl_replay_base::proof_result::TerminalRecord,
 }
 
 impl SuppliedTransferPremise {
@@ -64,9 +64,13 @@ impl SuppliedTransferPremise {
     }
 
     /// Borrow the original admitted pair without exposing a record setter.
-    #[implements("FR-1030-AC-3", "FR-1030-AC-13")]
+    #[implements("FR-1030-AC-3", "FR-1030-AC-13", "FR-289-AC-3")]
     pub fn as_premise(&self) -> TransferPremise<'_> {
-        TransferPremise(Origin::Supplied(self))
+        TransferPremise {
+            key: &self.key,
+            decision: PremiseDecision::observed(&self.record),
+            supplied: true,
+        }
     }
 }
 

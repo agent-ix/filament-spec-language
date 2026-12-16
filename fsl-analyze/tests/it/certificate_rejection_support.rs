@@ -17,10 +17,9 @@ pub(crate) fn written_cause(
         matches!(value.native_value(), TerminalValue::Inconclusive(_)),
         "a rejected certificate settles inconclusive: {value:?}"
     );
-    let terminal = TerminalRecord::of_model_settlement::<
-        filament_semantic_value::model_transition::ModelTransition,
-    >(RequestIndex::new(0), BackendId::new("en-1"), value, None)
-    .expect("an inconclusive rejection needs no refutation evidence");
+    let terminal =
+        TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("en-1"), value)
+            .expect("an inconclusive rejection needs no refutation evidence");
     let mut entry = OutcomeItem::wire_from_terminal_using(&terminal, output_owner)
         .expect("the actual fixture request admits the rejection wire");
     let mut cause = entry["cause"].take();

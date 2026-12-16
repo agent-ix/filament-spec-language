@@ -7968,7 +7968,7 @@ mod host_allocation_tests {
                 "package_bytes",
                 32,
                 64,
-                "Envelope",
+                "reading the package bytes:",
             ),
             (
                 filament_contract_model::PackageReadStage::Graph,
@@ -7976,7 +7976,7 @@ mod host_allocation_tests {
                 "model_correspondence_node_ref_order",
                 128,
                 512,
-                "Graph",
+                "reading the package semantic graph:",
             ),
         ] {
             let failure = CheckedPackageHostAllocationFailed {

@@ -252,6 +252,7 @@ pub(in crate::check) fn assemble(
         equality_producer_data: lowered.equality_producer_data,
         equality_producer_identities: lowered.equality_producer_identities,
         dispatch_producer_decisions: lowered.dispatch_producer_decisions,
+        clause_populations: lowered.clause_populations,
         form_spans: environment.form_spans,
         type_spans: spans.type_spans,
         site_spans: spans.site_spans,

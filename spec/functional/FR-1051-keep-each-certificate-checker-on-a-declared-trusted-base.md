@@ -118,11 +118,23 @@ without claiming a certificate route:
 | `fsl_replay_settle::model_check::hyper_settle::settle_model_relation_check` | Original relation request and independent replay. |
 | `fsl_replay_settle::model_check::hyper_settle::settle_package_hyper_check` | Original admitted package scope and independent replay. |
 | `fsl_replay_settle::model_check::graph_settle::settle_state_graph` | Original graph owner, instance and evidence request. |
+| `fsl_replay_settle::model_check::graph_settle::settle_graph_refutation` | Original timed graph candidate, checked occurrence, native reading and resources; one independent replay and private closed-record issuance. |
+| `fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion` | Owned private state-graph certificate completion retaining its original checked request, original witness replay DATA and invocation resources; same completion returned on denial, fixed native proof issuance after its actual Accepted/Holds decision and independent replay. Full input traversal remains in force. |
+| `fsl_replay_settle::model_check::digital_graph_settle::settle_digital_graph_completion` | Owned private digital completion retaining its original checked selection after the native all-instances decision and each required witness replay; one analyzer caller, fixed Exhaustive/Uncertified issuance and same completion returned on retention denial. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::hybrid::settle_hybrid_answer` | Original checked package/occurrence, provider verdict and certificate DATA, registered ProviderParty and original invocation resources. Selects the exact checked claim and calls its existing native settlement once; proof paths require no replay, refutations require exact replay or an accepted validated witness, and only the core certificate check can issue Certified. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::mismatch::settle_source_interface_mismatch` | Original checked source package and composition query occurrence, candidate mismatch DATA and invocation output owner. Recomputes the declaration-only first mismatch through the existing reason-major kernel, compares the candidate, and issues only under that checked owner and occurrence. Retention denial returns the computed mismatch with the original typed output refusal. Full input traversal remains in force; no replay is required for this native declaration refutation. |
+| `fsl_replay_settle::settle::mismatch::settle_source_declared_mismatch` | Original checked source package, composition occurrence and invocation output owner. Computes the first declaration mismatch through the same existing kernel and returns that computed fact beside the issued record; no supplied verdict or witness authorizes it. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::mismatch::settle_package_declared_mismatch` | Original admitted package, composition occurrence, cumulative native ledger and invocation output owner. Computes the first declaration mismatch through the same existing kernel and returns that computed fact beside the issued record, preserving native read and first-denial details. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::composition::settle_source_component_refutation` | Original checked composition occurrence, slot selector, closed earlier decision and original ordered subject/output owner. Requires unchanged native temporal Refuted custody for the actual selected dependency owner and clause, with ordinary mode (`stutter_closure == false`) for every property form. Returns the held prior request index; the original result/cause stays outside the entry. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::composition::settle_package_component_refutation` | The same component binding under the original admitted package and cumulative native ledger. Observational, proved, inconclusive, foreign or closure-mode premises cannot settle the composition. Original native/output refusals are retained, and the returned prior index comes from the closed record. Full input traversal remains in force. |
+| `fsl_replay_settle::settle::mismatch::settle_package_interface_mismatch` | Original admitted package owner and composition query occurrence, candidate mismatch DATA, cumulative native ledger and invocation output owner. Reads the actual owner-bound declaration members and operation fairness, preserves cycle refusal, and invokes the same reason-major kernel before candidate equality and private issuance. Original native failures and retention denial remain typed. Full input traversal remains in force; no replay is required for this native declaration refutation. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement` | Original refinement replay request and native certificate. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety` | Original refinement request for its safety half. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_with_assumption_replay` | One original request for refinement and assumption evidence. |
 | `fsl_replay_settle::model_check::refinement_settle::settle_refinement_safety_with_assumption_replay` | The same safety boundary with assumption evidence. |
 | `fsl_replay_settle::settle::zone_check::settle_zone_check` | Concrete scope metadata, original timed selection and independent replay. |
+| `fsl_replay_settle::model_check::task_settle::settle_task_counterexample` | Original checked task request DATA, one independent replay under the caller's meter, identity and cancellation, and private terminal issuance with original-owner context retention. |
+| `fsl_replay_settle::settle::plugin::plugin_counterexample_record` | Original admitted replay job DATA, one existing independent replay under its caller resources and private plugin terminal issuance; supplied replay observations do not cross this entry. |
 | `fsl_replay_settle::settle::zone_check::settle_timed_refinement` | Concrete scope metadata and one native refinement request. |
 | `fsl_replay_settle::model_check::step_safety::settle_step_records` | Initial evidence bound to the original SMT Base query. |
 | `fsl_replay_settle::model_check::settle::settle_smt_proof` | Original SMT request and independently checked certificate. |
@@ -133,11 +145,20 @@ without claiming a certificate route:
 
 ### Native settlement decisions
 
+The exact shared-vocabulary item
+`fsl_replay_engine::source_finite_subject::profile_reads` is B-12: its constant
+temporal-profile to trace-kind table searches nothing, evaluates nothing and
+decides no verdict. This grants no module, replay-result leaf or traversal
+exception (QSL-4519, coordinator ruling b677b36c).
+
 The separate native settlement-decision inventory in FR-1051-AC-39 checks
 existence and settling class for `settle_hyper_check_with`,
 `settle_contract_outcome` and `settle_closed` at their declared replay-settle
-paths. Those decisions may be private; their inventory does not grant a
-public checked-input boundary or apply the producer-object input contract.
+paths, and `settle_protocol_projection`, `settle_protocol_realizability` and
+`settle_recording_native` in `fsl_replay_settle::settle::protocol_analysis`.
+Those decisions may be private; their inventory grants no independent checker
+or certified standing, does not grant a public checked-input boundary, and
+does not apply the producer-object input contract.
 
 ### Classes of code
 
@@ -639,6 +660,19 @@ entries. `ProductMember` is B-12 data only.
 C-3 getters `clause`, `subjects` and `instance` return only the held member
 references. Its constructors, `of`, `check_subjects`, `check_instance` and
 encoding operations remain outside this admission.
+The exact plain data types
+`fsl_replay_settle::settle::premise::TransferPremiseValue` and
+`fsl_replay_settle::settle::premise::PremiseDecision` are B-12 type-only
+items (origin QSL-4519). The latter's C-3 getters `value`,
+`transfer_context`, `matches_original` and `request_index` return only their
+held fields. Its exact `native` and `observed` projection bodies are the
+two items approved by coordinator ruling e90ee889: the former reads the
+effective decision and unchanged custody from its borrowed concrete native
+record; the latter reads only the observed decision and index and sets
+custody absent and the match flag false. Neither accepts supplied label,
+context or match data. They are not C-3, no type-wide constructor admission
+follows, and `TransferPremiseValue::of` stays private. Original records and
+their causes remain with the issuing owner outside settling entry inputs.
 The exact C-1 functions
 `fsl_replay_base::shared_wire::transition::protocol_transition_wire_with_budget`,
 `fsl_replay_base::shared_wire::transition::protocol_send_record_wire_with_budget`
@@ -943,7 +977,7 @@ observations returned by an independent checker.
 - Each exception row group (S, P and O) SHALL have its own removal ticket and
   a named owner; a row group with no owned ticket is a defect of this
   requirement. The exception table below lists exactly the rows that remain:
-  S-1, S-5, S-6, S-9, S-12, P-11 and O-10. A row that is not in the table is
+  S-1, S-5, S-6, S-9, S-12, P-11 and P-12. A row that is not in the table is
   removed and SHALL NOT be named by checker code outside the trusted base.
 - The must-fix commits of QSL-3499 (QSL-3503, QSL-3506, QSL-3550, QSL-3551)
   remove no row through QSL-3501. QSL-3551 and QSL-3625 take the `dyn RefinementRead`
@@ -1016,19 +1050,16 @@ sites (AC-23).
 | S-9 | Shared semantics | `fsl_eval::simulation::protocol`'s fairness and loop proof (`fairness.rs`, the loop-proof types of `protocol.rs`, `activates_on_each`) | The protocol loop proof, used by counterexample replay and `fsl-analyze`. Fairness class and constraint derivation and the fairness set are checker code, not shared. The memory members of the set are the records the B-7 memory model supplies through `MemoryModel::fairness`; the model builds them with the `fairness.rs` constructors `ProtocolFairness::memory_step` and `ProtocolFairness::visibility`; the checker takes the set's memory members from that B-7 trait method and names neither constructor, so the row records no `fairness.rs` function | QSL-4067 (2026-12-02) |
 | S-12 | Shared semantics | `product_action.rs` | The canonical schedule and free-delay action keys, derived by the same functions for `fsl-analyze` exact analysis and the EN-5 checker | QSL-4067 (2026-12-02) |
 | P-11 | Producer call into checker | `hybrid_replay/**` | Residual native trace admission used by the replay arm (`execute.rs`), result wire code (`result/wire.rs`) and plugin-result reader (settling code); and the existing root `polynomial_class_gap` alias retained for the original external checker-class oracles. Producer model reading, class derivation, box arithmetic and flowpipe probing use the registered producer kernel. The exact-plan proof entry and its private derivation are checker code | QSL-4068 (2026-12-02) |
-| O-10 | Producer object | `step_safety.rs`, `planner/transfer.rs` | Only the five exact retained earlier-settlement premise paths below; these do not supply replay for the claim currently settled. Their record-construction authority remains a known finding. No type-wide exemption is granted | QSL-4519 (2026-12-14) |
+| P-12 | Producer call into checker | `fsl_replay_certificate_check::certificate::subject::subject_simulation` | Only the unchanged held `CheckedSubject` to `ModelSimulationRequest` projection called at the three native contract report sites: it retains the original package or source read, existing reference-budget Arc and identity, held snapshots, initial, universes and limits. It derives no predicate, identity, query, result or verdict. The body is unchanged by QSL-4519 (visibility only); a later computation is outside this row. This is no check entry or codec, grants no module/file or base-row extent, and leaves `subject_input` private (coordinator ruling 02308e88) | QSL-4519 (2026-12-15) |
 
 #### Retained earlier-settlement premise findings (O-10)
 
-The known findings are exactly:
-
-| Settlement entry | Retained type | Exact path |
-| --- | --- | --- |
-| `fsl_replay_planner::planner::transfer::settle_transfer` | `GraphReplayResult` | `premises.0.Native.1.replay.ModelGraph.0` |
-| `fsl_replay_planner::planner::transfer::settle_transfer` | `ProtocolReplayResult` | `premises.0.Native.1.replay.ProtocolAnalysis.0` |
-| `fsl_replay_planner::planner::transfer::settle_transfer` | `RefinementTraceSettlement` | `premises.0.Native.1.value.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
-| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `hypotheses.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
-| `fsl_replay_settle::model_check::step_safety::settle_step_records` | `RefinementTraceSettlement` | `verdicts.Other.0.Shared.0.Inconclusive.0.RetainedRefinementReplayParity.0.original` |
+QSL-4519 removes all five retained-premise exceptions. Transfer settlement
+receives only the closed effective decision and owner-bound context; step
+settlement receives only the selected hypothesis and row decisions. Original
+records and parity causes remain with their issuing owners outside these
+entries. No replay-result leaf exception remains. Exact-entry/path matching
+and full callback, trait and associated-type traversal remain unchanged.
 
 ### Routes
 

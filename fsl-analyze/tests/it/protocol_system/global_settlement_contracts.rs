@@ -141,15 +141,15 @@ fn pending_finish_is_checked_for_all_four_holding_candidates_on_source_and_packa
                     &mut owner(),
                 )
                 .expect("ordinary deadlock proof checks its real closure");
-                assert_eq!(ordinary.label, ResultLabel::Proved);
-                assert!(ordinary.counterexample.is_none());
+                assert_eq!(ordinary.label(), ResultLabel::Proved);
+                assert!(ordinary.counterexample().is_none());
                 for candidate in holding_candidates(proof, stats) {
                     let record =
                         fsl_replay::settle_global_conformance(candidate, &request, &mut owner())
                             .expect("the independent global check completes");
-                    assert_eq!(record.label, ResultLabel::Refuted);
+                    assert_eq!(record.label(), ResultLabel::Refuted);
                     let witness = record
-                        .counterexample
+                        .counterexample()
                         .expect("native pending-delivery evidence");
                     assert!(witness
                         .prefix
@@ -209,14 +209,14 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     let cut = fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
         .expect("the original state ceiling is a typed stop");
     assert!(matches!(
-        cut.value,
+        cut.value(),
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
             limit: fsl_replay::ModelCheckLimit::MaxStates,
             value: 0,
             ..
         })
     ));
-    assert!(cut.counterexample.is_none());
+    assert!(cut.counterexample().is_none());
     let transitions = ModelCheckLimits {
         limits: ExplorationLimits {
             max_transitions: 0,
@@ -228,14 +228,14 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     let cut = fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
         .expect("the original transition ceiling is a typed stop");
     assert!(matches!(
-        cut.value,
+        cut.value(),
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::LimitReached {
             limit: fsl_replay::ModelCheckLimit::MaxTransitions,
             value: 0,
             ..
         })
     ));
-    assert!(cut.counterexample.is_none());
+    assert!(cut.counterexample().is_none());
     request.limits = &limits;
     let stopped = fsl_replay::settle_global_conformance(
         ModelCheckOutcome::Stopped {
@@ -250,12 +250,12 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     )
     .expect("an existing native stop has precedence");
     assert!(matches!(
-        stopped.value,
+        stopped.value(),
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested
         })
     ));
-    assert!(stopped.counterexample.is_none());
+    assert!(stopped.counterexample().is_none());
     let undecided = fsl_replay::settle_global_conformance(
         ModelCheckOutcome::Undecided {
             cause: fsl_replay::UndecidedCause::NoInitialState,
@@ -266,10 +266,10 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     )
     .expect("an undecided native result does not run the positive join");
     assert!(matches!(
-        undecided.value,
+        undecided.value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
-    assert!(undecided.counterexample.is_none());
+    assert!(undecided.counterexample().is_none());
     let original_limits = ModelCheckLimits::default();
     request.limits = &original_limits;
     let mut denied_owner = OutputAdmission::new(OutputAdmissionLimits {
@@ -324,12 +324,12 @@ fn global_pending_join_keeps_original_stops_and_first_native_denials() {
     let cancelled = fsl_replay::settle_global_conformance(candidate(), &request, &mut owner())
         .expect("the original cancellation interrupts the positive join");
     assert!(matches!(
-        cancelled.value,
+        cancelled.value(),
         TerminalValue::Incomplete(fsl_replay::IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested
         })
     ));
-    assert!(cancelled.counterexample.is_none());
+    assert!(cancelled.counterexample().is_none());
 }
 
 #[test]
@@ -396,17 +396,17 @@ fn complete_absence_keeps_each_holding_candidates_ordinary_policy_on_both_routes
                     let record =
                         fsl_replay::settle_global_conformance(candidate, &request, &mut owner())
                             .expect("complete absence adds no certificate authority");
-                    assert_eq!(record.label, expected);
+                    assert_eq!(record.label(), expected);
                     if expected == ResultLabel::Proved {
                         assert!(matches!(
-                            record.value,
+                            record.value(),
                             TerminalValue::Proved {
                                 certification: fsl_replay::Certification::Uncertified,
                                 ..
                             }
                         ));
                     }
-                    assert!(record.counterexample.is_none());
+                    assert!(record.counterexample().is_none());
                 }
             }
         },

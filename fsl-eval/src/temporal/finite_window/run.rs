@@ -78,7 +78,7 @@ enum Stop {
     /// this position (FR-327 "Refused condition").
     /// The atom class for a refused `holds` condition, or `None` for an
     /// `on each` guard or a capture.
-    ConditionRefused(TemporalPosition, Option<usize>),
+    ConditionRefused(TemporalPosition, Option<usize>, Option<filament_exact::Refusal>),
     Refused(TemporalRefusal),
 }
 
@@ -87,7 +87,8 @@ impl Stop {
     /// condition at `at`.
     fn at(stop: LetterStop, at: TemporalPosition, atom_class: Option<usize>) -> Self {
         match stop {
-            LetterStop::Refused => Self::ConditionRefused(at, atom_class),
+            LetterStop::Refused => Self::ConditionRefused(at, atom_class, None),
+            LetterStop::PopulationRefused { refusal, .. } => Self::ConditionRefused(at, None, Some(refusal)),
             other => other.into(),
         }
     }
@@ -109,6 +110,7 @@ impl From<LetterStop> for Stop {
     #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn from(stop: LetterStop) -> Self {
         match stop {
+            LetterStop::PopulationRefused { at, refusal } => Self::Refused(TemporalRefusal::PopulationRefused { at, refusal }),
             LetterStop::NativeConstruction(outcome) => {
                 Self::Refused(TemporalRefusal::NativeConstruction(outcome))
             }
@@ -472,7 +474,7 @@ impl<'a, L: TemporalLetters> Run<'a, L> {
             // In evaluation order: an atom undefined at an earlier position, or
             // an activation that ended false before the refused condition, is
             // returned instead of it.
-            Err(Stop::ConditionRefused(at, atom_class)) => {
+            Err(Stop::ConditionRefused(at, atom_class, population)) => {
                 let refused = usize::try_from(at.index()).unwrap_or(usize::MAX);
                 // Only an earlier undefined atom or a lower-class atom at the
                 // refused position precedes this refusal. `read_atom` can retain
@@ -499,7 +501,10 @@ impl<'a, L: TemporalLetters> Run<'a, L> {
                 {
                     Tail::Done
                 } else {
-                    return Err(TemporalRefusal::ConditionRefused { at });
+                    return Err(match population {
+                        Some(refusal) => TemporalRefusal::PopulationRefused { at, refusal },
+                        None => TemporalRefusal::ConditionRefused { at },
+                    });
                 }
             }
             Err(Stop::Refused(refusal)) => return Err(refusal),
@@ -706,6 +711,8 @@ impl<L: TemporalLetters> Run<'_, L> {
         for anchor in self.anchors.range.clone() {
             self.current = anchor;
             let at = position_of(anchor)?;
+            super::super::letters::enter_position(self.letters, at, self.meter)
+                .map_err(|stop| Stop::at(stop, at, None))?;
             if guarded {
                 match self
                     .letters
@@ -837,6 +844,10 @@ impl<L: TemporalLetters> Run<'_, L> {
             .node_id(class)
             .ok_or_else(|| fault("atom-has-node-id"))?;
         let at = position_of(member)?;
+        if member < self.trace.observed {
+            super::super::letters::enter_position(self.letters, at, self.meter)
+                .map_err(|stop| Stop::at(stop, at, Some(class)))?;
+        }
         // FR-194-AC-16: a window the completeness does not reach the latest
         // stamp of may still gain a member.
         let unfinished = member < self.trace.observed

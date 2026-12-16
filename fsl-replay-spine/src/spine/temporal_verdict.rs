@@ -243,6 +243,14 @@ pub enum TemporalUndefinedCause {
 /// Why the temporal evaluator could not read the supplied trace at all.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum TemporalTraceRefusal {
+    /// An authored bound was exceeded at a live position.
+    #[error("a live population exceeded its bound at position {position}: {refusal:?}")]
+    PopulationRefused {
+        /// The first affected position.
+        position: u64,
+        /// The original cardinality refusal.
+        refusal: filament_exact::Refusal,
+    },
     /// The original physical allocation failure, with its available expression point.
     #[error("native construction failed: {0:?}")]
     NativeConstruction(NativeConstructionFailure),
@@ -322,6 +330,7 @@ impl TemporalTraceRefusal {
         use filament_semantic_value::catalog::CatalogCode;
         match self {
             Self::NativeConstruction(_) => fsl_foundation::diagnostic::ALLOCATION_FAILED,
+            Self::PopulationRefused { .. } => CatalogCode::new("cardinality_out_of_bound", "above-maximum"),
             Self::EmptyTrace
             | Self::EmptyLoop
             | Self::SameStampOrderUnavailable { .. }
@@ -541,6 +550,9 @@ pub fn trace_refusal(refusal: crate::spine_eval_api::SpineEvalTemporalRefusal) -
         TemporalRefusal::NativeConstruction(outcome) => TemporalTraceRefusal::NativeConstruction(
             NativeConstructionFailure::from_outcome(*outcome),
         ),
+        TemporalRefusal::PopulationRefused { at, refusal } => TemporalTraceRefusal::PopulationRefused {
+            position: at.index(), refusal,
+        },
         TemporalRefusal::Encoding(error) => {
             TemporalTraceRefusal::Encoding(IdentityEncodingRefusal::from_refusal(error))
         }

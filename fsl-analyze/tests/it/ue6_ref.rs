@@ -182,8 +182,7 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
     let replayed = replay_refinement_trace(
         &request,
         record
-            .counterexample
-            .as_ref()
+            .counterexample()
             .expect("the refuted item retains its witness"),
     )
     .expect("the retained witness independently replays");
@@ -194,9 +193,9 @@ fn ue6_refinement_concrete_guard_settles_refuted_after_replay() {
             ..
         } if clause == "PeekPre"
     ));
-    assert!(matches!(&record.value, TerminalValue::Refuted));
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-    let kind = record.counterexample.map(|payload| payload.kind);
+    assert!(matches!(record.value(), TerminalValue::Refuted));
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+    let kind = record.into_counterexample().map(|payload| payload.kind);
     assert!(
         matches!(kind, Some(CounterexampleKind::UndefinedEvaluation(_))),
         "cause UndefinedEvaluation: {kind:?}"

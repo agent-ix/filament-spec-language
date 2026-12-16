@@ -503,7 +503,7 @@ pub(super) fn run_behaviours(
         Ok(behaviours) => ClauseDisposition::TemporalValuation(Box::new(
             super::TemporalValuation::from_node(node, graph, None, Some(behaviours)),
         )),
-        Err(refusal) => replay_refusal(refusal),
+        Err(refusal) => behaviour_valuation_refusal(refusal),
     }
 }
 
@@ -610,7 +610,17 @@ pub fn run_package_behaviours(
         max_steps,
         accounting,
     )
-    .map_err(|refusal| Box::new(replay_refusal(refusal)))
+    .map_err(|refusal| Box::new(behaviour_valuation_refusal(refusal)))
+}
+
+fn behaviour_valuation_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
+    match refusal {
+        ReplayRefusal::ObservedTemporalRefusal(refusal @ TemporalRefusal::PopulationRefused { .. }) =>
+            ClauseDisposition::TemporalRefusal(
+                fsl_replay_spine::spine::temporal_verdict::trace_refusal(refusal),
+            ),
+        other => replay_refusal(other),
+    }
 }
 
 /// The disposition of an expansion that stopped before the behaviour was
@@ -665,7 +675,7 @@ pub(super) fn model_counterexample(
 ) {
     let (at, interval, built) = match &disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
-            (*at, super::temporal::step_interval(clause), true)
+            (*at, fsl_replay_engine::observed_counterexample::step_interval(clause), true)
         }
         ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
             if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
@@ -731,6 +741,15 @@ pub(super) fn claim_instances(
 pub(super) fn replay_refusal(refusal: ReplayRefusal) -> ClauseDisposition {
     match refusal {
         ReplayRefusal::Admission(failure) => ClauseDisposition::Admit(failure),
+        ReplayRefusal::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { refusal, .. }) => {
+            use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
+            let Some(record) = fsl_foundation::diagnostic::kernel_refusal_record(&refusal, None) else {
+                return faulted_run("population-refusal-has-a-catalog-record").disposition;
+            };
+            ClauseDisposition::Evaluate(CallOutcome::Refused(CallRefusal::Record {
+                code: record.code(), fields: record.fields().clone(), locus: None, location: None,
+            }))
+        }
         ReplayRefusal::ConsumingUse { failure, .. } => ClauseDisposition::UseSource {
             failure: *failure,
             slot: None,

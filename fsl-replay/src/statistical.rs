@@ -10,8 +10,9 @@ pub use fsl_replay_base::statistical::claim::{
     ClaimForm, Coverage, MeasureHorizon, MeasureValue, StatisticalMethod, VerdictBound,
 };
 pub use fsl_replay_base::statistical::settle::vocabulary::{
-    NotStatisticalRequest, StatisticalRecord, SubjectLimits,
+    NotStatisticalRequest, SubjectLimits,
 };
+pub use fsl_replay_settle::statistical::settle::StatisticalRecord;
 pub use fsl_replay_base::statistical::verdict::{
     ConfidenceRefusal, SampledWitness, StatisticalBasis, StatisticalConfidence,
     StatisticalProvenance, StatisticalVerdict, TestProvenance, TestResult, TraceRange,

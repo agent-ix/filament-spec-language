@@ -119,7 +119,10 @@ fn ordinary_dedicated_conditions_match_the_observed_check() {
         let (profile, answer) = authoring_completion_preserves_check(&source, point);
         assert_eq!(
             profile,
-            Some(PositionProfile::Scoped { effective: expected.into(), provider: expected.into() }),
+            Some(PositionProfile::Scoped {
+                effective: expected.into(),
+                provider: expected.into(),
+            }),
         );
         let [first, second] = answer.candidates.as_slice() else {
             panic!("both dedicated condition binders: {answer:?}");

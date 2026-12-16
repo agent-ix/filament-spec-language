@@ -953,7 +953,21 @@ fn a_scratch_build_reports_its_changed_root_package_version() {
     let (package, after_package) = package_and_after
         .split_once("\n[features]")
         .expect("features follow the root package section");
-    let changed_package = package.replace("version = \"0.2.4\"", "version = \"9.9.9\"");
+    let parsed_manifest: toml::Value = toml::from_str(&manifest).expect("root manifest is TOML");
+    let root_version = parsed_manifest
+        .get("package")
+        .and_then(toml::Value::as_table)
+        .and_then(|package| package.get("version"))
+        .and_then(toml::Value::as_str)
+        .expect("root package version")
+        .to_owned();
+    let old_version = format!("version = \"{root_version}\"");
+    assert_eq!(
+        package.matches(&old_version).count(),
+        1,
+        "the root package version assignment is unique"
+    );
+    let changed_package = package.replace(&old_version, "version = \"9.9.9\"");
     assert_ne!(
         changed_package, package,
         "the root version is replaced once"
@@ -966,8 +980,15 @@ fn a_scratch_build_reports_its_changed_root_package_version() {
 
     let lock_path = scratch.path().join("Cargo.lock");
     let lock = std::fs::read_to_string(&lock_path).expect("workspace lockfile");
+    let old_lock_package =
+        format!("name = \"filament-spec-language\"\nversion = \"{root_version}\"");
+    assert_eq!(
+        lock.matches(&old_lock_package).count(),
+        1,
+        "the root package lock entry is unique"
+    );
     let changed_lock = lock.replace(
-        "name = \"filament-spec-language\"\nversion = \"0.2.4\"",
+        &old_lock_package,
         "name = \"filament-spec-language\"\nversion = \"9.9.9\"",
     );
     std::fs::write(&lock_path, changed_lock).expect("scratch lockfile is written");
@@ -980,7 +1001,7 @@ fn a_scratch_build_reports_its_changed_root_package_version() {
     };
     let output = Command::new("cargo")
         .current_dir(scratch.path())
-        .args(["test", "--locked", "-j", "8", "-p", "xtask"])
+        .args(["test", "--locked", "-j", "4", "-p", "xtask"])
         .args(features)
         .args([
             "--test",
@@ -988,9 +1009,12 @@ fn a_scratch_build_reports_its_changed_root_package_version() {
             "a_scratch_build_reports_its_changed_root_package_version",
             "--",
             "--exact",
+            "--test-threads=4",
         ])
         .env(CHILD, "1")
         .env("CARGO_PROFILE_DEV_DEBUG", "0")
+        .env("CARGO_BUILD_JOBS", "4")
+        .env("RUST_TEST_THREADS", "4")
         .env("CARGO_TARGET_DIR", scratch.path().join("target"))
         .output()
         .expect("filtered scratch-version test runs");

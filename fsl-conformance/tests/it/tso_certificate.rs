@@ -492,12 +492,12 @@ fn ignored_memory_diagnostic_has_no_certificate_and_full_fairness_still_checks()
     )
     .expect("the complete TSO fixture settles");
     assert!(matches!(
-        record.value,
+        record.value(),
         fsl_replay::TerminalValue::Inconclusive(
             fsl_replay::InconclusiveCause::RefutedIgnoringConstraints
         )
     ));
-    assert!(record.counterexample.is_none());
+    assert!(record.counterexample().is_none());
 
     let full = check_protocol(
         protocol_request(&documents, &package, &selection, false),

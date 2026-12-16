@@ -112,11 +112,11 @@ fn leaky_opaque() -> World {
 /// The columns of a record that make up its row of FR-182's table.
 fn row(record: &HyperRecord) -> (ResultLabel, SettlementBasis, Execution, Truth, Category) {
     (
-        record.label,
-        record.basis,
-        record.execution,
-        record.truth,
-        record.value.category(),
+        record.label(),
+        record.basis(),
+        record.execution(),
+        record.truth(),
+        record.value().category(),
     )
 }
 
@@ -134,7 +134,7 @@ fn a_counterexample_that_replays_settles_refuted_and_is_carried() {
             other => panic!("expected a violation, got {other:?}"),
         };
         let record = settle(&world, outcome);
-        assert!(matches!(record.value, TerminalValue::Refuted));
+        assert!(matches!(record.value(), TerminalValue::Refuted));
         assert_eq!(
             row(&record),
             (
@@ -145,10 +145,10 @@ fn a_counterexample_that_replays_settles_refuted_and_is_carried() {
                 Category::Violation
             )
         );
-        assert_eq!(record.counterexample, Some(counterexample));
-        assert_eq!(record.method, EXPLICIT_STATE);
+        assert_eq!(record.counterexample(), Some(&counterexample));
+        assert_eq!(record.method(), EXPLICIT_STATE);
         assert_eq!(
-            (record.depth, record.covers, record.limit_reached),
+            (record.depth(), record.covers(), record.limit_reached()),
             (None, None, None)
         );
     }
@@ -169,7 +169,7 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
     let secure = World::new(Vault::Secure, false, &STARTS, &opaque(""));
     let parity = settle(&secure, run(&world, ModelCheckLimits::default()));
     assert!(matches!(
-        parity.value,
+        parity.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
             DisagreementCause::Verdicts { .. }
         ))
@@ -184,7 +184,7 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
             Category::Inconclusive
         )
     );
-    assert_eq!(parity.counterexample, None);
+    assert_eq!(parity.counterexample(), None);
 
     let tight = ModelCheckLimits {
         max_witness_set: 0,
@@ -201,18 +201,18 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
         value: 0,
     };
     assert!(matches!(
-        stopped.value,
+        stopped.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxWitnessSet,
             value: 0,
             required: None,
         })
     ));
-    assert_eq!(stopped.limit_reached, Some(reached));
+    assert_eq!(stopped.limit_reached(), Some(reached));
     // The replay's set would have held one member past the budget (FR-184).
-    assert_eq!(stopped.count, Some(1));
-    assert_eq!(stopped.execution, Execution::ResourceIncomplete);
-    assert_eq!(stopped.counterexample, None);
+    assert_eq!(stopped.count(), Some(1));
+    assert_eq!(stopped.execution(), Execution::ResourceIncomplete);
+    assert_eq!(stopped.counterexample(), None);
 
     // A counterexample of one trace more than the clause has is refused.
     let mut extra = match &outcome {
@@ -228,10 +228,10 @@ fn a_refutation_that_does_not_replay_settles_with_no_counterexample() {
         },
     );
     assert!(matches!(
-        refused.value,
+        refused.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::InvalidRuntimeInput))
     ));
-    assert_eq!(refused.counterexample, None);
+    assert_eq!(refused.counterexample(), None);
 }
 
 /// The outcome of an HP-3 clause whose Linked existential `match` calls a
@@ -254,7 +254,7 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
         KERNEL_MOD_FUNCTION,
     );
     let record = settle(&world, run(&world, ModelCheckLimits::default()));
-    assert!(matches!(record.value, TerminalValue::Refuted));
+    assert!(matches!(record.value(), TerminalValue::Refuted));
     assert_eq!(
         row(&record),
         (
@@ -268,7 +268,7 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
     let Some(HyperCounterexample {
         kind: HyperCounterexampleKind::Undefined(undefined),
         ..
-    }) = &record.counterexample
+    }) = record.counterexample()
     else {
         panic!("the record carries the undefined-evaluation counterexample");
     };
@@ -304,7 +304,7 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
     for (world, outcome) in [(&secure, existential), (&projected, projected_outcome)] {
         let record = settle(world, outcome);
         assert!(matches!(
-            record.value,
+            record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::MatchUndetermined)
         ));
         assert_eq!(
@@ -317,7 +317,7 @@ fn an_undefined_tuple_refutes_and_an_undetermined_match_is_inconclusive() {
                 Category::Inconclusive
             )
         );
-        assert_eq!(record.counterexample, None);
+        assert_eq!(record.counterexample(), None);
     }
 }
 
@@ -351,7 +351,7 @@ fn a_run_that_decided_nothing_settles_by_its_cause() {
             },
         );
         assert!(matches!(
-            (&record.value, expected),
+            (record.value(), expected),
             (
                 TerminalValue::Inconclusive(InconclusiveCause::VacuousMatch),
                 InconclusiveCause::VacuousMatch
@@ -367,7 +367,7 @@ fn a_run_that_decided_nothing_settles_by_its_cause() {
             )
         ));
         assert_eq!(
-            (record.label, record.basis, record.execution, record.truth),
+            (record.label(), record.basis(), record.execution(), record.truth()),
             (
                 ResultLabel::Inconclusive,
                 SettlementBasis::Unsettled,
@@ -375,7 +375,7 @@ fn a_run_that_decided_nothing_settles_by_its_cause() {
                 Truth::Pending
             )
         );
-        assert_eq!(record.counterexample, None);
+        assert_eq!(record.counterexample(), None);
     }
 }
 
@@ -398,7 +398,7 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
         &[ModelCheckLimit::MaxWitnessSet],
     );
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxWitnessSet,
             value: 0,
@@ -415,15 +415,15 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
             Category::Incomplete
         )
     );
-    assert_eq!(record.count, Some(1));
+    assert_eq!(record.count(), Some(1));
     assert_eq!(
-        record.limit_reached,
+        record.limit_reached(),
         Some(ReachedLimit {
             limit: ModelCheckLimit::MaxWitnessSet,
             value: 0
         })
     );
-    assert_eq!(record.counterexample, None);
+    assert_eq!(record.counterexample(), None);
 
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
@@ -434,10 +434,10 @@ fn a_stopped_run_names_its_limit_its_value_and_its_count() {
             .expect("the run is not refused"),
     );
     assert!(matches!(
-        cancelled.value,
+        cancelled.value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled { .. })
     ));
-    assert_eq!((cancelled.limit_reached, cancelled.count), (None, None));
+    assert_eq!((cancelled.limit_reached(), cancelled.count()), (None, None));
 }
 
 /// A search horizon settles `inconclusive`, `BoundReached{depth}`, completed
@@ -461,7 +461,7 @@ fn a_horizon_settles_inconclusive_and_the_record_states_what_it_covers() {
     ] {
         let record = settle(world, run(world, ModelCheckLimits::default()));
         assert!(matches!(
-            record.value,
+            record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
         ));
         assert_eq!(
@@ -474,7 +474,7 @@ fn a_horizon_settles_inconclusive_and_the_record_states_what_it_covers() {
                 Category::Inconclusive
             )
         );
-        assert_eq!((record.depth, record.covers), (Some(1), Some(covers)));
+        assert_eq!((record.depth(), record.covers()), (Some(1), Some(covers)));
     }
 }
 
@@ -499,7 +499,7 @@ fn a_record_states_each_limit_with_where_its_value_came_from() {
     );
     let seen = |record: &HyperRecord| {
         record
-            .limits
+            .limits()
             .iter()
             .map(|used| (used.limit, used.value, used.origin))
             .collect::<Vec<_>>()
@@ -550,8 +550,8 @@ fn a_holds_outcome_uses_its_original_product_scope() {
     // FR-174-AC-7: a run that proves its claim reports `HoldsReduced`.
     assert!(matches!(outcome, HyperOutcome::HoldsReduced { .. }));
     let record = settle(&secure, outcome);
-    assert_eq!(record.label, ResultLabel::Proved);
-    assert!(record.counterexample.is_none());
+    assert_eq!(record.label(), ResultLabel::Proved);
+    assert!(record.counterexample().is_none());
 }
 
 /// A holding row with no certificate is rejected by the independent checker.
@@ -599,12 +599,12 @@ fn a_reduction_outcome_settles_by_its_cause_and_a_reduced_hold_waits_for_the_che
     })
     .expect("settles");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Unsupported(UnavailabilityCause::UnsupportedReduction {
             reduction: ReductionKind::StateConstraint
         })
     ));
-    assert_eq!(record.counterexample, None);
+    assert_eq!(record.counterexample(), None);
 
     let refused = settle(HyperOutcome::Reduction {
         cause: HyperReductionCause::NotPreserving {
@@ -814,7 +814,7 @@ fn an_empty_universe_settles_no_instance_and_a_missing_one_requires_a_bound() {
         let product_states = outcome.stats().product_states;
         let record = settle(world, outcome);
         assert!(matches!(
-            record.value,
+            record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::NoInstance)
         ));
         assert_eq!(
@@ -827,7 +827,7 @@ fn an_empty_universe_settles_no_instance_and_a_missing_one_requires_a_bound() {
                 Category::Inconclusive
             )
         );
-        assert_eq!(record.counterexample, None);
+        assert_eq!(record.counterexample(), None);
         assert_eq!(product_states, 0);
     };
     let mut empty = World::started(
@@ -886,12 +886,12 @@ fn a_step_relation_proof_is_never_certified_without_a_checked_certificate() {
     };
     let record = settle(&leaky_lockstep(), outcome);
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked)
     ));
-    assert!(record.certificates.is_empty());
-    assert!(record.counterexample.is_none());
-    assert_eq!(record.value.category(), Category::Incomplete);
+    assert!(record.certificates().is_empty());
+    assert!(record.counterexample().is_none());
+    assert_eq!(record.value().category(), Category::Incomplete);
 }
 
 /// FR-126-AC-33: clean fingerprint completion carries collision-bound
@@ -907,21 +907,21 @@ fn clean_fingerprint_completion_settles_inconclusive_without_evidence() {
     };
     let record = settle(&leaky_lockstep(), outcome);
 
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
     let TerminalValue::Inconclusive(InconclusiveCause::FingerprintCollisionBound {
         fingerprint_bits,
         fingerprint_seed,
         fingerprint_key_inputs,
-    }) = record.value
+    }) = record.value()
     else {
         panic!("fingerprint completion retains its collision bound");
     };
-    assert_eq!(fingerprint_bits, 64);
-    assert_eq!(fingerprint_seed, [0x11; 32]);
-    assert_eq!(fingerprint_key_inputs, 7);
-    assert!(record.certificates.is_empty());
-    assert!(record.counterexample.is_none());
+    assert_eq!(*fingerprint_bits, 64);
+    assert_eq!(*fingerprint_seed, [0x11; 32]);
+    assert_eq!(*fingerprint_key_inputs, 7);
+    assert!(record.certificates().is_empty());
+    assert!(record.counterexample().is_none());
 }
 
 /// an undecided relation run settles inconclusive, never `failed`.
@@ -933,5 +933,5 @@ fn an_undecided_relation_run_settles_inconclusive_not_failed() {
         stats: RunStats::default(),
     };
     let record = settle(&leaky_lockstep(), outcome);
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 }

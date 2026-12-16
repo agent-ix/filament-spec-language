@@ -76,6 +76,7 @@ pub mod result;
 pub mod shared_wire;
 /// Shared solver completion and refusal status.
 pub mod solver_status;
+pub mod source_provision;
 pub mod supplied_limits;
 pub mod target;
 pub mod task_transition;
@@ -181,8 +182,10 @@ pub mod hybrid_replay {
 
 /// Per-instance verification records and combined verdicts.
 pub mod instance_records {
+    pub mod record;
     pub mod vocabulary;
 
+    pub use record::InstanceRecord;
     pub use vocabulary::{Combined, InstanceRecordStep, InstanceVerdict};
 }
 

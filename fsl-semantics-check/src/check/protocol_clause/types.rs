@@ -7,7 +7,7 @@
 //! [`ProtocolFacts`](crate::check::source_facts::ProtocolFacts).
 
 use crate::check::protocol_slots::SlotsDraft;
-use crate::check::source_facts::ProtocolFacts;
+use crate::check::source_facts::{ProtocolFacts, RequirementSite};
 use filament_checked::construct;
 use filament_checked::model::operation::ClauseOperation;
 use filament_checked::model::population::PopulationDomain;
@@ -70,8 +70,8 @@ pub(crate) struct ProtocolDraft {
     /// The span of each await of `awaits`.
     pub await_spans: Vec<Span>,
     pub requirements: Vec<CheckedRequirement>,
-    /// The span of each requirement of `requirements`.
-    pub requirement_spans: Vec<Span>,
+    /// The first authored site of each checked requirement.
+    pub(crate) requirement_sites: Vec<RequirementSite>,
     pub relationships: Vec<CheckedRelationship>,
     /// The span of each relationship of `relationships`.
     pub relationship_spans: Vec<Span>,
@@ -107,7 +107,7 @@ impl ProtocolDraft {
             awaits,
             await_spans,
             requirements,
-            requirement_spans,
+            requirement_sites,
             relationships,
             relationship_spans,
             memory,
@@ -150,7 +150,7 @@ impl ProtocolDraft {
             await_spans,
             compensation_spans,
             relationship_spans,
-            requirement_spans,
+            requirement_sites,
             terminal_node,
         };
         (protocol, facts)

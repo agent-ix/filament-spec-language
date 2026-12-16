@@ -1,0 +1,210 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Conditional aggregate order and native stopped-cause identity.
+
+use super::*;
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+
+#[test]
+#[trace("TC-551", "FR-146-AC-8", "FR-1051-AC-44")]
+fn the_private_fold_checks_its_own_invariants_before_steps_rejections_and_other_rows() {
+    let world = World::new(&format!(
+        "{}\ninvariant Hypothesis using inf on Impl::Counter at current {{ self.value >= 0 }}\n",
+        cas_refines_counter(),
+    ));
+    with_request(&world, |request| {
+        let selected = smt_request(request);
+        let cancel = Cancel::new();
+        let entries = selected
+            .package
+            .checker_record()
+            .refinement_emitting(&selected.refinement)
+            .unwrap()
+            .1
+            .step_simulations();
+        let node = &entries[0].record().hypotheses[0];
+        let clause = selected
+            .package
+            .checked()
+            .state_clauses()
+            .iter()
+            .find(|clause| clause.identity() == node)
+            .unwrap();
+        let occurrence = OccurrenceKey::new(node.clone(), clause.claim().clone());
+        let mut owner = output_owner();
+        crate::settling::admit_transfer_context(
+            selected.package.checked().package_name(),
+            &occurrence,
+            &selected.concrete,
+            Some(&selected.abstract_.initial),
+            &mut owner,
+        )
+        .unwrap();
+        // This is conditional folding DATA, never installed into a native
+        // invariant record or passed to the public input-binding entry.
+        let context = crate::settling::transfer_context(
+            TransferOwner::Source(selected.package.shared_graph()),
+            &occurrence,
+            &selected.concrete,
+            Some(&selected.abstract_.initial),
+            false,
+            &TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 }),
+            filament_checked::model::capability::Capability::OperationContract,
+            None,
+            None,
+        );
+        for initial_counterexample in [false, true] {
+            let mut checked = certify_step_records(
+                &selected,
+                None,
+                &CertificateCheckLimits::default(),
+                &cancel,
+                output_owner(),
+            )
+            .unwrap();
+            checked.rejected = Some(
+                retain_rejection(
+                    CertificateRejection {
+                        rule: CertificateRule::QueryMismatch,
+                        at: CertificateLocus::Query {
+                            part: QueryPart::Step { row: Some(4) },
+                        },
+                    },
+                    Some(5),
+                    &mut checked.output_owner,
+                )
+                .unwrap(),
+            );
+            let mut effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];
+            effective[0] = if initial_counterexample {
+                EffectiveStepDecision::Counterexample
+            } else {
+                EffectiveStepDecision::Other {
+                    label: ItemLabel::Incomplete,
+                }
+            };
+            effective[2] = EffectiveStepDecision::NoCandidate;
+            effective[5] = EffectiveStepDecision::Counterexample;
+            let parts = checked.entries.iter().map(entry_part).collect::<Vec<_>>();
+            let verdicts = decisions(checked.entries, &parts, &effective);
+            let hypothesis = HypothesisVerdict {
+                occurrence: &occurrence,
+                label: ItemLabel::Inconclusive,
+                certification: None,
+                context: &context,
+                matches_original: true,
+            };
+            let settled = fold_selected_records(&verdicts, checked, &[hypothesis], None).unwrap();
+            let StepSafety::Settlement(safety) = settled.safety else {
+                panic!("the decisive rule owns its aggregate")
+            };
+            if initial_counterexample {
+                assert!(matches!(
+                    safety.value.native_value(),
+                    TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
+                ));
+            } else {
+                assert!(
+                    matches!(safety.value.native_value(), TerminalValue::Inconclusive(InconclusiveCause::HypothesesNotEstablished { hypothesis, result: ItemLabel::Inconclusive }) if hypothesis == node)
+                );
+            }
+        }
+    });
+}
+
+#[test]
+#[trace("TC-551", "FR-146-AC-8")]
+fn the_private_fold_preserves_stopped_source_identity_and_fault_and_other_row_order() {
+    let world = World::new(&cas_refines_counter());
+    with_request(&world, |request| {
+        let selected = smt_request(request);
+        let cancel = Cancel::new();
+        for fault in [false, true] {
+            let mut checked = certify_step_records(
+                &selected,
+                None,
+                &CertificateCheckLimits::default(),
+                &cancel,
+                output_owner(),
+            )
+            .unwrap();
+            let source = if fault {
+                None
+            } else {
+                checked
+                    .output_owner
+                    .admit_output_materialization(shared_cause_layout_bytes())
+                    .unwrap();
+                Some(Arc::new(IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::CertificateMaxBytes,
+                    value: 1,
+                    required: None,
+                }))
+            };
+            checked.standing = source.as_ref().map_or(BackendCertificate::Fault, |source| {
+                BackendCertificate::StoppedShared(Arc::clone(source))
+            });
+            let parts = checked.entries.iter().map(entry_part).collect::<Vec<_>>();
+            let effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];
+            let verdicts = decisions(checked.entries, &parts, &effective);
+            let settled = fold_selected_records(&verdicts, checked, &[], None).unwrap();
+            assert!(matches!(settled.safety, StepSafety::Record(0)));
+            for row in settled.records {
+                let StepRowSettlement::Generated(row) = row else {
+                    panic!("each native check outcome has its own row")
+                };
+                assert_eq!(row.basis, SettlementBasis::Unavailable);
+                if let Some(source) = &source {
+                    assert!(std::ptr::eq(
+                        row.value.incomplete_cause().unwrap(),
+                        Arc::as_ptr(source)
+                    ));
+                    assert!(matches!(
+                        row.value.incomplete_cause(),
+                        Some(IncompleteCause::LimitReached {
+                            limit: ModelCheckLimit::CertificateMaxBytes,
+                            value: 1,
+                            required: None
+                        })
+                    ));
+                } else {
+                    assert!(matches!(row.value.native_value(), TerminalValue::Failed));
+                }
+            }
+        }
+        for counterexample in [false, true] {
+            let mut checked = certify_step_records(
+                &selected,
+                None,
+                &CertificateCheckLimits::default(),
+                &cancel,
+                output_owner(),
+            )
+            .unwrap();
+            checked
+                .output_owner
+                .admit_output_materialization(shared_cause_layout_bytes())
+                .unwrap();
+            checked.standing =
+                BackendCertificate::StoppedShared(Arc::new(IncompleteCause::TimedOut));
+            let mut effective = vec![EffectiveStepDecision::Holds; checked.entries.len()];
+            effective[0] = EffectiveStepDecision::Other {
+                label: ItemLabel::Inconclusive,
+            };
+            if counterexample {
+                effective[3] = EffectiveStepDecision::Counterexample;
+            }
+            let parts = checked.entries.iter().map(entry_part).collect::<Vec<_>>();
+            let verdicts = decisions(checked.entries, &parts, &effective);
+            let settled = fold_selected_records(&verdicts, checked, &[], None).unwrap();
+            if counterexample {
+                assert!(
+                    matches!(settled.safety, StepSafety::Settlement(safety) if matches!(safety.value.native_value(), TerminalValue::Inconclusive(InconclusiveCause::InductionNotClosed { depth: 1 })))
+                );
+            } else {
+                assert!(matches!(settled.safety, StepSafety::Record(0)));
+            }
+        }
+    });
+}

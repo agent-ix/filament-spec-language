@@ -509,6 +509,7 @@ fn settle_existential_read(
     }
     Ok(ExistentialRecord {
         record: StateGraphRecord {
+            transfer_context: None,
             value: row.value,
             state_constraint: method.state_constraint,
             label: row.label,
@@ -740,6 +741,7 @@ fn settle_closed(
     };
     Ok(ExistentialRecord {
         record: StateGraphRecord {
+            transfer_context: None,
             value: row.value,
             state_constraint: method.state_constraint,
             label: row.label,

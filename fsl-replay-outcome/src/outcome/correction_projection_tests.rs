@@ -157,11 +157,20 @@ fn clause_correction_schema_preserves_presence_and_item_association() {
 #[test]
 #[trace("FR-286-AC-46")]
 fn clause_schema_change_preserves_non_clause_item_routes() {
-    let mut record = fsl_replay_settle::TerminalRecord::from_value(
+    let mut record = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(
         RequestIndex::new(0),
+        fsl_foundation::BackendId::new("ordinary-fixture"),
         fsl_replay_base::proof_result::TerminalValue::Refuted,
     );
-    let item = OutcomeItem::from_analyze(&mut record, Some(serde_json::json!({})), None).unwrap();
+    let mut output = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 100_000,
+            output_bytes: 100_000,
+        },
+    );
+    let item = OutcomeItem::from_analyze_using(
+        &mut record, Some(serde_json::json!({})), None, &mut output,
+    ).unwrap();
     let document =
         OutcomeDocument::settled(Operation::Analyze, None, vec![item]).with_empty_analyze_members();
     let mut wire = schema_frame(&document);

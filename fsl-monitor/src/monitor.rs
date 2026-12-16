@@ -805,6 +805,7 @@ impl Runs<'_> {
 
     /// `monitor`'s own subject check of `clause` against the trace shape
     /// (FR-283 Behavior), before FR-330 admits the clause.
+    #[implements("FR-283-AC-11")]
     fn subject_check(&self, clause: &MonitorClause, samples: bool) -> Result<(), Failure> {
         let Some(node) = self.node(&clause.name) else {
             return Err(StageFailure::Refused(MonitorRefusal::UnknownClause {
@@ -813,7 +814,9 @@ impl Runs<'_> {
         };
         let model_subject = matches!(node.clause().over().1, ValueType::Reference(_));
         let cause = if samples {
-            (clause.over.is_some() || model_subject)
+            (!fsl_replay_engine::source_finite_subject::samples_subject_admitted(
+                node.clause(), clause.over.is_some(),
+            ))
                 .then_some(("invalid-value", Code::InvalidRuntimeInput))
         } else if !model_subject {
             Some(("invalid-value", Code::InvalidRuntimeInput))

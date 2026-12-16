@@ -722,7 +722,7 @@ impl AuthoringObservation {
             };
             let Some((bindings, role)) = namespaces
                 .get(&namespace)
-                .and_then(|bindings| Some((bindings, bindings.get(selected)?)))
+                .and_then(|bindings| bindings.get(selected).map(|role| (bindings, role)))
             else {
                 state.hyper_bindings.insert(owner.clone(), namespaces);
                 return;
@@ -744,8 +744,7 @@ impl AuthoringObservation {
                     if !state.charge(1, 0) {
                         break;
                     }
-                    if model.is_some_and(|model| candidate.model.as_deref() != Some(model))
-                    {
+                    if model.is_some_and(|model| candidate.model.as_deref() != Some(model)) {
                         continue;
                     }
                     let admitted_type = match &candidate.value_type {

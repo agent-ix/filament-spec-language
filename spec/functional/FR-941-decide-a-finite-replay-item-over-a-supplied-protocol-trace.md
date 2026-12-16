@@ -194,7 +194,8 @@ observations.
   over the observations of the replayed positions.
 - The item SHALL evaluate the required clauses in the canonical order of the
   protocol's admitted `requirements` set (FSpec FR-464: ascending node-id
-  order, compared on the resolved structural keys, not the wire ids) and
+  order on resolved structural keys, with claim occurrence ordinal ordering
+  distinct required claims at the same node) and
   SHALL report, as its record, the first clause whose disposition is
   `violated` or `undefined`; when none is, the first clause whose disposition
   is not `holds`; when every clause holds, a `proved` record. A protocol run
@@ -206,9 +207,10 @@ observations.
   authored `requires` order, source regions and wire-id spellings SHALL NOT
   select the reported clause. The order selects the deciding clause's
   disposition, counterexample and diagnostic; it does not turn one refuting
-  requirement into a non-refuting one. No authored-order field is carried in
-  the package, and [FR-449](FR-449-derive-the-control-to-temporal-activation-map-from-the-protocol-nodes.md)'s
-  activation-map order remains unchanged.
+  requirement into a non-refuting one. FSpec FR-464's authored positions
+  identify the recorded requirement binding. The structural set continues
+  to determine [FR-449](FR-449-derive-the-control-to-temporal-activation-map-from-the-protocol-nodes.md)'s
+  activation-map order.
 - The reported clause's FSpec FR-352 kind SHALL settle the item as follows,
   with `disposition.temporal` that row's kind, members, `category`, `truth`,
   `basis` and `outcome`:

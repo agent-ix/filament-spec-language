@@ -227,7 +227,7 @@ fn settled_outcome(route: &str, assessed: &RecordingAssessment) -> ConformanceRe
 fn rows_retained(route: &str, assessed: &RecordingAssessment, observations: &[&str]) {
     for (position, node) in observations.iter().enumerate() {
         let rows: Vec<_> = assessed
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| row.obligation.kind == "enabledness" && row.witness == [position])
             .collect();
@@ -243,7 +243,7 @@ fn rows_retained(route: &str, assessed: &RecordingAssessment, observations: &[&s
         .unwrap_or_else(|| panic!("{route}: the raw rows are published"));
     assert_eq!(
         published.obligations.len(),
-        assessed.obligations.len(),
+        assessed.obligations().len(),
         "{route}"
     );
     assert!(
@@ -390,7 +390,7 @@ fn enabledness(
     position: usize,
 ) -> (RecordingVerdict, Option<RecordingCause>) {
     let rows: Vec<_> = assessed
-        .obligations
+        .obligations()
         .iter()
         .filter(|row| row.obligation.kind == "enabledness" && row.witness == [position])
         .collect();
@@ -497,10 +497,10 @@ fn review_recording_with_advise_before_apply_settles_like_apply_alone_without_th
         // Apply is observation 0 here and 1 with the step.
         without.replace(Some((
             settled_outcome(route, &assessed),
-            assessed.global.clone(),
-            assessed.closure.clone(),
+            assessed.global().clone(),
+            assessed.closure().clone(),
             assessed
-                .obligations
+                .obligations()
                 .iter()
                 .map(|entry| row(entry, 1))
                 .collect::<Vec<_>>(),
@@ -513,16 +513,16 @@ fn review_recording_with_advise_before_apply_settles_like_apply_alone_without_th
     with_review(REVIEW, |route, system, budget, cancel| {
         let native = native(system, true);
         let assessed = admitted(route, system, budget, cancel, &review_recording(&native));
-        assert_ne!(assessed.global.label, "refuted", "{route}");
+        assert_ne!(assessed.global().label, "refuted", "{route}");
         assert_eq!(
             enabledness(&assessed, 1),
             (RecordingVerdict::Satisfied, None),
             "{route}: another role's recommendation is no enabledness predecessor"
         );
         assert_eq!(settled_outcome(route, &assessed), outcome, "{route}");
-        assert_eq!(assessed.global, global, "{route}");
-        assert_eq!(assessed.closure, closure, "{route}");
-        let mut extra: Vec<&RecordingObligation> = assessed.obligations.iter().collect();
+        assert_eq!(assessed.global(), &global, "{route}");
+        assert_eq!(assessed.closure(), &closure, "{route}");
+        let mut extra: Vec<&RecordingObligation> = assessed.obligations().iter().collect();
         for expected in &common {
             let at = extra
                 .iter()
@@ -576,7 +576,7 @@ fn recommend_step_of_the_same_role_stays_an_enabledness_predecessor() {
             (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
             "{route}: Apply before its own role's Advise"
         );
-        assert_eq!(assessed.global.label, "refuted", "{route}");
+        assert_eq!(assessed.global().label, "refuted", "{route}");
         omitted(
             route,
             system,
@@ -675,7 +675,7 @@ fn cross_role_step_that_is_not_a_recommendation_stays_an_enabledness_predecessor
             (RecordingVerdict::Violated, Some(RecordingCause::Unexpected)),
             "{route}: an unordered cross-role event stays a predecessor"
         );
-        assert_eq!(assessed.global.label, "refuted", "{route}");
+        assert_eq!(assessed.global().label, "refuted", "{route}");
     });
 }
 
@@ -851,7 +851,7 @@ fn only_a_channel_in_the_steps_instance_keeps_a_cross_role_recommendation() {
                     .is_none_or(|native| native.instance_recovery().is_none()),
                 "{route}: observation {position}: no relationship authority"
             );
-            assert_ne!(assessed.global.label, "proved", "{route}");
+            assert_ne!(assessed.global().label, "proved", "{route}");
         }
     });
 }
@@ -1171,15 +1171,15 @@ fn live_member_recommendation_matches_with_an_explicit_or_an_inherited_origin_in
             settled_outcome(route, &explicit),
             "{route}"
         );
-        assert_eq!(inherited.global, explicit.global, "{route}");
+        assert_eq!(inherited.global(), explicit.global(), "{route}");
         assert_eq!(
             inherited
-                .obligations
+                .obligations()
                 .iter()
                 .map(|entry| row(entry, 0))
                 .collect::<Vec<_>>(),
             explicit
-                .obligations
+                .obligations()
                 .iter()
                 .map(|entry| row(entry, 0))
                 .collect::<Vec<_>>(),
@@ -1222,7 +1222,7 @@ fn replicated_recommendation_admits_with_an_explicit_or_an_inherited_origin_inst
                 "{route}"
             );
             assessed
-                .obligations
+                .obligations()
                 .iter()
                 .map(|entry| row(entry, 0))
                 .collect::<Vec<_>>()

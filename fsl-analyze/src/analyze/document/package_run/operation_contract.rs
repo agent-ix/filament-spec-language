@@ -8,21 +8,17 @@ use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRo
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelRelationDescriptor, PackageModelInput};
 use fsl_package::{AnalysisView, BarePackage, PackageModelRelationForm};
-use fsl_replay::contract_check::{
-    ContractClaim, ContractForm, ContractSelection, ContractSimulationData, ContractSubject,
+use fsl_replay::contract_check::{ContractClaim, ContractForm, ContractSelection, ContractSubject};
+pub use fsl_replay_engine::contract_execution::package_input::{
+    OperationContractFact, PackageSimulationInput,
 };
-use fsl_replay::{OpenArgumentRows, PackageRefinement};
 
-mod fact;
-mod simulation;
-
-pub use fact::OperationContractFact;
-
+#[cfg(feature = "test-support")]
+use fsl_replay_base::refinement::package::vocabulary::PackageRefinement;
 use fsl_route::request::ExtentClassification;
 use fsl_semantics::model::observation::DocumentRef;
 
 use ix_trace_rs::implements;
-use simulation::{simulation_facts, SimulationFacts};
 
 /// The generated relation code claim, selected from admitted owner facts.
 pub(super) enum PackageOperationContractInput<'a> {
@@ -38,26 +34,6 @@ pub(super) enum PackageOperationContractInput<'a> {
         simulation: Box<PackageSimulationInput<'a, 'a>>,
         extent: ExtentClassification,
     },
-}
-
-pub(crate) struct PackageSimulationInput<'r, 'p> {
-    refinement: PackageRefinement<'r>,
-    facts: SimulationFacts,
-    input: &'r PackageModelInput<'p>,
-    abstract_initial: Vec<DocumentRef>,
-}
-
-impl<'r, 'p> PackageSimulationInput<'r, 'p> {
-    #[implements("FR-940-AC-54")]
-    pub(crate) fn data(&self) -> ContractSimulationData<'_> {
-        ContractSimulationData {
-            refinement: &self.refinement,
-            proof_eligible: true,
-            world: self.input,
-            operations: &self.facts.operations,
-            abstract_initial: &self.abstract_initial,
-        }
-    }
 }
 
 impl<'a> PackageOperationContractInput<'a> {
@@ -216,46 +192,19 @@ impl<'a> PackageOperationContractInput<'a> {
         abstract_initial: Vec<DocumentRef>,
         position_limit: u64,
     ) -> Result<Self, OperationContractFact> {
-        if occurrence.origin().role().as_str()
-            != filament_contract_model::CheckedOccurrenceRole::Generated.as_wire()
-            || package.node_key(declaration).as_ref() != Some(occurrence.node())
-        {
-            return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
-        }
-        if !std::ptr::eq(input.package(), package) {
-            return Err(OperationContractFact::RefinementModelInputOwner);
-        }
-        let view = package
-            .operation_contract_refinement_view(declaration)
-            .map_err(|_| OperationContractFact::AdmittedRefinementView)?;
-        let refinement = crate::model_check::refinement_kernel::read_package_refinement(
-            view,
+        let simulation = PackageSimulationInput::from_package(
             package,
             input,
-            OpenArgumentRows::Admit,
-        )
-        .map_err(|_| OperationContractFact::AdmittedPackageRefinement)?;
-        let facts = simulation_facts(view, input, &refinement, position_limit)?;
-        let ordinal = usize::try_from(occurrence.origin().ordinal())
-            .map_err(|_| OperationContractFact::GeneratedRefinementOrdinal)?;
-        if ordinal > crate::model_check::refinement_kernel::step_mappings(&refinement).count() {
-            return Err(OperationContractFact::GeneratedRefinementOrdinalIsOutsideItsStepFamily);
-        }
-        let extent = facts
-            .extents
-            .get(ordinal)
-            .ok_or(OperationContractFact::GeneratedRefinementExtent)?;
-        let extent = ExtentClassification::of(extent);
-        let claim = package_simulation_claim(occurrence);
-        let simulation = Box::new(PackageSimulationInput {
-            refinement,
-            facts,
-            input,
+            declaration,
+            &occurrence,
             abstract_initial,
-        });
+            position_limit,
+        )?;
+        let extent = ExtentClassification::of(simulation.extent());
+        let claim = package_simulation_claim(occurrence);
         Ok(Self::Simulation {
             claim,
-            simulation,
+            simulation: Box::new(simulation),
             extent,
         })
     }
@@ -386,5 +335,10 @@ pub fn simulation_extents(
     refinement: &PackageRefinement<'_>,
     position_limit: u64,
 ) -> Result<Vec<fsl_semantics::family::ClaimExtent>, OperationContractFact> {
-    simulation_facts(view, input, refinement, position_limit).map(|facts| facts.extents)
+    fsl_replay_engine::contract_execution::package_input::simulation_extents(
+        view,
+        input,
+        refinement,
+        position_limit,
+    )
 }

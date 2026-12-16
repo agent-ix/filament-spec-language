@@ -328,7 +328,7 @@ pub(super) fn check(
             awaits,
             await_spans,
             requirements: Vec::new(),
-            requirement_spans: Vec::new(),
+            requirement_sites: Vec::new(),
             relationships: Vec::new(),
             relationship_spans: Vec::new(),
             memory: Default::default(),

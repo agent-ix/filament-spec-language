@@ -57,6 +57,14 @@ edges.
 
 ## Behavior
 
+The canonical projection kernel and its profile/admission helpers live in
+the rank-3 replay engine. The producer facade delegates to that one body.
+Generic operations return observations only. Native terminal issuance selects
+the concrete operations privately and executes the original checked request
+once under its original owner, budget and cancellation handle. It accepts no
+caller operations, outcome, proof label or replay decision. The independent
+counterexample walk does not reuse exploration state.
+
 - The local graph shall keep exactly the events the role performs or owns,
   erase the rest, and keep the induced order: the role's event `a` precedes
   `b` when a causal path from `a` to `b` exists through any events (PA-9).

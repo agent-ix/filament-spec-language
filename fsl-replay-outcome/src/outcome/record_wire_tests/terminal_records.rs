@@ -189,10 +189,13 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
             .unwrap(),
         original_pointer,
     ));
-    let outer = terminal.map_value(|value| match value {
+    let index = terminal.request_index();
+    let backend = terminal.backend().expect("the original temporal record names its backend").clone();
+    let value = match terminal.into_value() {
         TerminalValue::Incomplete(cause) => TerminalValue::IncompleteShared(Arc::new(cause)),
         _ => unreachable!(),
-    });
+    };
+    let outer = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(index, backend, value);
     assert_eq!(lifetime.strong_count(), 1);
     assert_eq!(
         wire,
@@ -249,14 +252,16 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
     assert!(std::ptr::eq(retained.cause(), original_cause));
     drop(original);
 
-    let retained = source(vec![TerminalRecord::from_value(
+    let retained = source(vec![TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(0),
+        BackendId::new("kani-backend-1"),
         TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(retained)),
-    )]);
-    let owned = source(vec![TerminalRecord::from_value(
+    ).expect("the retained parity cause is nonrefuting")]);
+    let owned = source(vec![TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(0),
+        BackendId::new("kani-backend-1"),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(parity())),
-    )]);
+    ).expect("the owned parity cause is nonrefuting")]);
     let TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(handle)) =
         retained.items[0].value()
     else {

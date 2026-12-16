@@ -21,7 +21,7 @@ use filament_semantic_value::catalog::CatalogCode;
 use fsl_eval::temporal::{
     evaluate_observed_decisive, DecisiveAtom, DecisiveSearch, DecisiveStop, FirstUndefined,
     HoldsStop, ObservedPositions, ProgressedRefusal, TemporalOutcome, TemporalOutcomeView,
-    TemporalPosition, TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
+    TemporalRefusal, TemporalTrace, TimestampedTrace, UndefinedCause,
     UndefinedEvaluation,
 };
 use fsl_foundation::diagnostic::Code;
@@ -58,7 +58,8 @@ use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 
 mod package_selection;
 mod package_window;
-mod source_render;
+use fsl_replay_engine::source_atom as source_render;
+use fsl_replay_engine::package_finite_subject::PackageSubjectContext;
 pub use package_selection::{
     run_package_snapshots, PackageSelectionNotRead, PackageSnapshotRequest,
 };
@@ -1000,42 +1001,7 @@ pub(crate) fn run_package_temporal_over(
     )
 }
 
-/// FR-330: one temporal clause a checked package carries, read over a trace of
-/// record samples through the package's own evaluator.
-pub struct PackageSampledRequest<'a> {
-    /// The owning admitted package and its retained dependency views.
-    pub package: &'a fsl_package::BarePackage<'a>,
-    /// Caller-admitted sources, without file intake or compilation.
-    pub sources: &'a [fsl_foundation::Source],
-    /// The caller's progress ledger, if the trace asserts progress.
-    pub ledger: Option<&'a ProgressLedger>,
-    /// The existing covered-position limit for the whole ledger admission.
-    pub progress_capacity: u64,
-    /// The evaluator selected for this package's checked forms.
-    pub evaluator: fsl_replay_spine::replay_model_input::PackageEvaluator<'a>,
-    /// The temporal clause's declared name.
-    pub name: &'a str,
-    /// The package form of the clause and its node's key; `None` when the
-    /// package declares no clause of that name.
-    pub clause: Option<(
-        &'a filament_checked::model::temporal::CheckedTemporalClause,
-        &'a filament_exact::NodeKey,
-    )>,
-    /// The package's type environment, which types each sample.
-    pub types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    /// The record samples as canonical value text in the selected finite,
-    /// lasso, timed, progressed or timestamped trace.
-    pub trace: &'a TraceInput,
-    /// The admitted package timed clocks authenticate against; `None` is
-    /// `package`'s own.
-    pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
-    /// The invocation's retained native join ledger, if the run charges one.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
-    /// The caller's cancellation handle, observed by the evaluation meter.
-    pub cancel: &'a filament_exact::Cancel,
-    /// The evaluation meter's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
-}
+pub use fsl_replay_engine::package_finite_subject::PackageSampledRequest;
 
 /// The report of a package-route run that stopped with `disposition` and used
 /// `usage`: no witness, ledger, window or counterexample.
@@ -1113,22 +1079,9 @@ fn package_samples_from<'a>(
             ),
         )));
     };
-    let mut samples: Vec<Value> = Vec::new();
-    for (index, document) in sampled_from.documents().enumerate() {
-        match fsl_semantics::model::observation::admit_record_sample(
-            request.types,
-            record,
-            document.identity.as_bytes(),
-        ) {
-            Ok(sample) => samples.push(sample),
-            Err(mut record) => {
-                record.fields.insert("position", index.to_string());
-                return Err(early(ClauseDisposition::Admit(AdmissionFailure::Refused(
-                    Box::new(record),
-                ))));
-            }
-        }
-    }
+    let samples = fsl_replay_engine::package_finite_subject::admit_package_samples(
+        request.types, record, sampled_from,
+    ).map_err(|record| early(ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record)))))?;
     Ok((clause, key, samples, shape))
 }
 
@@ -1158,6 +1111,9 @@ pub fn run_package_valuation(
     .map(Into::into)
     .map_err(|failure| {
         let disposition = match failure {
+            fsl_eval::temporal::ValuationStop::Refused(
+                refusal @ TemporalRefusal::PopulationRefused { .. },
+            ) => ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
             fsl_eval::temporal::ValuationStop::Use(failure) => ClauseDisposition::UseSource {
                 failure,
                 slot: None,
@@ -1212,6 +1168,9 @@ fn package_disposition(
     meter: &mut Meter,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+        ),
         // A refused condition is the caller's: the source route's code and
         // cause, located at the package node, which has no source span.
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
@@ -1278,11 +1237,7 @@ pub fn run_package_sampled(
     let authenticated = request
         .authenticated
         .unwrap_or_else(|| request.package.package());
-    run_sampled(
-        request,
-        Some(authenticated),
-        request.native_join_budget.clone(),
-    )
+    run_sampled(request, Some(authenticated))
 }
 
 /// FR-267 "Run identity wire": bind `report` to the admitted `package` the
@@ -1295,11 +1250,7 @@ fn bind_admitted(
     name: &str,
     driven: Option<&filament_exact::NodeKey>,
 ) -> Result<(), PackageSelectionNotRead> {
-    let mut binding = super::RunBinding::of_admitted(package, name).ok_or_else(|| {
-        PackageSelectionNotRead::selection("clause.selection", "an admitted clause node has a key")
-    })?;
-    binding.claim = binding.claim.filter(|claim| driven == Some(claim.node()));
-    report.binding = Some(Box::new(binding));
+    report.binding = Some(fsl_replay_engine::package_finite_subject::admitted_binding(package, name, driven)?);
     Ok(())
 }
 
@@ -1307,9 +1258,8 @@ fn bind_admitted(
 fn run_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
-    native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
-    let mut report = evaluate_sampled(request, package, native_join_budget)?;
+    let mut report = evaluate_sampled(request, package)?;
     bind_admitted(
         &mut report,
         request.package.package(),
@@ -1323,8 +1273,11 @@ fn run_sampled(
 fn evaluate_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
-    native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
+    if matches!(request.trace, TraceInput::Finite(_)) {
+        return evaluate_finite_sampled(request);
+    }
+    let native_join_budget = request.native_join_budget.clone();
     let early = |disposition| Ok(disposition_report(disposition, ClauseRunUsage::default()));
     let Some((clause, key)) = request.clause else {
         return early(ClauseDisposition::MissingName {
@@ -1400,7 +1353,7 @@ fn evaluate_sampled(
         return early(refused("invalid-value", BTreeMap::new()));
     };
     let positions = fsl_eval::temporal::PackagePositions::Samples(&samples);
-    let context = package_window::Context::new(
+    let context = PackageSubjectContext::new(
         request.package,
         request.evaluator.as_inner(),
         clause,
@@ -1425,28 +1378,7 @@ fn evaluate_sampled(
         return Ok(Box::new(finished));
     }
     let evaluator_clause = clause;
-    let observed = if !clause.aggregates().is_empty() && matches!(trace, TraceInput::Finite(_)) {
-        fsl_eval::temporal::evaluate_package_positions_with_aggregates(
-            fsl_eval::temporal::PackagePositionsInput {
-                evaluator: request.evaluator.as_inner(),
-                clause: evaluator_clause,
-                key,
-                positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
-                trace: shape,
-                meter: &mut meter,
-            },
-            &fsl_eval::temporal::PackagePositionAggregates {
-                facts: clause.aggregates(),
-                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            },
-            context.native_join_budget.as_ref().map(|shared| {
-                fsl_eval::temporal::PackageUseContext {
-                    claim: &context.claim,
-                    budget: shared.as_ref(),
-                }
-            }),
-        )
-    } else if let Some(shared) = context.native_join_budget.as_ref() {
+    let observed = if let Some(shared) = context.native_join_budget.as_ref() {
         if let TraceInput::Timed {
             prefix,
             repeat,
@@ -1535,17 +1467,58 @@ fn evaluate_sampled(
             )
         }
     };
+    finish_sampled(&context, trace, observed, meter, authenticated)
+}
+
+
+/// Present the one native finite package evaluation through the existing report map.
+#[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
+fn evaluate_finite_sampled(
+    request: &PackageSampledRequest<'_>,
+) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
+    use fsl_replay_engine::package_finite_subject::{
+        run_package_finite_subject, PackageFiniteSubjectRefusal as Refusal, PackageFiniteSubjectRun,
+    };
+    let native = match run_package_finite_subject(request) {
+        Ok(native) => native,
+        Err(error) => {
+            let disposition = match error {
+                Refusal::MissingName => ClauseDisposition::MissingName { name: request.name.to_owned() },
+                Refusal::Trace(refusal) => ClauseDisposition::TraceRefused(Box::new(refusal)),
+                Refusal::Admission(record) => ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record))),
+                Refusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
+                Refusal::Selection(error) => return Err(error),
+            };
+            return Ok(disposition_report(disposition, ClauseRunUsage::default()));
+        }
+    };
+    let PackageFiniteSubjectRun {
+        context, observed, meter, samples: _samples,
+    } = native;
+    finish_sampled(&context, request.trace, observed, meter, None)
+}
+
+/// Keep the original condition/refusal, counterexample and post-diagnostic usage order.
+#[implements("FR-531-AC-76")]
+fn finish_sampled(
+    context: &PackageSubjectContext<'_, '_>,
+    trace: &TraceInput,
+    observed: fsl_eval::temporal::ObservedRun,
+    mut meter: Meter,
+    authenticated: Option<super::AuthenticatedTemporalSelection>,
+) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
+    let clause = context.clause;
     let inactive = observed.inactive;
     let (disposition, refused_at) = match observed.stopped {
         Some(HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation, &mut meter)?, Some(at.index()))
+            (context.refused(evaluation, &mut meter).map(ClauseDisposition::Evaluate)?, Some(at.index()))
         }
         Some(HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot, &mut meter)?,
+            context.refused_at_slot(evaluation, &slot, &mut meter).map(ClauseDisposition::Evaluate)?,
             Some(at.index()),
         ),
         Some(HoldsStop::UseAt { failure, slot }) => {
@@ -1656,9 +1629,15 @@ pub(crate) fn with_subject_counterexample(
         _ => false,
     };
     if needs {
-        match counterexample(node.clause(), trace, &report.disposition, first_undefined) {
-            Some(built) => report.counterexample = Some(built.into()),
-            None => {
+        let verdict = match &report.disposition {
+            ClauseDisposition::Temporal(verdict) => Some(verdict),
+            _ => None,
+        };
+        match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
+            node.clause(), trace, verdict, first_undefined,
+        ) {
+            Ok(Some(built)) => report.counterexample = Some(built.into()),
+            Ok(None) => {
                 report.disposition = ClauseDisposition::EvaluateFault(
                     filament_semantic_value::catalog::InternalFault::new(
                         "temporal",
@@ -1666,6 +1645,7 @@ pub(crate) fn with_subject_counterexample(
                     ),
                 );
             }
+            Err(fault) => report.disposition = ClauseDisposition::EvaluateFault(fault),
         }
     }
 }
@@ -2273,6 +2253,17 @@ fn run_temporal_meter(
             )) => late(ClauseDisposition::Temporal(
                 TemporalVerdict::FamilyIncomplete(Box::new(*cause)),
             )),
+            Err(fsl_eval::temporal::ValuationStop::Refused(
+                refusal @ TemporalRefusal::PopulationRefused { at, .. },
+            )) => {
+                let mut report = report(
+                    ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
+                    ClauseRunUsage::from_meter(meter, admitted),
+                    authenticated_temporal_selection.clone(),
+                );
+                report.refused_at = Some(at.index());
+                report
+            }
             Err(
                 fsl_eval::temporal::ValuationStop::Letter(_)
                 | fsl_eval::temporal::ValuationStop::Refused(_),
@@ -2637,6 +2628,9 @@ fn observed_result_disposition<O>(
     outcome: impl FnOnce(O) -> TemporalVerdict,
 ) -> (ClauseDisposition, Option<u64>) {
     match (stopped, result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => (
+            ClauseDisposition::TemporalRefusal(trace_refusal(refusal)), Some(at.index()),
+        ),
         (Some(HoldsStop::Refused { at, evaluation }), _) => (
             refused_disposition(evaluation, graph, sources, meter),
             Some(at.index()),
@@ -3014,6 +3008,10 @@ fn run_window(
     };
     let undefined = observed.undefined;
     match (observed.stopped, observed.result) {
+        (_, Err(refusal @ TemporalRefusal::PopulationRefused { at, .. })) => WindowRun {
+            refused_at: Some(at.index()),
+            ..WindowRun::stopped(ClauseDisposition::TemporalRefusal(trace_refusal(refusal)))
+        },
         (Some(HoldsStop::Refused { at, evaluation }), _) => WindowRun {
             refused_at: Some(at.index()),
             ..WindowRun::stopped(refused_disposition(
@@ -3500,9 +3498,7 @@ pub(super) fn observation_slot(trace: &TraceInput, at: usize) -> Option<usize> {
     }
 }
 
-/// `disposition` with its FR-330 counterexample. A violation or an
-/// `Undefined` that is a violation whose counterexample the run cannot build
-/// is an internal failure: FR-267 writes no such verdict without one.
+/// Retain the original native temporal counterexample gate in the report.
 fn with_counterexample(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     trace: &TraceInput,
@@ -3512,143 +3508,18 @@ fn with_counterexample(
     ClauseDisposition,
     Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
 ) {
-    let needed = matches!(
-        &disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })
-    ) || undefined_violation_at(&disposition).is_some();
-    match counterexample(clause, trace, &disposition, undefined) {
-        Some(counterexample) => (disposition, Some(counterexample)),
-        None if needed => (
-            ClauseDisposition::EvaluateFault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "violation-has-its-counterexample",
-            )),
-            None,
-        ),
-        None => (disposition, None),
-    }
-}
-
-/// The first `Steps` interval of the clause's operators, in operator order.
-/// A time-bounded operator's interval names ticks, not trace positions, and
-/// FR-364's observed arm carries none.
-pub(super) fn step_interval(
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-) -> Option<filament_semantic_value::bound::TemporalInterval> {
-    clause.formula().nodes().iter().find_map(|node| match node {
-        filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
-        | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => match interval
-        {
-            Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
-                Some(*interval)
-            }
-            _ => None,
-        },
+    let verdict = match &disposition {
+        ClauseDisposition::Temporal(verdict) => Some(verdict),
         _ => None,
-    })
-}
-
-/// FR-330 Outputs: the observed-arm counterexample (FSpec FR-364) of a
-/// `Completed(false)` or of an `Undefined` that is a violation, built from what
-/// the entry ran: one `{document}` step per represented position (for an
-/// `Undefined` result, the positions 0 to the failing position and no loop),
-/// the clause's fairness set, the clause's first `Steps` interval (none for
-/// an `Undefined` result) and the trace position. `None` for every other
-/// disposition, and for an `Undefined` result whose first undefined reading
-/// the evaluator did not record at its position.
-#[ix_trace_rs::string_edge]
-#[implements("FR-330-AC-18")]
-fn counterexample(
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    trace: &TraceInput,
-    disposition: &ClauseDisposition,
-    undefined: Option<FirstUndefined>,
-) -> Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample> {
-    use fsl_replay_base::model_check::counterexample::{ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep};
-    let documents: Vec<&DocumentRef> = trace.documents().collect();
-    // FR-330-AC-18: a record sample is cited by its index in the trace, a
-    // snapshot by its labels.
-    let step = |index: usize, document: &DocumentRef| ObservedTemporalStep {
-        document: if document.authority == SAMPLE_AUTHORITY {
-            DocumentRef {
-                authority: SAMPLE_AUTHORITY.to_owned(),
-                identity: index.to_string(),
-            }
-        } else {
-            document.clone()
-        },
     };
-    match disposition {
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
-            Some(ObservedTemporalCounterexample {
-                prefix: documents
-                    .iter()
-                    .enumerate()
-                    .map(|(index, document)| step(index, document))
-                    .collect(),
-                loop_start: match trace {
-                    TraceInput::Lasso { prefix, .. } => Some(u64::try_from(prefix.len()).ok()?),
-                    _ => None,
-                },
-                fairness: clause.fairness().to_vec(),
-                interval: step_interval(clause),
-                kind: ObservedTemporalKind::Formula,
-                trace_position: TemporalPosition::new(*at),
-            })
-        }
-        disposition if undefined_violation_at(disposition).is_some() => {
-            let at = undefined_violation_at(disposition)?;
-            let first = undefined.filter(|first| first.position.index() == at)?;
-            // A lasso position past its represented positions re-enters the
-            // loop.
-            let (prefix_len, loop_len) = match trace {
-                TraceInput::Lasso { prefix, repeat } => (prefix.len(), repeat.len()),
-                _ => (documents.len(), 0),
-            };
-            let slot = |index: usize| {
-                if index < prefix_len || loop_len == 0 {
-                    index
-                } else {
-                    prefix_len + (index - prefix_len) % loop_len
-                }
-            };
-            let last = usize::try_from(at).ok()?;
-            let prefix = (0..=last)
-                .map(|index| {
-                    let slot = slot(index);
-                    documents.get(slot).map(|document| step(slot, document))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(ObservedTemporalCounterexample {
-                prefix,
-                loop_start: None,
-                fairness: clause.fairness().to_vec(),
-                interval: None,
-                kind: ObservedTemporalKind::UndefinedEvaluation {
-                    locus: first.locus,
-                    cause: first.cause,
-                },
-                trace_position: TemporalPosition::new(at),
-            })
-        }
-        _ => None,
+    match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
+        clause, trace, verdict, undefined,
+    ) {
+        Ok(counterexample) => (disposition, counterexample),
+        Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
     }
 }
 
-#[implements("FR-330-AC-18")]
-fn undefined_violation_at(disposition: &ClauseDisposition) -> Option<u64> {
-    match disposition {
-        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
-            if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
-        {
-            Some(*at)
-        }
-        ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(evaluation)) => {
-            evaluation.undefined_position()
-        }
-        _ => None,
-    }
-}
 
 /// Each formula node's atom class: the index of the first `holds` node whose
 /// condition reads the same in the unit, or the node's own index.
@@ -3811,48 +3682,7 @@ pub(super) fn atom_name(
     source_render::atom_name(package, sources, node, atom).map(|rendered| rendered.name)
 }
 
-/// Caller text or canonical shared text beside its actual selected source region.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RenderedClauseAtom {
-    /// The monitor atom name under FR-283.
-    pub name: String,
-    /// The unique expression or actual coarser claim declaration region.
-    pub region: fsl_foundation::source::provenance::SourceRegion,
-}
-
-/// Render an atom and retain the exact region selected by FR-283's rules.
-///
-/// # Errors
-/// Returns the same source and selection refusals as [`name_clause_atom`].
-pub fn render_clause_atom(
-    package: &fsl_package::CheckedPackage,
-    sources: &[Source],
-    name: &str,
-    atom: usize,
-) -> Result<RenderedClauseAtom, Box<RunRefusal>> {
-    let node = package
-        .checked()
-        .temporal_clauses()
-        .iter()
-        .find(|node| node.clause().name() == name)
-        .ok_or_else(|| {
-            Box::new(RunRefusal::Fault(
-                filament_semantic_value::catalog::InternalFault::new(
-                    "monitor",
-                    "named-atom-clause-is-declared",
-                ),
-            ))
-        })?;
-    let atom = node.clause().formula().node_id(atom).ok_or_else(|| {
-        Box::new(RunRefusal::Fault(
-            filament_semantic_value::catalog::InternalFault::new(
-                "monitor",
-                "named-atom-is-a-formula-node",
-            ),
-        ))
-    })?;
-    source_render::atom_name(package, sources, node, atom)
-}
+pub use fsl_replay_engine::source_atom::{render_clause_atom, RenderedClauseAtom};
 
 /// FR-283 "Behavior": the name of the atom with formula occurrence `atom` of
 /// the temporal clause `name` of `package`, read from `sources`.

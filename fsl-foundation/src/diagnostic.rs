@@ -775,8 +775,9 @@ pub const RESERVATION_SIZE_OVERFLOW: CatalogCode =
 /// codes (`unsupported_construct`, `unknown_required_feature`,
 /// `unsupported_projection`) and the incomplete `resource_exhausted` that
 /// this table files under `Refusal`.
-const CATALOG_CATEGORIES: [(&str, Category); 53] = [
+const CATALOG_CATEGORIES: [(&str, Category); 54] = [
     ("invalid_syntax", Category::Refusal),
+    ("invalid_evidence_attachment", Category::Refusal),
     ("unsupported_construct", Category::Refusal),
     ("unknown_language", Category::Refusal),
     ("unknown_edition", Category::Refusal),

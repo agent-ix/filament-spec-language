@@ -1214,6 +1214,115 @@ fn dedicated_boolean_binders(
     }
 }
 
+fn hyper_behaviour_same_spelling_roles(
+    models: &ModelPackageInput,
+    cancel: &Cancel,
+    dependencies: &DependencyInput,
+) {
+    const INFINITE: &str = "filament.temporal.infinite-trace/v1";
+    let behaviour = text(&format!(
+        "profile t=\"{INFINITE}\"; model V = \"example/config-version\";
+         hyper Equal using t over behaviours (chosen: V::ConfigVersion, spare: V::ConfigVersion)
+           forall trace chosen of V forall trace spareTrace of V
+           {{ always holds(chosen.versionNumber @ chosen = chosen.versionNumber @ chosen) }}"
+    ));
+    let owner = open(&behaviour);
+    let query = position_inputs_with_models(
+        &owner,
+        StageLimits::default(),
+        cancel,
+        dependencies,
+        models,
+    );
+    let limits = SpineLimits::default();
+    let parsed = spine::parse(
+        &ParseRequest {
+            source: &identity(),
+            path: "host.native",
+            bytes: behaviour.as_bytes(),
+        },
+        limits.source,
+        cancel,
+    )
+    .unwrap()
+    .into_value();
+    let selected = spine::select(&parsed, models, limits.model, cancel)
+        .unwrap()
+        .into_value();
+    let ordinary = spine::check(
+        &parsed,
+        UnitCheckOptions::new(HOST_PACKAGE.into(), &selected, dependencies, limits, cancel),
+    )
+    .unwrap()
+    .into_value();
+    let graph = ordinary.package().checker_record();
+    let [clause] = ordinary.package().checked().hyper_clauses() else {
+        panic!("one authored hyper claim");
+    };
+    assert_eq!(clause.name(), "Equal");
+    let claim = clause.occurrence().expect("the settled authored claim");
+    let mut roots = graph.model_roots();
+    let (_, trace_domain) = roots.next().expect("the admitted trace domain");
+    assert!(roots.next().is_none());
+    let trace_type = ResolvedDeclarationType::SemanticType(trace_domain);
+    let reference_type = |index: usize| {
+        ResolvedDeclarationType::AdmittedValue(filament_exact::ValueType::Reference(
+            clause.parameters()[index].object().clone(),
+        ))
+    };
+    let row = |spelling: &str, slot, resolved_type| CheckedCompletion {
+        spelling: spelling.into(),
+        owner: AuthoringDeclarationIdentity::Checked(claim.clone()),
+        declaration: AuthoringDeclarationIdentity::HyperBinding {
+            owner: claim.clone(),
+            binding: slot,
+        },
+        resolved_type,
+    };
+    for (definition, markers, rows) in [
+        (
+            "chosen: V::",
+            ["(chosen.versionNumber", "= chosen.versionNumber"],
+            [
+                row("chosen", HyperBindingSlot::Parameter(0), reference_type(0)),
+                row("spare", HyperBindingSlot::Parameter(1), reference_type(1)),
+            ],
+        ),
+        (
+            "chosen of V",
+            ["@ chosen =", "@ chosen)"],
+            [
+                row("chosen", HyperBindingSlot::Trace(0), trace_type.clone()),
+                row("spareTrace", HyperBindingSlot::Trace(1), trace_type),
+            ],
+        ),
+    ] {
+        let references = markers.map(|marker| span_in(&behaviour, marker, "chosen"));
+        let definition = span_in(&behaviour, definition, "chosen");
+        let (binding, completion) = current_position(
+            &owner,
+            complete::complete_document(&position(&query, references[0].start)),
+        );
+        assert_eq!(binding.profile, scoped(INFINITE, INFINITE));
+        assert_eq!(completion.replacement, references[0]);
+        assert_eq!(completion.candidates, rows);
+        for at in [definition, references[0], references[1]] {
+            let (binding, nav) = current_position(
+                &owner,
+                complete::navigate_document(&position(&query, at.start)),
+            );
+            assert_eq!(binding.profile, scoped(INFINITE, INFINITE));
+            assert_binder_references(
+                nav,
+                &behaviour,
+                definition,
+                &references,
+                &rows[0].declaration,
+            );
+        }
+    }
+}
+
 fn hyper_behaviour_and_execution_binders() {
     let models = fsl_model_intake::package_input([include_bytes!(
         "../../examples/config-version/model.semantic-ir.json"
@@ -1238,95 +1347,11 @@ fn hyper_behaviour_and_execution_binders() {
         &dependencies,
         &models,
     );
-    assert_execution_binders(&owner, &query, &relation);
-}
-
-fn hyper_behaviour_same_spelling_roles(
-    models: &ModelPackageInput,
-    cancel: &Cancel,
-    dependencies: &DependencyInput,
-) {
-    const INFINITE: &str = "filament.temporal.infinite-trace/v1";
-    let behaviour = text(&format!(
-        "profile t=\"{INFINITE}\"; model V = \"example/config-version\";
-         hyper Equal using t over behaviours (chosen: V::ConfigVersion, spare: V::ConfigVersion)
-           forall trace chosen of V forall trace spareTrace of V
-           {{ always holds(chosen.versionNumber @ chosen = chosen.versionNumber @ chosen) }}"
-    ));
-    let owner = open(&behaviour);
-    let query = position_inputs_with_models(
-        &owner,
-        StageLimits::default(),
-        cancel,
-        dependencies,
-        models,
-    );
-    let limits = SpineLimits::default();
-    let parsed = spine::parse(
-        &ParseRequest { source: &identity(), path: "host.native", bytes: behaviour.as_bytes() },
-        limits.source,
-        cancel,
-    ).unwrap().into_value();
-    let selected = spine::select(&parsed, models, limits.model, cancel).unwrap().into_value();
-    let ordinary = spine::check(
-        &parsed,
-        UnitCheckOptions::new(HOST_PACKAGE.into(), &selected, dependencies, limits, cancel),
-    ).unwrap().into_value();
-    let graph = ordinary.package().checker_record();
-    let [clause] = ordinary.package().checked().hyper_clauses() else {
-        panic!("one authored hyper claim");
-    };
-    assert_eq!(clause.name(), "Equal");
-    let claim = clause.occurrence().expect("the settled authored claim");
-    let mut roots = graph.model_roots();
-    let (_, trace_domain) = roots.next().expect("the admitted trace domain");
-    assert!(roots.next().is_none());
-    let trace_type = ResolvedDeclarationType::SemanticType(trace_domain);
-    let reference_type = |index: usize| ResolvedDeclarationType::AdmittedValue(
-        filament_exact::ValueType::Reference(clause.parameters()[index].object().clone()),
-    );
-    let row = |spelling: &str, slot, resolved_type| CheckedCompletion {
-        spelling: spelling.into(),
-        owner: AuthoringDeclarationIdentity::Checked(claim.clone()),
-        declaration: AuthoringDeclarationIdentity::HyperBinding { owner: claim.clone(), binding: slot },
-        resolved_type,
-    };
-    for (definition, markers, rows) in [
-        ("chosen: V::", ["(chosen.versionNumber", "= chosen.versionNumber"], [
-            row("chosen", HyperBindingSlot::Parameter(0), reference_type(0)),
-            row("spare", HyperBindingSlot::Parameter(1), reference_type(1)),
-        ]),
-        ("chosen of V", ["@ chosen =", "@ chosen)"], [
-            row("chosen", HyperBindingSlot::Trace(0), trace_type.clone()),
-            row("spareTrace", HyperBindingSlot::Trace(1), trace_type),
-        ]),
-    ] {
-        let references = markers.map(|marker| span_in(&behaviour, marker, "chosen"));
-        let definition = span_in(&behaviour, definition, "chosen");
-        let (binding, completion) = current_position(
-            &owner,
-            complete::complete_document(&position(&query, references[0].start)),
-        );
-        assert_eq!(binding.profile, scoped(INFINITE, INFINITE));
-        assert_eq!(completion.replacement, references[0]);
-        assert_eq!(completion.candidates, rows);
-        for at in [definition, references[0], references[1]] {
-            let (binding, nav) = current_position(
-                &owner,
-                complete::navigate_document(&position(&query, at.start)),
-            );
-            assert_eq!(binding.profile, scoped(INFINITE, INFINITE));
-            assert_binder_references(nav, &behaviour, definition, &references, &rows[0].declaration);
-        }
-    }
-}
-
-fn assert_execution_binders(owner: &AuthoringDocument, query: &Positions<'_>, relation: &str) {
     let expression = "left.result and left.result";
-    let role = span_in(relation, expression, "left");
+    let role = span_in(&relation, expression, "left");
     let (binding, rows) = current_completion(
-        owner,
-        complete::complete_document(&position(query, role.start)),
+        &owner,
+        complete::complete_document(&position(&query, role.start)),
     );
     assert_eq!(binding.profile, scoped(SECOND, SECOND));
     let [left, right] = rows.as_slice() else {
@@ -1353,25 +1378,25 @@ fn assert_execution_binders(owner: &AuthoringDocument, query: &Positions<'_>, re
         AuthoringDeclarationIdentity::Checked(claim.clone())
     );
     assert_eq!(left.resolved_type, right.resolved_type);
-    let definition = span_in(relation, "left: V::", "left");
+    let definition = span_in(&relation, "left: V::", "left");
     for offset in [role.start, definition.start] {
         let (_, nav) = current_position(
-            owner,
-            complete::navigate_document(&position(query, offset)),
+            &owner,
+            complete::navigate_document(&position(&query, offset)),
         );
         assert_two_binder_references(
             nav,
-            relation,
+            &relation,
             definition,
             expression,
             "left",
             &left.declaration,
         );
     }
-    let member = span_in(relation, expression, "result");
+    let member = span_in(&relation, expression, "result");
     let (_, fields) = current_completion(
-        owner,
-        complete::complete_document(&position(query, member.start)),
+        &owner,
+        complete::complete_document(&position(&query, member.start)),
     );
     let [result, receiver] = fields.as_slice() else {
         panic!("the admitted execution projects result and receiver: {fields:?}");
@@ -1388,8 +1413,8 @@ fn assert_execution_binders(owner: &AuthoringDocument, query: &Positions<'_>, re
         ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap())
     );
     let (_, failure) = current_position_failure(
-        owner,
-        complete::navigate_document(&position(query, member.start)),
+        &owner,
+        complete::navigate_document(&position(&query, member.start)),
     );
     // The selected model supplies the result type but no authored result name.
     assert!(matches!(failure, DocumentFailure::NoCheckedView { .. }));
@@ -1429,7 +1454,12 @@ fn assert_binder_references(
     spans: &[Span],
     expected: &AuthoringDeclarationIdentity,
 ) {
-    let NavigationAnswer::Bound { declaration, definition, references } = answer else {
+    let NavigationAnswer::Bound {
+        declaration,
+        definition,
+        references,
+    } = answer
+    else {
         panic!("the checked binder is bound: {answer:?}");
     };
     assert_eq!(&declaration, expected);

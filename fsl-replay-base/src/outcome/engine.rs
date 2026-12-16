@@ -51,6 +51,8 @@ pub enum ContractOutcome<Refutation, Wire, Form, Unsupported, Cancelled, StopRea
     Refuted(Refutation, Wire),
     /// Replay did not reproduce the candidate violation.
     ReplayParity,
+    /// The admitted counterexample has no supported native replay reading.
+    ReplayRefused,
     /// No case satisfied the premises.
     Vacuous,
     /// The arm established neither a proof nor a violation.

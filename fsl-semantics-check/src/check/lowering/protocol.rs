@@ -550,16 +550,15 @@ impl Lowering<'_> {
             .checked
             .requirements
             .iter()
-            .zip(&protocol.checked.requirement_spans);
+            .zip(&protocol.checked.requirement_sites);
         resolve_temporal_requirement_keys(
-            requirements.map(|(requirement, requirement_span)| {
+            requirements.map(|(requirement, site)| {
                 (
                     requirement.temporal(),
                     protocol
                         .form
                         .requirements
-                        .iter()
-                        .find(|written| written.temporal.span == *requirement_span)
+                        .get(site.position)
                         .map_or("", |written| written.temporal.name.as_str()),
                 )
             }),

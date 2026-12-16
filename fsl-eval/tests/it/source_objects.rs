@@ -5,6 +5,7 @@
 //! its model twin gives. Fixture S declares the object types in the unit;
 //! fixture D, its twin, is the domain package `test/orders` selected as `M`.
 
+mod imported_dispatch_locations;
 mod reader_dispatch;
 mod temporal_dispatch;
 
@@ -310,17 +311,21 @@ impl Unit {
     }
 
     fn with_profiles(twin: Twin, profiles: &str, extra: &str, package: &str) -> Self {
+        Self::with_model_document(twin, profiles, extra, package, &document())
+    }
+
+    fn with_model_document(twin: Twin, profiles: &str, extra: &str, package: &str, model: &[u8]) -> Self {
         let qsl3309_parser_context = fsl_cst::ParserContext::new();
         let (packages, selection, objects, ty) = match twin {
             Twin::Source => (ModelPackageInput::new(), "", OBJECTS, ""),
             Twin::Mixed => (
-                fsl_model_intake::package_input([document().as_slice()]).expect("fixture D admits"),
+                fsl_model_intake::package_input([model]).expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 OBJECTS,
                 "",
             ),
             Twin::Model => (
-                fsl_model_intake::package_input([document().as_slice()]).expect("fixture D admits"),
+                fsl_model_intake::package_input([model]).expect("fixture D admits"),
                 "model M = \"test/orders\";\n",
                 "",
                 "M::",

@@ -57,9 +57,8 @@ the missing table.
    pre and post observations, two exceeded bounds with labels ordered
    opposite to their population keys and an unbounded walk.
    Exercise ordinary, funded and diagnostic paths. On a single dispatch
-   table, run a receiver with a usable body and one with missing foreign
-   term locations. Repeat with a false guard before that unavailable body,
-   then with a guard whose own locations are missing. Reach that guard in
+   table, run receivers selecting the imported override and base. Repeat
+   with a false guard before the base body. Exercise a selected guard in
    a temporal `holds` atom. Read the refinement history field for the
    selected concrete object at the row boundary.
 6. Convert both String and Text to integer, rational, decimal, float
@@ -95,17 +94,15 @@ clause keeps the table refusal. A denied charge retains the first budget stop.
    `DeclarationKey` order, checking current, pre, then post. N passes, N + 1 gives
    the same first set cardinality refusal with bound [0, N] and actual count
    before any charge, even in a skipped branch. Unbounded walks are unchanged.
-   A context-only bound without a linked walk is outside this case (QSL-4835).
+   The public control `a_context_population_bound_is_preserved_without_reachability`
+   checks a context-only bound on both routes. TC-1054 checks its exact
+   claim link, member type and `Type` occurrence without a linked walk.
    Upcasting retains the bound reference. The override returns 7 and the
    base operation returns 1. A literal foreign body remains callable.
-   When foreign terms require missing locations, only entry to the selected
-   guard or body raises `DispatchRefusal` (QSL-4832). Selection and preceding
-   charges remain, with zero charges for that function's terms. A false guard
-   leaves its unavailable body unentered. The call keeps its locus. The
-   `unknown_required_feature` / `unsupported-feature` fields are exactly
-   `feature` (`filament.op.model.dispatch_call`), `package` and `node`
-   (canonical full function key). The temporal clause stops at position zero
-   with `ConditionRefused` and the original evaluation.
+   Foreign model guard and body applications retain their checker locations,
+   selection and charge order. Deleting their required locations refuses at
+   strict package admission and identifies the selected function. A false
+   guard leaves its body unentered.
    History projects the selected concrete type `M::ConfigVersion` and field
    `last`. The admitted whole-refinement view names the original declaration
    and contains one history row.

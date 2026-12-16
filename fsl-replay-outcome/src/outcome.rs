@@ -614,8 +614,8 @@ enum BasisPreparation {
 
 impl BasisPreparation {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn for_record(
-        record: &TerminalRecord,
+    fn for_record<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         let owned = match record.value() {
@@ -1543,7 +1543,7 @@ struct UnsupportedSelection {
 
 impl OutcomeItemRecord {
     #[implements("FR-286-AC-3", "FR-990-AC-20", "FR-621-AC-42")]
-    fn from_terminal(record: &TerminalRecord, diagnostic: Option<ItemDiagnostic>) -> Self {
+    fn from_terminal<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>, diagnostic: Option<ItemDiagnostic>) -> Self {
         let settled_by = if record.settled_by_disposition() {
             accounting::AccountingSettlement::Disposition
         } else {
@@ -2041,9 +2041,9 @@ impl RecordingHeaderStorage {
     /// Move the original closed native family's cause and diagnostic metadata
     /// from its pre-funded header. This establishes no terminal or eligibility.
     #[implements("FR-621-AC-42", "FR-990-AC-19", "FR-895-AC-58")]
-    fn into_terminal_metadata(
+    fn into_terminal_metadata<A>(
         mut self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
     ) -> Option<(String, ItemCauseMember, Option<ItemDiagnostic>)> {
         let value = record.value();
         let mut cause_present = true;
@@ -2146,9 +2146,9 @@ impl RecordingHeaderStorage {
 
     /// Fill an original non-proof terminal from pre-reserved header storage.
     #[implements("FR-621-AC-42")]
-    fn into_original_partial(
+    fn into_original_partial<A>(
         self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         original: recording_accounting::RecordedRecordingAccounting,
         row: SharedRecordingOutput,
     ) -> Option<OutcomeItem> {
@@ -2599,9 +2599,9 @@ impl RecordingFailureStorage {
     /// Retain a matching original partial terminal and its accounting result.
     /// Returns `false` if the prepared item cannot accept the record.
     #[implements("FR-621-AC-42")]
-    pub fn retain_original_partial_record(
+    pub fn retain_original_partial_record<A>(
         &mut self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         original: recording_accounting::RecordedRecordingAccounting,
     ) -> bool {
         let Some(at) = self
@@ -2745,11 +2745,11 @@ impl RecordingDiagnosticStorage {
     /// Move prepared metadata into the existing prefix representation. The
     /// actual producer retains all native applicability and funding decisions.
     #[implements("FR-990-AC-19", "FR-895-AC-58")]
-    pub fn finish_prefix(
+    pub fn finish_prefix<A>(
         self,
         observations: usize,
         raw: std::sync::Arc<RecordingConformanceOutput>,
-        terminal: &TerminalRecord,
+        terminal: &fsl_replay_base::proof_result::TerminalStorage<A>,
         summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
     ) -> Option<SharedConformancePrefixOutput> {
         let (_backend_storage, cause, diagnostic) = self.header.into_terminal_metadata(terminal)?;
@@ -3020,10 +3020,10 @@ impl SharedConformancePrefixOutput {
     /// Returns `None` for summaries contradicting an actual invalid-request
     /// disposition or an incomplete-input terminal.
     #[implements("FR-990-AC-19", "FR-621-AC-42")]
-    pub fn from_terminal(
+    pub fn from_terminal<A>(
         observations: usize,
         raw: std::sync::Arc<RecordingConformanceOutput>,
-        terminal: &TerminalRecord,
+        terminal: &fsl_replay_base::proof_result::TerminalStorage<A>,
         cause: Option<Box<ItemCause>>,
         diagnostic: Option<ItemDiagnostic>,
         summaries: Option<std::sync::Arc<Vec<ConformanceInstanceRecoveryOutput>>>,
@@ -3767,7 +3767,7 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 /// native cause or consuming the record's diagnostic fields.
 #[doc(hidden)]
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-pub fn cause_value(record: &TerminalRecord) -> Option<serde_json::Value> {
+pub fn cause_value<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Option<serde_json::Value> {
     let item = OutcomeItem::terminal_item(record);
     let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
         return None;
@@ -3858,7 +3858,7 @@ impl OutcomeItem {
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn from_terminal(record: &mut TerminalRecord) -> Self {
+    pub fn from_terminal<A>(record: &mut fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
         let mut item = Self::terminal_item(record);
         item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
         item
@@ -3867,14 +3867,14 @@ impl OutcomeItem {
     #[implements("FR-290-AC-16", "FSpec-FR-331-AC-39", "FSpec-FR-331-AC-74")]
     #[implements("FR-226-AC-6", "FR-159-AC-3", "FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    fn terminal_item(record: &TerminalRecord) -> Self {
+    fn terminal_item<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
         Self::terminal_item_with_basis(record, BasisPreparation::Legacy)
     }
 
     /// The cause member of a terminal item, built outside the caller's frame.
     #[inline(never)]
-    fn terminal_cause(
-        record: &TerminalRecord,
+    fn terminal_cause<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         value: &TerminalValue,
         preparation: &mut BasisPreparation,
     ) -> Option<ItemCause> {
@@ -4103,8 +4103,8 @@ impl OutcomeItem {
 
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
-    fn terminal_item_with_basis(
-        record: &TerminalRecord,
+    fn terminal_item_with_basis<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         mut preparation: BasisPreparation,
     ) -> Self {
         let value = record.value();
@@ -4258,8 +4258,8 @@ impl OutcomeItem {
     /// Build and fund one terminal row's complete outcome wire value under
     /// the originating request's shared output owner.
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn wire_from_terminal_using(
-        record: &TerminalRecord,
+    pub fn wire_from_terminal_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<serde_json::Value, CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?.borrow_terminal_diagnostics(record);
@@ -4270,8 +4270,8 @@ impl OutcomeItem {
     /// Build one terminal item while retaining its typed incomplete cause
     /// until the originating request has funded its projection and wire form.
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn from_terminal_using(
-        record: &mut TerminalRecord,
+    pub fn from_terminal_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         let item = Self::terminal_item_using(record, owner)?;
@@ -4279,8 +4279,8 @@ impl OutcomeItem {
     }
 
     #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    fn terminal_item_using(
-        record: &TerminalRecord,
+    fn terminal_item_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         accounting::ItemAccounting::admit_warning_views(record, owner).map_err(|failure| {
@@ -4361,9 +4361,9 @@ impl OutcomeItem {
             .map_err(CauseCodecError::OutputAdmission)
     }
 
-    fn borrow_terminal_diagnostics(
+    fn borrow_terminal_diagnostics<A>(
         self,
-        record: &TerminalRecord,
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
     ) -> OutcomeItem<&RecordedDiagnosticStream> {
         match self.try_map_load_buffering_diagnostics(|_| {
             Ok::<_, Box<(Option<RecordedDiagnosticStream>, core::convert::Infallible)>>(
@@ -4376,9 +4376,9 @@ impl OutcomeItem {
     }
 
     #[implements("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
-    fn admit_terminal_item(
+    fn admit_terminal_item<A>(
         item: Self,
-        record: &mut TerminalRecord,
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, CauseCodecError> {
         let borrowed = item.borrow_terminal_diagnostics(record);
@@ -4398,8 +4398,8 @@ impl OutcomeItem {
     /// Build an analyze item through the same request owner, including the
     /// selected counterexample in the cumulative wire-byte admission.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn from_analyze_using(
-        record: &mut TerminalRecord,
+    pub fn from_analyze_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -4411,8 +4411,8 @@ impl OutcomeItem {
     /// Fund an analyze item's complete wire form while borrowing its original
     /// terminal evidence and diagnostic stream from the same request.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
-    pub fn wire_from_analyze_using(
-        record: &TerminalRecord,
+    pub fn wire_from_analyze_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -4424,8 +4424,8 @@ impl OutcomeItem {
     }
 
     #[implements("FR-286-AC-4", "FR-286-AC-14", "FSpec-FR-331-AC-87")]
-    fn analyze_item_using(
-        record: &TerminalRecord,
+    fn analyze_item_using<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
         counterexample: Option<serde_json::Value>,
         undefined: Option<(String, String)>,
         owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -4590,9 +4590,9 @@ impl OutcomeItem {
     /// The FR-331 item for one settled state-graph claim instance, including
     /// FR-391's method parameters and effective run limits.
     #[implements("FR-628-AC-3", "FR-286-AC-32")]
-    pub fn from_state_graph_using(
-        record: &mut TerminalRecord,
-        graph: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord,
+    pub fn from_state_graph_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
+        graph: &fsl_replay_settle::model_check::graph_settle::StateGraphRecord,
         owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, OutcomeItemError> {
         let mut item = Self::from_terminal_using(record, owner)?;
@@ -4602,9 +4602,9 @@ impl OutcomeItem {
             .record
             .as_mut()
             .expect("a state-graph item has its terminal record");
-        output_record.seed = Some(graph.seed.to_string());
-        output_record.witness_samples = Some(graph.witness_samples);
-        item.limit_reached = graph.limit_reached.map(|reached| ReachedLimitWire {
+        output_record.seed = Some(graph.seed().to_string());
+        output_record.witness_samples = Some(graph.witness_samples());
+        item.limit_reached = graph.limit_reached().map(|reached| ReachedLimitWire {
             limit: reached.limit.as_str(),
             value: reached.value,
             setting: reached.limit.setting(),
@@ -6865,6 +6865,15 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::ObservedTemporalRefusal(
+                fsl_eval::temporal::TemporalRefusal::PopulationRefused { at, refusal },
+            ) => fsl_foundation::diagnostic::kernel_refusal_record(refusal, None).map(|record| {
+                record.fields().iter().map(|(name, value)| {
+                    ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                }).chain(std::iter::once((
+                    "position".to_owned(), serde_json::Value::String(at.index().to_string()),
+                ))).collect()
+            }),
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
                     fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),
@@ -8557,8 +8566,8 @@ mod tests {
 
         let make = || IncompleteCause::TimedOut;
         let owned =
-            TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
-        let shared = TerminalRecord::from_value(
+            fsl_replay_base::proof_result::TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
+        let shared = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::IncompleteShared(Arc::new(make())),
         );
@@ -8970,7 +8979,7 @@ mod tests {
     #[trace("FSpec-FR-331-AC-79")]
     #[test]
     fn an_item_with_two_diagnostic_streams_is_refused() {
-        let mut terminal = TerminalRecord::from_value(
+        let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 1 },
@@ -9005,7 +9014,7 @@ mod tests {
     #[trace("FSpec-FR-331-AC-79")]
     #[test]
     fn an_unreadable_stream_is_located_beside_or_inside_the_record() {
-        let mut terminal = TerminalRecord::from_value(
+        let mut terminal = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::Proved {
                 basis: ProofBasis::BoundedComplete { depth: 1 },
@@ -9156,7 +9165,7 @@ mod tests {
     }
 
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
-        OutcomeItem::from_terminal(&mut TerminalRecord::from_value(
+        OutcomeItem::from_terminal(&mut fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(index),
             value,
         ))

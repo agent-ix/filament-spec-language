@@ -1165,6 +1165,10 @@ pub struct SourceCheckedGraph {
         ),
         ir::DispatchProducerDecision,
     >,
+    clause_populations: BTreeMap<
+        filament_semantic_value::location::ExpressionLocation,
+        (bool, Vec<ClausePopulationDraft>),
+    >,
     /// FR-096: each function's form spans, by declaration index, so a
     /// `Location` resolves to a region of the checked unit.
     form_spans: Vec<Option<fsl_forms::DeclarationSpans>>,
@@ -1353,6 +1357,15 @@ pub struct SourceCheckedGraph {
     attempt_spans: Vec<Vec<Option<fsl_foundation::Span>>>,
 }
 
+/// A checked clause's original model population and its optional finite bound.
+#[derive(Clone, Debug)]
+pub struct ClausePopulationDraft {
+    /// The population identity in the original selected model.
+    pub declaration: filament_checked::key::DeclarationKey,
+    /// The authored label, inclusive maximum and canonical bound node.
+    pub bound: Option<(String, u64, filament_exact::NodeKey)>,
+}
+
 /// Debug writes every node key under one [`scoped`] table, so each node of
 /// the package is written once however many collections hold it, and the
 /// output is linear in the package. The fields are destructured by name, so a
@@ -1379,6 +1392,7 @@ impl DebugWith for SourceCheckedGraph {
             equality_producer_data,
             equality_producer_identities,
             dispatch_producer_decisions,
+            clause_populations: _,
             form_spans,
             type_spans,
             site_spans,
@@ -2420,6 +2434,32 @@ impl PackageDeclarations {
 }
 
 impl SourceCheckedGraph {
+    /// Populations checked for the exact claim of a source temporal clause.
+    pub fn temporal_clause_populations(
+        &self,
+        clause: &filament_exact::NodeKey,
+        claim: &filament_exact::Origin,
+    ) -> Option<&[ClausePopulationDraft]> {
+        let site = self.occurrences.resolve(clause.clone(), claim)?;
+        let (census, domains) = self.clause_populations.get(site)?;
+        census.then_some(domains.as_slice())
+    }
+
+    /// The population authority of each executable clause, by its exact claim site.
+    /// The flag marks a clause whose authority is the standalone census.
+    pub fn clause_populations(
+        &self,
+    ) -> impl Iterator<
+        Item = (
+            &filament_semantic_value::location::ExpressionLocation,
+            bool,
+            &[ClausePopulationDraft],
+        ),
+    > {
+        self.clause_populations
+            .iter()
+            .map(|(site, (census, domains))| (site, *census, domains.as_slice()))
+    }
     /// Derive each `guarantee` declaration's facts against the relation the
     /// graph holds.
     fn derive_guarantees(&mut self) -> Result<(), Vec<(usize, guarantee::GuaranteeRefusal)>> {

@@ -4,7 +4,8 @@ use filament_exact::{NodeKey, PathSegment};
 use serde_json::json;
 
 use super::transfer::settle_transfer_facts as settle_transfer;
-use super::transfer::{TransferPremiseValue, TransferSettlement};
+use super::transfer::TransferSettlement;
+use fsl_replay_settle::settle::premise::TransferPremiseValue;
 use super::Budget;
 use super::{StepArm, StepForStep, StepRow};
 use fsl_replay_base::outcome::label::ItemLabel;

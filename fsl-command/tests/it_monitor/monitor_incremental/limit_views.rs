@@ -6,6 +6,200 @@ use fsl_analyze::monitor::{monitor, MonitorRequest, MonitorTrace};
 use fsl_foundation::Setting;
 
 #[test]
+#[trace("FSpec-FR-370-AC-23", "FR-643-AC-10")]
+fn a_population_refusal_leaves_the_public_monitor_checkpoint_unchanged() {
+    use crate::counter::{clause_text, document, package_from_text, unit_text};
+    use fsl_replay::spine::OverObject;
+    use fsl_semantics::model::observation::AdmissionFailure;
+
+    let document = document(false);
+    let text = unit_text(&format!(
+        "bound Counters on M::counters [1]\n{}",
+        clause_text("Bounded", "", "always holds(c.value <= 9)"),
+    ));
+    let package = package_from_text(&document, &text);
+    let parsed = fsl_cst::parse(
+        &fsl_cst::ParserContext::new(),
+        SourceIdentity::new("agent-ix", "counter"),
+        "counter.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default(),
+    )
+    .unwrap();
+    let mut documents = ModelDocuments::new(document);
+    let admitted = documents.start("admitted", &[("c1", 0)]);
+    let denied = documents.start("denied", &[("c1", 0), ("c2", 1)]);
+    let next = documents.start("next", &[("c1", 2)]);
+    let cancel = Cancel::new();
+    let mut session = MonitorSession::open(
+        &package,
+        MonitorOpen {
+            clauses: vec![MonitorClause {
+                name: "Bounded".into(),
+                over: Some(OverObject {
+                    population: fsl_semantics::model::key::PopulationKey::decode(
+                        "ix://test/counter/counters".into(),
+                    ),
+                    key: "c1".into(),
+                }),
+            }],
+            kind: MonitorTraceKind::Finite,
+            lower_boundary: ProgressLowerBoundary::AuthoritativeOrigin,
+            binding: None,
+            cover: None,
+            ledger: None,
+            packages: &documents.packages,
+            sources: std::slice::from_ref(parsed.source()),
+            temporal_selections: &[],
+        },
+        &limits(DEFAULT_RETAINED_POSITIONS),
+        &cancel,
+    )
+    .unwrap();
+    let observation = |reference| MonitorObservation {
+        position: MonitorPosition::Snapshot(&documents.snapshots[reference]),
+        stamp: None,
+        order_key: None,
+        missing: &[],
+    };
+    session.step(observation(&admitted), &cancel).unwrap();
+    let committed = session.checkpoint().unwrap();
+    let StageFailure::Refused(MonitorRefusal::Admission { position, failure }) = session
+        .step(observation(&denied), &cancel)
+        .expect_err("refused second position")
+    else {
+        panic!("expected the live population refusal")
+    };
+    assert_eq!(position, 1);
+    let AdmissionFailure::Refused(record) = *failure else {
+        panic!("a typed refusal")
+    };
+    assert_eq!(
+        record.catalog,
+        filament_semantic_value::catalog::CatalogCode::new(
+            "cardinality_out_of_bound",
+            "above-maximum",
+        )
+    );
+    assert_eq!(record.fields["count"], "2");
+    assert_eq!(session.checkpoint().unwrap(), committed);
+    session.step(observation(&next), &cancel).unwrap();
+    assert_eq!(session.observations_seen(), 2);
+}
+
+#[test]
+#[trace("FSpec-FR-370-AC-23")]
+fn generated_replay_valuation_checks_live_counts_before_an_atom_charge() {
+    use crate::counter::{clause_text, document, instance, package, subject};
+    use filament_exact::{BoundViolation, CardinalityBound, Refusal, ScalarLimits};
+    use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
+    use fsl_eval::temporal::TemporalRefusal;
+    use fsl_package::{BarePackage, BareSupply, EmitLimits, EmitRequest, V2ReadLimits};
+
+    let document = document(false);
+    let package = package(
+        &document,
+        &format!(
+            "bound Counters on M::counters [1]\n{}",
+            clause_text("Bounded", "", "always holds(c.value <= 3)"),
+        ),
+    );
+    let mut documents = ModelDocuments::new(document);
+    let admitted = documents.start("admitted", &[("c1", 0)]);
+    let denied = documents.start("denied", &[("c1", 0), ("c2", 1)]);
+    let [clause] = package.checked().temporal_clauses() else {
+        panic!("one temporal clause")
+    };
+    let read_limits = V2ReadLimits::fixture();
+    let emission = fsl_package::emit(&package, &EmitRequest::new(EmitLimits::fixture())).unwrap();
+    let admitted_package = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &documents.packages,
+        read_limits,
+    )
+    .unwrap();
+    let mut budget = read_limits.native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted_package, &mut budget).unwrap();
+    let equality =
+        fsl_package::equality_witness(&emission, &admitted_package, &mut budget).unwrap();
+    let bare = BarePackage::new(&admitted_package)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let owned = PackageModelInput::of(
+        &bare,
+        &documents.packages,
+        ModelNormalizationLimits::default(),
+    )
+    .unwrap();
+    let claim = filament_semantic_value::provenance::OccurrenceKey::new(
+        clause.identity().clone(),
+        clause.claim().clone(),
+    );
+    let (package_clause, _) = fsl_semantics::source::package_clause(
+        bare.temporal_clause_form(&claim).unwrap(),
+        bare.world().unwrap().types(),
+        filament_semantic_value::checking::CheckingLimits::default().nodes(),
+    )
+    .unwrap();
+    // These are possible identities. The snapshots above hold only one or
+    // two live objects, and both generated behaviours retain those counts.
+    let keys = ["c1", "c2", "future"];
+    let run = |initial, limits, strict| {
+        let mut request = subject(&package, &documents, vec![initial], &keys, UNLIMITED).simulation;
+        if strict {
+            request.input = owned.input();
+        }
+        let system = ModelSystem::new(request).unwrap();
+        let (formula, letters) = if strict {
+            (
+                &package_clause,
+                system
+                    .package_clause_letters(&package_clause, clause.identity())
+                    .unwrap(),
+            )
+        } else {
+            (clause.clause(), system.clause_letters(clause).unwrap())
+        };
+        fsl_replay::behaviour_valuations(&system, formula, &letters, &[instance("c1")], 1, limits)
+    };
+    let one_charge = ScalarLimits {
+        work_units: 1,
+        ..UNLIMITED
+    };
+    for strict in [false, true] {
+        let runs = run(admitted.clone(), UNLIMITED, strict).unwrap();
+        assert!(
+            !runs.traces.is_empty(),
+            "a larger universe does not refuse a live count of one"
+        );
+        let funded_expansion = run(admitted.clone(), one_charge, strict).unwrap();
+        assert!(
+            matches!(
+                funded_expansion.end,
+                fsl_replay::BehaviourValuationEnd::Meter(_)
+            ),
+            "one charge funds graph expansion but not the first atom"
+        );
+        let error = run(denied.clone(), one_charge, strict)
+            .expect_err("the bound refuses before any atom work");
+        assert!(
+            matches!(&error, fsl_replay::ReplayRefusal::ObservedTemporalRefusal(
+        TemporalRefusal::PopulationRefused { at, refusal: Refusal::CardinalityOutOfBound {
+            violation: BoundViolation::AboveMaximum, bound, count: 2, ..
+        } },
+    ) if at.index() == 0 && *bound == CardinalityBound::new(0, 1).unwrap()),
+            "{error:?}"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-255-AC-62", "FR-993-AC-3")]
 fn the_shared_monitor_view_preserves_the_progress_position_bound() {
     let world = world();
