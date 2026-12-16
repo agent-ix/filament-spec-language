@@ -1205,7 +1205,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     node.identity().clone(), node.claim().clone(),
                 ),
             )),
-            ClauseSource::Package { clause, key, use_claim } => (clause, key, use_claim.cloned()),
+            ClauseSource::Package { clause, key, use_claim, .. } => {
+                (clause, key, use_claim.cloned())
+            }
         };
         let count_for = |model: &str, population: &str| {
             state.state().populations.iter().find_map(|(key, objects)| {
