@@ -4121,14 +4121,51 @@ mod tests {
     #[trace("FR-945-AC-2", "FR-650-AC-6")]
     #[test]
     fn population_collection_package_refuses_with_typed_details() {
-        let model = include_bytes!("../../../../examples/config-version/model.semantic-ir.json");
-        let models = fsl_model_intake::package_input([model.as_slice()])
-            .expect("ConfigVersion model document reads");
+        let (source, models) = population_collection_package();
         let package = include_bytes!("../../../../tests/fixtures/population-collection.checked-package.json");
         let limits = fsl_package_base::V2ReadLimits::fixture();
-        let admitted = fsl_package::admit_checked_package(package, &models, limits)
-            .expect("the population-collection fixture admits");
-        let bare = BarePackage::new(&admitted);
+        let emit_limits = fsl_package_base::EmitLimits::fixture();
+        let original = fsl_package::read_evaluation_package(
+            &source,
+            fsl_semantics::library::LibraryName::new("bare-call-types-test")
+                .expect("library identity"),
+            &models,
+            limits,
+            emit_limits,
+        )
+        .expect("the source package emits and admits");
+        let emission = original
+            .emission()
+            .clone()
+            .with_package_bytes(package.to_vec());
+        let admitted = fsl_package::read_evaluation_emission(
+            &source,
+            &emission,
+            fsl_semantics::library::LibraryName::new("bare-call-types-test")
+                .expect("library identity"),
+            &models,
+            limits,
+            emit_limits,
+            fsl_package_read::source_read::SourceWitnessSupplier::new(&emission),
+        )
+        .expect("the population-collection fixture admits");
+        let mut rows_budget = limits.native_join_budget();
+        let rows = fsl_package_read::source_read::identity_rows(
+            admitted.emission(),
+            admitted.admitted(),
+            &mut rows_budget,
+        )
+        .expect("identity rows join the fixture");
+        let mut join_budget = limits.native_join_budget();
+        let bare = BarePackage::new(admitted.admitted())
+            .with_supply(
+                fsl_package_read::BareSupply {
+                    identities: &rows,
+                    equality: None,
+                },
+                &mut join_budget,
+            )
+            .expect("the bare view admits the fixture's identity rows");
         let objects = ObjectEnvironment::default();
 
         let mut result_meter = Meter::new(UNLIMITED);
