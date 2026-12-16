@@ -18,6 +18,9 @@ use ix_trace_rs::implements;
 
 use super::{DeclarationRecord, Enc, KeyNames, Placeholder, Typing};
 
+mod clock_size;
+use clock_size::{has_sized_records, project_clock_map, project_sized_records};
+
 /// Source scalars have not been copied or formatted when the sink receives them.
 pub(super) enum Scalar<'a> {
     Null,
@@ -1402,6 +1405,9 @@ pub(super) fn project_object<S: ValueSink>(
             sink.text(&field.name)?;
             sink.name("value")?;
             match sink.field(object, &field.key)? {
+                Some(value) if has_sized_records(sink, typing, object, field)? => {
+                    project_sized_records(sink, &value, typing, object, field, placeholder)?;
+                }
                 Some(value) => project_value(sink, &value, typing, placeholder, false)?,
                 None => sink.scalar(Scalar::Null)?,
             }
@@ -1415,6 +1421,15 @@ pub(super) fn project_object<S: ValueSink>(
             let Some(value) = sink.field(object, &field.key)? else {
                 continue;
             };
+            if let Value::Map(map) = &*value {
+                sink.begin_object()?;
+                sink.name("name")?;
+                sink.text(&field.name)?;
+                sink.name("value")?;
+                project_clock_map(sink, map, typing, placeholder)?;
+                sink.end_object()?;
+                continue;
+            }
             if !matches!(&*value, Value::Integer(_) | Value::Collection(_)) {
                 continue;
             }

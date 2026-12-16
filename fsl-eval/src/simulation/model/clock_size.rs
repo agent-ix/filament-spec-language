@@ -1,0 +1,319 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Clock collection shape reads from original timed states.
+
+use super::key_budget::{admit_reference_components_clone, admit_value_clone, reserve, KeyPolicy};
+use super::walk::stop;
+use super::{DeclarationKey, ModelCheckInput, ModelState, ModelSystem, BROKEN};
+use crate::simulation::ExpansionStop;
+use filament_checked::model::timed::{CheckedClockField, ClockCollectionShape, ClockPlaceStep};
+use filament_exact::{NodeKey, Value};
+use fsl_semantics::model::object_environment::{ClockSizeObservation, ClockSizeShape};
+use fsl_semantics::model::state::StateObject;
+use ix_trace_rs::implements;
+
+pub(super) struct SelectedPlace<'a> {
+    pub(super) key: &'a NodeKey,
+    pub(super) field: &'a CheckedClockField,
+    pub(super) cell: DeclarationKey,
+}
+
+impl SelectedPlace<'_> {
+    pub(super) fn needs_snapshot_shape(&self) -> bool {
+        matches!(self.field.path(), [ClockPlaceStep::Field(_), ClockPlaceStep::Slot(outer), ClockPlaceStep::Field(_), ClockPlaceStep::Slot(inner)] if !outer.is_map() && !inner.is_map())
+    }
+}
+
+#[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+pub(super) fn selected_places<'a>(input: &ModelCheckInput<'a>) -> Vec<SelectedPlace<'a>> {
+    let mut selected: Vec<SelectedPlace<'a>> = Vec::new();
+    for key in input.clock_size_places() {
+        if selected.iter().any(|place| place.key == key) {
+            continue;
+        }
+        let Some(field) = input.timed_models.iter().find_map(|model| {
+            model
+                .place_nodes()
+                .iter()
+                .zip(model.clocks())
+                .find_map(|(held, field)| (held == key).then_some(field))
+        }) else {
+            // This input does not retain every selected timed source.
+            continue;
+        };
+        let cell = if matches!(
+            field.path(),
+            [ClockPlaceStep::Field(_), ClockPlaceStep::Slot(_)]
+                | [
+                    ClockPlaceStep::Field(_),
+                    ClockPlaceStep::Slot(_),
+                    ClockPlaceStep::Slot(_)
+                ]
+        ) {
+            field.field().clone()
+        } else {
+            // This internal label lies outside the model identity grammar.
+            DeclarationKey {
+                package: "\0clock-size".to_owned(),
+                node: selected.len().to_string(),
+            }
+        };
+        selected.push(SelectedPlace { key, field, cell });
+    }
+    selected
+}
+
+impl ModelSystem<'_> {
+    #[implements("FR-230-AC-67", "FR-226-AC-13")]
+    pub(super) fn clock_size_observations(
+        &self,
+        state: &ModelState,
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<Vec<ClockSizeObservation>, ExpansionStop> {
+        if self.clock_size_places.is_empty() {
+            return Ok(Vec::new());
+        }
+        let Some(policy) = policy else {
+            let cancel = self
+                .evaluation_cancel(None)
+                .or_else(|| self.probability_cancel.clone())
+                .unwrap_or_default();
+            return super::timed::initial_nested::funded(
+                &mut self.evaluation_meter(),
+                &cancel,
+                |policy| self.clock_size_observations(state, Some(policy)),
+            );
+        };
+        let mut rows = Vec::new();
+        for selected in &self.clock_size_places {
+            for objects in state.populations.values() {
+                for (name, stored) in objects.iter() {
+                    policy.work(1)?;
+                    let Some(value) = stored.fields.get(&selected.cell) else {
+                        continue;
+                    };
+                    let Some((owner, _)) = self.model.reference_components(&stored.type_identity)
+                    else {
+                        continue;
+                    };
+                    if !self
+                        .types
+                        .conforms(owner.clone(), selected.field.owner().clone())
+                    {
+                        continue;
+                    }
+                    let shape = observed(
+                        value,
+                        selected.field.path(),
+                        selected.field.presence_bit(),
+                        policy,
+                    )?;
+                    admit_reference_components_clone(owner, name, Some(policy))?;
+                    let owner = self
+                        .model
+                        .object_reference(&stored.type_identity, name)
+                        .map_err(|_| stop(BROKEN))?;
+                    reserve(Some(policy), &mut rows, 1)?;
+                    rows.push(ClockSizeObservation {
+                        place: selected.key.clone(),
+                        owner,
+                        shape,
+                    });
+                }
+            }
+        }
+        Ok(rows)
+    }
+}
+
+#[implements("FR-230-AC-67", "FR-226-AC-13")]
+fn observed(
+    value: &Value,
+    path: &[ClockPlaceStep],
+    presence: bool,
+    policy: &dyn KeyPolicy,
+) -> Result<ClockSizeShape, ExpansionStop> {
+    if matches!(value, Value::Option(option) if option.payload().is_none()) {
+        return Ok(ClockSizeShape::Absent);
+    }
+    let (slot, rest) = first_slot(path, policy)?.ok_or_else(|| stop(BROKEN))?;
+    if first_slot(rest, policy)?.is_some() {
+        return match value {
+            Value::Collection(values) if !slot.is_map() => {
+                let mut elements = Vec::new();
+                reserve(Some(policy), &mut elements, values.elements().len())?;
+                for value in values.elements() {
+                    elements.push(observed(value, rest, presence, policy)?);
+                }
+                Ok(ClockSizeShape::Positions(elements))
+            }
+            Value::Map(values) if slot.is_map() => {
+                let mut entries = Vec::new();
+                reserve(Some(policy), &mut entries, values.entries().len())?;
+                for (key, value) in values.entries() {
+                    admit_value_clone(key, Some(policy))?;
+                    entries.push((key.clone(), observed(value, rest, presence, policy)?));
+                }
+                Ok(ClockSizeShape::Entries(entries))
+            }
+            _ => Err(stop(BROKEN)),
+        };
+    }
+    match value {
+        Value::Integer(count) if !slot.is_map() && !presence => {
+            policy.integer(count)?;
+            let count = count.to_u64().ok_or_else(|| stop(BROKEN))?;
+            Ok(ClockSizeShape::Count(count))
+        }
+        Value::Collection(values) if !slot.is_map() && presence => {
+            let mut elements = Vec::new();
+            reserve(Some(policy), &mut elements, values.elements().len())?;
+            for element in values.elements() {
+                policy.work(1)?;
+                let Value::Boolean(present) = element else {
+                    return Err(stop(BROKEN));
+                };
+                elements.push(*present);
+            }
+            Ok(ClockSizeShape::OptionalSlots(elements))
+        }
+        Value::Map(values) if slot.is_map() => {
+            let mut keys = Vec::new();
+            reserve(Some(policy), &mut keys, values.entries().len())?;
+            for (key, _) in values.entries() {
+                admit_value_clone(key, Some(policy))?;
+                keys.push(key.clone());
+            }
+            Ok(ClockSizeShape::MapKeys(keys))
+        }
+        _ => Err(stop(BROKEN)),
+    }
+}
+
+fn first_slot<'a>(
+    mut path: &'a [ClockPlaceStep],
+    policy: &dyn KeyPolicy,
+) -> Result<Option<(&'a ClockCollectionShape, &'a [ClockPlaceStep])>, ExpansionStop> {
+    while let Some((step, rest)) = path.split_first() {
+        policy.work(1)?;
+        if let ClockPlaceStep::Slot(slot) = step {
+            return Ok(Some((slot, rest)));
+        }
+        path = rest;
+    }
+    Ok(None)
+}
+
+impl ModelSystem<'_> {
+    pub(super) fn writes_clock_size_shape(&self, field: &super::StateField) -> bool {
+        self.clock_size_places
+            .iter()
+            .any(|selected| selected.needs_snapshot_shape() && selected.field.field() == &field.key)
+    }
+
+    #[implements("FR-230-AC-67", "FSpec-FR-181-AC-25")]
+    pub(super) fn carry_clock_size_shapes(
+        &self,
+        field: &super::StateField,
+        before: &StateObject,
+        after: &mut StateObject,
+        provenance: &[crate::value::Provenance],
+        policy: Option<&dyn KeyPolicy>,
+    ) -> Result<(), ExpansionStop> {
+        let Some(policy) = policy else {
+            let cancel = self
+                .plan_cancel_handle()
+                .or_else(|| self.evaluation_cancel(None))
+                .or_else(|| self.probability_cancel.clone())
+                .unwrap_or_default();
+            return super::timed::initial_nested::funded(
+                &mut self.evaluation_meter(),
+                &cancel,
+                |policy| {
+                    self.carry_clock_size_shapes(field, before, after, provenance, Some(policy))
+                },
+            );
+        };
+        for selected in &self.clock_size_places {
+            policy.work(1)?;
+            if selected.field.field() != &field.key || !selected.needs_snapshot_shape() {
+                continue;
+            }
+            let Some(Value::Collection(previous)) = before.fields.get(&selected.cell) else {
+                continue;
+            };
+            let missing = || {
+                stop(filament_semantic_value::catalog::CatalogCode::new(
+                    "invalid_runtime_input",
+                    "missing-member",
+                ))
+            };
+            let mut shapes = Vec::new();
+            reserve(Some(policy), &mut shapes, provenance.len())?;
+            for origin in provenance {
+                policy.work(1)?;
+                let crate::value::Provenance::Carried {
+                    field: original,
+                    slot,
+                } = origin
+                else {
+                    return Err(missing());
+                };
+                let previous = if original == &field.name {
+                    previous
+                } else {
+                    let mut original_shape = None;
+                    for from in &self.clock_size_places {
+                        policy.work(1)?;
+                        if matches!(from.field.path().first(), Some(ClockPlaceStep::Field(name)) if name == original)
+                            && from.field.path().get(1..) == selected.field.path().get(1..)
+                            && from.field.owner() == selected.field.owner()
+                        {
+                            if let Some(Value::Collection(rows)) = before.fields.get(&from.cell) {
+                                original_shape = Some(rows);
+                                break;
+                            }
+                        }
+                    }
+                    original_shape.ok_or_else(missing)?
+                };
+                let shape = previous.elements().get(*slot).ok_or_else(missing)?;
+                admit_value_clone(shape, Some(policy))?;
+                shapes.push(shape.clone());
+            }
+            let target = after.fields.get_mut(&selected.cell).ok_or_else(missing)?;
+            let shape_type = previous.collection_type().clone();
+            *target =
+                filament_exact::from_admitted_with_funding(shape_type, shapes, &mut |request| {
+                    use filament_exact::ValueFundingRequest;
+                    match request {
+                        ValueFundingRequest::Work { units } => policy.work(units),
+                        ValueFundingRequest::Reserve { bytes } => policy.admit(bytes),
+                        ValueFundingRequest::InitializePayload { initialized_bytes } => {
+                            policy.admit(initialized_bytes)
+                        }
+                        ValueFundingRequest::InitializeInteger {
+                            previous_limbs32,
+                            initialized_limbs32,
+                        } => {
+                            let bytes = initialized_limbs32
+                                .checked_sub(previous_limbs32)
+                                .and_then(|limbs| limbs.checked_mul(4))
+                                .ok_or_else(|| policy.fail(super::ModelKeyError::SizeOverflow))?;
+                            policy.admit(bytes)
+                        }
+                    }
+                })
+                .map_err(|error| match error {
+                    filament_exact::ValueFundingError::Policy(stop) => stop,
+                    filament_exact::ValueFundingError::Allocation { requested } => policy.fail(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }
+                            .into(),
+                    ),
+                    filament_exact::ValueFundingError::Capacity { .. } => {
+                        policy.fail(super::ModelKeyError::SizeOverflow)
+                    }
+                })?;
+        }
+        Ok(())
+    }
+}

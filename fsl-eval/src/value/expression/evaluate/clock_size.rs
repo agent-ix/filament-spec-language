@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Evaluate FR-772's size over a placed clock collection without constructing
-//! its selector set or treating a slot domain as a scalar Clock reference.
+//! The size of an admitted clock slot domain in its original observation.
 
-use super::{invariant, retain_scalar, Halt, Machine, NodeKind, NodeSource, Stop, Task, Undefined};
-use filament_checked::model::timed::ClockPlaceStep;
-use filament_exact::{NodeKey, Value, ValueType};
-use fsl_semantics::model::object_environment::ClockCollectionStep;
+use super::{
+    invariant, native_allocation_halt, retain_scalar, Halt, Machine, NodeKind, NodeSource, Stop,
+    Task, Undefined,
+};
+use filament_eval::FamilyResult;
+use filament_exact::{
+    Charge, ChargePoint, Integer, Meter, NodeKey, Value, ValueFundingError, ValueFundingRequest,
+    ValueType,
+};
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
+use fsl_semantics::model::object_environment::ClockSizeShape;
 use ix_trace_rs::implements;
 use std::borrow::Cow;
-
-enum Path<'a> {
-    Source(Cow<'a, NodeKey>),
-    Reader(&'a [ClockCollectionStep]),
-}
 
 struct ClockSize<'a, N: NodeSource<'a>> {
     owner: N,
     operand: N,
     slots: &'a [N::Child],
-    path: Path<'a>,
+    place: Cow<'a, NodeKey>,
 }
 
 fn clock_size<'a, N: NodeSource<'a>>(node: N) -> Option<ClockSize<'a, N>> {
@@ -34,19 +35,12 @@ fn clock_size<'a, N: NodeSource<'a>>(node: N) -> Option<ClockSize<'a, N>> {
             reference,
             place,
             slots,
-        } => {
-            let path = if let Some((projection, position)) = node.reader_point() {
-                Path::Reader(projection.clock_size_path(position)?)
-            } else {
-                Path::Source(Cow::Borrowed(place))
-            };
-            Some(ClockSize {
-                owner: operand.at(*reference),
-                operand,
-                slots,
-                path,
-            })
-        }
+        } => Some(ClockSize {
+            owner: operand.at(*reference),
+            operand,
+            slots,
+            place: Cow::Borrowed(place),
+        }),
         NodeKind::Field {
             operand: owner,
             field,
@@ -59,16 +53,95 @@ fn clock_size<'a, N: NodeSource<'a>>(node: N) -> Option<ClockSize<'a, N>> {
                 owner: operand.at(*owner),
                 operand,
                 slots: &[],
-                path: Path::Source(Cow::Owned(field.declaration())),
+                place: Cow::Owned(field.declaration()),
             })
         }
         _ => None,
     }
 }
 
+#[derive(Debug)]
+struct MissingClockSizeShape;
+
+impl CatalogCoded for MissingClockSizeShape {
+    fn catalog_code(&self) -> CatalogCode {
+        CatalogCode::new("invalid_runtime_input", "missing-member")
+    }
+}
+
+fn funded_work(meter: &mut Meter, request: ValueFundingRequest) -> Result<(), Halt> {
+    let units = match request {
+        ValueFundingRequest::Work { units } => units,
+        ValueFundingRequest::InitializePayload { initialized_bytes } => initialized_bytes as u64,
+        ValueFundingRequest::Reserve { bytes } => bytes as u64,
+        ValueFundingRequest::InitializeInteger {
+            initialized_limbs32,
+            ..
+        } => initialized_limbs32 as u64,
+    };
+    meter
+        .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::from(units)))
+        .map_err(Stop::from)?;
+    Ok(())
+}
+
+fn funding_failure(error: ValueFundingError<Halt>) -> Halt {
+    match error {
+        ValueFundingError::Policy(stop) => stop,
+        ValueFundingError::Allocation { requested } | ValueFundingError::Capacity { requested } => {
+            native_allocation_halt(requested)
+        }
+    }
+}
+
+fn select_shape<'a>(
+    mut shape: &'a ClockSizeShape,
+    selectors: &[Value],
+    meter: &mut Meter,
+) -> Result<Option<&'a ClockSizeShape>, Halt> {
+    for selector in selectors {
+        super::charge_visit(meter)?;
+        let selected = match (shape, selector) {
+            (ClockSizeShape::Positions(positions), Value::Integer(index)) => index
+                .to_u64()
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| positions.get(index)),
+            (ClockSizeShape::Entries(entries), selector) => {
+                let mut selected = None;
+                for (held, value) in entries {
+                    let same = match (held, selector) {
+                        (Value::Float(left), Value::Float(right)) => {
+                            super::charge_visit(meter)?;
+                            left.total_order_key() == right.total_order_key()
+                        }
+                        _ => filament_exact::compare_keys_with_funding(
+                            held,
+                            selector,
+                            &mut |request| funded_work(meter, request),
+                        )
+                        .map_err(funding_failure)?
+                        .is_some_and(|order| order.is_eq()),
+                    };
+                    if same {
+                        selected = Some(value);
+                        break;
+                    }
+                }
+                selected
+            }
+            _ => None,
+        };
+        let Some(selected) = selected else {
+            return Ok(None);
+        };
+        shape = selected;
+    }
+    Ok(Some(shape))
+}
+
 impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
-    /// Queue the object and actual outer selectors. The final slot is a count,
-    /// so it has no evaluated selector of its own.
+    /// Queue the object and actual outer selectors. The final slot gives the
+    /// collection extent and has no evaluated selector of its own.
     #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
     pub(super) fn queue_clock_size(&mut self, node: N) -> Result<bool, Halt> {
         let Some(size) = clock_size(node) else {
@@ -87,7 +160,7 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
         Ok(true)
     }
 
-    /// Read only the live collection extent and retain an ordinary Integer.
+    /// Read the live shape under the same evaluator meter on both routes.
     #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
     pub(super) fn apply_clock_size(&mut self, node: N) -> Result<Option<Value>, Halt> {
         let Some(size) = clock_size(node) else {
@@ -106,44 +179,38 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
             return Err(invariant("clock-size-has-checked-owner"));
         };
         let objects = self.objects_for(size.operand)?;
-        let types = self.world.types();
-        let count = match size.path {
-            Path::Reader(path) => objects.clock_collection_size(
-                types,
-                owner,
-                path.iter().map(ClockCollectionStep::borrowed),
-                selectors,
-                crate::value::compare_map_keys,
-            ),
-            Path::Source(key) => {
-                let place =
-                    self.world
-                        .graph()
-                        .and_then(|graph| {
-                            graph.timed_models().iter().find_map(|model| {
-                                model.place_nodes().iter().zip(model.clocks()).find_map(
-                                    |(node, place)| (node == key.as_ref()).then_some(place),
-                                )
-                            })
-                        })
-                        .ok_or_else(|| invariant("clock-size-place-is-checked"))?;
-                let path = place.path().iter().map(|step| match step {
-                    ClockPlaceStep::Field(name) => ClockCollectionStep::Field(name.as_str()),
-                    ClockPlaceStep::Union(case) => ClockCollectionStep::Union(case.as_str()),
-                    ClockPlaceStep::Slot(_) => ClockCollectionStep::Slot,
-                });
-                objects.clock_collection_size(
-                    types,
-                    owner,
-                    path,
-                    selectors,
-                    crate::value::compare_map_keys,
-                )
+        for row in objects.clock_size_observations() {
+            super::charge_visit(self.meter)?;
+            if !row
+                .owner
+                .compare_with_funding(owner, &mut |request| funded_work(self.meter, request))
+                .map_err(funding_failure)?
+                .is_eq()
+            {
+                continue;
             }
+            if !row
+                .place
+                .compare_with_funding(size.place.as_ref(), &mut |request| {
+                    funded_work(self.meter, request)
+                })
+                .map_err(funding_failure)?
+                .is_eq()
+            {
+                continue;
+            }
+            let count = match select_shape(&row.shape, selectors, self.meter)? {
+                Some(ClockSizeShape::Count(count)) => Integer::from(*count),
+                Some(ClockSizeShape::OptionalSlots(slots)) => Integer::from(slots.len()),
+                Some(ClockSizeShape::MapKeys(keys)) => Integer::from(keys.len()),
+                _ => return Err(Stop::Undefined(Undefined::NoElement).into()),
+            };
+            return retain_scalar(Value::Integer(count), self.meter)
+                .map(Some)
+                .map_err(Halt::from);
         }
-        .ok_or(Stop::Undefined(Undefined::NoElement))?;
-        retain_scalar(Value::Integer(count), self.meter)
-            .map(Some)
-            .map_err(Halt::from)
+        Err(Halt::Family(FamilyResult::Refused(Box::new(
+            MissingClockSizeShape,
+        ))))
     }
 }

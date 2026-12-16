@@ -3182,13 +3182,25 @@ impl Run<'_, '_, '_> {
                     .get(&self.row.type_key)
                     .and_then(|fields| fields.iter().find(|field| field.name == write.field()))
                     .ok_or_else(|| stop(BROKEN))?;
-                let (value, origins, _) =
+                let (value, origins, first_occurrences) =
                     self.computed(&candidate, delta, info, write, field_origins.as_deref())?;
                 let mut next = candidate.clone();
-                next.object_mut(&self.row.population, &self.row.key)
-                    .ok_or_else(|| stop(BROKEN))?
-                    .fields
-                    .insert(field.key.clone(), value.clone());
+                let next_object = next.object_mut(&self.row.population, &self.row.key)
+                    .ok_or_else(|| stop(BROKEN))?;
+                next_object.fields.insert(field.key.clone(), value.clone());
+                let shape_origins = if system.writes_clock_size_shape(field) {
+                    let provenance = slot_provenance(&value, first_occurrences)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    let before = self.walk.state.state().populations.get(&self.row.population)
+                        .and_then(|objects| objects.get(self.row.key.as_str()))
+                        .ok_or_else(|| stop(BROKEN))?;
+                    system.carry_clock_size_shapes(
+                        field, before, next_object, &provenance, self.walk.key_policy,
+                    )?;
+                    Some(provenance)
+                } else {
+                    None
+                };
                 if self.decide(&next)?.is_err() {
                     continue;
                 }
@@ -3201,6 +3213,9 @@ impl Run<'_, '_, '_> {
                 }
                 let provenance =
                     slot_provenance(&value, occurrences).ok_or_else(|| stop(BROKEN))?;
+                if shape_origins.as_ref().is_some_and(|first| first != &provenance) {
+                    return Err(stop(COLLECTION_WRITE));
+                }
                 written.push(WrittenSlots {
                     field: write.field().to_owned(),
                     provenance,

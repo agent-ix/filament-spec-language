@@ -91,7 +91,7 @@ use crate::value::Provenance;
 
 mod carry;
 mod guarded_memo;
-mod initial_nested;
+pub(super) mod initial_nested;
 mod layout;
 use layout::Layout;
 mod local_admission;
@@ -1603,7 +1603,11 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 self.live_in_policy(place, state, policy)?,
             );
         }
-        Ok(PlacePresences { places, slots })
+        Ok(PlacePresences {
+            places,
+            slots,
+            clock_sizes: self.system.clock_size_observations(state, policy)?,
+        })
     }
 
     /// Whether the presence bit of every element of a

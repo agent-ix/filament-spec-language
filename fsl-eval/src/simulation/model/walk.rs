@@ -2351,6 +2351,11 @@ fn expand<'s>(
     walk.key_policy = key_policy;
     walk.post_presence = selection.post_presence;
     walk.clock_selectors = selection.clock_selectors;
+    if !system.clock_size_places.is_empty() {
+        walk.observation.to_mut().environment.set_clock_size_observations(
+            system.clock_size_observations(state.state(), key_policy)?,
+        );
+    }
     let mut budget = system.budget();
     budget.cancel = system
         .evaluation_cancel(cancel)

@@ -1,0 +1,642 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Clock collection size over actual snapshot and successor shapes.
+
+use super::*;
+use filament_exact::{
+    Cancel, Charge, ChargePoint, LimitKind, Meter, ReservationDenied, Undefined, Value, WorkScope,
+};
+use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_eval::simulation::model::{
+    GuardedStep, ModelKeyBudget, ModelRestoreBudget, ModelSimState, TimedSite,
+};
+use fsl_eval::simulation::StateKey;
+use fsl_eval::temporal::UndefinedCause;
+use fsl_semantics::model::observation::{AdmissionFailure, PathStep};
+use std::collections::BTreeSet;
+
+const SIZE_OPERATIONS: [&str; 3] = ["work", "tick", "reply"];
+
+struct CallerBudget {
+    meter: Meter,
+    remaining_bytes: usize,
+}
+
+impl CallerBudget {
+    fn new(scope: &WorkScope) -> Self {
+        Self {
+            meter: scope.meter(),
+            remaining_bytes: 4 * 1024 * 1024,
+        }
+    }
+}
+
+impl filament_exact::Reservation for CallerBudget {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+        self.remaining_bytes = self
+            .remaining_bytes
+            .checked_sub(bytes)
+            .ok_or(ReservationDenied)?;
+        Ok(())
+    }
+}
+
+impl filament_exact::IntegerDecimalBudget for CallerBudget {
+    fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        self.meter
+            .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(units)))
+            .map_err(|_| ReservationDenied)
+    }
+}
+
+impl ModelKeyBudget for CallerBudget {
+    fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
+        self.meter
+            .charge(
+                Charge::new(ChargePoint::GraphResultRetain)
+                    .size(LimitKind::IntegerBits, value.magnitude_bits()),
+            )
+            .map_err(|_| ReservationDenied)
+    }
+}
+
+impl ModelRestoreBudget for CallerBudget {
+    fn meter(&mut self) -> &mut Meter {
+        &mut self.meter
+    }
+}
+
+fn with_routes<R: Eq + std::fmt::Debug>(
+    world: &World,
+    use_snapshot: bool,
+    check: impl Fn(&ModelSystem<'_>, &mut CallerBudget, &Cancel) -> R,
+) -> R {
+    fn run<R>(
+        mut request: ModelSimulationRequest<'_>,
+        use_snapshot: bool,
+        check: impl Fn(&ModelSystem<'_>, &mut CallerBudget, &Cancel) -> R,
+    ) -> R {
+        if !use_snapshot {
+            request.initial.clear();
+        }
+        let scope = WorkScope::new(METER);
+        let cancel = Cancel::new();
+        let system = ModelSystem::new_with_work_scope(request, scope.clone(), &cancel)
+            .expect("the clock-size subject admits");
+        check(&system, &mut CallerBudget::new(&scope), &cancel)
+    }
+    let source = run(
+        model_request(world, &["c"], 1_000_000, METER),
+        use_snapshot,
+        &check,
+    );
+    with_bare(world, |bare| {
+        let input = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &world.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("the strict package supplies the clock-size subject");
+        let package = run(
+            ModelSimulationRequest {
+                input: input.input(),
+                ..model_request(world, &["c"], 1_000_000, METER)
+            },
+            use_snapshot,
+            &check,
+        );
+        assert_eq!(source, package);
+    });
+    source
+}
+
+fn guards(size: &str, presence: &str) -> String {
+    let body = SIZE_OPERATIONS
+        .iter()
+        .enumerate()
+        .map(|(count, op)| {
+            format!("pre Size{count} using v on M::Call::{op} {{ {presence}{size} = {count} }}\n")
+        })
+        .collect::<String>();
+    only(&SIZE_OPERATIONS, &body)
+}
+
+fn assert_operation(step: &GuardedStep, operation: &str) {
+    assert!(
+        step.operation().contains(&format!("Call/{operation}\"")),
+        "expected {operation}, got {:?}",
+        step.transition()
+    );
+    assert_eq!(step.receiver().object().as_str(), "c");
+}
+
+fn run_steps(
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    budget: &mut CallerBudget,
+    cancel: &Cancel,
+) -> Result<Vec<(GuardedStep, TimedState)>, TimedStop> {
+    let (steps, refusal) = timed
+        .steps_with_budget_and_findings(state, IdentityLimits::default(), budget, cancel)
+        .expect("original caller admission");
+    assert!(refusal.is_none(), "the timed step is refused: {refusal:?}");
+    steps.map(|steps| steps.expect("complete concrete steps"))
+}
+
+fn exact_size_step(
+    timed: &TimedSystem<'_, '_>,
+    state: &TimedState,
+    count: usize,
+    budget: &mut CallerBudget,
+    cancel: &Cancel,
+) -> (ModelTransition, StateKey) {
+    let [(step, after)] = run_steps(timed, state, budget, cancel)
+        .expect("clock size is defined")
+        .try_into()
+        .unwrap_or_else(|steps: Vec<_>| panic!("expected one step for size {count}: {steps:?}"));
+    assert_operation(&step, SIZE_OPERATIONS[count]);
+    let before_key = timed.state_key(state).unwrap();
+    assert_eq!(timed.state_key(&after).unwrap(), before_key);
+    (step.transition().clone(), before_key)
+}
+
+fn raw_clock() -> Json {
+    json!({"tuple": {"type": CLOCK, "components": []}})
+}
+
+fn timer(n: usize, clocks: Option<usize>) -> Json {
+    let mut record = json!({"record": {"type": ident("Timer"), "fields": {
+        "n": {"integer": n.to_string()}
+    }}});
+    if let Some(length) = clocks {
+        record["record"]["fields"]["ys"] = json!({"sequence": vec![raw_clock(); length]});
+    }
+    record
+}
+
+fn flat_collection_world(optional: bool) -> World {
+    let mut document: Json = serde_json::from_slice(&cells_document(
+        vec![],
+        vec![("q", CLOCK.to_owned(), Some(shape(Some(2), true, false)))],
+        &[],
+        &[],
+    ))
+    .unwrap();
+    if optional {
+        let field = document["types"][1]["fields"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|field| field["name"] == "q")
+            .unwrap();
+        field["presence"] = json!("optional");
+    }
+    world_holding(
+        ungranted(
+            document.to_string().into_bytes(),
+            &["phase", "inflight", "late", "x"],
+        ),
+        "",
+        &guards("size(self.q)", ""),
+        json!({"t": timer(0, None)}),
+    )
+}
+
+#[test]
+#[trace("FSpec-FR-772-AC-4")]
+fn clock_size_counts_direct_and_optional_slots_on_source_and_strict_package() {
+    for optional in [false, true] {
+        let world = flat_collection_world(optional);
+        with_routes(&world, true, |system, budget, cancel| {
+            let timed = TimedSystem::new(system, "M").expect("dense clock subject");
+            let initial = timed
+                .initial_with_budget(IdentityLimits::default(), budget, cancel)
+                .expect("the held slots");
+            let mut readings = BTreeMap::new();
+            for state in initial {
+                let bits = if optional {
+                    option_bits(&state)
+                } else {
+                    let Value::Integer(count) = field_of(&state, "c", "q") else {
+                        panic!("the bare collection holds its cardinality");
+                    };
+                    vec![true; usize::try_from(count.to_u64().unwrap()).unwrap()]
+                };
+                assert_eq!(
+                    timed.live_clocks(state.discrete()),
+                    u64::try_from(3 + bits.iter().filter(|&&present| present).count()).unwrap()
+                );
+                let read = exact_size_step(&timed, &state, bits.len(), budget, cancel);
+                assert!(readings.insert(bits, read).is_none());
+            }
+            let expected = if optional {
+                // In particular [None, Some] has size 2 with only one live Clock.
+                vec![
+                    vec![],
+                    vec![false],
+                    vec![false, false],
+                    vec![false, true],
+                    vec![true],
+                    vec![true, false],
+                    vec![true, true],
+                ]
+            } else {
+                vec![vec![], vec![true], vec![true, true]]
+            };
+            assert_eq!(readings.keys().cloned().collect::<Vec<_>>(), expected);
+            assert_eq!(
+                readings
+                    .values()
+                    .map(|(_, key)| key)
+                    .collect::<BTreeSet<_>>()
+                    .len(),
+                expected.len()
+            );
+            readings
+        });
+    }
+}
+
+fn nested_document() -> Vec<u8> {
+    ungranted(
+        nested_clock_sequence_document(),
+        &["phase", "inflight", "late", "x"],
+    )
+}
+
+fn key_fields(key: &mut Json) -> &mut Vec<Json> {
+    key.pointer_mut("/semantic/entries/0/value/entries/0/value/fields")
+        .and_then(Json::as_array_mut)
+        .expect("the canonical model key contains the single Call")
+}
+
+fn nested_key_fields(key: &mut Json) -> &mut Vec<Json> {
+    key_fields(key)
+        .iter_mut()
+        .find(|field| field["name"] == "ts")
+        .and_then(|field| field.pointer_mut("/value/elements"))
+        .and_then(Json::as_array_mut)
+        .expect("the canonical model key holds the Timer sequence")
+}
+
+fn assert_timer_key(row: &Json, n: usize, clock_count: usize) {
+    let fields = row["fields"].as_array().expect("record field nodes");
+    let get = |name| {
+        &fields
+            .iter()
+            .find(|field| field["name"] == name)
+            .unwrap_or_else(|| panic!("the record key omits {name}: {row}"))["value"]
+    };
+    assert_eq!(
+        get("n"),
+        &json!({"type": "integer", "value": n.to_string()})
+    );
+    assert_eq!(
+        get("ys"),
+        &json!({"type": "sequence", "elements": vec![clock_shell(); clock_count]})
+    );
+}
+
+fn clock_shell() -> Json {
+    json!({"components": [], "name": "Clock", "type": "tuple"})
+}
+
+#[test]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+fn clock_size_reads_the_selected_record_shape_on_source_and_strict_package() {
+    let mut keys = BTreeSet::new();
+    for count in 0..=2 {
+        let world = world_holding(
+            nested_document(),
+            "",
+            &guards("size(self.ts[0].ys)", "size(self.ts) >= 1 and "),
+            json!({"t": timer(0, None), "ts": {"sequence": [timer(1, Some(count))]}}),
+        );
+        let key = with_routes(&world, true, |system, budget, cancel| {
+            let timed = TimedSystem::new(system, "M").expect("dense clock subject");
+            let [state] = timed
+                .initial_with_budget(IdentityLimits::default(), budget, cancel)
+                .expect("the supplied shape admits")
+                .try_into()
+                .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
+            let (_, key) = exact_size_step(&timed, &state, count, budget, cancel);
+            let mut discrete: Json =
+                serde_json::from_slice(&model_key(system, state.discrete(), budget, cancel))
+                    .unwrap();
+            let [selected] = nested_key_fields(&mut discrete).as_slice() else {
+                panic!("one selected Timer");
+            };
+            assert_timer_key(selected, 1, count);
+            key
+        });
+        assert!(keys.insert(key));
+    }
+    assert_eq!(keys.len(), 3);
+}
+
+#[test]
+#[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+fn clock_size_of_an_absent_outer_slot_is_undefined_on_source_and_strict_package() {
+    let world = try_world_of_mode(
+        nested_document(),
+        "",
+        &only(
+            &["work"],
+            "pre MissingOuter using v on M::Call::work { size(self.ts[0].ys) = 0 }",
+        ),
+        json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({
+            "t": timer(0, None), "ts": {"sequence": []}
+        }))}]),
+        CheckMode::Kernel,
+    )
+    .expect("kernel checking admits the runtime selection");
+    with_routes(&world, true, |system, budget, cancel| {
+        let timed = TimedSystem::new(system, "M").expect("dense clock subject");
+        let [state] = timed
+            .initial_with_budget(IdentityLimits::default(), budget, cancel)
+            .expect("the empty outer sequence admits")
+            .try_into()
+            .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
+        let Err(TimedStop::Undecided(reading)) = run_steps(&timed, &state, budget, cancel) else {
+            panic!("selecting slot zero of an empty sequence must evaluate undefined");
+        };
+        assert_eq!(
+            reading.site,
+            TimedSite::Guard {
+                clause: "MissingOuter".to_owned()
+            }
+        );
+        assert_eq!(
+            reading.cause,
+            Some(UndefinedCause::Kernel(Undefined::NoElement))
+        );
+    });
+}
+
+#[test]
+#[trace("FR-106-AC-15", "FSpec-FR-772-AC-4")]
+fn clock_size_missing_selected_record_shape_refuses_at_the_nested_member() {
+    let world = world_holding(
+        nested_document(),
+        "",
+        &guards("size(self.ts[0].ys)", "size(self.ts) >= 1 and "),
+        json!({"t": timer(0, None), "ts": {"sequence": [timer(1, None)]}}),
+    );
+    fn assert_refusal(result: Result<ModelSystem<'_>, AdmissionFailure>) {
+        let Err(AdmissionFailure::Refused(record)) = result else {
+            panic!("the selected Timer.ys must be supplied");
+        };
+        assert_eq!(
+            record.catalog,
+            CatalogCode::new("invalid_runtime_input", "missing-member")
+        );
+        assert!(
+            record.path.ends_with(&[
+                PathStep::Field("ts".to_owned()),
+                PathStep::Index(0),
+                PathStep::Field("ys".to_owned()),
+            ]),
+            "typed path to Timer.ys: {:?}",
+            record.path
+        );
+        assert_eq!(
+            record.fields.get("path").map(String::as_str),
+            Some("/populations/0/objects/0/fields/ts/sequence/0/record/fields")
+        );
+    }
+    let cancel = Cancel::new();
+    assert_refusal(ModelSystem::new_with_cancel(
+        model_request(&world, &["c"], 1_000_000, METER),
+        &cancel,
+    ));
+    with_bare(&world, |bare| {
+        let input = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &world.packages,
+            ModelNormalizationLimits::default(),
+        )
+        .expect("strict package admission precedes snapshot admission");
+        assert_refusal(ModelSystem::new_with_cancel(
+            ModelSimulationRequest {
+                input: input.input(),
+                ..model_request(&world, &["c"], 1_000_000, METER)
+            },
+            &cancel,
+        ));
+    });
+}
+
+fn map_document() -> Vec<u8> {
+    let mut document: Json = serde_json::from_slice(&rpc_document(true)).unwrap();
+    let mut map = wire_type(
+        &ident("ClockMap"),
+        "unused",
+        json!({"keys": "ix://filament/native/Text", "values": CLOCK, "bound": {"lower": 0, "upper": 2}}),
+    );
+    map["kind"] = json!("map");
+    document["types"].as_array_mut().unwrap().push(map);
+    document["types"][1]["fields"]
+        .as_array_mut()
+        .unwrap()
+        .push(wire_field("keyed", &ident("ClockMap")));
+    ungranted(
+        document.to_string().into_bytes(),
+        &["phase", "inflight", "late", "x"],
+    )
+}
+
+fn canonical(value: &Json) -> Vec<u8> {
+    filament_canonical::to_vec(value, filament_canonical::Limits::new(1 << 20))
+        .expect("canonical fixture key")
+}
+
+fn model_key(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    budget: &mut CallerBudget,
+    cancel: &Cancel,
+) -> Vec<u8> {
+    system
+        .state_key_bytes_with_budget(state, IdentityLimits::default(), budget, cancel)
+        .expect("model key under caller admission")
+}
+
+#[test]
+#[trace("FSpec-FR-772-AC-4")]
+fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
+    // Seed the unchanged owner row from a real model key. The canonical
+    // restoration API supplies the typed map to each route under its caller.
+    let base = world_over(
+        ungranted(rpc_document(true), &["phase", "inflight", "late", "x"]),
+        "",
+        &only(&[], ""),
+    );
+    let held = system(&base);
+    let scope = WorkScope::new(METER);
+    let mut budget = CallerBudget::new(&scope);
+    let cancel = Cancel::new();
+    let timed = TimedSystem::new(&held, "M").unwrap();
+    let state = timed
+        .initial_with_budget(IdentityLimits::default(), &mut budget, &cancel)
+        .unwrap()
+        .remove(0);
+    let base: Json =
+        serde_json::from_slice(&model_key(&held, state.discrete(), &mut budget, &cancel))
+            .expect("canonical owner row");
+    let world = world_over(map_document(), "", &guards("size(self.keyed)", ""));
+    with_routes(&world, false, |system, budget, cancel| {
+        let timed = TimedSystem::new(system, "M").expect("dense keyed clock subject");
+        let mut readings = Vec::new();
+        for names in [&[][..], &["north"][..], &["north", "west"][..]] {
+            let entries: Vec<_> = names
+                .iter()
+                .map(|name| json!({"key": {"type": "string", "value": name}, "value": clock_shell()}))
+                .collect();
+            let mut key = base.clone();
+            key_fields(&mut key).push(json!({
+                "name": "keyed", "value": {"type": "map", "entries": entries}
+            }));
+            let key = canonical(&key);
+            let state = system
+                .restore_state_key_with_budget(&key, IdentityLimits::default(), budget, cancel)
+                .expect("the model's native Text keys and Clock shells restore");
+            assert_eq!(model_key(system, &state, budget, cancel), key);
+            let steps = timed
+                .guarded_steps_with_budget(&state, IdentityLimits::default(), budget, cancel)
+                .expect("original caller admission")
+                .expect("the restored map's size is defined");
+            let [step] = steps.as_slice() else {
+                panic!("expected one guard for keys {names:?}: {steps:?}");
+            };
+            assert_operation(step, SIZE_OPERATIONS[names.len()]);
+            assert_eq!(model_key(system, step.post(), budget, cancel), key);
+            readings.push((step.transition().clone(), key));
+        }
+        readings
+    });
+}
+
+const FILTER_WRITE: &str = "self.ts = filter(e in pre(self.ts): e.n > 0)";
+
+fn filter_body() -> String {
+    only(
+        &["work"],
+        &format!(
+            "pre Original using v on M::Call::work {{ size(self.ts) >= 3 and \
+                 size(self.ts[0].ys) = 0 and size(self.ts[1].ys) = 2 and size(self.ts[2].ys) = 1 }}\n\
+             post Filter using v on M::Call::work {{ {FILTER_WRITE} }}\n\
+             post Exact using v on M::Call::work {{ size(self.ts) >= 2 and \
+                 size(self.ts) = 2 and size(self.ts[0].ys) = 2 and size(self.ts[1].ys) = 1 }}"
+        ),
+    )
+}
+
+fn filter_document() -> Vec<u8> {
+    let mut document: Json = serde_json::from_slice(&nested_document()).unwrap();
+    let work = document["types"][1]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|operation| operation["name"] == "work")
+        .unwrap();
+    work["frame"]["modifies"] = json!([ident("Call/ts")]);
+    document.to_string().into_bytes()
+}
+
+#[test]
+#[trace("FR-230-AC-20", "FSpec-FR-415-AC-11", "FSpec-FR-772-AC-4")]
+fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
+    let world = world_holding(
+        filter_document(),
+        "",
+        &filter_body(),
+        json!({"t": timer(0, None), "ts": {"sequence": [
+            timer(0, Some(0)), timer(1, Some(2)), timer(2, Some(1))
+        ]}}),
+    );
+    let scope = WorkScope::new(METER);
+    let cancel = Cancel::new();
+    let mut budget = CallerBudget::new(&scope);
+    let system = ModelSystem::new_with_work_scope(
+        model_request(&world, &["c"], 1_000_000, METER),
+        scope,
+        &cancel,
+    )
+    .expect("the source write subject admits");
+    let timed = TimedSystem::new(&system, "M").expect("dense source");
+    let [state] = timed
+        .initial_with_budget(IdentityLimits::default(), &mut budget, &cancel)
+        .expect("one supplied set of shapes")
+        .try_into()
+        .unwrap_or_else(|states: Vec<_>| panic!("one supplied state: {states:?}"));
+    let [(step, post)] = run_steps(&timed, &state, &mut budget, &cancel)
+        .expect("a concrete source step")
+        .try_into()
+        .unwrap_or_else(|steps: Vec<_>| panic!("the exact post guard admits one step: {steps:?}"));
+    assert_operation(&step, "work");
+
+    let source = model_key(&system, state.discrete(), &mut budget, &cancel);
+    let mut expected: Json = serde_json::from_slice(&source).unwrap();
+    let rows = nested_key_fields(&mut expected);
+    assert_eq!(rows.len(), 3);
+    for (row, (n, count)) in rows.iter().zip([(0, 0), (1, 2), (2, 1)]) {
+        assert_timer_key(row, n, count);
+    }
+    rows.remove(0);
+    assert_eq!(
+        model_key(&system, post.discrete(), &mut budget, &cancel),
+        canonical(&expected)
+    );
+    assert_eq!(timed.live_clocks(state.discrete()), 12);
+    assert_eq!(timed.live_clocks(post.discrete()), 10);
+}
+
+#[test]
+#[trace("FSpec-FR-415-AC-25", "FSpec-FR-322-AC-267")]
+fn clock_size_keeps_the_filter_write_excluded_from_the_package() {
+    use fsl_semantics::check::{CheckCause, ExcludedClauseForm, TemporalCause};
+
+    let document = filter_document();
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         profile t = \"filament.temporal.complete/v1\";\n\
+         model M = \"{PACKAGE}\";\n{}",
+        filter_body()
+    );
+    let result = World::check_unit(
+        &unit,
+        &UnitSource {
+            authority: "test",
+            identity: "clock-size",
+            path: "clock-size.native",
+        },
+        &packages,
+        CheckMode::Linked,
+        false,
+    );
+    let Err(refusals) = result else {
+        panic!("the collection write must refuse package production");
+    };
+    let (cause, span) = refusals
+        .iter()
+        .find_map(|refusal| {
+            let CheckCause::Temporal(cause) = &*refusal.cause else {
+                return None;
+            };
+            match &**cause {
+                TemporalCause::ExcludedClauseForm {
+                    form: ExcludedClauseForm::CollectionWrite,
+                    span,
+                    ..
+                } => Some((cause, span)),
+                _ => None,
+            }
+        })
+        .unwrap_or_else(|| panic!("typed collection write refusal: {refusals:?}"));
+    assert_eq!(
+        (cause.code().as_str(), cause.tag()),
+        ("unsupported_construct", "expression-form")
+    );
+    assert_eq!(&unit[span.start..span.end], FILTER_WRITE);
+}

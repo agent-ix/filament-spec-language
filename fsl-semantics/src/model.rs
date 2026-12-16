@@ -174,8 +174,9 @@ pub mod normalize {
 /// Admitted object/population environments and retained reference-origin observations.
 pub mod object_environment {
     pub use fsl_semantics_model::model::object_environment::{
-        visit_reference_origin_writes, ClockCollectionStep, ContextOriginIndex, FieldOriginIndex,
-        ObjectEnvironment, ObservedRead, PlacePresences, PopulationConflict, PopulationProvenance,
+        visit_reference_origin_writes, ClockSizeObservation, ClockSizeShape, ContextOriginIndex,
+        FieldOriginIndex, ObjectEnvironment, ObservedRead, PlacePresences, PopulationConflict,
+        PopulationProvenance,
         ReadLog, ReferenceOccurrence, ReferenceOriginBuilder, ReferenceOriginComparison,
         ReferenceOriginIndexStorageSink, ReferenceOriginIndices, ReferenceOriginLocus,
         ReferenceOriginPrefix, ReferenceOriginProjectionError, ReferenceOriginStorageSink,
@@ -184,6 +185,7 @@ pub mod object_environment {
 }
 /// Admission of state snapshots, invocations and their model-bound observation records.
 pub mod observation {
+    pub use fsl_semantics_model::model::observation::ClockSnapshotShape;
     pub use fsl_semantics_model::model::observation::{
         admit_current_snapshot, admit_current_snapshot_with_provenance,
         admit_current_snapshot_with_views, admit_frame_invocation, admit_object_environment,

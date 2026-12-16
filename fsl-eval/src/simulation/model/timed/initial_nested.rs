@@ -53,7 +53,7 @@ impl ModelKeyBudget for Funding<'_, '_> {
 }
 
 #[implements("FR-230-AC-78")]
-pub(super) fn funded<T>(
+pub(in crate::simulation::model) fn funded<T>(
     meter: &mut Meter,
     cancel: &Cancel,
     run: impl FnOnce(&dyn KeyPolicy) -> Result<T, ExpansionStop>,

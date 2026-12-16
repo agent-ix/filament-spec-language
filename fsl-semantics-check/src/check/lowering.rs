@@ -662,6 +662,8 @@ pub struct SemanticGraph {
     /// Each lowered collection type's facts by its final node, set when
     /// lowering finishes.
     collection_nodes: BTreeMap<NodeKey, SourceCollection>,
+    /// Checked clock places that a `size` application reads live.
+    clock_size_places: BTreeSet<NodeKey>,
     /// `nodes`' keys ascending, once ranked.
     order: Vec<NodeKey>,
 }
@@ -803,6 +805,12 @@ impl SemanticGraph {
     /// Every node, ascending by key.
     pub fn nodes(&self) -> impl Iterator<Item = &SemanticNode> {
         self.order.iter().filter_map(|key| self.nodes.get(key))
+    }
+
+    /// Places selected by a direct clock-collection size operand.
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+    pub fn clock_size_places(&self) -> &BTreeSet<NodeKey> {
+        &self.clock_size_places
     }
 
     /// Rank every node's key: lowering's nodes enter unranked.
@@ -6013,6 +6021,23 @@ impl<'a> Lowering<'a> {
                     Operands::One(operand),
                 ),
                 None => {
+                    let source = node.at(*operand);
+                    if let ValueType::Collection(collection) = source.value_type() {
+                        let place = match source.kind() {
+                            NodeKind::PlaceReference { place, .. } => Some(place.clone()),
+                            NodeKind::Field { operand, field, .. }
+                                if matches!(collection.element(), ValueType::ClockReference)
+                                    && matches!(source.at(*operand).value_type(), ValueType::Reference(_)) =>
+                            {
+                                Some(field.declaration())
+                            }
+                            _ => None,
+                        };
+                        if let Some(place) = place {
+                            self.charge(1, node.location())?;
+                            self.graph.clock_size_places.insert(place);
+                        }
+                    }
                     let member = self.type_argument(node.value_type(), node.location())?;
                     (
                         Keyed::Application(

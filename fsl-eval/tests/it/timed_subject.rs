@@ -35,6 +35,7 @@ use serde_json::{json, Value as Json};
 
 const PACKAGE: &str = "test/rpc";
 
+mod clock_size;
 mod clock_wire_resources;
 mod nested_layout;
 mod nested_shape;
@@ -6871,6 +6872,9 @@ fn nested_clock_sequence_document() -> Vec<u8> {
 #[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
 fn a_precondition_reads_the_size_of_nested_clock_slots() {
     let timer = json!({"record": {"type": ident("Timer"), "fields": {"n": {"integer": "0"}}}});
+    let clock = json!({"tuple": {"type": "ix://filament/native/Clock", "components": []}});
+    let mut selected = timer.clone();
+    selected["record"]["fields"]["ys"] = json!({"sequence": [clock.clone(), clock]});
     let world = world_holding(
         nested_clock_sequence_document(),
         "",
@@ -6878,7 +6882,7 @@ fn a_precondition_reads_the_size_of_nested_clock_slots() {
             &["work"],
             "pre Size using v on M::Call::work { size(self.ts) >= 1 and size(self.ts[0].ys) >= 2 }",
         ),
-        json!({"t": timer, "ts": {"sequence": [timer]}}),
+        json!({"t": timer, "ts": {"sequence": [selected]}}),
     );
     let system = system(&world);
     let timed = TimedSystem::new(&system, "M").expect("the timed subject admits");
@@ -6888,7 +6892,7 @@ fn a_precondition_reads_the_size_of_nested_clock_slots() {
         let steps = timed
             .guarded_steps(state.discrete())
             .expect("the nested clock size precondition evaluates");
-        assert!(steps.is_empty(), "an empty inner collection disables work");
+        assert_eq!(steps.len(), 1, "the two supplied clock slots enable work");
     }
 }
 

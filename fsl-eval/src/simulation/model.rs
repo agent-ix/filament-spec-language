@@ -20,6 +20,7 @@ pub(super) use admission_failure::fault;
 use admission_failure::refused;
 mod behaviours;
 mod clock_domain;
+mod clock_size;
 pub use clock_domain::ClockDomainRefusal;
 mod cells;
 mod constraint;
@@ -1688,6 +1689,7 @@ pub struct ModelSystem<'a> {
     /// maximum).
     pub(crate) clock_counts: Vec<ClockCount>,
     nested_counts: Vec<nested_shape::Rows>,
+    clock_size_places: Vec<clock_size::SelectedPlace<'a>>,
     /// The presence-bit members of the `Option<Clock>` fields (FR-230
     /// "Presence bit"): each object type holding one and the member.
     pub(crate) clock_bits: Vec<(DeclarationKey, StateField)>,
@@ -2720,6 +2722,7 @@ impl<'a> ModelSystem<'a> {
             .with_enum_members(self.input.enum_members)
             .with_tuple_positions(&self.tuple_positions)
             .with_clock_members(&self.clock_counts, &self.clock_bits)
+            .with_clock_sizes(&self.clock_size_places, &self.record_orders)
             .with_names(&self.key_names)
             .with_state_fields(&self.fields)
     }
@@ -3284,6 +3287,7 @@ impl<'a> ModelSystem<'a> {
             None => selections,
         };
         let original_package_owner = input.operation_package_owner()?;
+        let clock_size_places = clock_size::selected_places(&input);
         let normalized_models = required_normalized_models(&input)?;
         let model = match original_package_owner {
             Some(owner) => AdmittedModel::Package(
@@ -3326,9 +3330,19 @@ impl<'a> ModelSystem<'a> {
 
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
         let mut initial = Vec::new();
+        let snapshot_clock_shapes: Vec<_> = clock_size_places.iter()
+            .filter(|selected| selected.needs_snapshot_shape())
+            .map(|selected| fsl_semantics::model::observation::ClockSnapshotShape {
+                owner: selected.field.owner(),
+                path: selected.field.path(),
+                presence: selected.field.presence_bit(),
+                cell: &selected.cell,
+            })
+            .collect();
         for document in &request.initial {
             visit()?;
-            let (state, anchor, environment) = match other_models {
+            let (state, anchor, environment) = if snapshot_clock_shapes.is_empty() {
+                match other_models {
                 Some(all_models) => model.admit_initial_scoped_with_origins(
                     all_models,
                     request.snapshots,
@@ -3340,6 +3354,11 @@ impl<'a> ModelSystem<'a> {
                     document,
                     request.limits.observation,
                 ),
+                }
+            } else {
+                model.admit_initial_with_clock_shapes(
+                    other_models, request.snapshots, document, request.limits.observation, &snapshot_clock_shapes,
+                )
             }?;
             for population in universes.keys() {
                 visit()?;
@@ -3680,6 +3699,7 @@ impl<'a> ModelSystem<'a> {
             tuple_positions,
             clock_counts: counts,
             nested_counts,
+            clock_size_places,
             clock_bits: bits,
             clock_candidates: Default::default(),
             bounded: std::sync::OnceLock::new(),
