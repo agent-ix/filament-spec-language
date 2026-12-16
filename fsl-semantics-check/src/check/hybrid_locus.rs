@@ -12,8 +12,10 @@
 
 use std::convert::Infallible;
 
+use filament_contract_model::CheckedUseLocationSlot;
 use filament_exact::{NodeKey, Origin};
 use fsl_foundation::walk::{fold, Entered, Flow, Fold, Kids};
+use ix_trace_rs::implements;
 
 use super::family::OccurrenceRole;
 use super::lowering::{hybrid_location, HybridSite};
@@ -104,6 +106,12 @@ pub struct HybridTermNode {
 
 const CALL: &str = "filament.op.function.call";
 
+#[derive(Clone, Copy)]
+enum VisitOrder {
+    Enter,
+    Leave,
+}
+
 impl SourceCheckedGraph {
     /// The emitted node `path` names under `home`, with its `expression`
     /// occurrence at the construct, or `None` when the model or claim has no
@@ -112,27 +120,257 @@ impl SourceCheckedGraph {
     /// `Compare` and `Logic`; 0 to 2 for `Conditional`; the argument's
     /// position for `Call`. A position inside a called function's body names
     /// the `Call` node.
+    #[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
     pub fn hybrid_term_node(&self, home: HybridTermHome, path: &[usize]) -> Option<HybridTermNode> {
         let (root, site) = self.hybrid_term_root(home)?;
         let mut node = root;
         for &position in path {
             node = self.operand(&node, position)?;
         }
-        let location = hybrid_location(site);
+        let origin = if matches!(site, HybridSite::Claim(_))
+            && matches!(self.body_of(&node), Some(BodyTerm::Application(_)))
+        {
+            self.claim_application_origin(home, path, &node)?
+        } else {
+            self.construct_term_origin(site, home, path, &node)?
+        };
+        Some(HybridTermNode { node, origin })
+    }
+
+    /// The inverse of the exact expression occurrence association within one
+    /// checked expression home.
+    #[implements("FR-447-AC-21", "FSpec-FR-322-AC-679")]
+    pub fn hybrid_term_path_at_occurrence(
+        &self,
+        home: HybridTermHome,
+        target: &NodeKey,
+        ordinal: u64,
+    ) -> Option<Vec<usize>> {
+        let (root, _) = self.hybrid_term_root(home)?;
+        let mut found = None;
+        self.walk_terms(&root, VisitOrder::Leave, |node, path| {
+            if node == target
+                && self
+                    .hybrid_term_node(home, path)
+                    .is_some_and(|term| term.origin.ordinal() == ordinal)
+            {
+                found = Some(path.to_vec());
+                return false;
+            }
+            true
+        });
+        found
+    }
+
+    fn construct_term_origin(
+        &self,
+        site: HybridSite,
+        home: HybridTermHome,
+        path: &[usize],
+        node: &NodeKey,
+    ) -> Option<Origin> {
         let expression = OccurrenceRole::Expression.kernel_role();
-        let origin = self
+        let location = hybrid_location(site);
+        let mut origins: Vec<_> = self
             .checked()
             .occurrences()
             .at(&location)
             .iter()
-            .find(|(key, origin)| *key == node && *origin.role() == expression)
-            .map(|(_, origin)| origin.clone())?;
-        Some(HybridTermNode { node, origin })
+            .filter_map(|(key, origin)| {
+                (key == node && *origin.role() == expression).then_some(origin)
+            })
+            .collect();
+        if origins.is_empty() {
+            return None;
+        }
+        origins.sort_unstable_by_key(|origin| origin.ordinal());
+        let mut count = 0;
+        let mut rank = None;
+        for slot in self.construct_homes(site)? {
+            let Some((root, _)) = self.hybrid_term_root(slot) else {
+                continue;
+            };
+            self.walk_terms(&root, VisitOrder::Leave, |candidate, child| {
+                if candidate == node {
+                    if slot == home && child == path {
+                        rank = Some(count);
+                    }
+                    count += 1;
+                }
+                true
+            });
+        }
+        (count == origins.len()).then_some(())?;
+        origins.get(rank?).map(|origin| (*origin).clone())
     }
 
-    /// A term path from `home`'s root to the node `target`, the inverse of
-    /// [`Self::hybrid_term_node`]: the first path in operand order, or `None`
-    /// when no term of that expression is `target`.
+    fn construct_homes(&self, site: HybridSite) -> Option<Vec<HybridTermHome>> {
+        use HybridTermHome::*;
+        let homes = match site {
+            HybridSite::Model(model) => (0..self.hybrid_models().get(model)?.initial.len())
+                .map(|entry| Initial { model, entry })
+                .collect(),
+            HybridSite::Mode(model, mode) => {
+                let checked = self.hybrid_models().get(model)?.modes.get(mode)?;
+                std::iter::once(Invariant { model, mode })
+                    .chain((0..checked.rates.len()).map(|variable| Rate {
+                        model,
+                        mode,
+                        variable,
+                    }))
+                    .collect()
+            }
+            HybridSite::Transition(model, mode, transition) => {
+                let checked = self
+                    .hybrid_models()
+                    .get(model)?
+                    .modes
+                    .get(mode)?
+                    .transitions
+                    .get(transition)?;
+                std::iter::once(Guard {
+                    model,
+                    mode,
+                    transition,
+                })
+                .chain((0..checked.resets.len()).map(|constraint| Reset {
+                    model,
+                    mode,
+                    transition,
+                    constraint,
+                }))
+                .collect()
+            }
+            HybridSite::Claim(claim) => {
+                let checked = self.hybrid_claims().get(claim)?;
+                let (node, _) = self.claim_node(claim)?;
+                let MemberTerm::Leaf(formula) = self.claim_argument(&node, 5)? else {
+                    return None;
+                };
+                let mut homes = vec![Activation { claim }];
+                homes.extend((0..checked.captures.len()).map(|capture| Capture { claim, capture }));
+                let mut pending = vec![leaf_key(formula)?];
+                let mut atom = 0;
+                while let Some(node) = pending.pop() {
+                    let BodyTerm::Application(application) = self.body_of(&node)? else {
+                        return None;
+                    };
+                    match application.operation.identity.as_str() {
+                        "filament.op.temporal.holds" => {
+                            homes.push(ClaimAtom { claim, atom });
+                            atom += 1;
+                        }
+                        "filament.op.temporal.true" | "filament.op.temporal.false" => atom += 1,
+                        _ => {
+                            for operand in application.arguments.iter().rev() {
+                                let MemberTerm::Leaf(operand) = operand else {
+                                    return None;
+                                };
+                                pending.push(leaf_key(operand)?);
+                            }
+                        }
+                    }
+                }
+                homes
+            }
+            _ => return None,
+        };
+        Some(homes)
+    }
+
+    fn claim_application_origin(
+        &self,
+        home: HybridTermHome,
+        path: &[usize],
+        node: &NodeKey,
+    ) -> Option<Origin> {
+        use HybridTermHome::*;
+        let (claim, slot) = match home {
+            Activation { claim } => (claim, CheckedUseLocationSlot::ActivationGuard),
+            Capture { claim, capture } => (
+                claim,
+                CheckedUseLocationSlot::Capture {
+                    index: capture.try_into().ok()?,
+                },
+            ),
+            ClaimAtom { claim, atom } => {
+                let (clause, _) = self.claim_node(claim)?;
+                let MemberTerm::Leaf(formula) = self.claim_argument(&clause, 5)? else {
+                    return None;
+                };
+                let (_, formula_ordinal) = self.nth_atom_term(leaf_key(formula)?, atom)?;
+                (claim, CheckedUseLocationSlot::Holds { formula_ordinal })
+            }
+            _ => return None,
+        };
+        let (root, _) = self.hybrid_term_root(home)?;
+        let mut visit = 0_u64;
+        let mut wanted = None;
+        self.walk_terms(&root, VisitOrder::Enter, |node, child| {
+            if child == path {
+                wanted = Some(visit);
+                return false;
+            }
+            if matches!(self.body_of(node), Some(BodyTerm::Application(_))) {
+                let Some(next) = visit.checked_add(1) else {
+                    return false;
+                };
+                visit = next;
+            }
+            true
+        });
+        let claim = self.hybrid_claim_sites().get(claim)?;
+        let mut budget = super::key_order::UnmeteredBudget;
+        let mut rows = self
+            .use_locations(&claim.identity, &claim.claim, slot, &mut budget)
+            .ok()?;
+        let wanted = wanted?;
+        while let Some(row) = rows.next_location(&mut budget).ok()? {
+            if row.visit == wanted && row.application == node {
+                return Some(row.occurrence.clone());
+            }
+        }
+        None
+    }
+
+    fn walk_terms(
+        &self,
+        root: &NodeKey,
+        order: VisitOrder,
+        mut visit: impl FnMut(&NodeKey, &[usize]) -> bool,
+    ) {
+        let mut pending = vec![(root.clone(), None, false)];
+        let mut path = Vec::new();
+        while let Some((node, position, leave)) = pending.pop() {
+            if leave {
+                if matches!(order, VisitOrder::Leave) && !visit(&node, &path) {
+                    return;
+                }
+                if position.is_some() {
+                    path.pop();
+                }
+                continue;
+            }
+            if let Some(position) = position {
+                path.push(position);
+            }
+            if matches!(order, VisitOrder::Enter) && !visit(&node, &path) {
+                return;
+            }
+            pending.push((node.clone(), position, true));
+            let begin = pending.len();
+            let mut operand = 0;
+            while let Some(child) = self.operand(&node, operand) {
+                pending.push((child, Some(operand), false));
+                operand += 1;
+            }
+            pending[begin..].reverse();
+        }
+    }
+
+    /// The first structural path to `target` in an expression, independently
+    /// of its authored occurrence. Use [`Self::hybrid_term_path_at_occurrence`]
+    /// when the input includes an occurrence.
     pub fn hybrid_term_path(&self, home: HybridTermHome, target: &NodeKey) -> Option<Vec<usize>> {
         let (root, _) = self.hybrid_term_root(home)?;
         let mut path = Vec::new();
@@ -261,7 +499,7 @@ impl SourceCheckedGraph {
                 let MemberTerm::Leaf(formula) = self.claim_argument(&node, 5)? else {
                     return None;
                 };
-                Some((self.nth_atom_term(leaf_key(formula)?, atom)?, site))
+                Some((self.nth_atom_term(leaf_key(formula)?, atom)?.0, site))
             }
         }
     }
@@ -280,9 +518,10 @@ impl SourceCheckedGraph {
 
     /// The term of the `atom`-th `holds` leaf under `formula`, in pre-order.
     /// A `true` or `false` leaf counts as an atom and holds no term.
-    fn nth_atom_term(&self, formula: NodeKey, atom: usize) -> Option<NodeKey> {
+    fn nth_atom_term(&self, formula: NodeKey, atom: usize) -> Option<(NodeKey, u64)> {
         let mut pending = vec![formula];
         let mut seen = 0_usize;
+        let mut ordinal = 0_u64;
         while let Some(key) = pending.pop() {
             let BodyTerm::Application(application) = self.body_of(&key)? else {
                 return None;
@@ -296,13 +535,15 @@ impl SourceCheckedGraph {
             ) {
                 if seen == atom {
                     return match application.arguments.first() {
-                        Some(MemberTerm::Leaf(leaf)) => leaf_key(leaf),
+                        Some(MemberTerm::Leaf(leaf)) => Some((leaf_key(leaf)?, ordinal)),
                         _ => None,
                     };
                 }
                 seen += 1;
+                ordinal = ordinal.checked_add(1)?;
                 continue;
             }
+            ordinal = ordinal.checked_add(1)?;
             for operand in application.arguments.iter().rev() {
                 if let MemberTerm::Leaf(leaf) = operand {
                     pending.push(leaf_key(leaf)?);

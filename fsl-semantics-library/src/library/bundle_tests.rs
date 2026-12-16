@@ -68,7 +68,7 @@ fn definition(
 }
 
 /// The nine complete-V1 facet definitions; the first carries the whole
-/// 176-capability inventory.
+/// 179-capability inventory.
 fn complete_definitions() -> Vec<Definition> {
     COMPLETE_DEFINITION_ROLES
         .into_iter()
@@ -197,18 +197,23 @@ fn assert_catalogued(refusal: &BundleRefusal) {
 #[test]
 fn capability_inventory_round_trips_through_one_shared_family_authority() {
     let inventory = CapabilityId::complete_inventory();
-    assert_eq!(inventory.len(), 176);
+    assert_eq!(inventory.len(), 179);
     for capability in &inventory {
         assert_eq!(
             CapabilityId::complete(capability.as_str()).unwrap(),
             *capability
         );
     }
+    for added in ["V1-SRC-016", "V1-TYPE-032", "V1-TOOL-011"] {
+        assert!(inventory
+            .iter()
+            .any(|capability| capability.as_str() == added));
+    }
     for outside in [
         "V1-SRC-000",
-        "V1-SRC-016",
-        "V1-TYPE-032",
-        "V1-TOOL-011",
+        "V1-SRC-999",
+        "V1-UNKNOWN-001",
+        "V1-SRC-X",
         "V1-OTHER-001",
     ] {
         assert!(matches!(
@@ -231,7 +236,7 @@ fn roots_covering_the_facets_and_capabilities_link() {
     let definitions = complete_definitions();
     let linked = link_complete(&definitions);
     assert_eq!(linked.definitions().len(), definitions.len());
-    assert_eq!(linked.bundle().capabilities().len(), 176);
+    assert_eq!(linked.bundle().capabilities().len(), 179);
     assert_eq!(linked.bundle().facets().len(), Facet::all().len());
     assert_eq!(linked.limits(), ResolvedPackageLimits::default());
     for definition in &definitions {
@@ -480,8 +485,8 @@ fn a_dependency_cycle_refuses_naming_the_cycle_in_path_order() {
 fn a_missing_facet_or_capability_refuses_and_no_backend_input_exists() {
     let definitions = complete_definitions();
     let linked = link_complete(&definitions);
-    assert_eq!(linked.bundle().capabilities().len(), 176);
-    assert_eq!(CapabilityId::complete_inventory().len(), 176);
+    assert_eq!(linked.bundle().capabilities().len(), 179);
+    assert_eq!(CapabilityId::complete_inventory().len(), 179);
 
     // A broader or a narrower known-backend set only decides
     // `validate_known_capabilities`.
@@ -517,13 +522,19 @@ fn a_missing_facet_or_capability_refuses_and_no_backend_input_exists() {
     assert_catalogued(&refusal);
 
     let mut fewer = definitions.clone();
-    let dropped = inventory().into_iter().next().unwrap();
+    let dropped = CapabilityId::complete("V1-TOOL-011").unwrap();
+    let retained: BTreeSet<_> = inventory()
+        .into_iter()
+        .filter(|capability| capability != &dropped)
+        .collect();
     fewer[0] = reinterpret_definition(
         &definitions[0],
         DefinitionRole::Source,
         BTreeSet::new(),
-        inventory().into_iter().skip(1).collect(),
+        retained,
     );
+    let roles: BTreeSet<_> = fewer.iter().map(Definition::role).collect();
+    assert_eq!(roles.len(), Facet::all().len(), "all facets remain");
     let refusal = link_roots(&fewer, 9, ResolvedPackageLimits::default()).unwrap_err();
     assert_eq!(refusal.cause, PackageError::MissingCapability(dropped));
     assert_eq!(

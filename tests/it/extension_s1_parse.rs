@@ -350,7 +350,7 @@ fn compile_applies_request_extension_definitions() {
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:extension-request", "document": "Ext", "formal_revision": 1}},
         "extensions": [{"authority": "agent-ix", "identity": "ext.retention",
-            "file": "retention.json"}]
+            "file": "retention.json", "capabilities": ["V1-SRC-016"]}]
     }});
     let path = directory.path().join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();

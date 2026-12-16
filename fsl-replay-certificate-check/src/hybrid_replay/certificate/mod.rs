@@ -202,7 +202,13 @@ pub fn check_certificate(
     trace: Option<&HybridTrace>,
     meter: &mut HybridReplayMeter,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
-    check_with(graph, claim, certificate, coverage, trace, meter, true)
+    check_certificate_for(
+        super::HybridInput::source(graph, claim)?,
+        certificate,
+        coverage,
+        trace,
+        meter,
+    )
 }
 
 /// An interval claim probe's result without initial containment. It is never
@@ -215,20 +221,20 @@ pub enum ProbeOutcome {
     NotRejected,
 }
 
-fn check_with(
-    graph: &SourceCheckedGraph,
-    claim: &CheckedHybridClaim,
+/// Check a submitted certificate over the originally selected hybrid input.
+/// The check owns its expansion, evaluation, work meter and initial containment.
+#[implements("FR-751-AC-1", "FR-751-AC-8")]
+pub fn check_certificate_for(
+    input: super::HybridInput<'_>,
     certificate: &HybridCertificate,
     coverage: Option<&ProofCoverage>,
     trace: Option<&HybridTrace>,
     meter: &mut HybridReplayMeter,
-    initial_containment: bool,
 ) -> Result<CertificateOutcome, HybridReplayRefusal> {
-    let model: &CheckedHybridModel = graph
-        .hybrid_models()
-        .get(claim.model.get())
-        .ok_or(HybridReplayRefusal::UnknownModel(claim.model))?;
-    let mut machine = Machine::new(graph, meter);
+    meter.check_cancel()?;
+    let model = input.model();
+    let claim = input.claim();
+    let mut machine = Machine::with_functions(input.functions(), meter);
     let mx = match machine.expand_model(model) {
         Ok(mx) => mx,
         Err(Stop::WorkLimit) => {
@@ -243,16 +249,10 @@ fn check_with(
         wire::Body::Inductive(boxes) => {
             inductive::check(&mut machine, &mx, model, claim, boxes).map(|()| Acceptance::Proof)
         }
-        wire::Body::Flowpipe(steps) => flowpipe::check(
-            &mut machine,
-            &mx,
-            model,
-            claim,
-            steps,
-            coverage,
-            initial_containment,
-        )
-        .map(|()| Acceptance::Proof),
+        wire::Body::Flowpipe(steps) => {
+            flowpipe::check(&mut machine, &mx, model, claim, steps, coverage, true)
+                .map(|()| Acceptance::Proof)
+        }
         wire::Body::Witness(dwells) => match trace {
             Some(trace) => witness::check(&mut machine, &mx, model, claim, dwells, trace)
                 .map(|decisive| Acceptance::Witness(Box::new(decisive))),

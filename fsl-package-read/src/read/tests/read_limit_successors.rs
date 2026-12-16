@@ -166,7 +166,9 @@ fn the_i2_work_ceiling_admits_its_measured_usage_and_refuses_zero_and_one_short(
             )
         })
         .expect("a small bound admits the one-node package");
-    assert_eq!(measured, 7, "the one-node package costs seven work units");
+    // Strict temporal admission pays once to initialize the node's row index
+    // and once to visit the node for coverage, even without temporal rows.
+    assert_eq!(measured, 9, "the one-node package costs nine work units");
     zero_exact_one_short(
         &bytes,
         &Ceiling {

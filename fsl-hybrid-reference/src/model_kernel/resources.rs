@@ -99,10 +99,8 @@ mod tests {
     #[test]
     fn original_cancellation_precedes_reading_and_retains_spend() {
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 9,
-            consumed: 7,
-        };
+        let mut meter = HybridReplayMeter::new(9);
+        meter.consumed = 7;
         cancel.cancel(CancelCause::Requested);
         let mut resources = Resources {
             meter: &mut meter,
@@ -121,10 +119,8 @@ mod tests {
     fn uncharged_continuations_do_not_add_live_cancellation_charge_probes() {
         let cancel = Cancel::new();
         let _counting = cancel.count_charges();
-        let mut meter = HybridReplayMeter {
-            work_units: 9,
-            consumed: 7,
-        };
+        let mut meter = HybridReplayMeter::new(9);
+        meter.consumed = 7;
         let mut resources = Resources {
             meter: &mut meter,
             cancel: &cancel,

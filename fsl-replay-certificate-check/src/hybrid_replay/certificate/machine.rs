@@ -5,6 +5,7 @@
 //! conditionals. Each evaluation of one expression over one box is one unit
 //! of the item's work meter ("Work limit").
 
+use filament_checked::model::function::CheckedFunctions;
 use filament_exact::Rational;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm, LogicOp};
@@ -152,9 +153,18 @@ pub(super) struct Machine<'g, 'w> {
 
 impl<'g, 'w> Machine<'g, 'w> {
     pub(super) fn new(graph: &'g SourceCheckedGraph, work: &'w mut HybridReplayMeter) -> Self {
+        Self::with_functions(Some(graph.checked().functions()), work)
+    }
+
+    pub(super) fn with_functions(
+        functions: Option<&'g CheckedFunctions>,
+        work: &'w mut HybridReplayMeter,
+    ) -> Self {
+        let mut scratch = HybridReplayMeter::new(u64::MAX);
+        scratch.cancel = work.cancel.clone();
         Self {
-            expander: Expander::new(graph),
-            scratch: HybridReplayMeter::new(u64::MAX),
+            expander: Expander::with_functions(functions),
+            scratch,
             work,
         }
     }

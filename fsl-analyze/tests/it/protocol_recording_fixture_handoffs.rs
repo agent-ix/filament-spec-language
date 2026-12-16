@@ -589,9 +589,9 @@ fn export_checkpoint(
 ) {
     let recording = authored_checkpoint(system, budget, cancel, definition, final_checkpoint);
     let expected_summary = final_checkpoint.summary();
-    let destination = Path::new("/tmp/qsl4282-genuine-fixtures")
-        .join(final_checkpoint.name())
-        .join(route);
+    let output = std::env::var_os("FSL_RECORDING_FIXTURE_OUTPUT")
+        .unwrap_or_else(|| "/tmp/qsl4282-genuine-fixtures".into());
+    let destination = Path::new(&output).join(final_checkpoint.name()).join(route);
     let witness = if final_checkpoint.balance().is_some() {
         vec![1, 4, 5]
     } else {
