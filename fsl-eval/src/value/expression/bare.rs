@@ -4127,7 +4127,7 @@ mod tests {
         let emit_limits = fsl_package_base::EmitLimits::fixture();
         let original = fsl_package::read_evaluation_package(
             &source,
-            fsl_semantics::library::LibraryName::new("bare-call-types-test")
+            fsl_semantics::library::LibraryName::new("test:qsl-2877:unit")
                 .expect("library identity"),
             &models,
             limits,
@@ -4141,7 +4141,7 @@ mod tests {
         let admitted = fsl_package::read_evaluation_emission(
             &source,
             &emission,
-            fsl_semantics::library::LibraryName::new("bare-call-types-test")
+            fsl_semantics::library::LibraryName::new("test:qsl-2877:unit")
                 .expect("library identity"),
             &models,
             limits,
