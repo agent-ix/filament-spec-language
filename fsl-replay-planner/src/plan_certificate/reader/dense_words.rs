@@ -7,7 +7,7 @@ use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, Letter, PolicyStateError, TimedClaim,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
+use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, ModelSystem, PreparedClauseLetters};
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedCause,
     UndefinedEvaluation,
@@ -162,7 +162,7 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 return Err(RuleStop::Cancelled(cause));
             }
         }
-        let epoch = self.system.plan_evaluation_epoch();
+        let epoch = ModelSystem::plan_evaluation_epoch(self.system);
         let limits = *meter.limits();
         if self
             .timed_policies

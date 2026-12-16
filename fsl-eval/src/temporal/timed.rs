@@ -95,7 +95,7 @@ impl TimedTrace {
     /// # Errors
     /// Original native funding failure is separate from trace-shape refusal.
     #[implements("FR-1012-AC-19")]
-    pub fn new_with_funding<E>(
+    pub(crate) fn new_with_funding<E>(
         stamps: Vec<Rational>,
         before: &mut impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
     ) -> Result<Result<Self, TemporalRefusal>, filament_exact::ValueFundingError<E>> {
@@ -184,7 +184,7 @@ impl TimedTrace {
     /// # Errors
     /// Original funding failure remains separate from the original refusal.
     #[implements("FR-1012-AC-19")]
-    pub fn lasso_with_funding<E>(
+    pub(crate) fn lasso_with_funding<E>(
         stamps: Vec<Rational>,
         loop_start: u64,
         loop_delay: Rational,
@@ -240,12 +240,6 @@ impl TimedTrace {
     /// The time stamp of each represented position, in position order.
     pub fn stamps(&self) -> &[Rational] {
         &self.stamps
-    }
-
-    /// Recover ready original stamp storage after a borrowed clause reading.
-    #[implements("FR-1012-AC-19")]
-    pub fn into_stamps(self) -> Vec<Rational> {
-        self.stamps
     }
 
     /// Whether this is a timed lasso.

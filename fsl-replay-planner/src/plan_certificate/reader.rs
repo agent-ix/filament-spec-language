@@ -2588,9 +2588,9 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     fn begin_replay(&mut self) {
         self.policy_letters = Vec::new();
-        let before = self.system.plan_evaluation_epoch();
+        let before = ModelSystem::plan_evaluation_epoch(self.system);
         self.system.begin_plan_replay(self.limits);
-        if self.system.plan_evaluation_epoch() != before {
+        if ModelSystem::plan_evaluation_epoch(self.system) != before {
             self.timed_policies = None;
         }
     }

@@ -3,7 +3,7 @@
 
 use super::plan_matrix::Matrix;
 use filament_exact::Integer;
-use fsl_eval::automaton::{plan_clock_bound, PolicyStateError};
+use fsl_eval::automaton::{plan_clock_bound, PolicyStateError, TimedClaim};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, ModelSimState, PlanRegionFailure};
 
 use super::dense_tail;
@@ -58,7 +58,7 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
                 for letters in &words {
                     let started = {
                         let mut meter = owner.system.evaluation_meter();
-                        machine.begin_plan_word(state_limit, &mut meter)
+                        TimedClaim::begin_plan_word(machine, state_limit, &mut meter)
                     };
                     started
                         .map_err(PolicyStateError::from)

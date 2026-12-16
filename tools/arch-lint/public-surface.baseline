@@ -2656,15 +2656,10 @@ baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMo
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::step
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::terminal
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::unread_key
-baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::acceptance_set_count
 baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::all_constants
-baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::atoms
-baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::clock_count
 baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::constants
 baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::initial
-baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::is_accepting_in
 baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::new
-baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::reached_state
 baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::successors
 baseline	fsl-eval-kernel	method	automaton::translate::PropertyAutomaton::buchi_state
 baseline	fsl-eval-kernel	method	automaton::translate::PropertyAutomaton::explore
@@ -8198,7 +8193,6 @@ baseline	fsl-eval-kernel	method	automaton::gba::Gba::state_count
 baseline	fsl-eval-kernel	method	automaton::qualified_bounded::QualifiedBoundedMonitor::horizon
 baseline	fsl-eval-kernel	method	automaton::state::StateId::interned
 baseline	fsl-eval-kernel	method	automaton::timed_claim::PositionAutomaton::reached_state
-baseline	fsl-eval-kernel	method	automaton::timed_claim::TimedClaim::when
 baseline	fsl-eval-kernel	method	automaton::timed_window::WindowClaim::constants
 baseline	fsl-eval-kernel	method	automaton::timed_window::WindowClaim::decided
 baseline	fsl-eval-kernel	method	automaton::timed_window::WindowClaim::initial
