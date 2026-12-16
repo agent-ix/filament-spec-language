@@ -214,7 +214,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
             meter,
         )? {
             Ok(index) => self.capture_values[index].1.as_slice(),
-            Err(_) if self.letters.plan_clause().captures().is_empty() => &[],
+            Err(_) if !self.letters.plan_atom_reads_captures(atom) => &[],
             Err(_) => {
                 return Err(crate::temporal::LetterStop::Fault(
                     filament_semantic_value::catalog::InternalFault::new(

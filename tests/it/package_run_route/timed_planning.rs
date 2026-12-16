@@ -977,3 +977,29 @@ fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
         }
     }
 }
+
+#[test]
+#[trace("FR-640-AC-7", "FR-1012-AC-22")]
+fn counted_model_clock_admission_does_not_supply_a_foreign_or_external_clock() {
+    let (directory, unit, models, synthesis) =
+        timed_plan_request(GO_MODEL, "always[0,1] holds(not c.done)", "on origin", 1);
+    let counted = unit.replace("filament.temporal.timed/v1", "filament.temporal.event-position.false-extension/v1")
+        .replace("model-time", "model-steps");
+    std::fs::write(directory.path().join("unit.native"), &counted).unwrap();
+    let (exit, document) = run(directory.path(), json!({
+        "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        "clocks":{"model-steps":{"kind":"event_position","sequence_authority":"foreign"}},
+    }));
+    assert_eq!(exit, 20, "{document}");
+    assert_eq!(document["code"], "invalid-request", "{document}");
+    super::names(&document, "clocks");
+
+    let foreign = counted.replace("clock \"model-steps\"", "clock \"foreign\"");
+    std::fs::write(directory.path().join("unit.native"), foreign).unwrap();
+    let (exit, document) = run(directory.path(), json!({
+        "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+    }));
+    assert_eq!(exit, 20, "{document}");
+    assert_eq!(document["cause"], "missing-selection", "{document}");
+    assert!(document["synthesis"].is_null(), "{document}");
+}
