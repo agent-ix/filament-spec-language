@@ -220,6 +220,14 @@ fn an_object_frame_prepares_authored_and_imported_process_clauses() {
 }
 
 #[test]
+#[trace("FR-104-AC-5", "FSpec-FR-208-AC-9")]
+fn a_populated_process_has_an_exact_admitted_operation_population() {
+    let directory = tempfile::tempdir().unwrap();
+    compile_flow(directory.path(), Some(FlowCase::AttemptOnly));
+    assert_population_record(directory.path());
+}
+
+#[test]
 #[trace(
     "FR-1039-AC-19",
     "FR-104-AC-5",
@@ -239,7 +247,6 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
         let directory = tempfile::tempdir().unwrap();
         let dir = directory.path();
         let models = compile_flow(dir, Some(case));
-        assert_population_record(dir);
         observations(dir, case);
         let clause = selection(OPERATION);
         let (source, package) = from_source_then_package(dir, &models, json!({"clause": clause}));
