@@ -36,9 +36,10 @@ fn infallible_diagnostic_maps_move_nonclone_fields_after_the_original_denial() {
     let diagnostic_drops = drops.clone();
     let bytes = vec![7_u8, 11, 13].into_boxed_slice();
     let original_bytes = bytes.as_ptr();
-    let mut original = TerminalStorage::<Authority>::from_value(
+    let mut original = TerminalStorage::<Authority>::incomplete(
         RequestIndex::new(17),
-        TerminalValue::Incomplete(IncompleteCause::CertificateUnchecked),
+        BackendId::new("native-map"),
+        IncompleteCause::CertificateUnchecked,
     );
     original.backend = Some(BackendId::new("native-map"));
     original.warnings = vec![RecordedWarning::CrossCheckAbsent {

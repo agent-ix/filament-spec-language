@@ -460,10 +460,12 @@ pub fn execute_digital_graph<'r, 'p>(
         let occurrence = claim.occurrence().ok_or(R::Invariant)?;
         let replayed = data
             .check(
-                &subject,
-                None,
-                occurrence,
-                Some(reading),
+                crate::graph_settlement_replay::GraphReplaySelection {
+                    selected: &subject,
+                    instance: None,
+                    claim: occurrence,
+                    reading: Some(reading),
+                },
                 method.limits,
                 cancel,
                 output,
