@@ -46,6 +46,13 @@ pub struct SelectedClockSource {
     selectors: Vec<Span>,
 }
 
+impl SelectedClockSource {
+    /// The authored location of the whole constraint.
+    pub const fn span(&self) -> Span {
+        self.span
+    }
+}
+
 impl TimedSite {
     pub(crate) fn source_with_selectors(span: Span, selectors: Vec<Span>) -> Self {
         Self::SourceWithSelectors(Box::new(SelectedClockSource { span, selectors }))
@@ -55,7 +62,7 @@ impl TimedSite {
     pub const fn source_span(&self) -> Option<Span> {
         match self {
             Self::Source(span) => Some(*span),
-            Self::SourceWithSelectors(source) => Some(source.span),
+            Self::SourceWithSelectors(source) => Some(source.span()),
             Self::PackageOrigin(_) => None,
         }
     }
