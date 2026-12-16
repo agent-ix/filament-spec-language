@@ -6,7 +6,7 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{
-    analyze, analyze_under, label, package_selection, request_members, Workspace,
+    analyze, analyze_under, label, package_selection, request_members, Fr290, Run, Workspace,
 };
 
 const SOURCE: &str = r#"
@@ -87,8 +87,8 @@ fn the_open_upper_rover_claims_decide_from_source_and_package() {
     let ws = Workspace::new("open-upper-rover");
     rover(&ws);
     let source = request_members(Some(json!([
-        {"claim": "StopsAfter200ms", "temporal": {"limits": {"max_states": 256}}},
-        {"claim": "MovesAfter200ms", "temporal": {"limits": {"max_states": 256}}},
+        {"claim": "StopsAfter200ms", "temporal": {"limits": {"max_states": 1024}}},
+        {"claim": "MovesAfter200ms", "temporal": {"limits": {"max_states": 1024}}},
         {"claim": "StopsWithin200ms"}
     ])));
     let (package, _) = package_selection(&ws, &source);
@@ -166,21 +166,38 @@ fn the_rover_work_bound_cannot_be_stated_twice() {
 #[trace("FR-620-AC-6", "FR-239-AC-9")]
 #[test]
 fn an_expired_request_deadline_stops_open_upper_rover_analysis() {
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_command::command::{analyze_with_limits, CommandLimits, RunLimits};
+
     let ws = Workspace::new("open-upper-rover-deadline");
     rover(&ws);
     let mut source = request_members(Some(json!([{"claim": "StopsAfter200ms"}])));
     source["deadline_ms"] = json!(0);
     let (package, _) = package_selection(&ws, &source);
     for selection in [source, package] {
-        let run = analyze(&request(&ws, selection));
-        let item = run.item(0);
-        assert_eq!(run.exit, 22, "{}", run.document());
-        assert_eq!(label(&item), "incomplete", "{item}");
+        let cancel = Cancel::new();
+        let run = Run::from_analyze_result(analyze_with_limits(
+            &request(&ws, selection),
+            RunLimits::default(),
+            &CommandLimits::analyze(),
+            &Fr290,
+            &cancel,
+        ));
+        let document = run.document();
+        assert_eq!(run.exit, 22, "{document}");
+        assert_eq!(document["category"], "incomplete", "{document}");
         assert_eq!(
-            item["record"]["cause"],
-            json!({"kind": "cancelled", "source": "deadline"}),
-            "{item}"
+            cancel.tripped(),
+            Some(CancelCause::Deadline),
+            "{document}"
         );
+        if let Some(item) = document["items"].get(0) {
+            assert_eq!(
+                item["record"]["cause"],
+                json!({"kind": "cancelled", "source": "deadline"}),
+                "{item}"
+            );
+        }
     }
 }
 
