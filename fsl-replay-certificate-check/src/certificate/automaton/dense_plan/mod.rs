@@ -8,7 +8,7 @@ mod steps;
 use super::Letter;
 use crate::certificate::plan::timed_regions::PlanZones;
 
-use filament_checked::model::temporal::Activation;
+use filament_checked::model::temporal::{Activation, CheckedTemporalClause};
 use filament_exact::{Integer, Value};
 use fsl_eval::automaton::{Atom, PolicyStateError};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
@@ -19,6 +19,14 @@ use fsl_eval::temporal::{AtomReading, CaptureReading};
 
 use super::plan_word::{native, undefined};
 use crate::certificate::{plan::RuleStop, zone::Zone};
+
+pub(in crate::certificate) fn validate(
+    clause: &CheckedTemporalClause,
+    owner: &mut PlanZones<'_, '_>,
+) -> Result<(), RuleStop> {
+    layout::compile(clause, owner)?;
+    Ok(())
+}
 
 pub(in crate::certificate) fn bad_schedules(
     owner: &mut PlanZones<'_, '_>,

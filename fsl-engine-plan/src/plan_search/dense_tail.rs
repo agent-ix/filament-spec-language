@@ -2,7 +2,7 @@
 //! Dense continuation search for the producer's native negation automata.
 
 use filament_checked::model::task::ClockOp;
-use filament_exact::{Integer, Rational};
+use filament_exact::Integer;
 use fsl_engine_kernel::zone_check::dbm::{Bound, ConstraintEffect, Dbm};
 use fsl_eval::automaton::{
     fund_plan_matrix, plan_clock_bound, AutomatonError, Letter, PolicyStateError, StateId,

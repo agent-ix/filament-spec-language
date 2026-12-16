@@ -196,7 +196,11 @@ impl<'a> CheckedPlanReader<'a> {
     ) -> Result<(), PlanReaderError> {
         let admitted = match clause.profile() {
             TemporalProfile::Timed => {
-                matches!(time_source.map(CheckedTimeSourceRef::source), Some(filament_checked::model::temporal::TimeSourceKind::Tick { .. }))
+                matches!(
+                    time_source.map(CheckedTimeSourceRef::source),
+                    Some(filament_checked::model::temporal::TimeSourceKind::Tick { .. }
+                        | filament_checked::model::temporal::TimeSourceKind::Dense)
+                )
                     && clause.clock() == "model-time"
                     && crate::certificate::automaton::plan_word::admits(clause, true)
             }
@@ -2242,6 +2246,15 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                     ),
                 ));
             };
+            if self.is_dense_policy(index) {
+                let timed = self.dense_timed_system().ok_or(PolicyStateError::Invalid)?;
+                let cancel = self.system.plan_cancel_handle().unwrap_or_default();
+                let scale = fsl_eval::automaton::plan_clock_scale(timed, self.dense_policy_bounds())?;
+                let mut owner = super::timed_regions::PlanZones {
+                    system: self.system, cancel: &cancel, scale: &scale, cut: 0,
+                };
+                crate::certificate::automaton::dense_plan::validate(policy.clause(), &mut owner)?;
+            }
             let over = &policy.clause().over().1;
             let instances = if matches!(over, ValueType::Reference(_)) {
                 let instances = self

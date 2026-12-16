@@ -12,7 +12,7 @@ use fsl_eval::automaton::{
     policy_timed_initial, AutomatonError, PolicyStateError,
 };
 use fsl_eval::simulation::model::{
-    native_plan_regions, weighted_plan_regions, Action, ModelSimState, NativeWeightedPlanHistory,
+    native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem, NativeWeightedPlanHistory,
     NativeWeightedPlanScenario, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
 };
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;

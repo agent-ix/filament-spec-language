@@ -155,7 +155,13 @@ impl<'a> CheckedPlanReader<'a> {
             TemporalProfile::Timed => {
                 use filament_checked::model::temporal::{CheckedInterval, FormulaNode, TimeSourceKind};
                 clause.clock() == "model-time" && clause.fairness().is_empty()
-                    && matches!(time_source.map(CheckedTimeSourceRef::source), Some(TimeSourceKind::Tick { .. }))
+                    && match time_source.map(CheckedTimeSourceRef::source) {
+                        Some(TimeSourceKind::Tick { .. }) => true,
+                        Some(TimeSourceKind::Dense) => {
+                            fsl_eval::automaton::TimedClaim::with_each_activation_atom(clause, 1).is_ok()
+                        }
+                        None => false,
+                    }
                     && clause.formula().nodes().iter().all(|node| match node {
                         FormulaNode::Aggregate => false,
                         FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {

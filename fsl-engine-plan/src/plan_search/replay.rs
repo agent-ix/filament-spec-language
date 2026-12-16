@@ -47,7 +47,8 @@ pub fn replay<R, O: PlanOperations<R>>(
     lengths: PlanLengths,
     kind: ObjectiveKind,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
-    replay_with_state_limit(system, ops, rules, plan, lengths, kind, super::PlanLimit::MaxStates.default_value())
+    let limit = super::PlanSearchLimits::default().get(super::PlanLimit::MaxStates);
+    replay_with_state_limit(system, ops, rules, plan, lengths, kind, limit)
 }
 
 pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(

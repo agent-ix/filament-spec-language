@@ -863,8 +863,8 @@ fn a_geometric_affine_objective_keeps_its_endpoint_in_a_strict_package() {
 #[trace("FR-1012-AC-21")]
 fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
     let timed_forms = [
-        ("eventually[0 s,2 s] holds(c.done)", "on origin"),
-        ("once[1 s,2 s] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
+        ("eventually[0 s,2 s] always[1 s,1 s] holds(c.done)", "on origin"),
+        ("once[1 s,2 s] eventually[0 s,1 s] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
     ];
     for (time, profile, clock, forms) in [
         ("dense unit s", "filament.temporal.timed/v1", "model-time", timed_forms),
@@ -1006,4 +1006,96 @@ fn counted_model_clock_admission_does_not_supply_a_foreign_or_external_clock() {
     assert!(document["message"].as_str().is_some_and(|message|
         message.contains("the clock of a model claim is `model-steps` or `model-time`")), "{document}");
     assert!(document["synthesis"].is_null(), "{document}");
+}
+/// Different positive idle delays can hit or skip the same punctual window.
+/// Infinite positions with a bounded time sum supply no admissible tail.
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-24")]
+fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
+    for (length, activation, formula, expected) in [
+        (
+            0,
+            "on origin",
+            "always[1 half,1 half] holds(c.done)",
+            "infeasible",
+        ),
+        (
+            0,
+            "on origin",
+            "eventually[2 s,2 s] holds(not c.done)",
+            "infeasible",
+        ),
+        (
+            0,
+            "on origin",
+            "always[0 s,1 s] holds(not c.done)",
+            "optimal",
+        ),
+        (
+            0,
+            "on origin",
+            "eventually(3 s,*) holds(not c.done)",
+            "optimal",
+        ),
+        (
+            1,
+            "on origin",
+            "always[0 s,1 s] holds(not c.done) and eventually[2 s,2 s] holds(c.done)",
+            "optimal",
+        ),
+        (
+            1,
+            "on each (q: M::Machine) when (q.done)",
+            "capture e: Boolean = q.done; always[0 s,1 s] holds(c.done = e)",
+            "optimal",
+        ),
+    ] {
+        let (directory, unit, models, mut synthesis) =
+            timed_plan_request(GO_MODEL, formula, activation, 1);
+        let unit = unit
+            .replace(
+                "time M dense unit s;",
+                "unit half : Time = rational(1,2); time M dense unit s;",
+            )
+            .replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(
+            directory.path(),
+            json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }),
+        );
+        compile(directory.path(), &unit, json!({"models":models}));
+        let from_package = run(
+            directory.path(),
+            json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+            }),
+        );
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(
+                exit,
+                if expected == "infeasible" { 10 } else { 0 },
+                "{formula}: {document}"
+            );
+            assert_eq!(
+                document["synthesis"]["status"], expected,
+                "{formula}: {document}"
+            );
+            assert_eq!(
+                document["synthesis"]["certificate"]["outcome"], "accepted",
+                "{document}"
+            );
+            if length == 1 && activation == "on origin" {
+                let step = &document["synthesis"]["plan"]["steps"][0];
+                assert_eq!(step["delay"]["numerator"], "2", "{document}");
+                assert_eq!(step["delay"]["denominator"], "1", "{document}");
+                assert_eq!(
+                    document["synthesis"]["replay"]["outcome"], "reproduced",
+                    "{document}"
+                );
+            }
+        }
+    }
 }
