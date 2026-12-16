@@ -236,12 +236,6 @@ pub enum OmissionCause {
 /// cannot be written is omitted instead ([`OmittedNode`]).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EmitRefusal {
-    /// The selected Contract IR cannot admit this Bytes-keyed clock place.
-    #[error("the checked-package writer cannot emit the Bytes-keyed clock place {place:?}")]
-    BytesClockMapNotEmitted {
-        /// The original clock place that uses the native Bytes key.
-        place: filament_contract_model::CheckedNodeId,
-    },
     /// No node of the package can be written, and FR-322 admits no empty
     /// semantic graph.
     #[error("no node of the package can be written to a checked-package/v2 graph")]
@@ -1274,9 +1268,7 @@ impl EmitRefusal {
             | Self::UnresolvedNodeReference
             | Self::OperandNotInGraph { .. }
             | Self::MissingEqualityIdentityContext { .. } => Code::RuntimeInvariant,
-            Self::ForeignDimensionOperand { .. } | Self::BytesClockMapNotEmitted { .. } => {
-                Code::UnsupportedConstruct
-            }
+            Self::ForeignDimensionOperand { .. } => Code::UnsupportedConstruct,
             Self::MissingDispatchIdentityContext { .. }
             | Self::MissingProtocolLocationContext { .. }
             | Self::UnrecordedProtocolTerm { .. } => Code::RuntimeInvariant,
@@ -1326,9 +1318,7 @@ impl EmitRefusal {
             | Self::DuplicateTemporalClockSelection { .. }
             | Self::TemporalClockProfileMismatch { .. } => Some("timed-node-reference"),
             Self::InvalidTemporalClockValue { .. } => Some("invalid-value"),
-            Self::ForeignDimensionOperand { .. } | Self::BytesClockMapNotEmitted { .. } => {
-                Some("not-yet-implemented")
-            }
+            Self::ForeignDimensionOperand { .. } => Some("not-yet-implemented"),
             Self::MissingDispatchIdentityContext { .. }
             | Self::MissingProtocolLocationContext { .. }
             | Self::UnrecordedProtocolTerm { .. } => None,

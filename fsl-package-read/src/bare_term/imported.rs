@@ -191,6 +191,7 @@ impl BarePackage<'_> {
             let mut projection = self.imported_projection(
                 graph,
                 world,
+                model,
                 &root,
                 &mut frame,
                 owner.clone(),
@@ -297,6 +298,7 @@ impl BarePackage<'_> {
         &self,
         graph: &WireGraph,
         world: &crate::BareWorld,
+        model: &StateModel,
         root: &NodeKey,
         frame: &mut ImportedBinders,
         owner: ExpressionOwner,
@@ -314,7 +316,8 @@ impl BarePackage<'_> {
             graph,
             &lookup,
         )?
-        .with_populations_prepared(self)?;
+        .with_populations_prepared(self)?
+        .with_process_model(model);
         let result = crate::reader_protocol_projection::preparation::caller::with_input(
             &context,
             NativeJoinLocus {
@@ -349,7 +352,14 @@ impl BarePackage<'_> {
         if let Some(failure) = lookup.take_failure() {
             return Err(failure.into());
         }
-        result.map_err(|failure| match failure {
+        result.map_err(prepared_projection_failure)
+    }
+}
+
+pub(super) fn prepared_projection_failure(
+    failure: BareProtocolPreparationError,
+) -> ImportedClauseFailure {
+    match failure {
             BareProtocolPreparationError::Selection(selection) => selection.into(),
             BareProtocolPreparationError::Identity(error) => {
                 InputPreparationFailure::Codec(error).into()
@@ -369,6 +379,5 @@ impl BarePackage<'_> {
                 _ => fault("imported-clause-literal-is-admitted").into(),
             },
             BareProtocolPreparationError::ForeignWorld => malformed(),
-        })
     }
 }

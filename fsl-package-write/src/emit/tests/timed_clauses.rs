@@ -1172,7 +1172,11 @@ fn slot_presence_document() -> Vec<u8> {
 /// [`slot_presence_document`] with `q: Map<Text, Clock>[0, 2]`. Membership
 /// supplies the optional presence of each clock-valued map entry.
 fn slot_presence_map_document() -> Vec<u8> {
-    let mut document: Value = serde_json::from_slice(&slot_presence_document()).expect("JSON");
+    clock_map_document(&slot_presence_document(), "Text")
+}
+
+fn clock_map_document(base: &[u8], key_type: &str) -> Vec<u8> {
+    let mut document: Value = serde_json::from_slice(base).expect("JSON");
     let owner = document["types"][1]["identity"]
         .as_str()
         .expect("an identity")
@@ -1195,7 +1199,7 @@ fn slot_presence_map_document() -> Vec<u8> {
         "constraints": [],
         "extensions": [],
         "unknownPolicy": "reject",
-        "keys": "ix://filament/native/Text",
+        "keys": format!("ix://filament/native/{key_type}"),
         "values": CLOCK,
         "bound": {"lower": 0, "upper": 2},
     });
@@ -1249,30 +1253,104 @@ fn clock_map_slots_admit_unary_size() {
 }
 
 #[test]
-#[trace("FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
-fn clock_map_bytes_slots_are_refused_by_the_writer_at_the_clock_place() {
-    let mut document: Value = serde_json::from_slice(&slot_presence_map_document()).unwrap();
-    let map = document["types"].as_array_mut().unwrap().iter_mut()
-        .find(|node| node["kind"] == "map").unwrap();
-    map["keys"] = json!("ix://filament/native/Bytes");
-    let document = crate::emit::tests::wire_bytes(&document).expect("Bytes map document");
-    let (_, checked) = checked(&document,
-        "pre Count using v on Config::ConfigVersion::attemptUpdate { size(self.q) = 1 }",
+#[trace("FR-230-AC-79", "FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
+fn clock_map_bytes_slots_are_written_and_strictly_read() {
+    use fsl_package_read::{CheckedConstraintTarget, ClockPathStep};
+
+    let document = clock_map_document(&timer_document(), "Bytes");
+    let (_, checked) = checked(
+        &document,
+        "pre Count using v on Config::ConfigVersion::attemptUpdate { size(self.q) = 1 }\n\
+         pre Index using v on Config::ConfigVersion::attemptUpdate { \
+             size(self.ts) >= 1 and self.ts[0].x >= 1 ms }",
     );
     let package = CheckedPackage::link(checked.expect("the Bytes slot resolver checks"));
-    let Err(refusal) = emit_checked(&package) else {
-        panic!("the pinned reader does not admit a Bytes-keyed clock place");
+    let emission = emit_checked(&package).expect("the native Bytes path emits");
+    let wire = wire(&emission);
+    let admitted = read_presence_package(&document, emission.package().bytes(), &wire)
+        .expect("the emitted path strictly admits");
+    let models = fsl_package_read::TimedModelNodes::from_admitted(&admitted).unwrap();
+    let [model] = models.as_slice() else {
+        panic!("one timed model");
     };
-    assert_eq!(refusal.code(), Code::UnsupportedConstruct);
-    assert_eq!(refusal.cause(), Some("not-yet-implemented"));
-    let EmitRefusal::BytesClockMapNotEmitted { place } = refusal else {
-        panic!("expected the typed writer refusal: {refusal:?}");
+    let (place_index, place) = model
+        .clock_places
+        .iter()
+        .enumerate()
+        .find(|(_, place)| {
+            matches!(place.path.first(), Some(ClockPathStep::Field(name)) if name == "q")
+        })
+        .expect("the declared q map");
+    let [
+        ClockPathStep::Field(_),
+        ClockPathStep::Slot { collection, selector, minimum, maximum },
+    ] = place.path.as_slice() else {
+        panic!("one symbolic map slot");
     };
-    let expected = package.clock_size_places().collect::<Vec<_>>();
-    let [expected] = expected.as_slice() else {
-        panic!("one checked Bytes slot domain");
+    assert_eq!(collection, "map");
+    assert_eq!((*minimum, *maximum), (0, Some(2)));
+    assert_eq!(
+        place.resolved_path[0].member_type,
+        "Map<Bytes, ix://filament/native/Clock>"
+    );
+    assert_eq!(place.resolved_path[1].member_type, CLOCK);
+    assert_eq!(
+        admitted.node_kind(selector),
+        Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Bytes))
+    );
+
+    let integer = admitted
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| {
+            admitted.node_kind(&node.node_id)
+                == Some(CheckedNodeKind::ScalarType(ScalarTypeForm::Integer))
+        })
+        .expect("the emitted map bound and cardinality type");
+    let [constraint] = model.constraints.as_slice() else {
+        panic!("the clock constraint over the selected sequence position");
     };
-    assert_eq!(place, crate::wire_id::StructuralIds::default().id(expected));
+    let CheckedConstraintTarget::Place { slots, .. } = &constraint.target else {
+        panic!("the constraint targets the sequence clock place");
+    };
+    let [literal] = slots.as_slice() else {
+        panic!("the emitted literal position of the sequence guard");
+    };
+    assert_eq!(
+        admitted.node_kind(literal),
+        Some(CheckedNodeKind::Value(ValueForm::Literal))
+    );
+    let with_selector = |candidate: &CheckedNodeId| {
+        let mut altered = models.clone();
+        let ClockPathStep::Slot { selector, .. } = &mut altered[0].clock_places[place_index].path[1]
+        else {
+            panic!("the map slot");
+        };
+        *selector = candidate.clone();
+        altered
+    };
+    let wrong_selector = with_selector(&integer.node_id);
+    let wrong_literal = with_selector(literal);
+
+    let mut wrong_path = models;
+    wrong_path[0].clock_places[place_index].resolved_path[0].member_identity =
+        "ix://example/config-version/ConfigVersion/foreign".to_owned();
+    for (case, altered) in [
+        ("selector type", wrong_selector),
+        ("literal position", wrong_literal),
+        ("resolved path", wrong_path),
+    ] {
+        let mutated = crate::emit::emit_timed_models(&admitted, &altered, EmitLimits::fixture())
+            .expect("the typed fixture writer rekeys the malformed path");
+        let malformed = super::wire(&mutated);
+        let refusal = read_presence_package(&document, mutated.package().bytes(), &malformed)
+            .expect_err("the strict reader refuses the changed clock place");
+        assert!(
+            refusal.contains("malformed-clock-place"),
+            "{case}: {refusal}"
+        );
+    }
 }
 
 #[test]
@@ -1945,7 +2023,11 @@ fn a_point_free_and_a_point_bound_reset_share_one_anchor() {
 
 /// Reads `bytes`, an emitted package over `document`, through I2. A refusal
 /// reads as its code and cause in the wire's spelling, then its locus.
-fn read_presence_package(document: &[u8], bytes: &[u8], wire: &Value) -> Result<(), String> {
+fn read_presence_package(
+    document: &[u8],
+    bytes: &[u8],
+    wire: &Value,
+) -> Result<Arc<filament_contract_model::CheckedPackageV2>, String> {
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]
         .as_array()
@@ -1957,7 +2039,7 @@ fn read_presence_package(document: &[u8], bytes: &[u8], wire: &Value) -> Result<
         .insert_domain_package_document(package_identity(document), document.to_vec())
         .expect("a fresh evidence key");
     match crate::read::read_v2(bytes, library(), V2ReadLimits::fixture(), &evidence) {
-        Read::Verified { .. } => Ok(()),
+        Read::Verified { admitted, .. } => Ok(admitted),
         Read::Refused(crate::read::V2ReadRefusal::Envelope { refusal, locus }) => {
             let code = serde_json::to_value(refusal.code).expect("a code");
             let cause = serde_json::to_value(refusal.cause).expect("a cause");

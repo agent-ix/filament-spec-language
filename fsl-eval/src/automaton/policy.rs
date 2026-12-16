@@ -124,6 +124,20 @@ impl From<filament_exact::ReservationDenied> for PolicyStateError {
     }
 }
 
+impl From<super::TimedClaimError> for PolicyStateError {
+    #[implements("FR-1012-AC-19")]
+    fn from(original: super::TimedClaimError) -> Self {
+        match original {
+            super::TimedClaimError::Automaton(super::AutomatonError::Cancelled(cause)) => {
+                Self::Cancelled(cause)
+            }
+            super::TimedClaimError::Automaton(original) => Self::Automaton(original),
+            super::TimedClaimError::Accounting(original) => Self::Accounting(original),
+            super::TimedClaimError::Storage(original) => Self::NativeCopy(original),
+        }
+    }
+}
+
 impl From<std::num::TryFromIntError> for PolicyStateError {
     fn from(_: std::num::TryFromIntError) -> Self {
         Self::NativeKey(crate::simulation::model::ModelKeyError::SizeOverflow)

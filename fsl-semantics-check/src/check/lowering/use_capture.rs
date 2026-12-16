@@ -311,7 +311,10 @@ pub(super) struct CapturedMember {
 }
 
 impl Captures {
-    fn record<E>(&self, at: usize) -> Result<(&NodeKey, &Origin), SourceUseRefusal<E>> {
+    pub(in crate::check) fn record<E>(
+        &self,
+        at: usize,
+    ) -> Result<(&NodeKey, &Origin), SourceUseRefusal<E>> {
         let locus = SourceUseLocus::Record(at);
         let record = self
             .records

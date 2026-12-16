@@ -33,12 +33,13 @@ pub(super) struct Cell {
 
 impl Timing {
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-18")]
-    pub(super) fn initial(
+    pub(super) fn initial<'p>(
         timed: &TimedSystem<'_, '_>,
         cancel: &Cancel,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
-    ) -> Result<(Self, Cell), PlanRegionFailure> {
+        policy_bounds: impl IntoIterator<Item = &'p Rational>,
+        ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;
         for state in policy_timed_initial(timed)?.map_err(TimedStop::Expansion)? {
@@ -53,7 +54,8 @@ impl Timing {
             }
         }
         let initial = matched.ok_or_else(broken)?;
-        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound))?;
+        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound)
+            .chain(policy_bounds.into_iter().map(|bound| &*bound)))?;
         let mut owner = PlanZones {
             system,
             cancel,
@@ -171,6 +173,7 @@ impl Timing {
         }
         Ok((rows.next().is_none()).then_some(schedules))
     }
+
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-18")]
@@ -243,5 +246,37 @@ pub(super) fn representative_states(
 fn broken() -> AutomatonError {
     AutomatonError::Invariant {
         invariant: "checker-weighted-plan-admits-its-original-timed-cells",
+    }
+}
+// Settle additions to Core's checker-private weighted_timed module after the
+// single reviewed parent merge. There is no candidate or support filter here.
+impl Cell {
+    pub(super) fn history_words(&self) -> impl Iterator<Item = &[std::sync::Arc<ModelSimState>]> {
+        self.support
+            .iter()
+            .flatten()
+            .map(|history| history.states.as_slice())
+    }
+}
+
+impl Timing {
+    #[implements("FR-1012-AC-18", "FR-1012-AC-24")]
+    pub(super) fn goal_regions(
+        &self,
+        system: &ModelSystem<'_>,
+        cancel: &Cancel,
+        cell: &Cell,
+    ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
+        let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
+        let mut owner = PlanZones {
+            system,
+            cancel,
+            scale: &self.scale,
+            cut,
+        };
+        let zone = owner.copy_zone(&cell.zone)?;
+        let phases = owner.goal_cells(zone, &self.goals)?;
+        let scale = owner.add_dense(&self.scale, &Integer::zero())?;
+        Ok(super::timed_regions::Regions { scale, cut, phases })
     }
 }

@@ -24,7 +24,7 @@ pub(crate) use preparation::compare_node_ids;
 use preparation::map_funding::{MapFunding, TypeInspectionFunding};
 use preparation::node_map::NodeMap;
 pub(crate) mod native_index;
-pub(crate) use native_index::LookupPreparation;
+pub(crate) use native_index::{room as native_input_room, LookupPreparation};
 mod callable;
 
 use crate::wire_id::WireGraph;
@@ -35,7 +35,7 @@ use filament_checked::node::{
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
 use filament_contract_model::{
-    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedPackageV2,
+    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedNodeTag, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, FunctionForm, ModelForm,
     OperationModeKind, ScalarTypeForm, ValueForm,
 };
@@ -51,6 +51,7 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use ix_trace_rs::implements;
+use fsl_semantics::model::state::StateModel;
 
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
@@ -1594,6 +1595,7 @@ pub struct WireIndex<'wire> {
     /// Source-object identities joined to this package for source-operation
     /// function signatures. Other reader routes leave this absent.
     source_object_ids: Option<&'wire BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+    process_model: Option<&'wire StateModel>,
     /// Direct source-object declarations derived from this package's typed
     /// source member facts. Other reader routes leave this absent.
     source_object_declarations:
@@ -1731,6 +1733,7 @@ impl<'wire> WireIndex<'wire> {
             graph,
             identities,
             source_object_ids: None,
+            process_model: None,
             source_object_declarations: None,
             print: false,
         })
@@ -1879,6 +1882,9 @@ impl<'wire> WireIndex<'wire> {
 
     #[implements("FR-226-AC-13")]
     fn types(&self) -> TypeReader<'_> {
+        let native = self
+            .native
+            .map(|native| native as &dyn preparation::native_type::NativeTypeProvision);
         TypeReader {
             admitted: self.admitted,
             identities: &self.identities,
@@ -1886,10 +1892,9 @@ impl<'wire> WireIndex<'wire> {
             graph: &self.graph,
             projections: &self.projections,
             source_object_ids: self.source_object_ids,
+            process_model: self.process_model.zip(native),
             preparation: None,
-            native_preparation: self
-                .native
-                .map(|native| native as &dyn preparation::native_type::NativeTypeProvision),
+            native_preparation: native,
         }
     }
 
@@ -2281,6 +2286,12 @@ impl<'wire> BareWalker<'wire> {
     ) -> Self {
         self.index.source_object_ids = identities;
         self.index.source_object_declarations = declarations;
+        self
+    }
+
+    /// Give this prepared walk its normalized model authority for process references.
+    pub(crate) fn with_process_model(mut self, model: &'wire StateModel) -> Self {
+        self.index.process_model = Some(model);
         self
     }
 
@@ -4296,6 +4307,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             }
         }
         let node = self.node(id)?;
+        if self.admitted().node_kind(id)
+            == Some(CheckedNodeKind::Expression(
+                filament_contract_model::ExpressionForm::ClockPredicate,
+            ))
+        {
+            return Err(self.unsupported_form(id, &node.node_tag, &node.semantic_form));
+        }
         let (kind, children, term) = match &node.body {
             CheckedTerm::Literal { .. } => {
                 (self.project_literal(id, &node.body)?, Vec::new(), None)
@@ -5868,11 +5886,71 @@ pub(crate) struct TypeReader<'a> {
     pub(crate) graph: &'a WireGraph,
     pub(crate) projections: &'a ExactProjections,
     pub(crate) source_object_ids: Option<&'a BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+    /// Model identity lookup has its original input loan even when the
+    /// explicit projection caller owns the general primitive operations.
+    pub(crate) process_model:
+        Option<(&'a StateModel, &'a dyn preparation::native_type::NativeTypeProvision)>,
     pub(crate) preparation: Option<&'a dyn preparation::caller::ReaderProvision>,
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
 }
 
 impl<'projection> TypeReader<'projection> {
+    /// A direct state-clause receiver whose admitted reference names a process.
+    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    pub(crate) fn process_receiver_type(
+        &self,
+        receiver: &CheckedNodeId,
+    ) -> Result<Option<ValueType>, TypeError> {
+        let native = self.native_preparation.ok_or(TypeError::Preparation)?;
+        let Some(receiver) = native.node(self.admitted, receiver)? else {
+            return Ok(None);
+        };
+        if native.kind(self.admitted, &receiver.semantic_type)?
+            != Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Reference))
+        {
+            return Ok(None);
+        }
+        let reference = native.node(self.admitted, &receiver.semantic_type)?
+            .ok_or(TypeError::Unsupported)?;
+        self.process_identity(reference_type_target(&reference.body)?)
+            .map(|identity| identity.map(ValueType::Reference))
+    }
+
+    /// The exact process identity admitted by the normalized model for this node.
+    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    pub(crate) fn process_identity(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Result<Option<filament_exact::EffectiveId>, TypeError> {
+        let Some((model, native)) = self.process_model else {
+            return Ok(None);
+        };
+        if native.kind(self.admitted, id)? != Some(CheckedNodeKind::Model(ModelForm::Process)) {
+            return Ok(None);
+        }
+        let node = native.node(self.admitted, id)?.ok_or(TypeError::Unsupported)?;
+        let Some(CheckedNodeOwner::Model { identity, node }) = &node.owner else {
+            return Err(TypeError::Unsupported);
+        };
+        native.model_type_identity(model, identity, node)?
+            .map(Some).ok_or(TypeError::Unsupported)
+    }
+
+    pub(crate) fn state_context_identity(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Result<Option<filament_exact::EffectiveId>, TypeError> {
+        if let Some(filament_contract_model::SelectedExactIdentity::Object(identity)) =
+            self.selected(id)
+        {
+            return self.effective_copy(identity).map(Some).ok_or(TypeError::Preparation);
+        }
+        if let Some(identity) = self.source_identity(id) {
+            return self.effective_copy(identity).map(Some).ok_or(TypeError::Preparation);
+        }
+        self.process_identity(id)
+    }
+
     /// The explicit projection caller owns primitive admission when supplied;
     /// otherwise the retained native type loan keeps its original contract.
     #[implements("FR-940-AC-67")]
@@ -6834,12 +6912,7 @@ fn reference_node_type(
     ) {
         return Err(TypeError::Unsupported);
     }
-    let CheckedTerm::Aggregate { members, .. } = &reference.body else {
-        return Err(TypeError::Unsupported);
-    };
-    let [CheckedTerm::Reference { target }] = members.as_slice() else {
-        return Err(TypeError::Unsupported);
-    };
+    let target = reference_type_target(&reference.body)?;
     if let Some(filament_contract_model::SelectedExactIdentity::Object(identity)) =
         index.selected(target)
     {
@@ -6848,13 +6921,23 @@ fn reference_node_type(
             .map(ValueType::Reference)
             .ok_or(TypeError::Preparation);
     }
-    let identity = index
-        .source_identity(target)
-        .ok_or(TypeError::Unsupported)?;
-    index
-        .effective_copy(identity)
-        .map(ValueType::Reference)
-        .ok_or(TypeError::Preparation)
+    if let Some(identity) = index.source_identity(target) {
+        return index
+            .effective_copy(identity)
+            .map(ValueType::Reference)
+            .ok_or(TypeError::Preparation);
+    }
+    index.process_identity(target)?.map(ValueType::Reference).ok_or(TypeError::Unsupported)
+}
+
+fn reference_type_target(body: &CheckedTerm) -> Result<&CheckedNodeId, TypeError> {
+    let CheckedTerm::Aggregate { members, .. } = body else {
+        return Err(TypeError::Unsupported);
+    };
+    let [target] = members.as_slice() else {
+        return Err(TypeError::Unsupported);
+    };
+    reference_target(target).ok_or(TypeError::Unsupported)
 }
 
 /// The admitted population node distinguishes no maximum from a zero maximum.

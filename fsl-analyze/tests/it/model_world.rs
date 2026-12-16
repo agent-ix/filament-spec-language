@@ -272,11 +272,21 @@ impl World {
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
+        Self::with_clock(domain, body, (profile, "model-steps"), clauses, start)
+    }
+
+    pub(crate) fn with_clock(
+        domain: Domain,
+        body: &str,
+        profile_and_clock: (&str, &str),
+        clauses: &[Clause<'_>],
+        start: &[(&str, Json)],
+    ) -> Self {
         Self::build(
             domain,
             body,
             ("", CheckMode::Linked, |_| {}),
-            profile,
+            profile_and_clock,
             clauses,
             start,
         )
@@ -297,7 +307,7 @@ impl World {
             domain,
             body,
             ("", CheckMode::Linked, edit),
-            profile,
+            (profile, "model-steps"),
             clauses,
             start,
         )
@@ -318,7 +328,7 @@ impl World {
             domain,
             body,
             (functions, CheckMode::Kernel, |_| {}),
-            profile,
+            (profile, "model-steps"),
             clauses,
             start,
         )
@@ -328,7 +338,7 @@ impl World {
         domain: Domain,
         body: &str,
         (functions, mode, edit): (&str, CheckMode, fn(&mut SourceCheckedGraph)),
-        profile: &str,
+        (profile, clock): (&str, &str),
         clauses: &[Clause<'_>],
         start: &[(&str, Json)],
     ) -> Self {
@@ -345,7 +355,7 @@ impl World {
             .enumerate()
             .fold(String::new(), |text, (index, clause)| {
                 text + &format!(
-                    "temporal C{index} using t over (c: M::{}) clock \"model-steps\" {} {{ {} }}\n",
+                    "temporal C{index} using t over (c: M::{}) clock \"{clock}\" {} {{ {} }}\n",
                     domain.object, clause.activation, clause.formula
                 )
             });
