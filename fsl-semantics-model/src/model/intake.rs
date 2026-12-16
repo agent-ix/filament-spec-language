@@ -5064,7 +5064,7 @@ enum DocumentNode<'a> {
     Population(&'a Value, usize, String),
 }
 
-fn document_node_label(node: &DocumentNode<'_>) -> &str {
+fn document_node_label<'a, 'value>(node: &'a DocumentNode<'value>) -> &'a str {
     match node {
         DocumentNode::Type(_, _, label) | DocumentNode::Population(_, _, label) => label,
     }
