@@ -21,6 +21,7 @@ impl PackageModelInput<'_> {
     ///
     /// # Errors
     /// Preserves the original preparation stop or an unread timed root.
+    #[implements("FR-940-AC-67", "FR-1051-AC-43")]
     pub fn prepared_timed_source(
         &self,
         identity: &str,

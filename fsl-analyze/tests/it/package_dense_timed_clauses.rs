@@ -11,6 +11,7 @@ use crate::analyze_cli_support::{
 
 const DENSE: &str = "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n";
 
+#[trace("FR-1051-AC-43")]
 #[test]
 fn named_time_lock_certificate_is_equal_and_checked_under_each_owner() {
     use filament_contract_model::NativeJoinBudget;
@@ -228,6 +229,7 @@ fn unit(formula: &str) -> String {
     )
 }
 
+#[trace("FR-626-AC-3", "FSpec-FR-368-AC-22")]
 #[test]
 fn an_unread_timed_model_cannot_route_an_untimed_subject() {
     let ws = Workspace::new("package-time-lock-untimed-subject");

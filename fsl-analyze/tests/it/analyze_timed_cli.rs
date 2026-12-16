@@ -641,6 +641,7 @@ fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {
     );
 }
 
+#[trace("FR-232-AC-1")]
 #[test]
 fn a_solo_package_time_lock_item_keeps_its_selected_model_and_clock_bound() {
     let unit = direct_package_milliseconds(rpc_unit(4, "terminal Done using v on M any;\n"));

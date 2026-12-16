@@ -447,6 +447,7 @@ pub(super) fn zone_derived_item<'a>(
     ))
 }
 
+#[implements("FR-626-AC-3", "FR-1051-AC-43")]
 pub(super) fn package_zone_time_lock_item<'a>(
     inputs: super::PackageItemInputs<'a>,
     source: &'a filament_checked::model::timed::CheckedTimeSourceRef,
