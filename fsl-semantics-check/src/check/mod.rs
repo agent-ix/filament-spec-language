@@ -1234,8 +1234,10 @@ pub struct SourceCheckedGraph {
     extension_definitions: crate::library::extension::SelectedDefinitions,
     /// FR-230: checked time sources, in source declaration order.
     time_sources: Vec<ModelTimeSource>,
-    /// Final declared timed-root keys, in time-source order.
-    time_source_root_keys: Vec<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>,
+    /// Final declared timed-root keys, in time-source order. A missing checked
+    /// model owner leaves the key absent.
+    time_source_root_keys:
+        Vec<Option<Result<filament_exact::NodeKey, filament_exact::InvalidNodeKey>>>,
     /// FR-230/FR-251: exact checked time-unit scales used for timed clauses.
     time_units: time_units::TimeUnits,
     /// The FSL facts of each state clause, by its identity and claim.
@@ -3092,7 +3094,10 @@ impl SourceCheckedGraph {
         &self,
         index: usize,
     ) -> Option<Result<&filament_exact::NodeKey, &filament_exact::InvalidNodeKey>> {
-        self.time_source_root_keys.get(index).map(Result::as_ref)
+        self.time_source_root_keys
+            .get(index)?
+            .as_ref()
+            .map(Result::as_ref)
     }
 
     /// FR-251: the exact scale of a checked time unit to seconds, or the
