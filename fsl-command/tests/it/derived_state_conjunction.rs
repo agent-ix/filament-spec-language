@@ -135,7 +135,7 @@ fn has_group(rows: &[Value], clause: &Value, occurrence: &Value) -> bool {
 /// The FR-105-AC-14 source is compiled through the public command library,
 /// then admitted by the strict package reader. Derived contributor occurrences
 /// have no population groups; authored clause groups and own-name lookup stay.
-#[trace("TC-3014", "FR-105-AC-19", "FR-940-AC-9")]
+#[trace("TC-3014", "FR-105-AC-19")]
 #[test]
 fn public_compile_strictly_reads_derived_state_conjunctions() {
     let directory = tempfile::tempdir().expect("public compile inputs");
