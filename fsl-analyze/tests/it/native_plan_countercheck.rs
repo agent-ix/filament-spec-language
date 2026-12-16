@@ -31,6 +31,8 @@ use serde_json::{json, Value};
 
 use crate::shared_world::ModelDocuments;
 
+mod value_bound;
+
 fn execute_plan(
     package: &CheckedPackage,
     document: &VerificationPlan,
@@ -100,6 +102,10 @@ fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
 }
 
 fn widget_documents() -> (ModelDocuments, DocumentRef) {
+    widget_documents_from(widget_model())
+}
+
+fn widget_model() -> Value {
     let mut model: Value = serde_json::from_slice(MODEL).expect("the selected model is JSON");
     model["constructs"].as_array_mut().unwrap().push(json!({
         "kind": {"module": MODEL_ID, "name": "population"},
@@ -135,6 +141,10 @@ fn widget_documents() -> (ModelDocuments, DocumentRef) {
             "startLine": 1, "startColumn": 1}},
         "frame": {"modifies": [], "creates": [], "deletes": []},
     }));
+    model
+}
+
+fn widget_documents_from(model: Value) -> (ModelDocuments, DocumentRef) {
     let mut documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
     let initial = documents.write(
         "widget-start",
