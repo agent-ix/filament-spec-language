@@ -15,12 +15,38 @@ struct ClaimUse<'a> {
     slot: CheckedUseLocationSlot,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Construct<'a> {
+    region: Option<&'a CheckedSourceRegion>,
+    identified: bool,
+}
+
+struct ModelVisit<'a> {
+    id: &'a CheckedNodeId,
+    site: usize,
+    visit: usize,
+}
+
+struct ModelGroup<'a> {
+    construct: Construct<'a>,
+    terms: Vec<ModelVisit<'a>>,
+}
+
+impl<'a> ModelGroup<'a> {
+    fn new(construct: Construct<'a>) -> Self {
+        Self {
+            construct,
+            terms: Vec::new(),
+        }
+    }
+}
+
 /// The package's expression occurrence at a real hybrid term visit.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum HybridExpressionOccurrence {
     /// One expression row identifies the term.
     Recorded(u64),
-    /// The construct region contains several rows for the same expression.
+    /// The authored construct occurrence or its exact region is unresolved.
     Ambiguous,
     /// The term is a parameter reference without an expression record.
     Parameter,
@@ -97,14 +123,15 @@ impl Reader<'_, '_> {
             .enumerate()
         {
             let node = self.node(target(edge)?)?;
-            let zone =
+            let construct =
                 self.construct_region(&node.node_id, CheckedOccurrenceRole::Declaration, None)?;
+            let mut group = ModelGroup::new(construct);
             let body = self.body(node)?;
             self.location_slot(
                 &mut locations,
                 Invariant { model: 0, mode },
                 self.bound(body, "invariant")?,
-                zone,
+                &mut group,
             )?;
             for (variable, rate) in members(self.bound(body, "rates")?)?.iter().enumerate() {
                 self.location_slot(
@@ -115,22 +142,24 @@ impl Reader<'_, '_> {
                         variable,
                     },
                     rate,
-                    zone,
+                    &mut group,
                 )?;
             }
+            self.assign_occurrences(&mut locations, group)?;
             for (transition, edge) in members(self.bound(body, "transitions")?)?
                 .iter()
                 .enumerate()
             {
                 let node = self.node(target(edge)?)?;
-                let zone = match zone {
+                let construct = match construct.region.filter(|_| construct.identified) {
                     Some(mode_zone) => self.construct_region(
                         &node.node_id,
                         CheckedOccurrenceRole::Expression,
                         Some(mode_zone),
                     )?,
-                    None => None,
+                    None => Construct::default(),
                 };
+                let mut group = ModelGroup::new(construct);
                 let body = self.body(node)?;
                 self.location_slot(
                     &mut locations,
@@ -140,7 +169,7 @@ impl Reader<'_, '_> {
                         transition,
                     },
                     self.bound(body, "guard")?,
-                    zone,
+                    &mut group,
                 )?;
                 for (constraint, reset) in members(self.bound(body, "resets")?)?.iter().enumerate()
                 {
@@ -153,14 +182,16 @@ impl Reader<'_, '_> {
                             constraint,
                         },
                         self.bound(reset, "value")?,
-                        zone,
+                        &mut group,
                     )?;
                 }
+                self.assign_occurrences(&mut locations, group)?;
             }
         }
         if self.binds(model_body, "initial")? {
-            let zone =
+            let construct =
                 self.construct_region(&model.node_id, CheckedOccurrenceRole::Declaration, None)?;
+            let mut group = ModelGroup::new(construct);
             for (entry, initial) in members(self.bound(model_body, "initial")?)?
                 .iter()
                 .enumerate()
@@ -169,9 +200,10 @@ impl Reader<'_, '_> {
                     &mut locations,
                     Initial { model: 0, entry },
                     self.bound(initial, "condition")?,
-                    zone,
+                    &mut group,
                 )?;
             }
+            self.assign_occurrences(&mut locations, group)?;
         }
         let (arguments, _) = application(self.body(claim)?)?;
         let [_, _, activation, captures, _, formula] = arguments else {
@@ -249,14 +281,21 @@ impl Reader<'_, '_> {
         Ok(())
     }
 
-    fn location_slot(
-        &self,
+    fn location_slot<'a>(
+        &'a self,
         locations: &mut Locations,
         home: HybridTermHome,
-        root: &CheckedTerm,
-        zone: Option<&CheckedSourceRegion>,
+        root: &'a CheckedTerm,
+        group: &mut ModelGroup<'a>,
     ) -> Result<(), HybridReadError> {
-        self.read_locations(locations, home, root, zone, None)
+        self.read_locations(
+            locations,
+            home,
+            root,
+            group.construct.region,
+            None,
+            Some(group),
+        )
     }
 
     fn claim_location_slot(
@@ -292,56 +331,110 @@ impl Reader<'_, '_> {
             root,
             Some(&owner.claim.declaration_region),
             rows,
+            None,
         )
     }
 
-    fn read_locations(
-        &self,
+    fn read_locations<'a>(
+        &'a self,
         locations: &mut Locations,
         home: HybridTermHome,
-        root: &CheckedTerm,
+        root: &'a CheckedTerm,
         zone: Option<&CheckedSourceRegion>,
         captured: Option<&[CheckedUseSemanticLocation]>,
+        mut model: Option<&mut ModelGroup<'a>>,
     ) -> Result<(), HybridReadError> {
+        enum Step<'a, 'row> {
+            Enter(&'a CheckedNodeId, Vec<usize>),
+            Leave {
+                id: &'a CheckedNodeId,
+                path: Vec<usize>,
+                use_row: Option<&'row CheckedUseSemanticLocation>,
+                application: bool,
+            },
+        }
         let mut pending = Vec::new();
-        self.push(&mut pending, (target(root)?, Vec::new()))?;
+        self.push(&mut pending, Step::Enter(target(root)?, Vec::new()))?;
         let mut visits = Vec::new();
         let mut application_visit = 0_usize;
-        while let Some((id, path)) = pending.pop() {
-            let node = self.node(id)?;
-            let mut use_row = None;
-            let body = self.body(node)?;
-            if let CheckedTerm::Application { arguments, .. } = body {
-                if let Some(rows) = captured {
-                    self.work(1)?;
-                    if let Some(row) = rows.get(application_visit) {
-                        if row.visit
-                            != u64::try_from(application_visit)
-                                .map_err(|_| HybridReadError::Fault(SHAPE))?
-                            || !self.equal_ids(id, &row.application)?
-                            || row.occurrence.role != CheckedOccurrenceRole::Expression
-                        {
-                            return Err(HybridReadError::Fault(SHAPE));
+        while let Some(step) = pending.pop() {
+            let (id, path, use_row, application) = match step {
+                Step::Enter(id, path) => {
+                    let body = self.body(self.node(id)?)?;
+                    let mut use_row = None;
+                    let arguments = match body {
+                        CheckedTerm::Application { arguments, .. } => Some(arguments),
+                        _ => None,
+                    };
+                    if arguments.is_some() {
+                        if let Some(rows) = captured {
+                            self.work(1)?;
+                            if let Some(row) = rows.get(application_visit) {
+                                if row.visit
+                                    != u64::try_from(application_visit)
+                                        .map_err(|_| HybridReadError::Fault(SHAPE))?
+                                    || !self.equal_ids(id, &row.application)?
+                                    || row.occurrence.role != CheckedOccurrenceRole::Expression
+                                {
+                                    return Err(HybridReadError::Fault(SHAPE));
+                                }
+                                use_row = Some(row);
+                            }
+                            application_visit += 1;
                         }
-                        use_row = Some(row);
                     }
-                    application_visit += 1;
-                }
-                for (position, argument) in arguments.iter().enumerate().rev() {
-                    let mut child = Vec::new();
-                    for &step in &path {
-                        self.push(&mut child, step)?;
+                    let leave = pending.len();
+                    self.push(
+                        &mut pending,
+                        Step::Leave {
+                            id,
+                            path,
+                            use_row,
+                            application: arguments.is_some(),
+                        },
+                    )?;
+                    if let Some(arguments) = arguments {
+                        for (position, argument) in arguments.iter().enumerate().rev() {
+                            let mut child = Vec::new();
+                            let Step::Leave { path, .. } = &pending[leave] else {
+                                unreachable!("the parent's departure stays on the stack");
+                            };
+                            for &step in path {
+                                self.push(&mut child, step)?;
+                            }
+                            self.push(&mut child, position)?;
+                            self.push(&mut pending, Step::Enter(target(argument)?, child))?;
+                        }
                     }
-                    self.push(&mut child, position)?;
-                    self.push(&mut pending, (target(argument)?, child))?;
+                    continue;
                 }
-            }
+                Step::Leave {
+                    id,
+                    path,
+                    use_row,
+                    application,
+                } => (id, path, use_row, application),
+            };
             let occurrence = if let Some(row) = use_row {
                 HybridExpressionOccurrence::Recorded(row.occurrence.ordinal)
-            } else if captured.is_some() && matches!(body, CheckedTerm::Application { .. }) {
-                HybridExpressionOccurrence::Missing
             } else if self.kind(id)? == CheckedNodeKind::Value(ValueForm::Parameter) {
                 HybridExpressionOccurrence::Parameter
+            } else if let Some(group) = model.as_mut() {
+                if group.construct.identified {
+                    self.push(
+                        &mut group.terms,
+                        ModelVisit {
+                            id,
+                            site: locations.0.len(),
+                            visit: visits.len(),
+                        },
+                    )?;
+                    HybridExpressionOccurrence::Missing
+                } else {
+                    HybridExpressionOccurrence::Ambiguous
+                }
+            } else if application {
+                HybridExpressionOccurrence::Missing
             } else if let Some(region) = zone {
                 self.expression_occurrence(id, region)?
             } else {
@@ -413,8 +506,10 @@ impl Reader<'_, '_> {
         node: &CheckedNodeId,
         role: CheckedOccurrenceRole,
         owner: Option<&CheckedSourceRegion>,
-    ) -> Result<Option<&CheckedSourceRegion>, HybridReadError> {
+    ) -> Result<Construct<'_>, HybridReadError> {
         let mut found = None;
+        let mut multiple = false;
+        let mut same_region = true;
         for row in self.package.source_map() {
             self.work(1)?;
             if row.role != role || !self.equal_ids(node, &row.node_id)? {
@@ -428,12 +523,96 @@ impl Reader<'_, '_> {
                         continue;
                     }
                 }
-                if found.replace(region).is_some() {
-                    return Ok(None);
+                if let Some(previous) = found {
+                    self.region_work(previous, region)?;
+                    same_region &= previous == region;
+                    multiple = true;
+                } else {
+                    found = Some(region);
                 }
             }
         }
-        Ok(found)
+        Ok(Construct {
+            region: found.filter(|_| same_region),
+            identified: found.is_some() && !multiple,
+        })
+    }
+
+    fn assign_occurrences(
+        &self,
+        locations: &mut Locations,
+        group: ModelGroup<'_>,
+    ) -> Result<(), HybridReadError> {
+        let Some(region) = group
+            .construct
+            .region
+            .filter(|_| group.construct.identified)
+        else {
+            return Ok(());
+        };
+        for first in &group.terms {
+            self.work(1)?;
+            if locations.0[first.site].visits[first.visit].1.occurrence
+                != HybridExpressionOccurrence::Missing
+            {
+                continue;
+            }
+            let mut uses = Vec::new();
+            for term in &group.terms {
+                if self.equal_ids(first.id, term.id)? {
+                    self.push(&mut uses, term)?;
+                }
+            }
+            let mut ordinals = Vec::new();
+            for row in self.package.source_map() {
+                self.work(1)?;
+                if row.role != CheckedOccurrenceRole::Expression
+                    || !self.equal_ids(first.id, &row.node_id)?
+                {
+                    continue;
+                }
+                for zone in &row.regions {
+                    self.region_work(region, zone)?;
+                    if zone == region {
+                        self.insert_ordinal(&mut ordinals, row.ordinal)?;
+                        break;
+                    }
+                }
+            }
+            if uses.len() != ordinals.len() {
+                return Err(HybridReadError::OccurrenceCount(self.boxed(
+                    HybridOccurrenceCount {
+                        node: self.key(first.id)?,
+                        region: self.copy_region(region)?,
+                        expected: uses.len(),
+                        observed: ordinals.len(),
+                    },
+                )?));
+            }
+            for (term, ordinal) in uses.into_iter().zip(ordinals) {
+                self.work(1)?;
+                locations.0[term.site].visits[term.visit].1.occurrence =
+                    HybridExpressionOccurrence::Recorded(ordinal);
+            }
+        }
+        Ok(())
+    }
+
+    fn insert_ordinal(&self, ordinals: &mut Vec<u64>, ordinal: u64) -> Result<(), HybridReadError> {
+        let (mut start, mut end) = (0, ordinals.len());
+        while start < end {
+            self.work(1)?;
+            let middle = start + (end - start) / 2;
+            if ordinals[middle] < ordinal {
+                start = middle + 1;
+            } else {
+                end = middle;
+            }
+        }
+        self.work(1 + ordinals.len() - start)?;
+        self.push(ordinals, ordinal)?;
+        ordinals[start..].rotate_right(1);
+        Ok(())
     }
 
     fn expression_occurrence(

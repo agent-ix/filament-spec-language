@@ -447,13 +447,11 @@ impl HybridCounterexampleKind {
     }
 }
 
-/// Resolve a submitted expression occurrence only within its admitted selection.
-pub fn selected_expression_locus(
-    selection: &fsl_package_read::SelectedHybrid,
+/// Read the exact expression occurrence in a submitted wire locus.
+pub fn expression_locus_coordinate(
     wire: &fsl_package_base::wire_id::WireGraph,
     value: &serde_json::Value,
-) -> Option<ExpressionLocus> {
-    use fsl_semantics::check::HybridTermHome as Home;
+) -> Option<(filament_exact::NodeKey, u64)> {
     let fields = value.as_object().filter(|fields| fields.len() == 2)?;
     let node = wire.key_of_value(fields.get("node")?).ok()?;
     let occurrence = fields
@@ -464,6 +462,17 @@ pub fn selected_expression_locus(
         return None;
     }
     let ordinal = occurrence.get("ordinal")?.as_u64()?;
+    Some((node, ordinal))
+}
+
+/// Resolve a submitted expression occurrence only within its admitted selection.
+pub fn selected_expression_locus(
+    selection: &fsl_package_read::SelectedHybrid,
+    wire: &fsl_package_base::wire_id::WireGraph,
+    value: &serde_json::Value,
+) -> Option<ExpressionLocus> {
+    use fsl_semantics::check::HybridTermHome as Home;
+    let (node, ordinal) = expression_locus_coordinate(wire, value)?;
     let (home, path) = selection.expression_path(&node, ordinal)?;
     let site = match home {
         Home::Initial { entry, .. } => ExpressionSite::Initial { entry },

@@ -78,7 +78,8 @@ pub fn hybrid_locus_site(
 ) -> Option<ExpressionLocus> {
     let model_index = graph.hybrid_claims().get(claim)?.model.get();
     let model = graph.hybrid_models().get(model_index)?;
-    let target = wire.key_of_value(locus.get("node")?).ok()?;
+    let (target, ordinal) =
+        fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(wire, locus)?;
     let checked = model.modes.get(mode)?;
     let mut homes = Vec::new();
     if let Some(variable) = variable {
@@ -137,7 +138,7 @@ pub fn hybrid_locus_site(
     }
     homes.into_iter().find_map(|(home, site)| {
         graph
-            .hybrid_term_path(home, &target)
+            .hybrid_term_path_at_occurrence(home, &target, ordinal)
             .map(|term| ExpressionLocus {
                 site,
                 term: TermLocus {

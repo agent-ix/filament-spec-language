@@ -812,6 +812,138 @@ fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate(
     );
 }
 
+#[test]
+#[trace("FSpec-FR-322-AC-679", "FSpec-FR-322-AC-680", "FSpec-FR-322-AC-681", "FR-447-AC-21")]
+fn braking_hybrid_occurrences_follow_construct_slot_order() {
+    use crate::analyze_cli_support::{package_selection_named, HANDOFF};
+    use filament_contract_model::{
+        read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
+        CheckedPackageReadLimits, CheckedPackageV2, NativeJoinBudget,
+        NativeJoinLocus, NativeJoinLocusSource,
+    };
+    use fsl_package::{
+        input_preparation::InputPreparation, BarePackage, HybridExpressionOccurrence,
+        HybridReadError, SelectedHybridReadError,
+    };
+    use fsl_semantics::check::HybridTermHome::*;
+
+    let ws = Workspace::new("hybrid-braking-model-occurrences");
+    let path = request(
+        &ws,
+        &braking(&claim("Bounded", "always holds(h.v < 30)")),
+        named("Bounded", "fsl-hybrid-reference"),
+        json!({}),
+    );
+    let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut members = document["request"].clone();
+    members["models"] = json!([]);
+    let (_, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
+    let graph = compiled.checked().checker_record();
+    let cancel = filament_exact::Cancel::new();
+    let select = |admitted: &CheckedPackageV2| {
+        let bare = BarePackage::new(admitted);
+        let mut budget = NativeJoinBudget::new(1 << 40, 1 << 24);
+        bare.hybrid_reader().select(
+            "Bounded",
+            &mut InputPreparation::new(
+                Some(&mut budget),
+                &cancel,
+                NativeJoinLocus {
+                    source: NativeJoinLocusSource::Package,
+                    form: "hybrid-claim-selection",
+                },
+            ),
+        )
+    };
+    let admitted = select(compiled.admitted()).unwrap().unwrap();
+    let sites = [
+        (Invariant { model: 0, mode: 0 }, &[0, 0, 0, 1][..]),
+        (Rate { model: 0, mode: 0, variable: 1 }, &[]),
+        (Guard { model: 0, mode: 0, transition: 0 }, &[1]),
+        (Reset { model: 0, mode: 0, transition: 0, constraint: 0 }, &[]),
+        (Invariant { model: 0, mode: 1 }, &[1]),
+        (Rate { model: 0, mode: 1, variable: 0 }, &[]),
+        (Rate { model: 0, mode: 1, variable: 1 }, &[]),
+    ];
+    let mut uses = Vec::new();
+    for (home, path) in sites {
+        let source = graph.hybrid_term_node(home, path).unwrap();
+        let package = admitted.expression_location(home, path).unwrap();
+        assert_eq!(source.node, package.node);
+        assert_eq!(
+            package.occurrence,
+            HybridExpressionOccurrence::Recorded(source.origin.ordinal()),
+        );
+        let source_region = graph.occurrence_region_ref(&source.node, &source.origin).unwrap();
+        let package_region = package.region.as_ref().unwrap();
+        assert_eq!(source_region.source().authority(), package_region.source.authority.as_ref());
+        assert_eq!(source_region.source().identity(), package_region.source.identity.as_ref());
+        assert_eq!((source_region.start(), source_region.end()), (package_region.start, package_region.end));
+        assert_eq!(admitted.expression_path(&source.node, source.origin.ordinal()), Some((home, path)));
+        assert_eq!(graph.hybrid_term_path_at_occurrence(home, &source.node, source.origin.ordinal()).as_deref(), Some(path));
+        uses.push(source);
+    }
+    assert!(uses.iter().all(|term| term.node == uses[0].node));
+    let ordinals: std::collections::BTreeSet<_> =
+        uses.iter().map(|term| term.origin.ordinal()).collect();
+    assert_eq!(ordinals.len(), sites.len());
+    assert!(admitted.expression_location(Initial { model: 0, entry: 0 }, &[]).is_none());
+    assert_eq!(admitted.expression_path(&uses[0].node, uses[1].origin.ordinal()), Some(sites[1]));
+    assert_eq!(graph.hybrid_term_path_at_occurrence(sites[0].0, &uses[0].node, uses[1].origin.ordinal()), None);
+
+    let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
+    let key = wire.wire_value(&uses[0].node).unwrap();
+    let is_expression = |entry: &Value, ordinal| {
+        entry["role"] == "expression" && entry["ordinal"].as_u64() == Some(ordinal)
+    };
+    let read = |document: &Value| {
+        let mut evidence = CheckedPackageEvidence::new();
+        for feature in document["lock"]["required_features"].as_array().into_iter().flatten() {
+            evidence.support_feature(feature.as_str().unwrap());
+        }
+        match read_checked_package(
+            &serde_json::to_vec(document).unwrap(),
+            CheckedPackageReadLimits::bounded(),
+            &evidence,
+        ) {
+            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            other => panic!("the base reader admits the altered occurrence inventory: {other:?}"),
+        }
+    };
+    let wire_value: Value = serde_json::from_slice(&bytes).unwrap();
+    let mut missing = wire_value.clone();
+    let last = *ordinals.last().unwrap();
+    let node = missing["semantic_graph"]["nodes"].as_array_mut().unwrap().iter_mut()
+        .find(|node| node["node_id"] == key).unwrap();
+    node["occurrences"].as_array_mut().unwrap().retain(|entry| !is_expression(entry, last));
+    missing["source_map"].as_array_mut().unwrap().retain(|entry|
+        !(entry["node_id"] == key && is_expression(entry, last)));
+    let missing = read(&missing);
+    let Err(SelectedHybridReadError::Read(HybridReadError::OccurrenceCount(failure))) = select(&missing) else {
+        panic!("the selected walk must detect the missing term occurrence");
+    };
+    assert_eq!(failure.node, uses[0].node);
+    assert_eq!((failure.expected, failure.observed), (3, 2));
+    assert_eq!(Some(&failure.region), admitted.expression_location(sites[6].0, sites[6].1).unwrap().region.as_ref());
+
+    let mut swapped = wire_value;
+    let rows = swapped["source_map"].as_array_mut().unwrap();
+    let at = |ordinal| rows.iter().position(|entry| entry["node_id"] == key && is_expression(entry, ordinal)).unwrap();
+    let moving = at(uses[0].origin.ordinal());
+    let stopped = at(last);
+    let moving_region = rows[moving]["regions"].clone();
+    rows[moving]["regions"] = rows[stopped]["regions"].clone();
+    rows[stopped]["regions"] = moving_region;
+    let swapped = read(&swapped);
+    let selected = select(&swapped).unwrap().unwrap();
+    let changed = selected.expression_location(sites[0].0, sites[0].1).unwrap();
+    assert_eq!(changed.node, uses[0].node);
+    assert_eq!(changed.occurrence, HybridExpressionOccurrence::Recorded(uses[1].origin.ordinal()));
+    assert_ne!(changed.occurrence, admitted.expression_location(sites[0].0, sites[0].1).unwrap().occurrence);
+    assert_eq!(selected.expression_path(&changed.node, uses[0].origin.ordinal()), Some(sites[4]));
+}
+
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
 /// `proved`, `bounded-solver`, `uncertified`, naming the fixture.
 #[test]

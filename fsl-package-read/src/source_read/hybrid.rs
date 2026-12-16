@@ -35,7 +35,7 @@ use filament_contract_model::{
     BoundedDomainForm, CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget,
     CheckedIntervalEnd, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind,
     CheckedOperationInterval, CheckedOperationMember, CheckedPackageV2, CheckedSemanticNodeV2,
-    CheckedTerm, HybridForm, ScalarTypeForm, TemporalForm, ValueForm,
+    CheckedSourceRegion, CheckedTerm, HybridForm, ScalarTypeForm, TemporalForm, ValueForm,
 };
 use filament_exact::{
     DecimalType, FloatType, Identifier, IeeeWidth, Integer, NodeKey, Rational, RoundingMode,
@@ -118,6 +118,24 @@ pub enum HybridReadError {
         /// The admitted expression node of the call.
         node: NodeKey,
     },
+    /// The selected model's exact construct has the wrong count of rows for a term.
+    OccurrenceCount(Box<HybridOccurrenceCount>),
+}
+
+/// A malformed checked package's hybrid expression occurrence count.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "hybrid-occurrence-count for {node:?} at {region:?}: expected {expected}, observed {observed}"
+)]
+pub struct HybridOccurrenceCount {
+    /// Original term node.
+    pub node: NodeKey,
+    /// The independently identified authored construct.
+    pub region: CheckedSourceRegion,
+    /// Number of term visits in the construct's slot walk.
+    pub expected: usize,
+    /// Number of expression rows at that exact construct region.
+    pub observed: usize,
 }
 
 impl HybridReadError {
@@ -131,7 +149,10 @@ impl HybridReadError {
                 *limit,
                 u128::from(*actual),
             )),
-            Self::Fault(_) | Self::CaptureTypeNotCarried { .. } | Self::Callable { .. } => None,
+            Self::Fault(_)
+            | Self::CaptureTypeNotCarried { .. }
+            | Self::Callable { .. }
+            | Self::OccurrenceCount(_) => None,
             Self::Preparation => None,
         }
     }

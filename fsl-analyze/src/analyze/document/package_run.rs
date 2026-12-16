@@ -265,6 +265,9 @@ pub enum PackageRunError {
     /// The package's model-check input retained its typed refusal.
     #[error(transparent)]
     Input(#[from] PendingPackageForm),
+    /// A selected model's exact construct lacks the admitted expression occurrences it requires.
+    #[error(transparent)]
+    HybridOccurrenceCount(Box<fsl_package::HybridOccurrenceCount>),
     /// A source-object operation has no unique joined FR-496 effect row.
     #[error("the package source operation effect row is invalid: {0}")]
     SourceOperationEffect(Box<fsl_package::SourceModelFault>),

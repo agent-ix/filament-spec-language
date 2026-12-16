@@ -482,7 +482,10 @@ fn package_locus(
     use fsl_package::HybridExpressionOccurrence::*;
     let home = fsl_replay::hybrid_term_home(locus.site, 0, 0);
     let Some(place) = selected.expression_location(home, &locus.term.term) else {
-        return Some(Value::Null);
+        // The admitted default initial condition has no retained term slot.
+        return (matches!(locus.site, fsl_replay::ExpressionSite::Initial { entry: 0 })
+            && locus.term.term.is_empty())
+            .then_some(Value::Null);
     };
     let node = wire.wire_value(&place.node).ok()?;
     match place.occurrence {
@@ -561,7 +564,9 @@ fn counterexample_wire(
     match &found.kind {
         HybridCounterexampleKind::Formula => Ok(found.to_wire(model, &|_| Value::Null)),
         HybridCounterexampleKind::UndefinedEvaluation { at, .. } => {
-            let locus = locate(&at.locus).ok_or_else(unspelled)?;
+            let locus = locate(&at.locus)
+                .filter(|locus| locus.get("occurrence").is_some_and(Value::is_object))
+                .ok_or_else(unspelled)?;
             Ok(found.to_wire(model, &|_| locus.clone()))
         }
     }

@@ -29,6 +29,9 @@ pub(super) fn select(
         Err(SelectedHybridReadError::Preparation(original)) => Err(input_refusal(
             PendingPackageForm::Preparation(Box::new(original)),
         )),
+        Err(SelectedHybridReadError::Read(HybridReadError::OccurrenceCount(failure))) => {
+            Err(PackageRunError::HybridOccurrenceCount(failure))
+        }
         Err(SelectedHybridReadError::Read(failure)) => Ok(Some(Err(failure))),
     }
 }
