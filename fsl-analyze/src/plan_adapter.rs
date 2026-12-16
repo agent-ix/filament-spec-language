@@ -328,19 +328,19 @@ fn select_plan_policies_with<'a>(
 #[implements("FR-1011-AC-2", "FR-1051-AC-4")]
 fn source_policy_work(meter: &mut filament_exact::Meter) -> Result<(), PlanExecutionError> {
     use filament_exact::{Charge, ChargePoint, Integer};
+    use fsl_eval::automaton::PolicyStateError;
+
     let charge = Charge::new(ChargePoint::ModelCandidate).work(Integer::one());
     meter.charge(charge).map_err(|original| {
         let stop = meter.cancel().and_then(filament_exact::Cancel::tripped)
-            .map_or(RuleStop::MeterIncomplete(original), RuleStop::Cancelled);
-        PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
-            Box::new(stop),
-        )))
+            .map_or(PolicyStateError::Accounting(original), PolicyStateError::Cancelled);
+        policy_selection_stop(stop)
     })
 }
 
 fn policy_selection_stop(original: fsl_eval::automaton::PolicyStateError) -> PlanExecutionError {
     PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
-        Box::new(original.into()),
+        Box::new(RuleStop::NativePolicy(original)),
     )))
 }
 
@@ -690,7 +690,7 @@ pub fn execute_plan_with<T, E>(
         &CheckedPlanReader<'_>,
         &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
     ) -> Result<T, E>,
-) -> RenderedPlanResult<Option<T>, E> {
+) -> RenderedPlanResult<T, E> {
     let PlanExecutionInput {
         package,
         synthesis,
@@ -709,7 +709,7 @@ pub fn execute_plan_with<T, E>(
         admit_plan_model(package, synthesis, model).map_err(PlanRenderFailure::analysis)?;
     system.share_evaluation_meter(scalar_limits);
     system.cancel_plan_with(cancel);
-    let prepared = (|| {
+    let (policies, reader_policies) = (|| {
         let policies = select_plan_policies_with(
             package, synthesis, lengths, policy_names, Some(&mut system.evaluation_meter()),
         )?;
@@ -723,24 +723,7 @@ pub fn execute_plan_with<T, E>(
             reader_policies.push(node);
         }
         Ok((policies, reader_policies))
-    })();
-    let (policies, reader_policies) = match prepared {
-        Ok(prepared) => prepared,
-        Err(PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(stop)))) => {
-            return Ok((PlanResult {
-                status: plan_search::PlanStatus::Incomplete,
-                plan: None,
-                objective: None,
-                bound: None,
-                certificate: None,
-                certified: false,
-                explored: plan_search::PlanExplored::default(),
-                cause: Some(crate::plan_source::stop_cause(*stop)),
-                negative_step: None,
-            }, None));
-        }
-        Err(original) => return Err(PlanRenderFailure::analysis(original)),
-    };
+    })().map_err(|error: PlanExecutionError| PlanRenderFailure::analysis(error))?;
     let selection = fsl_replay::SourcePlanSelection::new(package, synthesis, &policies);
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,
@@ -764,7 +747,7 @@ pub fn execute_plan_with<T, E>(
     )
     .map_err(PlanRenderFailure::analysis)?;
     let rendered = render(&system, &rules, &result).map_err(PlanRenderFailure::Render)?;
-    Ok((result, Some(rendered)))
+    Ok((result, rendered))
 }
 
 /// Run the same planner and independent checker over a strict package and

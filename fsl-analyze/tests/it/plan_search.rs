@@ -1762,6 +1762,63 @@ fn source_policy_world(start: &[(&str, serde_json::Value)]) -> World {
     )
 }
 
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-15")]
+fn source_plan_policy_selection_stops_before_copying_request() {
+    use std::convert::Infallible;
+    use std::mem::size_of;
+
+    use filament_checked::model::temporal::CheckedTemporalClauseNode;
+    use filament_exact::{CancelCause, ChargePoint, Integer, LimitKind};
+    use fsl_analyze::plan_adapter::{
+        execute_plan_with, PlanAdapterError, PlanExecutionError, PlanExecutionInput, PlanRenderFailure,
+    };
+    use fsl_eval::automaton::PolicyStateError;
+
+    let world = source_policy_world(&[("c", json!({"value": {"integer": "0"}}))]);
+    let synthesis = &world.package.checker_record().syntheses()[0];
+    let name = world.package.checked().temporal_clauses()[0].clause().name();
+    let policies = vec![name.to_owned(); 32];
+    let run = |scalar, cancel: &Cancel| {
+        let failure = execute_plan_with(
+            PlanExecutionInput::new(
+                &world.package,
+                synthesis,
+                world.subject(&["c"], UNLIMITED).simulation,
+                &policies,
+                PlanLengths::new(0, 0).unwrap(),
+                scalar,
+                PlanSearchLimits::default(),
+                cancel,
+                None,
+            ),
+            |_, _, _| -> Result<(), Infallible> { panic!("policy selection stopped before rendering") },
+        ).expect_err("the original policy-selection stop must reach the command");
+        let PlanRenderFailure::Analysis(failure) = failure else {
+            panic!("unexpected render failure: {failure:?}");
+        };
+        let PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(stop))) = *failure else {
+            panic!("unexpected policy-selection refusal: {failure:?}");
+        };
+        *stop
+    };
+    for (scalar, counter, amount) in [
+        (ScalarLimits { work_units: 0, ..UNLIMITED }, LimitKind::WorkUnits, 1),
+        (ScalarLimits { result_units: 0, ..UNLIMITED }, LimitKind::ResultUnits,
+            policies.len().saturating_mul(size_of::<&CheckedTemporalClauseNode>())),
+    ] {
+        let cause = run(scalar, &Cancel::new());
+        assert!(matches!(cause, RuleStop::NativePolicy(PolicyStateError::Accounting(ref original))
+            if original.limit_kind == counter && original.limit == 0 && original.consumed == 0
+                && original.charge_point == ChargePoint::ModelCandidate
+                && original.next_charge == Integer::from(amount)), "{cause:?}");
+    }
+    let deadline = Cancel::new();
+    deadline.cancel(CancelCause::Deadline);
+    assert!(matches!(run(UNLIMITED, &deadline),
+        RuleStop::NativePolicy(PolicyStateError::Cancelled(CancelCause::Deadline))));
+}
+
 /// Policy prefixes, separate policies and terminal reads all use the
 /// request meter; a successful exact-bound first read leaves no second budget.
 #[test]

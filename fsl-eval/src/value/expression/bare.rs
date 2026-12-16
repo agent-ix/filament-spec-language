@@ -9,8 +9,6 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
-mod plan;
-pub(super) use plan::evaluate_bare_plan_node;
 mod refinement_history;
 pub(crate) use refinement_history::evaluate_bare_history_update;
 #[cfg(feature = "test-support")]

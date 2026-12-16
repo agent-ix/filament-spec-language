@@ -903,14 +903,14 @@ fn one_step_timed_plans_order_the_delay_before_the_operation() {
         .replace("post Finished { self.done };\n            }", r#"post Finished { self.done };
             }
             operation later() modifies self.done {
-                pre Enabled { not self.done };
-                post Finished { self.done };
+                pre LaterEnabled { not self.done };
+                post LaterFinished { self.done };
             }"#);
     let (directory, unit, models, mut synthesis) =
         timed_plan_request(&model, "holds(c.done)", "on origin", 1);
-    let unit = unit.replace("satisfies { true }", "satisfies { Reach.final.done }")
+    let unit = unit.replacen("profile v", "profile guards = \"filament.model.complete/v1\"; profile v", 1)
+        .replace("satisfies { true }", "satisfies { Reach.final.done }")
         + r#"
-        profile guards = "filament.model.complete/v1";
         pre EarlyDelay using guards on M::Machine::earlier { self.x = 2 s }
         pre LateDelay using guards on M::Machine::later { self.x = 1 s }
         "#;
@@ -962,9 +962,9 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
     let model = GO_MODEL.replace("operation go()", "x: Clock; operation go()");
     let (directory, unit, models, mut synthesis) =
         timed_plan_request(&model, "holds(c.done)", "on origin", 1);
-    let unit = unit.replace("satisfies { true }", "minimize Reach.elapsed satisfies { Reach.final.done }")
+    let unit = unit.replacen("profile v", "profile guards = \"filament.model.complete/v1\"; profile v", 1)
+        .replace("satisfies { true }", "minimize Reach.elapsed satisfies { Reach.final.done }")
         + r#"
-        profile guards = "filament.model.complete/v1";
         pre StrictDelay using guards on M::Machine::go { self.x > 340282366920938463463374607431768211455 s }
         "#;
     synthesis.as_object_mut().unwrap().remove("policy");
@@ -1025,12 +1025,12 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
             for length in [0, 1] {
                 let (directory, unit, models, mut synthesis) =
                     timed_plan_request(GO_MODEL, formula, activation, 1);
-                let unit = unit.replace("filament.temporal.timed/v1", profile)
+                let unit = unit.replacen("profile v", "profile invariants = \"filament.model.complete/v1\"; profile v", 1)
+                    .replace("filament.temporal.timed/v1", profile)
                     .replace("time M dense unit s", &format!("time M {time}"))
                     .replace("model-time", clock)
                     .replace("Int[1,1]", &format!("Int[{length},{length}]"))
                     + r#"
-                    profile invariants = "filament.model.complete/v1";
                     invariant InitialDone using invariants on M::Machine at current { self.done }
                     "#;
                 synthesis["i2"] = json!({"work_units":100_000_000_u64});
@@ -1188,6 +1188,39 @@ fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, lengt
 }
 
 #[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-15")]
+fn source_plan_command_settles_selection_denial_before_search() {
+    let (directory, unit, models, mut synthesis) = timed_plan_request(
+        GO_MODEL, "eventually[0,2] holds(c.done)", "on origin", 1,
+    );
+    let unit = unit
+        .replace("filament.temporal.timed/v1", "filament.temporal.event-position.false-extension/v1")
+        .replace("model-time", "model-steps");
+    std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+    synthesis["i2"] = json!({"work_units": 100_000_000_u64});
+    let request = |synthesis: &Value| json!({
+        "models": models,
+        "program": {"source": source("unit.native")},
+        "synthesis": synthesis,
+    });
+    let (exit, admitted) = run(directory.path(), request(&synthesis));
+    assert_eq!(exit, 0, "{admitted}");
+    assert_eq!(admitted["synthesis"]["certificate"]["outcome"], "accepted", "{admitted}");
+
+    synthesis["accounting"] = json!({"result_units": 0});
+    let (exit, refused) = run(directory.path(), request(&synthesis));
+    assert_eq!(exit, 22, "{refused}");
+    let outcome = &refused["synthesis"];
+    assert_eq!(outcome["status"], "incomplete", "{outcome}");
+    assert_eq!(outcome["cause"], json!({
+        "type": "limit-reached", "limit": "result_units", "value": 0,
+        "setting": "accounting.result_units",
+    }), "{outcome}");
+    assert!(outcome["plan"].is_null() && outcome["certificate"].is_null() && outcome["replay"].is_null(), "{outcome}");
+    assert_eq!(outcome["explored"]["states"], 0, "{outcome}");
+}
+
+#[test]
 #[trace("FSpec-FR-801-AC-3", "FR-1011-AC-2")]
 fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
     use std::sync::atomic::{AtomicU32, Ordering};
@@ -1203,7 +1236,10 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
             mark: Int[0,2];
             operation advance() modifies self.mark {
                 pre Enabled { self.mark < 2 };
-                post Advanced { self.mark = pre(self.mark) + 1 };
+                post Advanced {
+                    (pre(self.mark) = 0 and self.mark = 1) or
+                    (pre(self.mark) = 1 and self.mark = 2)
+                };
             }
         }
         population machines: Machine;

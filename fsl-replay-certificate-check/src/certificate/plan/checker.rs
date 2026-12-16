@@ -909,10 +909,11 @@ mod tests {
 
         use super::super::weighted_timed::Timing;
 
-        with_system(
-            "profile timing = \"filament.temporal.complete/v1\"; \
-             dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
+        with_system_identity(
+            "dimension Time; unit s : Time = rational(1,1); time M dense unit s;\n\
              post Advance using v on M::Counter::inc { self.value = pre(self.value) + 1 }",
+            Default::default(),
+            "profile timing = \"filament.temporal.complete/v1\";\n",
             |system, initial| {
                 let cancel = Cancel::new();
                 system.cancel_plan_with(&cancel);
@@ -967,14 +968,14 @@ mod tests {
     fn independent_event_reader_preserves_undefined_before_window_and_after_truth() {
         use fsl_eval::simulation::model::{read_prepared_plan_clause, ClauseSource};
         use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
-        let profile = "profile event = \"filament.temporal.event-position.false-extension/v1\";\n";
+        let profile = "profile positions = \"filament.temporal.event-position.false-extension/v1\";\n";
         for (formula, expected) in [
             ("eventually[1,1] holds(q(c.value - 1) >= 0)", Some(0)),
             ("eventually[0,1] holds(q(c.value - 2) >= 0)", Some(1)),
             ("always[0,1] holds(q(c.value - 2) > 0)", None),
         ] {
             let authored = format!(
-                "temporal P using event over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }}\n"
+                "temporal P using positions over (c: M::Counter) clock \"model-steps\" on origin {{ {formula} }}\n"
             );
             with_system_identity(&authored, Default::default(), profile, |system, initial| {
                 let (_, next) = one_steps(system, &initial).remove(0);
@@ -1008,19 +1009,35 @@ mod tests {
     #[test]
     fn independent_source_selection_funds_ownership_before_copy_and_refuses_non_reference() {
         use filament_exact::{CancelCause, ChargePoint, Integer, LimitKind, Meter};
-        let profiles = "profile t = \"filament.temporal.infinite-trace/v1\";\nprofile event = \"filament.temporal.event-position.false-extension/v1\";\nmodel Other = \"example/other-counter\";\n";
+        use fsl_eval::simulation::model::plan_ledger::PlanLedger;
+        use fsl_foundation::intake_limits::IntakeLimits;
+
+        use crate::certificate::subject::checked_subject;
+        let profiles = "profile t = \"filament.temporal.infinite-trace/v1\";\nprofile positions = \"filament.temporal.event-position.false-extension/v1\";\nmodel Other = \"example/other-counter\";\n";
         let declarations = r#"type Lengths = Int[0,1];
-record Local { value: Integer; }
+record Local { count: Integer; }
 synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };
 temporal Good using t over (c: M::Counter) clock "model-steps" on origin { always holds(c.value >= 0) }
 temporal Different using t over (c: Other::Counter) clock "model-steps" on origin { always holds(c.value >= 0) }
-temporal NonReference using event over (c: Local) clock "events" on origin { always[0,1] holds(c.value >= 0) }
+temporal NonReference using positions over (c: Local) clock "events" on origin { always[0,1] holds(c.count >= 0) }
 "#;
-        with_system_packages(declarations, Default::default(), profiles, true, |system, _initial| {
+        with_counter_subject(declarations, Default::default(), profiles, true, |request, system, _initial| {
             let package = system.source_package().unwrap();
             let synthesis = &package.checker_record().syntheses()[0];
             let policies = package.checked().temporal_clauses();
             let policy = |name| policies.iter().find(|node| node.clause().name() == name).unwrap();
+            let subject = checked_subject(request, Vec::new()).expect("the source subject");
+            let direct = |selection: &PlanCertificateSelection<'_>, limits, cancel: &Cancel| {
+                check_plan_certificate(PlanCertificateCheckRequest {
+                    subject: &subject,
+                    selection,
+                    ledger: PlanLedger::from_original_meter(Meter::new(limits).with_cancel(cancel.clone())),
+                    transport: transport(Vec::new()),
+                    budget: Budget::from_settings(&IntakeLimits::default(), limits, cancel),
+                    cancel,
+                    plan_value: None,
+                }).expect_err("the requested selection must refuse before checking proof entries")
+            };
             let good = [policy("Good"); 32];
             let selected = SourcePlanSelection::new(package, synthesis, &good);
             let limits = ScalarLimits { work_units: 0, ..system.meter_limits() };
@@ -1042,10 +1059,17 @@ temporal NonReference using event over (c: Local) clock "events" on origin { alw
             cancel.cancel(CancelCause::Deadline);
             let stop = checked_source_selection(package, &selected, &mut tiny, &cancel).unwrap_err();
             assert!(matches!(stop, PlanStopCause::Cancelled(CancelCause::Deadline)));
+            let selected = PlanCertificateSelection::Source(selected);
+            assert!(matches!(direct(&selected, limits, &cancel), PlanStopCause::Cancelled(CancelCause::Deadline)));
+            assert!(matches!(direct(&selected, limits, &Cancel::new()),
+                PlanStopCause::NativeFailure(original) if matches!(&*original,
+                    PlanSearchError::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original))
+                    if original.limit_kind == LimitKind::WorkUnits && original.consumed == 0
+                        && original.charge_point == ChargePoint::ModelCandidate)));
             for name in ["NonReference", "Different"] {
                 let refused = [policy(name)];
-                let invalid = SourcePlanSelection::new(package, synthesis, &refused);
-                let error = checked_source_selection(package, &invalid, &mut system.fresh_meter(), &Cancel::new()).unwrap_err();
+                let invalid = PlanCertificateSelection::Source(SourcePlanSelection::new(package, synthesis, &refused));
+                let error = direct(&invalid, system.meter_limits(), &Cancel::new());
                 assert!(matches!(error, PlanStopCause::NativeFailure(failure)
                     if matches!(&*failure, PlanSearchError::CheckerInput(reason) if reason.contains("over type"))), "{name}");
             }
@@ -1169,20 +1193,19 @@ temporal NonReference using event over (c: Local) clock "events" on origin { alw
     #[trace("FR-1012-AC-15", "FSpec-FR-803-AC-5")]
     fn independent_event_windows_preserve_undefined_on_both_original_routes() {
         const DECLARATIONS: &str = r#"
-            profile event = "filament.temporal.event-position.false-extension/v1";
             type Lengths = Int[1,1];
             post Advance using v on M::Counter::inc { self.value = pre(self.value) + 1 }
             pre NoDouble using v on M::Counter::double { false }
             synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };
-            temporal Before using event over (c: M::Counter) clock "model-steps" on origin {
+            temporal Before using positions over (c: M::Counter) clock "model-steps" on origin {
                 capture start: Integer = c.value;
                 eventually[1,1] holds(q(c.value - start) = 0)
             }
-            temporal After using event over (c: M::Counter) clock "model-steps" on origin {
+            temporal After using positions over (c: M::Counter) clock "model-steps" on origin {
                 capture start: Integer = c.value;
                 eventually[0,2] holds(q(start + 1 - c.value) = 0)
             }
-            temporal Stutter using event over (c: M::Counter) clock "model-steps" on origin {
+            temporal Stutter using positions over (c: M::Counter) clock "model-steps" on origin {
                 capture start: Integer = c.value;
                 eventually[2,2] holds(q(c.value) = 0 and c.value = start + 1)
             }
@@ -1196,7 +1219,7 @@ temporal NonReference using event over (c: Local) clock "events" on origin { alw
             with_counter_subject(
                 &declarations,
                 filament_semantic_value::identity_limits::IdentityLimits::default(),
-                "",
+                "profile positions = \"filament.temporal.event-position.false-extension/v1\";\n",
                 false,
                 |request, system, initial| check_event_window_routes(request, system, initial, terminal),
             );
