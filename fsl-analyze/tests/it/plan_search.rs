@@ -6973,7 +6973,7 @@ fn native_tick_word_funds_the_original_allocation_prefix() {
         let trace = TimedTrace::through(vec![integer(0)], through).unwrap();
         let result = read(&trace);
         assert_eq!(
-            matches!(result, TemporalOutcome::InsufficientData(_)),
+            matches!(result, TemporalOutcome::Pending),
             insufficient,
             "finite trace through its boundary yields {result:?}",
         );
