@@ -347,6 +347,7 @@ pub(super) fn extrapolate(zone: &RawZone, max: &[Option<i64>]) -> RawZone {
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Update {
     /// The clock keeps its value.
+    #[cfg(kani)]
     Keep,
     /// The clock takes the pre-state value of this clock.
     Carry(usize),
@@ -372,7 +373,9 @@ pub(super) fn preimage_agrees<W: Exact>(
     };
     let assigned: Vec<i64> = (0..zone.dim)
         .map(|clock| match clock.checked_sub(1).map(|k| updates[k]) {
-            None | Some(Update::Keep) => p[clock],
+            None => p[clock],
+            #[cfg(kani)]
+            Some(Update::Keep) => p[clock],
             Some(Update::Carry(source)) => p[source],
             Some(Update::Reset(value)) => value * s,
         })

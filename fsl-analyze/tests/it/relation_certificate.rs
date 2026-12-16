@@ -92,7 +92,7 @@ impl Fixture {
             ModelRelationCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                relation: &self.relation(),
+                relation: self.relation(),
                 package: &self.package,
                 subjects: self.subjects(),
                 limits,
@@ -452,7 +452,7 @@ fn hp1_checker_owns_its_tuple_allowance_and_names_first_unpaid_tuple() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &fixture.relation(),
+            relation: fixture.relation(),
             package: &fixture.package,
             subjects: fixture.subjects(),
             limits: tight,
@@ -852,7 +852,7 @@ fn hp1_coalesced_results_and_typed_null_remain_distinct() {
         ModelRelationCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
-            relation: &fixture.relation(),
+            relation: fixture.relation(),
             package: &fixture.package,
             subjects: fixture.subjects(),
             limits: ModelCheckLimits::default(),
@@ -1078,7 +1078,7 @@ fn hp1_relation_port_preserves_search_and_undefined_outcomes() {
             ModelRelationCheckRequest {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
-                relation: &fixture.relation(),
+                relation: fixture.relation(),
                 package: &fixture.package,
                 subjects: fixture.subjects(),
                 limits: ModelCheckLimits::default(),

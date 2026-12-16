@@ -101,7 +101,7 @@ fn covered<'a>(source: &'a str, refusal: &CompileRefusal) -> &'a str {
 }
 
 fn wire(compiled: &ComposedUnit) -> Value {
-    serde_json::from_slice(compiled.emitted.bytes()).expect("the wire is JSON")
+    serde_json::from_slice(compiled.emitted_unit.package().bytes()).expect("the wire is JSON")
 }
 
 /// FR-865-AC-18, FR-286-AC-40: an import with no library supplied writes the
@@ -380,7 +380,7 @@ fn an_unreferenced_import_selects_its_library_and_an_unimported_one_changes_noth
     );
 
     let other = library("test/other", "other", H);
-    let with_other = compile_as("u", &source, &input(vec![geometry, other])).expect("compiles");
+    let with_other = compile_as("u", alone.source.text(), &input(vec![geometry, other])).expect("compiles");
     assert_eq!(alone.emitted.bytes(), with_other.emitted.bytes());
 }
 

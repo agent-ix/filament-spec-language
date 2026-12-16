@@ -2,19 +2,28 @@
 //! Real package-bound scalar carrier resource boundaries.
 
 use filament_exact::{Cancel, CancelCause, IntegerDecimalBudget, Reservation, ReservationDenied};
+#[cfg(test)]
 use fsl_eval::simulation::model::ModelKeyError;
 use ix_trace_rs::trace;
+#[cfg(test)]
 use serde_json::{json, Value};
 
+/// Finite original resource counters for scalar carrier fixtures.
 pub struct Budget {
+    /// Work remaining before the next callback denies.
     pub work: u64,
+    /// Storage bytes remaining before reservation denies.
     pub storage: usize,
+    /// Work admitted so far.
     pub spent_work: u64,
+    /// Storage bytes admitted so far.
     pub spent_storage: usize,
+    /// Optional original cancellation handle fired by a large work callback.
     pub trip: Option<Cancel>,
 }
 
 impl Budget {
+    /// Start with the supplied finite work and storage allowances.
     pub fn new(work: u64, storage: usize) -> Self {
         Self {
             work,
@@ -177,6 +186,7 @@ fn written_native_json_integer_boundaries_admit_exact_digits_before_construction
     }
 }
 
+#[cfg(test)]
 const RECORDING_HINT_IDENTITY: filament_semantic_value::identity_limits::IdentityLimits =
     filament_semantic_value::identity_limits::IdentityLimits {
         input_bytes: 1_000_000,

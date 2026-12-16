@@ -2,15 +2,13 @@
 //! Private canonical inputs for the fixed Undefined source-run fixture.
 use fsl_replay_spine::spine::{
     default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
-    OverObject, SpineLimits, TraceInput,
+    OverObject, SpineLimits,
 };
 use fsl_semantics::model::intake::{ModelPackageDocument, ModelPackageInput};
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};
 use serde_json::json;
 use std::collections::BTreeMap;
-pub(crate) fn source() -> fsl_foundation::SourceIdentity {
-    fsl_foundation::SourceIdentity::new("agent-ix", "clause-run-fixture")
-}
+include!("temporal_source_fixture.rs");
 pub(crate) fn document_identity_json(label: &DocumentRef) -> serde_json::Value {
     json!({
         "authority": label.authority,
@@ -170,7 +168,7 @@ pub(crate) fn fixed_unit() -> String {
     )
 }
 
-fn try_request(
+pub(super) fn try_request(
     profile: &str,
     clauses: &str,
     differential: bool,
@@ -253,7 +251,7 @@ pub(crate) fn try_clock_selections(
 ) -> Result<Vec<fsl_package_base::TemporalClockSelection>, String> {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     use fsl_forms::DeclarationForm;
-    use fsl_package::{ClockConfiguration, TemporalClockSelection};
+    use fsl_package::ClockConfiguration;
 
     let parsed = fsl_cst::parse(
         &qsl3309_parser_context,
@@ -313,19 +311,3 @@ pub(crate) const UNDEFINED_PROFILE: &str =
 pub(crate) const UNDEFINED_CLAUSE: &str =
     "temporal Undefined using t over (c: Counters::Counter) clock \"model-steps\" \
      on origin { always[0,2] holds(temporal_mod_undefined(c.value)) }\n";
-
-/// The one canonical request shared by the four existing upper oracles.
-pub(crate) fn undefined_finite_request() -> Result<ClauseRunRequest, String> {
-    try_request(
-        UNDEFINED_PROFILE,
-        UNDEFINED_CLAUSE,
-        false,
-        |labels| ClauseRunSelection::Temporal {
-            name: "Undefined".to_owned(),
-            trace: TraceInput::Finite(labels.to_vec()),
-            over: over("c1"),
-            ledger: None,
-        },
-        &[0, 1, 2],
-    )
-}

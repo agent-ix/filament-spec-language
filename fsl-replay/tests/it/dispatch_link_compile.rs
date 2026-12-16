@@ -30,7 +30,6 @@ use filament_exact::Cancel;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
-use fsl_model_intake::package_input;
 use fsl_replay::spine::{self, CheckedUnit, CompileRefusal, ParseRequest, SpineLimits};
 use fsl_replay::{Code, DependencyInput, SourceIdentity};
 use fsl_semantics::check::CheckCause;
@@ -1261,7 +1260,7 @@ fn diamond() -> Vec<u8> {
 /// The failing subtypes of `refusal`, as `(operation, cause, subtype)` in
 /// report order.
 fn failures(refusal: &CompileRefusal) -> Vec<(String, &'static str, String)> {
-    let (CompileRefusal::Check { refusals }) = refusal else {
+    let CompileRefusal::Check { refusals } = refusal else {
         panic!("an S3 refusal, got {refusal:?}");
     };
     refusals

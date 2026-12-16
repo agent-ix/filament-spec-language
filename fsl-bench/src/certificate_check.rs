@@ -20,7 +20,7 @@ use fsl_replay::{
     ExactProbabilityValue, ModelCheckItem, ModelCheckLimits, ModelCheckOutcome,
     ProbabilityCertificateDocument, ProbabilityCheckSubject, ProbabilityDocumentLimits,
     ProbabilityObjective, ProbabilitySubjectInput, ProofCertificate, TemporalCertificateCheck,
-    ZoneCertificate, ZoneCertificateRequest, ZoneCertificateVerdict,
+    ZoneCertificateRequest, ZoneCertificateVerdict,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use ix_trace_rs::implements;
@@ -261,7 +261,7 @@ fn zone(mutation: u8, index: usize) {
     };
     let mut certificate = *certificate;
     let check = |certificate: &fsl_replay::StoredZoneCertificate<ItemObligation<&'static str>>| {
-        let certificate = &fsl_replay::read_stored_certificate(&certificate).expect("a matrix");
+        let certificate = &fsl_replay::read_stored_certificate(certificate).expect("a matrix");
         fsl_replay::check_zone_certificate(
             ZoneCertificateRequest {
                 identity: system.identity_limits(),

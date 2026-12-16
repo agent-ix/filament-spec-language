@@ -391,7 +391,7 @@ mod tests {
             }
         );
         let first = frames
-            + u64::try_from(size_of::<Order<usize>>() + 8 * size_of::<usize>())
+            + u64::try_from(size_of::<Order<usize>>() + size_of::<[usize; 8]>())
                 .expect("small order");
         let (stop, consumed, retained) = run(10, first - 1);
         assert_eq!((consumed, retained), (frames, 0));

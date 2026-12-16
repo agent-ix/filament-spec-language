@@ -52,7 +52,7 @@ fn built<'model, S: Scenario<'model>>(
 ) -> (ProbProduct, Option<Analysis>, ExactProbLimits, WorkScope) {
     let (request, claim, _) = scenario.fixture(index);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).expect("named dense time");
+    let timed = TimedSystem::for_subject(&system, claim.subject()).expect("named dense time");
     let mut limits = scenario.exact_limits();
     limits.model.limits.max_states = 16_384;
     limits.model.limits.max_transitions = 131_072;

@@ -76,7 +76,7 @@ impl Lowering<'_> {
             .map(|predicate| {
                 self.state_predicate(
                     predicate,
-                    claim.from_slot_names(),
+                    claim.source_slot_names(),
                     Site::From,
                     input.index,
                     boolean.clone(),

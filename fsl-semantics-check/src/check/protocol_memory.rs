@@ -24,8 +24,7 @@ use super::refusal::{CheckCause, ProtocolAnchorCause, SemanticCheckRefusal};
 use filament_checked::construct;
 use filament_checked::model::protocol::ProtocolNodeId;
 use filament_checked::model::protocol::{
-    AccessClass, CheckedAccess, CheckedControlTree, CheckedFence, CheckedMemory,
-    CheckedParallelMemory,
+    AccessClass, CheckedAccess, CheckedControlTree, CheckedMemory,
 };
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,

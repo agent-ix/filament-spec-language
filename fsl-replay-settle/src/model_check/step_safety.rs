@@ -397,7 +397,7 @@ mod rejection_admission_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-87")]
     fn rejected_locus_admission_preserves_the_original_rejection_and_record() {
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        let owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });
@@ -633,7 +633,7 @@ fn decisive_row(
         let replayed = match (certification.selection, certification.cancel, replay_initial) {
             (Some(request), Some(cancel), Some(candidate))
                 if candidate.record == 0 && matches!(candidate.query, QueryPart::Base)
-                    && records.first().is_some() => {
+                    && !records.is_empty() => {
                 fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(request, candidate.initial, candidate.payload, cancel, &mut certification.output_owner)
             }
             _ => Ok(RefinementTraceSettlement::Inconclusive(

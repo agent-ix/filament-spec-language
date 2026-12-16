@@ -50,8 +50,7 @@ pub(super) fn resolve_one_at_occurrence(
     occurrence: Option<OccurrenceKey>,
 ) -> ResolvedItem {
     resolve_one_at_occurrence_with_protocol_ordinals(
-        package,
-        subject,
+        ItemResolutionSubject { package, subject },
         index,
         selection,
         registry,
@@ -72,8 +71,7 @@ pub(super) fn resolve_one_at_occurrence(
 #[implements("FSpec-FR-521-AC-2", "FR-622-AC-3")]
 #[implements("FSpec-FR-347-AC-2", "FSpec-FR-347-AC-4")]
 pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
-    package: &CheckedPackage,
-    subject: &SubjectSelection,
+    resolution: ItemResolutionSubject<'_, '_>,
     index: RequestIndex,
     selection: &ItemSelection,
     registry: &Registry,
@@ -81,6 +79,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     occurrence: Option<OccurrenceKey>,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> ResolvedItem {
+    let ItemResolutionSubject { package, subject } = resolution;
     let (name, node) = match resolve_named_claim_request(
         package,
         subject,

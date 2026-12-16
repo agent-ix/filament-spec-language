@@ -107,7 +107,7 @@ pub(super) fn replay_protocol(
     let trace = project(
         trace,
         |step| match step {
-            ConcreteTransition::Protocol(step) => Ok(step.clone()),
+            ConcreteTransition::Protocol(step) => Ok(step.as_ref().clone()),
             ConcreteTransition::Model(_) => Err(mismatch()),
         },
         |member| match member {
@@ -222,7 +222,7 @@ pub(super) fn check_fairness(
                 .into_iter()
                 .map(|(transition, _)| transition)
                 .collect(),
-            taken: Some(taken.clone()),
+            taken: Some(taken.as_ref().clone()),
         });
     }
     let fairness = trace
@@ -274,7 +274,7 @@ pub(super) fn relation_successors(
                     ProtocolCandidate::Ra(state) => state.model(),
                 };
                 (
-                    ConcreteTransition::Protocol(transition),
+                    ConcreteTransition::Protocol(Box::new(transition)),
                     (model.clone(), Some(post)),
                 )
             })

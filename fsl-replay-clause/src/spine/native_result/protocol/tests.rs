@@ -9,7 +9,7 @@ use filament_contract_model::CheckedNodePathSegment;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use fsl_replay_spine::spine::{ProtocolAnalysisSettlement, ProtocolAnalysisRecord, NativeRunReadError, ProtocolAnalysisKind, ProtocolInconclusiveCause, ProtocolRecordError, ProtocolSettlementEntry};
+use fsl_replay_spine::spine::{ProtocolAnalysisSettlement, ProtocolAnalysisRecord, NativeRunReadError, ProtocolRecordError};
 use fsl_replay_engine::protocol_analysis::{ProtocolAnalysisKey, SettleProtocolAnalysis as _};
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
@@ -466,7 +466,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         });
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        let owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });
@@ -511,7 +511,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
         basis: ProofBasis::Checks { success_checks: 1 },
         certification: Certification::Certified,
     });
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+    let _owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 0,
         output_bytes: 0,
     });

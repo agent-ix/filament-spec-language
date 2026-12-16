@@ -64,17 +64,17 @@ pub mod proof_result {
 }
 
 use fsl_foundation::task_transition::{
-    TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
+    TaskProductTransition, TaskTransitionAction,
 };
 use fsl_package_base::obligation_identity::ModelIdentity;
 use fsl_package_base::obligation_identity::ObligationIdentity;
 use fsl_replay_base::{
-    bounds, exact_probabilistic, fault, id_text, identity, limits, plan_certificate_transport,
-    product_action, reference_budget, reference_codec, result, shared_wire, solver_status,
-    supplied_limits, target, task_transition, timed, witness, witness_entry_name,
+    bounds, exact_probabilistic, fault, identity, limits, plan_certificate_transport,
+    product_action, reference_codec, result, shared_wire,
+    target, task_transition, timed, witness,
     written_operation,
 };
-use fsl_replay_spine::{build_inventory, replay_model_input, scalar};
+use fsl_replay_spine::scalar;
 
 mod outcome {
     pub(crate) use counterexample::{
@@ -90,22 +90,18 @@ mod trace_refusal;
 use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 use crate::proof_result::claim_forms::{ProbabilisticSchedulerChoice, ProbabilityBoundSide};
 use crate::proof_result::closed_form_outcome::ClosedFormOutcome;
-use certificate::closed_form::recompute::ClosedFormCheck;
 use certificate::closed_form::task_set::{
     ClosedFormScheduleClaim, ClosedFormTask, ScheduleSubject, TaskSetRefusal,
 };
 use certificate::closure::CertificateRejection;
-use certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage};
+use certificate::subject::{CheckedSubject, SubjectPackage};
 use certificate::task_product::replay_task_product_trace;
 use certificate::zone_certificate::TaskReplayResourceRefusal;
 use certificate::CertificateRule;
 use exact_probabilistic::{ExactProbBuildIssue, ProbabilityWitnessStep};
 use filament_exact::Cancel;
 use fsl_foundation::QualifiedName;
-use fsl_replay_base::model_check::counterexample::refinement::{
-    MappingRowRef, ObjectKey, ObservationField, ObservationLabel, RefinementFailure, StepArgument,
-    StepRejection, TerminalSuccessDirection,
-};
+use fsl_replay_base::model_check::counterexample::refinement::RefinementFailure;
 use fsl_replay_base::model_check::counterexample::{
     ClaimPredicate, Lasso, ModelStep, TemporalCounterexample, UndefinedEvaluation, UndefinedLocus,
     UndefinedSite,
@@ -125,9 +121,10 @@ use identity::DefinitionSourceRef;
 use limits::model_check_limits::{ExactProbLimits, ModelCheckLimits};
 use limits::spine_limits::StageLimits;
 use limits::{AccountingLimits, CertificateCheckLimits};
-use model_check::refinement_replay::{ProtocolAssumptionReplaySettlement, RefinementReplayRequest};
+use model_check::refinement_replay::ProtocolAssumptionReplaySettlement;
+#[cfg(test)]
+use model_check::refinement_replay::RefinementReplayRequest;
 use model_check::replay::read_native_protocol_node_key;
-use model_check::replay::ModelTraceReplayResult;
 use not_digitisable::{
     digital_closed_constraint, not_digitisable_from_state_graph, NotDigitisable,
 };
@@ -137,14 +134,14 @@ use outcome::counterexample::{
 };
 use probability_certificate::witness::ProbabilisticCounterexample;
 use probability_certificate::{
-    digital_probability_product_key, ActivationPhase, CertificateRole, ClaimClock, ClockPlace,
+    digital_probability_product_key, ActivationPhase, ClaimClock, ClockPlace,
     Corner, DigitalProductKeyInput, DigitalTail, ExactProbabilityCertificateCheck,
-    GeneralLongRunControl, GeneralLongRunDocument, LongRunClassPair, LongRunOptimization,
+    GeneralLongRunControl, GeneralLongRunDocument, LongRunOptimization,
     LongRunPolicyChoice, LongRunPolicyRow, LongRunProbabilityComponent, MonitorMember,
     ProbabilityCertificateLocus, ProbabilityCertificatePart, ProbabilityCertificateRejection,
     ProbabilityCertificateRule, ProbabilityConditional, ProbabilityDocumentLimit,
-    ProbabilityKeyAdmission, ProbabilityLimitReading, ProbabilityPackageRequest,
-    ProbabilityProductKey, ProbabilitySourceError, ProbabilitySourceLimits,
+    ProbabilityKeyAdmission, ProbabilityLimitReading,
+    ProbabilityProductKey, ProbabilitySourceError,
     ProbabilityWitnessError, ProbabilityWitnessReplay, RegionClock, RegionKey,
     ReproducedProbabilityWitness,
 };
@@ -155,7 +152,7 @@ use reference_codec::{ReferenceCodecError, ReferenceScope};
 use refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 use refinement::{OpenArgumentRows, SubjectRefusal};
 use request::{
-    ByteProvision, PackageMemberCause, ReplayPackage, ReplayPackageAdmissionRefusal, ReplayRequest,
+    ByteProvision, PackageMemberCause, ReplayPackageAdmissionRefusal,
     ReplayRequestRefusal,
 };
 use result::{
@@ -198,7 +195,7 @@ mod refinement_cas;
 mod timed_hand_models;
 
 #[cfg(test)]
-#[path = "../../examples/config-version/spine_unit.rs"]
+#[path = "../../examples/config-version/spine_unit_data.rs"]
 mod reference_fixture;
 #[cfg(test)]
 use crate::probability_certificate::document::key::{
@@ -231,15 +228,11 @@ use filament_exact::CancelCause;
 #[cfg(test)]
 use fsl_foundation::SourceIdentity;
 #[cfg(test)]
-use fsl_replay_base::heavy_test;
-#[cfg(test)]
 use fsl_replay_base::model_check::item::CheckItem;
 #[cfg(test)]
 use fsl_replay_base::model_check::state_graph::GraphEvidenceEnvelope;
 #[cfg(test)]
 use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
-#[cfg(test)]
-use fsl_replay_base::proof_result::{Extremum, TerminalRecord};
 #[cfg(test)]
 use fsl_replay_base::result::terminal_data::ExactRational;
 #[cfg(test)]
@@ -260,25 +253,21 @@ use product_action::ProductActionRefusal;
 #[cfg(test)]
 use reference_codec::{ReferenceCodec, ReferenceOutputError};
 #[cfg(test)]
-use refinement::SourceRefinement;
-#[cfg(test)]
 use refinement::{AbstractInitial, ProtocolPathNode, ProtocolPathRef, ProtocolTrace};
 #[cfg(test)]
 use request::decoder::to_wire as replay_request_to_wire;
-#[cfg(test)]
-use spine::RequestClocks;
 #[cfg(test)]
 use spine::{
     compile::{CompileRequest, CompileUnit},
     DependencyInput,
 };
 #[cfg(test)]
-use target::{ModelSubjectTarget, ReplayEntry};
+use target::ModelSubjectTarget;
 #[cfg(test)]
 use task_transition::TaskTransitionTemplate;
 #[cfg(test)]
 use test_support::{
-    adm, fixture_effective, fixture_node, fixture_universe, pn, test_invocation_ref,
+    fixture_effective, fixture_node, fixture_universe, test_invocation_ref,
 };
 #[cfg(test)]
 use witness::{NoPayload, WitnessEnvelope, WitnessPacket};

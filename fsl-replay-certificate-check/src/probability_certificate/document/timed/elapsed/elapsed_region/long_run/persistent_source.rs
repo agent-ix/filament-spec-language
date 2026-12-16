@@ -281,7 +281,7 @@ use fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityD
                 storage: &mut storage,
             };
             let grid = grid::reconstruct(&timed, original, &mut budget).unwrap();
-            let mut graph =
+            let graph =
                 enumerate_stages(&timed, original, grid.scale, &grid.caps, &mut budget).unwrap();
             // The stage graph itself: free qualification already refuses a
             // strict end with no operation, and this test reads the rule of

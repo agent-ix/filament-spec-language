@@ -275,12 +275,9 @@ mod tests {
 #[cfg(test)]
 mod direction_tests {
     use filament_semantic_value::bound::TimedInterval;
-    use fsl_foundation::source::Span;
     use ix_trace_rs::trace;
 
     use super::*;
-
-    const SPAN: Span = Span { start: 0, end: 0 };
 
     /// The recursive read [`direction`] replaces, kept as its oracle:
     /// `Ok(None)` for a node with no temporal operator below it, `Ok(Some(d))`
@@ -291,7 +288,7 @@ mod direction_tests {
     ) -> Result<Option<Monotone>, ()> {
         let node = formula.get(id.index()).ok_or(())?;
         match node {
-            FormulaNode::Constant(_) | FormulaNode::Holds { .. } => Ok(None),
+            FormulaNode::Constant(_) | FormulaNode::Holds => Ok(None),
             FormulaNode::Not(operand) => match direction_recursive(formula, *operand)? {
                 None => Ok(None),
                 Some(_) => Err(()),
@@ -331,7 +328,7 @@ mod direction_tests {
             }
             FormulaNode::Unary { .. }
             | FormulaNode::Binary { .. }
-            | FormulaNode::Aggregate { .. } => Err(()),
+            | FormulaNode::Aggregate => Err(()),
         }
     }
 

@@ -60,7 +60,7 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
     )
     .expect("the package emits and reads back");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )

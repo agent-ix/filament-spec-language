@@ -5,20 +5,15 @@ use crate::config_version_fixture::{
     config_version_population_identity, config_version_type, config_version_unit_and_packages,
     CONFIG_VERSION_PACKAGE_IDENTITY,
 };
-pub(crate) use crate::temporal_fixture::{
-    config_version_document_ref, config_version_request_for, document_identity_json,
-    document_ref_and_bytes, source,
-};
+pub(crate) use crate::temporal_fixture::{config_version_request_for, document_identity_json, source};
 use fsl_replay_spine::spine::{
-    default_accounting, ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput,
-    SpineLimits,
+    ClauseRunRequest, ClauseRunSelection,
 };
 use fsl_semantics::model::observation::{
-    ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits, SelectedAnchor,
+    ClauseSelection, ClauseSelectionInput, DocumentRef, SelectedAnchor,
     SelectedObject,
 };
 use serde_json::json;
-use std::collections::BTreeMap;
 
 pub(crate) fn config_version_request(selection: ClauseRunSelection) -> ClauseRunRequest {
     let (unit, packages) = config_version_unit_and_packages();

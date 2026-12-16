@@ -1802,7 +1802,10 @@ fn deep_let_source_generator_keeps_format_identity() {
     deep_source_generator_keeps_format_identity("let");
 }
 
-const REPLAY_EXECUTION: &str = include_str!("../support/replay_execution.rs");
+const REPLAY_EXECUTION: &str = concat!(
+    include_str!("../support/replay_execution_core.rs"),
+    include_str!("../support/replay_execution.rs"),
+);
 
 #[trace("TC-885", "FR-003-AC-9")]
 #[test]

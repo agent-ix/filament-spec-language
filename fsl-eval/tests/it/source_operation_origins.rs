@@ -297,14 +297,14 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
         let mut borrowed_meter = Meter::new(LIMITS);
         let owned_result = fsl_eval::value::evaluate_operation_contract(
             &package,
-            &evaluator_clause,
+            evaluator_clause,
             observations,
             &mut owned_meter,
         )
         .expect("original owned contract observations");
         let borrowed_result = fsl_eval::value::evaluate_operation_contract(
             &package,
-            &evaluator_clause,
+            evaluator_clause,
             &borrowed,
             &mut borrowed_meter,
         )
@@ -340,7 +340,7 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
             assert_eq!(owned_meter.consumed(kind), borrowed_meter.consumed(kind));
         }
         assert!(
-            completed_true(&evaluate(&clause, observations)),
+            completed_true(&evaluate(clause, observations)),
             "original self/peer/result P reaches actual Clock contract"
         );
         let mut missing = observations.clone();
@@ -348,9 +348,9 @@ fn actual_invocation_origins_align_self_parameter_and_result_clock_contracts() {
             OperationClauseKind::Requires => missing.self_population = None,
             OperationClauseKind::Ensures => missing.value_origins.result = Default::default(),
         }
-        missing_origin(evaluate(&clause, &missing));
+        missing_origin(evaluate(clause, &missing));
         let mut missing = observations.clone();
         missing.value_origins.parameters.clear();
-        missing_origin(evaluate(&clause, &missing));
+        missing_origin(evaluate(clause, &missing));
     }
 }

@@ -1484,13 +1484,13 @@ mod tests {
         )
         .expect("strict package emission");
         let identities = fsl_package_read::source_read::identity_rows(
-            &read.emission(),
+            read.emission(),
             read.admitted(),
             &mut V2ReadLimits::fixture().native_join_budget(),
         )
         .expect("original emitted identity rows");
         let equality = fsl_package_read::source_read::equality_witness(
-            &read.emission(),
+            read.emission(),
             read.admitted(),
             &mut V2ReadLimits::fixture().native_join_budget(),
         )

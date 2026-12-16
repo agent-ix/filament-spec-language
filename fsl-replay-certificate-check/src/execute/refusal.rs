@@ -60,7 +60,7 @@ pub mod causes;
 pub(crate) use causes::{
     ClauseIdentityMismatch, DependencySelectionsCause, FrameIdentityMismatch,
     MalformedOperationReason, ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal,
-    ScalarIdentityMismatch, Unresolved,
+    ScalarIdentityMismatch,
 };
 
 /// Why `replay` settled no verdict. Each variant is one ADR-013 O-26

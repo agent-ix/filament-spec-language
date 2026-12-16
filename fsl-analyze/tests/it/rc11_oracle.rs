@@ -255,15 +255,16 @@ fn the_parallel_explorer_matches_a_sequential_fifo_search() {
     let parallel = reachable(&system);
 
     let key_of = |state: &_| SubjectSystem::canonical_state_key(&system, state).expect("a key");
-    let mut known: HashMap<StateKey, usize> = HashMap::new();
+    let mut known: HashMap<Vec<u8>, usize> = HashMap::new();
     let mut queue = VecDeque::new();
-    let mut keys: Vec<Vec<u8>> = Vec::new();
+    let mut keys: Vec<StateKey> = Vec::new();
     let mut edges: Vec<Vec<usize>> = Vec::new();
     for state in system.try_initial().expect("initial states settle") {
         let key = key_of(&state);
-        if !known.contains_key(&key) {
-            known.insert(key.clone(), keys.len());
-            keys.push(key.as_bytes().to_vec());
+        if !known.contains_key(key.as_bytes()) {
+            let retained_key = key.clone();
+            known.insert(key.as_bytes().to_vec(), keys.len());
+            keys.push(retained_key);
             edges.push(Vec::new());
             queue.push_back((keys.len() - 1, state));
         }
@@ -284,12 +285,13 @@ fn the_parallel_explorer_matches_a_sequential_fifo_search() {
         successors.sort_by(|left, right| left.0.cmp(&right.0));
         for (_, next) in successors {
             let key = key_of(&next);
-            let index = if let Some(&index) = known.get(&key) {
+            let index = if let Some(&index) = known.get(key.as_bytes()) {
                 index
             } else {
                 let index = keys.len();
-                known.insert(key.clone(), index);
-                keys.push(key.as_bytes().to_vec());
+                let retained_key = key.clone();
+                known.insert(key.as_bytes().to_vec(), index);
+                keys.push(retained_key);
                 edges.push(Vec::new());
                 queue.push_back((index, next));
                 index
@@ -300,7 +302,11 @@ fn the_parallel_explorer_matches_a_sequential_fifo_search() {
 
     assert_eq!(parallel.len(), keys.len(), "state count");
     for (index, reached) in parallel.iter().enumerate() {
-        assert_eq!(reached.key.as_bytes(), keys[index], "state {index} key");
+        assert_eq!(
+            reached.key.as_bytes(),
+            keys[index].as_bytes(),
+            "state {index} key"
+        );
         let steps: Vec<usize> = reached.steps.iter().map(|(_, next)| *next).collect();
         assert_eq!(steps, edges[index], "state {index} successor indices");
     }

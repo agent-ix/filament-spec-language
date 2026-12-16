@@ -76,7 +76,7 @@ fn agree(body: &str, levels: &[i64]) {
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+        .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .map(|(index, node)| (index, atom_level(&fixture, index, node)))
         .collect();
     let mut definite = Vec::new();

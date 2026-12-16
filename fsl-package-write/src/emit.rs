@@ -49,7 +49,6 @@ use filament_checked::model::task::{
     Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
     SchedulingPolicy, Wcet,
 };
-use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
@@ -11673,7 +11672,7 @@ fn selected_clock_selections(
             source.clone(),
             declaration_span.start,
             declaration_span.end,
-            trace.cloned(),
+            trace.map(Box::<str>::from),
         );
         if selected.insert(key, selection).is_some() {
             return Err(

@@ -2874,7 +2874,9 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     use fsl_analyze::analyze::document::*;
     use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engines, SourceProvision};
     use fsl_analyze::transfer_adapter::{admit_transfer_subjects, TransferSubjectsInput};
-    use fsl_replay::planner::{read_premise_item, settle_transfer, Budget, TransferPremise};
+    use fsl_replay::planner::{
+        read_premise_item, settle_transfer, Budget, TransferClauseSelection, TransferPremise,
+    };
     let packages = refinement_cas::packages(Variant::CAS);
     let unit = refinement_cas::unit_text(&packages, &transfer_declarations(true), Variant::CAS);
     let checked = crate::support::front_end::checked(
@@ -3103,8 +3105,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                   read| {
         settle_transfer(
             package,
-            refinement.identity().unwrap(),
-            &claim_key.claim,
+            TransferClauseSelection {
+                refinement: refinement.identity().unwrap(),
+                clause: &claim_key.claim,
+            },
             premises.map(|(key, record)| TransferPremise::native(key, record)),
             &admitted_subjects,
             Budget::default(),
@@ -3147,8 +3151,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             };
             let result = settle_transfer(
                 package,
-                refinement.identity().unwrap(),
-                &claim_key.claim,
+                TransferClauseSelection {
+                    refinement: refinement.identity().unwrap(),
+                    clause: &claim_key.claim,
+                },
                 inputs,
                 &admitted_subjects,
                 Budget::default(),
@@ -3195,8 +3201,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             };
             let result = settle_transfer(
                 package,
-                refinement.identity().unwrap(),
-                &claim_key.claim,
+                TransferClauseSelection {
+                    refinement: refinement.identity().unwrap(),
+                    clause: &claim_key.claim,
+                },
                 [refinement_input, claim_input],
                 &admitted_subjects,
                 Budget::default(),
@@ -3260,8 +3268,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 .and_then(|selection| {
                     settle_transfer(
                         package,
-                        refinement.identity().unwrap(),
-                        &claim_key.claim,
+                        TransferClauseSelection {
+                            refinement: refinement.identity().unwrap(),
+                            clause: &claim_key.claim,
+                        },
                         inputs,
                         &selection,
                         Budget::default(),
@@ -3324,8 +3334,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                 .and_then(|selection| {
                     settle_transfer(
                         package,
-                        refinement.identity().unwrap(),
-                        &claim_key.claim,
+                        TransferClauseSelection {
+                            refinement: refinement.identity().unwrap(),
+                            clause: &claim_key.claim,
+                        },
                         inputs,
                         &selection,
                         Budget::default(),
@@ -3370,8 +3382,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
                             matches!(
                                 settle_transfer(
                                     package,
-                                    refinement.identity().unwrap(),
-                                    &claim_key.claim,
+                                    TransferClauseSelection {
+                                        refinement: refinement.identity().unwrap(),
+                                        clause: &claim_key.claim,
+                                    },
                                     inputs,
                                     &admitted_subjects,
                                     Budget::default(),
@@ -3457,8 +3471,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
             };
             let result = settle_transfer(
                 package,
-                refinement.identity().unwrap(),
-                &claim_key.claim,
+                TransferClauseSelection {
+                    refinement: refinement.identity().unwrap(),
+                    clause: &claim_key.claim,
+                },
                 inputs,
                 &admitted_subjects,
                 Budget::default(),
@@ -3485,8 +3501,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     ] {
         let refused = settle_transfer(
             package,
-            refinement.identity().unwrap(),
-            &claim_key.claim,
+            TransferClauseSelection {
+                refinement: refinement.identity().unwrap(),
+                clause: &claim_key.claim,
+            },
             [
                 TransferPremise::native(&refinement_key, &native.records[0]),
                 TransferPremise::native(&claim_key, &replacement),
@@ -3605,8 +3623,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     assert!(
         settle_transfer(
             package,
-            refinement.identity().unwrap(),
-            &unrelated_key.claim,
+            TransferClauseSelection {
+                refinement: refinement.identity().unwrap(),
+                clause: &unrelated_key.claim,
+            },
             [premises[0], (&unrelated_key, &unrelated.records[0])]
                 .map(|(key, record)| TransferPremise::native(key, record)),
             &admitted_subjects,
@@ -3797,8 +3817,10 @@ fn checked_transfer_binds_a_mixed_package_claim_to_its_original_subject_and_admi
     let claim_record = claim_record.cap_certification_from_bytes();
     let capped = settle_transfer(
         package,
-        refinement.identity().unwrap(),
-        &claim_key.claim,
+        TransferClauseSelection {
+            refinement: refinement.identity().unwrap(),
+            clause: &claim_key.claim,
+        },
         [
             TransferPremise::native(&refinement_key, &refinement_record),
             TransferPremise::native(&claim_key, &claim_record),
@@ -4459,6 +4481,7 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
     use crate::support::refinement_cas::{self, Variant};
     use fsl_replay::planner::{
         read_premise_item, read_result_entry, settle_transfer, Budget, ProviderParty,
+        TransferClauseSelection,
     };
     let member = transfer_member("ThirdRefinesSpec", ("Spec", "Third"), &["PrevSafe"]);
     let (_, seed) = transfer_run_over(&[("refinement_transfer", member)], true, true);
@@ -4560,8 +4583,10 @@ fn checked_transfer_refuses_certified_records_without_original_obligation_custod
     .unwrap();
     let refused = settle_transfer(
         checked.package(),
-        refinement,
-        &keys[1].key.claim,
+        TransferClauseSelection {
+            refinement: refinement,
+            clause: &keys[1].key.claim,
+        },
         [
             (&keys[0].key, &records[0].record),
             (&keys[1].key, &records[1].record),

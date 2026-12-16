@@ -24,7 +24,6 @@ use crate::model_check::settle::{
 };
 use filament_checked::model::hyper::HyperForm;
 use filament_exact::Cancel;
-use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::smt::{Measure, Refusal as SmtRefusal, SmtEncodingRefusal};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
@@ -596,14 +595,13 @@ fn settle_hyper_check_with(
                         }
                     }
                 }
-                let row = stopped.unwrap_or_else(|| {
+                stopped.unwrap_or_else(|| {
                     row_proof(
                         ProofBasis::Exhaustive,
                         Certification::Certified,
                         SettlementBasis::ClosedScope,
                     )
-                });
-                row
+                })
             }
             HyperOutcome::HoldsClosed { .. } => row_proof(
                 ProofBasis::Exhaustive,

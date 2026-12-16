@@ -73,7 +73,6 @@ pub trait ArenaNamesExt: Sized {
 }
 
 impl ArenaNamesExt for ArenaNames {
-    #[must_use]
     fn from_members(
         controls: BTreeMap<String, Option<CheckedNodeId>>,
         channels: BTreeMap<String, Option<CheckedNodeId>>,

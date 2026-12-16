@@ -413,7 +413,7 @@ pub(super) fn ring_is_queue_over(rows: &str, cell_rows: &str) -> String {
 }
 
 /// A refusal with the text of the unit it is located at.
-pub(super) struct Refused {
+pub(crate) struct Refused {
     /// The refusal.
     pub refusal: SemanticCheckRefusal,
     /// The text of the unit at its region.
@@ -639,7 +639,7 @@ pub(super) fn check_clock_refinement(body: &str) -> Result<Checked, Vec<Refused>
 }
 
 /// [`check_clock_refinement`] with the observation-backed heap integer fields.
-pub(super) fn check_clock_refinement_with_heap_integer(
+pub(crate) fn check_clock_refinement_with_heap_integer(
     body: &str,
 ) -> Result<Checked, Vec<Refused>> {
     check_models(

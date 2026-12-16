@@ -4,9 +4,7 @@
 //! `PackageDeclarations::check`, a precondition clause checked through
 //! `CheckedGraph::check_clause_expression`, and a `decreases` measure.
 
-#[macro_use]
-#[path = "support/cause_assertions.rs"]
-mod cause_assertions;
+use crate::cause_assertions;
 
 use filament_checked::node::NodeKind;
 use ix_trace_rs::trace;

@@ -141,13 +141,13 @@ protocol Flow using p over (input: Reference<M::ConfigVersion>) on origin {
     )
     .expect("same checked package emits and strictly reads");
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("native identities");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )

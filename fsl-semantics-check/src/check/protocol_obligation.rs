@@ -61,7 +61,7 @@ use filament_checked::construct;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::OperationLookup;
 use filament_checked::model::protocol::{
-    CheckedActivation, CheckedBinder, CheckedCapture, CheckedCommit, CheckedCompensation,
+    CheckedActivation, CheckedCapture, CheckedCommit, CheckedCompensation,
     CheckedObligations, ProtocolNodeId,
 };
 use filament_checked::model::temporal::TemporalProfile;

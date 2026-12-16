@@ -6,7 +6,7 @@ use super::{
     SpineLimits, UnitCheckOptions,
 };
 use filament_exact::Cancel;
-use fsl_foundation::{source::Source, SourceIdentity};
+use fsl_foundation::SourceIdentity;
 use fsl_package_base as pkg;
 use fsl_replay_spine::spine::source_fixture::{fixture_check, fixture_package};
 use std::sync::Arc;
@@ -22,8 +22,6 @@ pub struct ComposedUnit {
     pub emitted: pkg::EmittedPackage,
     /// The source and evidence retained with the emitted package.
     pub emitted_unit: EmittedUnit,
-    /// The unit's own source.
-    pub source: Source,
     /// The checked unit returned by S3 and S4.
     pub checked: CheckedUnit,
     /// The admitted model set selected for this unit.
@@ -61,7 +59,6 @@ pub fn compose(
     Ok(ComposedUnit {
         emitted: emitted_package,
         emitted_unit: emitted,
-        source: checked.source().clone(),
         package: checked.shared_package().clone(),
         checked,
         models,

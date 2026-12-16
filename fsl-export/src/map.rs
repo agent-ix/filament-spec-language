@@ -1194,6 +1194,10 @@ fn validate_protocol_bindings(
     Ok(())
 }
 
+fn pointer_token(value: &str) -> String {
+    value.replace('~', "~0").replace('/', "~1")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1496,8 +1500,4 @@ mod tests {
             .expect("the small-stack thread finishes");
         assert_eq!(found, Some(node("Target")));
     }
-}
-
-fn pointer_token(value: &str) -> String {
-    value.replace('~', "~0").replace('/', "~1")
 }

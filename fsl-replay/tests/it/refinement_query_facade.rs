@@ -547,7 +547,7 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
                 request.assemble_smt_certificate(&bytes, &short, &Cancel::new()),
                 Err(Error::Stopped(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::CertificateMaxBytes,
-                    value: bound,
+                    value: _bound,
                     required: None,
                 }))
             ));
@@ -561,7 +561,7 @@ fn public_handoff_stops_at_its_own_exact_stage_limits_and_cancellation() {
                 request.assemble_smt_certificate(&bytes, &short, &Cancel::new()),
                 Err(Error::Stopped(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::CertificateMaxEdges,
-                    value: bound,
+                    value: _bound,
                     required: None,
                 }))
             ));
@@ -668,7 +668,7 @@ fn removing_steps_from_a_model_with_operations_is_not_a_zero_row_selection() {
     let Err(AdmittedRefusal::Package(refusal)) = result else {
         panic!("missing operation rows must not produce a retained closure");
     };
-    let (CompileRefusal::Check { refusals }) = *refusal else {
+    let CompileRefusal::Check { refusals } = *refusal else {
         panic!("operation completeness must reach the checker");
     };
     assert!(refusals.iter().any(|refusal| matches!(refusal.cause.as_ref(),

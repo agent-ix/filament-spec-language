@@ -95,10 +95,12 @@ pub(crate) fn replay_model_item(
     owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
     item.replay?.model(
-        &item.certificate,
-        &item.request.limits,
-        &item.clocks,
-        None,
+        fsl_replay::ModelTraceReplaySelection {
+            selected: &item.certificate,
+            identity: item.request.limits.identity,
+            clocks: &item.clocks,
+            reading: None,
+        },
         payload,
         item.stutter_closure,
         owner,

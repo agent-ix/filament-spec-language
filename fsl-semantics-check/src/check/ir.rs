@@ -437,9 +437,9 @@ pub(crate) fn coerce_narrows(
     coerce_builds_narrow(&scope.facts.lowered_value_type(operand), interval)
 }
 
-/// Whether a checked [`NodeKind::Coerce`] around `operand` lowers to a
-/// `filament.op.numeric.narrow` application. Integer division and reads of
-/// its binders lower at Integer, so their bounded coercions remain explicit
+// Whether a checked [`NodeKind::Coerce`] around `operand` lowers to a
+// `filament.op.numeric.narrow` application. Integer division and reads of
+// its binders lower at Integer, so their bounded coercions remain explicit
 
 /// The type a [`NodeKind::ConvertScalar`] of an `operand`-typed node
 /// converts to, when FR-093 lowers it to a node: a conversion to the

@@ -960,7 +960,7 @@ impl<'u> World<'u> {
                 expansion: ExpansionLimits {
                     max_candidates: 1_000_000,
                 },
-                meter: meter,
+                meter,
                 emit: fsl_package::EmitLimits::fixture(),
             },
         }
