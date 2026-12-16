@@ -1164,6 +1164,7 @@ impl ReplayEnvelope<'_, '_> {
                 expected: None,
             },
             &selections,
+            None,
             super::clause_item::replay_budget(&self.simulation.input),
             self.form.limits.identity,
             self.limits.replay,
