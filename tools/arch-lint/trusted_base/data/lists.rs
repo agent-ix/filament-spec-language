@@ -237,6 +237,7 @@ pub(super) const B15_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B12: &[&str] = &[
+    "fsl_replay_engine::source_finite_subject::profile_reads",
     "fsl_replay_base::proof_result::subject_universes::bind_universes",
     "fsl_replay_base::proof_result::subject_universes::check_universes",
     "fsl_replay_base::proof_result::subject_universes::unique_source_population",

@@ -145,6 +145,12 @@ without claiming a certificate route:
 
 ### Native settlement decisions
 
+The exact shared-vocabulary item
+`fsl_replay_engine::source_finite_subject::profile_reads` is B-12: its constant
+temporal-profile to trace-kind table searches nothing, evaluates nothing and
+decides no verdict. This grants no module, replay-result leaf or traversal
+exception (QSL-4519, coordinator ruling b677b36c).
+
 The separate native settlement-decision inventory in FR-1051-AC-39 checks
 existence and settling class for `settle_hyper_check_with`,
 `settle_contract_outcome` and `settle_closed` at their declared replay-settle
