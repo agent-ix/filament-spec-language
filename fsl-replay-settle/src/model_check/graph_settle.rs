@@ -32,7 +32,6 @@ use fsl_replay_base::model_check::state_graph::{
 use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
 #[cfg(test)]
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
-#[cfg(test)]
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, SettlementBasis,
@@ -128,10 +127,12 @@ pub fn settle_timed_graph_completion<'a>(
                 }
                 data.expected_over = Some(over);
                 let replayed = data.check(
-                    &request.subject,
-                    None,
-                    occurrence,
-                    Some(reading),
+                    fsl_replay_engine::graph_settlement_replay::GraphReplaySelection {
+                        selected: &request.subject,
+                        instance: None,
+                        claim: occurrence,
+                        reading: Some(reading),
+                    },
                     method.limits,
                     cancel,
                     output,
@@ -250,10 +251,12 @@ pub fn settle_graph_refutation(
         ))
     })?;
     let result = replay?.check(
-        subject,
-        Some(&instance),
-        occurrence,
-        Some(reading),
+        fsl_replay_engine::graph_settlement_replay::GraphReplaySelection {
+            selected: subject,
+            instance: Some(&instance),
+            claim: occurrence,
+            reading: Some(reading),
+        },
         method.limits,
         cancel,
         output,
