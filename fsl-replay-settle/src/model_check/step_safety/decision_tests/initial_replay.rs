@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Initial-query request contracts through the fixed public settlement API.
+//! Original Initial-query replay and private post-binding aggregate folding.
 
 use super::*;
 use crate::refinement_fixture::UNLIMITED;
-use fsl_replay::{
-    CounterexampleKind, InitialRefinementReplay, RefinementFailure, TemporalCounterexample,
+use fsl_replay_base::model_check::counterexample::{
+    CounterexampleKind, RefinementFailure, TemporalCounterexample,
 };
 
 fn initial_failure(world: &World) -> TemporalCounterexample {
@@ -13,13 +13,15 @@ fn initial_failure(world: &World) -> TemporalCounterexample {
     let states = concrete
         .initial_states()
         .expect("the selected concrete initial domain");
-    let fsl_replay::StepVerdict::Fails(failure) = fsl_replay::refinement::check_initial(
-        &world.refinement(),
-        &concrete,
-        &abstract_,
-        0,
-        states[0].state(),
-    ) else {
+    let fsl_replay_base::refinement::failure::vocabulary::StepVerdict::Fails(failure) =
+        fsl_replay_engine::contract_execution::refinement_kernel::check_initial(
+            &world.refinement(),
+            &concrete,
+            &abstract_,
+            0,
+            states[0].state(),
+        )
+    else {
         panic!("value one does not map to the selected abstract value zero");
     };
     assert_eq!(
@@ -50,24 +52,45 @@ fn candidate(payload: &TemporalCounterexample) -> InitialRefinementReplay<'_> {
 }
 
 fn settle(
-    selected: &fsl_replay::RefinementSmtRequest<'_>,
+    selected: &RefinementSmtRequest<'_>,
     cancel: &Cancel,
     evidence: Option<InitialRefinementReplay<'_>>,
     owner: OutputAdmission,
 ) -> StepRecordsSettlement {
+    fold(selected, cancel, evidence, owner)
+        .expect("the native Initial request has no physical construction failure")
+}
+
+fn fold(
+    selected: &RefinementSmtRequest<'_>,
+    cancel: &Cancel,
+    evidence: Option<InitialRefinementReplay<'_>>,
+    owner: OutputAdmission,
+) -> Result<StepRecordsSettlement, StepSimulationRefusal> {
     let certification = certify_step_records(
         selected,
         None,
-        7,
         &CertificateCheckLimits::default(),
         cancel,
         owner,
     )
     .expect("the original request supplies the Initial query selection");
-    let mut verdicts = holding_verdicts(8);
-    verdicts[0] = StepRecordVerdict::Counterexample;
-    settle_step_records(verdicts, certification, &[], evidence)
-        .expect("the native Initial request has no physical construction failure")
+    let parts = certification
+        .entries
+        .iter()
+        .map(entry_part)
+        .collect::<Vec<_>>();
+    let mut effective = vec![EffectiveStepDecision::Holds; certification.entries.len()];
+    effective[0] = EffectiveStepDecision::Counterexample;
+    let verdicts = decisions(certification.entries, &parts, &effective);
+    fold_selected_records(&verdicts, certification, &[], evidence)
+}
+
+fn test_safety(settled: &StepRecordsSettlement) -> &StepSimulationSettlement {
+    let StepSafety::Settlement(safety) = &settled.safety else {
+        panic!("an Initial candidate always owns its aggregate outcome")
+    };
+    safety
 }
 
 fn world() -> World {
@@ -95,23 +118,20 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
             &selected, payload.initial_state, &payload, &cancel, &mut owner,
         );
         assert!(
-            matches!(
-                &checked,
-                Ok(fsl_replay::RefinementTraceSettlement::Reproduced { .. })
-            ),
+            matches!(&checked, Ok(RefinementTraceSettlement::Reproduced { .. })),
             "{checked:?}"
         );
         let original_limit = owner.output_limit();
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(
             matches!(
-                settled.safety().value.native_value(),
+                test_safety(&settled).value.native_value(),
                 TerminalValue::Refuted
             ),
             "{settled:?}"
         );
         assert_eq!(
-            settled.safety().basis,
+            test_safety(&settled).basis,
             SettlementBasis::DecisiveCounterexample
         );
         assert_eq!(settled.output_owner.output_limit(), original_limit);
@@ -138,7 +158,7 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
                 4 => {
                     let settled = settle(&selected, &cancel, None, output_owner());
                     assert!(!matches!(
-                        settled.safety().value.native_value(),
+                        test_safety(&settled).value.native_value(),
                         TerminalValue::Refuted
                     ));
                     continue;
@@ -148,7 +168,7 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
             let settled = settle(&selected, &cancel, Some(evidence), output_owner());
             assert!(
                 !matches!(
-                    settled.safety().value.native_value(),
+                    test_safety(&settled).value.native_value(),
                     TerminalValue::Refuted
                 ),
                 "case {wrong}"
@@ -164,19 +184,19 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
             &selected, 1, &absent_initial, &cancel, &mut owner,
         );
         assert!(
-            matches!(checked, Err(fsl_replay::ReplayRefusal::ModelTrace(ref native))
-            if matches!(native.as_ref(), fsl_replay::ModelTraceRefusal::InitialState { index: 1, count: 1 })),
+            matches!(checked, Err(ReplayRefusal::ModelTrace(ref native))
+            if matches!(native.as_ref(), fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::InitialState { index: 1, count: 1 })),
             "{checked:?}"
         );
         let settled = settle(&selected, &cancel, Some(candidate(&absent_initial)), owner);
         assert!(!matches!(
-            settled.safety().value.native_value(),
+            test_safety(&settled).value.native_value(),
             TerminalValue::Refuted
         ));
         let mut later = payload.clone();
         later.refinement = Some(RefinementFailure::NoAbstractMatch { position: 1 });
         let mut lasso = payload.clone();
-        lasso.lasso = Some(fsl_replay::Lasso {
+        lasso.lasso = Some(fsl_replay_base::model_check::counterexample::Lasso {
             entry: 0,
             terminal_stutter: true,
             terminal_stutter_delay: None,
@@ -200,7 +220,7 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
             );
             assert!(
                 !matches!(
-                    settled.safety().value.native_value(),
+                    test_safety(&settled).value.native_value(),
                     TerminalValue::Refuted
                 ),
                 "{evidence:?}"
@@ -226,7 +246,7 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
         );
         assert!(
             matches!(
-                settled.safety().value.native_value(),
+                test_safety(&settled).value.native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
             ),
             "{settled:?}"
@@ -238,7 +258,7 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
             &foreign, payload.initial_state, &payload, &cancel, &mut owner,
         );
         assert!(
-            matches!(checked, Err(fsl_replay::ReplayRefusal::Admission(_))),
+            matches!(checked, Err(ReplayRefusal::Admission(_))),
             "{checked:?}"
         );
         let selected = smt_request(request);
@@ -246,7 +266,7 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(
             matches!(
-                settled.safety().value.incomplete_cause(),
+                test_safety(&settled).value.incomplete_cause(),
                 Some(IncompleteCause::Cancelled {
                     source: filament_exact::CancelCause::Requested
                 })
@@ -273,7 +293,7 @@ fn an_initial_query_retains_its_native_scalar_ceiling() {
         );
         assert!(
             matches!(
-                settled.safety().value.incomplete_cause(),
+                test_safety(&settled).value.incomplete_cause(),
                 Some(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::EvaluationMeter {
                         counter: filament_exact::LimitKind::WorkUnits
@@ -321,7 +341,7 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
             let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
             assert_eq!(
                 matches!(
-                    settled.safety().value.native_value(),
+                    test_safety(&settled).value.native_value(),
                     TerminalValue::Refuted
                 ),
                 expected,
@@ -330,7 +350,7 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
             if !expected {
                 assert!(
                     matches!(
-                        settled.safety().value.native_value(),
+                        test_safety(&settled).value.native_value(),
                         TerminalValue::Inconclusive(_)
                     ),
                     "{body}: {settled:?}"
@@ -358,21 +378,18 @@ fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
                 output_bytes: if work { 1_000_000 } else { 0 },
             });
             owner.admit_work(7).unwrap();
-            let certification = certify_step_records(
-                &selected,
-                None,
-                7,
-                &CertificateCheckLimits::default(),
-                &cancel,
-                owner,
-            )
-            .unwrap();
-            let mut verdicts = holding_verdicts(8);
-            verdicts[0] = StepRecordVerdict::Counterexample;
-            let error =
-                settle_step_records(verdicts, certification, &[], Some(candidate(&payload)))
-                    .expect_err("the original owner refuses before a Base refutation exists");
-            match error.admission_failure().copied() {
+            let error = fold(&selected, &cancel, Some(candidate(&payload)), owner)
+                .expect_err("the original owner refuses before a Base refutation exists");
+            let failure = match &error {
+                StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(
+                    failure,
+                )) => Some(*failure),
+                StepSimulationRefusal::Settlement(original) => {
+                    original.admission_failure().copied()
+                }
+                _ => None,
+            };
+            match failure {
                 Some(OutputAdmissionFailure::Work {
                     limit: 7,
                     consumed: 7,
@@ -403,7 +420,7 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(
             matches!(
-                settled.safety().value.incomplete_cause(),
+                test_safety(&settled).value.incomplete_cause(),
                 Some(IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::EvaluationMeter {
                         counter: filament_exact::LimitKind::WorkUnits
@@ -423,7 +440,7 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
         let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
         assert!(
             matches!(
-                settled.safety().value.incomplete_cause(),
+                test_safety(&settled).value.incomplete_cause(),
                 Some(IncompleteCause::Cancelled {
                     source: filament_exact::CancelCause::Requested
                 })

@@ -9,7 +9,9 @@ use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::smt::{
     encode_refinement_query, RefinementCertificateRequest, RefinementQueryKind, SmtEncodingRefusal,
 };
-use fsl_replay::{ProofFormat, RefinementSmtCertificate, RefinementSmtRequest, RefutedQuery};
+use fsl_replay_certificate_check::certificate::smt::{
+    ProofFormat, RefinementSmtCertificate, RefinementSmtRequest, RefutedQuery,
+};
 
 use crate::refinement_fixture::{World, SPEC, UNLIMITED};
 
@@ -52,7 +54,7 @@ pub(crate) fn smt_request<'a>(
     request: &RefinementCertificateRequest<'a>,
 ) -> RefinementSmtRequest<'a> {
     let binding = |simulation: &fsl_eval::simulation::model::ModelSimulationRequest<'a>| {
-        let subject = fsl_replay::checked_subject(simulation, Vec::new())
+        let subject = fsl_replay_certificate_check::certificate::subject::checked_subject(simulation, Vec::new())
             .expect("the refinement subject names its package");
         (subject.binding, subject.limits)
     };

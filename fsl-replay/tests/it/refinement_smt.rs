@@ -6,7 +6,6 @@
 //! the per-step simulation records and the safety half from them (TC-551).
 
 mod false_claim;
-mod initial_replay;
 
 use filament_exact::Cancel;
 use fsl_eval::smt::{

@@ -209,3 +209,10 @@ mod letters;
 #[cfg(test)]
 #[path = "../../fsl-analyze/tests/support/world.rs"]
 mod shared_world;
+
+#[cfg(test)]
+#[path = "../../tests/support/refinement_cas.rs"]
+mod refinement_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/refinement_smt_proofs.rs"]
+mod refinement_proofs;

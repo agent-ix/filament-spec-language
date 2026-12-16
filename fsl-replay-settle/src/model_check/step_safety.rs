@@ -345,6 +345,17 @@ pub fn settle_step_records(
     {
         return Err(StepSimulationRefusal::Hypotheses);
     }
+    fold_selected_records(verdicts, certification, hypotheses, replay_initial)
+}
+
+/// Fold effective decisions only after the public entry has authenticated
+/// every original row and invariant. Original causes remain with that parent.
+fn fold_selected_records(
+    verdicts: &[StepRecordVerdict<'_>],
+    mut certification: StepCertification<'_, '_>,
+    hypotheses: &[HypothesisVerdict<'_>],
+    replay_initial: Option<InitialRefinementReplay<'_>>,
+) -> Result<StepRecordsSettlement, StepSimulationRefusal> {
     let bytes = verdicts
         .len()
         .checked_mul(std::mem::size_of::<StepRowSettlement>())
@@ -617,3 +628,6 @@ fn initial_no_value_cause() -> fsl_replay_base::result::DisagreementCause {
         replayed: ReplayResultVerdict::from_category(Category::Incomplete),
     }
 }
+
+#[cfg(test)]
+mod decision_tests;
