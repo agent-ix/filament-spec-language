@@ -151,7 +151,7 @@ fn assess(
 
 fn assert_duplicate_row(assessment: &RecordingAssessment) {
     let row = assessment
-        .obligations
+        .obligations()
         .iter()
         .find(|row| row.obligation.kind == "channel-premise")
         .unwrap();
@@ -161,7 +161,7 @@ fn assert_duplicate_row(assessment: &RecordingAssessment) {
     assert_eq!(row.cause, None);
     assert!(row.witness.is_empty());
     let duplicate = assessment
-        .facts
+        .facts()
         .iter()
         .find_map(|fact| match fact {
             RecordingFact::DuplicateDelivery {

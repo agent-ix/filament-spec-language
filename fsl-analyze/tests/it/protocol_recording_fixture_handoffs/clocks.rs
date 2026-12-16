@@ -140,7 +140,7 @@ fn genuine_source_and_package_exact_clock_readings_preserve_window_witness_and_c
                 )
                 .unwrap_or_else(|error| panic!("{route}/{case}: {error}"));
                 let rows = assessment
-                    .obligations
+                    .obligations()
                     .iter()
                     .filter(|row| {
                         row.obligation.kind == "window"
@@ -152,7 +152,7 @@ fn genuine_source_and_package_exact_clock_readings_preserve_window_witness_and_c
                 assert_eq!(rows[0].cause, cause, "{route}/{case}");
                 assert_eq!(rows[0].witness, witness, "{route}/{case}");
                 let actual_causal = assessment
-                    .obligations
+                    .obligations()
                     .iter()
                     .filter(|row| row.obligation.kind == "causal-order")
                     .map(|row| {
@@ -233,7 +233,7 @@ fn genuine_source_and_package_replayed_compensation_attempt_has_one_window() {
         )
         .unwrap_or_else(|error| panic!("{route}: {error}"));
         let windows = assessment
-            .obligations
+            .obligations()
             .iter()
             .filter(|row| row.obligation.kind == "window")
             .map(|row| (row.verdict, row.cause, row.witness.clone()))
@@ -247,7 +247,7 @@ fn genuine_source_and_package_replayed_compensation_attempt_has_one_window() {
             "{route}"
         );
         let compensation = assessment
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "compensation")
             .unwrap();

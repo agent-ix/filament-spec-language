@@ -76,8 +76,8 @@ fn closed_source_and_package_publish_the_actual_finish_absence_witness_and_repla
                     cancel,
                 )
                 .expect("the actual original checked owner decides Finish");
-            assert_eq!(assessment.global.label, "refuted", "{route}");
-            assert_eq!(assessment.trace_position, None, "{route}");
+            assert_eq!(assessment.global().label, "refuted", "{route}");
+            assert_eq!(assessment.trace_position(), None, "{route}");
             assert!(
                 matched && eligible,
                 "{route}: real missing Finish with complete prerequisites"

@@ -5426,9 +5426,9 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                 &mut output_admission,
             )
             .expect("the false activation guard settles without a native construction stop");
-            assert_eq!(record.label, fsl_replay::ResultLabel::Proved);
+            assert_eq!(record.label(), fsl_replay::ResultLabel::Proved);
             assert_eq!(
-                record.instance_bound,
+                record.instance_bound(),
                 Some(fsl_replay::StatedInstanceBound {
                     bound: fsl_replay::InstanceBound { value: 3 },
                     reached: false,

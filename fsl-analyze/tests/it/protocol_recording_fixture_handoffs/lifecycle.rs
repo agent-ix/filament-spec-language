@@ -70,7 +70,7 @@ fn check_checkpoint(checkpoint: FinalCheckpoint, expected: ConformanceRecoveryOu
         assert_eq!(summaries[0].instance, selected, "{route}");
         assert_eq!(summaries[0].outcome, expected, "{route}");
         let compensation = assessed
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "compensation")
             .expect("the authored Refund registration");
@@ -87,7 +87,7 @@ fn check_checkpoint(checkpoint: FinalCheckpoint, expected: ConformanceRecoveryOu
             assert_eq!(attempts[0].observation, 4, "{route}");
             assert_eq!(attempts[0].outcome, "successful", "{route}");
         }
-        assert_eq!(assessed.closure.state, "open", "{route}");
+        assert_eq!(assessed.closure().state, "open", "{route}");
     });
 }
 
@@ -163,7 +163,7 @@ fn check_evidence_refusal(mutate: impl Fn(&mut Value), pointer: &str) {
 
 fn assert_settled_raw_rows(assessed: &RecordingAssessment) {
     let compensation = assessed
-        .obligations
+        .obligations()
         .iter()
         .find(|row| row.obligation.kind == "compensation")
         .expect("original decided Refund obligation survives evidence refusal");
@@ -172,7 +172,7 @@ fn assert_settled_raw_rows(assessed: &RecordingAssessment) {
     assert_eq!(attempts.len(), 1);
     assert_eq!(attempts[0].observation, 4);
     assert_eq!(attempts[0].outcome, "successful");
-    assert_eq!(assessed.closure.state, "open");
+    assert_eq!(assessed.closure().state, "open");
 }
 
 #[test]
@@ -297,7 +297,7 @@ fn genuine_source_and_package_retry_joins_the_actual_first_attempt() {
             "{route}"
         );
         let compensation = assessed
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "compensation")
             .unwrap();
@@ -378,7 +378,7 @@ fn genuine_source_and_package_incremental_retains_original_full_horizon() {
             );
         }
         let compensation = settled
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "compensation")
             .unwrap();
@@ -465,7 +465,7 @@ fn genuine_source_and_package_shared_labels_keep_each_definition_and_native_mixe
                     }
                 );
                 let rows = assessed
-                    .obligations
+                    .obligations()
                     .iter()
                     .filter(|row| row.obligation.kind == "compensation")
                     .collect::<Vec<_>>();
@@ -662,7 +662,7 @@ fn genuine_source_and_package_ambiguous_attempt_requires_definition_and_qualifie
                 diagnostic(facts)
             );
             let rows = assessed
-                .obligations
+                .obligations()
                 .iter()
                 .filter(|row| row.obligation.kind == "compensation")
                 .collect::<Vec<_>>();
@@ -713,7 +713,7 @@ fn genuine_source_and_package_valid_raw_definition_wrong_native_template_retains
             assert_eq!(error.pointer(), Some("/lifecycle/bindings/5/transition"));
             assert!(facts.instance_recovery().is_none());
             let rows = assessed
-                .obligations
+                .obligations()
                 .iter()
                 .filter(|row| row.obligation.kind == "compensation")
                 .collect::<Vec<_>>();
@@ -760,7 +760,7 @@ fn genuine_source_and_package_unique_applicable_definition_omission_and_wrong_ef
             explicit["observations"][4]["evidence"] = serde_json::json!({"definition":original["observations"][3]["evidence"]["definition"]});
             let explicit = assess_declared_checkpoint(system, budget, cancel, &explicit).unwrap();
             assert_eq!(
-                legacy.obligations, explicit.obligations,
+                legacy.obligations(), explicit.obligations(),
                 "admitted omission and actual explicit definition have identical raw results"
             );
             let foreign_effect =
@@ -853,7 +853,7 @@ fn genuine_source_and_package_incremental_preserves_permuted_original_indices() 
             assessment: &fsl_analyze::protocol_analysis::recording::RecordingAssessment,
         ) -> &fsl_analyze::protocol_analysis::recording::RecordingObligation {
             assessment
-                .obligations
+                .obligations()
                 .iter()
                 .find(|row| row.obligation.kind == "compensation")
                 .unwrap()
@@ -936,7 +936,7 @@ fn genuine_source_and_package_equal_effect_replay_preserves_closed_scope_and_nat
         for assessment in [&baseline, &replayed] {
             assert!(
                 assessment
-                    .obligations
+                    .obligations()
                     .iter()
                     .filter(|row| row.obligation.kind == "enabledness")
                     .all(|row| row.verdict
@@ -944,7 +944,7 @@ fn genuine_source_and_package_equal_effect_replay_preserves_closed_scope_and_nat
                 "{route}: metadata and equal replay are not extra forward executions"
             );
             let closure = assessment
-                .obligations
+                .obligations()
                 .iter()
                 .find(|row| row.obligation.kind == "closure")
                 .unwrap();
@@ -978,7 +978,7 @@ fn genuine_source_and_package_equal_effect_replay_preserves_closed_scope_and_nat
             );
         }
         let compensation = replayed
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "compensation")
             .unwrap();
@@ -1055,14 +1055,14 @@ finish Done as (d: Boolean) { d };
                 )
                 .unwrap_or_else(|error| panic!("{route}, count={count}: {error}"));
                 assert!(
-                    !assessment.obligations.iter().any(|row| {
+                    !assessment.obligations().iter().any(|row| {
                         row.obligation.kind == "constraint"
                             && row.obligation.node.as_deref() == Some("Count::Main::Loop")
                     }),
                     "{route}: a Repeat guard is not an observation-required constraint"
                 );
                 let row = assessment
-                    .obligations
+                    .obligations()
                     .iter()
                     .find(|row| {
                         row.obligation.kind == "control"
@@ -1083,7 +1083,7 @@ finish Done as (d: Boolean) { d };
                     (count == 3).then_some(RecordingCause::Duplicated)
                 );
                 assert_eq!(row.witness, (0..count).collect::<Vec<_>>(), "{route}");
-                let unexpected = assessment.obligations.iter().any(|row| {
+                let unexpected = assessment.obligations().iter().any(|row| {
                     row.obligation.kind == "enabledness"
                         && row.cause == Some(RecordingCause::Unexpected)
                 });

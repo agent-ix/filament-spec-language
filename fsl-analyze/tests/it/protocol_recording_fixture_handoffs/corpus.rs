@@ -115,7 +115,7 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
                 )
                 .unwrap_or_else(|error| panic!("{route}/{id}: {error}"));
                 let row = assessed
-                    .obligations
+                    .obligations()
                     .iter()
                     .find(|row| row.obligation.kind == "window")
                     .unwrap();
@@ -126,7 +126,7 @@ fn source_and_package_closed_window_candidates_end_with_a_native_finish() {
                     (clock == "2").then_some(RecordingCause::Unexpected)
                 );
                 let closure = assessed
-                    .obligations
+                    .obligations()
                     .iter()
                     .find(|row| row.obligation.kind == "closure")
                     .expect("execution closure");
@@ -302,7 +302,7 @@ fn source_and_package_empty_origin_candidate_uses_actual_initial_selection() {
             "{route}/empty"
         );
         assert!(
-            !assessed.obligations.iter().any(|row| matches!(
+            !assessed.obligations().iter().any(|row| matches!(
                 row.obligation.kind.as_str(),
                 "window" | "compensation" | "channel-premise"
             )),
@@ -389,7 +389,7 @@ fn source_and_package_inactive_registration_candidates_close_actual_native_lifet
                     "{route}/{id}"
                 );
                 let registrations = assessed
-                    .obligations
+                    .obligations()
                     .iter()
                     .filter(|row| row.obligation.kind == "compensation")
                     .collect::<Vec<_>>();
@@ -640,7 +640,7 @@ fn source_and_package_pending_candidate_keeps_real_successful_attempt_and_live_t
             "{route}/pending"
         );
         let row = assessed
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "compensation")
             .unwrap();
@@ -719,7 +719,7 @@ fn source_and_package_retry_candidate_preserves_distinct_outcomes_and_replay_ind
             "{route}/retry"
         );
         let row = assessed
-            .obligations
+            .obligations()
             .iter()
             .find(|row| row.obligation.kind == "compensation")
             .unwrap();
@@ -970,7 +970,7 @@ fn source_and_package_recovery_candidates_preserve_authored_indices_and_real_pre
             assert_eq!(summaries[0].instance, selected, "{route}/{id}");
             assert_eq!(summaries[0].outcome, native_outcome, "{route}/{id}");
             let row = assessed
-                .obligations
+                .obligations()
                 .iter()
                 .find(|row| row.obligation.kind == "compensation")
                 .expect("original Refund row");
