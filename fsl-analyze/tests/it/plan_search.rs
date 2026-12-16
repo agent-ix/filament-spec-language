@@ -6555,7 +6555,7 @@ fn native_policy_timestamps_keep_distinct_times_and_original_stops() {
 }
 
 #[test]
-#[trace("FR-1012-AC-22", "FR-1012-AC-23", "FR-755-AC-2")]
+#[trace("FR-1012-AC-22", "FR-1012-AC-23")]
 fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
     use fsl_replay::plan_certificate_transport::CertificateKind;
     use fsl_replay::{PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome};
@@ -6614,7 +6614,7 @@ fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
     }
 }
 #[test]
-#[trace("FR-1012-AC-24", "FR-755-AC-2")]
+#[trace("FR-1012-AC-24")]
 fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
     use fsl_replay::{
         PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,

@@ -1185,7 +1185,6 @@ fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
 }
 
 #[test]
-#[trace("FR-640-AC-7", "FR-1012-AC-22")]
 fn counted_model_clock_admission_does_not_supply_a_foreign_or_external_clock() {
     let (directory, unit, models, synthesis) =
         timed_plan_request(GO_MODEL, "always[0,1] holds(not c.done)", "on origin", 1);
@@ -1314,7 +1313,6 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
     }
 }
 #[test]
-#[trace("FR-1012-AC-24", "FR-230-AC-51")]
 fn dense_plan_guard_capture_and_atom_cannot_read_physical_clock_values() {
     let model = GO_MODEL.replace("done: Boolean;", "done: Boolean; age: Clock;");
     for (activation, formula) in [
