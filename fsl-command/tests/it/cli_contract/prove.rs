@@ -425,7 +425,16 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
     let package_error = run_bounded(&package_bound_path)
         .expect_err("package normalizes the larger result before binding");
     assert_eq!(source_error.category(), package_error.category());
-    assert_eq!(source_error.category().exit_code(), 30);
+    assert_eq!(source_error.category().exit_code(), 22);
+    let command::RunCause::AnalyzeOutcomeRead(command::AnalyzeReadError::Outcome(
+        fsl_replay::OutcomeReadError::Canonical(filament_canonical::ReadError::Limit(limit)),
+    )) = &source_error.cause
+    else {
+        panic!("source retains the outcome reader's byte ceiling: {source_error:?}");
+    };
+    assert_eq!(limit.kind, filament_canonical::LimitKind::InputBytes);
+    assert_eq!(limit.bound, replay_bound);
+    assert!(limit.required > replay_bound);
     let source_document = source_error.outcome_document();
     let package_document = package_error.outcome_document();
     let source_bytes = fsl_command::outcome_format::outcome_document_bytes(&source_document)
