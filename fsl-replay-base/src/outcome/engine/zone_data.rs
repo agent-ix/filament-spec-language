@@ -37,6 +37,8 @@ pub enum ZoneCheckLimit {
     MaxAutomatonStates(u64),
     /// `max_zone_bytes`.
     MaxZoneBytes(u64),
+    /// `max_check_work` for the liveness product.
+    MaxCheckWork(u64),
     /// The timed subject's `max_clocks` bound.
     MaxClocks(u64),
 }

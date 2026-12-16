@@ -204,6 +204,7 @@ fn run(
     ) else {
         return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
     };
+    let bounds = zone_bounds(form, limits.engines);
     let item = TimedItem {
         exploration: replay_exploration,
         request: ZoneCheckRequest {
@@ -217,7 +218,7 @@ fn run(
                 kind: ObligationKind::Authored(fsl_replay::node_occurrence(node)),
                 reductions: ObligationReductions::default(),
             },
-            limits: zone_limits(&zone_bounds(form, limits.engines)),
+            limits: zone_limits(&bounds),
             reductions: &reductions,
         },
         certificate: ZoneCertificateRequest {
@@ -230,7 +231,7 @@ fn run(
                 claim: fsl_replay::node_occurrence(node),
             },
         },
-        certificate_limits: certificate_limits(&limits.engines),
+        certificate_limits: certificate_limits(&bounds),
         replay: super::clause_item::source_replay_data(
             &inputs,
             ReplayShape {
@@ -311,14 +312,18 @@ pub(super) fn zone_bounds(form: &TemporalItem, engines: EngineBounds) -> EngineB
             .contains(&limit)
             .then(|| u64::try_from(value).unwrap_or(u64::MAX))
     };
-    with_stated(
+    let mut bounds = with_stated(
         engines,
         stated(ModelCheckLimit::MaxStates, form.limits.limits.max_states),
         stated(
             ModelCheckLimit::MaxTransitions,
             form.limits.limits.max_transitions,
         ),
-    )
+    );
+    if let Some(work) = form.max_check_work {
+        bounds.set(Setting::ZoneCheckMaxCheckWork, work.get());
+    }
+    bounds
 }
 
 /// `engines` with an item's stated `max_states` and `max_transitions` as its
@@ -597,6 +602,7 @@ fn zone_derived<'a>(
                     ObligationKind::DeadlockFreedom,
                 ),
             };
+            let bounds = zone_bounds(&form, read.limits.engines);
             let item = TimedItem {
                 exploration,
                 request: ZoneCheckRequest {
@@ -607,7 +613,7 @@ fn zone_derived<'a>(
                         kind: obligation,
                         reductions: ObligationReductions::default(),
                     },
-                    limits: zone_limits(&zone_bounds(&form, read.limits.engines)),
+                    limits: zone_limits(&bounds),
                     reductions: &form.reductions,
                 },
                 certificate: ZoneCertificateRequest {
@@ -618,7 +624,7 @@ fn zone_derived<'a>(
                     max_clocks,
                     item: certified,
                 },
-                certificate_limits: certificate_limits(&read.limits.engines),
+                certificate_limits: certificate_limits(&bounds),
                 replay: joined_replay(replay, read.input.terminal_keys()),
             };
             settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)
@@ -650,6 +656,7 @@ mod tests {
             max_symbolic_transitions: 16_777_216,
             max_automaton_states: 1_048_576,
             max_zone_bytes: 1_073_741_824,
+            max_check_work: None,
         };
         let silent = zone_bounds(&form, EngineBounds::default());
         assert_eq!(zone_limits(&silent), published);
@@ -666,10 +673,16 @@ mod tests {
             ZoneCheckLimits {
                 max_symbolic_states: 2,
                 max_symbolic_transitions: 5,
+                max_check_work: Some(3),
                 ..published
             }
         );
         assert_eq!(certificate_limits(&bounds).max_check_work, 3);
+
+        form.max_check_work = std::num::NonZeroU64::new(7);
+        let bounds = zone_bounds(&form, EngineBounds::default());
+        assert_eq!(zone_limits(&bounds).max_check_work, Some(7));
+        assert_eq!(certificate_limits(&bounds).max_check_work, 7);
     }
 
     /// An analyze caller's four distinct `zone_check.*` values reach the EN-6
@@ -693,6 +706,7 @@ mod tests {
             max_symbolic_transitions: 29,
             max_automaton_states: 31,
             max_zone_bytes: 43,
+            max_check_work: None,
         };
         assert_eq!(zone_limits(&zone_bounds(&form, limits.engines)), expected);
 

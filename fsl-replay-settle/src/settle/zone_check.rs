@@ -836,6 +836,7 @@ pub fn stop_cause(cause: ZoneStop, cancel: &Cancel) -> Option<IncompleteCause> {
                     (ModelCheckLimit::ZoneMaxAutomatonStates, value)
                 }
                 ZoneCheckLimit::MaxZoneBytes(value) => (ModelCheckLimit::ZoneMaxZoneBytes, value),
+                ZoneCheckLimit::MaxCheckWork(value) => (ModelCheckLimit::ZoneMaxCheckWork, value),
                 ZoneCheckLimit::MaxClocks(value) => (ModelCheckLimit::MaxClocks, value),
             };
             Some(IncompleteCause::LimitReached {

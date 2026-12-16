@@ -15,6 +15,7 @@ fn only_the_shared_budgets_the_clock_bound_and_cancellation_end_the_run() {
         ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(1)),
         ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicTransitions(1)),
         ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(1)),
+        ZoneStop::LimitReached(ZoneCheckLimit::MaxCheckWork(1)),
         ZoneStop::LimitReached(ZoneCheckLimit::MaxClocks(1)),
     ] {
         assert_eq!(zone_end(&run), End::Run { cancel: false }, "{run:?}");

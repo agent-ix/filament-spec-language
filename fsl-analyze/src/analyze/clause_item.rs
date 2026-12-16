@@ -1478,6 +1478,7 @@ impl<'a> PackageClauseSubject<'a> {
                 else {
                     return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
                 };
+                let bounds = zone_bounds(&form, subject.limits.engines);
                 let report = settle_zone_item_with_claim(
                     request_index,
                     TimedItem {
@@ -1493,7 +1494,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 kind: ObligationKind::Authored(subject.occurrence.clone()),
                                 reductions: ObligationReductions::default(),
                             },
-                            limits: zone_limits(&zone_bounds(&form, subject.limits.engines)),
+                            limits: zone_limits(&bounds),
                             reductions: &form.reductions,
                         },
                         certificate: fsl_replay::ZoneCertificateRequest {
@@ -1506,7 +1507,7 @@ impl<'a> PackageClauseSubject<'a> {
                                 claim: subject.occurrence.clone(),
                             },
                         },
-                        certificate_limits: certificate_limits(&subject.limits.engines),
+                        certificate_limits: certificate_limits(&bounds),
                         replay: subject.settlement_replay_data(subject.replay_timing()),
                     },
                     output_owner,

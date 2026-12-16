@@ -34,6 +34,7 @@ const LIMITS: ZoneCheckLimits = ZoneCheckLimits {
     max_symbolic_transitions: 20_000,
     max_automaton_states: 1_000,
     max_zone_bytes: 8 << 20,
+    max_check_work: None,
 };
 
 /// An abstract package whose object also has the hidden `h: Boolean`.

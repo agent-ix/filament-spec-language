@@ -18,7 +18,7 @@
 //!   vertex it visits, and FR-126's filter reads enabledness over time
 //!   (FR-232).
 //! - **Divergence**: under a dense source, a clock `z` that a silent edge
-//!   resets once it reaches 1, the non-Zeno construction of Herbreteau,
+//!   resets once it reaches a fixed positive bound, the non-Zeno construction of Herbreteau,
 //!   Srivathsan and Walukiewicz: a cycle through such resets has unbounded
 //!   total delay. Under a tick source, a cycle through a tick step.
 //! - **Positions**: a cycle must take a step or idle, so a vertex entered by
@@ -362,6 +362,7 @@ impl Run<'_, '_, '_> {
     }
 
     #[implements("FSpec-FR-161-AC-15")]
+    #[implements("FR-1034-AC-3")]
     fn each_instance(&mut self, automaton: &mut PositionAutomaton) -> Result<Liveness, Halt> {
         let claim = self
             .claim()
@@ -382,7 +383,7 @@ impl Run<'_, '_, '_> {
         let dim = self.timed.places().len() + 1 + automaton.clock_count() + usize::from(dense);
         // The aM abstraction: one constant per clock, the greatest it is
         // compared with, which bounds every cell atom too; an automaton
-        // clock is compared with its interval's ends, and `z` with 1.
+        // clock is compared with its interval's ends, and `z` with its reset bound.
         let mut most: Vec<Option<BigInt>> = self
             .lower
             .iter()
@@ -396,7 +397,14 @@ impl Run<'_, '_, '_> {
                 .map(|constant| Some(scaled(constant, &self.scale))),
         );
         if dense {
-            most.push(Some(self.scale.clone()));
+            // Every fixed positive reset bound detects time divergence.
+            // Use the open interval's scale of time to avoid enumerating
+            // one reset per model unit while its clock is below the guard.
+            let quantum = automaton.open_upper_maximum().map_or_else(
+                || self.scale.clone(),
+                |bound| self.scaled(bound).max(self.scale.clone()),
+            );
+            most.push(Some(quantum));
         }
         let start = self.automaton(automaton.initial())?;
         // FR-240 "Vacuity" under fairness: a subject with no fair behaviour
@@ -923,6 +931,7 @@ impl Run<'_, '_, '_> {
     /// counterexample of the first undefined position with a time-divergent
     /// continuation.
     #[implements("FR-230-AC-78")]
+    #[implements("FR-239-AC-9")]
     fn build(&mut self, live: &mut Live<'_>) -> Result<Option<TemporalCounterexample>, Halt> {
         let mut queue = VecDeque::new();
         let mut deferred = None;
@@ -984,7 +993,7 @@ impl Run<'_, '_, '_> {
             return Ok(Some(found));
         }
         while let Some(at) = queue.pop_front() {
-            self.poll()?;
+            self.live_work()?;
             match self.expand_vertex(live, at)? {
                 Expansion::Created(created) => queue.extend(created),
                 Expansion::Found(found) => return Ok(Some(*found)),
@@ -993,11 +1002,11 @@ impl Run<'_, '_, '_> {
         // The idle tails come after every stepping vertex, so a cycle of
         // steps comes first in canonical order.
         for at in 0..live.product.vertices.len() {
-            self.poll()?;
+            self.live_work()?;
             queue.extend(self.idle(live, at)?);
         }
         while let Some(at) = queue.pop_front() {
-            self.poll()?;
+            self.live_work()?;
             if let Expansion::Created(created) = self.expand_vertex(live, at)? {
                 queue.extend(created);
             }
@@ -1025,6 +1034,7 @@ impl Run<'_, '_, '_> {
 
     /// The vertices `at`'s edges create, in canonical order, or the
     /// counterexample of an undefined position it reaches.
+    #[implements("FR-1034-AC-3")]
     fn expand_vertex(&mut self, live: &mut Live<'_>, at: usize) -> Result<Expansion, Halt> {
         let vertex = live.product.vertices[at].clone();
         let mut created = Vec::new();
@@ -1047,7 +1057,7 @@ impl Run<'_, '_, '_> {
             let tick =
                 self.timed.tick_of(step.operation()) > Rational::from_integer(Integer::zero());
             for (part_index, part) in step.parts().iter().enumerate() {
-                self.poll()?;
+                self.live_work()?;
                 let mut next = zone.clone();
                 constrain_at(&mut next, part, &scale)?;
                 if next.is_empty() {
@@ -1137,10 +1147,15 @@ impl Run<'_, '_, '_> {
             }
         }
         if dense {
-            // The divergence clock's reset once a unit has passed.
+            // The divergence clock's reset after the fixed positive delay.
             let z = live.dim - 1;
+            let quantum = live
+                .lower
+                .last()
+                .and_then(Option::as_ref)
+                .ok_or(ZoneCheckRefusal::Fault("divergence-bound"))?;
             let mut reset = zone.clone();
-            reset.constrain(0, z, Bound::le(-scale.clone()))?;
+            reset.constrain(0, z, Bound::le(-quantum))?;
             if !reset.is_empty() {
                 reset.reset(z, &BigInt::from(0))?;
                 if let Some(entered) =
@@ -1201,6 +1216,7 @@ impl Run<'_, '_, '_> {
     /// Store `vertex` unless one with equal state, automaton state, cell
     /// and flags holds an aM-equivalent zone; the new vertex, or `None`
     /// with the edge recorded to the equivalent one.
+    #[implements("FR-239-AC-9")]
     fn add_vertex(
         &mut self,
         live: &mut Live<'_>,
@@ -1208,6 +1224,7 @@ impl Run<'_, '_, '_> {
         from: Option<(usize, Via)>,
         read: Option<usize>,
     ) -> Result<Option<usize>, Halt> {
+        self.live_work()?;
         let mut key = self.key(&vertex.state)?;
         key.extend_from_slice(
             &u64::try_from(vertex.q.index())
@@ -1221,6 +1238,7 @@ impl Run<'_, '_, '_> {
         key.push(u8::from(vertex.tail));
         if let Some(stored) = live.product.passed.get(&key) {
             for &candidate in stored {
+                self.live_work()?;
                 let held = &live.product.vertices[candidate].zone;
                 let same = vertex.zone.alu_covered_by(held, &live.lower, &live.upper)?
                     && held.alu_covered_by(&vertex.zone, &live.lower, &live.upper)?;
@@ -1954,4 +1972,125 @@ pub(super) fn next_cell(from: &[Sign], to: &[Sign]) -> bool {
         }
     }
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    use filament_exact::{Cancel, CancelCause};
+    use fsl_eval::automaton::position_automaton;
+    use fsl_eval::simulation::model::TimedSystem;
+    use fsl_foundation::budget::Budget;
+    use ix_trace_rs::trace;
+
+    use super::super::search::{Judged, Searched};
+    use super::super::ZoneCheckLimits;
+    use super::*;
+
+    /// Cancellation arrives after the proposal's charge, while it is
+    /// checking the retained candidate. The existing vertex stays intact.
+    #[trace("FR-239-AC-9", "FR-239-AC-14")]
+    #[test]
+    fn the_request_budget_and_cancellation_stop_the_inner_liveness_coverage_check() {
+        let world = crate::timed_world::world(
+            &crate::timed_world::document(&["x"], &[]),
+            "profile tt = \"filament.temporal.timed/v1\";\n",
+            &format!(
+                "{}temporal Open using tt over (c: M::Call) clock \"model-time\" on origin \
+                 {{ eventually[200 ms, *] holds(c.phase = 0) }}\n",
+                crate::timed_world::DENSE,
+            ),
+        );
+        let system = world.system();
+        let timed = TimedSystem::new(&system, "M").expect("a timed subject");
+        let clause = world.package.checked().temporal_clauses()[0].clause();
+        let instances = system
+            .claim_instances(&clause.over().1)
+            .expect("claim instances");
+        let instance = instances.first();
+        for cause in [
+            Some(CancelCause::Requested),
+            Some(CancelCause::Deadline),
+            None,
+        ] {
+            let slot = Arc::new(OnceLock::<Cancel>::new());
+            let weak = Arc::downgrade(&slot);
+            let remaining = Arc::new(AtomicUsize::new(0));
+            let countdown = Arc::clone(&remaining);
+            let cancel = Cancel::observing(move || {
+                let previous = countdown
+                    .fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_sub(1));
+                if let (Ok(1), Some(cause)) = (previous, cause) {
+                    weak.upgrade()
+                        .expect("test slot")
+                        .get()
+                        .expect("cancel handle")
+                        .cancel(cause);
+                }
+            });
+            slot.set(cancel.clone()).expect("initialize cancel");
+            let limits = ZoneCheckLimits {
+                max_check_work: Some(if cause.is_some() { 4 } else { 2 }),
+                ..ZoneCheckLimits::default()
+            };
+            let budget = Budget::from_settings(&limits, system.meter_limits(), &cancel);
+            let mut automaton =
+                position_automaton(clause, limits.max_automaton_states, budget.meter())
+                    .expect("clocked automaton");
+            let q = automaton.initial().expect("initial claim state");
+            let mut run = Run::new(
+                &timed,
+                Judged::StateGraph,
+                None,
+                &[],
+                limits,
+                &cancel,
+                budget,
+            );
+            let Ok(Some(state)) =
+                run.visit_starts(|_, _, state| Ok(Some(state.discrete().clone())))
+            else {
+                panic!("one initial state")
+            };
+            let dim = timed.places().len() + automaton.clock_count() + 2;
+            let bounds = vec![Some(BigInt::from(200)); dim - 1];
+            let mut live =
+                subject_view(instance, &mut automaton, q, &BTreeSet::new(), dim, &bounds);
+            let vertex = LiveVertex {
+                state,
+                q,
+                cell: Vec::new(),
+                zone: Dbm::zero(dim),
+                positioned: true,
+                divergent: false,
+                tail: false,
+                initial: Some(0),
+                undefined: None,
+            };
+            assert!(matches!(
+                run.add_vertex(&mut live, vertex.clone(), None, None),
+                Ok(Some(0))
+            ));
+            remaining.store(2, Ordering::Relaxed);
+            let result = run.add_vertex(&mut live, vertex, None, None);
+            let Err(Halt::Outcome(outcome)) = result else {
+                panic!("coverage must stop")
+            };
+            let Searched::Stopped { cause: stopped, .. } = *outcome else {
+                panic!("coverage must stop without a verdict")
+            };
+            assert_eq!(
+                stopped,
+                cause.map_or(
+                    ZoneStop::LimitReached(ZoneCheckLimit::MaxCheckWork(2)),
+                    |_| ZoneStop::Cancelled,
+                )
+            );
+            assert_eq!(cancel.tripped(), cause);
+            assert_eq!(live.product.vertices.len(), 1);
+            assert!(live.product.edges.is_empty());
+        }
+    }
 }
