@@ -756,7 +756,7 @@ impl Run<'_, '_> {
                     computed.push((
                         order,
                         key,
-                        Some(ConcreteTransition::Protocol(step)),
+                        Some(ConcreteTransition::Protocol(Box::new(step))),
                         model,
                         Some(post),
                     ));

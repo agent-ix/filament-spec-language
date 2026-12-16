@@ -369,10 +369,10 @@ mod tests {
         )
         .expect("the genuine emission admits");
         let identities =
-            fsl_package_read::source_read::identity_rows(&unit.emitted_unit.emission(), &admitted, &mut joins)
+            fsl_package_read::source_read::identity_rows(unit.emitted_unit.emission(), &admitted, &mut joins)
                 .expect("the emission identity rows join");
         let equality =
-            fsl_package_read::source_read::equality_witness(&unit.emitted_unit.emission(), &admitted, &mut joins)
+            fsl_package_read::source_read::equality_witness(unit.emitted_unit.emission(), &admitted, &mut joins)
                 .expect("the emission equality witness joins");
         let bare = fsl_package_read::bare::BarePackage::new(&admitted)
             .with_canonical_bytes(unit.emitted.bytes())

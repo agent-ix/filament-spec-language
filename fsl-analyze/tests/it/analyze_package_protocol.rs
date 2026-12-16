@@ -836,8 +836,10 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     let replay_cancel = filament_exact::Cancel::new();
     let replay_package = |payload| {
         replay_protocol_trace_from_package(
-            package_wire.clone(),
-            &packages,
+            fsl_replay::ReplayRequestInput {
+                wire: package_wire.clone(),
+                packages: &packages,
+            },
             HandoffSupply {
                 dependencies: &[],
                 identities: &identities,
@@ -846,9 +848,11 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
             },
             &trace_subject,
             &envelope(payload),
-            None,
-            ReplayLimits::default(),
-            &replay_cancel,
+            fsl_replay::ReplayControls {
+                reference_budget: None,
+                replay_limits: ReplayLimits::default(),
+                cancel: &replay_cancel,
+            },
         )
     };
     assert!(matches!(
@@ -2744,8 +2748,10 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
         let replay_cancel = filament_exact::Cancel::new();
         let replay = |subject: &fsl_replay::ProtocolTraceSubject| {
             fsl_replay::replay_protocol_trace_from_package(
-                wire.clone(),
-                &packages,
+                fsl_replay::ReplayRequestInput {
+                    wire: wire.clone(),
+                    packages: &packages,
+                },
                 fsl_replay::HandoffSupply {
                     dependencies: &[],
                     identities: &identities,
@@ -2755,9 +2761,11 @@ fn package_symbolic_capacity_replay_readmits_the_recorded_binding() {
                 },
                 subject,
                 &envelope,
-                None,
-                fsl_replay::ReplayLimits::default(),
-                &replay_cancel,
+                fsl_replay::ReplayControls {
+                    reference_budget: None,
+                    replay_limits: fsl_replay::ReplayLimits::default(),
+                    cancel: &replay_cancel,
+                },
             )
         };
         assert!(matches!(
@@ -2894,8 +2902,10 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
         let packages = crate::model_intake_support::packages_for_wire(&wire);
         let replay_cancel = filament_exact::Cancel::new();
         let from_package = fsl_replay::replay_protocol_trace_from_package(
-            wire,
-            &packages,
+            fsl_replay::ReplayRequestInput {
+                wire,
+                packages: &packages,
+            },
             fsl_replay::HandoffSupply {
                 dependencies: &[],
                 identities: &identities,
@@ -2904,9 +2914,11 @@ fn protocol_replay_over_an_unbounded_root_requires_a_bound_on_both_routes() {
             },
             &subject,
             &envelope,
-            None,
-            fsl_replay::ReplayLimits::default(),
-            &replay_cancel,
+            fsl_replay::ReplayControls {
+                reference_budget: None,
+                replay_limits: fsl_replay::ReplayLimits::default(),
+                cancel: &replay_cancel,
+            },
         );
         for (route, replayed) in [("source", from_source), ("package", from_package)] {
             let Err(ReplayRefusal::ModelTrace(refusal)) = replayed else {

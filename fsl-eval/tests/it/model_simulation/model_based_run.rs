@@ -1225,7 +1225,7 @@ fn a_model_based_precondition_treats_false_as_a_passing_point() {
         .identity();
     let result = run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         40,
@@ -1262,7 +1262,7 @@ fn a_run_with_only_no_check_point_discards_is_inconclusive_exit_22() {
         .identity();
     let result = run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         20,
@@ -1309,7 +1309,7 @@ fn a_model_based_postcondition_is_checked_on_its_applied_step() {
         .identity();
     let result = run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         40,
@@ -1369,7 +1369,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
         .identity();
     let result = run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         100,
@@ -1383,7 +1383,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
 
     let repeated = run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         100,
@@ -1409,7 +1409,7 @@ fn contract_cases_start_with_ordered_domain_partitions() {
 
     let bounded = run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         100,
@@ -2116,7 +2116,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
         .identity();
     let result = run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         100,
@@ -2172,7 +2172,7 @@ fn jam_postcondition_discards_unrelated_inc_partition_cases() {
         .identity();
     let precondition_result = run_model_based_test(
         &system,
-        &inc_precondition,
+        inc_precondition,
         &sampler(),
         7,
         8,
@@ -2210,7 +2210,7 @@ fn temporal_clause_uses_its_checked_profile_and_model_letters() {
         .expect("the checked temporal clause");
     let result = run_model_based_test(
         &system,
-        &node.identity(),
+        node.identity(),
         &sampler(),
         42,
         1,
@@ -2247,7 +2247,7 @@ fn temporal_clause_reads_captures_from_the_activation_state() {
         .expect("the checked temporal clause");
     let result = run_model_based_test(
         &system,
-        &node.identity(),
+        node.identity(),
         &sampler(),
         42,
         1,
@@ -2278,7 +2278,7 @@ fn temporal_violation_shrinks_and_retains_the_same_clause_failure() {
         .expect("the checked temporal clause");
     let result = run_model_based_test(
         &system,
-        &node.identity(),
+        node.identity(),
         &sampler(),
         42,
         1,
@@ -2337,7 +2337,7 @@ fn every_work_bound_settles_incomplete_or_reports_the_unbounded_result() {
                 .expect("the checked clause");
             run_model_based_test(
                 &system,
-                &identity,
+                identity,
                 &sampler(),
                 7,
                 4,
@@ -2432,7 +2432,7 @@ fn counter_temporal_run(
     let identity = world.package.checked().temporal_clauses()[0].identity();
     run_model_based_test(
         &system,
-        &identity,
+        identity,
         &sampler(),
         7,
         4,
@@ -3069,7 +3069,7 @@ fn a_liveness_clause_is_never_refuted_by_a_trace_cut_at_a_non_terminal_state() {
         .expect("the checked temporal clause");
     let result = run_model_based_test(
         &system,
-        &node.identity(),
+        node.identity(),
         &sampler(),
         7,
         30,
@@ -3127,7 +3127,7 @@ fn a_liveness_clause_false_at_a_terminal_state_is_the_terminal_stutter_lasso() {
         .expect("the checked temporal clause");
     let result = run_model_based_test(
         &system,
-        &node.identity(),
+        node.identity(),
         &sampler(),
         7,
         30,
@@ -3762,7 +3762,7 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
         .identity();
     let discarded = run_model_based_test(
         &system,
-        &disabled,
+        disabled,
         &sampler(),
         7,
         1,
@@ -3794,7 +3794,7 @@ fn no_initial_native_invariant_guard_runs_after_the_refusal_prefix() {
     // Include the deterministic partition prefix and real sampled traces.
     let discarded = run_model_based_test(
         &system,
-        &disabled,
+        disabled,
         &sampler(),
         7,
         100,

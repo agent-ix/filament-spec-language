@@ -334,14 +334,14 @@ pub fn temporal_clock_selection_fields(
     &filament_contract_model::CheckedArtifactRef,
     &fsl_foundation::source::provenance::RawSourceRef,
     fsl_foundation::Span,
-    Option<&Box<str>>,
+    Option<&str>,
 ) {
     (
         &selection.clock,
         &selection.definition,
         &selection.source,
         selection.declaration_span,
-        selection.trace.as_ref(),
+        selection.trace.as_deref(),
     )
 }
 

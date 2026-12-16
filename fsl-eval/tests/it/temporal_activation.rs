@@ -1092,8 +1092,7 @@ fn deliveries_resolve_instances_and_a_contradiction_is_refused_uncharged() {
         &subject,
         &clash,
         &mut meter,
-    )
-    .map(|issued| issued);
+    );
     expect_refusal(refused, "delivery-contradiction");
     assert!(meter.admitted_charges().is_empty());
 }
@@ -1299,8 +1298,7 @@ fn a_regressing_watermark_is_refused_and_the_progress_ledger_is_unchanged() {
         &subject,
         &asked,
         &mut meter,
-    )
-    .map(|issued| issued);
+    );
     expect_refusal(refused, "progress-contradiction");
     assert!(meter.admitted_charges().is_empty());
     let binding = {

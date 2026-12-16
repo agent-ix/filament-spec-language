@@ -1340,7 +1340,7 @@ impl<'a> MonitorSession<'a> {
         let contradiction = |dimension, retained, asserted| {
             Some(ProgressContradiction {
                 dimension,
-                clock: clock.into(),
+                clock,
                 retained,
                 asserted,
             })

@@ -341,7 +341,7 @@ impl World {
                 .collect();
             initial.push(documents.write(
                 &name,
-                &subject.package(),
+                subject.package(),
                 vec![
                     json!({"population": subject.ident(subject.population_name()),
                         "complete": true, "objects": objects}),
@@ -515,7 +515,7 @@ impl AllTrue {
     fn new(subject: Subject, clause: &CheckedTemporalClause) -> Self {
         let evaluator_clause = clause;
         let atoms = translate(
-            &evaluator_clause,
+            evaluator_clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

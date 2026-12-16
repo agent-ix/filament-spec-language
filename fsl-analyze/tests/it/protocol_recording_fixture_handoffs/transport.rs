@@ -136,9 +136,11 @@ fn assess(
             authority: "test".into(),
             identity: "transport-recording".into(),
         },
-        &Default::default(),
-        Some(&selected),
-        None,
+        fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+            compensation_limits: &Default::default(),
+            execution_instance: Some(&selected),
+            workflow_bindings: None,
+        },
         budget,
         cancel,
         NativeJoinLocus {

@@ -9,6 +9,7 @@ use crate::{BarePackage, BareSupply, NativeJoinFailure, ReadEqualityRows};
 use filament_contract_model::{
     AdmittedEqualityReadErrorCode as Code, NativeJoinBudget, NativeJoinChargeKind,
 };
+use fsl_package_base::NativeJoinCause;
 
 fn emission() -> Emission {
     converted_equality::emitted(
@@ -96,7 +97,7 @@ fn producer_and_bytes_equality_share_exact_owner_charges_and_denials() {
             &mut producer,
         )
         .expect_err("one short refuses the native reader after the admitted adapter prefix");
-        let NativeJoinFailure::Equality(native) = failure.native() else {
+        let NativeJoinCause::Equality(native) = failure.native() else {
             panic!("row materialization fits; the actual owner read refuses")
         };
         assert_eq!(native.code, code);
@@ -135,7 +136,7 @@ fn producer_and_bytes_equality_share_exact_owner_charges_and_denials() {
         &mut shared,
     )
     .expect_err("second read spends the same allowance");
-    let NativeJoinFailure::Equality(native) = error.native() else {
+    let NativeJoinCause::Equality(native) = error.native() else {
         panic!("second row prefix fits before the owner denial")
     };
     assert_eq!(native.code, Code::WorkLimit);
@@ -260,7 +261,7 @@ fn bare_admission_retains_equality_and_reports_its_denial_after_projection() {
         let error = BarePackage::new(&admitted)
             .with_supply(supply, &mut budget)
             .expect_err("one short in the measured projection phase");
-        let NativeJoinFailure::Projection(native) = error.native() else {
+        let NativeJoinCause::Projection(native) = error.native() else {
             panic!("the projection phase retains its typed denial: {error:?}")
         };
         let (setting, bound, consumed) = match kind {
@@ -314,7 +315,7 @@ fn bare_admission_retains_equality_and_reports_its_denial_after_projection() {
         let error = BarePackage::new(&admitted)
             .with_supply(supply, &mut budget)
             .expect_err("one short in equality");
-        let NativeJoinFailure::Equality(native) = error.native() else {
+        let NativeJoinCause::Equality(native) = error.native() else {
             panic!(
                 "actual equality cause after identity/type prefix: native={:?}, limit={:?}, \
                  ceilings=({work}, {storage}), consumed={:?}, first_unpaid={:?}, \

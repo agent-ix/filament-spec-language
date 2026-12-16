@@ -16,20 +16,22 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
 
+type ProbabilityCertificateStep<'a, 'subject> = SourcePhase<
+    (
+        &'a ReplayRequest,
+        &'a ModelPackageInput,
+        &'subject ModelTraceSubject,
+        &'a [u8],
+        ProbabilitySourceLimits,
+        &'a Cancel,
+    ),
+    CompiledProbability<'a>,
+>;
+
 /// Bind the replay request to its claim, source bytes and original limits.
 #[implements("FR-201-AC-85", "FR-201-AC-86")]
 pub fn check_probability_certificate<'a>(
-    step: SourcePhase<
-        (
-            &'a ReplayRequest,
-            &'a ModelPackageInput,
-            &ModelTraceSubject,
-            &'a [u8],
-            ProbabilitySourceLimits,
-            &'a Cancel,
-        ),
-        CompiledProbability<'a>,
-    >,
+    step: ProbabilityCertificateStep<'a, '_>,
 ) -> Result<
     ControlFlow<CertificateCheck, ProbabilityPreparation<'a>>,
     ProbabilityCertificateWireError,

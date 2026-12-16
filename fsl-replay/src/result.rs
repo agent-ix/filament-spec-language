@@ -10,6 +10,3 @@ pub use fsl_replay_base::result::{
     SeparatingWitnessRecord, SeparationReason, SeparationRefusal, TemporalDecisive,
     WitnessArmResult, WitnessCheck, WitnessFailure, WitnessSettlement,
 };
-#[cfg(test)]
-#[path = "../../fsl-replay-base/src/result/result_fixtures.rs"]
-pub(crate) mod tests;

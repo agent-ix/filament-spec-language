@@ -11,6 +11,16 @@ use fsl_package_base::TemporalClockSelection;
 use fsl_replay_base::model_check::item::ModelCheckItem;
 use ix_trace_rs::implements;
 
+/// The protocol capacity bounds retained in a certificate request.
+pub struct ProtocolCertificateBounds {
+    /// The request's optional store-buffer bound.
+    pub max_store_buffer: Option<u64>,
+    /// The request's optional message bound.
+    pub max_messages: Option<u64>,
+    /// The request's optional live-instance bound.
+    pub max_live_instances: Option<u64>,
+}
+
 /// Build a protocol certificate request from plain subject data. A source
 /// clause is resolved to its checked-package occurrence; package routes pass
 /// their already resolved occurrence in `claim`.
@@ -24,11 +34,14 @@ pub fn protocol_certificate_request<'a>(
     subject: ProtocolSubject<'a>,
     temporal_clock_selections: &'a [TemporalClockSelection],
     item: ModelCheckItem<'_>,
-    max_store_buffer: Option<u64>,
-    max_messages: Option<u64>,
-    max_live_instances: Option<u64>,
+    bounds: ProtocolCertificateBounds,
     claim: Option<&OccurrenceKey>,
 ) -> Option<fsl_replay_base::certificate::closure::vocabulary::ProtocolCertificateRequest<'a>> {
+    let ProtocolCertificateBounds {
+        max_store_buffer,
+        max_messages,
+        max_live_instances,
+    } = bounds;
     let source_claim = match item {
         ModelCheckItem::Clause { clause, .. } => clause_claim(&subject.model, clause),
         _ => None,

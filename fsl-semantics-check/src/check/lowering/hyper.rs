@@ -315,7 +315,7 @@ impl Lowering<'_> {
             let implementation = BindingValue::Group(GroupTerm::new(Vec::new()));
             let alias = self.text_literal(alias, &at)?;
             execution_terms.push(MemberTerm::binding(
-                variable.clone(),
+                variable,
                 BindingValue::Aggregate(AggregateTerm::new(vec![
                     MemberTerm::binding("alias", BindingValue::Leaf(alias)),
                     MemberTerm::binding(

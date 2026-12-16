@@ -20,6 +20,9 @@ use super::{
     PlanLengths, PlanLimit, PlanSearchLimits, PlanStopCause, Search,
 };
 
+type CertificateResult<S, E, T> = Result<Certificate<S>, PlanStopCause<E, T>>;
+type PotentialResult<E, T> = Result<Vec<Option<Rational>>, PlanStopCause<E, T>>;
+
 /// Checker adapter bound to the checked package, synthesis declaration and
 /// caller-selected independent checker. Only accounting is shared with search.
 pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
@@ -248,7 +251,7 @@ pub(crate) fn transport<R, O: PlanOperations<R>>(
         PlanCertificateCheckConfig, PlanCertificateEntry, PlanCertificateTransport,
     };
 
-    let step = |step: O::Step| ops.into_certificate_step(step);
+    let step = |step: O::Step| ops.certificate_step(step);
 
     PlanCertificateTransport {
         kind: certificate.kind,
@@ -311,7 +314,7 @@ pub(crate) fn transport<R, O: PlanOperations<R>>(
 pub(crate) fn write<R, O: PlanOperations<R>>(
     search: &mut Search<'_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
     kind: CertificateKind,
-) -> Result<Certificate<O::Step>, PlanStopCause<O::Stop, O::Retained>> {
+) -> CertificateResult<O::Step, O::Stop, O::Retained> {
     let deepest = search
         .nodes
         .iter()
@@ -390,7 +393,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
 /// reachable within the length bound.
 fn potentials<R, O: PlanOperations<R>>(
     search: &mut Search<'_, '_, R, O, impl PlanCertificateChecker<O::Stop, O::Retained>>,
-) -> Result<Vec<Option<Rational>>, PlanStopCause<O::Stop, O::Retained>> {
+) -> PotentialResult<O::Stop, O::Retained> {
     let mut pi: Vec<Option<Rational>> = vec![None; search.nodes.len()];
     let deepest = search
         .nodes

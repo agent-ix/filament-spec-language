@@ -10,11 +10,11 @@
 //! reference literals of the clause are bound per component and must agree
 //! across the components that declare their type.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::hyper::CheckedHyperClause;
-use filament_checked::model::temporal::FormulaNodeId;
+use filament_checked::model::temporal::{FormulaNodeId, TemporalProfile};
 use filament_eval::CallFailure;
 use filament_exact::{EffectiveId, Meter, ObjectReference, Value};
 use filament_semantic_value::catalog::InternalFault;
@@ -61,6 +61,7 @@ pub(crate) struct ReplayLetters<'r, 'p, 's> {
     /// For each atom slot, the populations of its component that overlap the
     /// type of its object parameter.
     overlapping: Vec<BTreeSet<DeclarationKey>>,
+    package_components: BTreeMap<usize, Vec<usize>>,
 }
 
 fn broken(cause: &'static str) -> AtomStop {
@@ -93,8 +94,11 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
                     .map_err(|refusal| LettersRefusal::Bindings(format!("{refusal:?}")))?,
             );
         }
+        let mut package_components = BTreeMap::new();
+        let components = (clause.profile() == TemporalProfile::EventPositionFalseExtension)
+            .then_some(&mut package_components);
         let literals = evaluator
-            .hyper_reference_literals(clause)
+            .hyper_reference_literals(clause, components)
             .map_err(|refusal| LettersRefusal::Bindings(format!("{refusal:?}")))?;
         for (object_type, identity) in &literals {
             let mut first: Option<(usize, String)> = None;
@@ -155,6 +159,7 @@ impl<'r, 'p, 's> ReplayLetters<'r, 'p, 's> {
             systems,
             bindings,
             overlapping,
+            package_components,
         })
     }
 
@@ -305,6 +310,13 @@ impl ReplayLetters<'_, '_, '_> {
 }
 
 impl fsl_eval::hyper::HyperLetters for ReplayLetters<'_, '_, '_> {
+    #[implements("FR-173-AC-6", "FR-940-AC-17")]
+    fn package_atom_components(&self, atom: FormulaNodeId) -> Option<&[usize]> {
+        self.package_components
+            .get(&atom.index())
+            .map(Vec::as_slice)
+    }
+
     fn atom(
         &self,
         atom: FormulaNodeId,
@@ -325,7 +337,6 @@ mod tests {
     use fsl_eval::simulation::model::{
         ExpansionLimits, ModelCheckInput, ModelSimulationRequest, PopulationUniverse,
     };
-    use fsl_eval::simulation::TransitionSystem;
     use fsl_model_intake::package_input;
     use fsl_package_base::EmitLimits;
     use fsl_semantics::model::accounting::ModelNormalizationLimits;

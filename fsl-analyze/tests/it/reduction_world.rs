@@ -941,7 +941,7 @@ impl Letters {
     fn new(world: &World, index: usize, atoms: Vec<Atom>) -> Self {
         let clause = &world.extra.clauses[index];
         let holds = translate(
-            &clause,
+            clause,
             1 << 20,
             filament_exact::Meter::new(fsl_replay::spine::default_accounting(u64::MAX)),
         )

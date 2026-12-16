@@ -61,13 +61,14 @@ fn relationship(name: &str) -> DomainPackageRecord {
         role: None,
         multiplicity: None,
     };
-    DomainPackageRecord::Relationship(RelationshipRecord {
-        key: key(name),
-        declared_at: None,
-        source: end("Peer"),
-        target: end("Node"),
-        direction: RelationshipDirection::SourceToTarget,
-    })
+    DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+        key(name),
+        None,
+        end("Peer"),
+        end("Node"),
+        RelationshipDirection::SourceToTarget,
+        false,
+    ))
 }
 
 /// Fixture P's additions to fixture R.
@@ -163,21 +164,22 @@ fn connection_extra() -> Vec<DomainPackageRecord> {
             direction: Some(PortDirection::In),
             multiplicity: one,
         }),
-        DomainPackageRecord::Relationship(RelationshipRecord {
-            key: key("link"),
-            declared_at: None,
-            source: RelationshipEnd {
+        DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+            key("link"),
+            None,
+            RelationshipEnd {
                 type_identity: key("pump_out"),
                 role: None,
                 multiplicity: Some(one),
             },
-            target: RelationshipEnd {
+            RelationshipEnd {
                 type_identity: key("tank_in"),
                 role: None,
                 multiplicity: Some(one),
             },
-            direction: RelationshipDirection::SourceToTarget,
-        }),
+            RelationshipDirection::SourceToTarget,
+            false,
+        )),
     ]);
     records
 }

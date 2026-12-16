@@ -44,10 +44,10 @@ impl Lowering<'_> {
         for row in refinement.populations() {
             rows.populations.push(KeyedPopulationRow {
                 abstract_population: self.located(location, |this| {
-                    this.population_reference_node(&row.abstract_population(), location)
+                    this.population_reference_node(row.abstract_population(), location)
                 })?,
                 concrete_population: self.located(location, |this| {
-                    this.population_reference_node(&row.concrete_population(), location)
+                    this.population_reference_node(row.concrete_population(), location)
                 })?,
             });
         }

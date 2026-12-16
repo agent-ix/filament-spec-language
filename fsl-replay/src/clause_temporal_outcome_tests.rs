@@ -1,12 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole temporal monitor assertions above clause and outcome owners.
-use super::*;
 use crate::temporal_input_fixture::{
-    assert_undecided, assert_temporal_metadata, finite, ghost, lasso, outcome, report, timestamped, timestamped_named,
-    timestamped_with, Unit,
+    assert_undecided, assert_temporal_metadata, finite, ghost, lasso, outcome, report, timestamped, Unit,
 };
 use filament_semantic_value::catalog::Category;
-use fsl_foundation::diagnostic::Code;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::TemporalVerdict;
@@ -469,6 +466,25 @@ fn valid_temporal_reports_have_no_witness_item_member() {
     }
 }
 
+/// `Decisive`: FR-283-AC-10's `forall` over a collection, built inside
+/// the atom from `c.value`, and `Plain`, an atom no quantifier decides,
+/// each activated at every position under the bounded profile.
+fn decisive_finite(name: &str, values: &[i64]) -> fsl_replay_spine::spine::ClauseRunRequest {
+    crate::temporal_fixture::request_from_source(
+        "profile t = \"filament.temporal.event-position.false-extension/v1\";\n",
+        "function ints using v(xs: Sequence<Integer>[0, 3]): Sequence<Integer>[0, 3] \
+                 pure { xs }\n\
+                 temporal Decisive using t over (c: Counters::Counter) clock \"model-steps\" \
+                 on each (q: Counters::Counter) \
+                 { always[0,0] holds(forall(n in ints(sequence[3, c.value, 5]): n > 0)) }\n\
+                 temporal Plain using t over (c: Counters::Counter) clock \"model-steps\" \
+                 on each (q: Counters::Counter) { always[0,0] holds(c.value > 0) }\n",
+        false,
+        |labels| crate::temporal_input_fixture::finite_selection(name, labels),
+        values,
+    )
+}
+
 /// FR-330-AC-12: a temporal violation carries `decisive` beside its
 /// counterexample. Over a
 /// three-position trace whose position-2 collection is 3, 0, 5, the `forall`
@@ -481,7 +497,7 @@ fn valid_temporal_reports_have_no_witness_item_member() {
 #[test]
 fn a_temporal_violation_carries_its_decisive_information() {
     use crate::{ValuePathStep, ValuePathSubject};
-    let forall = report(finite(Unit::Decisive, "Decisive", &[1, 1, 0]));
+    let forall = report(decisive_finite("Decisive", &[1, 1, 0]));
     match outcome(&forall) {
         TemporalVerdict::Violated { at: actual_at } => {
             assert_eq!(actual_at, &(2));
@@ -536,7 +552,7 @@ fn a_temporal_violation_carries_its_decisive_information() {
     );
     assert!(item["decisive"].get("element").is_some());
 
-    let plain = report(finite(Unit::Decisive, "Plain", &[1, 1, 0]));
+    let plain = report(decisive_finite("Plain", &[1, 1, 0]));
     match outcome(&plain) {
         TemporalVerdict::Violated { at: actual_at } => {
             assert_eq!(actual_at, &(2));
@@ -568,7 +584,7 @@ fn a_temporal_violation_carries_its_decisive_information() {
         serde_json::json!([])
     );
 
-    let held = report(finite(Unit::Decisive, "Decisive", &[1, 1, 1]));
+    let held = report(decisive_finite("Decisive", &[1, 1, 1]));
     assert!(matches!(outcome(&held), TemporalVerdict::Holds));
     assert!(held.decisive.is_none());
     assert!(item_json("Decisive", &held).get("decisive").is_none());

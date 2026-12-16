@@ -377,41 +377,38 @@ pub fn check_fences<W: super::SourceWriter>(
                     _ => None,
                 };
                 let diagnostic_spans = match refusal {
-                    Some(refusal) => match refusal {
-                        CompileRefusal::Check { refusals } => refusals
-                            .iter()
-                            .map(|refusal| {
-                                let cause = refusal
-                                    .type_invariant_cause()
-                                    .unwrap_or_else(|| refusal.cause.as_ref());
-                                if let fsl_semantics::check::CheckCause::MissingQualifiedName(
-                                    name,
-                                ) = cause
+                    Some(CompileRefusal::Check { refusals }) => refusals
+                        .iter()
+                        .map(|refusal| {
+                            let cause = refusal
+                                .type_invariant_cause()
+                                .unwrap_or_else(|| refusal.cause.as_ref());
+                            if let fsl_semantics::check::CheckCause::MissingQualifiedName(
+                                name,
+                            ) = cause
+                            {
+                                if name.span.start >= CLAUSE_TEXT_OFFSET {
+                                    return Some(name.span);
+                                }
+                            }
+                            let mut span = clause.spans.body.span_at(&refusal.location)?;
+                            if let fsl_semantics::check::CheckCause::MissingName(name) = cause {
+                                let start = span.start.checked_sub(CLAUSE_TEXT_OFFSET)?;
+                                let end = span.end.checked_sub(CLAUSE_TEXT_OFFSET)?;
+                                if body
+                                    .text()
+                                    .get(start..end)
+                                    .and_then(|text| text.strip_prefix(name))
+                                    .is_some_and(|rest| rest.trim_start().starts_with("::"))
                                 {
-                                    if name.span.start >= CLAUSE_TEXT_OFFSET {
-                                        return Some(name.span);
-                                    }
+                                    span.end =
+                                        span.start.checked_add(name.len()).unwrap_or(span.end);
                                 }
-                                let mut span = clause.spans.body.span_at(&refusal.location)?;
-                                if let fsl_semantics::check::CheckCause::MissingName(name) = cause {
-                                    let start = span.start.checked_sub(CLAUSE_TEXT_OFFSET)?;
-                                    let end = span.end.checked_sub(CLAUSE_TEXT_OFFSET)?;
-                                    if body
-                                        .text()
-                                        .get(start..end)
-                                        .and_then(|text| text.strip_prefix(name))
-                                        .is_some_and(|rest| rest.trim_start().starts_with("::"))
-                                    {
-                                        span.end =
-                                            span.start.checked_add(name.len()).unwrap_or(span.end);
-                                    }
-                                }
-                                Some(span)
-                            })
-                            .collect(),
-                        _ => Vec::new(),
-                    },
-                    None => Vec::new(),
+                            }
+                            Some(span)
+                        })
+                        .collect(),
+                    _ => Vec::new(),
                 };
                 report.fences.push(result_for_failure(
                     report.fences.len(),

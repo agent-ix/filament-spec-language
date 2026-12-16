@@ -681,7 +681,7 @@ impl RequirementRecord {
     /// The record of a model-level claim keyed by its own claim node
     /// (FR-195 "Requirement record", as FR-165 writes a state-graph claim's):
     /// `requirements` (for a probabilistic claim,
-    /// [`ClaimDraft::requirements`](super::ClaimDraft::requirements)),
+    /// [`probabilistic_claim_requirements`](super::probabilistic::probabilistic_claim_requirements)),
     /// the `Boolean` result bound at the type node `boolean`, no direct
     /// conversion context, an empty path condition and no owner.
     pub fn model_claim(requirements: Requirements, boolean: NodeKey) -> Self {

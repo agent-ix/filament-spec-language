@@ -219,6 +219,7 @@ pub(crate) fn effective_matches_node(
     Ok(equal)
 }
 
+#[cfg(test)]
 #[implements("FSpec-FR-331-AC-87")]
 pub(crate) fn effective_nodes_equal(
     left: NodeRef<'_>,

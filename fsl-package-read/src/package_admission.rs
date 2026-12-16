@@ -124,24 +124,6 @@ pub enum PackageAdmissionReaderFailure {
     HostAllocationFailed(filament_contract_model::CheckedPackageHostAllocationFailed),
 }
 
-/// Read `bytes` as a `filament.checked-package/v2` artifact, with `documents`
-/// (domain package documents by their declared identity) as the evidence its
-/// model selections are read against.
-///
-/// # Errors
-///
-/// [`PackageAdmissionRefusal`] for bytes the reader refuses, an unsupplied
-/// selected domain package, a supplied document its selection does not admit,
-/// or a read ceiling reached.
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) fn admit_checked_package_from_map(
-    bytes: &[u8],
-    documents: &BTreeMap<String, Vec<u8>>,
-    limits: V2ReadLimits,
-) -> Result<CheckedPackageV2, PackageAdmissionRefusal> {
-    admit_checked_package_with_dependencies_from_map(bytes, documents, &BTreeMap::new(), limits)
-}
-
 /// Admit a package with authenticated direct library artifacts. The strict
 /// reader verifies the supplied identities and retains their shared closure.
 ///

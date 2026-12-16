@@ -31,7 +31,7 @@ fn potential_enabled_retains_later_mixed_draws_until_positive_selection<
     for reset in [false, true] {
         let (request, claim, _) = scenario.fixture(usize::from(reset));
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let initial = timed
             .initial()
             .expect("the fixture initial domain constructs")
@@ -139,7 +139,7 @@ fn potential_enabled_zero_suppressed_or_unselected_mixed_identity_can_be_disable
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -226,7 +226,7 @@ fn potential_enabled_preserves_two_native_posts_and_selected_workload_refuses_th
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -289,7 +289,7 @@ fn potential_enabled_and_selected_validation_preserve_original_stop_prefixes<
         for case in 0..3 {
             let (request, claim, _) = scenario.fixture(usize::from(potential) * 3 + case);
             let system = ModelSystem::new(request).expect("the system admits");
-            let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+            let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
             let initial = timed
                 .initial()
                 .expect("the fixture initial domain constructs")

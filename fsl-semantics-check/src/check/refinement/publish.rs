@@ -187,7 +187,7 @@ impl RefinementDraft {
             package_name,
             declaration_span,
             requirement,
-            simulation,
+            simulation: _simulation,
             simulations,
         } = self;
         let mut rows = Rows::default();
@@ -256,7 +256,6 @@ impl RefinementDraft {
             package_name,
             declaration_span,
             requirement,
-            simulation,
             simulations,
             rows: rows.facts,
             steps: step_facts,

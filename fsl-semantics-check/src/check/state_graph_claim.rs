@@ -99,11 +99,6 @@ pub(crate) struct StateGraphClaimDraft {
 }
 
 impl StateGraphClaimDraft {
-    /// The declared claim name.
-    pub(crate) fn name(&self) -> &str {
-        &self.name
-    }
-
     /// The `over` binding: `Some` when written, `None` when absent.
     pub(crate) fn over(&self) -> Option<&OverParameter> {
         self.over.as_ref()
@@ -121,7 +116,7 @@ impl StateGraphClaimDraft {
 
     /// The name each slot of the `from` (or `unique path` `X`) body was
     /// bound under; empty for a constant `true` or an absent `from`.
-    pub(crate) fn from_slot_names(&self) -> &[String] {
+    pub(crate) fn source_slot_names(&self) -> &[String] {
         &self.from.slot_names
     }
 

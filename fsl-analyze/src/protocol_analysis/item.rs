@@ -9,6 +9,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_contract_model::CheckedPackageV2;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_engine_protocol::protocol_analysis::finite_replay::FiniteReplayEvaluationError;
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::{BackendId, Code, RequestIndex};
 use fsl_replay::protocol_analysis::SettleProtocolAnalysis as _;
@@ -27,7 +28,7 @@ use super::{
     RealizabilityRefusal, RealizabilityRequest,
 };
 use crate::analyze::{
-    AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, ReplayShape, SourceProvision, SubjectBinding,
+    AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SourceProvision, SubjectBinding,
 };
 
 /// Select the finite replay engine's domain limits from the wider analyze
@@ -97,7 +98,7 @@ fn finite_replay_report_fault(
                 failure.as_ref()
             {
                 if record.catalog == fsl_foundation::diagnostic::ALLOCATION_FAILED {
-                    return crate::analyze::document::effect_decision::allocation_report(&record);
+                    return crate::analyze::document::effect_decision::allocation_report(record);
                 }
             }
             EngineReport::Refused(crate::analyze::admission(&failure))
@@ -365,11 +366,7 @@ pub(crate) struct FiniteReplayMaterializer<'a> {
     pub(crate) source_observation: Option<&'a fsl_semantics::model::observation::DocumentRef>,
 }
 
-/// Project the native result only after the engine checks its consuming letters.
-#[implements("FR-941-AC-4")]
-pub(super) fn finite_replay_evaluation(
-    evaluated: Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>,
-) -> Result<
+type FiniteReplayProjection = Result<
     Result<
         (
             Result<fsl_eval::temporal::TemporalOutcome, fsl_eval::temporal::TemporalRefusal>,
@@ -377,9 +374,15 @@ pub(super) fn finite_replay_evaluation(
         ),
         fsl_eval::simulation::ExpansionStop,
     >,
-    (),
-> {
-    match evaluated.map_err(|_| ())? {
+    FiniteReplayEvaluationError,
+>;
+
+/// Project the native result only after the engine checks its consuming letters.
+#[implements("FR-941-AC-4")]
+pub(super) fn finite_replay_evaluation(
+    evaluated: Result<fsl_replay::ProtocolTraceEnd, fsl_replay::ReplayRefusal>,
+) -> FiniteReplayProjection {
+    match evaluated.map_err(|_| FiniteReplayEvaluationError::NativeReplayRefused)? {
         fsl_replay::ProtocolTraceEnd::Evaluated(run) => Ok(Ok((run.outcome, run.undefined))),
         fsl_replay::ProtocolTraceEnd::Stopped(stop) => Ok(Err(stop)),
     }

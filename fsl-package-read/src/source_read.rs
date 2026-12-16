@@ -8,10 +8,10 @@ use std::sync::Arc;
 use filament_contract_model::{CheckedPackageEvidence, CheckedPackageV2};
 use filament_exact::NodeKey;
 use filament_semantic_value::catalog::InternalFault;
-use fsl_foundation::diagnostic::{Code, StageFailure, Staged};
+use fsl_foundation::diagnostic::{StageFailure, Staged};
 use fsl_foundation::source::provenance::PackageSourceMap;
 use fsl_package_base::wire_id::WireIdError;
-use fsl_package_base::{Emission, EmitLimits, EmitRefusal, TemporalClockSelection};
+use fsl_package_base::{Emission, EmitLimits, TemporalClockSelection};
 #[cfg(all(test, not(feature = "test-support")))]
 #[path = "read/test_support.rs"]
 pub(crate) mod tests;
@@ -24,23 +24,11 @@ pub use crate::internal::read::{
     emitted_hyper_identity, emitted_hyper_wrapper, emitted_state_graph_identity, hyper_wrappers,
     raw_source_ref, read_checked_package_v2_at, source_region, wire_graph, wire_graph_with, V2Read,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub(crate) use crate::internal::read::{
-    read_checked_package_v2, read_v2, reset_wire_graph_build_count, strict_read_count,
-    wire_graph_build_count, Read,
-};
+pub(crate) use crate::read::V2ReadLimits;
 pub(crate) use crate::read::{
-    checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
-    resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
-    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
-    ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
-    HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
-    SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
-    TimedModelError, TimedModelNodes, TimedNodeMetadata, UnsupportedWire, UrgencyNode,
-    V2ReadLimits, V2ReadRefusal,
+    AdmittedPackages, CheckedClockPlace, ImportViewRefusal, TimedModelError,
 };
-use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
+use fsl_semantics::library::{ImportView, LibraryName};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
@@ -71,8 +59,7 @@ pub(crate) use hybrid::value_type_of as hybrid_value_type_of;
 #[doc(hidden)]
 pub use hybrid::value_type_of as hybrid_value_type_of;
 pub(crate) use hybrid::{
-    decimal_range_type_using, decimal_range_type_with_native, float_rounding_type_using,
-    float_rounding_type_with_native,
+    decimal_range_type_using, decimal_range_type_with_native, float_rounding_type_with_native,
 };
 pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
 mod terminal;
@@ -95,17 +82,6 @@ pub type ClockPlaces = std::collections::BTreeMap<
     filament_contract_model::CheckedNodeId,
     Result<CheckedClockPlace, TimedModelError>,
 >;
-
-/// Borrow an admitted compound unit's original scalar parts under the
-/// optional reader preparation budget.
-pub(crate) fn compound_unit_using(
-    package: &CheckedPackageV2,
-    id: &filament_contract_model::CheckedNodeId,
-    graph: &fsl_package_base::wire_id::WireGraph,
-    caller: Option<&dyn crate::reader_protocol_projection::ReaderProvision>,
-) -> Result<Option<filament_exact::UnitId>, crate::reader_protocol_projection::TypeError> {
-    compound_unit_with_native(package, id, graph, caller, None)
-}
 
 #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
 pub(crate) fn compound_unit_with_native(

@@ -36,7 +36,6 @@ use filament_exact::{
     DecimalType, EffectiveId, Identifier, IllTypedCause, Integer, IntegerInterval, Meter, NodeKey,
     Quantity, Rational, RationalDomain, RoundingMode, UnitId, Value, ValueType,
 };
-use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::fairness::{
     FairnessConstraint, FairnessGranularity, FairnessKind, FairnessOperation,
 };
@@ -54,7 +53,6 @@ use fsl_forms::{
     MeasureWindowForm, ProbabilisticBody, ProbabilisticForm, SchedulerForm, TemporalFormulaForm,
     TemporalNodeForm, TemporalOperatorForm, WeightingForm,
 };
-use fsl_foundation::bound::DomainKind;
 use fsl_foundation::Span;
 use ix_trace_rs::implements;
 
@@ -71,9 +69,6 @@ use super::model::{literal, site_location, Pass, Site};
 use super::{exact, exact_refusal, refusal, ProbabilisticCause, TimeTypeMismatchReason};
 use crate::check::observations_of;
 use crate::family::CheckContext;
-use crate::family::{ClaimEvidence, ClaimExtent, Requirements};
-use filament_checked::model::capability::Capability;
-use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::temporal::CheckedInterval;
@@ -306,10 +301,10 @@ impl PredicateDraft {
     }
 }
 
-/// Test support for the sampled route's clock-reading readers (FSpec FR-420
-/// "Windows on an idle tail"): copies of checked claims, and clock-reading
-/// predicates built from checked data predicates and FR-230 clock
-/// constraints. No production route builds one this way.
+// Test support for the sampled route's clock-reading readers (FSpec FR-420
+// "Windows on an idle tail"): copies of checked claims, and clock-reading
+// predicates built from checked data predicates and FR-230 clock
+// constraints. No production route builds one this way.
 
 impl StatePredicate for PredicateDraft {
     fn body(&self) -> Option<CheckedNode<'_>> {
@@ -2854,9 +2849,9 @@ impl Pass<'_, '_> {
                 node_bytes(
                     b"confidence",
                     &[
-                        rational_bytes(&confidence.alpha()),
-                        rational_bytes(&confidence.beta()),
-                        rational_bytes(&confidence.indifference()),
+                        rational_bytes(confidence.alpha()),
+                        rational_bytes(confidence.beta()),
+                        rational_bytes(confidence.indifference()),
                     ],
                 )
             },
@@ -3085,10 +3080,10 @@ impl Pass<'_, '_> {
                     ),
                     EventDraft::Compare { measure, bound } => node_bytes(
                         b"compare",
-                        &[self.measure_bytes(subject, measure)?, bound_bytes(&bound)],
+                        &[self.measure_bytes(subject, measure)?, bound_bytes(bound)],
                     ),
                 };
-                node_bytes(b"probability", &[bound_bytes(&bound), event])
+                node_bytes(b"probability", &[bound_bytes(bound), event])
             }
             ProbFormDraft::Quantile {
                 q,
@@ -3099,12 +3094,12 @@ impl Pass<'_, '_> {
                 &[
                     rational_bytes(q),
                     self.measure_bytes(subject, measure)?,
-                    bound_bytes(&threshold),
+                    bound_bytes(threshold),
                 ],
             ),
             ProbFormDraft::MeanOfFraction { bound, fraction } => node_bytes(
                 b"mean-of-fraction",
-                &[bound_bytes(&bound), self.fraction_bytes(subject, fraction)?],
+                &[bound_bytes(bound), self.fraction_bytes(subject, fraction)?],
             ),
             ProbFormDraft::LongRunFraction {
                 bound,
@@ -3113,7 +3108,7 @@ impl Pass<'_, '_> {
             } => node_bytes(
                 b"long-run-fraction",
                 &[
-                    bound_bytes(&bound),
+                    bound_bytes(bound),
                     predicate.normal_form_bytes()?,
                     self.weight_bytes(subject, weight.as_ref()),
                 ],
@@ -3131,7 +3126,7 @@ impl Pass<'_, '_> {
                         node_bytes(b"always", &[target.normal_form_bytes()?])
                     }
                 };
-                node_bytes(b"reach", &[bound_bytes(&bound), target])
+                node_bytes(b"reach", &[bound_bytes(bound), target])
             }
             ProbFormDraft::ExpectedReward {
                 bound,
@@ -3140,14 +3135,14 @@ impl Pass<'_, '_> {
             } => node_bytes(
                 b"expected-reward",
                 &[
-                    bound_bytes(&bound),
+                    bound_bytes(bound),
                     self.reward_bytes(subject, reward),
                     until.normal_form_bytes()?,
                 ],
             ),
             ProbFormDraft::MeanTime { bound, until } => node_bytes(
                 b"mean-time",
-                &[bound_bytes(&bound), until.normal_form_bytes()?],
+                &[bound_bytes(bound), until.normal_form_bytes()?],
             ),
         })
     }

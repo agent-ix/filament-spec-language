@@ -1665,23 +1665,22 @@ fn supply_on<'p>(
             budget,
         )
         .map_err(|failure| match failure.native() {
-            fsl_package::NativeJoinFailure::Projection(error) => (**error).clone(),
-            fsl_package::NativeJoinFailure::Equality(error) => {
+            fsl_package::NativeJoinCause::Projection(error) => error.clone(),
+            fsl_package::NativeJoinCause::Equality(error) => {
                 panic!("identity-only fixture has no equality read: {error:?}")
             }
-            fsl_package::NativeJoinFailure::Rows(error) => {
+            fsl_package::NativeJoinCause::Rows(error) => {
                 panic!("retained identity-only supply performs no producer row copy: {error:?}")
             }
-            fsl_package::NativeJoinFailure::SourceEnum(error) => {
+            fsl_package::NativeJoinCause::SourceEnum(error) => {
                 panic!("identity-only fixture has no enum catalog defect: {error:?}")
             }
-            fsl_package::NativeJoinFailure::UnitDefinitions { .. } => {
+            fsl_package::NativeJoinCause::UnitDefinitions { .. } => {
                 panic!("identity-only fixture has no unit rows")
             }
-            fsl_package::NativeJoinFailure::PopulationCatalog { .. } => {
+            fsl_package::NativeJoinCause::PopulationCatalog { .. } => {
                 panic!("identity-only fixture selects no model population")
             }
-            fsl_package::NativeJoinFailure::Limit(_) => unreachable!("native unwraps the envelope"),
         })
 }
 
@@ -2011,7 +2010,7 @@ fn the_view_the_constructors_and_the_writer_refuse_a_budget_one_short() {
             match construct(&mut one_short) {
                 Err(PackageMismatch::Exhausted(denial)) => {
                     assert!(
-                        matches!(denial.native(), fsl_package::NativeJoinFailure::Projection(native) if native.code == code)
+                        matches!(denial.native(), fsl_package::NativeJoinCause::Projection(native) if native.code == code)
                     );
                     assert!(denial.limit().is_some());
                 }
@@ -2234,7 +2233,7 @@ fn the_writer_refuses_native_join_limits_that_cannot_pay_for_the_identity_join()
 fn opaque_caller_budgets_preserve_original_bounds_after_prior_joins() {
     use filament_contract_model::{ExactTypeProjectionErrorCode as Code, NativeJoinBudget};
     use fsl_eval::temporal::evidence::{EvidencePackage, PackageMismatch};
-    use fsl_package::{NativeJoinFailure, NativeJoinLimits};
+    use fsl_package::{NativeJoinCause, NativeJoinFailure, NativeJoinLimits};
     let built = record_capture();
     let read = built.read(&built.emission);
     let (rows, _) = record_rows(&read);
@@ -2296,7 +2295,7 @@ fn opaque_caller_budgets_preserve_original_bounds_after_prior_joins() {
             let mut budget = NativeJoinBudget::new(work, storage);
             construct(&mut budget).expect("first join precharges the caller budget");
             let error = construct(&mut budget).expect_err("second join is one unit short");
-            let NativeJoinFailure::Projection(native) = error.native() else {
+            let NativeJoinCause::Projection(native) = error.native() else {
                 panic!("identity fixture must preserve the native projection refusal");
             };
             assert_eq!(native.code, code);

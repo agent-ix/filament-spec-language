@@ -499,10 +499,6 @@ impl DeliveryIdentity {
     pub fn index(&self) -> u64 {
         self.index
     }
-
-    pub(crate) fn enc(&self) -> Enc {
-        projected_enc(self)
-    }
 }
 
 /// The occurrence that established one business effect (FSpec FR-226 and

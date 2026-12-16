@@ -100,7 +100,7 @@ impl HyperClauseMetadata {
 /// provider hyper clause.
 pub fn hyper_clause_metadata(
     clause: &filament_checked::model::hyper::CheckedHyperClause,
-    facts: &crate::check::source_facts::HyperClauseFacts,
+    _facts: &crate::check::source_facts::HyperClauseFacts,
     node: &filament_exact::NodeKey,
 ) -> HyperClauseMetadata {
     HyperClauseMetadata {

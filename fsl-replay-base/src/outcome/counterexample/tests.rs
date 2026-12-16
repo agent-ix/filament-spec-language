@@ -139,9 +139,11 @@ fn owned_protocol_step_polls_after_invalid_post_state() {
     let result = read_protocol_step_owned_with_budget(
         json!({"transition":{"type":"protocol-transition"}, "post_state":{}}),
         "/prefix/0".to_owned(),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut budget,
-        &cancel,
+        ProtocolStepReadContext {
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget: &mut budget,
+            cancel: &cancel,
+        },
         &mut work,
         &mut join,
         &mut || {
@@ -186,9 +188,11 @@ fn owned_protocol_step_charges_remaining_members_after_transition_removal() {
             "post_state":{"key":"WzAsW11d"}
         }),
         "/prefix/0".to_owned(),
-        filament_semantic_value::identity_limits::IdentityLimits::default(),
-        &mut budget,
-        &cancel,
+        ProtocolStepReadContext {
+            identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
+            budget: &mut budget,
+            cancel: &cancel,
+        },
         &mut work,
         &mut join,
         &mut || Ok::<_, crate::NativeProtocolPrefixRefusal>(()),
@@ -222,9 +226,11 @@ fn owned_protocol_step_preserves_cancellation_cause_on_final_poll() {
                 "post_state":{"key":"WzAsW11d"}
             }),
             "/prefix/0".to_owned(),
-            filament_semantic_value::identity_limits::IdentityLimits::default(),
-            &mut budget,
-            &cancel,
+            ProtocolStepReadContext {
+                identity: filament_semantic_value::identity_limits::IdentityLimits::default(),
+                budget: &mut budget,
+                cancel: &cancel,
+            },
             &mut work,
             &mut join,
             &mut || {

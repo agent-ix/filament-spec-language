@@ -123,11 +123,11 @@ pub enum SubsystemBoundKind {
 /// Internal operations on [`SubsystemBoundKind`] used by higher replay layers.
 #[doc(hidden)]
 pub trait SubsystemBoundKindExt: Sized {
-    fn as_str(self) -> &'static str;
+    fn as_str(&self) -> &'static str;
 }
 
 impl SubsystemBoundKindExt for SubsystemBoundKind {
-    fn as_str(self) -> &'static str {
+    fn as_str(&self) -> &'static str {
         match self {
             Self::Lower => "lower",
             Self::Upper => "upper",

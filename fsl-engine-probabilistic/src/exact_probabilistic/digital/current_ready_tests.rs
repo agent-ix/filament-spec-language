@@ -38,7 +38,7 @@ fn current_ready_zero_and_unit_keep_two_original_a_denominators_after_a_native_p
     for admitted in [false, true] {
         let (request, claim, _) = scenario.fixture(usize::from(admitted));
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let initial = timed
             .initial()
             .expect("the fixture initial domain constructs")
@@ -129,7 +129,7 @@ fn current_ready_positive_exhaustion_and_native_disable_reenable_preserve_due_or
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -225,7 +225,7 @@ fn current_ready_rejects_enabled_foreign_parameter_identity_of_the_same_operatio
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -274,7 +274,7 @@ fn current_ready_preserves_original_storage_work_and_first_cancel_prefixes<
     for case in 0..3 {
         let (request, claim, _) = scenario.fixture(case);
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let initial = timed
             .initial()
             .expect("the fixture initial domain constructs")

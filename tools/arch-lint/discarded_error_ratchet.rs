@@ -461,13 +461,13 @@ mod tests {
         let mut counter = Counter::default();
         counter.visit_file(&file);
         assert_eq!(counter.discarded, 2);
-        assert!(is_test_code(&vec![
+        assert!(is_test_code(&[
             syn::parse_quote!(#[cfg(all(test, feature = "extra"))])
         ]));
-        assert!(!is_test_code(&vec![
+        assert!(!is_test_code(&[
             syn::parse_quote!(#[cfg(any(test, feature = "test-support"))])
         ]));
-        assert!(is_test_code(&vec![syn::parse_quote!(#[test])]));
+        assert!(is_test_code(&[syn::parse_quote!(#[test])]));
     }
 
     #[trace("FR-090-AC-28")]

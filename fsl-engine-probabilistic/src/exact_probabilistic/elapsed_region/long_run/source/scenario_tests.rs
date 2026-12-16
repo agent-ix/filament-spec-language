@@ -30,9 +30,9 @@ fn exercise_known_intern<'model, S: Scenario<'model>>(
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
@@ -605,9 +605,9 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("the original delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
@@ -824,8 +824,9 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
         .err()
         .expect("the actual partial current law is not Markov");
     assert!(
-        matches!(strict, Error::Product(ProductRefusal::NotMarkov(cause))
-            if cause.post_states == 0 && matches!(cause.random.as_slice(), [Value::Boolean(false)]))
+        matches!(strict, Error::Product(error)
+            if matches!(error.as_ref(), ProductRefusal::NotMarkov(cause)
+                if cause.post_states == 0 && matches!(cause.random.as_slice(), [Value::Boolean(false)])))
     );
     let windows = builder.current_windows(0).unwrap();
     assert_eq!(windows.len(), 1);
@@ -850,8 +851,9 @@ fn exercise_window_law_use<'model, S: Scenario<'model>>(scenario: &mut S, case: 
                 GeneralLongRunControl::Given { given, .. } if given.len() == 1 && given[0].1 == 0));
     } else {
         assert!(matches!(drawn,
-                Err(Error::Product(ProductRefusal::NotMarkov(cause)))
-                if cause.post_states == 0 && matches!(cause.random.as_slice(), [Value::Boolean(false)])));
+                Err(Error::Product(error))
+                if matches!(error.as_ref(), ProductRefusal::NotMarkov(cause)
+                    if cause.post_states == 0 && matches!(cause.random.as_slice(), [Value::Boolean(false)]))));
         assert!(
             builder.source.product.edges.is_empty(),
             "no fabricated law from the invalid draw"
@@ -1300,7 +1302,7 @@ fn general_producer_source_observes_noop_clock_changes_and_qualified_idle<
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::new(&system, "M").expect("original source admits");
     let instance = system
-        .claim_bindings(&claim.over().expect("the original over binding").1)
+        .claim_bindings(claim.over().expect("the original over binding").1)
         .expect("the original population admits")
         .into_instances()
         .pop()
@@ -1458,7 +1460,7 @@ fn planner_source_result<'model, S: Scenario<'model>>(
     let system = ModelSystem::new(request).expect("the system admits");
     let timed = TimedSystem::new(&system, "M").expect("native timed source");
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()
@@ -1516,10 +1518,9 @@ fn a_dead_corner_behind_a_mandatory_free_proposal_stops_the_producer<
     let refused = planner_source_result(scenario, 0);
     assert!(
         matches!(
-            refused,
-            Err(Error::Kernel(
-                crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage
-            ))
+            &refused,
+            Err(Error::Kernel(error))
+                if matches!(error.as_ref(), crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage)
         ),
         "{:?}",
         refused.map(|source| source.product.states.len())

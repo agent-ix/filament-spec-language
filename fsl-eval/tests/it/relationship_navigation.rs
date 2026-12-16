@@ -122,13 +122,14 @@ fn orders_package(shape: Shape) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let relationship =
         |relationship_key: DeclarationKey, source: DeclaredEnd, target: DeclaredEnd| {
-            DomainPackageRecord::Relationship(RelationshipRecord {
-                key: relationship_key,
-                declared_at: None,
+            DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+                relationship_key,
+                None,
                 source,
                 target,
-                direction: RelationshipDirection::Undirected,
-            })
+                RelationshipDirection::Undirected,
+                false,
+            ))
         };
     let records = vec![
         object_type("Sys", &[]),

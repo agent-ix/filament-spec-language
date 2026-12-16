@@ -1426,9 +1426,8 @@ fn visit<'d>(
             {
                 let parts = exact_object(entry, &["name", "value"])?;
                 let name = string_member(&parts, "name")
-                    .map_err(|fault| {
+                    .inspect_err(|_| {
                         *record_field_name = Some(index);
-                        fault
                     })?
                     .to_owned();
                 let slot = member(&parts, "value")?;

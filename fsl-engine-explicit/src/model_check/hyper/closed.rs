@@ -524,9 +524,18 @@ impl Run<'_, '_> {
             }
             // The callers that hold the tuple build the refutation.
             ClosedVerdict::Undefined(_) => Err(fault("an-undefined-reading-is-a-refutation")),
-            ClosedVerdict::Incomplete { limit: counter, .. } => {
-                if self.cancel.poll() {
-                    return self.cancelled(totals).map(Reading::Ended);
+            ClosedVerdict::Incomplete {
+                limit: counter,
+                cancelled,
+                ..
+            } => {
+                if let Some(source) = cancelled {
+                    return Ok(Reading::Ended(stopped(
+                        IncompleteCause::Cancelled { source },
+                        None,
+                        None,
+                        totals,
+                    )));
                 }
                 Ok(Reading::Ended(self.meter_stop(counter, totals)))
             }

@@ -255,7 +255,7 @@ fn source_constructor_refuses_unqualified_given_carry_and_clock_identity_shapes<
     for (index, carries) in [false, true, false].into_iter().enumerate() {
         let (request, claim, _) = scenario.fixture(index);
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         assert_eq!(timed.carries_clocks(), carries);
         let work = WorkScope::new(system.meter_limits());
         let cancel = Cancel::new();
@@ -292,7 +292,7 @@ fn admitted_source_constructor_preserves_actual_legacy_source_keys_and_divergenc
     let work = WorkScope::new(system.meter_limits());
     let cancel = Cancel::new();
     let limits = limits(scenario.exact_limits());
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let mut builder = configured(
         &system,
         timed,
@@ -402,7 +402,7 @@ fn a_real_mixed_tie_keeps_due_dispatch_without_an_idle_summary<'model, S: Scenar
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
     let limits = limits(scenario.exact_limits());
     let mut builder = configured(
@@ -467,7 +467,7 @@ fn a_fresh_native_source_lock_still_offers_its_idle_summary_without_pending_due<
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
     let limits = limits(scenario.exact_limits());
     let mut builder = configured(

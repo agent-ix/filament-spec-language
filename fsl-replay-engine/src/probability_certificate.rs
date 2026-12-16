@@ -36,12 +36,12 @@ pub struct ProbabilityWork<'slot, 'request>(pub(crate) ProbabilityTask<'slot, 'r
 
 pub(crate) enum ProbabilityTask<'slot, 'request> {
     Certificate {
-        request: ProbabilityPreparation<'request>,
+        request: Box<ProbabilityPreparation<'request>>,
         reply: &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
     },
     Kernel {
         subject: CheckSubject<'request>,
-        options: UnitCheckOptions<'request>,
+        options: Box<UnitCheckOptions<'request>>,
         reply: &'slot mut Option<Result<CheckedUnit, FrontEndFailure>>,
     },
 }
@@ -54,7 +54,10 @@ impl<'slot, 'request> ProbabilityWork<'slot, 'request> {
         reply: &'slot mut Option<Result<CompiledProbability<'request>, ProbabilitySourceError>>,
     ) -> Self {
         *reply = None;
-        Self(ProbabilityTask::Certificate { request, reply })
+        Self(ProbabilityTask::Certificate {
+            request: Box::new(request),
+            reply,
+        })
     }
 
     /// Keep the source and the checker’s exact kernel options together.
@@ -67,7 +70,7 @@ impl<'slot, 'request> ProbabilityWork<'slot, 'request> {
         *reply = None;
         Self(ProbabilityTask::Kernel {
             subject,
-            options,
+            options: Box::new(options),
             reply,
         })
     }

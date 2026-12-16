@@ -694,6 +694,7 @@ fn is_possible(item: &StateGraphItem<'_>) -> bool {
     )
 }
 
+/// Check the selected graph while retaining the caller's item-accounting owner.
 #[implements("FR-126-AC-26", "FR-126-AC-35", "FR-169-AC-8", "FR-621-AC-37")]
 pub fn check_state_graph_with_accounting(
     request: StateGraphRequest<'_>,

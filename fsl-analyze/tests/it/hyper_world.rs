@@ -52,7 +52,7 @@ use fsl_replay::{
 };
 use fsl_route::reductions::Reductions;
 use fsl_semantics::check::{
-    admit_integer_division, check_hyper_clauses, CheckCause, CheckedHyper, PackageDeclarations,
+    admit_integer_division, check_hyper_clauses, CheckCause, PackageDeclarations,
 };
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::meaning;
@@ -999,7 +999,7 @@ impl World {
                 fingerprint: None,
                 spill_memory_ceiling_bytes: None,
                 clause: &self.extra.clause,
-                evaluator_clause: &evaluator_clause,
+                evaluator_clause: evaluator_clause,
                 subject: self.subject(),
                 letters: &seams,
                 limits,
@@ -1042,7 +1042,7 @@ impl World {
                 fingerprint,
                 spill_memory_ceiling_bytes,
                 clause: &self.extra.clause,
-                evaluator_clause: &evaluator_clause,
+                evaluator_clause: evaluator_clause,
                 subject: self.subject(),
                 letters: &seams,
                 limits,

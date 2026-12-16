@@ -21,8 +21,6 @@ use filament_exact::Integer;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
 
-use fsl_eval::smt::{Refusal, SmtEncodingRefusal};
-
 /// An SMT sort the encoding declares.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum Sort {
@@ -120,27 +118,9 @@ impl Term {
         Self::Bool(value)
     }
 
-    /// The integer literal `value`.
-    pub(super) fn int(value: i64) -> Self {
-        Self::Int(Integer::from(value))
-    }
-
     /// The declared constant `symbol`.
     pub(super) fn constant(symbol: impl Into<String>) -> Self {
         Self::Const(symbol.into())
-    }
-
-    /// Whether this term is the Boolean constant `value`.
-    pub(super) fn is_truth(&self, value: bool) -> bool {
-        *self == Self::Cond(value)
-    }
-
-    /// The integer literal this term is, if it is one.
-    pub(super) fn as_literal(&self) -> Option<&Integer> {
-        match self {
-            Self::Int(value) => Some(value),
-            _ => None,
-        }
     }
 
     /// The conjunction of `terms`: `false` when one is `false`, `true` when
@@ -234,12 +214,6 @@ impl Term {
         None
     }
 
-    /// `self mod divisor` for a literal `divisor` other than zero.
-    #[must_use]
-    pub(super) fn modulo(self, divisor: Integer) -> Self {
-        Self::Modulo(Box::new(self), divisor)
-    }
-
     /// `if self then then else otherwise`, folding a constant condition.
     #[must_use]
     pub(super) fn select(self, then: Self, otherwise: Self) -> Self {
@@ -248,15 +222,6 @@ impl Term {
             Self::Cond(false) => otherwise,
             condition => Self::If(Box::new(condition), Box::new(then), Box::new(otherwise)),
         }
-    }
-
-    /// `lower <= self <= upper`.
-    #[must_use]
-    pub(super) fn within(self, lower: &Integer, upper: &Integer) -> Self {
-        Self::all([
-            Self::Int(lower.clone()).compare(Comparison::LessOrEqual, self.clone()),
-            self.compare(Comparison::LessOrEqual, Self::Int(upper.clone())),
-        ])
     }
 
     /// The term's canonical printing.
@@ -615,36 +580,6 @@ fn print_integer(value: &Integer, out: &mut String) {
     }
 }
 
-/// A printable SMT-LIB symbol for `name`: itself when it is a simple symbol,
-/// quoted with `|` otherwise.
-///
-/// # Errors
-///
-/// [`Refusal::ConstantName`] when `name` holds a character a
-/// quoted symbol cannot hold.
-///
-/// `#[string_edge]`: classifies the characters of a name from the package, to
-/// print it, and gates no semantics on the text.
-#[ix_trace_rs::string_edge]
-pub(super) fn symbol(name: &str) -> Result<String, SmtEncodingRefusal> {
-    let simple = |character: char| {
-        character.is_ascii_alphanumeric() || "~!@$%^&*_-+=<>.?/".contains(character)
-    };
-    if !name.is_empty()
-        && name.chars().all(simple)
-        && !name.starts_with(|first: char| first.is_ascii_digit())
-    {
-        return Ok(name.to_owned());
-    }
-    if name.is_empty() || name.contains(['|', '\\']) {
-        return Err(Refusal::ConstantName {
-            name: name.to_owned(),
-        }
-        .into());
-    }
-    Ok(format!("|{name}|"))
-}
-
 /// The most bytes of a canonical script (FR-315 "Size limits").
 pub(super) const MAX_SCRIPT_BYTES: usize = 1 << 28;
 
@@ -708,16 +643,6 @@ impl Script {
             return;
         }
         self.push(&format!("(assert {printed})\n"));
-    }
-
-    /// The number of constants declared so far.
-    pub(super) const fn declared(&self) -> usize {
-        self.declared
-    }
-
-    /// Whether a command would have passed [`MAX_SCRIPT_BYTES`].
-    pub(super) const fn exceeded(&self) -> bool {
-        self.exceeded
     }
 
     /// Whether the canonical closing command would exceed the byte limit.

@@ -14,8 +14,8 @@ use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{
     resolve_items_with_protocol_ordinals, settle_prove_run, with_admitted_analyze,
     with_admitted_package_analyze, with_admitted_package_prove, AdmittedAnalyze,
-    AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemSelection, Negotiate, PackageRun,
-    PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
+    AnalyzeDocumentError, AnalyzeRun, AnalyzeSelection, ItemResolutionSubject, ItemSelection,
+    Negotiate, PackageRun, PackageRunError, ResolvedItem, SettledRun, SubjectSelection,
 };
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, SourceProvision};
 use fsl_analyze::protocol_analysis::SuppliedTrace;
@@ -798,31 +798,79 @@ mod package_intake_tests {
     #[trace("TC-3220", "FR-1044-AC-16")]
     #[test]
     fn a_denied_world_charge_keeps_its_native_join_setting() {
-        let failure = fsl_package_base::NativeJoinFailure::Limit(Box::new(
-            fsl_package_base::NativeJoinLimitError {
-                native: fsl_package_base::NativeJoinFailure::UnitDefinitions {
+        use filament_contract_model::{
+            NativeJoinBudget, NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource,
+        };
+        use fsl_package_base::{
+            NativeJoinCause, NativeJoinFailure, NativeJoinLimits, NativeRowError,
+        };
+
+        let mut budget = NativeJoinBudget::new(3, 7);
+        let locus = NativeJoinLocus {
+            source: NativeJoinLocusSource::AdapterRow(7),
+            form: "bare-world-type-environment",
+        };
+        budget
+            .accounted_charge(NativeJoinChargeKind::Work, 2, locus)
+            .unwrap();
+        let denied = budget
+            .accounted_charge(NativeJoinChargeKind::Work, 2, locus)
+            .unwrap_err();
+        let row = NativeRowError::from_budget(&budget).unwrap();
+        let boxed = NativeJoinFailure::Limit(Box::new(
+            NativeJoinLimits::from_budget(&budget)
+                .refusal(row, &budget)
+                .unwrap(),
+        ));
+        let inline = NativeJoinFailure::Rows(row).with_budget(&budget);
+
+        budget.resume();
+        budget
+            .accounted_charge(NativeJoinChargeKind::Storage, 8, locus)
+            .unwrap_err();
+        assert_eq!(inline.clone().with_budget(&budget), inline);
+
+        assert_eq!(boxed.native(), inline.native());
+        assert_eq!(boxed.limit(), inline.limit());
+        for failure in [&boxed, &inline] {
+            assert_eq!(failure.setting(), Some(Setting::I2WorkUnits));
+            let NativeJoinCause::Rows(row) = failure.native() else {
+                panic!("world charge retains the original native row");
+            };
+            assert_eq!(row.denied(), Some(denied));
+            assert_eq!(row.locus(), Some(locus));
+            let limit = failure
+                .limit()
+                .expect("world charge has a stage diagnostic");
+            assert_eq!(limit.setting(), Setting::I2WorkUnits);
+            assert_eq!(limit.configured_bound(), 3);
+            assert_eq!(limit.actual(), 4);
+        }
+        let unit_definitions =
+            NativeJoinFailure::Limit(Box::new(fsl_package_base::NativeJoinLimitError {
+                native: NativeJoinFailure::UnitDefinitions {
                     setting: Setting::I2WorkUnits,
                 },
                 limit: LimitExceeded::new(Setting::I2WorkUnits, 0, 1),
-            },
-        ));
-        let cause = package_input_refusal(
-            PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
-            "test",
-        );
-
-        assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
-        assert_eq!(cause.category().exit_code(), 22);
-        let RunCause::AnalyzePackage { message, cause, .. } = cause else {
-            panic!("native world work denial remains a package limit refusal");
-        };
-        assert_eq!(cause.as_deref(), Some("work-budget-exceeded"));
-        assert!(message.contains("i2.work_units"), "{message}");
-        assert!(!message.contains("NativeJoinFailure"), "{message}");
-        assert!(
-            !message.contains('{') && !message.contains('}'),
-            "{message}"
-        );
+            }));
+        for failure in [unit_definitions, boxed, inline] {
+            let cause = package_input_refusal(
+                PendingPackageForm::World(BareSelectionFailure::NativeJoin(failure).into()),
+                "test",
+            );
+            assert_eq!(cause.code().as_str(), "stage_limit_exceeded");
+            assert_eq!(cause.category().exit_code(), 22);
+            let RunCause::AnalyzePackage { message, cause, .. } = cause else {
+                panic!("native world work denial remains a package limit refusal");
+            };
+            assert_eq!(cause.as_deref(), Some("work-budget-exceeded"));
+            assert!(message.contains("i2.work_units"), "{message}");
+            assert!(!message.contains("NativeJoinFailure"), "{message}");
+            assert!(
+                !message.contains('{') && !message.contains('}'),
+                "{message}"
+            );
+        }
     }
 
     /// Input admission retains its own class rather than becoming an unnamed fault.
@@ -2833,9 +2881,9 @@ fn with_settled_items<'u, R>(
             pointer: None,
             message: ambiguity.to_string(),
         })?;
+    let subject = &routed.subject;
     let mut resolved = resolve_items_with_protocol_ordinals(
-        package,
-        &routed.subject,
+        ItemResolutionSubject { package, subject },
         routed.items.as_deref(),
         &registry,
         &labels,

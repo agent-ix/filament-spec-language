@@ -10,7 +10,10 @@ use ix_trace_rs::trace;
 
 fn not_markov(error: Error) -> Box<fsl_eval::simulation::model::NotMarkov> {
     match error {
-        Error::Product(ProductRefusal::NotMarkov(cause)) => cause,
+        Error::Product(error) => match *error {
+            ProductRefusal::NotMarkov(cause) => cause,
+            other => panic!("expected NotMarkov, got {other:?}"),
+        },
         other => panic!("expected native NotMarkov, got {other:?}"),
     }
 }
@@ -23,7 +26,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("long-run predicate");
     };
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let limits = ProbabilityDocumentLimits::for_exact(
         &scenario.exact_limits(),
         system.meter_limits(),
@@ -56,7 +59,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
         .initial()
         .expect("the fixture initial domain constructs")
         .remove(0);
-    let ticks = if matches!(case, 1 | 2 | 3) { 1 } else { 0 };
+    let ticks = if matches!(case, 1..=3) { 1 } else { 0 };
     let physical = timed
         .delay(&initial, &Rational::from_integer(Integer::from(ticks)))
         .unwrap()
@@ -305,8 +308,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                     );
                     let error = builder
                         .validate_current_law(physical, &geometry, law)
-                        .err()
-                        .expect("selected whole law must refuse");
+                        .expect_err("selected whole law must refuse");
                     Ok(not_markov(error))
                 },
             )
@@ -442,7 +444,7 @@ fn exercise<'model, S: Scenario<'model>>(scenario: &mut S, case: u8) {
                     match ticks {
                         0 => assert!(!comparison.unwrap(), "same native model and physical clock value"),
                         1 => assert!(comparison.unwrap(), "same model but reset0 differs from carried1"),
-                        2 => assert!(matches!(comparison, Err(Error::Kernel(crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage))), "saturation never invents clock equality"),
+                        2 => assert!(matches!(comparison, Err(Error::Kernel(error)) if matches!(error.as_ref(), crate::exact_probabilistic::reset_long_run::BuildError::OutsideStage)), "saturation never invents clock equality"),
                         _ => unreachable!(),
                     }
                     Ok(())
@@ -605,7 +607,7 @@ fn native_copy_history<'model, S: Scenario<'model>>(scenario: &mut S) -> Source 
     let system = ModelSystem::new_probability_worker(request, work.clone(), &cancel).unwrap();
     let timed = TimedSystem::new(&system, "M").unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()

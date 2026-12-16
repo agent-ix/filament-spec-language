@@ -8,6 +8,12 @@ use ix_trace_rs::implements;
 use super::TimedModelDraft;
 use crate::check::source_facts::PartFacts;
 
+type GuardPart<'a> = (
+    &'a CheckedClockGuardPart,
+    &'a PartFacts,
+    Option<(QuantifierKind, &'a str)>,
+);
+
 impl TimedModelDraft {
     /// Read the same representable guard part for omission checks and lowering.
     /// A single atomic family keeps its quantifier around its original body;
@@ -18,11 +24,7 @@ impl TimedModelDraft {
         guard: &CheckedClockGuard,
         part: &'a CheckedClockGuardPart,
         facts: &'a PartFacts,
-    ) -> Option<(
-        &'a CheckedClockGuardPart,
-        &'a PartFacts,
-        Option<(QuantifierKind, &'a str)>,
-    )> {
+    ) -> Option<GuardPart<'a>> {
         if part.families().is_empty() {
             return Some((part, facts, None));
         }

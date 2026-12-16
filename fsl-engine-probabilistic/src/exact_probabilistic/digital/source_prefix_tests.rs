@@ -17,7 +17,7 @@ fn source_valuation_denies_original_storage_scalar_work_and_cancel_prefixes<
     for case in 0..4 {
         let (request, claim, _) = scenario.fixture(case);
         let system = ModelSystem::new(request).expect("the system admits");
-        let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+        let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
         let limits = scenario.exact_limits();
         let cancel = Cancel::new();
         // The retained admission must drop before these ledgers.
@@ -107,7 +107,7 @@ fn admitted_source_valuation_and_grid_conversion_keep_legacy_exact_values<
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let limits = scenario.exact_limits();
     let cancel = Cancel::new();
     // The retained admission must drop before these ledgers.
@@ -164,7 +164,7 @@ fn source_scheduled_identity_copy_denies_the_original_retained_prefix<
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs");
@@ -219,7 +219,7 @@ fn source_clock_comparison_preserves_the_original_intermediate_integer_ceiling<
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs");
@@ -394,7 +394,7 @@ fn source_intern_denies_node_capacity_before_mutating_the_index_or_queue<
     let system = original
         .scoped_probability_worker(work.clone(), &cancel)
         .unwrap();
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let limits = scenario.exact_limits();
     // The retained admission must drop before these ledgers.
     let mut meter;

@@ -8,9 +8,7 @@
 //! E20's source-order row and E26's `let`-bound rows run through the FR-146
 //! expression checker and evaluator, as do the scalar operator rows.
 
-#[macro_use]
-#[path = "support/cause_assertions.rs"]
-mod cause_assertions;
+use crate::cause_assertions;
 
 use filament_checked::model::expression::ExpressionRecord;
 use std::cell::Cell;

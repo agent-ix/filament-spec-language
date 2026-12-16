@@ -134,6 +134,8 @@ pub enum InitialStateRefusal {
     Construction(crate::simulation::protocol::ProtocolRefusal),
 }
 
+type InitialRoot<S> = Option<Result<S, InitialStateRefusal>>;
+
 /// A subject's transition system as EN-1 and replay read it.
 pub trait SubjectSystem:
     TransitionSystem<Finding = ModelFinding, State: Clone, TransitionId: SubjectTransition>
@@ -217,7 +219,7 @@ pub trait SubjectSystem:
         identity: IdentityLimits,
         observed_distinct: &'a std::cell::Cell<usize>,
         _state_of: impl Fn(&P) -> &Self::State + 'a,
-    ) -> impl FnMut(&[(usize, P)]) -> Option<Result<Self::State, InitialStateRefusal>> + 'a {
+    ) -> impl FnMut(&[(usize, P)]) -> InitialRoot<Self::State> + 'a {
         let mut roots = self.initial_for_search(
             max_states,
             Some(group),

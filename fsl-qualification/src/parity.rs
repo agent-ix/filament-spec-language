@@ -1541,7 +1541,7 @@ impl CaseInputs {
 }
 
 struct BuiltCase {
-    checked: CheckedUnit,
+    checked: Box<CheckedUnit>,
     environment: ObjectEnvironment,
     arguments: Vec<Value>,
 }
@@ -1618,7 +1618,7 @@ fn corpus_units(
                     arguments: vec![case.arguments],
                 }],
                 source_files: inputs.source_files(),
-                package: UnitPackage::Checked(Box::new(case.checked)),
+                package: UnitPackage::Checked(case.checked),
                 environment: case.environment,
                 clauses: Vec::new(),
             }),
@@ -1893,7 +1893,7 @@ fn finish_call(
         })
         .collect::<Result<Vec<_>, _>>()?;
     Ok(BuiltCase {
-        checked: compiled.checked,
+        checked: Box::new(compiled.checked),
         environment,
         arguments,
     })

@@ -9,21 +9,4 @@ pub use fsl_replay_base::proof_result::{BoundsExploration, BoundsMethod, Certifi
 pub(crate) use fsl_replay_base::proof_result::{
 axes, bound_dimension, certificate_locus, certificate_refusals, claim_forms, closed_form_outcome, cross_check_vocabulary, native_prefix_refusal, proof_certificate, refinement_values, scalar_agreement, solver_basis, verdict_label, warning_retention};
 
-#[cfg(test)]
-pub(crate) use fsl_replay_base::proof_result::{
-    tests, diagnostic_transport_tests, measured_encoded_bytes, read_proof_cap_fixtures,
-    warning_retention_fixtures, CrossCheckRun,
-};
-#[cfg(test)]
-use fsl_foundation::{BackendId, RequestIndex, ReductionKind};
-#[cfg(test)]
-use filament_exact::{CancelCause, NodeKey};
-#[cfg(test)]
-use filament_semantic_value::fairness::PropertyForm;
-#[cfg(test)]
-use crate::{ModelCheckLimit, SolverMethod, SolverHorizon};
-
-#[cfg(test)]
-#[path = "../../fsl-replay-base/src/proof_result/retention/retention_fixtures.rs"]
-pub(crate) mod retention_fixtures;
 pub use fsl_replay_settle::{BackendProviderSource, CrossCheckRefused, ProofResultEnvelope, TerminalRecord, TerminalRecordParts};

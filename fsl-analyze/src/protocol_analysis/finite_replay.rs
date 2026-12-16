@@ -14,7 +14,6 @@ use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{live_instance_bound, over_reference, ProtocolTransition};
-use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_foundation::QualifiedName;
 use fsl_package::AnalysisView;
 use fsl_replay::outcome::ProtocolWire;
@@ -131,7 +130,7 @@ impl engine::FiniteReplayEvaluator for NativeEvaluation {
             ),
             fsl_eval::simulation::ExpansionStop,
         >,
-        (),
+        engine::FiniteReplayEvaluationError,
     > {
         super::item::finite_replay_evaluation(evaluated)
     }
@@ -206,7 +205,7 @@ impl Run<'_, '_> {
             .iter()
             .map(|binding| (binding.role.clone(), binding.model.clone()))
             .collect();
-        let trace_subject = ProtocolTraceSubject {
+        let _trace_subject = ProtocolTraceSubject {
             model: ModelTraceSubject {
                 timed: None,
                 initial: self.binding.initial.clone(),
@@ -423,6 +422,14 @@ pub(crate) fn replay_trace(
     })
 }
 
+/// Original output, cancellation, acquisition and fallback letters for replay.
+struct PackageRefutationInputs<'output, 'cancel, 'acquisition, 'source, 'letters> {
+    output_owner: &'output mut fsl_foundation::budget::OutputAdmission,
+    cancel: &'cancel filament_exact::Cancel,
+    acquisition: &'acquisition FiniteReplayAcquisition<'source>,
+    no_letters: &'letters dyn ModelLetters,
+}
+
 #[implements("FR-941-AC-4", "FR-941-AC-5", "FR-941-AC-8", "FR-850-AC-2")]
 #[implements("FR-1051-AC-42", "FR-1051-AC-43")]
 fn refute_package<'a>(
@@ -430,17 +437,20 @@ fn refute_package<'a>(
     subject: ProtocolSubject<'a>,
     required: Option<&RequiredClause<'_>>,
     payload: TemporalCounterexample<ProtocolTransition>,
-    output_owner: &mut fsl_foundation::budget::OutputAdmission,
-    cancel: &filament_exact::Cancel,
-    acquisition: &FiniteReplayAcquisition<'_>,
-    no_letters: &dyn ModelLetters,
+    inputs: PackageRefutationInputs<'_, '_, '_, '_, '_>,
 ) -> Result<RefutedClaim<ProtocolRecord>, ReplayFault<fsl_replay::ModelCheckSettlementError>> {
+    let PackageRefutationInputs {
+        output_owner,
+        cancel,
+        acquisition,
+        no_letters,
+    } = inputs;
     let model = ModelSystem::new_with_cancel(run.simulation(), cancel)
         .map_err(|failure| ReplayFault::Admission(Box::new(failure)))?
         .with_identity_limits(run.limits.model_check.identity);
     let clause = match required {
         Some(RequiredClause::Package { clause, .. }) => Some(clause),
-        Some(RequiredClause::Source(_)) => return Err((ReplayFault::Broken).into()),
+        Some(RequiredClause::Source(_)) => return Err(ReplayFault::Broken),
         None => None,
     };
     let clause_letters = match required {
@@ -521,7 +531,7 @@ fn refute_package<'a>(
         None
     };
     if required.is_none() && model_subject_occurrence.is_none() {
-        return Err(ReplayFault::Broken.into());
+        return Err(ReplayFault::Broken);
     }
     let item = match clause {
         Some(clause) => ModelCheckItem::Clause { clause, letters },
@@ -573,7 +583,7 @@ fn refute_package<'a>(
         .as_ref()
         .and_then(|letters| letters.take_use_failure())
     {
-        return Err((ReplayFault::PackageUse(Box::new(failure))).into());
+        return Err(ReplayFault::PackageUse(Box::new(failure)));
     }
     let record = record.map_err(|error| ReplayFault::Settlement(Box::new(error)))?;
     let wire = record
@@ -633,10 +643,12 @@ pub(crate) fn package_replay_trace<'a>(
                 subject,
                 None,
                 step.counterexample,
-                output_owner,
-                cancel,
-                acquisition,
-                no_letters,
+                PackageRefutationInputs {
+                    output_owner,
+                    cancel,
+                    acquisition,
+                    no_letters,
+                },
             )?;
             FiniteReplayReport::UndefinedStep {
                 refuted: Box::new(refuted),
@@ -652,10 +664,12 @@ pub(crate) fn package_replay_trace<'a>(
                         .deciding
                         .and_then(|index| finding.required.get(index)),
                     payload,
-                    output_owner,
-                    cancel,
-                    acquisition,
-                    no_letters,
+                    PackageRefutationInputs {
+                        output_owner,
+                        cancel,
+                        acquisition,
+                        no_letters,
+                    },
                 )?),
                 None => None,
             };

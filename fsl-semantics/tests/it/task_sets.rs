@@ -138,7 +138,7 @@ fn ctl_checks_and_its_claims_carry_the_schedulability_kind() {
     };
     assert_eq!(set.name(), "Ctl");
     assert_eq!(set.unit(), Some("ms"));
-    let [a, b, c] = &set.tasks()[..] else {
+    let [a, b, c] = set.tasks() else {
         panic!("three tasks");
     };
     assert_eq!(
@@ -183,7 +183,7 @@ fn fixed_work_requires_bcet_to_equal_the_applicable_budget() {
          task variable periodic 4 ms deadline 4 ms bcet 1 ms wcet 2 ms lo;\n\
          }\n",
     );
-    let [lo, hi, variable] = &graph.checked().task_sets().task_sets()[0].tasks()[..] else {
+    let [lo, hi, variable] = graph.checked().task_sets().task_sets()[0].tasks() else {
         panic!("three checked task rows");
     };
     assert_eq!(fsl_semantics::check::task_fixed_work(lo), Some(&int(1)));
@@ -657,7 +657,7 @@ fn fractional_and_decimal_values_convert_exactly() {
     );
     let set = &graph.checked().task_sets().task_sets()[0];
     assert_eq!(set.unit(), Some("ms"));
-    let [a, b] = &set.tasks()[..] else {
+    let [a, b] = set.tasks() else {
         panic!("two tasks");
     };
     assert_eq!(*a.deadline(), ratio(3, 2000));

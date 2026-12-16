@@ -99,7 +99,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         ExpansionLimits, ModelCheckInput, ModelSimState, ModelSimulationRequest, ModelSystem,
         PackageModelInput,
     };
-    use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
+    use fsl_eval::simulation::{StateKeySet, SubjectSystem, TransitionSystem};
     use fsl_package::{AnalysisView, BarePackage, BareSupply, ReadEqualityRows, ReadIdentityRows};
     use fsl_replay::{
         check_package_hyper_closure, HyperOutcome, ModelCheckLimits, PackageHyperClosureRequest,
@@ -186,7 +186,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .map(|alias| {
             ModelSystem::for_hyper_alias_with_package_models(
                 simulation.clone(),
-                &clause,
+                clause,
                 alias.as_str(),
                 package_metadata
                     .subject_models()
@@ -202,7 +202,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         .map(|alias| {
             ModelSystem::for_hyper_alias(
                 source_simulation.clone(),
-                &source_evaluator_clause,
+                source_evaluator_clause,
                 alias.as_str(),
             )
             .expect("source scoped model")
@@ -291,11 +291,11 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
         });
     }
     let letters =
-        CheckedHyperLetters::for_evaluator(&bare, &clause, package_systems.iter().collect())
+        CheckedHyperLetters::for_evaluator(&bare, clause, package_systems.iter().collect())
             .expect("package letters");
     let source_letters = CheckedHyperLetters::new(
         source,
-        &source_evaluator_clause,
+        source_evaluator_clause,
         source_systems.iter().collect(),
     )
     .expect("source letters");
@@ -307,9 +307,9 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             .into_iter()
             .next()
             .expect("initial Vault");
-        let mut seen = std::collections::BTreeSet::from([system
-            .canonical_state_key(&initial)
-            .expect("initial key")]);
+        let initial_key = system.canonical_state_key(&initial).expect("initial key");
+        let mut seen = StateKeySet::default();
+        seen.insert(initial_key);
         let mut states = vec![initial];
         let mut cursor = 0;
         while let Some(state) = states.get(cursor).cloned() {
@@ -337,7 +337,7 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             for (index, formula) in package_source_clause.formula().nodes().iter().enumerate() {
                 if !matches!(
                     formula,
-                    filament_checked::model::temporal::FormulaNode::Holds { .. }
+                    filament_checked::model::temporal::FormulaNode::Holds
                 ) {
                     continue;
                 }
@@ -412,13 +412,13 @@ fn check_two_model_atoms_and_certificate(ws: &Workspace, bytes: &[u8], holds: bo
             parameter.name()
         );
     }
-    let matcher = CheckedStepMatch::for_evaluator(&bare, &clause);
+    let matcher = CheckedStepMatch::for_evaluator(&bare, clause);
     let outcome = check_hyper(
         HyperCheckRequest {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &package_source_clause,
-            evaluator_clause: &clause,
+            evaluator_clause: clause,
             subjects: subjects
                 .iter()
                 .map(|subject| ModelSubject {

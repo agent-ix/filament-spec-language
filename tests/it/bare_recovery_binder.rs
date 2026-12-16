@@ -1275,7 +1275,7 @@ fn the_unit_definition_read_is_charged_to_the_native_budget() {
             Err(failure)
                 if matches!(
                     failure.native(),
-                    fsl_package::NativeJoinFailure::UnitDefinitions { .. }
+                    fsl_package::NativeJoinCause::UnitDefinitions { .. }
                 ) =>
             {
                 Some(failure)

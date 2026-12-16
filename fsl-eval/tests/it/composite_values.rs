@@ -7,9 +7,7 @@
 //! R03's library-import row runs through FR-307 library resolution. R04, a
 //! layer-1 parse refusal, is in `fsl-cst/tests/it/complete_cst.rs`.
 
-#[macro_use]
-#[path = "support/cause_assertions.rs"]
-mod cause_assertions;
+use crate::cause_assertions;
 
 use filament_checked::model::expression::ExpressionRecord;
 use std::cell::Cell;
