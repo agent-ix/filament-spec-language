@@ -528,6 +528,12 @@ impl CheckedPackage {
         self.graph.clock_declaration_table()
     }
 
+    /// Exact checked clock places observed by a consuming size application.
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+    pub fn clock_size_places(&self) -> impl Iterator<Item = &filament_exact::NodeKey> {
+        self.graph.semantic_graph().clock_size_places().iter()
+    }
+
     /// The packages an admission of this package's observations
     /// re-normalizes, with the clock declaration table.
     pub fn model_inputs(&self) -> fsl_semantics::model::observation::ModelSelections<'_> {

@@ -2726,10 +2726,11 @@ impl Run<'_, '_, '_> {
             receiver: (self.row.population == *population).then_some(self.row.key.as_str()),
             arguments: &arguments,
         };
+        let snapshot_shapes = !system.clock_size_record_orders.is_empty();
         let outcome = decide_frame(
             &frame,
-            &frame_objects(before),
-            &frame_objects(after),
+            &frame_objects(before, snapshot_shapes),
+            &frame_objects(after, snapshot_shapes),
             |_, left, right| {
                 Ok(match (left, right) {
                     (None, None) => true,
@@ -3182,16 +3183,39 @@ impl Run<'_, '_, '_> {
                     .get(&self.row.type_key)
                     .and_then(|fields| fields.iter().find(|field| field.name == write.field()))
                     .ok_or_else(|| stop(BROKEN))?;
-                let (value, origins, _) =
+                let (value, origins, first_occurrences) =
                     self.computed(&candidate, delta, info, write, field_origins.as_deref())?;
                 let mut next = candidate.clone();
-                next.object_mut(&self.row.population, &self.row.key)
-                    .ok_or_else(|| stop(BROKEN))?
-                    .fields
-                    .insert(field.key.clone(), value.clone());
+                let next_object = next.object_mut(&self.row.population, &self.row.key)
+                    .ok_or_else(|| stop(BROKEN))?;
+                next_object.fields.insert(field.key.clone(), value.clone());
                 if self.decide(&next)?.is_err() {
                     continue;
                 }
+                let shape_origins = if system.writes_clock_size_shape(field) {
+                    // These cells are the selected collection's state evidence.
+                    // Require the actual member's grant even for equal data rows
+                    // whose carried clock shapes might differ.
+                    if !self.writable()?.get(&self.row.population)
+                        .and_then(|objects| objects.get(self.row.key.as_str()))
+                        .is_some_and(|fields| fields.contains(&field.key))
+                    {
+                        continue;
+                    }
+                    let provenance = slot_provenance(&value, first_occurrences)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    let before = self.walk.state.state().populations.get(&self.row.population)
+                        .and_then(|objects| objects.get(self.row.key.as_str()))
+                        .ok_or_else(|| stop(BROKEN))?;
+                    let next_object = next.object_mut(&self.row.population, &self.row.key)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    system.carry_clock_size_shapes(
+                        field, before, next_object, &provenance, self.walk.key_policy,
+                    )?;
+                    Some(provenance)
+                } else {
+                    None
+                };
                 // Computed again over the state it writes: a write that is a
                 // function of the pre-state computes the same value.
                 let (again, _, occurrences) =
@@ -3201,6 +3225,9 @@ impl Run<'_, '_, '_> {
                 }
                 let provenance =
                     slot_provenance(&value, occurrences).ok_or_else(|| stop(BROKEN))?;
+                if shape_origins.as_ref().is_some_and(|first| first != &provenance) {
+                    return Err(stop(COLLECTION_WRITE));
+                }
                 written.push(WrittenSlots {
                     field: write.field().to_owned(),
                     provenance,
@@ -3789,18 +3816,24 @@ fn retain_outcome(walk: &Walk<'_, '_>, next: &Applied) -> Result<(), ExpansionSt
     Ok(())
 }
 
-/// `objects` as the frame decision reads them.
-fn frame_objects(objects: &StateObjects) -> Vec<FrameObject<'_, &Value>> {
+/// `objects` as the frame decision reads them. The carrier changes only
+/// through the granted collection writes in `collection_writes`.
+fn frame_objects(objects: &StateObjects, snapshot_shapes: bool) -> Vec<FrameObject<'_, &Value>> {
     objects
         .iter()
         .map(|(key, object)| FrameObject {
             object: key.as_ref(),
             type_identity: object.type_identity.clone(),
-            fields: object
-                .fields
-                .iter()
-                .map(|(field, value)| (field.clone(), value))
-                .collect(),
+            fields: if snapshot_shapes {
+                object.fields.iter()
+                    .filter(|(field, _)| field.package != super::clock_size::SHAPE_CELL_PACKAGE)
+                    .map(|(field, value)| (field.clone(), value))
+                    .collect()
+            } else {
+                object.fields.iter()
+                    .map(|(field, value)| (field.clone(), value))
+                    .collect()
+            },
         })
         .collect()
 }

@@ -2333,6 +2333,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::ProbabilisticModelNotEmitted { .. }) => {
                 panic!("the fixture set declares no random parameter, reward or workload")
             }
+            Err(EmitRefusal::BytesClockMapNotEmitted { .. }) => {
+                panic!("the fixture set declares no Bytes-keyed clock map")
+            }
             Err(EmitRefusal::TimedOrder(_)) => {
                 panic!("the fixture set declares no timed model")
             }

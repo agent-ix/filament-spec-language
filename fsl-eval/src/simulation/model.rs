@@ -20,6 +20,7 @@ pub(super) use admission_failure::fault;
 use admission_failure::refused;
 mod behaviours;
 mod clock_domain;
+mod clock_size;
 pub use clock_domain::ClockDomainRefusal;
 mod cells;
 mod constraint;
@@ -1690,6 +1691,7 @@ pub struct ModelSystem<'a> {
     /// Each record's slots in declaration order, for its enumerated domain
     /// (FR-120, FR-215).
     pub(crate) record_orders: domain::RecordOrders,
+    clock_size_record_orders: BTreeMap<filament_exact::NodeKey, Vec<String>>,
     tuple_positions: BTreeMap<filament_exact::NodeKey, Vec<Option<usize>>>,
     /// The element-count members of the pure-clock collections (FR-230
     /// "Initial element count"): each object type holding one, the member,
@@ -1697,6 +1699,7 @@ pub struct ModelSystem<'a> {
     /// maximum).
     pub(crate) clock_counts: Vec<ClockCount>,
     nested_counts: Vec<nested_shape::Rows>,
+    clock_size_places: Vec<clock_size::SelectedPlace<'a>>,
     /// The presence-bit members of the `Option<Clock>` fields (FR-230
     /// "Presence bit"): each object type holding one and the member.
     pub(crate) clock_bits: Vec<(DeclarationKey, StateField)>,
@@ -2678,6 +2681,11 @@ impl<'a> ModelSystem<'a> {
         references: &[ObjectReference],
         selectors: Option<&domain::ClockSelectorMaxima>,
     ) -> Result<Option<domain::Domain>, ExpansionStop> {
+        // A map's keys come from typed state input. A frame cannot enumerate
+        // replacements for a clock-bearing map as if it were a bare count.
+        if clock_size::selected_map(&self.clock_size_places, &field.key) {
+            return Ok(None);
+        }
         let infeasible = self.clock_counts.iter().any(|(key, count, min, max)| {
             key == type_key && count.key == field.key && max.is_some_and(|max| max < *min)
         });
@@ -2732,6 +2740,7 @@ impl<'a> ModelSystem<'a> {
             .with_enum_members(self.input.enum_members)
             .with_tuple_positions(&self.tuple_positions)
             .with_clock_members(&self.clock_counts, &self.clock_bits)
+            .with_clock_sizes(&self.clock_size_places, &self.clock_size_record_orders)
             .with_names(&self.key_names)
             .with_state_fields(&self.fields)
     }
@@ -3329,6 +3338,7 @@ impl<'a> ModelSystem<'a> {
             None => selections,
         };
         let original_package_owner = input.operation_package_owner()?;
+        let clock_size_places = clock_size::selected_places(&input);
         let normalized_models = required_normalized_models(&input)?;
         let model = match original_package_owner {
             Some(owner) => AdmittedModel::Package(
@@ -3371,9 +3381,19 @@ impl<'a> ModelSystem<'a> {
 
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
         let mut initial = Vec::new();
+        let snapshot_clock_shapes: Vec<_> = clock_size_places.iter()
+            .filter(|selected| selected.needs_snapshot_shape() || selected.needs_snapshot_map())
+            .map(|selected| fsl_semantics::model::observation::ClockSnapshotShape {
+                owner: selected.field.owner(),
+                path: selected.field.path(),
+                presence: selected.field.presence_bit(),
+                cell: &selected.cell,
+            })
+            .collect();
         for document in &request.initial {
             visit()?;
-            let (state, anchor, environment) = match other_models {
+            let (state, anchor, environment) = if snapshot_clock_shapes.is_empty() {
+                match other_models {
                 Some(all_models) => model.admit_initial_scoped_with_origins(
                     all_models,
                     request.snapshots,
@@ -3385,6 +3405,11 @@ impl<'a> ModelSystem<'a> {
                     document,
                     request.limits.observation,
                 ),
+                }
+            } else {
+                model.admit_initial_with_clock_shapes(
+                    other_models, request.snapshots, document, request.limits.observation, &snapshot_clock_shapes,
+                )
             }?;
             for population in universes.keys() {
                 visit()?;
@@ -3622,7 +3647,12 @@ impl<'a> ModelSystem<'a> {
                 std::sync::Arc::make_mut(declared).push(field.clone());
             }
         }
-        let mut initial_stages = clock_count_stages(&counts, types, !nested_counts.is_empty());
+        let mut initial_stages = clock_count_stages(
+            &counts,
+            &clock_size_places,
+            types,
+            !nested_counts.is_empty(),
+        );
         for (type_key, field) in &bits {
             initial_stages.push(InitialStage {
                 type_key: type_key.clone(),
@@ -3631,7 +3661,13 @@ impl<'a> ModelSystem<'a> {
             });
         }
 
-        let record_orders = domain::record_orders(types, &model.record_orders());
+        let authored_record_orders = model.record_orders();
+        let record_orders = domain::record_orders(types, &authored_record_orders);
+        let clock_size_record_orders = if clock_size_places.iter().any(clock_size::SelectedPlace::needs_snapshot_shape) {
+            authored_record_orders
+        } else {
+            BTreeMap::new()
+        };
         let tuple_positions = model.tuple_data_positions();
         let mut member_bounds = model.member_bounds();
         member_bounds.sort_by(|left, right| left.constraint.cmp(&right.constraint));
@@ -3723,9 +3759,11 @@ impl<'a> ModelSystem<'a> {
             probabilistic,
             member_bounds,
             record_orders,
+            clock_size_record_orders,
             tuple_positions,
             clock_counts: counts,
             nested_counts,
+            clock_size_places,
             clock_bits: bits,
             clock_candidates: Default::default(),
             bounded: std::sync::OnceLock::new(),
@@ -5666,7 +5704,19 @@ impl<'a> ModelSystem<'a> {
             if let (Some(value_type), Some((owner, ordinal))) =
                 (field_types.get(key), field_homes.get(key))
             {
-                root(type_node(owner), vec![0, *ordinal], value_type);
+                if granted.contains(key) && clock_size::selected_map(&self.clock_size_places, key) {
+                    // FR-230 classifies a frame-granted clock map as an
+                    // unbounded collection domain. No finite ordinal count
+                    // can substitute for its unavailable clock values.
+                    let unbounded = ValueType::collection(filament_exact::CollectionType::new(
+                        filament_exact::CollectionKind::Sequence,
+                        ValueType::Boolean,
+                        None,
+                    ));
+                    root(type_node(owner), vec![0, *ordinal], &unbounded);
+                } else {
+                    root(type_node(owner), vec![0, *ordinal], value_type);
+                }
             }
         }
         let held: BTreeSet<&DeclarationKey> = self
@@ -8066,11 +8116,13 @@ impl BoundedDomain {
 #[implements("FR-230-AC-78")]
 fn clock_count_stages(
     counts: &[ClockCount],
+    size_places: &[clock_size::SelectedPlace<'_>],
     types: &filament_semantic_value::declaration::TypeEnvironment,
     joint: bool,
 ) -> Vec<InitialStage> {
     counts
         .iter()
+        .filter(|(_, field, _, _)| !clock_size::selected_map(size_places, &field.key))
         // A nested subject emits all count choices jointly. Optional clock
         // bits remain independent data in the original initial-state domain.
         .filter(|(_, field, _, _)| !joint || matches!(&field.value_type, ValueType::Collection(ty) if ty.element() == &ValueType::Boolean))

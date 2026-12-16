@@ -124,6 +124,19 @@ pub struct ObservationLimits {
     pub post_state: PostStateRange,
 }
 
+/// A stripped collection member authenticated by a selected timed size read.
+/// Its original extent is captured during admission of the owning snapshot.
+pub struct ClockSnapshotShape<'a> {
+    /// Effective owner of the complete checked place.
+    pub owner: &'a filament_exact::EffectiveId,
+    /// The checked path from that owner to the clock collection's slots.
+    pub path: &'a [filament_checked::model::timed::ClockPlaceStep],
+    /// Whether each held element has a stored clock occupancy bit.
+    pub presence: bool,
+    /// Private state cell for the admitted shape.
+    pub cell: &'a filament_checked::key::DeclarationKey,
+}
+
 /// FR-106 check 6.5's post-state rule: inputs are refused, outputs are
 /// evidence. A pre-state value and an operation argument outside the
 /// declared `Int[lower, upper]` are always refused `invalid_runtime_input`/
@@ -3501,7 +3514,7 @@ pub(crate) use initial::origins::{
     origin_shadow_rows_with_budget,
 };
 pub(crate) use initial::{
-    admit_initial_state, admit_initial_state_scoped, admit_initial_state_scoped_with_origins,
+    admit_initial_state, admit_initial_state_scoped, admit_initial_state_scoped_with_clock_shapes, admit_initial_state_scoped_with_origins,
     admit_initial_state_with_origins, observe_state, observe_state_with_budget, state_fields,
     state_reference,
 };

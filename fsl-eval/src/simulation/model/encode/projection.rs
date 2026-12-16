@@ -18,6 +18,9 @@ use ix_trace_rs::implements;
 
 use super::{DeclarationRecord, Enc, KeyNames, Placeholder, Typing};
 
+mod clock_size;
+use clock_size::{has_sized_records, project_clock_map, project_sized_records};
+
 /// Source scalars have not been copied or formatted when the sink receives them.
 pub(super) enum Scalar<'a> {
     Null,
@@ -84,6 +87,15 @@ pub(super) enum ArrayOrder {
     Retained,
     CanonicalBytes,
     MapKeys,
+}
+
+fn collection_order(kind: CollectionKind) -> (&'static str, ArrayOrder) {
+    let order = if kind.is_ordered() {
+        ArrayOrder::Retained
+    } else {
+        ArrayOrder::CanonicalBytes
+    };
+    (super::super::clock_size::collection_tag(kind), order)
 }
 
 /// Structural reference events are also consumed directly by the borrowed
@@ -620,6 +632,33 @@ impl ValueSink for Retained<'_, '_, '_> {
             panic!("the private projection closes an array");
         };
         if let Some(walk) = walk {
+            // A selected clock collection orders completed records with
+            // their shapes. The source Value alone has no such sort key.
+            if matches!(order, ArrayOrder::CanonicalBytes) && !items.is_empty() {
+                let identity = walk.diagnostic_identity
+                    .ok_or_else(|| super::super::walk::stop(super::super::BROKEN))?;
+                let mut keys = Vec::new();
+                super::equality_pairs_room(Some(walk), &mut keys, items.len())?;
+                for value in items.iter() {
+                    let bytes = walk.prepare_native_values(&mut |admission| {
+                        let cancel = admission.meter.cancel().cloned().ok_or_else(|| {
+                            super::super::ModelKeyExpansionError::Expansion(
+                                super::super::walk::stop(super::super::BROKEN),
+                            )
+                        })?;
+                        let result = super::bounded::projected_order_bytes(
+                            value, identity, &mut super::SingleOwnerRunBudget::new(admission), &cancel,
+                        );
+                        if let Some(error) = admission.stopped.take() {
+                            return Err(error);
+                        }
+                        result.map_err(Into::into)
+                    })?;
+                    keys.push(bytes);
+                }
+                super::equality_pairs_room(Some(walk), keyed, items.len())?;
+                keyed.extend(keys.into_iter().zip(items.drain(..)));
+            }
             if matches!(order, ArrayOrder::CanonicalBytes | ArrayOrder::MapKeys) {
                 for index in 1..keyed.len() {
                     let mut position = index;
@@ -1402,6 +1441,9 @@ pub(super) fn project_object<S: ValueSink>(
             sink.text(&field.name)?;
             sink.name("value")?;
             match sink.field(object, &field.key)? {
+                Some(value) if has_sized_records(sink, typing, object, field)? => {
+                    project_sized_records(sink, &value, typing, object, field, placeholder)?;
+                }
                 Some(value) => project_value(sink, &value, typing, placeholder, false)?,
                 None => sink.scalar(Scalar::Null)?,
             }
@@ -1415,6 +1457,15 @@ pub(super) fn project_object<S: ValueSink>(
             let Some(value) = sink.field(object, &field.key)? else {
                 continue;
             };
+            if let Value::Map(map) = &*value {
+                sink.begin_object()?;
+                sink.name("name")?;
+                sink.text(&field.name)?;
+                sink.name("value")?;
+                project_clock_map(sink, map, typing, placeholder)?;
+                sink.end_object()?;
+                continue;
+            }
             if !matches!(&*value, Value::Integer(_) | Value::Collection(_)) {
                 continue;
             }
@@ -1841,12 +1892,7 @@ pub(super) fn project_value<'a, S: ValueSink>(
                 Ok(())
             }
             Value::Collection(value) => {
-                let (tag, order) = match value.collection_type().kind() {
-                    CollectionKind::Sequence => ("sequence", ArrayOrder::Retained),
-                    CollectionKind::Set => ("set", ArrayOrder::CanonicalBytes),
-                    CollectionKind::Bag => ("bag", ArrayOrder::CanonicalBytes),
-                    CollectionKind::OrderedSet => ("ordered-set", ArrayOrder::Retained),
-                };
+                let (tag, order) = collection_order(value.collection_type().kind());
                 let normalize_elements =
                     normalize_decimal || matches!(order, ArrayOrder::CanonicalBytes);
                 sink.pending(&mut pending, ValueTask::EndObject)?;

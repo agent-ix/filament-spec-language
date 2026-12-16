@@ -957,6 +957,73 @@ fn digital_clocks_decline_a_strict_timed_subject() {
     assert!(item.get("exploration").is_none(), "no search runs: {item}");
 }
 
+#[trace("TC-2412", "FR-243-AC-4", "FR-230-AC-69")]
+#[test]
+fn digital_clocks_name_the_whole_selected_strict_constraint() {
+    use crate::timed_world::{ident, timers_document, unit_text, PACKAGE};
+
+    const CONSTRAINT: &str = "self.ts[0].ys[1] > 1 ms";
+    let unit = unit_text(
+        PACKAGE,
+        crate::zone_search::TIMED,
+        &format!(
+            "dimension Time;\nunit ms : Time = rational(1, 1);\ntime M dense unit ms;\n\
+             pre Ready using v on M::Call::advance {{ size(self.ts) >= 1 and \
+                 size(self.ts[0].ys) >= 2 and {CONSTRAINT} }}\n\
+             possible Reaches using v over (c: M::Call) {{ c.phase = 1 }}\n"
+        ),
+    );
+    let mut domain: Value = serde_json::from_slice(&timers_document(3, &[("advance", &["phase"])]))
+        .expect("the Timer domain");
+    let timer = &ident("Timer");
+    let fields = domain["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == *timer)
+        .expect("the Timer declaration")["fields"]
+        .as_array_mut()
+        .unwrap();
+    let mut ys = fields[0].clone();
+    let ys_id = ident("Timer/ys");
+    ys["name"] = json!("ys");
+    ys["identity"] = json!(ys_id);
+    ys["origin"]["generated"]["generatorIdentity"] = json!(ys_id);
+    ys["origin"]["generated"]["inputIdentities"] = json!([ys_id]);
+    ys["multiplicity"] = json!({"lower": 0, "upper": 2, "ordered": true, "unique": false});
+    fields.push(ys);
+
+    let mut snapshot: Value =
+        serde_json::from_slice(&rpc_snapshot()).expect("the initial snapshot");
+    let shell = json!({"tuple": {"type": "ix://filament/native/Clock", "components": []}});
+    snapshot["populations"][0]["objects"][0]["fields"]["ts"] = json!({
+        "sequence": [{"record": {"type": timer, "fields": {
+            "n": {"integer": "0"}, "ys": {"sequence": [shell, shell]}
+        }}}]
+    });
+    let ws = Workspace::new("timed-sg-digital-strict-selection");
+    let request_path = request_over(
+        &ws,
+        &unit,
+        &serde_json::to_vec(&domain).unwrap(),
+        &[serde_json::to_vec(&snapshot).unwrap()],
+        json!({"items": [{"claim": "Reaches", "options": {"method": "digital-clocks"}}]}),
+    );
+    let item = analyze(&request_path).item(0);
+    let start = unit.find(CONSTRAINT).expect("the authored comparison");
+    assert_eq!(label(&item), "declined", "{item}");
+    assert_eq!(item["record"]["backend"], "en-1", "{item}");
+    assert_eq!(item["record"]["settled_by"], "result", "{item}");
+    assert_eq!(item["record"]["cause"]["kind"], "invalid-input", "{item}");
+    assert_eq!(
+        item["record"]["diagnostic"],
+        json!({"code": "invalid_runtime_input", "cause": "strict-clock-constraint",
+            "detail": {"strict_constraint": {"start": start, "end": start + CONSTRAINT.len()}}}),
+        "{item}"
+    );
+    assert!(item.get("exploration").is_none(), "no search runs: {item}");
+}
+
 /// FR-125: timed state-graph items settle NoInstance or NoInitialState
 /// before exploring, through either timed route.
 #[trace("TC-2412")]

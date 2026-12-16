@@ -395,12 +395,12 @@ fn strict_element(
         .into_iter()
         .find(|(constraint, _)| matches!(constraint.op(), ClockOp::Less | ClockOp::Greater));
     if let Some((_, site)) = constraint {
-        return Some(match site {
-            fsl_semantics::source::TimedSite::Source(span) => Strict::Constraint(*span),
+        return match site {
             fsl_semantics::source::TimedSite::PackageOrigin(node) => {
-                Strict::PackageConstraint(node.clone())
+                Some(Strict::PackageConstraint(node.clone()))
             }
-        });
+            source => source.source_span().map(Strict::Constraint),
+        };
     }
     clause.formula().nodes().iter().find_map(|node| match node {
         FormulaNode::Unary {
