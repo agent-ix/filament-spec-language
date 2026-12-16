@@ -54,6 +54,7 @@ mod frame;
 
 mod imported;
 pub use imported::{BareImportedOperationClause, ImportedClauseFailure};
+mod process;
 
 #[path = "bare_term/interval_conversion.rs"]
 mod interval_conversion;
@@ -1536,6 +1537,23 @@ impl BarePackage<'_> {
     pub fn state_clause_declarations(
         &self,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
+        self.read_state_clause_declarations(None, None)
+    }
+
+    /// Read one structurally selected clause without preparing other model owners.
+    #[implements("FR-630-AC-13")]
+    pub(crate) fn state_clause_declarations_for_node(
+        &self,
+        declaration: &CheckedNodeId,
+    ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
+        self.read_state_clause_declarations(None, Some(declaration))
+    }
+
+    fn read_state_clause_declarations(
+        &self,
+        prepared: Option<process::PreparedStateClauseTypes<'_>>,
+        selected: Option<&CheckedNodeId>,
+    ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
         use filament_checked::model::observation::Observation;
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
         let package = self.package();
@@ -1543,13 +1561,19 @@ impl BarePackage<'_> {
         let source_objects = self
             .source_object_effective_ids()
             .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
+        let graph = match &prepared {
+            Some(prepared) => std::borrow::Cow::Borrowed(prepared.graph),
+            None => std::borrow::Cow::Owned(
+                wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?,
+            ),
+        };
         let nodes: BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2> = package
             .resolved_graph()
             .nodes
             .iter()
             .map(|node| (&node.node_id, node))
             .collect();
+        let types = prepared.map(|prepared| self.prepared_clause_types(prepared, identities, &source_objects));
         let object = |node: &CheckedNodeId| {
             identities
                 .declaration_rows()
@@ -1568,6 +1592,7 @@ impl BarePackage<'_> {
         // (FSpec FR-322 "Rows of one declaration").
         let mut rows: Vec<&filament_contract_model::ClaimNameRow> = all
             .iter()
+            .filter(|row| selected.is_none_or(|selected| selected == &row.declaration))
             .filter(|row| {
                 nodes.get(&row.declaration).is_some_and(|node| {
                     package.node_kind(&node.node_id)
@@ -1633,7 +1658,10 @@ impl BarePackage<'_> {
                 return Err(malformed());
             };
             // `self` is typed `Reference<T>`; its type projection names `T`.
-            let context_type = self.protocol_parameter_type_in(receiver, &source_objects)?;
+            let context_type = match &types {
+                Some(types) => self.prepared_clause_receiver(types, receiver)?,
+                None => self.protocol_parameter_type_in(receiver, &source_objects)?,
+            };
             let filament_exact::ValueType::Reference(context) = &context_type else {
                 return Err(malformed());
             };
@@ -1641,10 +1669,15 @@ impl BarePackage<'_> {
             let operation = if package.node_kind(&anchor.node_id)
                 == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
             {
-                let declaring = anchor_member(&anchor.body, "context")
+                let target = anchor_member(&anchor.body, "context")
                     .and_then(crate::protocol_view::reference)
-                    .and_then(object)
                     .ok_or_else(malformed)?;
+                let declaring = if let Some(declaring) = object(target) {
+                    declaring
+                } else {
+                    types.as_ref().map(|types| self.prepared_clause_process(types, target))
+                        .transpose()?.flatten().ok_or_else(malformed)?
+                };
                 let operation = anchor_member(&anchor.body, "operation")
                     .and_then(text)
                     .ok_or_else(malformed)?;

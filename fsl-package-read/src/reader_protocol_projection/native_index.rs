@@ -478,6 +478,15 @@ impl CheckedTraversalBudget for ReferenceFunding<'_, '_> {
 }
 
 impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
+    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    fn model_type_identity(
+        &self,
+        model: &fsl_semantics::model::state::StateModel,
+        package: &str,
+        node: &str,
+    ) -> Result<Option<filament_exact::EffectiveId>, TypeError> {
+        self.types().model_type_identity(model, package, node)
+    }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn node<'p>(
         &self,

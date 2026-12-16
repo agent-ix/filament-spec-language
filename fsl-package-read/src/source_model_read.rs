@@ -530,6 +530,7 @@ impl BarePackage<'_> {
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
+            process_model: None,
             preparation: None,
             native_preparation: None,
         };
@@ -731,6 +732,7 @@ impl BarePackage<'_> {
             graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
+            process_model: None,
             preparation: None,
             native_preparation: native.map(|native| native as &dyn NativeTypeProvision),
         };

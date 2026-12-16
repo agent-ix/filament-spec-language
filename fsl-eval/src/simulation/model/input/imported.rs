@@ -17,6 +17,25 @@ use crate::value::OperationClause;
 #[path = "imported/frame_lookup.rs"]
 mod frame_lookup;
 
+#[implements("FR-1039-AC-19", "FR-940-AC-77")]
+pub(super) fn state_clauses(
+    package: &BarePackage<'_>,
+    model: &StateModel,
+    keys: &fsl_package_base::wire_id::WireGraph,
+    budget: Option<&mut NativeJoinBudget>,
+    cancel: &Cancel,
+) -> Result<Vec<fsl_package_read::BareStateClauseDeclaration>, PendingPackageForm> {
+    let mut preparation = InputPreparation::new(
+        budget,
+        cancel,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "model-state-clause-declarations",
+        },
+    );
+    package.state_clause_declarations_in_model(model, keys, &mut preparation).map_err(package_form)
+}
+
 #[implements("FR-940-AC-85")]
 pub(super) fn prepare(
     package: &BarePackage<'_>,

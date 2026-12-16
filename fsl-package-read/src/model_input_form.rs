@@ -176,7 +176,6 @@ impl BarePackage<'_> {
             budget,
             self.package().claim_names().unwrap_or_default().len(),
         )?;
-        let clauses = self.state_clause_declarations()?;
         for node in &self.package().resolved_graph().nodes {
             transition_work(budget)?;
             let Some(form) = unread(self, node) else {
@@ -185,7 +184,7 @@ impl BarePackage<'_> {
             if form == UnreadModelForm::State
                 && self.package().node_kind(&node.node_id)
                     == Some(CheckedNodeKind::State(StateForm::Transition))
-                && transition_is_covered(self, node, &selected, &clauses, model, budget)?
+                && transition_is_covered(self, node, &selected, model, budget)?
             {
                 continue;
             }
@@ -351,7 +350,6 @@ fn transition_is_covered(
     package: &BarePackage<'_>,
     node: &CheckedSemanticNodeV2,
     refinements: &[crate::RefinementView<'_>],
-    clauses: &[crate::BareStateClauseDeclaration],
     model: Option<&fsl_semantics::model::state::StateModel>,
     budget: &mut crate::NativeJoinBudget,
 ) -> Result<bool, crate::BareSelectionFailure> {
@@ -518,7 +516,8 @@ fn transition_is_covered(
         let Some(key) = package.node_key(id) else {
             return Ok(false);
         };
-        let Some(declaration) = clauses.iter().find(|clause| clause.identity == key) else {
+        let declarations = package.state_clause_declarations_for_node(id)?;
+        let Some(declaration) = declarations.iter().find(|clause| clause.identity == key) else {
             return Ok(false);
         };
         package.project_state_clause(&key, &declaration.name)?;

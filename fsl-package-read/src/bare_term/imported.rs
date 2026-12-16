@@ -191,6 +191,7 @@ impl BarePackage<'_> {
             let mut projection = self.imported_projection(
                 graph,
                 world,
+                model,
                 &root,
                 &mut frame,
                 owner.clone(),
@@ -297,6 +298,7 @@ impl BarePackage<'_> {
         &self,
         graph: &WireGraph,
         world: &crate::BareWorld,
+        model: &StateModel,
         root: &NodeKey,
         frame: &mut ImportedBinders,
         owner: ExpressionOwner,
@@ -314,7 +316,8 @@ impl BarePackage<'_> {
             graph,
             &lookup,
         )?
-        .with_populations_prepared(self)?;
+        .with_populations_prepared(self)?
+        .with_process_model(model);
         let result = crate::reader_protocol_projection::preparation::caller::with_input(
             &context,
             NativeJoinLocus {

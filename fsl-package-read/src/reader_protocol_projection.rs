@@ -35,7 +35,7 @@ use filament_checked::node::{
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
 use filament_contract_model::{
-    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedNodeTag, CheckedPackageV2,
+    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedNodeTag, CheckedPackageV2,
     CheckedSemanticNodeV2, CheckedTerm, CompositeTypeForm, FunctionForm, ModelForm,
     OperationModeKind, ScalarTypeForm, ValueForm,
 };
@@ -51,6 +51,7 @@ use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use ix_trace_rs::implements;
+use fsl_semantics::model::state::StateModel;
 
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
@@ -1593,6 +1594,7 @@ pub struct WireIndex<'wire> {
     /// Source-object identities joined to this package for source-operation
     /// function signatures. Other reader routes leave this absent.
     source_object_ids: Option<&'wire BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+    process_model: Option<&'wire StateModel>,
     /// Direct source-object declarations derived from this package's typed
     /// source member facts. Other reader routes leave this absent.
     source_object_declarations:
@@ -1730,6 +1732,7 @@ impl<'wire> WireIndex<'wire> {
             graph,
             identities,
             source_object_ids: None,
+            process_model: None,
             source_object_declarations: None,
             print: false,
         })
@@ -1885,6 +1888,7 @@ impl<'wire> WireIndex<'wire> {
             graph: &self.graph,
             projections: &self.projections,
             source_object_ids: self.source_object_ids,
+            process_model: self.process_model,
             preparation: None,
             native_preparation: self
                 .native
@@ -2280,6 +2284,12 @@ impl<'wire> BareWalker<'wire> {
     ) -> Self {
         self.index.source_object_ids = identities;
         self.index.source_object_declarations = declarations;
+        self
+    }
+
+    /// Give this prepared walk its normalized model authority for process references.
+    pub(crate) fn with_process_model(mut self, model: &'wire StateModel) -> Self {
+        self.index.process_model = Some(model);
         self
     }
 
@@ -6191,11 +6201,32 @@ pub(crate) struct TypeReader<'a> {
     pub(crate) graph: &'a WireGraph,
     pub(crate) projections: &'a ExactProjections,
     pub(crate) source_object_ids: Option<&'a BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+    pub(crate) process_model: Option<&'a StateModel>,
     pub(crate) preparation: Option<&'a dyn preparation::caller::ReaderProvision>,
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
 }
 
 impl TypeReader<'_> {
+    /// The exact process identity admitted by the normalized model for this node.
+    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    pub(crate) fn process_identity(
+        &self,
+        id: &CheckedNodeId,
+    ) -> Result<Option<filament_exact::EffectiveId>, TypeError> {
+        let Some(model) = self.process_model else {
+            return Ok(None);
+        };
+        let native = self.native_preparation.ok_or(TypeError::Preparation)?;
+        if native.kind(self.admitted, id)? != Some(CheckedNodeKind::Model(ModelForm::Process)) {
+            return Ok(None);
+        }
+        let node = native.node(self.admitted, id)?.ok_or(TypeError::Unsupported)?;
+        let Some(CheckedNodeOwner::Model { identity, node }) = &node.owner else {
+            return Err(TypeError::Unsupported);
+        };
+        native.model_type_identity(model, identity, node)?
+            .map(Some).ok_or(TypeError::Unsupported)
+    }
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn literal_read<'a>(
         &self,
@@ -7161,13 +7192,13 @@ fn reference_node_type(
             .map(ValueType::Reference)
             .ok_or(TypeError::Preparation);
     }
-    let identity = index
-        .source_identity(target)
-        .ok_or(TypeError::Unsupported)?;
-    index
-        .effective_copy(identity)
-        .map(ValueType::Reference)
-        .ok_or(TypeError::Preparation)
+    if let Some(identity) = index.source_identity(target) {
+        return index
+            .effective_copy(identity)
+            .map(ValueType::Reference)
+            .ok_or(TypeError::Preparation);
+    }
+    index.process_identity(target)?.map(ValueType::Reference).ok_or(TypeError::Unsupported)
 }
 
 /// The admitted population node distinguishes no maximum from a zero maximum.

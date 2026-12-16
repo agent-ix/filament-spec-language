@@ -2033,9 +2033,9 @@ impl<'p> PackageModelInput<'p> {
         let probabilistic = source_probabilistic.clone();
         // FR-940: the state clauses by their `claim_names` rows (FSpec
         // FR-322), in source order, as the source route lists them.
-        let state_clauses = package
-            .state_clause_declarations()
-            .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+        let state_clauses = imported::state_clauses(
+            package, &model, &timed_keys, native_budget.as_deref_mut(), cancel,
+        )?
             .into_iter()
             .map(|declaration| StateClauseEntry {
                 name: declaration.name,
