@@ -787,7 +787,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 items: Some(&selections),
                 engines: &engines,
                 limits: AnalyzeLimits::published(DeadlineSupply::Unbounded),
-                budget: NativeJoinBudget::new(work, 1 << 24),
+                budget: NativeJoinBudget::new(work, 1 << 24).with_read_storage_limit(1 << 24),
                 certification: Default::default(),
                 invocation: None,
                 source_observation: None,
