@@ -36,8 +36,6 @@ pub struct PackageFrameRun<'a, 'p> {
     pub model_limits: ModelNormalizationLimits,
     /// The authored selection.
     pub operation: &'a OperationName,
-    /// The canonical model identity selected by the authored alias, if present.
-    pub model_identity: Option<&'a str>,
     /// The selected invocation and its observation provision.
     pub invocation: &'a DocumentRef,
     /// The original observation documents.
@@ -92,7 +90,7 @@ pub fn run_package_frame(
             name: request.operation.to_string(),
         })
     };
-    let Some(identity) = request.model_identity else {
+    let Some(identity) = request.package.model_for_alias(&request.operation.model) else {
         return Ok(missing());
     };
     let model = PackageModelInput::of_with_native_budget(
@@ -130,8 +128,15 @@ pub fn run_package_frame(
     else {
         return Ok(missing());
     };
+    let Some(owner) = model
+        .refinement_model()
+        .declaration_key_with_work(&declaring, &mut |work| preparation.work(work.into()))
+        .map_err(|failure| Box::new(ImportedClauseFailure::from(failure)))?
+    else {
+        return Ok(missing());
+    };
     let Some(frame) = model
-        .operation_frame(&declaring, name, &mut preparation)
+        .operation_frame(owner, name, &mut preparation)
         .map_err(Box::new)?
     else {
         return Ok(missing());
@@ -170,10 +175,7 @@ pub fn run_package_frame(
         result.disposition,
         ClauseDisposition::Evaluate(CallOutcome::Completed(CallValue::Boolean(true)))
     ) {
-        let declaration = model
-            .refinement_model()
-            .type_key(facts.operation.declaring.clone())
-            .and_then(|owner| model.refinement_model().operation_declaration(owner, name));
+        let declaration = model.refinement_model().operation_declaration(owner, name);
         if let Some(declaration) = declaration {
             if let Some(disposition) =
                 run_contracts(request, &model, declaration, &admitted, &mut meter)?

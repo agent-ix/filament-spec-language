@@ -820,14 +820,13 @@ fn execute_clause(
 fn execute_state(
     bare: &fsl_package::BarePackage<'_>,
     inputs: ClauseInputs<'_, '_>,
-    identities: &fsl_package::ReadIdentityRows,
     mut budget: filament_contract_model::NativeJoinBudget,
     work: StateWork,
     emit_output_bytes: u64,
     cancel: &filament_exact::Cancel,
 ) -> Result<RunResult> {
     let StateSelection::Clause(selection) = &work.selection else {
-        let result = frame::execute(bare, inputs, identities, &mut budget, &work, cancel)?;
+        let result = frame::execute(bare, inputs, &mut budget, &work, cancel)?;
         let mut owner = output_owner(work.accounting.work_units, emit_output_bytes);
         return output::clause_report(result, &work.run_selection, &mut owner);
     };
@@ -1654,7 +1653,6 @@ fn execute_inner(
                     model_limits,
                     sources: &sources,
                 },
-                &identities,
                 budget,
                 *work,
                 emit_output_bytes,

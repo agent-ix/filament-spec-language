@@ -1380,7 +1380,7 @@ impl<'p> BarePackage<'p> {
     #[implements("FR-1039-AC-19")]
     pub fn operation_frame_node(
         &self,
-        declaring: &EffectiveId,
+        declaring: &filament_checked::key::DeclarationKey,
         operation: &str,
         preparation: &mut crate::input_preparation::InputPreparation<'_>,
     ) -> Result<Option<&CheckedNodeId>, ImportedClauseFailure> {
@@ -1399,19 +1399,18 @@ impl<'p> BarePackage<'p> {
                 if &row.structural_node != context {
                     continue;
                 }
-                if let filament_contract_model::SelectedExactIdentity::Object(identity) =
-                    &row.exact_identity
+                preparation.work(
+                    1 + (row.selected_document.len().min(declaring.package.len()) as u128)
+                        + (row.original_identity.len().min(declaring.node.len()) as u128),
+                )?;
+                if matches!(row.exact_identity, filament_contract_model::SelectedExactIdentity::Object(_))
+                    && row.selected_document.as_ref() == declaring.package
+                    && row.original_identity.as_ref() == declaring.node
                 {
-                    if fsl_semantics::model::key::effective_equal_with_work(
-                        identity,
-                        declaring,
-                        &mut |work| preparation.work(work.into()),
-                    )? {
-                        return anchor_member(&node.body, "frame")
-                            .and_then(crate::protocol_view::reference)
-                            .map(Some)
-                            .ok_or_else(|| fault("operation-anchor-has-frame").into());
-                    }
+                    return anchor_member(&node.body, "frame")
+                        .and_then(crate::protocol_view::reference)
+                        .map(Some)
+                        .ok_or_else(|| fault("operation-anchor-has-frame").into());
                 }
             }
         }

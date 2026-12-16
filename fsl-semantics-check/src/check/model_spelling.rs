@@ -350,12 +350,10 @@ impl ModelSpellings {
 
     pub(crate) fn authored_models<'a>(
         &'a self,
-        unit: &RawSourceRef,
+        unit: &'a RawSourceRef,
     ) -> impl Iterator<Item = (&'a str, &'a str)> {
-        self.declaration_order
-            .get(unit)
-            .into_iter()
-            .flatten()
+        self.declared_aliases(Some(unit))
+            .iter()
             .filter(|alias| !super::source_model::is_source_alias(alias))
             .filter_map(|alias| {
                 self.selection(Some(unit), alias)

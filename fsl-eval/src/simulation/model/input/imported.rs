@@ -77,7 +77,7 @@ impl PackageModelInput<'_> {
     #[implements("FR-1039-AC-19")]
     pub fn operation_frame(
         &self,
-        declaring: &filament_exact::EffectiveId,
+        declaring: &filament_checked::key::DeclarationKey,
         operation: &str,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Option<filament_exact::NodeKey>, ImportedClauseFailure> {
