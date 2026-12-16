@@ -10,7 +10,7 @@
 
 mod join;
 mod plan;
-pub use plan::evaluate_bare_plan_node;
+pub(super) use plan::evaluate_bare_plan_node;
 mod refinement_history;
 pub(crate) use refinement_history::evaluate_bare_history_update;
 #[cfg(feature = "test-support")]

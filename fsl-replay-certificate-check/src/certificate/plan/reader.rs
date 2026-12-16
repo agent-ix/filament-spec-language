@@ -523,7 +523,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
         });
         let positive_length = !synthesis.domain().upper().is_zero();
         for policy in &policies {
-            Self::admit_policy(policy.clause(), positive_length)?;
+            CheckedPlanReader::admit_policy(policy.clause(), positive_length)?;
         }
         let canonical_policies = positive_policies
             && policies.iter().all(|policy| StepPolicy::new(policy.clause()).is_some());

@@ -305,6 +305,7 @@ pub(super) const B13: &[&str] = &[
     "fsl_eval::value::collections::retain_accumulator",
     "fsl_eval::value::collections::sum_exact",
     "fsl_eval::value::expression::evaluate_plan_node",
+    "fsl_eval::value::expression::evaluate::plan_classification::is_field",
     "fsl_eval::value::expression::evaluate::plan_classification::plan_reads_field",
     "fsl_eval::value::expression::evaluate::plan_classification::reads_field",
     "fsl_eval::value::expression::evaluate::plan_classification::step_sum_node",

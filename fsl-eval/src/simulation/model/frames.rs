@@ -22,7 +22,6 @@ use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::node::{Connective, NodeKind};
-use filament_checked::CheckedNode;
 use filament_exact::{
     FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator, Value,
     ValueType,

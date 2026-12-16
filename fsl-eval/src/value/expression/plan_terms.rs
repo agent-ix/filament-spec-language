@@ -116,6 +116,6 @@ impl<'a> PlanTerms<'a> for &'a BareSynthesis {
                 "package-node-and-world-belong-to-selected-synthesis",
             ));
         }
-        super::evaluate_bare_plan_node(owner.refinement_world(), node, frame, meter)
+        super::bare::evaluate_bare_plan_node(owner.refinement_world(), node, frame, meter)
     }
 }

@@ -81,7 +81,11 @@ pub fn partition_native_histories<Z: JointClockZone>(
                         inside = Some(cell);
                         continue;
                     };
-                    let op = if strict { ClockOp::Less } else { ClockOp::LessOrEqual };
+                    let op = if strict {
+                        ClockOp::Less
+                    } else {
+                        ClockOp::LessOrEqual
+                    };
                     let (matching, outside) = split(owner, &cell, left, right, op, &boundary)?;
                     for excluded in outside {
                         let mut retained = Vec::new();

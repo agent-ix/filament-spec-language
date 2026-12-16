@@ -5,7 +5,9 @@ use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_exact::Meter;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
-use fsl_eval::temporal::{AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedEvaluation};
+use fsl_eval::temporal::{
+    AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedEvaluation,
+};
 use fsl_eval::value::TemporalUseFailure;
 use ix_trace_rs::implements;
 
@@ -22,7 +24,9 @@ pub(super) fn read(
 ) -> Result<TemporalOutcome, RuleStop> {
     let clause: &CheckedTemporalClause = prepared.clause();
     let (always, lower, upper, atom) = plan_event_window(clause).ok_or_else(|| {
-        fsl_eval::automaton::AutomatonError::ProfileNotTranslated { profile: clause.profile() }
+        fsl_eval::automaton::AutomatonError::ProfileNotTranslated {
+            profile: clause.profile(),
+        }
     })?;
     let Some((initial, terminal)) = states.first().zip(states.last()) else {
         return Err(fsl_eval::temporal::TemporalRefusal::EmptyTrace.into());
@@ -38,7 +42,8 @@ pub(super) fn read(
             Vec::new()
         } else {
             native(&letters, letters.begin_position(initial))?;
-            let (fixed, values) = native(&letters, letters.capture_values(instance, initial, meter))?;
+            let (fixed, values) =
+                native(&letters, letters.capture_values(instance, initial, meter))?;
             match fixed {
                 CaptureReading::Fixed => values,
                 CaptureReading::Undefined { cause, .. } => {
@@ -50,9 +55,11 @@ pub(super) fn read(
                 }
             }
         };
-        let positions = states.iter().enumerate().map(|(index, state)| {
-            (u64::try_from(index).unwrap_or(u64::MAX), state)
-        }).take_while(|(position, _)| *position <= upper);
+        let positions = states
+            .iter()
+            .enumerate()
+            .map(|(index, state)| (u64::try_from(index).unwrap_or(u64::MAX), state))
+            .take_while(|(position, _)| *position <= upper);
         let final_stutter = (closed && upper >= length).then_some((length.max(lower), terminal));
         let mut decided = None;
         let mut undefined = None;

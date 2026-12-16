@@ -86,7 +86,7 @@ pub(crate) use bare::native_frame_key_work;
 pub(crate) use bare::native_frame_keys_equal;
 pub(crate) use bare::post_targets as bare_post_targets;
 pub use bare::{
-    evaluate_bare_expression, evaluate_bare_plan_node, evaluate_bare_refinement_row,
+    evaluate_bare_expression, evaluate_bare_refinement_row,
     evaluate_bare_refinement_row_with_types, evaluate_bare_source_operation_clause,
     evaluate_bare_value_invariant_selection, BareSourceOperationEvaluationFailure,
     BareValueInvariantFailure,
@@ -133,7 +133,7 @@ pub use consequent::{
 };
 pub(crate) use evaluate::native_protocol_session_policy;
 pub use evaluate::{
-    convert_text_value, plan_is_step_sum, plan_reads_field, plan_step_sum_node, refusal_record,
+    convert_text_value, plan_is_step_sum, plan_reads_field, refusal_record,
 };
 pub(crate) use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath};
 pub use protocol_slot::{

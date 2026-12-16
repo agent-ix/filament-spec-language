@@ -548,7 +548,7 @@ values or histories with the invoking plan ledger:
   these inputs from its own subject.
 
 The `fsl_eval::value::expression::evaluate::plan_classification` functions
-`plan_reads_field`, `reads_field` and `step_sum_node` inspect checked syntax
+`is_field`, `plan_reads_field`, `reads_field` and `step_sum_node` inspect checked syntax
 and borrow original nodes. The checker derives affine coefficients, cuts,
 endpoint admissibility and zone partitions from its own terms. It checks
 weighted closure and certificates using checker-owned zone operations.
@@ -724,6 +724,12 @@ The checker constructs any semantic request fields from its own checked owner;
 the shared storage does not grant a caller's readers or systems authority.
 
 ### No other shared semantics
+
+The exact C-2 builder
+`fsl_replay_base::certificate::plan::checker::vocabulary::SourcePlanSelection::new`
+verifies ownership of the declarations supplied by its caller and copies their
+existing synthesis and policy occurrence identities. The checker resolves
+these selections again in its actual subject.
 
 - Outside the trusted base, no function or method SHALL be named both by
   checker code and by producer code.

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Plan cost and field classification over the evaluator's original node sources.
 
-use filament_checked::node::{Arithmetic, CheckedNode, NodeKind, Visit};
+use filament_checked::node::{Arithmetic, NodeKind, Visit};
 use filament_checked::CheckedBody;
 use filament_exact::{NodeKey, Value, ValueType};
 
@@ -17,12 +17,6 @@ pub fn plan_reads_field(body: &CheckedBody, record: &NodeKey, field: &str) -> bo
 #[implements("FSpec-FR-802-AC-7")]
 pub fn plan_is_step_sum(body: &CheckedBody, plan: &NodeKey) -> bool {
     is_step_sum(body.root(), plan)
-}
-
-/// Select the sum part of a root sum plus an admitted numeric constant.
-#[implements("FSpec-FR-802-AC-7")]
-pub fn plan_step_sum_node(root: CheckedNode<'_>) -> CheckedNode<'_> {
-    step_sum_node(root)
 }
 
 /// Whether an original admitted node reads a field of this exact record.

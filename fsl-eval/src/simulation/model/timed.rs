@@ -2772,44 +2772,6 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             && !self.is_urgent_in(state, None, policy)?)
     }
 
-    /// Whether the final state can stutter with unbounded time. Checked time
-    /// invariants contain only upper clock bounds, so an active invariant
-    /// prevents divergence. Reuse the native quiescent-state reading after
-    /// checking its original live-clock bound. The state must belong to this
-    /// original native timed subject.
-    ///
-    /// # Errors
-    /// Original model-key admission is distinct from native predicate stops.
-    #[implements("FR-1012-AC-16", "FR-1012-AC-19")]
-    pub(crate) fn plan_tail_diverges_with_budget(
-        &self,
-        state: &TimedState,
-        identity: filament_semantic_value::identity_limits::IdentityLimits,
-        budget: &mut dyn super::ModelKeyBudget,
-        cancel: &filament_exact::Cancel,
-    ) -> Result<Result<bool, TimedStop>, super::ModelKeyError> {
-        let scope = super::key_budget::KeyScope {
-            identity,
-            budget: std::cell::RefCell::new(budget),
-            cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        let result = self
-            .within_max_clocks(&state.discrete, Some(&scope))
-            .and_then(|_| self.is_quiescent_in(&state.discrete, Some(&scope)));
-        if let Some(original) = scope.refused.borrow_mut().take() {
-            return Err(original);
-        }
-        if result.is_err() {
-            return Ok(result);
-        }
-        cancel.poll();
-        if let Some(cause) = cancel.tripped() {
-            return Err(super::ModelKeyError::Cancelled(cause));
-        }
-        Ok(result)
-    }
-
     /// Every step enabled at `state` by its data precondition, in canonical
     /// transition order, with the clock part of its guard and its resets
     /// over places.
