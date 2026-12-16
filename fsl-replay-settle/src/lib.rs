@@ -53,6 +53,46 @@ pub use settling::hybrid_plugin_proof_record;
 /// fn raw() { let _ = TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Refuted); }
 /// ```
 ///
+/// A raw protocol value and absent key/root cannot construct native standing.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn raw_protocol() {
+///     let _ = TerminalRecord::of_protocol_analysis(
+///         RequestIndex::new(0), BackendId::new("protocol-analysis"),
+///         TerminalValue::Refuted, None, None,
+///     );
+/// }
+/// ```
+///
+/// Consuming parts expose observations without a public value-restoring writer.
+///
+/// ```compile_fail,E0624
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn replace(record: TerminalRecord) {
+///     let (parts, _) = record.into_parts();
+///     let _ = parts.with_value(TerminalValue::Refuted);
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe_parts(record: TerminalRecord) -> TerminalValue {
+///     let (_parts, observed) = record.into_parts();
+///     observed
+/// }
+/// ```
+///
 /// A backend name alone cannot issue a declaration mismatch or component refutation.
 ///
 /// ```compile_fail,E0599
