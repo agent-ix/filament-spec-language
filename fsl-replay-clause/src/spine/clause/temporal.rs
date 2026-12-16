@@ -59,6 +59,7 @@ use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 mod package_selection;
 mod package_window;
 use fsl_replay_engine::source_atom as source_render;
+use fsl_replay_engine::package_finite_subject::PackageSubjectContext;
 pub use package_selection::{
     run_package_snapshots, PackageSelectionNotRead, PackageSnapshotRequest,
 };
@@ -1350,7 +1351,7 @@ fn evaluate_sampled(
         return early(refused("invalid-value", BTreeMap::new()));
     };
     let positions = fsl_eval::temporal::PackagePositions::Samples(&samples);
-    let context = package_window::Context::new(
+    let context = PackageSubjectContext::new(
         request.package,
         request.evaluator.as_inner(),
         clause,
@@ -1490,21 +1491,15 @@ fn evaluate_finite_sampled(
         }
     };
     let PackageFiniteSubjectRun {
-        clause, key, observed, meter, samples: _samples, claim, declaration, native_join_budget,
+        context, observed, meter, samples: _samples,
     } = native;
-    let context = package_window::Context {
-        package: request.package,
-        evaluator: request.evaluator.as_inner(),
-        clause, key, name: request.name, sources: request.sources,
-        claim, declaration, native_join_budget,
-    };
     finish_sampled(&context, request.trace, observed, meter, None)
 }
 
 /// Keep the original condition/refusal, counterexample and post-diagnostic usage order.
 #[implements("FR-531-AC-76")]
 fn finish_sampled(
-    context: &package_window::Context<'_, '_>,
+    context: &PackageSubjectContext<'_, '_>,
     trace: &TraceInput,
     observed: fsl_eval::temporal::ObservedRun,
     mut meter: Meter,
@@ -1514,14 +1509,14 @@ fn finish_sampled(
     let inactive = observed.inactive;
     let (disposition, refused_at) = match observed.stopped {
         Some(HoldsStop::Refused { at, evaluation }) => {
-            (context.refused(evaluation, &mut meter)?, Some(at.index()))
+            (context.refused(evaluation, &mut meter).map(ClauseDisposition::Evaluate)?, Some(at.index()))
         }
         Some(HoldsStop::RefusedUse {
             at,
             evaluation,
             slot,
         }) => (
-            context.refused_at_slot(evaluation, &slot, &mut meter)?,
+            context.refused_at_slot(evaluation, &slot, &mut meter).map(ClauseDisposition::Evaluate)?,
             Some(at.index()),
         ),
         Some(HoldsStop::UseAt { failure, slot }) => {

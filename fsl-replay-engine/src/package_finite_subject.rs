@@ -10,6 +10,8 @@ use fsl_replay_base::shared_wire::LocatedReason;
 use fsl_replay_spine::replay_model_input::PackageEvaluatorExt as _;
 use fsl_replay_spine::spine::call::RunRefusal;
 use fsl_replay_spine::spine::trace_input::TraceInput;
+mod context;
+pub use context::PackageSubjectContext;
 use fsl_replay_spine::spine::PackageAtomAttributionFailure;
 use ix_trace_rs::implements;
 
@@ -175,22 +177,14 @@ pub enum PackageFiniteSubjectRefusal {
 
 /// One native finite evaluation, retaining its original samples through reporting.
 pub struct PackageFiniteSubjectRun<'a> {
-    /// The original selected package clause.
-    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
-    /// The selected node's original key.
-    pub key: &'a NodeKey,
+    /// The original selected package clause and attribution owner.
+    pub context: PackageSubjectContext<'a, 'a>,
     /// The original evaluator observations and typed stop.
     pub observed: fsl_eval::temporal::ObservedRun,
     /// The same meter, before diagnostic and counterexample work.
     pub meter: filament_exact::Meter,
     /// The original admitted values, retained until the report is finished.
     pub samples: Vec<filament_exact::Value>,
-    /// The original selected claim occurrence.
-    pub claim: OccurrenceKey,
-    /// The selected declaration's original region.
-    pub declaration: SourceRegion,
-    /// The same cumulative native-join ledger.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
 }
 
 /// Admit the original record documents in their supplied order.
@@ -263,8 +257,16 @@ pub fn run_package_finite_subject<'a>(
     };
     let samples =
         admit_package_samples(request.types, record, request.trace).map_err(Refusal::Admission)?;
-    let (claim, declaration) =
-        package_subject_binding(request.package, key, request.name).map_err(Refusal::Selection)?;
+    let context = PackageSubjectContext::new(
+        request.package,
+        request.evaluator.as_inner(),
+        clause,
+        key,
+        request.name,
+        request.sources,
+        native_join_budget,
+    )
+    .map_err(Refusal::Selection)?;
     let input = fsl_eval::temporal::PackagePositionsInput {
         evaluator: request.evaluator.as_inner(),
         clause,
@@ -280,18 +282,18 @@ pub fn run_package_finite_subject<'a>(
                 facts: clause.aggregates(),
                 max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
             },
-            native_join_budget
-                .as_ref()
-                .map(|shared| fsl_eval::temporal::PackageUseContext {
-                    claim: &claim,
+            context.native_join_budget.as_ref().map(|shared| {
+                fsl_eval::temporal::PackageUseContext {
+                    claim: &context.claim,
                     budget: shared.as_ref(),
-                }),
+                }
+            }),
         )
-    } else if let Some(shared) = native_join_budget.as_ref() {
+    } else if let Some(shared) = context.native_join_budget.as_ref() {
         fsl_eval::temporal::evaluate_package_positions_for_use(
             input,
             fsl_eval::temporal::PackageUseContext {
-                claim: &claim,
+                claim: &context.claim,
                 budget: shared.as_ref(),
             },
         )
@@ -306,13 +308,9 @@ pub fn run_package_finite_subject<'a>(
         )
     };
     Ok(PackageFiniteSubjectRun {
-        clause,
-        key,
+        context,
         observed,
         meter,
         samples,
-        claim,
-        declaration,
-        native_join_budget,
     })
 }
