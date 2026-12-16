@@ -998,18 +998,17 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
         } else {
             json!({"program": {"source": source("unit.native")}})
         };
-        // The independent proof has its own intermediate arithmetic under
-        // the caller's bound. First exercise it with sufficient room, then
-        // locate the producer's midpoint boundary by its retained replay.
-        // The 129-bit midpoint must also pass a direct DBM addition during
+        // The 129-bit midpoint must pass a direct DBM addition during
         // witness closure. That addition's declared allowance is 130 bits.
+        // Confirm the same independently accepted replay at the exact
+        // boundary and under the larger caller allowance.
         for bits in [512, 130, 129, 128] {
             synthesis["accounting"] = json!({"integer_bits": bits});
             let mut request = json!({"models": models, "synthesis": synthesis});
             request.as_object_mut().unwrap().extend(input.as_object().unwrap().clone());
             let (exit, document) = run(directory.path(), request);
             let outcome = &document["synthesis"];
-            if bits == 512 {
+            if bits >= 130 {
                 assert_eq!(exit, 0, "{document}");
                 assert_eq!(outcome["status"], "feasible", "{outcome}");
                 assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
