@@ -4189,7 +4189,7 @@ mod tests {
         let failure = bare
             .call(
                 &QualifiedName::unqualified("gives").expect("function name"),
-                vec![Value::Boolean(true)],
+                Vec::new(),
                 &ObjectEnvironment::default(),
                 &mut meter,
             )
