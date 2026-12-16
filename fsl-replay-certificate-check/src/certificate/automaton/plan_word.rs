@@ -409,7 +409,7 @@ impl Values<'_, '_> {
     }
 }
 
-fn native<T>(letters: &ClauseLetters<'_, '_>, result: Result<T, AtomStop>) -> Result<T, RuleStop> {
+pub(super) fn native<T>(letters: &ClauseLetters<'_, '_>, result: Result<T, AtomStop>) -> Result<T, RuleStop> {
     if let Some(original) = letters.take_use_failure() {
         return Err(TemporalUseFailure::Use(original).into());
     }
@@ -419,7 +419,7 @@ fn native<T>(letters: &ClauseLetters<'_, '_>, result: Result<T, AtomStop>) -> Re
     result.map_err(RuleStop::from)
 }
 
-fn undefined(position: i128, cause: UndefinedCause) -> Result<TemporalOutcome, RuleStop> {
+pub(super) fn undefined(position: i128, cause: UndefinedCause) -> Result<TemporalOutcome, RuleStop> {
     let position = u64::try_from(position).map_err(|_| TemporalRefusal::TraceTooLong)?;
     Ok(TemporalOutcome::Undefined(UndefinedEvaluation {
         at: TemporalPosition::new(position),
