@@ -162,21 +162,37 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
         .iter()
         .filter(|node| node["node_tag"] == "state" && node["semantic_form"] == "state_clause")
         .collect();
-    let derived = |kind: &str| {
-        clauses
+    let names = wire["claim_names"].as_array().expect("claim name rows");
+    let derived = |kind: &str, first: &str, second: &str| {
+        let declarations: Vec<_> = names
             .iter()
-            .copied()
-            .find(|node| {
-                node.get("declaration").is_none()
-                    && node["body"]["operation"]["member"]["clause"] == kind
-                    && node["occurrences"]
-                        .as_array()
-                        .is_some_and(|rows| rows.len() == 2)
+            .filter(|row| row["name"] == first)
+            .map(|row| &row["declaration"])
+            .collect();
+        declarations
+            .into_iter()
+            .find_map(|declaration| {
+                let carries_second = names
+                    .iter()
+                    .any(|row| row["name"] == second && row["declaration"] == *declaration);
+                carries_second.then(|| {
+                    clauses
+                        .iter()
+                        .copied()
+                        .find(|node| {
+                            node["node_id"] == *declaration
+                                && node["body"]["operation"]["member"]["clause"] == kind
+                                && node["occurrences"]
+                                    .as_array()
+                                    .is_some_and(|rows| rows.len() == 2)
+                        })
+                        .unwrap_or_else(|| panic!("derived {kind} conjunction node"))
+                })
             })
-            .unwrap_or_else(|| panic!("derived {kind} conjunction node"))
+            .unwrap_or_else(|| panic!("derived {kind} node carries {first} and {second}"))
     };
-    let derived_pre = derived("precondition");
-    let derived_post = derived("postcondition");
+    let derived_pre = derived("precondition", "P1", "P2");
+    let derived_post = derived("postcondition", "Q1", "Q2");
 
     let term_data = &wire["checked_term_data"];
     let bounds = term_data["clause_population_bounds"]
@@ -203,7 +219,6 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
         }
     }
 
-    let names = wire["claim_names"].as_array().expect("claim name rows");
     let authored = ["P1", "P2", "Q1", "Q2"];
     let mut authored_nodes = Vec::new();
     for name in authored {
