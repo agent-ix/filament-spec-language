@@ -291,8 +291,8 @@ fn stop_cause(stop: RuleStop) -> PlanStopCause<RuleStop, RetainedPlanSemanticInc
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
             PlanStopCause::MeterIncomplete(original)
         }
-        RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
-            PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
+        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(stop)),
         )),
         RuleStop::NativeTimed(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original))),
