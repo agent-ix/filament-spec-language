@@ -3957,9 +3957,18 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         resolved: &[ResolvedItem],
     ) -> Result<Option<Resolution<()>>, PackageRunError> {
         let claim = model_deadlock_claim(identity)?;
-        let written = resolved.iter().any(
-            |item| matches!(item, ResolvedItem::Claim(written) if written.item.claim == claim),
-        );
+        let written = resolved.iter().any(|item| {
+            matches!(
+                item,
+                ResolvedItem::Claim(written)
+                    if written.item.claim == claim
+                        && matches!(
+                            &written.item.form,
+                            Some(ItemForm::Temporal(form))
+                                if form.item_kind == ItemKind::DeadlockFreedom
+                        )
+            )
+        });
         if written || model_opts_out(self.package, identity)? {
             return Ok(None);
         }

@@ -159,19 +159,23 @@ fn universal_parity(bound: u64, expected: &str) {
 fn on_both_routes(name: &str, body: &str, items: Value) -> (Run, Run) {
     let ws = Workspace::new(name);
     let source = analyze(&counter_request(&ws, body, items.clone()));
-    let (members, _) = package_selection(&ws, &request_members(Some(items)));
-    ws.write("program.fsl", b"not a native unit");
+    let package = from_handoff(&ws, &request_members(Some(items)));
+    (source, package)
+}
+
+fn from_handoff(ws: &Workspace, request: &Value) -> Run {
+    let (members, _) = package_selection(ws, request);
+    std::fs::remove_file(ws.path("program.fsl")).expect("remove authored source");
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources")))
         .expect("remove retained sources");
-    let package = analyze(
+    analyze(
         &ws.write(
             "package-analyze.json",
             json!({"format": "native-analyze/1", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
-    );
-    (source, package)
+    )
 }
 
 /// FR-940-AC-72: the package hyper evaluator admits and replays the same
@@ -341,6 +345,70 @@ fn a_hyper_subject_that_intends_every_terminal_state_adds_no_deadlock_item() {
         );
         assert_eq!(run.item(0)["record"]["result"], "proved", "{document}");
         assert_eq!(run.exit, 0, "{document}");
+    }
+}
+
+#[test]
+fn a_named_time_lock_item_keeps_the_hyper_subjects_distinct_deadlock_item() {
+    use crate::analyze_cli_support::{counter_snapshot, request_over};
+    use crate::counter::{document, unit_text_with_profiles, CONTRACT, PACKAGE};
+
+    let body = "dimension Time; unit ms : Time = rational(1, 1);\n\
+        time M dense unit ms;\n\
+        hyper Equal using t0 over behaviours (c: M::Counter) \
+        forall trace a of M forall trace b of M \
+        { always holds(c.value @ a <= 3 and c.value @ b <= 3) }";
+    let ws = Workspace::new("package-hyper-time-lock-sibling");
+    let unit = unit_text_with_profiles(
+        PACKAGE,
+        "profile t = \"filament.temporal.complete/v1\";\n",
+        &format!("{CONTRACT}{body}"),
+    );
+    let source_path = request_over(
+        &ws,
+        &unit,
+        &document(false),
+        &[counter_snapshot(&[("a", 0)])],
+        json!({"items": [
+            {"claim": "Equal"},
+            {"claim": PACKAGE, "temporal": {"item_kind": "time-lock-freedom"}}
+        ]}),
+    );
+    let source = analyze(&source_path);
+    let request: Value =
+        serde_json::from_slice(&std::fs::read(source_path).expect("source request"))
+            .expect("source request JSON");
+    let package = from_handoff(&ws, &request["request"]);
+    for (run, count, hyper_result) in [(source, 4, "proved"), (package, 3, "unsupported")] {
+        let document = run.document();
+        let items = document["items"].as_array().expect("settled items");
+        assert_eq!(items.len(), count, "{document}");
+        let [hyper, time_lock, deadlock, ..] = items.as_slice() else {
+            unreachable!("the request settled at least three items");
+        };
+        assert_eq!(hyper["claim_name"], "Equal", "{document}");
+        assert_eq!(hyper["request"]["temporal"]["item_kind"], "formula", "{document}");
+        assert_eq!(label(hyper), hyper_result, "{document}");
+        if hyper_result == "unsupported" {
+            assert_eq!(
+                hyper["record"]["diagnostic"]["code"], "unsupported_projection",
+                "{document}"
+            );
+        }
+        assert_eq!(label(time_lock), "proved", "{document}");
+        assert_eq!(time_lock["record"]["certification"], "certified", "{document}");
+        assert_eq!(
+            time_lock["request"]["claim"], deadlock["request"]["claim"],
+            "{document}"
+        );
+        assert_eq!(
+            time_lock["request"]["temporal"]["item_kind"], "time-lock-freedom",
+            "{document}"
+        );
+        assert_eq!(
+            deadlock["request"]["temporal"]["item_kind"], "deadlock-freedom",
+            "{document}"
+        );
     }
 }
 
