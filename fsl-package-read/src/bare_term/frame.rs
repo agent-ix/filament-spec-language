@@ -2,7 +2,9 @@
 //! Join a checked operation anchor to its admitted model declaration.
 
 use filament_checked::key::DeclarationKey;
-use filament_contract_model::{CheckedNodeId, CheckedNodeOwner, CheckedTerm};
+use filament_contract_model::{
+    CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedTerm, ModelForm,
+};
 use ix_trace_rs::implements;
 
 use super::{anchor_member, fault, BarePackage, ImportedClauseFailure};
@@ -10,7 +12,7 @@ use crate::input_preparation::{InputPreparation, InputPreparationFailure};
 use crate::wire_id::compare_node_ids_native;
 
 impl BarePackage<'_> {
-    /// Find the checked frame of a resolved model operation.
+    /// Find the checked frame and its declaring model form for a resolved operation.
     ///
     /// # Errors
     /// The original preparation stop or a malformed admitted anchor.
@@ -20,7 +22,7 @@ impl BarePackage<'_> {
         declaring: &DeclarationKey,
         operation: &str,
         preparation: &mut InputPreparation<'_>,
-    ) -> Result<Option<&CheckedNodeId>, ImportedClauseFailure> {
+    ) -> Result<Option<(&CheckedNodeId, ModelForm)>, ImportedClauseFailure> {
         self.witness()?;
         for node in &self.package().resolved_graph().nodes {
             preparation.work(1)?;
@@ -41,9 +43,13 @@ impl BarePackage<'_> {
                         + 1,
                 )?;
                 if package == declaring.package && original == declaring.node {
+                    let Some(CheckedNodeKind::Model(form)) = self.package().node_kind(context)
+                    else {
+                        return Err(fault("operation-anchor-has-model-context").into());
+                    };
                     return anchor_member(&node.body, "frame")
                         .and_then(crate::protocol_view::reference)
-                        .map(Some)
+                        .map(|frame| Some((frame, form)))
                         .ok_or_else(|| fault("operation-anchor-has-frame").into());
                 }
             }

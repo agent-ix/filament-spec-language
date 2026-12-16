@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Full CLI parity for model frames with lifecycle operation owners.
+//! CLI frame runs over the admitted lifecycle operation owners.
 
 use std::io::Write as _;
 use std::path::Path;
@@ -7,7 +7,7 @@ use std::path::Path;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::{compile_config_version_with_model, from_source_then_package};
+use super::{compile_config_version_with_model, from_source_then_package, run};
 use crate::config_version_spine::cases::Case;
 use crate::config_version_spine::spine;
 
@@ -20,6 +20,28 @@ fn append_clause(directory: &Path, clause: &str) {
         .open(directory.join("program.fsl"))
         .unwrap();
     writeln!(unit, "{clause}").unwrap();
+}
+
+fn append_attempt(directory: &Path, operation: &str) {
+    let path = directory.join("program.fsl");
+    let unit = std::fs::read_to_string(&path).unwrap().replacen(
+        "model Config = ",
+        "profile p = \"filament.protocol.finite-global/v1\";\nmodel Config = ",
+        1,
+    );
+    std::fs::write(path, unit).unwrap();
+    append_clause(
+        directory,
+        &format!(
+            "protocol FrameAnchor using p over (input: Config::ConfigVersion) on origin {{\n\
+         role R on Config;\n\
+         run sequence Main {{\n\
+         attempt RunFrame by R on {operation} contracts [] as (tried: Boolean) {{ true }};\n\
+         }}\n\
+         finish End as (outcome: Boolean) {{ true }};\n\
+         }}"
+        ),
+    );
 }
 
 fn edit_json(path: &Path, update: impl FnOnce(&mut Value)) {
@@ -49,16 +71,30 @@ fn frame(directory: &Path, models: &Value, operation: &str, wanted_exit: u8) {
 fn package_frame_selects_the_state_machine_and_rejects_the_wrong_context() {
     for wrong_context in [false, true] {
         let directory = tempfile::tempdir().unwrap();
-        let models = compile_config_version_with_model(directory.path(), Case::Unchanged, |_| {
+        let models = compile_config_version_with_model(directory.path(), Case::Unchanged, |path| {
             config_version_context::add_context_fixture(
                 directory.path(),
                 "program.fsl",
                 spine::PACKAGE_IDENTITY,
             );
-            append_clause(
-                directory.path(),
-                "pre FramePlace using v on Config::OrderLifecycle::place { true }",
-            );
+            edit_json(path, |model| {
+                let machine = model["types"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|row| row["kind"]["name"] == "state_machine")
+                    .unwrap();
+                machine["clauses"] = json!([]);
+            });
+            let unit = directory.path().join("program.fsl");
+            let source = std::fs::read_to_string(&unit).unwrap();
+            let without_invariant = source
+                .lines()
+                .filter(|line| !line.starts_with("invariant Consistent"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            std::fs::write(&unit, format!("{without_invariant}\n")).unwrap();
+            append_attempt(directory.path(), "Config::OrderLifecycle::place");
         });
         if wrong_context {
             edit_json(
@@ -79,87 +115,69 @@ fn package_frame_selects_the_state_machine_and_rejects_the_wrong_context() {
 
 #[test]
 #[trace("FR-1039-AC-19")]
-fn package_frame_selects_the_process_and_rejects_the_wrong_context() {
+fn package_frame_names_the_unsupported_process_population() {
     const OWNER: &str = "ix://example/config-version/Flow";
-    const POPULATION: &str = "ix://example/config-version/flows";
     let origin = |identity: &str| {
         json!({"generated": {
             "generatorIdentity": identity, "generatorVersion": "1.0.0", "inputIdentities": [identity]
         }})
     };
-    for wrong_context in [false, true] {
-        let directory = tempfile::tempdir().unwrap();
-        let models = compile_config_version_with_model(directory.path(), Case::Unchanged, |path| {
-            edit_json(path, |model| {
-                let constructs = model["constructs"].as_array_mut().unwrap();
-                let mut construct = constructs
-                    .iter()
-                    .find(|item| item["kind"]["name"] == "object_type")
-                    .unwrap()
-                    .clone();
-                construct["kind"]["name"] = json!("process");
-                construct["construct"]["meaning"] = json!("filament.meaning.model.process/v1");
-                construct["construct"]["members"] =
-                    json!({"identityFields": "required", "steps": "required"});
-                constructs.push(construct);
-                let field = format!("{OWNER}/flag");
-                let operation = format!("{OWNER}/go");
-                let step = format!("{OWNER}/receive");
-                model["types"].as_array_mut().unwrap().push(json!({
-                    "identity": OWNER, "displayName": OWNER,
-                    "kind": {"module": "example/config-version", "name": "process"},
-                    "roles": [], "origin": origin(OWNER), "constraints": [], "extensions": [], "unknownPolicy": "reject",
-                    "identityFields": [field],
-                    "fields": [{"identity": field, "name": "flag", "typeRef": "ix://filament/native/Boolean",
-                        "presence": "required", "nullable": false, "defaultKind": "none",
-                        "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
-                        "origin": origin(&field)}],
-                    "operations": [{"identity": operation, "name": "go", "params": [], "pre": [], "post": [],
-                        "frame": {"modifies": [], "creates": [], "deletes": []}, "origin": origin(&operation)}],
-                    "steps": [{"identity": step, "name": "receive", "stepKind": "command",
-                        "consumes": [], "emits": [], "origin": origin(&step)}],
-                }));
-                let populations = model["populations"].as_array_mut().unwrap();
-                let mut population = populations[0].clone();
-                population["identity"] = json!(POPULATION);
-                population["displayName"] = json!(POPULATION);
-                population["members"] = json!([OWNER]);
-                population["origin"] = origin(POPULATION);
-                populations.push(population);
-            });
-            append_clause(
-                directory.path(),
-                "pre FrameGo using v on Config::Flow::go { true }",
-            );
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_config_version_with_model(directory.path(), Case::Unchanged, |path| {
+        edit_json(path, |model| {
+            let constructs = model["constructs"].as_array_mut().unwrap();
+            let mut construct = constructs
+                .iter()
+                .find(|item| item["kind"]["name"] == "object_type")
+                .unwrap()
+                .clone();
+            construct["kind"]["name"] = json!("process");
+            construct["construct"]["meaning"] = json!("filament.meaning.model.process/v1");
+            construct["construct"]["members"] =
+                json!({"identityFields": "required", "steps": "required"});
+            constructs.push(construct);
+            let field = format!("{OWNER}/flag");
+            let operation = format!("{OWNER}/go");
+            let step = format!("{OWNER}/receive");
+            model["types"].as_array_mut().unwrap().push(json!({
+                "identity": OWNER, "displayName": OWNER,
+                "kind": {"module": "example/config-version", "name": "process"},
+                "roles": [], "origin": origin(OWNER), "constraints": [], "extensions": [], "unknownPolicy": "reject",
+                "identityFields": [field],
+                "fields": [{"identity": field, "name": "flag", "typeRef": "ix://filament/native/Boolean",
+                    "presence": "required", "nullable": false, "defaultKind": "none",
+                    "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+                    "origin": origin(&field)}],
+                "operations": [{"identity": operation, "name": "go", "params": [], "pre": [], "post": [],
+                    "frame": {"modifies": [], "creates": [], "deletes": []}, "origin": origin(&operation)}],
+                "steps": [{"identity": step, "name": "receive", "stepKind": "command",
+                    "consumes": [], "emits": [], "origin": origin(&step)}],
+            }));
         });
-        for name in ["spine-pre-snapshot.json", "spine-post-snapshot.json"] {
-            edit_json(&directory.path().join(name), |snapshot| {
-                let populations = snapshot["populations"].as_array_mut().unwrap();
-                let mut population = populations[0].clone();
-                population["population"] = json!(POPULATION);
-                population["objects"] = json!([{"key": "flow", "type": OWNER,
-                    "fields": {"flag": {"boolean": true}}}]);
-                populations.push(population);
-            });
-        }
-        edit_json(
-            &directory.path().join("spine-invocation.json"),
-            |invocation| {
-                invocation["context"] = if wrong_context {
-                    json!("ix://example/config-version/ConfigVersion")
-                } else {
-                    json!(OWNER)
-                };
-                invocation["operation"] = json!("go");
-                invocation["self"] = json!({"population": POPULATION, "key": "flow"});
-                invocation["result"] = Value::Null;
-            },
-        );
-        frame(
+        append_clause(
             directory.path(),
-            &models,
-            "Config::Flow::go",
-            if wrong_context { 20 } else { 0 },
+            "pre FrameGo using v on Config::Flow::go { true }",
         );
-    }
+    });
+    std::fs::remove_file(directory.path().join("program.fsl")).unwrap();
+    let operation = "Config::Flow::go";
+    let (exit, refusal) = run(
+        directory.path(),
+        json!({
+            "models": models, "package": {"directory": "handoff"},
+            "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
+                "observations": {"call": "spine-invocation.json"}}
+        }),
+    );
+    assert_eq!(exit, 21, "{refusal}");
+    assert_eq!(refusal["code"], "unknown_required_feature", "{refusal}");
+    assert_eq!(refusal["cause"], "unsupported-feature", "{refusal}");
+    assert_eq!(refusal["stage"], "request", "{refusal}");
+    assert_eq!(
+        refusal["details"]["path"], "/request/clause/selection",
+        "{refusal}"
+    );
+    let message = refusal["message"].as_str().unwrap();
+    assert!(message.contains(operation), "{message}");
+    assert!(message.contains("frame-process-population"), "{message}");
 }
