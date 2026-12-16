@@ -520,7 +520,12 @@ pub(crate) fn request_over(
                 let filename = match name {
                     0 => {
                         let mut document: Value = serde_json::from_slice(&bytes).unwrap();
-                        document["identity"] = serde_json::to_value(&invocation).unwrap();
+                        document["identity"] = json!({
+                            "authority": invocation.authority,
+                            "identity": invocation.identity,
+                            "revision_namespace": invocation.revision_namespace,
+                            "revision": invocation.revision,
+                        });
                         bytes = serde_json::to_vec(&document).unwrap();
                         "source-invocation.json"
                     }
