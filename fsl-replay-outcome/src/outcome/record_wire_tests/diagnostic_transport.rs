@@ -237,7 +237,7 @@ fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority()
     let mut stream = None;
     let _ = observed.try_map_load_buffering_diagnostics(|original| {
         stream = original;
-        Ok::<_, Box<(Option<RecordedDiagnosticStream>, core::convert::Infallible)>>(None::<()>)
+        Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(None::<()>)
     }).unwrap();
     let record = TerminalRecord::proved_by_provider(
         RequestIndex::new(0), fsl_foundation::BackendId::new("en-1"), Certification::Uncertified,
