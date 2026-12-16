@@ -649,6 +649,7 @@ pub mod outcome;
 pub use certificate::plan::{
     check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
     PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateSelection, SourcePlanSelection,
 };
 pub use fsl_replay_base::plan_certificate_transport;
 use fsl_replay_base::product_action;

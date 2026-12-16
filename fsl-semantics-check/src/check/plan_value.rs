@@ -39,8 +39,16 @@ use crate::value::semantic_node::{NodeOwner, OwnerSelection, OwnerSubject};
 use filament_checked::construct;
 use filament_checked::model::plan::{CheckedPlan, PlanOperation, PlanPopulation};
 
+mod package;
+pub use package::{admit_package_plan, PackagePlanAdmissionFailure};
+
 /// The package component of every node key of the plan value's types.
 pub(crate) const PLAN_PACKAGE: &str = "filament.plan-value";
+
+// Both plan readers use the authored probability field's exact canonical type.
+fn plan_probability_denominator_limit() -> filament_exact::Integer {
+    filament_exact::Integer::from(u64::MAX)
+}
 
 /// One operation a plan step may invoke.
 fn unsupported(location: &Location) -> SemanticCheckRefusal {
@@ -152,6 +160,7 @@ fn argument_fields(operations: &[PlanOperation]) -> Vec<(String, ValueType)> {
     "FSpec-FR-809-AC-1",
     "FSpec-FR-809-AC-2"
 )]
+#[implements("FR-400-AC-74")]
 pub(crate) fn declare(
     scope: &Scope,
     context: PlanValueContext<'_>,
@@ -166,6 +175,8 @@ pub(crate) fn declare(
         package_name,
         location,
     } = context;
+    let pending_time_source = time_source.map(|(index, _)| index);
+    let time_source = time_source.map(|(_, source)| source);
     let types = scope.types();
     let synthesis = form.name.name.as_str();
     let alias = form
@@ -536,7 +547,7 @@ pub(crate) fn declare(
                 .map_err(|_| unsupported(location))?,
                 filament_exact::IntegerInterval::new(
                     filament_exact::Integer::one(),
-                    filament_exact::Integer::from(u64::MAX),
+                    plan_probability_denominator_limit(),
                 )
                 .map_err(|_| unsupported(location))?,
             )
@@ -578,7 +589,8 @@ pub(crate) fn declare(
             probability,
             hybrid: false,
             operation_enum,
-            time_source: time_source.cloned(),
+            time_source: None,
+            pending_time_source,
             random_parameters: randoms,
             scope,
         },
@@ -591,7 +603,7 @@ pub(crate) struct PlanValueContext<'a> {
     pub(crate) form: &'a fsl_forms::SynthesisForm,
     pub(crate) grammar: &'a EffectiveId,
     pub(crate) random_parameters: &'a BTreeMap<(EffectiveId, String), Vec<usize>>,
-    pub(crate) time_source: Option<&'a super::temporal_clause::ModelTimeSource>,
+    pub(crate) time_source: Option<(usize, &'a super::temporal_clause::ModelTimeSource)>,
     pub(crate) source: &'a fsl_foundation::source::provenance::RawSourceRef,
     pub(crate) package_name: &'a str,
     pub(crate) location: &'a Location,
@@ -718,6 +730,7 @@ pub(crate) fn declare_hybrid(
             hybrid: true,
             operation_enum: mode_enum,
             time_source: None,
+            pending_time_source: None,
             random_parameters: Vec::new(),
             scope,
         },

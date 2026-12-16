@@ -7,7 +7,8 @@ use crate::{
     ClockDeclarations, TimedNodeMetadata,
 };
 use filament_contract_model::{
-    CheckedNodeOwner, CheckedOccurrence, CheckedSourceMapEntry, CheckedSourceRegion,
+    CheckedNodeOwner, CheckedOccurrence, CheckedSemanticNodeV2, CheckedSourceMapEntry,
+    CheckedSourceRegion, CheckedTerm,
 };
 use fsl_semantics::source::TimedModelDraft;
 use ix_trace_rs::implements;
@@ -21,6 +22,74 @@ type TimedPlaceTables = (
     BTreeMap<CheckedNodeId, ClockId>,
     BTreeSet<CheckedNodeId>,
 );
+
+type TimedGraphIndexes = (BTreeMap<NodeKey, CheckedNodeId>, Vec<NodeKey>);
+
+/// Index original graph identities and the clock places selected by a size term.
+#[implements("FR-940-AC-67", "FR-940-AC-77")]
+pub(super) fn graph_indexes(
+    graph_nodes: &BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2>,
+    keys: &fsl_package_base::wire_id::WireGraph,
+    preparation: &mut InputPreparation<'_>,
+    failure: impl Fn() -> BareTimedModelFailure,
+) -> Result<TimedGraphIndexes, BareTimedModelFailure> {
+    let mut graph_ids_by_key = std::collections::BTreeMap::new();
+    let mut clock_size_places = Vec::new();
+    for node in graph_nodes.values() {
+        let key = keys
+            .try_key_native(&node.node_id, preparation)
+            .map_err(|_| {
+                preparation
+                    .first_stop()
+                    .map(BareTimedModelFailure::Stopped)
+                    .unwrap_or_else(&failure)
+            })?;
+        preparation
+            .storage(
+                1,
+                std::mem::size_of::<(filament_exact::NodeKey, CheckedNodeId)>() as u128,
+            )
+            .map_err(BareTimedModelFailure::Stopped)?;
+        graph_ids_by_key.insert(key, node.node_id.clone());
+        let CheckedTerm::Application { operation, arguments, .. } = &node.body else {
+            continue;
+        };
+        if operation.identity() != Some("filament.op.collection.size") {
+            continue;
+        }
+        let [CheckedTerm::Reference { target: operand }] = arguments.as_slice() else {
+            continue;
+        };
+        let Some(CheckedTerm::Application { operation, arguments, .. }) =
+            graph_nodes.get(operand).map(|operand| &operand.body)
+        else {
+            continue;
+        };
+        if operation.identity() != Some("filament.op.option.slots") {
+            continue;
+        }
+        preparation.work(1).map_err(BareTimedModelFailure::Stopped)?;
+        let [CheckedTerm::Reference { target: template }, ..] = arguments.as_slice() else {
+            return Err(failure());
+        };
+        let place = keys.try_key_native(template, preparation).map_err(|_| {
+            preparation.first_stop().map(BareTimedModelFailure::Stopped).unwrap_or_else(&failure)
+        })?;
+        let bytes = std::mem::size_of::<NodeKey>();
+        preparation.storage(1, bytes as u128).map_err(BareTimedModelFailure::Stopped)?;
+        filament_exact::Reservation::reserve(preparation, bytes).map_err(|_| {
+            preparation.first_stop().map(BareTimedModelFailure::Stopped).unwrap_or_else(&failure)
+        })?;
+        clock_size_places.try_reserve_exact(1).map_err(|source| {
+            let original = fsl_package_base::wire_id::NativeWireGraphError::Allocation(source);
+            BareTimedModelFailure::SourceInput(Box::new(
+                crate::input_preparation::InputPreparationFailure::from(original).into(),
+            ))
+        })?;
+        clock_size_places.push(place);
+    }
+    Ok((graph_ids_by_key, clock_size_places))
+}
 
 pub(super) fn has_shared_expressions(
     occurrences: &[CheckedOccurrence],

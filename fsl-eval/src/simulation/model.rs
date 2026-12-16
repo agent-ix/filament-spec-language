@@ -56,6 +56,9 @@ mod initial_domain;
 mod input;
 mod nested_shape;
 pub mod plan_ledger;
+mod plan_native;
+/// Native timestamp constraints over the caller's exact zone representation.
+pub mod plan_zone;
 mod relation_input;
 pub use input::{
     BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
@@ -87,9 +90,10 @@ use packed::CanonicalModelSnapshot;
 pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
-    model_based_test_types_need_value_bits, read_clause, run_model_based_state_invariant,
-    run_model_based_state_invariant_with_value_bits, run_model_based_test,
-    run_model_based_test_in_model, run_model_based_test_with_system, run_model_based_test_with_value_bits,
+    model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
+    run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
+    run_model_based_test, run_model_based_test_in_model, run_model_based_test_with_system,
+    run_model_based_test_with_value_bits,
     ClauseReading, ModelBasedAssignedValue, ModelBasedCaseProvenance, ModelBasedContractEvidence,
     ModelBasedCounterexample, ModelBasedCoverage, ModelBasedFirstValueBoundCut,
     ModelBasedPartitionCoverage, ModelBasedProvenance, ModelBasedRetainedDisposition,
@@ -366,7 +370,7 @@ mod hyper_letters;
 pub use fsl_eval_kernel::PlaceConstraint;
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{
-    ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal,
+    ClauseLetters, ClauseSource, DecisiveObservation, LettersPreparationError, LettersRefusal,
     PreparedClauseLetters,
 };
 pub use probabilistic::{
@@ -399,6 +403,8 @@ pub use timed::admission::{
     EN1_DIGITAL, EN5_DIGITAL, STRICT_GRID_WALK,
 };
 pub use timed::{
+    advance_native_plan_frontier, native_plan_regions, native_weighted_draw_regions,
+    weighted_plan_regions, NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure,
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
     BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
     DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, ScheduledWindow, TaskArrivalKind,
@@ -926,7 +932,7 @@ impl ModelFinding {
     #[implements("FR-187-AC-8", "FR-921-AC-29")]
     pub fn retained_refused_evaluation(&self) -> Option<std::sync::Arc<ClauseOutcome>> {
         let outcome = match self {
-            Self::ContractUndetermined { evaluation, .. } => &evaluation.owner[evaluation.index].1,
+            Self::ContractUndetermined { evaluation, .. } => evaluation.shared(),
             Self::ProtocolExpressionUndetermined { evaluation, .. } => evaluation,
             _ => return None,
         };
@@ -1175,17 +1181,36 @@ fn clause_outcomes_equal(
 /// retains a small handle into the same table.
 #[derive(Clone, Debug)]
 pub struct SharedClauseOutcome {
-    owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
-    index: usize,
+    owner: ClauseOutcomeOwner,
+}
+
+#[derive(Clone, Debug)]
+enum ClauseOutcomeOwner {
+    Conjunction {
+        entries: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
+        index: usize,
+    },
+    Reading(std::sync::Arc<ClauseOutcome>),
 }
 
 impl SharedClauseOutcome {
     /// Retain an already shared outcome as one named conjunction entry.
     #[implements("FR-187-AC-8", "FR-921-AC-29")]
     pub fn from_shared(clause: String, outcome: std::sync::Arc<ClauseOutcome>) -> Self {
-        Self {
-            owner: std::sync::Arc::new(vec![(clause, outcome)]),
-            index: 0,
+        Self::from_owner(std::sync::Arc::new(vec![(clause, outcome)]), 0)
+    }
+
+    /// Keep an already shared native timed reading without a new table.
+    #[implements("FR-090-AC-27", "FR-1012-AC-19")]
+    pub fn from_reading(original: std::sync::Arc<ClauseOutcome>) -> Self {
+        Self { owner: ClauseOutcomeOwner::Reading(original) }
+    }
+
+    #[implements("FR-090-AC-27", "FR-1012-AC-19")]
+    fn shared(&self) -> &std::sync::Arc<ClauseOutcome> {
+        match &self.owner {
+            ClauseOutcomeOwner::Conjunction { entries, index } => &entries[*index].1,
+            ClauseOutcomeOwner::Reading(outcome) => outcome,
         }
     }
 
@@ -1193,7 +1218,7 @@ impl SharedClauseOutcome {
         owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
         index: usize,
     ) -> Self {
-        Self { owner, index }
+        Self { owner: ClauseOutcomeOwner::Conjunction { entries: owner, index } }
     }
     #[cfg(test)]
     pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
@@ -1205,7 +1230,7 @@ impl std::ops::Deref for SharedClauseOutcome {
     type Target = ClauseOutcome;
 
     fn deref(&self) -> &Self::Target {
-        self.owner[self.index].1.as_ref()
+        self.shared().as_ref()
     }
 }
 
@@ -1502,6 +1527,32 @@ pub enum NativeCandidateVisit {
     Complete,
     /// The caller stopped at a boundary.
     Stopped,
+}
+
+/// The original refusal of either candidate interpretation or invocation identity.
+#[derive(Debug, thiserror::Error)]
+pub enum NativeCandidateError {
+    /// An ordinary expansion refusal keeps its native reason.
+    #[error("native candidate expansion stopped: {cause}", cause = .0.cause)]
+    Expansion(ExpansionStop),
+    /// The caller's original identity projection or funding stopped.
+    #[error(transparent)]
+    Identity(#[from] crate::automaton::PolicyStateError),
+    /// Original package clause preparation refused before the result was read.
+    #[error(transparent)]
+    Preparation(#[from] PendingPackageForm),
+    /// The operation contract could not pay its original next charge.
+    #[error("native operation contract stopped at its evaluation allowance")]
+    ContractAccounting(Incomplete),
+    /// The native candidate walk encountered the original caller cancellation.
+    #[error("native candidate evaluation was cancelled")]
+    Cancelled(filament_exact::CancelCause),
+}
+
+impl From<ExpansionStop> for NativeCandidateError {
+    fn from(original: ExpansionStop) -> Self {
+        Self::Expansion(original)
+    }
 }
 
 /// A probability system's structural admission failure or original scalar
@@ -1980,7 +2031,7 @@ impl ModelSystem<'_> {
         operations: &[(EffectiveId, String)],
         cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
-    ) -> Result<NativeCandidateVisit, ExpansionStop> {
+    ) -> Result<NativeCandidateVisit, NativeCandidateError> {
         self.shared_accounting
             .store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(cancel) = cancel {
@@ -2001,102 +2052,13 @@ impl ModelSystem<'_> {
         timed_guards: &[(EffectiveId, String, String)],
         cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
-    ) -> Result<NativeCandidateVisit, ExpansionStop> {
+    ) -> Result<NativeCandidateVisit, NativeCandidateError> {
         self.shared_accounting
             .store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(cancel) = cancel {
             self.cancel_plan_with(cancel);
         }
         walk::visit_plan_candidates(self, state, operations, Some(timed_guards), cancel, visitor)
-    }
-
-    /// Start the source adapter's session, retaining any diagnostic grant and work prefix.
-    #[implements("FR-226-AC-13")]
-    pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
-        let meter = match &self.diagnostic_budget {
-            Some(accounting) => filament_exact::Meter::clone(&accounting.budget.meter()),
-            None => filament_exact::Meter::new(limits),
-        };
-        let limits = *meter.limits();
-        let meter = match self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock")
-            .clone()
-        {
-            Some(cancel) => meter.with_cancel(cancel),
-            None => meter,
-        };
-        *self.shared_meter.lock().expect("evaluation meter lock") = meter;
-        *self.shared_limits.lock().expect("evaluation limits lock") = limits;
-        self.shared_accounting
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    /// Native replay has its own evaluation allowance even after the search
-    /// was cancelled. Its engine still enforces the independent replay bound.
-    /// Diagnostic systems instead retain their diagnostic grant and token.
-    #[implements("FR-226-AC-13")]
-    pub fn begin_plan_replay(&self, limits: ScalarLimits) {
-        if self.diagnostic_budget.is_some() {
-            self.share_evaluation_meter(limits);
-            return;
-        }
-        *self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock") = None;
-        self.share_evaluation_meter(limits);
-    }
-    /// Whether optional fresh-meter optimizations must defer to enumeration.
-    pub fn shares_evaluation_meter(&self) -> bool {
-        self.shared_accounting
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-    /// The cancellation reason of the active source request, when any.
-    pub fn plan_cancel_cause(&self) -> Option<filament_exact::CancelCause> {
-        self.request_cancel
-            .lock()
-            .expect("request cancellation lock")
-            .as_ref()
-            .and_then(filament_exact::Cancel::cause)
-    }
-
-    /// The actual shared cancellation handle of the active native request.
-    /// Cloning the handle neither clears its cause nor replaces its owner.
-    #[implements("FR-226-AC-13")]
-    pub fn plan_cancel_handle(&self) -> Option<filament_exact::Cancel> {
-        self.request_cancel
-            .lock()
-            .expect("request cancellation lock")
-            .clone()
-    }
-
-    /// Share cancellation with expansion and every evaluation charge.
-    /// Diagnostic systems observe the signal without adopting its token.
-    #[implements("FR-226-AC-13")]
-    pub fn cancel_plan_with(&self, cancel: &filament_exact::Cancel) {
-        let cancel = self
-            .evaluation_cancel(Some(cancel))
-            .expect("an explicit native cancellation signal supplies a token");
-        *self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock") = Some(cancel.clone());
-        let mut meter = self.shared_meter.lock().expect("evaluation meter lock");
-        let limits = *meter.limits();
-        let owned = std::mem::replace(&mut *meter, filament_exact::Meter::new(limits));
-        *meter = owned.with_cancel(cancel);
-    }
-    /// Acquire the evaluation meter for one non-nested expression evaluation.
-    #[implements("FR-226-AC-13")]
-    pub fn evaluation_meter(&self) -> EvaluationMeter<'_> {
-        if let Some(accounting) = &self.diagnostic_budget {
-            EvaluationMeter::Diagnostic(Box::new(accounting.budget.meter()))
-        } else if self.shares_evaluation_meter() {
-            EvaluationMeter::Shared(self.shared_meter.lock().expect("evaluation meter lock"))
-        } else {
-            EvaluationMeter::Local(Box::new(self.fresh_meter()))
-        }
     }
 
     /// Charge one unit of FR-161 path-lifting work to this model's active
@@ -3188,20 +3150,33 @@ impl<'a> ModelSystem<'a> {
         Self::over_model_of(request, model, false, None, initial)
     }
 
-    /// [`Self::over_model`], skipping each universe of a population that
-    /// another selected model owns when `skip_other_models` (a hyper clause's
-    /// universes name the populations of every model its aliases range over).
-    /// A universe of no selected model's population is refused either way.
-    #[implements("FR-940-AC-61")]
-    #[implements("FR-226-AC-9")]
-    #[implements("FR-1051-AC-43")]
-    fn over_model_of(
-        mut request: ModelSimulationRequest<'a>,
+    /// Admit the selected original model using the same active plan session
+    /// that funded the package declaration. The checker borrows that session
+    /// while building its own subject and keeps the original stops.
+    ///
+    /// # Errors
+    /// Original setup accounting, cancellation or native model admission.
+    pub fn over_plan_model(
+        request: ModelSimulationRequest<'a>,
         model: &str,
-        skip_other_models: bool,
-        cancel: Option<&filament_exact::Cancel>,
-        initial: InitialSet,
-    ) -> Result<Self, AdmissionFailure> {
+        ledger: &plan_ledger::PlanLedger,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, FiniteReplayAdmissionError> {
+        let selected = Self::select_model(&request, model)?;
+        let selections = fsl_semantics::model::observation::ModelSelections::new(
+            &selected, request.input.source_packages,
+        );
+        let system = Self::over_scoped(
+            request, selections, Some(cancel), None, None, InitialSet::Snapshots, Some(ledger),
+        )?;
+        system.check_rewards_with_cancel(Some(cancel))?;
+        Ok(system)
+    }
+
+    fn select_model(
+        request: &ModelSimulationRequest<'_>,
+        model: &str,
+    ) -> Result<Vec<filament_checked::model::domain_package::DomainPackageRef>, AdmissionFailure> {
         let selected: Vec<_> = request
             .input
             .model_selections
@@ -3216,6 +3191,24 @@ impl<'a> ModelSystem<'a> {
                 &[("model", model.to_owned())],
             ));
         }
+        Ok(selected)
+    }
+
+    /// [`Self::over_model`], skipping each universe of a population that
+    /// another selected model owns when `skip_other_models` (a hyper clause's
+    /// universes name the populations of every model its aliases range over).
+    /// A universe of no selected model's population is refused either way.
+    #[implements("FR-940-AC-61")]
+    #[implements("FR-226-AC-9")]
+    #[implements("FR-1051-AC-43")]
+    fn over_model_of(
+        mut request: ModelSimulationRequest<'a>,
+        model: &str,
+        skip_other_models: bool,
+        cancel: Option<&filament_exact::Cancel>,
+        initial: InitialSet,
+    ) -> Result<Self, AdmissionFailure> {
+        let selected = Self::select_model(&request, model)?;
         let sources = request.input.source_packages;
         request
             .input
@@ -3305,6 +3298,7 @@ impl<'a> ModelSystem<'a> {
     #[implements("FSpec-FR-331-AC-87")]
     #[implements("FR-255-AC-70", "FR-941-AC-16")]
     #[implements("FR-230-AC-78")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     fn over_scoped(
         request: ModelSimulationRequest<'a>,
         selections: fsl_semantics::model::observation::ModelSelections<'_>,
@@ -3690,7 +3684,7 @@ impl<'a> ModelSystem<'a> {
             input.read_rewards,
         )?;
         let system = Self {
-            identity: identity_limits(),
+            identity: input.operation_identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
                 work_units: worker_request.limits.meter.work_units,
                 output_bytes: emit_limit_values(&worker_request.limits.emit).0,

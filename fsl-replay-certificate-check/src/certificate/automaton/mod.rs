@@ -21,6 +21,7 @@ pub(crate) mod error {
     pub(crate) use fsl_eval::automaton::AutomatonError;
 }
 pub(crate) use error::AutomatonError;
+pub(crate) use formula::plan_event_window;
 pub(crate) use fsl_eval::automaton::BoundedKind;
 pub(crate) use fsl_eval::automaton::{Letter, StateId};
 pub(crate) use monitor::Monitor;

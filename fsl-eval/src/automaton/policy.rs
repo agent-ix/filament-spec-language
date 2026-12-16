@@ -83,12 +83,18 @@ pub enum PolicyStateCode {
 /// A policy representation operation stopped before admitting a result.
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyStateError {
+    /// A continuous goal contains a comparison outside the exact clock region.
+    #[error("the goal reads continuous time outside a supported clock comparison")]
+    UnsupportedGoalComparison,
     /// Original scalar denial, with its named point and amount.
     #[error("policy accounting stopped: {0:?}")]
     Accounting(Incomplete),
     /// Original cancellation cause.
     #[error("policy operation cancelled: {0:?}")]
     Cancelled(CancelCause),
+    /// The original timed policy translation or automaton stop.
+    #[error(transparent)]
+    Automaton(#[from] super::AutomatonError),
     /// Malformed, noncanonical, unreachable or foreign policy state.
     #[error("invalid canonical policy state")]
     Invalid,
@@ -101,9 +107,27 @@ pub enum PolicyStateError {
         /// The existing bound in force.
         value: u64,
     },
+    /// Original native arithmetic/copy capacity or allocation failure.
+    #[error("native policy value copy could not reserve storage")]
+    NativeCopy(filament_exact::IdentityCopyError<std::convert::Infallible>),
+    /// Original native model key or state-copy refusal.
+    #[error(transparent)]
+    NativeKey(#[from] crate::simulation::model::ModelKeyError),
     /// Actual allocation/encoding failure.
     #[error("policy encoding: {0}")]
     Encoding(#[from] Error),
+}
+
+impl From<filament_exact::ReservationDenied> for PolicyStateError {
+    fn from(filament_exact::ReservationDenied: filament_exact::ReservationDenied) -> Self {
+        Self::NativeKey(crate::simulation::model::ModelKeyError::Denied)
+    }
+}
+
+impl From<std::num::TryFromIntError> for PolicyStateError {
+    fn from(_: std::num::TryFromIntError) -> Self {
+        Self::NativeKey(crate::simulation::model::ModelKeyError::SizeOverflow)
+    }
 }
 
 impl PolicyBudgetFailure for PolicyStateError {
@@ -126,14 +150,25 @@ impl PolicyBudgetFailure for PolicyStateError {
 
 impl PolicyStateError {
     /// The stable category, independent of diagnostic wording.
+    #[implements("FR-1012-AC-19")]
     pub const fn code(&self) -> PolicyStateCode {
         match self {
             Self::Accounting(_) => PolicyStateCode::Accounting,
             Self::Cancelled(_) => PolicyStateCode::Cancelled,
-            Self::Invalid => PolicyStateCode::Invalid,
+            Self::Invalid | Self::Automaton(_) | Self::UnsupportedGoalComparison => {
+                PolicyStateCode::Invalid
+            }
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
-            Self::Encoding(_) => PolicyStateCode::Encoding,
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Cancelled(_)) => {
+                PolicyStateCode::Cancelled
+            }
+            Self::NativeKey(crate::simulation::model::ModelKeyError::Encoding(
+                fsl_foundation::diagnostic::EncodingRefusal::Limit(_),
+            )) => PolicyStateCode::IdentityLimit,
+            Self::Encoding(_) | Self::NativeKey(_) | Self::NativeCopy(_) => {
+                PolicyStateCode::Encoding
+            }
         }
     }
 }

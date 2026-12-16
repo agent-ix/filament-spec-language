@@ -12,11 +12,15 @@ impl Context<'_, '_, '_> {
     ) -> Error {
         use fsl_eval::simulation::model::TimedStop;
         match error {
-            TimedStop::Expansion(_) | TimedStop::MaxClocks { .. } => {
+            TimedStop::Expansion(_)
+            | TimedStop::PredicateAccounting(_)
+            | TimedStop::PredicateAllocation { .. }
+            | TimedStop::MaxClocks { .. } => {
                 crate::probability_certificate::document::reset_long_run::timed_stop(error)
             }
             TimedStop::Undefined(_)
             | TimedStop::Undecided(_)
+            | TimedStop::PredicateReadingRefused(_)
             | TimedStop::UnplacedElement { .. } => Error::Unsupported,
         }
     }

@@ -12,9 +12,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::temporal::{
-    BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId, UnaryTemporal,
+    Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
+    FormulaNode, FormulaNodeId, UnaryTemporal,
 };
 use filament_semantic_value::bound::TemporalUpper;
+use ix_trace_rs::implements;
 
 use crate::certificate::automaton::error::AutomatonError;
 use crate::certificate::automaton::key_state::{Occurrence, PastOperator, Polarity};
@@ -83,6 +85,32 @@ impl Window {
             Self::From { .. } => Self::From { lower: 0 },
         }
     }
+}
+
+/// The origin window admitted for counted event-position plan stutter.
+#[implements("FR-1012-AC-15", "FR-1012-AC-21")]
+pub(crate) fn plan_event_window(
+    clause: &CheckedTemporalClause,
+) -> Option<(bool, u64, u64, FormulaNodeId)> {
+    if clause.activation() != Activation::Origin || !clause.fairness().is_empty() {
+        return None;
+    }
+    let formula = clause.formula();
+    let FormulaNode::Unary { operator, interval, operand } =
+        formula.nodes().get(formula.root().index())?
+    else {
+        return None;
+    };
+    let always = match operator {
+        UnaryTemporal::Always => true,
+        UnaryTemporal::Eventually => false,
+        _ => return None,
+    };
+    let Window::Closed { lower, upper } = Window::of(interval.as_ref()).ok()? else {
+        return None;
+    };
+    matches!(formula.nodes().get(operand.index()), Some(FormulaNode::Holds))
+        .then_some((always, lower, upper, *operand))
 }
 
 /// A future operator; the second of each pair is the dual of the first.

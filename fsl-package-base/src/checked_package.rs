@@ -504,6 +504,23 @@ impl CheckedPackage {
         &self.graph
     }
 
+    /// Whether both original expression bodies belong to one plan of this package.
+    #[implements("FR-060-AC-14", "FSpec-FR-802-AC-7")]
+    pub fn owns_source_plan_terms(
+        &self,
+        goal: &filament_checked::CheckedBody,
+        objective: Option<&filament_checked::CheckedBody>,
+    ) -> bool {
+        self.graph.syntheses().iter().any(|synthesis| {
+            core::ptr::eq(synthesis.satisfies(), goal)
+                && match (synthesis.objective(), objective) {
+                    (Some(owned), Some(original)) => core::ptr::eq(owned, original),
+                    (None, None) => true,
+                    _ => false,
+                }
+        })
+    }
+
     /// FR-400: the evaluation-visible content of this package's check.
     #[implements("FR-400-AC-68")]
     pub fn checked(&self) -> &Arc<filament_checked::CheckedGraph> {

@@ -15,8 +15,9 @@ use std::time::Duration;
 
 use filament_exact::Cancel;
 use fsl_analyze::analyze::document::{DocumentSelection, SubjectSelection};
-use fsl_analyze::plan_adapter::PlanObjective;
-use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError};
+use fsl_analyze::plan_adapter::{PlanAdapterError, PlanExecutionError, PlanObjective, PlanRenderFailure};
+use fsl_analyze::plan_search::{PlanLengths, PlanResult, PlanSearchError, PlanStatus, PlanStopCause};
+use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::simulation::model::{
     declaration_identity_text, typed_value_json, ExpansionLimits, ModelCheckInput, ModelSimState,
     ModelSimulationRequest, ModelSystem,
@@ -105,7 +106,10 @@ fn read_request(member: &Json, checked: &CheckedSynthesis) -> Result<PlanRequest
 
 /// Ask the analyze adapter to convert the checked domain to plan lengths.
 fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
-    fsl_analyze::plan_adapter::plan_lengths(checked).map_err(|error| {
+    fsl_analyze::plan_adapter::plan_lengths(checked).map_err(lengths_failure)
+}
+
+fn lengths_failure(error: fsl_analyze::plan_adapter::PlanLengthsError) -> RunCause {
         let reason = match error {
             fsl_analyze::plan_adapter::PlanLengthsError::NonIntegerDomain => {
                 "the plan lengths are not a finite integer range"
@@ -116,7 +120,6 @@ fn lengths(checked: &CheckedSynthesis) -> Result<PlanLengths, RunCause> {
             fsl_analyze::plan_adapter::PlanLengthsError::Empty => "the plan lengths are empty",
         };
         refusal("/request/synthesis/declaration", "invalid-value", reason)
-    })
 }
 
 /// Build the outcome objective from the checked declaration in the analyze adapter.
@@ -125,8 +128,11 @@ fn objective(
     package_name: &str,
     checked: &CheckedSynthesis,
 ) -> Result<PlanObjective, RunCause> {
-    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(
-        |error| match error {
+    fsl_analyze::plan_adapter::objective(package, package_name, checked).map_err(objective_failure)
+}
+
+fn objective_failure(error: fsl_analyze::plan_adapter::PlanObjectiveError) -> RunCause {
+    match error {
             fsl_analyze::plan_adapter::PlanObjectiveError::MissingTimeSource => refusal(
                 "/request/synthesis/declaration/objective",
                 "invalid-value",
@@ -141,8 +147,7 @@ fn objective(
                     reason: "the checked objective's quantity unit has no source name".to_owned(),
                 }
             }
-        },
-    )
+    }
 }
 
 /// Run `plan` over the plan synthesis.
@@ -291,11 +296,10 @@ pub(super) fn run(
             ),
         },
     };
-    let cancel = Cancel::new();
     let deadline = request
         .deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
-    let (mut result, rendered) = with_deadline(&cancel, deadline, || {
+    let (mut result, rendered) = with_deadline(cancel, deadline, || {
         fsl_analyze::plan_adapter::execute_plan_with(
             fsl_analyze::plan_adapter::PlanExecutionInput::new(
                 package,
@@ -305,21 +309,46 @@ pub(super) fn run(
                 lengths,
                 limits,
                 request.limits,
-                &cancel,
+                cancel,
                 #[cfg(feature = "test-support")]
                 plan_fault,
                 #[cfg(not(feature = "test-support"))]
                 None,
             ),
-            |system, rules, result| render(package, system, rules, result),
+            |system, rules, result| render(Some(package.checked().scope()), system, rules, result),
         )
     })
-    .map_err(|failure| {
+    .or_else(|failure| {
         let failure = match failure {
-            fsl_analyze::plan_adapter::PlanRenderFailure::Analysis(failure) => *failure,
-            fsl_analyze::plan_adapter::PlanRenderFailure::Render(error) => return error,
+            PlanRenderFailure::Analysis(failure) => *failure,
+            PlanRenderFailure::Render(error) => return Err(error),
         };
-        match failure {
+        let failure = match failure {
+            PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(stop))) => {
+                let cause = match *stop {
+                    RuleStop::NativePolicy(PolicyStateError::Accounting(original)) => {
+                        PlanStopCause::MeterIncomplete(original)
+                    }
+                    RuleStop::NativePolicy(PolicyStateError::Cancelled(original)) => {
+                        PlanStopCause::Cancelled(original)
+                    }
+                    _ => return Err(plan_failure(PlanSearchError::RuleStopped(stop))),
+                };
+                return Ok((PlanResult {
+                    status: PlanStatus::Incomplete,
+                    plan: None,
+                    objective: None,
+                    bound: None,
+                    certificate: None,
+                    certified: false,
+                    explored: Default::default(),
+                    cause: Some(cause),
+                    negative_step: None,
+                }, None));
+            }
+            other => other,
+        };
+        Err(match failure {
             fsl_analyze::plan_adapter::PlanExecutionError::Model(error) => match error {
                 fsl_analyze::plan_adapter::PlanModelError::MissingModelAlias => {
                     method_failure("the checked plan grammar has no model alias")
@@ -337,22 +366,7 @@ pub(super) fn run(
                     population,
                     count,
                     maximum,
-                } => RunCause::SynthesisSnapshot {
-                    file: initial.to_owned(),
-                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                        catalog: filament_semantic_value::catalog::CatalogCode::new(
-                            "cardinality_out_of_bound",
-                            "above-maximum",
-                        ),
-                        fields: std::collections::BTreeMap::from([
-                            ("population", population.to_string()),
-                            ("count", count.to_string()),
-                            ("maximum", maximum.to_string()),
-                        ]),
-                        path: Vec::new(),
-                        kernel: None,
-                    }),
-                },
+                } => population_bound_failure(initial, population, count, maximum),
                 fsl_analyze::plan_adapter::PlanModelError::Admission(
                     fsl_semantics::model::observation::AdmissionFailure::Refused(record)
                     | fsl_semantics::model::observation::AdmissionFailure::Incomplete(record),
@@ -378,18 +392,7 @@ pub(super) fn run(
                 reason,
             },
             fsl_analyze::plan_adapter::PlanExecutionError::PolicyPopulation(identity) => {
-                RunCause::SynthesisSnapshot {
-                    file: initial.to_owned(),
-                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                        catalog: filament_semantic_value::catalog::CatalogCode::new(
-                            "incomplete_population",
-                            "missing-required-artifact",
-                        ),
-                        fields: std::collections::BTreeMap::from([("population", identity)]),
-                        path: Vec::new(),
-                        kernel: None,
-                    }),
-                }
+                policy_population_failure(initial, identity)
             }
             fsl_analyze::plan_adapter::PlanExecutionError::Search(error) => match error {
                 fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
@@ -406,7 +409,7 @@ pub(super) fn run(
                 }
                 fsl_analyze::plan_adapter::PlanAdapterError::Search(error) => plan_failure(error),
             },
-        }
+        })
     })?;
 
     let objective = objective(package, package_name, checked)?;
@@ -429,6 +432,213 @@ pub(super) fn run(
     )
     .map_err(plan_failure)?;
     Ok((plan_request::exit_code(result.status), document))
+}
+
+#[implements("FR-1012-AC-13")]
+fn policy_population_failure(initial: &str, identity: String) -> RunCause {
+    RunCause::SynthesisSnapshot {
+        file: initial.to_owned(),
+        record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+            catalog: filament_semantic_value::catalog::CatalogCode::new(
+                "incomplete_population",
+                "missing-required-artifact",
+            ),
+            fields: std::collections::BTreeMap::from([("population", identity)]),
+            path: Vec::new(),
+            kernel: None,
+        }),
+    }
+}
+
+/// Run one state-model synthesis over an already admitted strict package.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_package(
+    bare: &fsl_package::BarePackage<'_>,
+    claim: &filament_contract_model::ClaimNameRow,
+    member: &Json,
+    packages: &fsl_semantics::model::intake::ModelPackageInput,
+    mut budget: filament_contract_model::NativeJoinBudget,
+    intake: &mut Intake<'_>,
+    overrides: &super::RequestOverrides<'_>,
+    started: std::time::Instant,
+    cancel: &Cancel,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
+) -> super::Result<(u8, Json)> {
+    use fsl_analyze::plan_adapter::{
+        execute_package_plan_with, package_objective, plan_length_range, PlanAdapterError,
+        PlanExecutionError, PlanModelError, PlanRenderFailure,
+    };
+    use fsl_eval::simulation::model::{plan_ledger::PlanLedger, PackageModelInput};
+    let request = PlanRequest::read(member, NATIVE_RUN_POINTER).map_err(request_refusal)
+        .map_err(super::synthesis::after_package_read)?;
+    request.check_grammar(false, NATIVE_RUN_POINTER).map_err(request_refusal)
+        .map_err(super::synthesis::after_package_read)?;
+    let initial = request.initial.as_deref().ok_or_else(|| {
+        super::synthesis::after_package_read(refusal(
+            &format!("{NATIVE_RUN_POINTER}/initial"), "missing-member",
+            "a plan over a state model needs its initial snapshot",
+        ))
+    })?;
+    intake.admit_additional_file(super::FileCategory::Observation)?;
+    let read = fsl_replay::spine::SuppliedObservation::from_document(
+        "synthesis.initial", intake.file(initial, intake.remaining)?,
+    ).map_err(|original| refusal(
+        &format!("{NATIVE_RUN_POINTER}/initial"), "invalid-value", original.reason,
+    ))?;
+    let selection = DocumentSelection {
+        authority: read.reference.authority.clone(),
+        identity: read.reference.identity.clone(),
+    };
+    let mut documents = DocumentProvision::default();
+    documents.insert(read.reference, read.bytes);
+    let subject = SubjectSelection {
+        initial_states: vec![selection.clone()],
+        universes: vec![selection],
+        ..SubjectSelection::default()
+    };
+    let effective = effective_limits(
+        RunRoute::PackagePlanSynthesis,
+        RequestLimits {
+            accounting: scalar_limits(&request, super::call_accounting(&super::wire::Accounting::default())),
+            observation: None,
+        },
+        overrides,
+    )?;
+    let limits = effective.accounting.0;
+    let identity = fsl_foundation::Setting::IdentityInputBytes;
+    let identity = filament_semantic_value::identity_limits::IdentityLimits {
+        input_bytes: overrides
+            .limits
+            .and_then(|limits| limits.get(&identity).copied())
+            .or_else(|| identity.default_bound())
+            .ok_or_else(|| method_failure("identity encoding has no published default bound"))?,
+    };
+    let emit_output_bytes = stated_emit(overrides).map_or_else(
+        || u64::try_from(intake.remaining).map_err(|_| method_failure("native output allowance overflow")),
+        Ok,
+    )?;
+    let package = bare.package().name();
+    let pending = |original| super::analyze::package_input_refusal(original, package);
+    let deadline = request.deadline_ms
+        .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
+    let (mut result, rendered, objective) = with_deadline(cancel, deadline, || {
+        let owner = PackageModelInput::of_with_native_budget(
+            bare, packages, effective.spine.model, cancel, Some(&mut budget),
+        ).map_err(pending)?.with_reference_budget(
+            std::sync::Arc::new(std::sync::Mutex::new(budget)), identity,
+        );
+        let ledger = PlanLedger::from_original_meter(filament_exact::Meter::new(limits).with_cancel(cancel.clone()));
+        let projected = owner.project_plan(bare, &claim.declaration, &mut ledger.meter())
+            .map_err(pending)?;
+        let objective = package_objective(bare, owner.refinement_world(), &projected)
+            .map_err(objective_failure)?;
+        let lengths = plan_length_range(projected.domain()).map_err(lengths_failure)?;
+        let input = owner.input();
+        let binding = subject.binding_with_source_packages(packages, &documents, input.source_packages)
+            .map_err(|ambiguity| RunCause::SynthesisSnapshot {
+                file: initial.to_owned(),
+                record: Box::new(ambiguity.admission_record()),
+            })?;
+        let model = ModelSimulationRequest {
+            input,
+            packages: binding.packages,
+            snapshots: binding.snapshots,
+            initial: binding.initial,
+            universes: binding.universes,
+            limits: fsl_eval::simulation::model::SubjectRunLimits {
+                normalization: effective.spine.model,
+                observation: effective.observation,
+                expansion: ExpansionLimits { max_candidates: 0 },
+                meter: limits,
+                emit: fsl_package_base::EmitLimits::new(emit_output_bytes).with_use_location_limits(
+                    effective.spine.package.use_location_work_units,
+                    effective.spine.package.use_location_storage,
+                ),
+            },
+        };
+        let (result, rendered) = execute_package_plan_with(
+            &owner, &claim.declaration, &claim.name, &projected, model, &ledger,
+            &request.policy,
+            fsl_analyze::plan_search::PlanSearchRequest {
+                lengths, limits: request.limits, cancel,
+                #[cfg(feature = "test-support")]
+                fault: plan_fault,
+                #[cfg(not(feature = "test-support"))]
+                fault: None,
+            },
+            |system, rules, result| render(None, system, rules, result),
+        ).map_err(|error| match error {
+            PlanRenderFailure::Render(original) => original,
+            PlanRenderFailure::Analysis(original) => match *original {
+                PlanExecutionError::Policy { position, code, cause, reason, .. } => RunCause::SynthesisRequest {
+                    last_stage: None,
+                    path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
+                    code, cause, reason,
+                },
+                PlanExecutionError::PolicyPopulation(identity) => {
+                    policy_population_failure(initial, identity)
+                }
+                PlanExecutionError::Model(PlanModelError::Admission(original)) => pending(
+                    fsl_eval::simulation::model::PendingPackageForm::Model(original),
+                ),
+                PlanExecutionError::Model(PlanModelError::PopulationOutOfBound {
+                    population, count, maximum,
+                }) => population_bound_failure(initial, population, count, maximum),
+                PlanExecutionError::Model(PlanModelError::InitialExpansion(original)) => plan_failure(original),
+                PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::PackageInput(original)))
+                | PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::PackageInput(original))) => pending(*original),
+                PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::PackagePolicy(original))) => {
+                    super::package_run::clause_form_not_read(*original)
+                }
+                PlanExecutionError::Search(PlanAdapterError::Source(PlanReaderError::PackageUnsupported(reason))) => {
+                    RunCause::SynthesisRequest {
+                        last_stage: Some(fsl_replay::OutcomeStage::S5),
+                        path: format!("{NATIVE_RUN_POINTER}/declaration"),
+                        code: Code::UnsupportedConstruct,
+                        cause: "not-yet-implemented",
+                        reason,
+                    }
+                }
+                PlanExecutionError::Search(PlanAdapterError::Search(original)) => plan_failure(original),
+                original => method_failure(&original.to_string()),
+            },
+        })?;
+        Ok::<_, RunCause>((result, rendered, objective))
+    })?;
+    let document = plan_request::plan_outcome(
+        OutcomeHeader { package, declaration: &claim.name, objective: &objective, limits: &request.limits },
+        &mut result, rendered.as_ref(),
+        Some(&mut fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: limits.work_units, output_bytes: emit_output_bytes,
+            },
+        )),
+    ).map_err(plan_failure)?;
+    Ok((plan_request::exit_code(result.status), document))
+}
+
+#[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
+fn population_bound_failure(
+    initial: &str,
+    population: impl std::fmt::Display,
+    count: usize,
+    maximum: u64,
+) -> RunCause {
+    RunCause::SynthesisSnapshot {
+        file: initial.to_owned(),
+        record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+            catalog: filament_semantic_value::catalog::CatalogCode::new(
+                "cardinality_out_of_bound", "above-maximum",
+            ),
+            fields: std::collections::BTreeMap::from([
+                ("population", population.to_string()),
+                ("count", count.to_string()),
+                ("maximum", maximum.to_string()),
+            ]),
+            path: Vec::new(),
+            kernel: None,
+        }),
+    }
 }
 
 #[implements("FR-1021-AC-3", "FR-1021-AC-4", "FR-276-AC-7")]
@@ -578,7 +788,8 @@ fn source_failure(
         }
         PlanReaderError::UnsupportedForm { location, .. } => location,
         PlanReaderError::UnsupportedResultDomain { location, .. } => location,
-        PlanReaderError::NotAPlan(_) | PlanReaderError::UnknownOperation(_) => {
+        PlanReaderError::NotAPlan(_) | PlanReaderError::UnknownOperation(_)
+        | PlanReaderError::PackageInput(_) | PlanReaderError::PackageUnsupported(_) => {
             return method_failure(&error.to_string());
         }
         PlanReaderError::ConflictingIdentity(conflict) => {
@@ -646,8 +857,14 @@ fn source_failure(
 /// Keep native allocation requests and locations; replay failures are method
 /// failures (FSpec FR-650), and other search failures remain invariant faults.
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
+#[implements("FR-259-AC-7")]
+#[implements("FR-1012-AC-19")]
 fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
+    use fsl_eval::simulation::model::ClauseOutcome;
     let error = match error {
+        PlanSearchError::RuleStopped(stop) => return plan_rule_failure(stop),
+        PlanSearchError::Encoding(original) => return RunCause::PlanEncoding(original),
+        PlanSearchError::NativeKeyStorage(original) => return storage_failure(original),
         PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                 requested,
@@ -668,18 +885,14 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
         {
             return RunCause::NativeConstructionRetained(original);
         }
+        PlanSearchError::RetainedNativeEvaluation(original)
+            if matches!(&*original, ClauseOutcome::KernelRefused(_) | ClauseOutcome::FamilyRefused(_) |
+                ClauseOutcome::Stopped(_)) =>
+        {
+            return RunCause::PlanTimedPredicate(original);
+        }
         other => other,
     };
-    if let PlanSearchError::RuleStopped(stop) = &error {
-        if let RuleStop::NativeConstruction(stop) = stop.as_ref() {
-            if let Some(requested) = stop.allocation_requested {
-                return RunCause::NativeConstruction {
-                    requested,
-                    location: None,
-                };
-            }
-        }
-    }
     if let PlanSearchError::Expansion(stop) = &error {
         if let Some(requested) = stop.allocation_requested {
             return RunCause::NativeConstruction {
@@ -702,13 +915,88 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
     }
 }
 
+#[implements("FR-262-AC-14", "FR-286-AC-43", "FR-259-AC-7", "FR-1012-AC-19")]
+fn plan_rule_failure(stop: Box<RuleStop>) -> RunCause {
+    use fsl_eval::{
+        automaton::{AutomatonError, PolicyStateError},
+        simulation::model::{ClauseOutcome, ModelKeyError, SharedClauseOutcome, TimedStop},
+        temporal::TemporalRefusal,
+    };
+
+    match *stop {
+        RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::Transition(original))) => {
+            RunCause::PlanTransition(original)
+        }
+        RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::TransitionIdentity(original))) => {
+            RunCause::PlanTransitionIdentity(original)
+        }
+        RuleStop::NativeCopy(original) => storage_failure(original),
+        RuleStop::Temporal(TemporalRefusal::Encoding(original)) => RunCause::PlanEncoding(original),
+        RuleStop::NativeTimed(TimedStop::PredicateReadingRefused(original)) => match &*original {
+            ClauseOutcome::Allocation { .. } => RunCause::NativeConstructionShared(original),
+            _ => RunCause::PlanTimedPredicate(SharedClauseOutcome::from_reading(original)),
+        },
+        RuleStop::NativeTimed(TimedStop::PredicateAllocation { requested, location }) => {
+            RunCause::NativeConstruction { requested, location }
+        }
+        RuleStop::NativeConstruction(ref original) => {
+            match original.allocation_requested {
+                Some(requested) => RunCause::NativeConstruction { requested, location: None },
+                None => plan_rule_invariant(stop),
+            }
+        }
+        RuleStop::NativePolicy(ref refusal @ (
+            PolicyStateError::UnsupportedGoalComparison
+            | PolicyStateError::Automaton(
+                AutomatonError::PastOverFuture
+                | AutomatonError::RepeatedPunctualInterval
+                | AutomatonError::ClockLimit { .. },
+            )
+        )) => RunCause::SynthesisRequest {
+            last_stage: Some(fsl_replay::OutcomeStage::S5),
+            path: NATIVE_RUN_POINTER.to_owned(),
+            code: Code::UnsupportedConstruct,
+            cause: "not-yet-implemented",
+            reason: refusal.to_string(),
+        },
+        _ => plan_rule_invariant(stop),
+    }
+}
+
+#[implements("FR-1012-AC-19")]
+fn plan_rule_invariant(stop: Box<RuleStop>) -> RunCause {
+    RunCause::SynthesisRequest {
+        last_stage: None,
+        path: "/request/synthesis".to_owned(),
+        code: Code::RuntimeInvariant,
+        cause: "search-failed",
+        reason: PlanSearchError::RuleStopped(stop).to_string(),
+    }
+}
+
+#[implements("FR-286-AC-43", "FR-1012-AC-19")]
+fn storage_failure(
+    original: filament_exact::IdentityCopyError<std::convert::Infallible>,
+) -> RunCause {
+    use filament_exact::IdentityCopyError;
+    match original {
+        IdentityCopyError::Capacity { requested } => RunCause::PlanStorageCapacity { requested },
+        IdentityCopyError::Allocation { requested } => {
+            RunCause::PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            })
+        }
+        IdentityCopyError::Policy(never) => match never {},
+    }
+}
+
 /// The reported plan as the outcome document writes it.
 #[implements("FR-1012-AC-2")]
 #[implements("FSpec-FR-808-AC-1", "FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
-fn render(
-    package: &CheckedPackage,
+fn render<'a, T: fsl_eval::value::PlanTerms<'a>>(
+    scope: Option<&filament_checked::model::scope::CheckedScopeView>,
     system: &ModelSystem<'_>,
-    rules: &CheckedPlanReader<'_>,
+    rules: &CheckedPlanReader<'a, T>,
     result: &PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>,
 ) -> Result<Option<RenderedPlan>, RunCause> {
     let reported_plan: Option<&fsl_analyze::plan_search::ReportedPlan<PlanStep>> =
@@ -716,7 +1004,6 @@ fn render(
     let Some(reported) = reported_plan else {
         return Ok(None);
     };
-    let scope = package.checked().scope();
     let steps = reported
         .steps
         .iter()
@@ -795,7 +1082,7 @@ fn method_failure(reason: &str) -> RunCause {
 #[implements("FR-1012-AC-2")]
 fn state_document(
     system: &ModelSystem<'_>,
-    scope: &filament_checked::model::scope::CheckedScopeView,
+    scope: Option<&filament_checked::model::scope::CheckedScopeView>,
     state: &ModelSimState,
 ) -> Option<Json> {
     let mut populations = Vec::new();
@@ -807,12 +1094,12 @@ fn state_document(
                 if let Some(value) = object.fields.get(&field.key) {
                     fields.insert(
                         field.name.clone(),
-                        typed_value_json(
-                            value,
-                            scope.types(),
-                            scope.variant_types(),
-                            scope.enums(),
-                        )?,
+                        match scope {
+                            Some(scope) => typed_value_json(
+                                value, scope.types(), scope.variant_types(), scope.enums(),
+                            )?,
+                            None => system.typed_value(value)?,
+                        },
                     );
                 }
             }
@@ -839,6 +1126,156 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
+
+    /// An identity allowance is the original calling-stage limit, including
+    /// its full counter and locus, rather than a plan method failure.
+    #[test]
+    #[trace("FR-259-AC-7", "FR-096-AC-2", "FR-096-AC-7", "FR-1012-AC-19")]
+    fn plan_identity_encoding_limit_keeps_its_original_stage_fields_and_locus() {
+        use fsl_foundation::diagnostic::{EncodingRefusal, LimitExceeded, Locus};
+        use fsl_foundation::setting::Setting;
+        for direct in [false, true] {
+            let actual = u128::from(u64::MAX) + 1;
+            let limit =
+                LimitExceeded::new(Setting::IdentityInputBytes, 7, actual).at(Some(Locus::Input {
+                    operand: "snapshot.json".to_owned(),
+                    member: None,
+                    pointer: Some("/populations/0/objects/0".parse().unwrap()),
+                }));
+            let original = EncodingRefusal::Limit(limit);
+            let cause = plan_failure(if direct {
+                PlanSearchError::Encoding(original)
+            } else {
+                PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(
+                    fsl_eval::temporal::TemporalRefusal::Encoding(original),
+                )))
+            });
+            assert_eq!(cause.code(), Code::StageLimitExceeded);
+            let error = super::super::RunError::new(
+                fsl_replay::Operation::Analyze,
+                cause,
+                crate::Sources::default(),
+            );
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+            let diagnostic = &document["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "stage_limit_exceeded");
+            assert_eq!(diagnostic["cause"], "input-bytes-exceeded");
+            assert_eq!(
+                diagnostic["details"],
+                json!({
+                    "kind": "input-bytes-exceeded", "bound": "7",
+                    "actual": actual.to_string(), "setting": "identity.input_bytes",
+                })
+            );
+            assert_eq!(
+                diagnostic["locus"],
+                json!({
+                    "kind": "input", "operand": "snapshot.json", "member": null,
+                    "pointer": "/populations/0/objects/0",
+                })
+            );
+            let rendered = super::super::output::error(&error, false).unwrap();
+            assert_eq!(rendered["stage"], "evaluate");
+            assert_eq!(rendered["code"], diagnostic["code"]);
+            assert_eq!(rendered["cause"], diagnostic["cause"]);
+            for field in ["kind", "bound", "actual", "setting"] {
+                assert_eq!(rendered["details"][field], diagnostic["details"][field]);
+            }
+            assert_eq!(rendered["details"]["locus"], diagnostic["locus"]);
+        }
+    }
+
+    /// Physical failure and a value with no canonical encoding remain
+    /// different native outcomes, without fabricated limit fields.
+    #[test]
+    #[trace("FR-262-AC-14", "FR-259-AC-7", "FR-1012-AC-19")]
+    fn plan_identity_encoding_failures_keep_allocation_and_value_refusal_distinct() {
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        for direct in [false, true] {
+            for (original, code, cause, requested) in [
+                (
+                    EncodingRefusal::Allocation { requested: 4096 },
+                    Code::ResourceExhausted,
+                    "allocation-failed",
+                    Some("4096"),
+                ),
+                (
+                    EncodingRefusal::NoEncoding(
+                        "the original native value has no canonical key".to_owned(),
+                    ),
+                    Code::InvalidRuntimeInput,
+                    "invalid-value",
+                    None,
+                ),
+            ] {
+                let stopped = plan_failure(if direct {
+                    PlanSearchError::Encoding(original)
+                } else {
+                    PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(
+                        fsl_eval::temporal::TemporalRefusal::Encoding(original),
+                    )))
+                });
+                assert_eq!(stopped.code(), code);
+                let error = super::super::RunError::new(
+                    fsl_replay::Operation::Analyze,
+                    stopped,
+                    crate::Sources::default(),
+                );
+                let document =
+                    crate::outcome_format::outcome_document_value(&error.outcome_document())
+                        .unwrap();
+                let diagnostic = &document["diagnostics"][0];
+                assert_eq!(diagnostic["code"], code.as_str());
+                assert_eq!(diagnostic["cause"], cause);
+                for field in ["bound", "actual", "setting"] {
+                    assert!(diagnostic["details"].get(field).is_none());
+                }
+                assert_eq!(diagnostic["details"]["requested"].as_str(), requested);
+                let rendered = super::super::output::error(&error, false).unwrap();
+                assert_eq!(rendered["stage"], "evaluate");
+                assert_eq!(rendered["code"], diagnostic["code"]);
+                assert_eq!(rendered["cause"], diagnostic["cause"]);
+                if requested.is_some() {
+                    assert_eq!(rendered["details"], diagnostic["details"]);
+                } else {
+                    assert!(diagnostic["details"].is_null());
+                    assert_eq!(rendered["details"], json!({}));
+                }
+            }
+        }
+    }
+
+    /// Supplied native records exercise the transport boundary, not an allocator fixture.
+    #[test]
+    #[trace("FR-286-AC-43", "FR-1012-AC-19")]
+    fn plan_storage_capacity_keeps_the_requested_bytes_in_both_codecs() {
+        use filament_exact::IdentityCopyError;
+
+        for original in [
+            PlanSearchError::NativeKeyStorage(IdentityCopyError::Capacity { requested: 4096 }),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeCopy(
+                IdentityCopyError::Capacity { requested: 4096 },
+            ))),
+        ] {
+            let error = super::super::RunError::new(
+                fsl_replay::Operation::Analyze,
+                plan_failure(original),
+                crate::Sources::default(),
+            );
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+            let diagnostic = &document["diagnostics"][0];
+            assert_eq!(diagnostic["code"], "resource_exhausted");
+            assert_eq!(diagnostic["cause"], "reservation-size-overflow");
+            assert_eq!(diagnostic["details"], json!({"requested": "4096"}));
+            let legacy = super::super::output::error(&error, false).unwrap();
+            assert_eq!(legacy["stage"], "evaluate");
+            assert_eq!(legacy["code"], diagnostic["code"]);
+            assert_eq!(legacy["cause"], diagnostic["cause"]);
+            assert_eq!(legacy["details"], diagnostic["details"]);
+        }
+    }
 
     /// Supplied native records exercise the transport boundary, not an allocator fixture.
     #[test]
@@ -1029,6 +1466,55 @@ mod tests {
             assert_eq!(rendered["code"], "resource_exhausted");
             assert_eq!(rendered["cause"], "allocation-failed");
             assert_eq!(rendered["details"], document["diagnostics"][0]["details"]);
+        }
+    }
+
+    #[test]
+    #[trace("FR-1012-AC-19", "FR-286-AC-43")]
+    fn plan_predicate_refusals_keep_original_kernel_fields_on_both_wire_routes() {
+        use filament_exact::{NodeKey, PathSegment, Refusal, UniverseId};
+        use fsl_eval::simulation::model::{ClauseOutcome, SharedClauseOutcome, TimedStop};
+        use std::sync::Arc;
+
+        let key = |name: &str| {
+            NodeKey::new("plan", vec![PathSegment::Text(name.to_owned())], 0).unwrap()
+        };
+        let required = key("required");
+        let supplied = key("supplied");
+        let refusal = Arc::new(ClauseOutcome::KernelRefused(Refusal::ForeignReference {
+            required: UniverseId::new(required.clone()),
+            supplied: UniverseId::new(supplied.clone()),
+        }));
+        let stopped = [
+            PlanSearchError::RetainedNativeEvaluation(SharedClauseOutcome::from_shared(
+                "pre".to_owned(), Arc::clone(&refusal),
+            )),
+            PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(
+                TimedStop::PredicateReadingRefused(Arc::clone(&refusal)),
+            ))),
+        ];
+        for native in stopped {
+            let error = super::super::RunError {
+                operation: fsl_replay::Operation::Analyze,
+                recording_retained: None,
+                cause: plan_failure(native),
+                sources: crate::Sources::default(),
+            };
+            let RunCause::PlanTimedPredicate(original) = &error.cause else {
+                panic!("the native predicate refusal must survive: {error:?}");
+            };
+            assert!(std::ptr::eq(&**original, Arc::as_ptr(&refusal)));
+            let legacy = error.value().unwrap();
+            assert_eq!(legacy["code"], "foreign_reference", "{legacy}");
+            assert_eq!(legacy["cause"], "foreign-universe", "{legacy}");
+            assert_eq!(legacy["details"]["required"], required.to_string());
+            assert_eq!(legacy["details"]["supplied"], supplied.to_string());
+            let document =
+                crate::outcome_format::outcome_document_value(&error.outcome_document()).unwrap();
+            let diagnostic = &document["diagnostics"][0];
+            assert_eq!(diagnostic["code"], legacy["code"]);
+            assert_eq!(diagnostic["cause"], legacy["cause"]);
+            assert_eq!(diagnostic["details"], legacy["details"]);
         }
     }
 

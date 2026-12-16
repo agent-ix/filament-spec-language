@@ -869,7 +869,7 @@ fn package_binding(
 }
 
 #[implements("FR-531-AC-69")]
-fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
+pub(super) fn clause_form_not_read(refusal: fsl_eval::simulation::model::PendingClauseForm) -> RunCause {
     use fsl_eval::simulation::model::PendingClauseForm;
     let error = match refusal {
         PendingClauseForm::Use(refusal) => {
@@ -1075,10 +1075,25 @@ pub(super) fn admit_files(
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedCommandPackage> {
+    admit_files_retaining_intake(directory, request, package, dependent_bytes, files, stage, cache)
+        .map(|(admitted, _)| admitted)
+}
+
+/// Keep the same cumulative file allowance for inputs selected by the checked declaration.
+pub(super) fn admit_files_retaining_intake<'d>(
+    directory: &'d Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    files: &[&str],
+    stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
+) -> Result<(AdmittedCommandPackage, super::Intake<'d>)> {
     let (core, budget, mut intake) = admit_core_cached(
         directory, request, package, dependent_bytes, files.len(), stage, cache,
     )?;
-    finish_admit_files(core, budget, &mut intake, request, files, stage)
+    let admitted = finish_admit_files(core, budget, &mut intake, request, files, stage)?;
+    Ok((admitted, intake))
 }
 
 #[implements("FR-255-AC-51", "FR-1039-AC-16", "FR-660-AC-10")]

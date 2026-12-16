@@ -83,6 +83,7 @@ impl BareWorld {
     /// Add one declaration recovered from an admitted model selection while
     /// preserving the package's existing composites and unit table.
     #[implements("FR-106-AC-72")]
+    #[implements("FR-533-AC-5")]
     pub(crate) fn with_model_object(
         mut self,
         declaration: filament_semantic_value::declaration::ObjectTypeDeclaration,
@@ -96,7 +97,7 @@ impl BareWorld {
             .collect();
         objects.push(declaration);
         self.types = std::sync::Arc::new(
-            TypeEnvironment::new(self.types.composites().cloned(), objects)
+            admit_world_types(self.types.composites().cloned().collect(), objects, None)
                 .map_err(|_| ())?
                 .with_units(self.types.units().clone()),
         );
@@ -269,6 +270,69 @@ fn fault(invariant: &'static str) -> BareSelectionFailure {
     ))
 }
 
+#[implements("FR-533-AC-5", "FR-1012-AC-20", "FR-1044-AC-16")]
+fn admit_world_types(
+    composites: Vec<CompositeDeclaration>,
+    objects: impl IntoIterator<Item = filament_semantic_value::declaration::ObjectTypeDeclaration>,
+    mut budget: Option<&mut filament_contract_model::NativeJoinBudget>,
+) -> Result<TypeEnvironment, BareSelectionFailure> {
+    use crate::native_row as charge;
+    use filament_semantic_value::declaration::AdmissionWorkError;
+
+    let environment = |_| fault("bare-composites-are-a-closed-environment");
+    let native = |error, budget: &filament_contract_model::NativeJoinBudget| {
+        BareSelectionFailure::NativeJoin(
+            fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
+        )
+    };
+    fsl_semantics::check::admit_with_original_union_keys(
+        composites,
+        None,
+        &mut budget,
+        |budget, declaration, members| {
+            let Some(budget) = budget.as_deref_mut() else { return Ok(()) };
+            let mut fund = || {
+                let locus = charge::start(budget, "bare-world-original-union-key")?;
+                charge::items(budget, locus, 1)?;
+                charge::items(budget, locus, members.len())?;
+                charge::items(budget, locus, members.len())?;
+                charge::text(budget, locus, declaration.name())?;
+                for member in members {
+                    charge::work(budget, locus, 1)?;
+                    charge::text(budget, locus, member.identifier())?;
+                    if let Some(binding) = member.member() {
+                        charge::text(budget, locus, binding.identifier())?;
+                        charge::text(budget, locus, binding.variant().case())?;
+                    }
+                    charge::items(budget, locus, member.positions().len())?;
+                    for payload in member.positions() {
+                        charge::value_type(budget, locus, payload)?;
+                    }
+                }
+                Ok(())
+            };
+            fund().map_err(|error| native(error, budget))
+        },
+        |budget, composites| {
+            let Some(budget) = budget.as_deref_mut() else {
+                return TypeEnvironment::new(composites, objects).map_err(environment);
+            };
+            TypeEnvironment::bounded_with_work(
+                composites, objects, TypeEnvironmentLimits::default(), |units| {
+                    let locus = charge::start(budget, "bare-world-type-environment")?;
+                    charge::work(budget, locus, units as u128)
+                },
+            ).map_err(|failure| match failure {
+                AdmissionWorkError::Caller(error) => native(error, budget),
+                AdmissionWorkError::Environment(error) => environment(error),
+            })
+        },
+    ).map_err(|failure| match failure {
+        AdmissionWorkError::Caller(failure) => failure,
+        AdmissionWorkError::Environment(failure) => environment(failure),
+    })
+}
+
 /// Keep the candidates whose native dependency closure can be represented.
 /// Native references carry the topology; no Exact type is reconstructed from
 /// a name or walked by a second type interpreter.
@@ -435,6 +499,7 @@ impl BarePackage<'_> {
     #[implements("FR-940-AC-29")]
     #[implements("FR-1044-AC-16")]
     #[implements("FSpec-FR-322-AC-481", "FSpec-FR-828-AC-3")]
+    #[implements("FR-1012-AC-20")]
     fn world_of(
         &self,
         source_objects: bool,
@@ -714,31 +779,9 @@ impl BarePackage<'_> {
                     .or_insert_with(|| declaration.clone());
             }
         }
-        let (composites, objects) = (composites.into_values(), objects.into_values());
-        let types = if let Some(budget) = budget {
-            TypeEnvironment::bounded_with_work(
-                composites,
-                objects,
-                TypeEnvironmentLimits::default(),
-                |units| {
-                    let locus = crate::native_row::start(budget, "bare-world-type-environment")?;
-                    crate::native_row::work(budget, locus, units as u128)
-                },
-            )
-            .map_err(|failure| match failure {
-                filament_semantic_value::declaration::AdmissionWorkError::Caller(error) => {
-                    BareSelectionFailure::NativeJoin(
-                        fsl_package_base::NativeJoinFailure::Rows(error).with_budget(budget),
-                    )
-                }
-                filament_semantic_value::declaration::AdmissionWorkError::Environment(_) => {
-                    fault("bare-composites-are-a-closed-environment")
-                }
-            })?
-        } else {
-            TypeEnvironment::new(composites, objects)
-                .map_err(|_| fault("bare-composites-are-a-closed-environment"))?
-        }
+        let types = admit_world_types(
+            composites.into_values().collect(), objects.into_values(), budget,
+        )?
         .with_units(units);
         let ieee = fsl_semantics::value::DefinitionRole::IeeeProfile.identity();
         let world = BareWorld {

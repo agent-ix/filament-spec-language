@@ -5,7 +5,7 @@
 //! writer and the rank-2 certificate checker. It contains no plan-search
 //! rules, producer types, checking decisions, or settlement payloads.
 
-use filament_exact::{ObjectReference, Rational, Value};
+use filament_exact::{Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{ModelSimState, ScheduledIdentity};
 
@@ -87,6 +87,11 @@ pub struct CertificateScenario {
     pub outcomes: Vec<CertificateOutcomeState>,
 }
 
+/// A timed cell's closed timestamp differences in row-major order, with
+/// their strictness and whether an original policy rejects the cell.
+/// Values use the denominator independently derived from the selected word.
+pub type TimedCertificateCell = (Vec<Option<(Integer, bool)>>, bool);
+
 /// One certificate entry written by the producer and read by the checker.
 #[derive(Clone, Debug)]
 pub struct PlanCertificateEntry {
@@ -98,6 +103,10 @@ pub struct PlanCertificateEntry {
     pub scenarios: Vec<CertificateScenario>,
     /// Policy monitor states for the representative path.
     pub monitors: Vec<Vec<u8>>,
+    /// Exact timed cells claimed for this prefix's completed-goal check.
+    pub timed_cells: Vec<TimedCertificateCell>,
+    /// A native complete-support cell reached at this weighted timed prefix.
+    pub weighted_clock_cell: Option<TimedCertificateCell>,
     /// Earlier parent entry and the transition into this entry.
     pub parent: Option<(usize, CertificateStep)>,
     /// Potential value, or completed-goal objective value.

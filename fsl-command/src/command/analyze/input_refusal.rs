@@ -80,6 +80,41 @@ pub(in crate::command) fn package_input_refusal(
     use fsl_eval::simulation::model::PendingPackageForm;
     let message = refusal.to_string();
     match refusal {
+        PendingPackageForm::PlanProjection(original) => {
+            use fsl_package::{BareProtocolPreparationError as Projection, PlanSynthesisReadFailure as Plan};
+            match original {
+                Plan::Input(original) => preparation_cause(original),
+                Plan::Shape(fsl_semantics::check::PackagePlanAdmissionFailure::FieldProduct(original)) => {
+                    package_input_refusal(PendingPackageForm::Model(original), package)
+                }
+                Plan::Shape(_) => RunCause::AnalyzePackage {
+                    code: fsl_foundation::Code::InvalidModelBinding,
+                    cause: Some("malformed-declaration".to_owned()),
+                    pointer: Some("/request/synthesis/declaration".to_owned()),
+                    message,
+                },
+                Plan::Projection(Projection::Identity(original)) => {
+                    preparation_cause(fsl_package::input_preparation::InputPreparationFailure::Codec(original))
+                }
+                Plan::Projection(Projection::Selection(original)) => {
+                    package_input_refusal(PendingPackageForm::World(Box::new(original)), package)
+                }
+                Plan::Projection(Projection::ForeignWorld) => {
+                    package_input_refusal(PendingPackageForm::InvalidBinding, package)
+                }
+                Plan::Projection(Projection::Native(original)) => match *original {
+                    fsl_foundation::budget::DiagnosticStop::Allocation { requested, .. } => {
+                        RunCause::NativeConstruction { requested, location: None }
+                    }
+                    _ => RunCause::AnalyzePackage {
+                        code: fsl_foundation::Code::RuntimeInvariant,
+                        cause: Some("established-invariant-broken".to_owned()),
+                        pointer: None,
+                        message,
+                    }
+                },
+            }
+        }
         PendingPackageForm::InvalidBinding => RunCause::AnalyzePackage {
             code: fsl_foundation::Code::InvalidModelBinding,
             cause: Some("malformed-declaration".to_owned()),

@@ -178,7 +178,8 @@ impl Serialize for Detail {
 }
 
 #[implements("FSpec-FR-272-AC-35", "FSpec-FR-331-AC-84")]
-pub(super) fn transition_code(record: &InvalidModelTransition) -> CatalogCode {
+/// The original constructor catalog code and cause.
+pub fn transition_code(record: &InvalidModelTransition) -> CatalogCode {
     match record.cause() {
         TransitionCause::NotCanonicalJson => {
             CatalogCode::new("invalid_model_transition", "noncanonical-text")
@@ -194,7 +195,8 @@ pub(super) fn transition_code(record: &InvalidModelTransition) -> CatalogCode {
 }
 
 #[implements("FSpec-FR-272-AC-35", "FSpec-FR-331-AC-84")]
-pub(super) fn identity_code(record: &IdentityRefusal) -> CatalogCode {
+/// The original transition-identity catalog code and cause.
+pub fn identity_code(record: &IdentityRefusal) -> CatalogCode {
     match record {
         IdentityRefusal::NonCanonical => {
             CatalogCode::new("invalid_model_transition", "noncanonical-identity")
@@ -212,36 +214,48 @@ pub(super) fn serialize_transition<S: Serializer, Where: Serialize>(
     at: Option<&Where>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let site = Site::of(record.site()).map_err(serde::ser::Error::custom)?;
-    let (detail, refused) = match record.cause() {
-        TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => {
-            (Detail::Site(site), true)
-        }
-        TransitionCause::InputBytes { bound, required } => (
-            Detail::InputBytes {
-                site: Some(site),
-                bound: *bound,
-                required: *required,
-            },
-            false,
-        ),
-        TransitionCause::Allocation { requested } => (
-            Detail::Allocation {
-                site: Some(site),
-                requested: *requested,
-            },
-            false,
-        ),
-    };
+    let detail = transition_detail(record).map_err(serde::ser::Error::custom)?;
     let diagnostic = CatalogRef {
         code: transition_code(record),
         detail: DetailRef::Transition(detail),
     };
-    if refused {
+    if matches!(record.cause(), TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver) {
         serialize_refused(serializer, diagnostic)
     } else {
         serialize_native_stopped(serializer, "stopped", diagnostic, at)
     }
+}
+
+#[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
+fn transition_detail(record: &InvalidModelTransition) -> Result<Detail, DiagnosticWireError> {
+    let site = Site::of(record.site())?;
+    Ok(match record.cause() {
+        TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => Detail::Site(site),
+        TransitionCause::InputBytes { bound, required } => Detail::InputBytes {
+                site: Some(site),
+                bound: *bound,
+                required: *required,
+        },
+        TransitionCause::Allocation { requested } => Detail::Allocation {
+            site: Some(site),
+            requested: *requested,
+        },
+    })
+}
+
+/// Serialize the authentic constructor's site and native refusal fields.
+///
+/// # Errors
+/// The native argument index has no unsigned wire representation.
+#[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
+pub fn transition_details(record: &InvalidModelTransition) -> Result<impl Serialize, DiagnosticWireError> {
+    transition_detail(record)
+}
+
+/// Serialize the actual transition identity refusal, which has no site.
+#[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
+pub fn identity_details(record: &IdentityRefusal) -> impl Serialize {
+    identity_detail(record)
 }
 
 #[implements("FSpec-FR-272-AC-35", "FSpec-FR-331-AC-84")]
@@ -250,7 +264,21 @@ pub(super) fn serialize_identity<S: Serializer, Where: Serialize>(
     at: Option<&Where>,
     serializer: S,
 ) -> Result<S::Ok, S::Error> {
-    let detail = match record {
+    let diagnostic = CatalogRef {
+        code: identity_code(record),
+        detail: DetailRef::Transition(identity_detail(record)),
+    };
+    match record {
+        IdentityRefusal::NonCanonical => serialize_refused(serializer, diagnostic),
+        IdentityRefusal::InputBytes { .. } | IdentityRefusal::Allocation { .. } => {
+            serialize_native_stopped(serializer, "stopped", diagnostic, at)
+        }
+    }
+}
+
+#[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
+fn identity_detail(record: &IdentityRefusal) -> Detail {
+    match record {
         IdentityRefusal::NonCanonical => Detail::None,
         IdentityRefusal::InputBytes { bound, required } => Detail::InputBytes {
             site: None,
@@ -261,16 +289,6 @@ pub(super) fn serialize_identity<S: Serializer, Where: Serialize>(
             site: None,
             requested: *requested,
         },
-    };
-    let diagnostic = CatalogRef {
-        code: identity_code(record),
-        detail: DetailRef::Transition(detail),
-    };
-    match record {
-        IdentityRefusal::NonCanonical => serialize_refused(serializer, diagnostic),
-        IdentityRefusal::InputBytes { .. } | IdentityRefusal::Allocation { .. } => {
-            serialize_native_stopped(serializer, "stopped", diagnostic, at)
-        }
     }
 }
 

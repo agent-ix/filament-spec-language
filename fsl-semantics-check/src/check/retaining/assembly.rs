@@ -37,6 +37,7 @@ pub(in crate::check) struct Input<'a> {
 ///
 /// The refusals of the first step that refuses.
 #[implements("FR-093-CON-2", "FR-503-AC-8")]
+#[implements("FR-400-AC-74")]
 pub(in crate::check) fn assemble(
     input: Input<'_>,
     run: &CheckRun<'_>,
@@ -69,6 +70,7 @@ pub(in crate::check) fn assemble(
     let tables = environment.model_tables;
     let roots = environment.model_roots;
     let time_sources = time_sources.into_time_sources();
+    let checked_syntheses = bind_plan_time_sources(environment.checked_syntheses, &time_sources);
     let task_sets = task_sets.into_task_sets();
     let checked_functions = checked_functions(
         functions.drafts,
@@ -307,8 +309,7 @@ pub(in crate::check) fn assemble(
         step_relation_facts: std::sync::Arc::new(Vec::new()),
         step_relation_lowerings: Vec::new(),
         state_graph_claim_facts: std::sync::Arc::new(records.state_graph_claim_facts),
-        synthesis_claims: environment
-            .checked_syntheses
+        synthesis_claims: checked_syntheses
             .iter()
             .zip(&lowered.lowered_syntheses)
             .map(|(checked, node)| {
@@ -319,7 +320,7 @@ pub(in crate::check) fn assemble(
                 )
             })
             .collect(),
-        syntheses: environment.checked_syntheses,
+        syntheses: checked_syntheses,
         hybrid_syntheses: claims.checked_hybrid_syntheses,
         hybrid_models: claims.checked_hybrid_models,
         hybrid_claims: claims.checked_hybrid_claim_list,
@@ -365,6 +366,23 @@ fn retain_emission_keys(mut graph: SourceCheckedGraph) -> SourceCheckedGraph {
         .map(|source| timed_root_key(&graph, source))
         .collect();
     graph
+}
+
+/// Project each original time source only after its operation anchor is keyed.
+#[implements("FR-400-AC-74")]
+fn bind_plan_time_sources(
+    mut syntheses: Vec<CheckedSynthesis>,
+    sources: &[ModelTimeSource],
+) -> Vec<CheckedSynthesis> {
+    for synthesis in &mut syntheses {
+        let Some(facts) = synthesis.plan_facts.as_mut() else {
+            continue;
+        };
+        if let Some(index) = facts.pending_time_source.take() {
+            facts.time_source = Some(sources[index].checked_ref());
+        }
+    }
+    syntheses
 }
 
 #[implements("FR-850-AC-9", "FR-850-AC-18")]

@@ -620,6 +620,8 @@ pub(super) struct Walk<'s, 'a> {
     /// walk; their data and clock predicates are evaluated together there.
     pub(super) omitted_preconditions: Option<BTreeSet<filament_exact::NodeKey>>,
     pub(super) visitor_stopped: std::cell::Cell<bool>,
+    /// First original native failure before the cursor returns its internal stop.
+    pub(super) plan_candidate_failure: RefCell<Option<super::NativeCandidateError>>,
     pub(super) retained_occurrences: std::cell::RefCell<filament_exact::Integer>,
 }
 
@@ -2050,6 +2052,7 @@ fn walk_with_prepared_rows<'s, 'a>(
         candidate_visitor: None,
         omitted_preconditions: None,
         visitor_stopped: std::cell::Cell::new(false),
+        plan_candidate_failure: RefCell::new(None),
         retained_occurrences: std::cell::RefCell::new(filament_exact::Integer::one()),
     }
 }
@@ -2067,9 +2070,16 @@ pub(super) fn visit_plan_candidates(
     visitor: &mut dyn for<'event> FnMut(
         super::NativeCandidateEvent<'event>,
     ) -> super::NativeCandidateControl,
-) -> Result<super::NativeCandidateVisit, ExpansionStop> {
+) -> Result<super::NativeCandidateVisit, super::NativeCandidateError> {
     let visitor = std::cell::RefCell::new(visitor);
     let mut walk = walk_of(system, state, None)?;
+    // Strict package replay retains the original request meter and signal.
+    let inherited_cancel = if cancel.is_none() {
+        system.plan_cancel_handle()
+    } else {
+        None
+    };
+    let cancel = cancel.or(inherited_cancel.as_ref());
     walk.cancel = system.evaluation_cancel(cancel);
     walk.candidate_visitor = Some(&visitor);
     walk.omitted_preconditions = timed_guards.map(|timed| {
@@ -2093,7 +2103,14 @@ pub(super) fn visit_plan_candidates(
     });
     let mut budget = CandidateCount::visiting(cancel, system);
     for (declaring, name) in operations {
-        match frames::visit_operation(&walk, declaring, name, &mut budget) {
+        let result = frames::visit_operation(&walk, declaring, name, &mut budget);
+        if let Some(original) = walk.plan_candidate_failure.borrow_mut().take() {
+            return Err(original);
+        }
+        if let Some(cause) = budget.cancelled {
+            return Err(super::NativeCandidateError::Cancelled(cause));
+        }
+        match result {
             Ok(()) => {}
             Err(_) if walk.visitor_stopped.get() => {
                 return Ok(super::NativeCandidateVisit::Stopped)

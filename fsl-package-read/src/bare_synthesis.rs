@@ -5,17 +5,20 @@
 use filament_contract_model::{
     BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedTerm, ClaimForm,
 };
-use filament_exact::{Integer, IntegerInterval, NodeKey};
+use filament_exact::{EffectiveId, Integer, IntegerInterval, NodeKey, ValueType};
+
+mod plan;
+pub use plan::PlanSynthesisReadFailure;
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
 use crate::bare_term::{fault, walk_failure};
+use crate::internal::plan_candidate::{binding, reference};
 use crate::protocol_selection::SlotSelectionFailure;
 use crate::read::wire_graph;
 use crate::reader_protocol_projection::{BareWalker, ReaderProtocolProjection};
-use crate::internal::plan_candidate::{binding, reference};
 
 /// The optional objective of an admitted value synthesis.
 pub struct BareSynthesisObjective {
@@ -29,6 +32,13 @@ impl BareSynthesisObjective {
     /// The checked objective direction (`minimize` or `maximize`).
     pub fn direction(&self) -> &str {
         &self.direction
+    }
+
+    /// Whether the selected native objective uses the greater-value order.
+    #[ix_trace_rs::string_edge]
+    #[implements("FSpec-FR-802-AC-2")]
+    pub fn maximizes(&self) -> bool {
+        self.direction == "maximize"
     }
 
     /// The authored objective expression's source spelling.
@@ -55,9 +65,35 @@ pub struct BareSynthesis {
     domain: IntegerInterval,
     satisfies: ReaderProtocolProjection,
     objective: Option<BareSynthesisObjective>,
+    owner: std::sync::Arc<()>,
+    plan_type: Option<ValueType>,
+    grammar: Option<EffectiveId>,
+    population_bounds: Vec<(filament_checked::key::DeclarationKey, u64)>,
 }
 
 impl BareSynthesis {
+    /// Authored bounds in the selected plan's original author-label order.
+    #[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
+    pub fn population_bounds(&self) -> &[(filament_checked::key::DeclarationKey, u64)] {
+        &self.population_bounds
+    }
+
+    /// The original candidate's checked plan record type.
+    #[implements("FR-1012-AC-18")]
+    pub(super) fn plan_type(&self) -> Option<&ValueType> {
+        self.plan_type.as_ref()
+    }
+
+    /// Effective identity selected by this package declaration's grammar.
+    pub fn grammar(&self) -> Option<&EffectiveId> {
+        self.grammar.as_ref()
+    }
+
+    /// Whether these original projections belong to this exact package owner.
+    pub fn belongs_to(&self, package: &BarePackage<'_>) -> bool {
+        std::sync::Arc::ptr_eq(&self.owner, package.owner_ref())
+    }
+
     /// The checked candidate binder's node key.
     pub fn candidate(&self) -> &NodeKey {
         &self.candidate
@@ -204,6 +240,10 @@ impl BarePackage<'_> {
             domain,
             satisfies,
             objective,
+            owner: self.owner(),
+            plan_type: None,
+            grammar: None,
+            population_bounds: Vec::new(),
         })
     }
 }

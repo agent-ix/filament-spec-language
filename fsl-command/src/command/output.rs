@@ -2,6 +2,7 @@
 //! FR-026: construct typed JSON views of native outcomes and actual provenance.
 
 mod compile;
+mod plan;
 mod run_report;
 mod types;
 
@@ -310,6 +311,8 @@ pub(super) fn request_member_details(cause: &RunCause, path: &str) -> serde_json
 #[implements("FR-286-AC-21", "FR-286-AC-43", "FR-286-AC-45")]
 #[implements("FR-255-AC-68")]
 #[implements("FR-255-AC-1", "FR-255-AC-50")]
+#[implements("FR-259-AC-7")]
+#[implements("FR-1012-AC-19")]
 pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_json::Error> {
     // Reuse the operation owner's diagnostic for both command representations.
     let admission = match &error.cause {
@@ -339,6 +342,14 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 path: path.to_string_lossy(),
                 os_code: error.raw_os_error(),
             },
+        ),
+        RunCause::PlanTimedPredicate(_)
+        | RunCause::PlanEncoding(_)
+        | RunCause::PlanTransition(_)
+        | RunCause::PlanTransitionIdentity(_)
+        | RunCause::PlanStorageCapacity { .. } => (
+            types::Stage::Native(fsl_foundation::Phase::Evaluate),
+            plan::details(&error.cause)?,
         ),
         RunCause::NativeConstruction {
             requested,
@@ -788,7 +799,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     let mut failure = types::Failure {
         format: types::Format::RunResult,
         stage,
-        code: error.cause.code().as_str(),
+        code: plan::original_code(&error.cause).unwrap_or_else(|| error.cause.code().as_str()),
         cause: match &error.cause {
             _ if let Some(owner) = owner_diagnostic => owner.cause(),
             // FSpec FR-500 "One edition": every route's edition refusal has
@@ -798,6 +809,11 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::PlanTimedPredicate(_)
+            | RunCause::PlanTransition(_)
+            | RunCause::PlanTransitionIdentity(_)
+            | RunCause::PlanEncoding(_)
+            | RunCause::PlanStorageCapacity { .. } => plan::cause(&error.cause),
             RunCause::NativeJoinLimit { limit, .. } => Some(limit.kind().catalog_cause()),
             RunCause::RecordingResultRead(error) => super::recording_read_cause(error),
             RunCause::AnalyzeOutcomeRead(error) => super::recording_read_cause(error),

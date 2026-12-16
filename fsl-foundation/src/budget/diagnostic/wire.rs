@@ -2,6 +2,7 @@
 //! FR-331's diagnostic cause, with its source point supplied by the owning format.
 
 mod transition;
+pub use transition::{identity_code, identity_details, transition_code, transition_details};
 
 #[cfg(test)]
 mod native_limit_tests;

@@ -1882,7 +1882,7 @@ fn an_urgent_state_admits_no_positive_delay() {
 
 /// FR-231-AC-2, ADR-018 V-6: a refused operation guard leaves urgency
 /// undecided instead of making the operation look disabled.
-#[trace("FR-231-AC-2")]
+#[trace("FR-231-AC-2", "FR-1012-AC-19")]
 #[test]
 fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
     let body = rpc_unit(
@@ -1939,6 +1939,17 @@ fn a_refused_guard_does_not_make_an_urgent_operation_look_disabled() {
         ),
         "the undefined-as-disabled route still preserves a refusal"
     );
+    let timed = timed.retaining_plan_predicate_stops();
+    let retained = timed.is_urgent(initial.discrete());
+    let Err(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(original)) = retained
+    else {
+        panic!("the final plan urgency check retains the native refusal: {retained:?}");
+    };
+    assert!(matches!(
+        original.as_ref(),
+        fsl_eval::simulation::model::ClauseOutcome::KernelRefused(_)
+            | fsl_eval::simulation::model::ClauseOutcome::FamilyRefused(_)
+    ));
 }
 
 /// Part of FR-231-AC-2 (TC-686): a behaviour of `Rpc` that ends at the

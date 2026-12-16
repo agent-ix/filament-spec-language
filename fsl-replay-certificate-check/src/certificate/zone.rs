@@ -26,9 +26,9 @@
 //! harnesses run that same code over a machine integer, where every
 //! addition is checked for overflow.
 
-use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 pub use super::zone_certificate::vocabulary::LuBounds;
 use filament_exact::{Integer, NonZeroInteger};
+use fsl_replay_base::reference_codec::ReferenceScopeExt as _;
 use ix_trace_rs::implements;
 
 /// Seals [`Exact`]: only this module chooses the integers a zone may hold.
@@ -122,6 +122,26 @@ impl Exact for i64 {
 type Cell<W> = Option<W>;
 
 impl Zone<Integer> {
+    /// Refine the integral scale by two, keeping strict inequalities strict.
+    /// The caller supplies the original admission for the new bound.
+    pub(crate) fn double_scale<E>(
+        &mut self,
+        mut admit: impl FnMut(&Integer) -> Result<(), E>,
+    ) -> Result<(), E> {
+        let one = Integer::one();
+        for cell in self.cells.iter_mut().flatten() {
+            let doubled = cell.add(cell);
+            let next = if cell.is_even() {
+                doubled
+            } else {
+                doubled.sub(&one)
+            };
+            admit(&next)?;
+            *cell = next;
+        }
+        Ok(())
+    }
+
     #[implements("FR-204-AC-45")]
     fn copy_bound(
         value: &Integer,
@@ -172,6 +192,43 @@ impl Zone<Integer> {
             dim: self.dim,
             cells,
         })
+    }
+
+    /// Append one free nonnegative timestamp to the checker-owned canonical
+    /// matrix, preserving the independently derived old constraints.
+    #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(crate) fn append_timestamp_with_budget(
+        &self,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let dim = self.dim.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?;
+        let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
+        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, budget, cancel);
+        scope.work(count)?;
+        let mut cells = scope.vector(count)?;
+        for left in 0..self.dim {
+            for right in 0..self.dim {
+                cells.push(match self.cell(left, right) {
+                    Some(value) => Some(Self::copy_bound(value, &scope)?),
+                    None => None,
+                });
+            }
+            cells.push(match self.cell(left, 0) {
+                Some(value) => Some(Self::copy_bound(value, &scope)?),
+                None => None,
+            });
+        }
+        let last = count.checked_sub(1).ok_or(ModelKeyError::SizeOverflow)?;
+        cells.resize(last, None);
+        cells.push(Some(Integer::one()));
+        let mut extended = Self { dim, cells };
+        if self.is_empty() {
+            extended.make_empty();
+        }
+        Ok(extended)
     }
 
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
@@ -297,7 +354,9 @@ impl Zone<Integer> {
                         filament_exact::IntegerReserveError::Denied => ModelKeyError::Denied,
                         filament_exact::IntegerReserveError::Allocation { requested } => {
                             ModelKeyError::Encoding(
-                                fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                                fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                    requested,
+                                },
                             )
                         }
                     })?;

@@ -939,7 +939,7 @@ impl ModelSystem<'_> {
     ///
     /// [`fsl_foundation::diagnostic::EncodingRefusal`] when `value` has no encoding.
     pub fn value_key(&self, value: &Value) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
-        key::canonical_bytes(&encode::value_enc(value, self.typing()), identity_limits())
+        key::canonical_bytes(&encode::value_enc(value, self.typing()), self.identity_limits())
     }
 
     /// Whether the object type `concrete` is `ancestor` or a subtype of it;

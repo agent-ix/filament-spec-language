@@ -13,13 +13,61 @@ use ix_trace_rs::implements;
 
 /// One node handle in the package-owned admitted projection.
 #[derive(Clone, Copy)]
-pub(crate) struct ReaderNode<'arena> {
+pub struct ReaderNode<'arena> {
     projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
     index: usize,
 }
 
+/// Allocation-free operands of an original package expression node.
+pub struct ReaderChildren<'arena>(NodeChildren<'arena, ReaderNode<'arena>>);
+
+impl<'arena> Iterator for ReaderChildren<'arena> {
+    type Item = ReaderNode<'arena>;
+    #[implements("NFR-141-AC-6")]
+    fn next(&mut self) -> Option<Self::Item> {
+        self.0.next()
+    }
+    #[implements("NFR-141-AC-6")]
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        self.0.size_hint()
+    }
+}
+
+impl DoubleEndedIterator for ReaderChildren<'_> {
+    #[implements("NFR-141-AC-6")]
+    fn next_back(&mut self) -> Option<Self::Item> {
+        self.0.next_back()
+    }
+}
+
+impl ExactSizeIterator for ReaderChildren<'_> {}
+
 impl<'arena> ReaderNode<'arena> {
-    pub(crate) fn root(projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection) -> Self {
+    /// Whether both handles select the same original projected node.
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(super) fn same_node(self, other: Self) -> bool {
+        self.index == other.index && std::ptr::eq(self.projection, other.projection)
+    }
+
+    /// Whether this node borrows the exact supplied expression projection.
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(crate) fn belongs_to(
+        self,
+        projection: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+    ) -> bool {
+        std::ptr::eq(self.projection, projection)
+    }
+
+    /// The frame extent retained by this node's original projection.
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(crate) fn frame_slots(self) -> usize {
+        self.projection.frame_slots()
+    }
+
+    /// The original expression projection's admitted root.
+    pub fn root(
+        projection: &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+    ) -> Self {
         Self {
             projection,
             index: projection.root(),
@@ -30,7 +78,7 @@ impl<'arena> ReaderNode<'arena> {
 impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
-    type Children = NodeChildren<'arena, Self>;
+    type Children = ReaderChildren<'arena>;
 
     fn kind(self) -> &'arena NodeKind<Self::Child, Self::Literal> {
         self.projection
@@ -74,13 +122,18 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn reader_point(self) -> Option<(&'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection, usize)> {
+    fn reader_point(
+        self,
+    ) -> Option<(
+        &'arena fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+        usize,
+    )> {
         Some((self.projection, self.index))
     }
 
     #[implements("NFR-141-AC-6")]
     fn children(self) -> Self::Children {
-        NodeChildren::new(self)
+        ReaderChildren(NodeChildren::new(self))
     }
 
     #[implements("FR-107-AC-23")]
@@ -116,7 +169,7 @@ impl<'arena> NodeSource<'arena> for ReaderNode<'arena> {
 }
 
 impl<'arena> fsl_semantics::model::footprint::AtomNode<'arena> for ReaderNode<'arena> {
-    type Children = NodeChildren<'arena, Self>;
+    type Children = ReaderChildren<'arena>;
 
     fn form(self) -> fsl_semantics::model::footprint::AtomForm<'arena, Self> {
         fsl_semantics::model::footprint::atom_form(
@@ -136,7 +189,7 @@ impl<'arena> fsl_semantics::model::footprint::AtomNode<'arena> for ReaderNode<'a
 impl<'arena> fsl_semantics::model::footprint::ReadNode<'arena> for ReaderNode<'arena> {
     type Child = usize;
     type Literal = CheckedLiteral;
-    type Children = NodeChildren<'arena, Self>;
+    type Children = ReaderChildren<'arena>;
 
     fn kind(self) -> &'arena NodeKind<Self::Child, Self::Literal> {
         NodeSource::kind(self)

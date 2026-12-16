@@ -30,7 +30,7 @@ mod callable;
 use crate::wire_id::WireGraph;
 use filament_checked::node::{
     Arithmetic, CaseArm, CheckedLiteral, Connective, ConnectiveOrigin, IntegerDivisionOperator,
-    NodeKind, OrderedKind, RecordField, Visit,
+    NodeKind, OrderedKind, Visit,
 };
 #[cfg(any(test, feature = "test-support"))]
 use filament_contract_model::CheckedBodyLocationOrigin;
@@ -56,6 +56,7 @@ use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
 mod model;
 mod record;
+mod record_projection;
 mod refinement;
 pub(crate) mod operation;
 mod scalar;
@@ -2473,6 +2474,25 @@ impl<'wire> BareWalker<'wire> {
     }
 
     #[implements("FR-226-AC-13")]
+    #[implements("FR-1013-AC-2", "FR-940-AC-67")]
+    pub(crate) fn plan_population_descriptor_with(
+        &self,
+        declaration: &CheckedNodeId,
+        caller: &dyn ReaderProvision,
+    ) -> Result<(ValueType, Option<u64>), crate::BareProtocolPreparationError> {
+        let mut types = self.index.types();
+        types.set_preparation(Some(caller));
+        population_descriptor(&types, declaration).map_err(|original| {
+            let error = match original {
+                TypeError::Preparation => BuildError::Preparation,
+                TypeError::Fault(original) => BuildError::Fault(original),
+                TypeError::Unsupported => BuildError::Fault(fault("checked-plan-population-bound-is-shaped")),
+            };
+            self.preparation_failure(error, caller)
+        })
+    }
+
+    #[implements("FR-226-AC-13")]
     fn preparation_failure(
         &self,
         original: BuildError,
@@ -3558,7 +3578,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn types(&self) -> TypeReader<'_> {
         let mut types = self.index.types();
-        types.preparation = self.preparation;
+        types.set_preparation(self.preparation);
         types
     }
 
@@ -5669,349 +5689,6 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         ))
     }
 
-    /// `record.project`: a field of a record value, or an attribute of a
-    /// model object read through `model.deref` (FR-107's charged read).
-    #[implements("FR-531-AC-64", "FR-531-AC-65")]
-    #[implements("FR-752-AC-26")]
-    fn projection(
-        &mut self,
-        id: &CheckedNodeId,
-        operation: &filament_contract_model::CheckedApplicationOperation,
-        arguments: &[CheckedTerm],
-        context: Context,
-        locals: &NodeMap<usize>,
-    ) -> Result<(NodeKind<usize, CheckedLiteral>, Vec<usize>), BuildError> {
-        let operand_term = arguments
-            .first()
-            .ok_or_else(|| fault("reader-record-projection-has-operand"))?;
-        let operand_id = reference_target(operand_term)
-            .ok_or_else(|| fault("reader-record-projection-has-operand"))?;
-        let admitted_operation = operation
-            .read()
-            .map_err(|_| fault("reader-record-projection-has-admitted-field"))?;
-        let Some(filament_contract_model::CheckedOperationMember::Field {
-            declaration: field_declaration,
-            name: field_name,
-            read_form,
-            population: _population,
-        }) = admitted_operation.member
-        else {
-            return Err(fault("reader-record-projection-has-admitted-field").into());
-        };
-        let index = self.index;
-        let mut types = index.types();
-        types.preparation = self.preparation;
-        if let Some(owner) = types.source_identity(field_declaration) {
-            let declarations = self
-                .index
-                .source_object_declarations
-                .ok_or_else(|| fault("reader-source-object-field-has-declarations"))?;
-            let mut selected_declaration = None;
-            for declaration in declarations {
-                self.work(1)?;
-                let equal = match self.preparation {
-                    Some(caller) => caller
-                        .effective_equal(declaration.key_ref(), owner)
-                        .map_err(BuildError::from)?,
-                    None => declaration.key_ref() == owner,
-                };
-                if equal {
-                    selected_declaration = Some(declaration);
-                    break;
-                }
-            }
-            let declaration = selected_declaration
-                .ok_or_else(|| fault("reader-source-object-owner-has-declaration"))?;
-            let mut selected_field = None;
-            for field in declaration.attributes() {
-                if self.same_text(field.name(), field_name)? {
-                    selected_field = Some(field);
-                    break;
-                }
-            }
-            let field =
-                selected_field.ok_or_else(|| fault("reader-source-object-field-is-direct"))?;
-            let operand = self.node(operand_id)?;
-            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation::is_dereference(operation));
-            let explicit_deref = matches!(
-                read_form,
-                Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
-            ) && matches!(
-                &operand.body,
-                CheckedTerm::Application { operation, .. }
-                    if operation::is_dereference(operation)
-            );
-            let reference = projection_reference(operand_term, operand)?;
-            let child = self.project_argument(id, reference, context, locals)?;
-            if explicit_deref && context == Context::Root {
-                let absorbed = self.copy_id(operand_id)?;
-                if let Some(node) = self.nodes.get_mut(child) {
-                    node.absorbed = Some(absorbed);
-                }
-            } else if context == Context::Root && use_deref {
-                if let Some(node) = self.nodes.get_mut(child) {
-                    node.use_absorbed = Some(operand_id.clone());
-                }
-            }
-            return Ok((
-                NodeKind::Attribute {
-                    reference: child,
-                    field: FieldRef::new(self.copy_effective(owner)?, self.copy_text(field_name)?),
-                    optional: field.presence() == filament_exact::Presence::Optional,
-                    derefed: matches!(
-                        read_form,
-                        Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
-                    ),
-                },
-                self.copy_indices(&[child])?,
-            ));
-        }
-        let types = self.types();
-        let selected = types.selected(field_declaration);
-        if let Some(caller) = self.preparation {
-            caller.check().map_err(BuildError::from)?;
-        }
-        let object_owner = match selected {
-            Some(filament_contract_model::SelectedExactIdentity::Object(owner)) => {
-                Some(self.copy_effective(owner)?)
-            }
-            None if self.index.print
-                && self
-                    .admitted()
-                    .model_object_fields(field_declaration)
-                    .is_ok() =>
-            {
-                Some(print_effective_id(&self.index.key(field_declaration)?))
-            }
-            _ => None,
-        };
-        if object_owner.is_some() {
-            // A model attribute reads the reference under its `model.deref`.
-            let operand = self.node(operand_id)?;
-            let use_deref = matches!(&operand.body, CheckedTerm::Application { operation, .. } if operation::is_dereference(operation));
-            let explicit_deref = matches!(
-                read_form,
-                Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
-            ) && matches!(
-                &operand.body,
-                CheckedTerm::Application { operation, .. }
-                    if operation::is_dereference(operation)
-            );
-            let reference = projection_reference(operand_term, operand)?;
-            let (owner, optional) = self.model_field(field_declaration, field_name)?;
-            let child = self.project_argument(id, reference, context, locals)?;
-            // The explicit `deref` stays a position of the slot's walk (FR-383)
-            // with its own row, held by the reference it reads.
-            if explicit_deref && context == Context::Root {
-                let absorbed = self.copy_id(operand_id)?;
-                if let Some(node) = self.nodes.get_mut(child) {
-                    node.absorbed = Some(absorbed);
-                }
-            } else if context == Context::Root && use_deref {
-                if let Some(node) = self.nodes.get_mut(child) {
-                    node.use_absorbed = Some(operand_id.clone());
-                }
-            }
-            return Ok((
-                NodeKind::Attribute {
-                    reference: child,
-                    field: FieldRef::new(owner, self.copy_text(field_name)?),
-                    optional,
-                    derefed: matches!(
-                        read_form,
-                        Some(filament_contract_model::CheckedFieldReadForm::ExplicitDeref)
-                    ),
-                },
-                self.copy_indices(&[child])?,
-            ));
-        }
-        let operand_type = self.value_type(operand_id)?;
-        let ValueType::Composite(record_key) = &operand_type else {
-            return Err(fault("reader-record-projection-operand-has-composite-type").into());
-        };
-        let record_key = match self.map_funding() {
-            Some(caller) => caller.copy_key(record_key).map_err(BuildError::from)?,
-            None => record_key.clone(),
-        };
-        let selected_record = match selected {
-            Some(filament_contract_model::SelectedExactIdentity::Record(key)) => Some(key),
-            _ => None,
-        };
-        let matches_selected = match selected_record {
-            Some(selected) => self.same_key(selected, &record_key)?,
-            None => false,
-        };
-        if !matches_selected {
-            // With no selected identity row for the field's declaring node,
-            // its checked record declaration key must be the exact operand
-            // identity; equal field shape is never evidence.
-            let declaration_key = self.key(field_declaration)?;
-            let declaration = self
-                .lookup_node(field_declaration)?
-                .ok_or_else(|| fault("reader-record-field-node-is-admitted"))?;
-            let record_form = matches!(
-                self.node_kind(&declaration.node_id)?,
-                Some(
-                    CheckedNodeKind::Model(ModelForm::RecordValueType)
-                        | CheckedNodeKind::CompositeType(CompositeTypeForm::Record)
-                )
-            );
-            if !record_form || !self.same_key(&declaration_key, &record_key)? {
-                return Err(fault("reader-record-field-exact-type-matches-operand").into());
-            }
-        }
-        // Selected model records retain field presence independently from
-        // member-type projection, so nested option and collection types do not
-        // require projecting the record's complete Exact type.
-        let selected_presence = match selected_record {
-            None => None,
-            Some(record) => {
-                let record_id = self
-                    .id_for_key(record)?
-                    .ok_or_else(|| fault("reader-selected-record-has-admitted-node"))?;
-                let optional = match self.map_funding() {
-                    Some(caller) => {
-                        let fields = caller
-                            .record_fields(self.admitted(), record_id)
-                            .map_err(BuildError::from)?;
-                        let mut optional = None;
-                        for field in fields.fields() {
-                            if self.same_text(field.name(), field_name)? {
-                                optional = Some(field.optional());
-                                break;
-                            }
-                        }
-                        optional.ok_or_else(|| fault("reader-selected-record-field-is-admitted"))?
-                    }
-                    None => self
-                        .admitted()
-                        .model_record_fields(record_id)
-                        .map_err(|_| fault("reader-selected-record-fields-are-admitted"))?
-                        .field(field_name)
-                        .ok_or_else(|| fault("reader-selected-record-field-is-admitted"))?
-                        .optional(),
-                };
-                Some(if optional {
-                    filament_exact::Presence::Optional
-                } else {
-                    filament_exact::Presence::Required
-                })
-            }
-        };
-        let presence = match selected_presence {
-            Some(presence) => presence,
-            None => {
-                let mut from_view = None;
-                let types = self.types();
-                for source in [operand_id, field_declaration] {
-                    self.work(1)?;
-                    let Some(Ok(projection)) = types.projection(source) else {
-                        continue;
-                    };
-                    let Some(view) = projection.record_view() else {
-                        continue;
-                    };
-                    if !self.same_key(view.record_key(), &record_key)? {
-                        continue;
-                    }
-                    for field in view.fields() {
-                        if self.same_text(field.name(), field_name)? {
-                            from_view = Some(field.presence());
-                            break;
-                        }
-                    }
-                    if from_view.is_some() {
-                        break;
-                    }
-                }
-                if let Some(caller) = self.preparation {
-                    caller.check().map_err(BuildError::from)?;
-                }
-                // Preserve the original eager evaluation of the declaration
-                // fallback, including its native invariant failure.
-                let declared = self.declared_member_presence(&record_key, field_name)?;
-                match from_view.or(declared) {
-                    Some(presence) => presence,
-                    None => {
-                        return Err(BuildError::Unsupported {
-                            reason: UnsupportedReason::MissingTypeRepresentation,
-                            node: self.copy_id(id)?,
-                        });
-                    }
-                }
-            }
-        };
-        let optional = presence == filament_exact::Presence::Optional;
-        let child = self.project_argument(id, operand_term, context, locals)?;
-        Ok((
-            NodeKind::Field {
-                operand: child,
-                field: RecordField::new(record_key, self.copy_text(field_name)?),
-                optional,
-            },
-            self.copy_indices(&[child])?,
-        ))
-    }
-
-    /// The presence of record member `field` as the admitted record
-    /// declaration `record` declares it.
-    #[implements("FR-226-AC-13")]
-    #[implements("FR-752-AC-26")]
-    fn declared_member_presence(
-        &self,
-        record: &NodeKey,
-        field: &str,
-    ) -> Result<Option<filament_exact::Presence>, BuildError> {
-        let id = self
-            .id_for_key(record)?
-            .ok_or_else(|| fault("reader-record-declaration-is-admitted"))?;
-        let declaration = self
-            .lookup_node(id)?
-            .ok_or_else(|| fault("reader-record-declaration-is-admitted"))?;
-        if self.node_kind(&declaration.node_id)?
-            != Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Record))
-        {
-            return Ok(None);
-        }
-        let CheckedTerm::Aggregate { members, .. } = &declaration.body else {
-            return Err(fault("reader-record-declaration-has-members").into());
-        };
-        let mut target = None;
-        for member in members {
-            self.work(1)?;
-            if let CheckedTerm::Binding { name, value, .. } = member {
-                use filament_contract_model::CheckedBindingNameKind as Kind;
-                let named = match name.kind() {
-                    Kind::Parameters => "parameters",
-                    Kind::Body => "body",
-                    Kind::Optional => "optional",
-                    Kind::Clause => "clause",
-                    Kind::Other(name) => name,
-                };
-                if self.same_text(named, field)? {
-                    if let Some(reference) = reference_target(value) {
-                        target = Some(reference);
-                        break;
-                    }
-                }
-            }
-        }
-        let member_type = match target {
-            Some(target) => self.lookup_node(target)?,
-            None => None,
-        }
-        .ok_or_else(|| fault("reader-record-field-member-is-admitted"))?;
-        Ok(Some(
-            if self.node_kind(&member_type.node_id)?
-                == Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Option))
-            {
-                filament_exact::Presence::Optional
-            } else {
-                filament_exact::Presence::Required
-            },
-        ))
-    }
-
     #[implements("FR-226-AC-13")]
     fn project_argument(
         &mut self,
@@ -6059,7 +5736,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-226-AC-13")]
     fn value_type(&self, id: &CheckedNodeId) -> Result<ValueType, BuildError> {
         let mut types = self.index.types();
-        types.preparation = self.preparation;
+        types.set_preparation(self.preparation);
         match node_value_type(&types, id) {
             Ok(value_type) => Ok(value_type),
             Err(TypeError::Unsupported) => self
@@ -6195,7 +5872,17 @@ pub(crate) struct TypeReader<'a> {
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
 }
 
-impl TypeReader<'_> {
+impl<'projection> TypeReader<'projection> {
+    /// The explicit projection caller owns primitive admission when supplied;
+    /// otherwise the retained native type loan keeps its original contract.
+    #[implements("FR-940-AC-67")]
+    fn set_preparation(&mut self, preparation: Option<&'projection dyn ReaderProvision>) {
+        self.preparation = preparation;
+        if preparation.is_some() {
+            self.native_preparation = None;
+        }
+    }
+
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
     fn literal_read<'a>(
         &self,
@@ -6316,7 +6003,7 @@ impl TypeReader<'_> {
             Some(caller) => {
                 let mut factory = Some(factory);
                 caller
-                    .construct_type_input(&mut |_| {
+                    .construct_type_input(&mut || {
                         // The controlled owner invokes the ORIGINAL factory once.
                         let factory = factory
                             .take()
@@ -7854,7 +7541,7 @@ fn literal_value_using(
     Some(Ok(match value {
         Literal::None => {
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let ValueType::Option(ref payload) = project_literal_type_using(type_id, &types)?
             else {
                 return None;
@@ -7882,7 +7569,7 @@ fn literal_value_using(
                 _ => unreachable!("paid literal preparation borrows both original capabilities"),
             };
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let literal_type = project_literal_type_using(type_id, &types)?;
             match &literal_type {
                 ValueType::Quantity(unit) => {
@@ -7935,7 +7622,7 @@ fn literal_value_using(
         }
         Literal::Text(value) => {
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let checked_type = types.node(type_id)?;
             if has_kind(
                 types.admitted,
@@ -8039,7 +7726,7 @@ fn literal_value_using(
         }
         Literal::Enum(case) => {
             let mut types = index.types();
-            types.preparation = preparation;
+            types.set_preparation(preparation);
             let projection = types.projection(type_id)?.as_ref().ok()?;
             let ValueType::Enum(shape) = projection.value_type() else {
                 return None;

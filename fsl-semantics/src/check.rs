@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Explicit facade for ADR-041 rank-3 `check` paths.
 
+pub use fsl_semantics_check::check::{admit_package_plan, PackagePlanAdmissionFailure};
+pub use fsl_semantics_check::check::admit_with_original_union_keys;
 pub use fsl_semantics_check::check::{
     AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
     CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile, ResolvedDeclarationType,
