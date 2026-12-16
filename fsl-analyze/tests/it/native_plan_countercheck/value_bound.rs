@@ -347,6 +347,41 @@ fn finite_generated_roots_consume_no_value_bound() {
 }
 
 #[test]
+#[trace("FSpec-FR-824-AC-7")]
+fn only_the_unbounded_string_consumes_a_value_bound() {
+    use filament_exact::{
+        BoundedQuantityType, CollectionKind, CollectionType, Integer, Quantity, Rational, UnitId,
+        ValueType,
+    };
+    use filament_semantic_value::declaration::TypeEnvironment;
+    use fsl_eval::simulation::model::model_based_test_types_need_value_bits;
+
+    let types = TypeEnvironment::new([], []).expect("an empty environment admits");
+    let unit = UnitId::compound(Vec::new());
+    let quantity = |integer| Quantity::new(Rational::from_integer(integer), unit.clone());
+    let finite_quantity = ValueType::BoundedQuantity(
+        BoundedQuantityType::new(
+            unit.clone(),
+            Some(quantity(Integer::zero())),
+            Some(quantity(Integer::one())),
+        )
+        .expect("finite quantity bounds")
+        .into(),
+    );
+    let clocks = ValueType::Collection(
+        CollectionType::new(CollectionKind::Set, ValueType::ClockReference, None).into(),
+    );
+    assert!(
+        !model_based_test_types_need_value_bits(vec![finite_quantity, clocks], &types)
+            .expect("finite quantity and clock classification")
+    );
+    assert!(
+        model_based_test_types_need_value_bits(vec![ValueType::String], &types)
+            .expect("String is class S")
+    );
+}
+
+#[test]
 #[trace("FR-753-AC-5", "FSpec-FR-824-AC-7")]
 fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound() {
     const FOREIGN_ID: &str = "acme/foreign";
