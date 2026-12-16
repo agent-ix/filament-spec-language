@@ -1080,6 +1080,24 @@ impl Clocks<'_> {
         self_path(form, id).is_some_and(|path| self.bears_path(&path, context))
     }
 
+    /// Whether this path ends at the collection immediately enclosing a clock.
+    #[implements("FSpec-FR-772-AC-5")]
+    fn names_slot_domain(&self, form: &ExpressionForm, id: ExprId, context: &EffectiveId) -> bool {
+        let Some(path) = selection_path(form, id)
+            .map(|(path, _)| path)
+            .or_else(|| self_path(form, id))
+        else {
+            return false;
+        };
+        self.fields.iter().any(|clock| {
+            let Some((ClockPlaceStep::Slot(_), prefix)) = clock.path.split_last() else {
+                return false;
+            };
+            same_place(prefix, &path)
+                && self.model.conforms(context.clone(), clock.owner.clone())
+        })
+    }
+
     /// Whether `path` (its slots open) is a clock place of an object of type
     /// `context`, or a clock-bearing value: a clock place lies at or below
     /// it.
@@ -2015,6 +2033,18 @@ impl<'f> Located<'f> {
                     first[id.index()] = spans.get(id.index()).copied();
                     continue;
                 }
+            }
+            let bound_value_or_root = match parents[id.index()] {
+                Some(parent) => matches!(
+                    form.expression.at(parent).node(),
+                    ExprNode::Let { value, .. } if *value == id
+                ),
+                None => id == form.expression.root_id(),
+            };
+            // Aliasing or returning the slot domain is an ineligible value
+            // use at the operand. Leave it to the expression type checker.
+            if bound_value_or_root && clocks.names_slot_domain(form, id, context) {
+                continue;
             }
             // A clock-bearing value read whole is a read no constraint takes,
             // except a clock collection whose size is read or which a
