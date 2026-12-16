@@ -49,6 +49,74 @@ impl From<crate::bare_slot::BareSelectionFailure> for PlanSynthesisReadFailure {
 }
 
 impl BarePackage<'_> {
+    /// Compare a policy's original over type to the selected model's types.
+    #[implements("FR-1012-AC-15", "FSpec-FR-806-AC-3", "FR-940-AC-67")]
+    pub fn plan_model_contains_object(
+        &self,
+        view: &fsl_semantics::model::normalize::EffectiveView,
+        object: &filament_exact::EffectiveId,
+        input: &mut InputPreparation<'_>,
+    ) -> Result<bool, PlanSynthesisReadFailure> {
+        input.value_with_funding(|mut fund| {
+            for (key, identity) in view.type_identities() {
+                fund(filament_exact::ValueFundingRequest::Work { units: 1 })
+                    .map_err(filament_exact::ValueFundingError::Policy)?;
+                if object.compare_with_funding(identity, &mut fund)?.is_eq()
+                    && view.model_index().is_object_type(key)
+                {
+                    return Ok(true);
+                }
+            }
+            Ok(false)
+        }).map_err(PlanSynthesisReadFailure::Input)
+    }
+
+    /// Read the original over binder from a selected temporal declaration.
+    #[implements("FR-1012-AC-15", "FR-940-AC-67")]
+    pub fn plan_temporal_parameter(
+        &self,
+        declaration: &CheckedNodeId,
+        graph: &WireGraph,
+        input: &mut InputPreparation<'_>,
+        meter: &mut Meter,
+    ) -> Result<CheckedNodeId, PlanSynthesisReadFailure> {
+        use filament_contract_model::{CheckedTerm, TemporalForm, ValueForm};
+        let package = self.package();
+        let input = RefCell::new(input);
+        let lookup = LookupPreparation::new(&input);
+        let caller = NativeExpressionCaller::new(&input, meter, &lookup);
+        let admission = SlotAdmission(Some(&caller));
+        let projected = (|| {
+            let selected = caller.key(graph, declaration)?;
+            let bad = || malformed(&admission, &selected);
+            if caller.node_kind(package, declaration)?
+                != Some(CheckedNodeKind::Temporal(TemporalForm::TemporalClause))
+            {
+                return Err(bad());
+            }
+            let node = admission.lookup(package, declaration)?.ok_or_else(bad)?;
+            let CheckedTerm::Application { arguments, .. } = &node.body else {
+                return Err(bad());
+            };
+            let [over, .., _formula] = arguments.as_slice() else {
+                return Err(bad());
+            };
+            let parameter = reference(over).ok_or_else(bad)?;
+            if arguments.len() != 6 || caller.node_kind(package, parameter)?
+                != Some(CheckedNodeKind::Value(ValueForm::Parameter))
+            {
+                return Err(bad());
+            }
+            Ok(caller.copy_id(parameter)?)
+        })();
+        if let Some(original) = caller.take_native_failure() {
+            return Err(PlanSynthesisReadFailure::Input(original));
+        }
+        crate::reader_protocol_projection::preparation_finish(
+            &caller, projected.map_err(|original| admission.error(original)),
+        ).map_err(PlanSynthesisReadFailure::Projection)
+    }
+
     /// Identify the selected native domain view by its authenticated object identity.
     /// The selected views are the original owners retained by model admission.
     pub fn plan_model_view<'a>(

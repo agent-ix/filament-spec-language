@@ -394,7 +394,12 @@ fn check_package_plan<'a>(
         }
         let (clause, _) = owner.temporal_run_clause_with_source(claim, u64::MAX)
             .map_err(|original| native_failure(PlanSearchError::PackagePolicy(Box::new(original))))?;
-        let parameter = owner.plan_policy_parameter(declaration).map_err(pending)?;
+        if !owner.plan_policy_matches_model(view, &clause.over().1).map_err(pending)? {
+            return Err(pending(PendingPackageForm::InvalidBinding));
+        }
+        let parameter = owner.plan_policy_parameter(
+            declaration, &mut system.evaluation_meter(),
+        ).map_err(pending)?;
         resolved.push((OwnClause::Package { clause: Box::new(clause), node: identity }, parameter));
     }
     let mut policy_sources = Vec::new();

@@ -744,7 +744,6 @@ pub fn execute_package_plan_with<'a, T, E>(
     ) -> Result<T, E>,
 ) -> Result<(PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, T), PlanRenderFailure<E>> {
     use fsl_eval::simulation::model::{ClauseSource, FiniteReplayAdmissionError, PendingPackageForm};
-    use filament_contract_model::CheckedOccurrenceRole;
     use filament_semantic_value::provenance::OccurrenceKey;
     let pending = |original| PlanRenderFailure::analysis(PlanAdapterError::Search(
         PlanSearchError::PackageInput(Box::new(original)),
@@ -773,45 +772,55 @@ pub fn execute_package_plan_with<'a, T, E>(
     let mut selected = Vec::new();
     let mut clauses = Vec::new();
     let mut policies = Vec::new();
-    let mut meter = system.evaluation_meter();
-    fsl_eval::automaton::grow_policy_storage(&mut selected, policy_names.len(), &mut meter)
-        .map_err(state_stop)?;
-    fsl_eval::automaton::grow_policy_storage(&mut clauses, policy_names.len(), &mut meter)
-        .map_err(state_stop)?;
-    fsl_eval::automaton::grow_policy_storage(&mut policies, policy_names.len(), &mut meter)
-        .map_err(state_stop)?;
+    {
+        let mut meter = system.evaluation_meter();
+        fsl_eval::automaton::grow_policy_storage(&mut selected, policy_names.len(), &mut meter)
+            .map_err(state_stop)?;
+        fsl_eval::automaton::grow_policy_storage(&mut clauses, policy_names.len(), &mut meter)
+            .map_err(state_stop)?;
+        fsl_eval::automaton::grow_policy_storage(&mut policies, policy_names.len(), &mut meter)
+            .map_err(state_stop)?;
+    }
     for (position, name) in policy_names.iter().enumerate() {
-        let invalid = |reason: &str| PlanRenderFailure::analysis(PlanExecutionError::Policy {
-            position, name: name.clone(), code: fsl_foundation::Code::InvalidRuntimeInput,
-            cause: "invalid-value", reason: reason.to_owned(),
-        });
-        let mut matches = package.claim_names().unwrap_or_default().iter().filter(|row| {
-            let named = if name.contains("::") {
-                row.qualified_name.iter().map(AsRef::as_ref).eq(name.split("::"))
-            } else {
-                row.name.as_ref() == name
-            };
-            named && row.occurrence.role == CheckedOccurrenceRole::Claim
-                && fsl_package::checked_views::temporal_subject(package, &row.declaration).is_ok()
-        });
+        let mut matches = package.temporal_clause_names().into_iter().flatten()
+            .filter(|row| row.name.as_ref() == name);
         let row = matches.next().filter(|_| matches.next().is_none())
-            .ok_or_else(|| invalid("the policy must name one temporal declaration in this package"))?;
+            .ok_or_else(|| PlanRenderFailure::analysis(PlanExecutionError::Policy {
+                position,
+                name: name.clone(),
+                code: fsl_foundation::Code::MissingDeclaration,
+                cause: "missing-name",
+                reason: format!("no temporal clause is named `{name}`"),
+            }))?;
         let key = owner.prepare_node_key(bare, &row.declaration).map_err(pending)?;
         let claim = OccurrenceKey::new(key, filament_exact::Origin::new(
-            filament_exact::Role::new("claim"), row.occurrence.ordinal,
+            filament_exact::Role::new("claim"), row.occurrence,
         ));
         let (clause, _) = owner.temporal_run_clause_with_source(&claim, u64::MAX)
             .map_err(|original| PlanRenderFailure::analysis(PlanAdapterError::Search(
                 PlanSearchError::PackagePolicy(Box::new(original)),
             )))?;
-        let parameter = owner.plan_policy_parameter(&row.declaration).map_err(pending)?;
+        if !owner.plan_policy_matches_model(view, &clause.over().1).map_err(pending)? {
+            return Err(PlanRenderFailure::analysis(PlanExecutionError::Policy {
+                position,
+                name: name.clone(),
+                code: fsl_foundation::Code::IllTyped,
+                cause: "type-mismatch",
+                reason: format!("the clause `{name}` is not over an object of the plan grammar's model"),
+            }));
+        }
+        let parameter = owner.plan_policy_parameter(
+            &row.declaration, &mut system.evaluation_meter(),
+        ).map_err(pending)?;
+        selected.push((&row.declaration, claim));
+        clauses.push((clause, parameter));
+    }
+    for (clause, _) in &clauses {
         if let Some(population) = system.unlisted_population_overlapping(&clause.over().1) {
             let identity = fsl_eval::simulation::model::declaration_identity_text(&population.key)
                 .ok_or_else(|| pending(PendingPackageForm::InvalidBinding))?;
             return Err(PlanRenderFailure::analysis(PlanExecutionError::PolicyPopulation(identity)));
         }
-        selected.push((&row.declaration, claim));
-        clauses.push((clause, parameter));
     }
     policies.extend(selected.iter().zip(&clauses).map(|((_, claim), (clause, parameter))| {
         ClauseSource::Package { clause, key: claim.node(), use_claim: Some(claim), parameter: Some(parameter) }

@@ -415,11 +415,14 @@ fn plan_transition(
 
     let identity = system.identity_limits();
     let limits = CanonicalLimits::new(identity.input_bytes);
-    let mut admitted = system.evaluation_meter();
-    let storage = Budget::<PolicyStateError>::new(&mut admitted);
-    let operation = storage.text(&application.text)?;
-    let mut texts = Vec::new();
-    storage.growth(&mut texts, arguments.len())?;
+    let (operation, mut texts) = {
+        let mut admitted = system.evaluation_meter();
+        let storage = Budget::<PolicyStateError>::new(&mut admitted);
+        let operation = storage.text(&application.text)?;
+        let mut texts = Vec::new();
+        storage.growth(&mut texts, arguments.len())?;
+        (operation, texts)
+    };
     let result = fund_plan_matrix(system, |budget, cancel| {
         let mut encoding = SingleOwnerRunBudget::new(budget);
         let receiver = encode::bounded::reference_text(receiver, identity, &mut encoding, cancel)?;

@@ -220,3 +220,41 @@ fn timed_delay_precedes_operation_order_with_disjoint_policy_alternatives() {
     );
     assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
 }
+/// A snapshot bound applies even though neither the plan goal nor a policy
+/// reads the bounded population. The package route has no source file.
+#[test]
+#[trace("FR-1013-AC-2", "FR-1012-AC-12")]
+fn an_unused_authored_plan_bound_refuses_the_same_source_and_package_snapshot() {
+    let (directory, mut unit, models, mut synthesis) =
+        timed_plan_request(GO_MODEL, "holds(c.done)", "on origin", 2);
+    unit.push_str("\nbound MachineBound on M::machines [1]\n");
+    // The selected synthesis has no policy or population read.
+    synthesis.as_object_mut().unwrap().remove("policy");
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+
+    let source_result = run(
+        directory.path(),
+        json!({
+            "models":models,
+            "program":{"source":source("unit.native")},
+            "synthesis":synthesis
+        }),
+    );
+    assert_eq!(source_result.0, 20, "{}", source_result.1);
+    assert_eq!(source_result.1["code"], "cardinality_out_of_bound");
+    assert_eq!(source_result.1["cause"], "above-maximum");
+    compile(directory.path(), &unit, json!({"models":models}));
+    std::fs::remove_file(directory.path().join("unit.native")).unwrap();
+    let package_result = run(
+        directory.path(),
+        json!({
+            "models":models,
+            "package":{"directory":"handoff"},
+            "synthesis":synthesis
+        }),
+    );
+    assert_eq!(package_result.0, 20, "{}", package_result.1);
+    assert_eq!(package_result.1["code"], "cardinality_out_of_bound");
+    assert_eq!(package_result.1["cause"], "above-maximum");
+    assert!(package_result.1.get("synthesis").is_none());
+}

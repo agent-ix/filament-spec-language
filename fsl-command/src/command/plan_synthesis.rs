@@ -295,11 +295,10 @@ pub(super) fn run(
             ),
         },
     };
-    let cancel = Cancel::new();
     let deadline = request
         .deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
-    let (mut result, rendered) = with_deadline(&cancel, deadline, || {
+    let (mut result, rendered) = with_deadline(cancel, deadline, || {
         fsl_analyze::plan_adapter::execute_plan_with(
             fsl_analyze::plan_adapter::PlanExecutionInput::new(
                 package,
@@ -309,7 +308,7 @@ pub(super) fn run(
                 lengths,
                 limits,
                 request.limits,
-                &cancel,
+                cancel,
                 #[cfg(feature = "test-support")]
                 plan_fault,
                 #[cfg(not(feature = "test-support"))]
@@ -382,18 +381,7 @@ pub(super) fn run(
                 reason,
             },
             fsl_analyze::plan_adapter::PlanExecutionError::PolicyPopulation(identity) => {
-                RunCause::SynthesisSnapshot {
-                    file: initial.to_owned(),
-                    record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
-                        catalog: filament_semantic_value::catalog::CatalogCode::new(
-                            "incomplete_population",
-                            "missing-required-artifact",
-                        ),
-                        fields: std::collections::BTreeMap::from([("population", identity)]),
-                        path: Vec::new(),
-                        kernel: None,
-                    }),
-                }
+                policy_population_failure(initial, identity)
             }
             fsl_analyze::plan_adapter::PlanExecutionError::Search(error) => match error {
                 fsl_analyze::plan_adapter::PlanAdapterError::Source(error) => {
@@ -435,6 +423,22 @@ pub(super) fn run(
     Ok((plan_request::exit_code(result.status), document))
 }
 
+#[implements("FR-1012-AC-13")]
+fn policy_population_failure(initial: &str, identity: String) -> RunCause {
+    RunCause::SynthesisSnapshot {
+        file: initial.to_owned(),
+        record: Box::new(fsl_semantics::model::observation::AdmissionRecord {
+            catalog: filament_semantic_value::catalog::CatalogCode::new(
+                "incomplete_population",
+                "missing-required-artifact",
+            ),
+            fields: std::collections::BTreeMap::from([("population", identity)]),
+            path: Vec::new(),
+            kernel: None,
+        }),
+    }
+}
+
 /// Run one state-model synthesis over an already admitted strict package.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_package(
@@ -446,6 +450,8 @@ pub(super) fn run_package(
     intake: &mut Intake<'_>,
     overrides: &super::RequestOverrides<'_>,
     started: std::time::Instant,
+    cancel: &Cancel,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<(u8, Json)> {
     use fsl_analyze::plan_adapter::{
         execute_package_plan_with, package_objective, plan_length_range, PlanAdapterError,
@@ -499,12 +505,11 @@ pub(super) fn run_package(
     )?;
     let package = bare.package().name();
     let pending = |original| super::analyze::package_input_refusal(original, package);
-    let cancel = Cancel::new();
     let deadline = request.deadline_ms
         .map(|milliseconds| Duration::from_millis(milliseconds).saturating_sub(started.elapsed()));
-    let (mut result, rendered, objective) = with_deadline(&cancel, deadline, || {
+    let (mut result, rendered, objective) = with_deadline(cancel, deadline, || {
         let owner = PackageModelInput::of_with_native_budget(
-            bare, packages, effective.spine.model, &cancel, Some(&mut budget),
+            bare, packages, effective.spine.model, cancel, Some(&mut budget),
         ).map_err(pending)?.with_reference_budget(
             std::sync::Arc::new(std::sync::Mutex::new(budget)), identity,
         );
@@ -541,7 +546,11 @@ pub(super) fn run_package(
             &owner, &claim.declaration, &claim.name, &projected, model, &ledger,
             &request.policy,
             fsl_analyze::plan_search::PlanSearchRequest {
-                lengths, limits: request.limits, cancel: &cancel, fault: None,
+                lengths, limits: request.limits, cancel,
+                #[cfg(feature = "test-support")]
+                fault: plan_fault,
+                #[cfg(not(feature = "test-support"))]
+                fault: None,
             },
             |system, rules, result| render(None, system, rules, result),
         ).map_err(|error| match error {
@@ -552,6 +561,9 @@ pub(super) fn run_package(
                     path: format!("{NATIVE_RUN_POINTER}/policy/{position}"),
                     code, cause, reason,
                 },
+                PlanExecutionError::PolicyPopulation(identity) => {
+                    policy_population_failure(initial, identity)
+                }
                 PlanExecutionError::Model(PlanModelError::Admission(original)) => pending(
                     fsl_eval::simulation::model::PendingPackageForm::Model(original),
                 ),

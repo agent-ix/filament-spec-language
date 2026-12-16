@@ -775,6 +775,9 @@ pub(super) fn run_bytes(
             &requested,
             run_limits.dependent_bytes,
             overrides,
+            settle.cancel,
+            #[cfg(feature = "test-support")]
+            plan_fault,
         )
         .map(Some);
     }
@@ -1142,6 +1145,8 @@ fn run_package_synthesis(
     requested: &Requested,
     dependent_bytes: usize,
     overrides: &super::RequestOverrides<'_>,
+    cancel: &filament_exact::Cancel,
+    #[cfg(feature = "test-support")] plan_fault: Option<&fsl_analyze::plan_search::PlanFault>,
 ) -> super::Result<super::RunResult> {
     admit(RunRoute::PackageSynthesis, overrides)?;
     exclusive_member(request)?;
@@ -1195,7 +1200,9 @@ fn run_package_synthesis(
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
         let (exit_code, document) = super::plan_synthesis::run_package(
             &bare, claim, &requested.member, &admitted.packages, budget, &mut intake,
-            overrides, requested.started,
+            overrides, requested.started, cancel,
+            #[cfg(feature = "test-support")]
+            plan_fault,
         )?;
         return Ok(super::RunResult {
             exit_code,

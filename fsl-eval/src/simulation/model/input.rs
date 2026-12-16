@@ -1332,17 +1332,33 @@ impl<'p> PackageModelInput<'p> {
     }
 
     /// The authenticated `over` binder of this actual package policy declaration.
+    #[implements("FR-1012-AC-15", "FR-940-AC-67")]
     pub fn plan_policy_parameter(
         &self,
         declaration: &CheckedNodeId,
+        meter: &mut Meter,
     ) -> Result<NodeKey, PendingPackageForm> {
-        if !self.original_binding_valid() {
-            return Err(PendingPackageForm::InvalidBinding);
-        }
-        let clause = fsl_package_read::checked_views::temporal_subject(
-            self.package.package(), declaration,
-        ).map_err(|_| PendingPackageForm::InvalidBinding)?;
-        self.prepare_node_key(self.package, clause.over())
+        let parameter = self.with_plan_projection("plan-policy-over", |preparation| {
+            self.package.plan_temporal_parameter(
+                declaration, &self.timed_keys, preparation, meter,
+            )
+        })?;
+        self.prepare_node_key(self.package, &parameter)
+    }
+
+    /// Whether the actual policy over type belongs to the selected plan model.
+    #[implements("FR-1012-AC-15", "FSpec-FR-806-AC-3", "FR-940-AC-67")]
+    pub fn plan_policy_matches_model(
+        &self,
+        view: &fsl_semantics::model::normalize::EffectiveView,
+        over: &ValueType,
+    ) -> Result<bool, PendingPackageForm> {
+        let ValueType::Reference(object) = over else {
+            return Ok(false);
+        };
+        self.with_plan_projection("plan-policy-model", |preparation| {
+            self.package.plan_model_contains_object(view, object, preparation)
+        })
     }
 
     /// Admit source-free shape metadata on the original native preparation ledger.
