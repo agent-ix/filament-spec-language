@@ -322,7 +322,7 @@ impl SubjectReading {
             timed: package
                 .time_sources()
                 .iter()
-                .any(|source| own(&source.model)),
+                .any(|source| reads(source.model_node.package())),
             terminals: package.checked().terminal_keys(),
             protocol: None,
         }

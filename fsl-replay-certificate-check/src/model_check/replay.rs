@@ -941,19 +941,22 @@ fn replay_model_trace_from_package_with_target<
             }
             let (settlement, hints) = match &subject.timed {
                 Some(reading) if for_time_lock => {
-                    if system
-                        .input()
-                        .timed_model(&reading.model)
-                        .is_some_and(|model| {
-                            model.model_node().package() != envelope.clause_node().package()
-                        })
+                    let package = envelope.clause_node().package();
+                    let input = system.input();
+                    if input.timed_model_in(&reading.model, package).is_none()
+                        && input.timed_model(&reading.model).is_some()
                     {
                         return Err(ReplayRefusal::Request(
                             crate::request::ReplayRequestRefusal::AdmissionMismatch,
                         ));
                     }
                     timed::settle(
-                        &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
+                        &timed::timed_subject_in_package(
+                            &system,
+                            &reading.model,
+                            package,
+                            reading.max_clocks,
+                        )?,
                         payload,
                         None,
                         &reading.exploration,
@@ -1189,13 +1192,21 @@ pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
                             meter,
                         });
                 let original = match &subject.timed {
-                    Some(reading) => timed::settle(
-                        &timed::timed_subject(&system, &reading.model, reading.max_clocks)?,
-                        payload,
-                        formula,
-                        &reading.exploration,
-                        cancel,
-                    ),
+                    Some(reading) => {
+                        let timed = if typed_target
+                            && matches!(payload.kind, CounterexampleKind::TimeLock)
+                        {
+                            timed::timed_subject_in_package(
+                                &system,
+                                &reading.model,
+                                envelope.clause_node().package(),
+                                reading.max_clocks,
+                            )?
+                        } else {
+                            timed::timed_subject(&system, &reading.model, reading.max_clocks)?
+                        };
+                        timed::settle(&timed, payload, formula, &reading.exploration, cancel)
+                    }
                     None => settle(&system, payload, formula, subject.stutter_closure),
                 }
                 .map(|(settlement, hints)| ModelTraceReplayResult {

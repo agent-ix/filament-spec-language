@@ -58,6 +58,17 @@ pub(super) fn timed_subject<'s, 'a>(
         .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
 }
 
+/// Rebuild the timed subject under the authenticated typed target's package.
+pub(super) fn timed_subject_in_package<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    model: &str,
+    package: &str,
+    max_clocks: std::num::NonZeroU64,
+) -> Result<TimedSystem<'s, 'a>, ReplayRefusal> {
+    TimedSystem::in_package_with_max_clocks(system, model, package, max_clocks)
+        .map_err(|refusal| refused(ModelTraceRefusal::TimedSubject(refusal)))
+}
+
 /// One replayed timed position: the timed state, its time stamp, its
 /// FR-236 key and the step that reached it.
 struct TimedPosition {

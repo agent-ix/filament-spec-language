@@ -417,7 +417,7 @@ pub(super) fn zone_derived_item<'a>(
             let mut sources = input.time_sources.iter().filter(|source| {
                 source.model_node().package() == claim.node().package()
                     && input
-                        .timed_model(source.model())
+                        .timed_model_in(source.model(), claim.node().package())
                         .is_some_and(|model| model.is_timed_by(source))
             });
             let selected = sources.next()?;
@@ -523,7 +523,16 @@ fn zone_derived<'a>(
             };
             system.cancel_plan_with(cancel);
             let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-            let timed = match TimedSystem::with_max_clocks(&system, &read.model, max_clocks) {
+            let timed = match form.item_kind {
+                ItemKind::TimeLockFreedom => TimedSystem::in_package_with_max_clocks(
+                    &system,
+                    &read.model,
+                    claim.node().package(),
+                    max_clocks,
+                ),
+                _ => TimedSystem::with_max_clocks(&system, &read.model, max_clocks),
+            };
+            let timed = match timed {
                 Ok(timed) => timed,
                 Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
             };

@@ -126,3 +126,177 @@ fn time_owner_uses_the_declaring_units_package_for_a_repeated_alias() {
     assert_eq!(region.start(), u64::try_from(start).unwrap());
     assert_eq!(region.end(), u64::try_from(start + "Call".len()).unwrap());
 }
+
+#[test]
+fn a_named_time_lock_item_uses_its_own_package_when_a_linked_unit_reuses_the_alias() {
+    use fsl_analyze::analyze::document::{
+        resolve_items, settle_run, AnalyzeRun, ItemKindSelection, ItemSelection, SubjectSelection,
+        TemporalSelection,
+    };
+    use fsl_analyze::analyze::{
+        AnalyzeLimits, DeadlineSupply, Engines, SourceProvision, SubjectBinding,
+    };
+    use fsl_eval::simulation::model::{ModelCheckInput, PopulationUniverse};
+    use fsl_replay::spine::{
+        admit_parsed_unit_list, check_units, parse, select_units, DependencyInput, ParseRequest,
+        SpineLimits, UnitCheckOptions,
+    };
+    use fsl_semantics::model::observation::{document_reference, DocumentProvision};
+
+    let identity = timed_world::PACKAGE;
+    let other = "test/first-time-owner";
+    let selected_model = crate::zone_search::rpc_document();
+    let other_model = timed_world::renamed_package(&timed_world::document(&["y"], &[]), other);
+    let sibling = timed_world::unit_text(other, crate::zone_search::TIMED, "time M dense unit ms;\n");
+    let packages = fsl_model_intake::package_input([other_model.as_slice(), selected_model.as_slice()])
+        .expect("both domain packages");
+    let snapshot = crate::analyze_family_support::rpc_snapshot();
+    let initial = document_reference(&snapshot).expect("the world names itself");
+    let snapshots = DocumentProvision::from([(initial.clone(), snapshot)]);
+    let binding = SubjectBinding {
+        universe_selectors: Vec::new(),
+        packages: &packages,
+        snapshots: &snapshots,
+        initial: vec![initial],
+        universes: vec![PopulationUniverse {
+            population: DeclarationKey {
+                package: identity.to_owned(),
+                node: format!("ix://{identity}/calls"),
+            },
+            keys: vec!["c".to_owned()],
+        }],
+    };
+    let selections = [ItemSelection {
+        claim: Some(identity.to_owned()),
+        temporal: Some(TemporalSelection {
+            item_kind: Some(ItemKindSelection::TimeLockFreedom),
+            ..TemporalSelection::default()
+        }),
+        ..ItemSelection::default()
+    }];
+    let engines = Engines::fsl().expect("native engines register");
+    let mut registry = fsl_route::Registry::new();
+    for descriptor in engines.registrations() {
+        registry
+            .register(descriptor.clone())
+            .expect("distinct engine");
+    }
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    for (selected, result, exit) in [
+        (crate::analyze_family_support::rpc_unit(4, ""), "proved", 0),
+        (
+            crate::analyze_family_support::rpc_unit_with(3, "> 3", ">", ""),
+            "refuted",
+            10,
+        ),
+    ] {
+        let cancel = Cancel::new();
+        let syntax = fsl_cst::SyntaxLimits::default();
+        let parsed = [("sibling", sibling.as_bytes()), ("selected", selected.as_bytes())]
+            .into_iter()
+            .map(|(name, bytes)| {
+                parse(
+                    &ParseRequest {
+                        source: &fsl_foundation::SourceIdentity::new("test", name),
+                        path: name,
+                        bytes,
+                    },
+                    syntax,
+                    &cancel,
+                )
+                .expect("the source unit parses")
+                .into_value()
+            })
+            .collect();
+        let dependencies = DependencyInput::default();
+        let units = admit_parsed_unit_list(parsed, &dependencies).expect("the two source owners");
+        let models = select_units(
+            &units,
+            &packages,
+            ModelNormalizationLimits::default(),
+            syntax,
+            &cancel,
+        )
+        .expect("the two model selections admit")
+        .into_value();
+        let checked = check_units(
+            &units,
+            UnitCheckOptions::new(
+                "package".to_owned(),
+                &models,
+                &dependencies,
+                SpineLimits::default(),
+                &cancel,
+            ),
+        )
+        .expect("the native frontend checks the two linked timed units")
+        .into_value();
+        let package = checked.first().expect("the linked package").package();
+        let input = ModelCheckInput::source(package);
+        assert!(input.timed_model("M").is_none(), "the alias is ambiguous");
+        for owner in [other, identity] {
+            assert!(
+                input.timed_model_in("M", owner).is_some(),
+                "timed model of {owner}"
+            );
+        }
+        let mut provision = SourceProvision::default();
+        let units: Vec<_> = package
+            .checker_record()
+            .sources()
+            .into_iter()
+            .map(|unit| {
+                let bytes = match unit.identity() {
+                    "sibling" => sibling.as_bytes(),
+                    "selected" => selected.as_bytes(),
+                    name => panic!("unexpected source {name}"),
+                };
+                provision.insert(unit, bytes.to_vec());
+                unit.clone()
+            })
+            .collect();
+        assert_eq!(units.len(), 2);
+        let items = resolve_items(
+            package,
+            &SubjectSelection::default(),
+            Some(&selections),
+            &registry,
+            &units,
+            &binding,
+            &limits,
+        );
+        let settled = settle_run(
+            AnalyzeRun {
+                source_observation: None,
+                package,
+                binding: binding.clone(),
+                provision,
+                items,
+                engines: &engines,
+                limits,
+                certification: Default::default(),
+                invocation: None,
+                selections: &selections,
+            },
+            &crate::analyze_cli_support::Fr290,
+            &cancel,
+        )
+        .expect("the named source item settles");
+        assert_eq!(settled.exit_code, exit, "{}", settled.document);
+        let [item] = settled.items.as_slice() else {
+            panic!("{}", settled.document);
+        };
+        assert_eq!(
+            item["request"]["claim"]["node"]["package"], identity,
+            "{item}"
+        );
+        assert_eq!(item["record"]["backend"], "en-6", "{item}");
+        assert_eq!(item["record"]["result"], result, "{item}");
+        if result == "proved" {
+            assert_eq!(item["record"]["certification"], "certified", "{item}");
+        } else {
+            assert_eq!(item["counterexample"]["kind"], "time-lock", "{item}");
+            assert_eq!(item["replay"]["reproduced"], true, "{item}");
+        }
+    }
+}
