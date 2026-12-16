@@ -303,12 +303,20 @@ fn status(disposition: &fsl_analyze::plan::PlanDisposition) -> StepStatus {
 /// them, and a `model_based_test` step's FR-190 record.
 #[implements("FR-753-AC-6", "FR-752-AC-12")]
 #[implements("FR-262-AC-14", "FSpec-FR-331-AC-87")]
+#[implements("FR-753-AC-11")]
 fn result_value(
     result: &mut PlanResult,
     package: &str,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<Value, Box<NativeRunResultError>> {
     Ok(match result {
+        PlanResult::PackageRefused { request_index, failure: original } => {
+            let failure = original.take().ok_or_else(|| <serde_json::Error as serde::ser::Error>::custom("the package failure has one result owner")).map_err(NativeRunResultError::from)?;
+            let mut value = super::super::RunError::new(fsl_replay::Operation::Analyze, super::super::analyze::package_run_cause(*failure, package), crate::Sources::default()).value().map_err(NativeRunResultError::from)?;
+            let details = value.as_object_mut().expect("an owned run failure is an object").entry("details").or_insert_with(|| json!({}));
+            details.as_object_mut().expect("failure details are an object").insert("request_index".to_owned(), json!(request_index.get()));
+            value
+        }
         PlanResult::Analysis(record) => {
             let mut entry = fsl_replay::OutcomeItem::wire_from_terminal_using(record, output_owner)
                 .map_err(NativeRunResultError::from)?;

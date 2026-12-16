@@ -182,6 +182,10 @@ pub(crate) type Lookup<'a, 'w> = dyn Fn(&CheckedNodeId) -> Option<&'w CheckedSem
 enum BinderProvision<'budget> {
     Existing,
     Caller(&'budget mut dyn filament_exact::IntegerDecimalBudget),
+    Input {
+        native: &'budget dyn crate::reader_protocol_projection::native_index::NativeLookup,
+        failure: &'budget std::cell::RefCell<Option<crate::reader_protocol_projection::BuildError>>,
+    },
     Native {
         budget: &'budget mut filament_contract_model::NativeJoinBudget,
         locus: filament_contract_model::NativeJoinLocus,
@@ -192,6 +196,11 @@ impl BinderProvision<'_> {
     #[implements("FR-226-AC-13")]
     fn work(&mut self, amount: usize) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         use crate::wire_id::WireGraphPreparationError as Error;
+        if let Self::Input { native, failure } = self {
+            native
+                .work(amount)
+                .map_err(|original| retain_input_failure(failure, original.into()))?;
+        }
         if let Self::Caller(budget) = self {
             budget
                 .work(u64::try_from(amount).map_err(|_| Error::SizeOverflow)?)
@@ -208,6 +217,14 @@ impl BinderProvision<'_> {
         bytes: usize,
         logical: usize,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
+        if let Self::Input { native, failure } = self {
+            native
+                .storage(logical, bytes)
+                .map_err(|original| retain_input_failure(failure, original.into()))?;
+            native
+                .permit(bytes)
+                .map_err(|original| retain_input_failure(failure, original.into()))?;
+        }
         if let Self::Caller(budget) = self {
             budget
                 .reserve(bytes)
@@ -237,7 +254,9 @@ impl BinderProvision<'_> {
         match self {
             Self::Native { budget, locus } => crate::native_row::items(budget, *locus, 1)
                 .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?,
-            Self::Caller(_) | Self::Existing => self.storage(std::mem::size_of::<T>(), 1)?,
+            Self::Caller(_) | Self::Input { .. } | Self::Existing => {
+                self.storage(std::mem::size_of::<T>(), 1)?
+            }
         }
         values.try_reserve_exact(1)?;
         Ok(())
@@ -322,14 +341,16 @@ impl BinderProvision<'_> {
     fn empty_ids<'w>(&self) -> NodeSet<'w> {
         match self {
             Self::Existing => NodeSet::default(),
-            Self::Caller(_) | Self::Native { .. } => NodeSet::Caller(Vec::new()),
+            Self::Caller(_) | Self::Input { .. } | Self::Native { .. } => {
+                NodeSet::Caller(Vec::new())
+            }
         }
     }
     #[implements("FR-226-AC-13")]
     fn empty_seen<'w>(&self) -> Seen<'w> {
         match self {
             Self::Existing => Seen::Existing(BTreeSet::new()),
-            Self::Caller(_) | Self::Native { .. } => Seen::Caller(Vec::new()),
+            Self::Caller(_) | Self::Input { .. } | Self::Native { .. } => Seen::Caller(Vec::new()),
         }
     }
     #[implements("FR-226-AC-13")]
@@ -340,6 +361,9 @@ impl BinderProvision<'_> {
     ) -> WalkResult<std::cmp::Ordering> {
         match self {
             Self::Existing => Ok(left.cmp(right)),
+            Self::Input { native, failure } => native
+                .compare_ids(left, right)
+                .map_err(|original| retain_input_failure(failure, original.into())),
             Self::Caller(budget) => {
                 crate::reader_protocol_projection::compare_node_ids(left, right, *budget)
             }
@@ -566,6 +590,57 @@ type AdmittedLookup<'a, 'w, 'budget, E> = dyn FnMut(
         &mut BinderProvision<'budget>,
     ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>
     + 'a;
+
+#[implements("FR-752-AC-26")]
+pub(crate) fn reach_term_input<'w>(
+    lookup: &mut impl FnMut(
+        &CheckedNodeId,
+    ) -> Result<
+        Option<&'w CheckedSemanticNodeV2>,
+        crate::reader_protocol_projection::BuildError,
+    >,
+    start: &CheckedTerm,
+    watch: Option<&str>,
+    report: &mut impl FnMut(
+        &'w CheckedSemanticNodeV2,
+    ) -> Result<(), crate::reader_protocol_projection::BuildError>,
+    native: &dyn crate::reader_protocol_projection::native_index::NativeLookup,
+) -> Result<(), crate::reader_protocol_projection::BuildError> {
+    use crate::reader_protocol_projection::BuildError;
+    let failure = std::cell::RefCell::new(None);
+    let result = reach_term_using(
+        &mut |id, _| lookup(id).map_err(|original| retain_input_failure(&failure, original)),
+        start,
+        watch,
+        &mut |node, _| report(node).map_err(|original| retain_input_failure(&failure, original)),
+        &mut BinderProvision::Input {
+            native,
+            failure: &failure,
+        },
+    );
+    if let Some(original) = failure.into_inner() {
+        return Err(original);
+    }
+    result.map_err(|original| {
+        if matches!(original, crate::wire_id::WireGraphPreparationError::Denied) {
+            BuildError::Preparation
+        } else {
+            native.codec_failure(original).into()
+        }
+    })
+}
+
+#[implements("FR-752-AC-26")]
+fn retain_input_failure(
+    slot: &std::cell::RefCell<Option<crate::reader_protocol_projection::BuildError>>,
+    original: crate::reader_protocol_projection::BuildError,
+) -> crate::wire_id::WireGraphPreparationError {
+    let mut failure = slot.borrow_mut();
+    if failure.is_none() {
+        *failure = Some(original);
+    }
+    crate::wire_id::WireGraphPreparationError::Denied
+}
 type AdmittedParameter<'a, 'w, 'budget, E> =
     dyn FnMut(&'w CheckedSemanticNodeV2, &mut BinderProvision<'budget>) -> Result<(), E> + 'a;
 

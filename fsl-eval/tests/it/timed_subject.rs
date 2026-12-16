@@ -8672,7 +8672,7 @@ fn a_protocol_event_record_ranges_a_clock_reference_over_the_declared_places() {
 #[test]
 fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
     use fsl_eval::simulation::model::{
-        run_model_based_test, ModelBasedTestRefusal, ModelBasedTestRequest, NativeAdmission,
+        run_model_based_test, ModelBasedTestRequest, NativeAdmission,
     };
     let world = clock_reference_domain_world(
         serde_json::from_slice(&clocked_document(true, &["y"])).expect("JSON"),
@@ -8710,21 +8710,18 @@ fn a_model_based_parameter_holding_a_clock_reference_is_refused() {
         position_limit: 10_000,
     };
     let refused = run_model_based_test(
-        &world.package,
+        fsl_eval::simulation::model::ModelBasedTestInput::Source(fsl_eval::simulation::model::ModelCheckInput::source(&world.package)),
         &request,
         &NativeAdmission,
         &filament_exact::Cancel::new(),
     )
     .expect_err("a Clock-reference parameter has no domain to generate from");
-    assert_eq!(
-        refused,
-        ModelBasedTestRefusal {
-            member: "clause",
-            code: "invalid_model_binding",
-            cause: "malformed-declaration",
-            details: None,
-        }
-    );
+    let fsl_eval::simulation::model::ModelBasedTestError::RequestRefused(refused) = refused else {
+        panic!("an ineligible Clock-reference request keeps its request-refusal payload");
+    };
+    assert_eq!((refused.member, refused.code, refused.cause),
+        ("clause", "invalid_model_binding", "malformed-declaration"));
+    assert!(refused.details.is_none());
 }
 
 /// `document` with an enabled operation `pick`, whose parameter `p` is a

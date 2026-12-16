@@ -246,6 +246,21 @@ pub enum BareClauseFormRefusal {
     },
 }
 
+impl BareClauseFormRefusal {
+    /// Classify the original clause-form refusal without replacing its owner.
+    #[implements("FR-753-AC-11")]
+    pub fn catalog_code(&self) -> filament_semantic_value::catalog::CatalogCode {
+        use fsl_foundation::Code;
+        let (code, cause) = match self {
+            Self::Use(error) => return error.catalog_code(),
+            Self::Native(error) => return crate::occurrence_source::UseSourceRefusal::Native(*error).catalog_code(),
+            Self::Allocation(_) | Self::NativeAllocation { .. } => (Code::ResourceExhausted, "allocation-failed"),
+            Self::Form(_) | Self::View(_) => (Code::InvalidPackage, "invalid-value"),
+        };
+        filament_semantic_value::catalog::CatalogCode::new(code.as_str(), cause)
+    }
+}
+
 impl From<BareClauseRefusal> for BareClauseFormRefusal {
     fn from(refusal: BareClauseRefusal) -> Self {
         Self::Form(refusal)

@@ -13,6 +13,30 @@ use ix_trace_rs::implements;
 
 pub(crate) mod native;
 
+mod owner {
+    pub trait Sealed {}
+    impl Sealed for fsl_package_base::CheckedPackage {}
+    impl Sealed for filament_contract_model::CheckedPackageV2 {}
+}
+
+/// An admitted source or wire package whose exact name binds a plan.
+pub trait VerificationPlanPackage: owner::Sealed {
+    /// The package's declared identity, without a derived identifier.
+    fn verification_plan_package_name(&self) -> &str;
+}
+
+impl VerificationPlanPackage for CheckedPackage {
+    fn verification_plan_package_name(&self) -> &str {
+        self.checked().package_name()
+    }
+}
+
+impl VerificationPlanPackage for filament_contract_model::CheckedPackageV2 {
+    fn verification_plan_package_name(&self) -> &str {
+        self.name()
+    }
+}
+
 /// An S4 plan emission or strict-reader refusal.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum VerificationPlanRefusal {
@@ -38,7 +62,7 @@ pub enum VerificationPlanRefusal {
 #[ix_trace_rs::string_edge]
 #[implements("FR-753-AC-5")]
 pub fn read_verification_plan(
-    package: &CheckedPackage,
+    package: &(impl VerificationPlanPackage + ?Sized),
     document: &[u8],
 ) -> Result<VerificationPlan, VerificationPlanRefusal> {
     let plan = native::read(document)?;
@@ -50,7 +74,7 @@ pub fn read_verification_plan(
 /// same format, package identity and graph checks as the document reader.
 #[implements("FR-753-AC-5")]
 pub fn validate_verification_plan(
-    package: &CheckedPackage,
+    package: &(impl VerificationPlanPackage + ?Sized),
     plan: &VerificationPlan,
 ) -> Result<(), VerificationPlanRefusal> {
     if plan.format != VERIFICATION_PLAN_FORMAT {
@@ -58,7 +82,7 @@ pub fn validate_verification_plan(
             reason: alloc::format!("unsupported format {:?}", plan.format),
         });
     }
-    let expected = package.checked().package_name();
+    let expected = package.verification_plan_package_name();
     if plan.package != expected {
         return Err(VerificationPlanRefusal::PackageIdentityMismatch {
             expected: expected.into(),

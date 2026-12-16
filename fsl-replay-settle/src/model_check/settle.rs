@@ -2169,6 +2169,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
             )));
         }
         original @ (ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::InitialMapping(_)
         | ReplayRefusal::Provision(_)) => {

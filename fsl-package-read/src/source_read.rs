@@ -414,6 +414,13 @@ impl<'a> SourceRead<'a> {
         self.source
     }
 
+    /// Whether this retained read belongs to the genuine checked source owner.
+    /// The read's source/package association is established by its constructor.
+    #[implements("FR-752-AC-24")]
+    pub fn has_source_owner(&self, source: &CheckedPackage) -> bool {
+        std::ptr::eq(self.source, source)
+    }
+
     /// The borrow of `read`, which was read against `domain_packages` and
     /// whose bytes were emitted under `selections`.
     pub fn new(

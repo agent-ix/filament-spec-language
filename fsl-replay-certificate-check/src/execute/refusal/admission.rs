@@ -25,6 +25,7 @@ impl From<ReplayRefusal> for AdmittedRefusal {
             // new variant forces a decision.
             ReplayRefusal::NativeProtocolKey(_)
             | ReplayRefusal::NativeClause(_)
+            | ReplayRefusal::NativeClausePreparation(_)
             | ReplayRefusal::InitialMapping(_)
             | ReplayRefusal::NativeExpansion(_)
             | ReplayRefusal::Provision(_)

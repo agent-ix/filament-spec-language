@@ -75,7 +75,9 @@ fn with_owner<R>(
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
     let claim = OccurrenceKey::new(
-        owner.prepare_node_key(&selected.declaration).unwrap(),
+        owner
+            .prepare_node_key(owner.package(), &selected.declaration)
+            .unwrap(),
         Origin::new(Role::new("claim"), selected.occurrence.ordinal),
     );
     check(&owner, &ledger, &claim)
@@ -244,7 +246,9 @@ fn selected_policy_query_authenticates_the_original_occurrence() {
             }
             let row = fsl_package::AnalysisView::claim_name(owner.package, "Zebra").unwrap();
             let neighbor = OccurrenceKey::new(
-                owner.prepare_node_key(&row.declaration).unwrap(),
+                owner
+                    .prepare_node_key(owner.package(), &row.declaration)
+                    .unwrap(),
                 Origin::new(Role::new("claim"), row.occurrence.ordinal),
             );
             assert_ne!(neighbor.node(), claim.node());

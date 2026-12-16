@@ -10,23 +10,19 @@ use filament_semantic_value::declaration::{
 use filament_semantic_value::quantity::QuantityUnit;
 use filament_semantic_value::unit::{Dimension, Unit};
 
-use super::caller::{AdmissionStopped, ReaderProvision};
+use super::super::BuildError;
+use super::map_funding::MapFunding;
 
 #[implements("FR-226-AC-13")]
-fn invariant(caller: &dyn ReaderProvision, name: &'static str) -> AdmissionStopped {
-    caller.fail(
-        fsl_foundation::budget::DiagnosticStop::Fault(
-            filament_semantic_value::catalog::InternalFault::new(
-                "diagnostic-equality-unit-copy",
-                name,
-            ),
-        )
-        .into(),
-    )
+fn invariant(_caller: MapFunding<'_>, name: &'static str) -> BuildError {
+    BuildError::Fault(filament_semantic_value::catalog::InternalFault::new(
+        "diagnostic-equality-unit-copy",
+        name,
+    ))
 }
 
 #[implements("FR-226-AC-13")]
-fn slots<T>(caller: &dyn ReaderProvision, count: usize) -> Result<(), AdmissionStopped> {
+fn slots<T>(caller: MapFunding<'_>, count: usize) -> Result<(), BuildError> {
     caller.storage(
         count
             .checked_mul(core::mem::size_of::<T>())
@@ -35,7 +31,7 @@ fn slots<T>(caller: &dyn ReaderProvision, count: usize) -> Result<(), AdmissionS
 }
 
 #[implements("FR-226-AC-13")]
-fn rational(caller: &dyn ReaderProvision, value: &Rational) -> Result<(), AdmissionStopped> {
+fn rational(caller: MapFunding<'_>, value: &Rational) -> Result<(), BuildError> {
     caller.admit_integer_copy(value.numerator())?;
     caller.admit_integer_copy(value.denominator())
 }
@@ -44,11 +40,7 @@ fn rational(caller: &dyn ReaderProvision, value: &Rational) -> Result<(), Admiss
 /// actual components only to fund the upcoming native comparison; it neither
 /// returns an Ordering nor implements another equality relation.
 #[implements("FR-226-AC-13")]
-fn comparison(
-    caller: &dyn ReaderProvision,
-    left: &UnitId,
-    right: &UnitId,
-) -> Result<(), AdmissionStopped> {
+fn comparison(caller: MapFunding<'_>, left: &UnitId, right: &UnitId) -> Result<(), BuildError> {
     caller.work(1)?;
     let node = |left: &NodeKey, right: &NodeKey| {
         caller.admit_key_index(left, 1)?;
@@ -80,7 +72,7 @@ fn comparison(
 /// The actual ordinary UnitId Clone copies its compound Integer blocks;
 /// native physical footprints are work, not another logical storage debit.
 #[implements("FR-226-AC-13")]
-fn id_copy(caller: &dyn ReaderProvision, unit: &UnitId) -> Result<(), AdmissionStopped> {
+fn id_copy(caller: MapFunding<'_>, unit: &UnitId) -> Result<(), BuildError> {
     caller.admit_unit_copy(unit)?;
     caller.work(1)?;
     if let UnitId::Compound(terms) = unit {
@@ -94,9 +86,9 @@ fn id_copy(caller: &dyn ReaderProvision, unit: &UnitId) -> Result<(), AdmissionS
 
 #[implements("FR-226-AC-13")]
 fn register_dimension_nodes(
-    caller: &dyn ReaderProvision,
+    caller: MapFunding<'_>,
     original: &[(NodeKey, Integer)],
-) -> Result<(), AdmissionStopped> {
+) -> Result<(), BuildError> {
     for (key, _) in original {
         caller.work(1)?;
         caller.retain_key_input(key)?;
@@ -110,9 +102,9 @@ fn register_dimension_nodes(
 /// and node reference before the upcoming UnitTable clone.
 #[implements("FR-226-AC-13")]
 fn map_terms<'a>(
-    caller: &dyn ReaderProvision,
+    caller: MapFunding<'_>,
     mut terms: impl Iterator<Item = (NodeKey, &'a Integer)>,
-) -> Result<(), AdmissionStopped> {
+) -> Result<(), BuildError> {
     caller.work(1)?;
     let (remaining, upper) = terms.size_hint();
     if upper != Some(remaining) {
@@ -136,10 +128,10 @@ fn map_terms<'a>(
 
 #[implements("FR-226-AC-13")]
 fn dimension(
-    caller: &dyn ReaderProvision,
+    caller: MapFunding<'_>,
     value: &Dimension,
     original: &[(NodeKey, Integer)],
-) -> Result<(), AdmissionStopped> {
+) -> Result<(), BuildError> {
     // The original mint cloned THESE actual handles into this native map.
     // Registration precedes the shallow node copies made by exponents().next.
     register_dimension_nodes(caller, original)?;
@@ -148,13 +140,13 @@ fn dimension(
 
 #[implements("FR-226-AC-13")]
 fn declared(
-    caller: &dyn ReaderProvision,
+    caller: MapFunding<'_>,
     unit: &Unit,
     source: &EqualityUnitDescriptor,
     dimension_node: &NodeKey,
     dimension_terms: &[(NodeKey, Integer)],
     path: &[filament_semantic_value::declaration::EqualityUnitEdgeDescriptor],
-) -> Result<(), AdmissionStopped> {
+) -> Result<(), BuildError> {
     caller.storage(256)?; // The actual new Box<Unit>, separate from its map entry.
     let key = source
         .id
@@ -200,8 +192,8 @@ fn declared(
 #[implements("FR-226-AC-13")]
 pub(in crate::reader_protocol_projection) fn admit(
     decision: &AdmittedEqualityDecision,
-    caller: &dyn ReaderProvision,
-) -> Result<(), AdmissionStopped> {
+    caller: MapFunding<'_>,
+) -> Result<(), BuildError> {
     let mut seen: Vec<&UnitId> = Vec::new();
     for source in decision.units() {
         caller.work(1)?;
