@@ -31,12 +31,9 @@ fn solve(world: &World, cancel: &Cancel) -> HybridAnswer {
         .expect("the emitted original package has wire identities");
     let graph = world.package.checker_record();
     let claim = &graph.hybrid_claims()[0];
-    let model = &graph.hybrid_models()[claim.model.get()];
     let request = HybridSolveRequest {
-        graph,
+        input: fsl_replay::HybridInput::source(graph, claim).unwrap(),
         wire: &wire,
-        claim,
-        model,
         budget: SolverBudget::from_request(None, None)
             .expect("no request overrides")
             .under_caller(Some(MAX_SOLVER_TIME), Some(MAX_SOLVER_STEPS))

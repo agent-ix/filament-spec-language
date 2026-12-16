@@ -17,14 +17,12 @@ use fsl_foundation::{BackendId, RequestIndex};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::planner::{read_result_entry, ProviderParty};
 use fsl_replay::{
-    read_plugin_certification, HybridAnswer, HybridEntryRefusal, HybridProcessDependency,
-    HybridProcessItem, HybridProcessPackageContext, HybridProcessRequest, HybridProcessStage,
-    SolverBudget, TerminalValue, ToolFailure,
+    read_plugin_certification, HybridAnswer, HybridEntryRefusal, HybridInput,
+    HybridProcessDependency, HybridProcessItem, HybridProcessPackageContext, HybridProcessRequest,
+    HybridProcessStage, SolverBudget, TerminalValue, ToolFailure,
 };
 use fsl_route::BackendDescriptor;
 use fsl_semantics::check::capability_wire;
-use fsl_semantics::check::CheckedHybridClaim;
-use fsl_semantics::check::SourceCheckedGraph;
 use serde_json::{json, Map, Value};
 
 use super::hybrid_item::HybridReport;
@@ -61,13 +59,10 @@ pub(super) struct ProcessCall<'a> {
     pub(super) manifest: &'a [Value],
     /// The emitted package's v2 bytes.
     pub(super) package: &'a [u8],
-    /// The package's dependency closure, each package by identity.
-    pub(super) dependencies: &'a [HybridProcessDependency],
     /// The item's claim occurrence in the checked package.
     pub(super) claim: &'a OccurrenceKey,
-    /// The checked graph and the claim read from it.
-    pub(super) graph: &'a SourceCheckedGraph,
-    pub(super) checked: &'a CheckedHybridClaim,
+    /// The originally selected claim and model used to read the answer.
+    pub(super) input: HybridInput<'a>,
     /// The emitted package's node ids.
     pub(super) wire: &'a WireGraph,
     /// The item's own `hybrid.limits`, each left unset when the request set
@@ -82,6 +77,15 @@ pub(super) struct ProcessCall<'a> {
     pub(super) party: ProviderParty,
 }
 
+pub(super) enum ProcessPackages<'a> {
+    Source(Vec<HybridProcessDependency>),
+    Selected {
+        claim: &'a fsl_package::SelectedHybrid,
+        dependencies: &'a [fsl_package::DependencyArtifact],
+        budget: &'a mut filament_contract_model::NativeJoinBudget,
+    },
+}
+
 /// The item's answer, or the report that settles it without one.
 #[allow(
     clippy::result_large_err,
@@ -89,9 +93,9 @@ pub(super) struct ProcessCall<'a> {
 )]
 pub(super) fn answer(
     call: &ProcessCall<'_>,
+    request: &HybridProcessRequest,
     cancel: &filament_exact::Cancel,
 ) -> Result<HybridAnswer, EngineReport> {
-    let request = compose(call)?;
     let exchanged = call.exchange.exchange(request.bytes(), cancel);
     // This item is still open at the exchange boundary. Cancellation wins
     // over both a provider deadline and bytes received after cancellation.
@@ -118,7 +122,7 @@ pub(super) fn answer(
             invalid(code, cause, pointer)
         })?;
     }
-    match HybridAnswer::read_entry(entry, &counterexamples, call.graph, call.checked, call.wire) {
+    match HybridAnswer::read_entry_for(entry, &counterexamples, call.input, call.wire) {
         Ok(answer) => Ok(answer),
         Err(HybridEntryRefusal::Entry(refusal)) => {
             let (code, cause, pointer) = refusal.catalog();
@@ -142,11 +146,21 @@ pub(super) fn answer(
     clippy::result_large_err,
     reason = "failure directly settles the item with its existing EngineReport API rather than an intermediate error"
 )]
-fn compose(call: &ProcessCall<'_>) -> Result<HybridProcessRequest, EngineReport> {
-    let node = call
-        .wire
-        .wire_value(call.claim.node())
-        .map_err(|_| tool_failed(ToolFailure::MalformedBody))?;
+pub(super) fn compose(
+    call: &ProcessCall<'_>,
+    packages: ProcessPackages<'_>,
+    cancel: &filament_exact::Cancel,
+) -> Result<HybridProcessRequest, fsl_replay::HybridProcessRequestRefusal> {
+    use fsl_replay::HybridProcessRequestRefusal as Failure;
+    let node = match &packages {
+        ProcessPackages::Selected { claim, .. } => {
+            serde_json::to_value(claim.declaration()).map_err(|_| Failure::MalformedRequest)?
+        }
+        ProcessPackages::Source(_) => call
+            .wire
+            .wire_value(call.claim.node())
+            .map_err(|_| Failure::MalformedRequest)?,
+    };
     let occurrence = call.claim.origin();
     let mut backends: Vec<&str> = call.candidates.iter().map(BackendId::as_str).collect();
     backends.sort_unstable();
@@ -163,20 +177,31 @@ fn compose(call: &ProcessCall<'_>) -> Result<HybridProcessRequest, EngineReport>
     .with_options(call.options.clone());
     let mut context = HybridProcessPackageContext::new();
     context.support_feature(SUPPORTED_FEATURE);
-    for dependency in call.dependencies {
-        let package = context
-            .read_dependency_package(&dependency.package)
-            .map_err(|_| tool_failed(ToolFailure::MalformedBody))?;
-        context
-            .insert_dependency_package(dependency.identity.as_str(), package)
-            .map_err(|_| tool_failed(ToolFailure::MalformedBody))?;
+    match packages {
+        ProcessPackages::Selected { claim, dependencies, budget } => HybridProcessRequest::compose_selected(
+            call.package,
+            &mut context,
+            call.deadline_ms,
+            &item,
+            call.manifest,
+            dependencies,
+            claim,
+            budget,
+            cancel,
+        ),
+        ProcessPackages::Source(dependencies) => {
+            for dependency in &dependencies {
+                let package = context.read_dependency_package(&dependency.package)?;
+                context.insert_dependency_package(dependency.identity.as_str(), package)?;
+            }
+            let stage = HybridProcessStage { manifest: call.manifest.to_vec(), dependencies };
+            HybridProcessRequest::compose(call.package, &context, call.deadline_ms, &[item], &stage)
+        }
     }
-    let stage = HybridProcessStage {
-        manifest: call.manifest.to_vec(),
-        dependencies: call.dependencies.to_vec(),
-    };
-    HybridProcessRequest::compose(call.package, &context, call.deadline_ms, &[item], &stage)
-        .map_err(|_| tool_failed(ToolFailure::MalformedBody))
+}
+
+pub(super) fn malformed_request() -> EngineReport {
+    tool_failed(ToolFailure::MalformedBody)
 }
 
 /// The one result entry of the outcome stage that answers item 0, and the

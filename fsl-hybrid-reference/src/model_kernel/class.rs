@@ -7,13 +7,13 @@
 
 use super::resources::{poll_handles, Resources, Stop};
 use super::source::Source;
+use filament_checked::model::function::CheckedFunctions;
 use filament_checked::node::{Arithmetic, NodeKind};
 use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, Cancel, Value, ValueType};
-use fsl_replay::{ExpansionGap, ExpressionSite, TermLocus, UnsupportedConstruct};
-use fsl_semantics::check::SourceCheckedGraph;
+use fsl_replay::{ExpansionGap, ExpressionSite, HybridInput, TermLocus, UnsupportedConstruct};
 use fsl_semantics::check::{
-    ArithmeticOp, CheckedFunctionRef, CheckedHybridModel, HybridTerm, ModeIndex, VariableIndex,
+    ArithmeticOp, CheckedFunctionRef, HybridTerm, ModeIndex, VariableIndex,
 };
 use ix_trace_rs::implements;
 use std::time::Instant;
@@ -111,7 +111,7 @@ enum Task<'t, 'g> {
 }
 
 struct Classifier<'g> {
-    graph: &'g SourceCheckedGraph,
+    functions: Option<&'g CheckedFunctions>,
     source: Source<'g>,
 }
 
@@ -305,16 +305,13 @@ impl<'g> Classifier<'g> {
                         .checked_sub(count)
                         .expect("expanded arguments exist");
                     let arguments = values.split_off(start);
-                    let state = self
-                        .graph
-                        .checked()
-                        .functions()
+                    let functions = self
+                        .functions
+                        .ok_or(ExpansionGap::UnreachableFunction(function))?;
+                    let state = functions
                         .function_state(function.get())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
-                    let signature = self
-                        .graph
-                        .checked()
-                        .functions()
+                    let signature = functions
                         .callable(state.name())
                         .ok_or(ExpansionGap::UnreachableFunction(function))?;
                     if signature.parameters().len() != arguments.len() {
@@ -531,14 +528,14 @@ fn scan<'t>(
 /// substitution, preserving the request's original expansion resources.
 #[implements("FR-1019-AC-3", "FR-1019-AC-14", "FR-1019-AC-15")]
 pub(crate) fn polynomial_class_gap(
-    graph: &SourceCheckedGraph,
-    model: &CheckedHybridModel,
+    input: HybridInput<'_>,
     resources: &mut Resources<'_>,
 ) -> Result<Option<UnsupportedConstruct>, Stop> {
     let mut classifier = Classifier {
-        graph,
-        source: Source::new(graph),
+        functions: input.functions(),
+        source: Source::with_functions(input.functions()),
     };
+    let model = input.model();
     let mut inspect = |term, context, site, mode, variable: Option<usize>| {
         let cancel = resources.cancel;
         let deadline = resources.deadline;

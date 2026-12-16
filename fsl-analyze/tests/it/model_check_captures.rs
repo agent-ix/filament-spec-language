@@ -493,19 +493,26 @@ fn the_closure_checker_reads_the_captures_and_rejects_an_undefined_one() {
             .expect("the subject admits");
         let node = &world.package.checked().temporal_clauses()[0];
         let letters = system.clause_letters(node).expect("the clause has letters");
+        let claim = fsl_replay::node_occurrence(node);
+        let request = fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
+            fsl_analyze::analyze::checked_model_subject,
+            &world.subject(&["c"], UNLIMITED),
+            &[],
+            &ModelCheckItem::Clause {
+                clause: node.clause(),
+                letters: &letters,
+            },
+            Some(&claim),
+            SmtEncodingLimits::default(),
+        )
+        .expect("the certificate request names the subject's package and clause");
+        let request = crate::model_intake_support::with_model_certificate_provision(
+            request,
+            &world.package,
+            &[],
+        );
         check_closure(
-            &fsl_analyze::model_check::ModelCheckRequest::certificate_request_over(
-                fsl_analyze::analyze::checked_model_subject,
-                &world.subject(&["c"], UNLIMITED),
-                &[],
-                &ModelCheckItem::Clause {
-                    clause: node.clause(),
-                    letters: &letters,
-                },
-                Some(&fsl_replay::node_occurrence(node)),
-                SmtEncodingLimits::default(),
-            )
-            .expect("the certificate request names the subject's package and clause"),
+            &request,
             certificate,
             &ModelCheckLimits::default(),
             &Cancel::new(),
@@ -916,19 +923,23 @@ fn check_capture_closure(
     let system = ModelSystem::new(subject.simulation.clone()).expect("subject admits");
     let node = &world.package.checked().temporal_clauses()[0];
     let letters = system.clause_letters(node).expect("clause letters");
+    let claim = fsl_replay::node_occurrence(node);
+    let request = ModelCheckRequest::certificate_request_over(
+        fsl_analyze::analyze::checked_model_subject,
+        &subject,
+        &[],
+        &ModelCheckItem::Clause {
+            clause: node.clause(),
+            letters: &letters,
+        },
+        Some(&claim),
+        SmtEncodingLimits::default(),
+    )
+    .expect("request names clause");
+    let request =
+        crate::model_intake_support::with_model_certificate_provision(request, &world.package, &[]);
     check_closure(
-        &ModelCheckRequest::certificate_request_over(
-            fsl_analyze::analyze::checked_model_subject,
-            &subject,
-            &[],
-            &ModelCheckItem::Clause {
-                clause: node.clause(),
-                letters: &letters,
-            },
-            Some(&fsl_replay::node_occurrence(node)),
-            SmtEncodingLimits::default(),
-        )
-        .expect("request names clause"),
+        &request,
         certificate,
         &ModelCheckLimits::default(),
         &Cancel::new(),

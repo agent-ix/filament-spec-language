@@ -533,10 +533,12 @@ dropping an otherwise readable AC-39 case.
   region, a `NodeRef` path or source text.
 - A model is named on the package route by the package identity of its
   model selection, read from `model_selections()`, never by a source alias:
-  the package records model selections by identity only, so untimed units
-  importing one domain package under different aliases write equal bytes; a
-  timed model's qualified name carries its alias (`[alias, "Timed"]`), which
-  is never read as the model's name. A derived
+  the package records model selections by identity only. The qualified name
+  of a timed model is `[module_name(domain package identity), "Timed"]`
+  using FSpec FR-814's `M_`-prefixed injective ASCII encoding. Consumers
+  take the domain identity from the model selection. Otherwise equal
+  units importing one domain package under different aliases and retaining
+  the same source spans write equal bytes. A derived
   item over a model subject that names its model by an alias settles
   `invalid-request` `invalid_capability`/`model-alias`, naming the identity
   to use, as FR-850 "Building the analysis input" states.

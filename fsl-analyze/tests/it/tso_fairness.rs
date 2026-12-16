@@ -206,16 +206,20 @@ impl Unit {
         selection: &[MemorySelection],
         item: ModelCheckItem<'u>,
     ) -> ProtocolCertificateRequest<'u> {
-        fsl_analyze::model_check::protocol_certificate_request(
-            self.subject(selection),
+        crate::model_intake_support::with_protocol_certificate_provision(
+            fsl_analyze::model_check::protocol_certificate_request(
+                self.subject(selection),
+                &[],
+                item,
+                None,
+                None,
+                None,
+                None,
+            )
+            .expect("the protocol item names its package"),
+            &self.checked,
             &[],
-            item,
-            None,
-            None,
-            None,
-            None,
         )
-        .expect("the protocol item names its package")
     }
 
     /// The component certificate of the unit's liveness proof under `tso`.
@@ -645,11 +649,16 @@ fn ignoring_memory_fairness_returns_a_non_replayable_diagnostic() {
     let record = settle_protocol_check(
         outcome,
         fsl_replay::ProtocolSettlementRequest {
-            certificate: &certificate, limits: &method, cancel: &cancel,
+            certificate: &certificate,
+            limits: &method,
+            cancel: &cancel,
             clocks: fsl_replay::SettlementClockSelection::RetainedNative,
-            replay: Err(fsl_replay::ReplayRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
-                "fixture", "diagnostic-lasso-requires-no-standard-replay",
-            ))),
+            replay: Err(fsl_replay::ReplayRefusal::Fault(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "fixture",
+                    "diagnostic-lasso-requires-no-standard-replay",
+                ),
+            )),
         },
         &mut output_owner,
     )

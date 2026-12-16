@@ -451,7 +451,7 @@ const CORPUS: &[Entry] = &[
         ticket: "QSL-3550",
         file: "tests/it/relation_claims/false_claim.rs",
         test: "r56_a_step_tuple_forged_for_a_true_relation_is_not_reproduced",
-        asserts: "ModelTraceSettlement::Inconclusive",
+        asserts: "ModelTraceObservation::Inconclusive",
         forged: true,
     },
     Entry {

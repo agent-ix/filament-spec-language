@@ -15,6 +15,7 @@ use ix_trace_rs::trace;
 fn routes(
     formula: &str,
     control: impl Fn(
+        &fsl_package::CheckedPackage,
         &ModelSubject<'_>,
         &filament_checked::model::temporal::CheckedTemporalClause,
         &ClauseLetters<'_, '_>,
@@ -36,7 +37,7 @@ fn routes(
     let node = &package.checked().temporal_clauses()[0];
     let claim = fsl_replay::node_occurrence(node);
     let letters = system.clause_letters(node).expect("source letters");
-    control(&source, node.clause(), &letters, &claim);
+    control(&package, &source, node.clause(), &letters, &claim);
 
     let emit = EmitLimits::fixture();
     let emission = fsl_package::emit(&package, &EmitRequest::original(emit)).expect("emission");
@@ -76,7 +77,7 @@ fn routes(
     let letters = system
         .package_clause_letters(&clause, claim.node())
         .expect("package letters");
-    control(&packaged, &clause, &letters, &claim);
+    control(&package, &packaged, &clause, &letters, &claim);
 }
 
 fn run(
@@ -110,7 +111,7 @@ fn run(
 fn production_capture_lanes_preserve_the_unbounded_capture_denial() {
     routes(
         "capture n: Integer = c.value; always holds(c.value >= n)",
-        |subject, clause, letters, _| {
+        |_, subject, clause, letters, _| {
             let refusal = run(subject, clause, letters).expect_err("unbounded capture refused");
             assert!(
                 matches!(refusal, ModelCheckRefusal::CaptureRead { clause, capture }
@@ -126,7 +127,7 @@ fn production_capture_lanes_preserve_the_unbounded_capture_denial() {
 fn production_capture_lanes_decide_and_retain_a_checked_certificate() {
     routes(
         "always holds(c.value >= 0)",
-        |subject, clause, letters, _| {
+        |_, subject, clause, letters, _| {
             assert!(matches!(
                 run(subject, clause, letters).expect("capture-free run"),
                 ModelCheckOutcome::Holds { .. }
@@ -135,7 +136,7 @@ fn production_capture_lanes_decide_and_retain_a_checked_certificate() {
     );
     routes(
         "capture n: Int[0, 3] = c.value; always holds(c.value >= n)",
-        |subject, clause, letters, claim| {
+        |package, subject, clause, letters, claim| {
             let outcome = run(subject, clause, letters).expect("bounded capture decides");
             let ModelCheckOutcome::Holds {
                 certificate: fsl_replay::ProofCertificate::Closure(certificate),
@@ -156,6 +157,11 @@ fn production_capture_lanes_decide_and_retain_a_checked_certificate() {
                 Default::default(),
             )
             .expect("checker request names the actual source/package owner");
+            let request = crate::model_intake_support::with_model_certificate_provision(
+                request,
+                package,
+                &[],
+            );
             assert!(matches!(
                 fsl_replay::check_closure(
                     &request,

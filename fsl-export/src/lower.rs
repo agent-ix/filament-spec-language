@@ -17,9 +17,8 @@ mod tree;
 use self::temporal::{ClauseLow, ClauseRead, Extra, FairLow, FairRead};
 pub(super) use self::tree::{render, Piece};
 use self::tree::{ExprId, Exprs, E};
-use super::map::PopulationBound;
-use super::map::{mangle, Graph};
-use crate::Target;
+use super::map::{Graph, PopulationBound};
+use crate::{mangle, Target};
 use filament_contract_model::{
     CheckedLiteralValue, CheckedNodeKind, CheckedNodeOwner, LiteralKind, ModelForm, ValueForm,
 };

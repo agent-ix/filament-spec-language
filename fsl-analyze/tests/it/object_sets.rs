@@ -1000,6 +1000,11 @@ fn prove_and_check(
         Default::default(),
     )
     .expect("the certificate request names the subject's package and clause");
+    let request = crate::model_intake_support::with_model_certificate_provision(
+        request,
+        &subject.package,
+        &[],
+    );
     let checked = match offered {
         Some(ProofCertificate::Component(proof)) => {
             check_components(&request, proof, &limits, &Cancel::new())

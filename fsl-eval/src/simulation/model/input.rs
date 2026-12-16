@@ -26,9 +26,10 @@ mod refinement_history;
 mod source_models;
 mod task_selection;
 mod value_worlds;
+pub use prepared_facts::PreparedTimedSource;
 use source_models::UnavailableSourceModels;
 use filament_checked::model::probabilistic::{
-    CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
+    CheckedProbabilisticModel, CheckedProbabilisticModel as SourceProbabilisticModel, CheckedReward,
 };
 use filament_checked::model::protocol::{CheckedProtocol, CheckedProtocolNodeKeys};
 use std::collections::{BTreeMap, BTreeSet};
@@ -37,7 +38,6 @@ use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::observation::Observation;
 use filament_checked::model::operation::{OperationDeclaration, OperationTable};
-use filament_checked::model::probabilistic::CheckedProbabilisticModel;
 use filament_checked::model::refinement::CheckedRow;
 use filament_checked::model::temporal::{CheckedTemporalClause, FormulaNodeId};
 use filament_contract_model::CheckedNodeId;
@@ -1191,6 +1191,8 @@ struct TraceInputRequest<'package, 'request> {
     native_budget: Option<&'request mut filament_contract_model::NativeJoinBudget>,
     refinements: Option<&'request [fsl_package_read::refinement_view::RefinementView<'package>]>,
     selected_tasks: Option<&'request [(&'request CheckedNodeId, u64)]>,
+    held_keys: Option<&'package fsl_package_base::wire_id::WireGraph>,
+    ordinary_item_scope: bool,
 }
 
 /// The package route's model-check input, built once from a
@@ -1213,7 +1215,7 @@ pub struct PackageModelInput<'p> {
     terminals: Vec<fsl_package_read::BareTerminal>,
     state_clauses: Vec<StateClauseEntry>,
     timed_models: Vec<CheckedTimedModel>,
-    timed_keys: fsl_package_base::wire_id::WireGraph,
+    timed_keys: std::borrow::Cow<'p, fsl_package_base::wire_id::WireGraph>,
     dependency_keys: std::sync::Mutex<Vec<(usize, fsl_package_base::wire_id::WireGraph)>>,
     preparation_cancel: filament_exact::Cancel,
     native_preparation_required: bool,
@@ -1587,6 +1589,46 @@ impl<'p> PackageModelInput<'p> {
         cancel: &filament_exact::Cancel,
         native_budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<Self, PendingPackageForm> {
+        Self::item_inputs_with_keys(
+            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            None, true,
+        )
+    }
+
+    /// Prepare ordinary siblings using the exact graph already funded by the
+    /// invocation's hybrid selection, when it has one. Whole-package
+    /// observations still require the complete package input form.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
+    pub fn of_item_inputs_with_hybrid_graph(
+        package: &'p BarePackage<'p>,
+        refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        selected_tasks: &[(&CheckedNodeId, u64)],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        hybrid: &'p fsl_package_read::PackageHybridReader<'_>,
+        whole_package_observation: bool,
+    ) -> Result<Self, PendingPackageForm> {
+        Self::item_inputs_with_keys(
+            package, refinements, selected_tasks, packages, normalization, cancel, native_budget,
+            hybrid.wire_for(package), !whole_package_observation,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
+    fn item_inputs_with_keys(
+        package: &'p BarePackage<'p>,
+        refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
+        selected_tasks: &[(&CheckedNodeId, u64)],
+        packages: &fsl_semantics::model::intake::ModelPackageInput,
+        normalization: fsl_semantics::model::accounting::ModelNormalizationLimits,
+        cancel: &filament_exact::Cancel,
+        native_budget: &mut filament_contract_model::NativeJoinBudget,
+        held_keys: Option<&'p fsl_package_base::wire_id::WireGraph>,
+        ordinary_item_scope: bool,
+    ) -> Result<Self, PendingPackageForm> {
         Self::of_trace_input_for_refinements(TraceInputRequest {
             #[cfg(test)]
             dense_observer: None,
@@ -1600,6 +1642,8 @@ impl<'p> PackageModelInput<'p> {
             native_budget: Some(native_budget),
             refinements,
             selected_tasks: Some(selected_tasks),
+            held_keys,
+            ordinary_item_scope,
         })?
         .with_model_object_attributes()
     }
@@ -1629,6 +1673,8 @@ impl<'p> PackageModelInput<'p> {
             native_budget: Some(native_budget),
             refinements: Some(refinements),
             selected_tasks: None,
+            held_keys: None,
+            ordinary_item_scope: false,
         })?;
         input.with_model_object_attributes()
     }
@@ -1722,6 +1768,8 @@ impl<'p> PackageModelInput<'p> {
             native_budget,
             refinements: None,
             selected_tasks: None,
+            held_keys: None,
+            ordinary_item_scope: false,
         })
     }
 
@@ -1744,6 +1792,8 @@ impl<'p> PackageModelInput<'p> {
             mut native_budget,
             refinements,
             selected_tasks,
+            held_keys,
+            ordinary_item_scope,
         } = request;
         let native_preparation_required = native_budget.is_some();
         source_objects |= package
@@ -1760,9 +1810,14 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            package
-                .first_unread_protocol_refinement_form(refinements, None, budget)
-                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+            let unread = if ordinary_item_scope {
+                package.first_unread_item_protocol_refinement_form(refinements, None, budget)
+            } else {
+                package.first_unread_protocol_refinement_form(refinements, None, budget)
+            };
+            unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
+        } else if ordinary_item_scope {
+            package.first_unread_item_observation_form(source_objects)
         } else if source_objects {
             package.first_unread_source_object_form()
         } else {
@@ -1774,8 +1829,12 @@ impl<'p> PackageModelInput<'p> {
                 node: node.clone(),
             });
         }
-        let timed_keys =
-            package_preparation::timed_keys(package, native_budget.as_deref_mut(), cancel)?;
+        let timed_keys = match held_keys {
+            Some(keys) => std::borrow::Cow::Borrowed(keys),
+            None => std::borrow::Cow::Owned(package_preparation::timed_keys(
+                package, native_budget.as_deref_mut(), cancel,
+            )?),
+        };
         let ProbabilisticParts {
             mut world,
             mut model,
@@ -1804,9 +1863,13 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            if let Some((form, node)) = package
-                .first_unread_protocol_refinement_form(refinements, Some(&model), budget)
-                .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+            let unread = if ordinary_item_scope {
+                package.first_unread_item_protocol_refinement_form(refinements, Some(&model), budget)
+            } else {
+                package.first_unread_protocol_refinement_form(refinements, Some(&model), budget)
+            };
+            if let Some((form, node)) =
+                unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
             {
                 return Err(PendingPackageForm::Form {
                     form,
