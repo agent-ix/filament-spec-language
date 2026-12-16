@@ -7,7 +7,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
-use super::{RecordedWarning, TerminalRecord, TerminalValue};
+use super::{RecordedWarning, TerminalValue};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;
@@ -35,6 +35,16 @@ pub struct RetainedLoadBufferingWarning {
     source: RetainedWarningSource,
     index: usize,
 }
+
+type SplitWarningsResult = Result<
+    (
+        RecordWarnings,
+        TerminalValue,
+        TerminalValue,
+        Option<RetainedWarningSource>,
+    ),
+    (RecordWarnings, TerminalValue, OutputAdmissionFailure),
+>;
 
 impl From<Vec<RecordWarning>> for RecordWarnings {
     #[implements("FR-226-AC-6")]
@@ -74,15 +84,7 @@ impl RecordWarnings {
         self,
         value: TerminalValue,
         owner: &mut OutputAdmission,
-    ) -> Result<
-        (
-            Self,
-            TerminalValue,
-            TerminalValue,
-            Option<RetainedWarningSource>,
-        ),
-        (Self, TerminalValue, OutputAdmissionFailure),
-    > {
+    ) -> SplitWarningsResult {
         let additional = match &self.0 {
             Storage::Owned(warnings) if !warnings.is_empty() => {
                 super::retention::shared_storage_bytes::<Vec<RecordWarning>>()
@@ -135,6 +137,7 @@ impl RecordWarnings {
 
 impl RetainedWarningSource {
     test_support_public!(pub(crate),
+    /// Iterate warnings while sharing this original retained source.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
     fn iter(&self) -> impl Iterator<Item = RecordedWarning> + '_ {
         (0..self.0.len()).map(|index| {
@@ -160,6 +163,7 @@ impl RetainedLoadBufferingWarning {
     }
 
     #[cfg(feature = "test-support")]
+    /// Borrow the fixture's original load and store transitions.
     pub fn fixture_pair(&self) -> (&ModelTransition, &ModelTransition) {
         self.pair()
     }

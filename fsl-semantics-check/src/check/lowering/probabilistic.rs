@@ -546,15 +546,15 @@ impl Lowering<'_> {
                 Statement::Aggregate(vec![
                     (
                         "alpha",
-                        Statement::rational(rational.clone(), &confidence.alpha()),
+                        Statement::rational(rational.clone(), confidence.alpha()),
                     ),
                     (
                         "beta",
-                        Statement::rational(rational.clone(), &confidence.beta()),
+                        Statement::rational(rational.clone(), confidence.beta()),
                     ),
                     (
                         "indifference",
-                        Statement::rational(rational, &confidence.indifference()),
+                        Statement::rational(rational, confidence.indifference()),
                     ),
                 ])
             }
@@ -1201,7 +1201,6 @@ mod stack_safe_tests {
     use crate::check::probabilistic::{
         OverBinding, PackageProbabilityClaimBody, PackageProbabilityClaimForm,
     };
-    use crate::check::timed_model::ClockConstraintDraft;
     use crate::check::{AdmittedModel, OccurrenceKey};
     use crate::model::accounting::ModelNormalizationLimits;
     use crate::model::domain_package::DomainPackage;

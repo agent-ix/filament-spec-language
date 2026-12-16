@@ -129,21 +129,22 @@ pub(crate) fn relationship(
     target_m: Multiplicity,
     direction: RelationshipDirection,
 ) -> DomainPackageRecord {
-    DomainPackageRecord::Relationship(RelationshipRecord {
-        key: DeclarationKey::fixture(identity),
-        declared_at: None,
-        source: RelationshipEnd {
+    DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+        DeclarationKey::fixture(identity),
+        None,
+        RelationshipEnd {
             type_identity: DeclarationKey::fixture(source),
             role: None,
             multiplicity: Some(source_m),
         },
-        target: RelationshipEnd {
+        RelationshipEnd {
             type_identity: DeclarationKey::fixture(target),
             role: None,
             multiplicity: Some(target_m),
         },
         direction,
-    })
+        false,
+    ))
 }
 
 pub(crate) fn allocation(

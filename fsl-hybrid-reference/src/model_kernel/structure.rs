@@ -39,13 +39,13 @@ pub(super) fn bound<'a>(
     root: Cursor<'a>,
     resources: &Resources<'_>,
 ) -> Result<Option<(usize, Cursor<'a>, CompareOp)>, Stop> {
-    let Head::Node(_, Instruction::Compare(op, left, right)) = source.head(root, resources)? else {
+    let Head::Node(Instruction::Compare(op, left, right)) = source.head(root, resources)? else {
         return Ok(None);
     };
-    if let Head::Node(_, Instruction::Variable(index)) = source.head(left, resources)? {
+    if let Head::Node(Instruction::Variable(index)) = source.head(left, resources)? {
         return Ok(Some((index, right, op)));
     }
-    if let Head::Node(_, Instruction::Variable(index)) = source.head(right, resources)? {
+    if let Head::Node(Instruction::Variable(index)) = source.head(right, resources)? {
         return Ok(Some((index, left, flip(op))));
     }
     Ok(None)
@@ -137,7 +137,7 @@ impl<'a> filament_walk::Walk for StructuralWalk<'_, 'a, '_, '_> {
         };
         if let Some(conjuncts) = &mut self.conjuncts {
             match head {
-                Head::Node(_, Instruction::Logic(LogicOp::And, left, right)) => {
+                Head::Node(Instruction::Logic(LogicOp::And, left, right)) => {
                     below.push(left);
                     below.push(right);
                 }
@@ -150,7 +150,7 @@ impl<'a> filament_walk::Walk for StructuralWalk<'_, 'a, '_, '_> {
                 self.features.recursive = true;
                 arguments
             }
-            Head::Node(_, instruction) => {
+            Head::Node(instruction) => {
                 match &instruction {
                     Instruction::Variable(index) => {
                         self.features.variables.insert(*index);
@@ -182,6 +182,6 @@ pub(super) fn literal_zero<'a>(
     resources: &Resources<'_>,
 ) -> Result<bool, Stop> {
     Ok(
-        matches!(source.head(cursor, resources)?, Head::Node(_, Instruction::Number(value)) if value.is_zero()),
+        matches!(source.head(cursor, resources)?, Head::Node(Instruction::Number(value)) if value.is_zero()),
     )
 }

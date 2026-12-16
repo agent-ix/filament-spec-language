@@ -13,7 +13,6 @@ use filament_semantic_value::bound::DomainKey;
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{Code, Setting, SettingLimits, SourceIdentity};
-use fsl_model_intake::package_input;
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::trace;
 use crate::replay_execution::{
@@ -22,13 +21,12 @@ use crate::replay_execution::{
 };
 
 use super::recompile::{
-    check_recorded_modes, locate_refinement_internals, noop_parse_call_count,
+    check_recorded_modes, noop_parse_call_count,
     reset_noop_parse_calls,
 };
 use super::*;
 use fsl_replay_base::limits::spine_limits::LimitAboveReader;
 use fsl_replay_base::proof_result::{InconclusiveCause, TerminalValue};
-use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::request::StateEnvironment;
 use fsl_replay_base::result::{InputSettlement, WitnessSettlement};
 use crate::scalar::{ScalarOutcome, ValueIdentity};
@@ -732,7 +730,8 @@ fn replay_function_control(
 /// observation for the public replay boundary to authenticate.
 struct FunctionControl {
     request: ReplayRequest,
-    compiled: super::Recompiled,
+    // Keep the recompiled checked closure through the control's original drop point.
+    _compiled: super::Recompiled,
     claim: super::FunctionClaim,
     selected: super::Selected,
 }
@@ -756,7 +755,7 @@ fn function_control(wire: ReplayRequestWire) -> Result<FunctionControl, ReplayRe
     let selected = super::select(declaring, name, claim.kind())?;
     Ok(FunctionControl {
         request,
-        compiled,
+        _compiled: compiled,
         claim,
         selected,
     })
@@ -1507,7 +1506,7 @@ fn tc_444_stage_limits_bound_the_recompile() {
 #[test]
 fn tc_444_a_blank_label_refuses_at_the_source_stage() {
     let mut blank = small(7);
-    blank.package = crate::request_fixture::mutate_raw_package(&blank.package, |package| {
+    blank.package = crate::package_mutation_fixture::mutate_raw_package(&blank.package, |package| {
         package["lock"]["sources"][0]["authority"] = serde_json::json!("   ")
     });
     blank.byte_provision[0].0 = "   ".to_owned();
@@ -1542,7 +1541,7 @@ fn tc_444_the_package_reference_recompiles_multiple_sources() {
     );
     let other = other.into_bytes();
     let mut two = small(7);
-    two.package = crate::request_fixture::mutate_raw_package(&two.package, |package| {
+    two.package = crate::package_mutation_fixture::mutate_raw_package(&two.package, |package| {
         package["lock"]["sources"]
             .as_array_mut()
             .unwrap()
@@ -2715,13 +2714,17 @@ fn parity(function: &str, x: i64) -> ReplayRequestWire {
 }
 
 fn integer(value: i64) -> ScalarOutcome {
-    ScalarOutcome::Value(Value::Integer(Integer::from(value)))
+    ScalarOutcome::Value(Value::Integer(Integer::from(value)).into())
 }
 
 fn one_over(denominator: i64) -> ScalarOutcome {
-    ScalarOutcome::Value(Value::Rational(
-        filament_exact::Rational::new(Integer::from(1_i64), Integer::from(denominator)).unwrap(),
-    ))
+    ScalarOutcome::Value(
+        Value::Rational(
+            filament_exact::Rational::new(Integer::from(1_i64), Integer::from(denominator))
+                .unwrap(),
+        )
+        .into(),
+    )
 }
 
 /// FR-357-AC-20, FR-358-AC-9: a refusal that names `entry` as the entry that
@@ -3004,7 +3007,7 @@ fn tc_904_only_the_declared_parameters_are_bound() {
 fn tc_904_a_boolean_function_has_no_value_parity_replay() {
     let refused = replay_generated(
         parity("small", 3),
-        ScalarOutcome::Value(Value::Boolean(true)),
+        ScalarOutcome::Value(Value::Boolean(true).into()),
         ReplayLimits::default(),
     );
     assert!(
@@ -3080,7 +3083,7 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         ..UNLIMITED
     };
     let mut stale = parity("inc", 3);
-    stale.package = crate::request_fixture::mutate_raw_package(&stale.package, |package| {
+    stale.package = crate::package_mutation_fixture::mutate_raw_package(&stale.package, |package| {
         package["name"] = serde_json::json!("")
     });
     let mut undecodable = parity("inc", 3);
@@ -3092,7 +3095,7 @@ fn tc_904_a_value_report_carries_the_sent_claim_on_every_outcome() {
         (starved, integer(4), "incomplete"),
         (
             parity("small", 3),
-            ScalarOutcome::Value(Value::Boolean(true)),
+            ScalarOutcome::Value(Value::Boolean(true).into()),
             "refused",
         ),
         (stale, integer(4), "refused"),
@@ -3365,7 +3368,7 @@ mod operator_arm {
     }
 
     fn exact_value(value: i64) -> ScalarOutcome {
-        ScalarOutcome::Value(Value::Integer(int(value)))
+        ScalarOutcome::Value(Value::Integer(int(value)).into())
     }
 
     fn agreed(report: &crate::execute::operator_parity::OperatorParityReport) -> &ScalarOutcome {
@@ -3752,7 +3755,7 @@ mod operator_arm {
         let mut missing_node = claim(add(2, 1), completed(3));
         missing_node.node = fsl_replay_base::test_support::fixture_node(1);
         let mut stale = parity("inc", 3);
-        stale.package = crate::request_fixture::mutate_raw_package(&stale.package, |package| {
+        stale.package = crate::package_mutation_fixture::mutate_raw_package(&stale.package, |package| {
             package["name"] = serde_json::json!("")
         });
         let mut undecodable = parity("inc", 3);

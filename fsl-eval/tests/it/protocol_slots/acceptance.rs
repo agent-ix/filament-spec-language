@@ -349,7 +349,7 @@ fn ep_observation_state<'a>(
     relationship_target: Option<(&str, &str)>,
     extra_other_nodes: &[&str],
 ) -> ObservationAdmission<fsl_package::AdmittedProtocolObservation<'a>> {
-    let evaluation_view = fsl_package::evaluation_view::evaluation_view(&package);
+    let evaluation_view = fsl_package::evaluation_view::evaluation_view(package);
     ep_observation_state_through_view(
         package,
         &evaluation_view,
@@ -1059,7 +1059,7 @@ fn observation_with_objects<'a>(
     ObservationAdmission<fsl_package::AdmittedProtocolObservation<'a>>,
     ObjectReference,
 ) {
-    let evaluation_view = fsl_package::evaluation_view::evaluation_view(&package);
+    let evaluation_view = fsl_package::evaluation_view::evaluation_view(package);
     observation_through_view(package, &evaluation_view, view, keys, complete)
 }
 

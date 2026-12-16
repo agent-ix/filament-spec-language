@@ -2001,6 +2001,37 @@ pub fn read_sample_text(raw: &RawValue, member: &str) -> Result<String, LocatedR
     canonical_sample(raw, member)
 }
 
+/// The arguments of a `function` selection as the canonical reader takes
+/// them: each a typed canonical value object, retained as written. The
+/// package route reads its function claim through this same function.
+///
+/// # Errors
+/// An argument that is not JSON or not an object.
+#[ix_trace_rs::string_edge]
+pub fn canonical_function_arguments(
+    arguments: &[(String, Box<RawValue>)],
+) -> Result<Vec<super::WireArgument>, LocatedReason> {
+    arguments
+        .iter()
+        .enumerate()
+        .map(|(index, (parameter, value))| {
+            let value: serde_json::Value = serde_json::from_str(value.get())
+                .map_err(|error| invalid("arguments.value", error.to_string()))?;
+            if !value.is_object() {
+                return Err(invalid(
+                    format!("clause.selection.function.arguments/{index}/value"),
+                    "expected a typed canonical value object",
+                ));
+            }
+            Ok(super::WireArgument {
+                parameter: parameter.clone(),
+                value,
+                selected_object: None,
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::snapshot_value;
@@ -2460,35 +2491,4 @@ mod tests {
         };
         assert_eq!(pre_call_self(Some(object.clone())), Some(object));
     }
-}
-
-/// The arguments of a `function` selection as the canonical reader takes
-/// them: each a typed canonical value object, retained as written. The
-/// package route reads its function claim through this same function.
-///
-/// # Errors
-/// An argument that is not JSON or not an object.
-#[ix_trace_rs::string_edge]
-pub fn canonical_function_arguments(
-    arguments: &[(String, Box<RawValue>)],
-) -> Result<Vec<super::WireArgument>, LocatedReason> {
-    arguments
-        .iter()
-        .enumerate()
-        .map(|(index, (parameter, value))| {
-            let value: serde_json::Value = serde_json::from_str(value.get())
-                .map_err(|error| invalid("arguments.value", error.to_string()))?;
-            if !value.is_object() {
-                return Err(invalid(
-                    format!("clause.selection.function.arguments/{index}/value"),
-                    "expected a typed canonical value object",
-                ));
-            }
-            Ok(super::WireArgument {
-                parameter: parameter.clone(),
-                value,
-                selected_object: None,
-            })
-        })
-        .collect()
 }

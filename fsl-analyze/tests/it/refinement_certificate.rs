@@ -6,14 +6,12 @@
 
 mod completion_boundaries;
 
-use std::collections::BTreeMap;
-
 use filament_exact::{Cancel, CancelCause, ScalarLimits};
 use filament_semantic_value::checking::CheckMode;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{operation_identity_text, ModelSimState, ModelSystem};
-use fsl_eval::simulation::TransitionSystem;
+use fsl_eval::simulation::{StateKeyMap, TransitionSystem};
 use fsl_eval::temporal::UndefinedCause;
 use fsl_replay::refinement::{check_step, map_state, open_systems};
 use fsl_replay::{
@@ -873,18 +871,22 @@ fn listed(world: &World) -> SimulationCertificate {
         candidate_blocks: None,
         candidate_clock_blocks: None,
     };
-    let mut index: BTreeMap<fsl_eval::simulation::StateKey, u64> = BTreeMap::new();
+    let mut index = StateKeyMap::<u64>::default();
     let mut states = Vec::new();
     let mut positions = Vec::new();
     let mut add =
         |state: &ModelSimState, states: &mut Vec<_>, positions: &mut Vec<CertifiedPosition>| {
             let at = position(state.state());
             let certified = certified(&at);
-            *index.entry(certified.concrete.clone()).or_insert_with(|| {
-                states.push((state.clone(), at));
-                positions.push(certified);
-                u64::try_from(positions.len() - 1).expect("an index")
-            })
+            let key = certified.concrete.clone();
+            if let Some(&stored) = index.get(&key) {
+                return stored;
+            }
+            states.push((state.clone(), at));
+            positions.push(certified);
+            let stored = u64::try_from(positions.len() - 1).expect("an index");
+            index.insert(key, stored);
+            stored
         };
     let initial: Vec<u64> = concrete
         .initial_states()
@@ -1166,7 +1168,7 @@ fn a_stale_or_stopped_check_settles_without_a_proof() {
         },
         &fsl_replay::RefinementReplayRequest {
             subject: request(&world),
-            limits: limits.clone(),
+            limits,
             cancel: &Cancel::new(),
             retained: None,
         },
@@ -1423,7 +1425,7 @@ fn a_concrete_contract_over_the_budget_stops_the_check() {
             limit: ModelCheckLimit::EvaluationMeter {
                 counter: filament_exact::LimitKind::WorkUnits,
             },
-            value: b,
+            value: _b,
             required: None,
         })
     ));

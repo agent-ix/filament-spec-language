@@ -5,7 +5,6 @@
 use filament_exact::{CancelCause, Incomplete};
 use filament_semantic_value::catalog::InternalFault;
 use fsl_eval::simulation::model::ModelKeyError;
-use ix_trace_rs::implements;
 
 /// Resource failure preserves its native cause without a checking judgement.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]

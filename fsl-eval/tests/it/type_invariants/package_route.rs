@@ -60,7 +60,7 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
     )
     .expect("the package emits and reads back");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -532,7 +532,7 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
                 Some(&mut ledger),
             );
             if let Err(BareStateObjectFailure::Native(failure)) = &result {
-                if let fsl_package::NativeJoinFailure::Rows(error) = failure.native() {
+                if let fsl_package::NativeJoinCause::Rows(error) = failure.native() {
                     assert_eq!(error.denied(), ledger.first_unpaid());
                     assert_eq!(error.configured_bound(), Some(work));
                 }
@@ -553,7 +553,7 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
         assert!(build(high).is_ok(), "the exact native allowance admits");
         match build(high - 1) {
             Err(BareStateObjectFailure::Native(failure)) => {
-                let fsl_package::NativeJoinFailure::Rows(error) = failure.native() else {
+                let fsl_package::NativeJoinCause::Rows(error) = failure.native() else {
                     panic!("the state-object row charge owns the denial: {failure:?}")
                 };
                 assert_eq!(error.locus().unwrap().form, "state-object-type-environment");
@@ -584,7 +584,7 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
         ) else {
             panic!("the spent caller allowance cannot be granted afresh")
         };
-        let fsl_package::NativeJoinFailure::Rows(error) = failure.native() else {
+        let fsl_package::NativeJoinCause::Rows(error) = failure.native() else {
             panic!("the state charge retains its original denial: {failure:?}")
         };
         assert_eq!(error.denied(), original.first_unpaid());
@@ -658,7 +658,7 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
             other => panic!("the first unpaid environment charge remains native: {other:?}"),
         };
         match first_denial.native() {
-            fsl_package::NativeJoinFailure::Rows(error) => {
+            fsl_package::NativeJoinCause::Rows(error) => {
                 assert_eq!(error.denied(), exhausted.first_unpaid());
                 assert_eq!(error.configured_bound(), Some(7));
                 assert_eq!(error.locus().unwrap().form, "bare-world-type-environment");

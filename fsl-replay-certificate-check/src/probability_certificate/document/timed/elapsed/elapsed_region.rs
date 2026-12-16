@@ -2455,7 +2455,7 @@ pub(super) fn check(
         ));
     }
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2469,7 +2469,7 @@ pub(super) fn check(
             } else {
                 ProbabilityBoundSide::AtLeast
             },
-        },
+        }),
     ))
 }
 

@@ -14,7 +14,7 @@
 //! a state a method bound cut, or the caller's state limit, refuses the view.
 
 use ix_trace_rs::implements;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::VecDeque;
 
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
@@ -23,7 +23,7 @@ use fsl_eval::simulation::protocol::{ProtocolRefusal, ProtocolTransition, StepKi
 use super::protocol_system::{
     AbstractProtocolSystem, ProtocolAssumptionFairness, ProtocolCandidate,
 };
-use fsl_eval::simulation::StateKey;
+use fsl_eval::simulation::{StateKey, StateKeyMap};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
 
@@ -102,7 +102,7 @@ fn open<'a>(
 }
 
 struct Exploration<E> {
-    index: BTreeMap<StateKey, StateIndex>,
+    index: StateKeyMap<StateIndex>,
     initial: Vec<StateIndex>,
     final_states: Vec<StateIndex>,
     steps: Vec<E>,
@@ -117,7 +117,7 @@ fn explore<E>(
     key_of: impl Fn(&ProtocolCandidate) -> Result<StateKey, EncodingRefusal>,
     project: impl Fn(ProtocolStep) -> E,
 ) -> Result<Exploration<E>, StepViewRefusal> {
-    let mut index = BTreeMap::new();
+    let mut index = StateKeyMap::default();
     let mut pending = VecDeque::new();
     let mut admit = |state, pending: &mut VecDeque<_>| -> Result<StateIndex, StepViewRefusal> {
         let key = key_of(&state).map_err(StepViewRefusal::Encoding)?;

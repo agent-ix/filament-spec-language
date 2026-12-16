@@ -28,7 +28,7 @@ use fsl_semantics::model::observation::{
 use ix_trace_rs::implements;
 
 use super::evaluate::reader_source::ReaderNode;
-use super::evaluate::Machine;
+use super::evaluate::{Machine, PreObservation};
 use super::s6a::separation::{
     observation_identity, InvocationBinding, RuntimeValuePath, ValuePathStep, ValuePathSubject,
 };
@@ -588,8 +588,7 @@ fn evaluate_checked(
                 graph,
                 Some(package.clock_declaration_table()),
                 task.environment.unwrap_or(&empty),
-                None,
-                Some(&no_reads),
+                PreObservation { pre_objects: None, reads: Some(&no_reads) },
                 meter,
                 graph.dispatch_tables(),
             )

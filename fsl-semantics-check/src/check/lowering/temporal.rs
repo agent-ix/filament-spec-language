@@ -586,7 +586,7 @@ impl Lowering<'_> {
             let (identity, member, arguments) = match node {
                 FormulaNode::Constant(true) => ("filament.op.temporal.true", None, Vec::new()),
                 FormulaNode::Constant(false) => ("filament.op.temporal.false", None, Vec::new()),
-                FormulaNode::Holds { .. } => {
+                FormulaNode::Holds => {
                     let condition = input
                         .conditions
                         .get(&index)
@@ -600,7 +600,7 @@ impl Lowering<'_> {
                         vec![MemberTerm::Leaf(operand.term)],
                     )
                 }
-                FormulaNode::Aggregate { .. } => {
+                FormulaNode::Aggregate => {
                     let aggregate = input
                         .aggregates
                         .get(&index)

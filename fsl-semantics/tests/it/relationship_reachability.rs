@@ -185,13 +185,14 @@ fn relationship(link: &Link) -> DomainPackageRecord {
         role: end.role.map(str::to_owned),
         multiplicity: end.multiplicity,
     };
-    DomainPackageRecord::Relationship(RelationshipRecord {
-        key: relationship_key(link.id),
-        declared_at: None,
-        source: end(&link.source),
-        target: end(&link.target),
-        direction: link.direction,
-    })
+    DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+        relationship_key(link.id),
+        None,
+        end(&link.source),
+        end(&link.target),
+        link.direction,
+        false,
+    ))
 }
 
 fn optional_reference_field(owner: &str, name: &str, target: &str) -> DomainPackageRecord {

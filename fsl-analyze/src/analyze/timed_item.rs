@@ -20,7 +20,7 @@ use fsl_eval::simulation::NotSimulated;
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ModelTraceSubject, ReplayTargetMembers,
+    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers,
     RequestTargetWire, TimedReplay, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -31,8 +31,7 @@ use fsl_route::Mode;
 use ix_trace_rs::implements;
 
 use super::clause_item::{
-    clause_name, replay_over, request_and_envelope_model_subject, ReplayInputs, ReplayShape,
-    WireParts, CLAUSE_TRANSCRIPT,
+    clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT,
 };
 use super::items::{
     admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
@@ -410,119 +409,222 @@ pub(super) fn zone_derived_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
-    let (package, input, invocation, source_observation) = (
-        analysis.package,
-        &analysis.model,
-        analysis.invocation.clone(),
-        analysis.source_observation.clone(),
-    );
-    let model = timed_model(package)?;
-    let kind = form.item_kind;
-    if !matches!(kind, ItemKind::DeadlockFreedom | ItemKind::TimeLockFreedom) {
-        return None;
-    }
-    let claimed = claim.clone();
-    let (binding, form, claim, input) =
-        (binding.clone(), form.clone(), claim.clone(), input.clone());
-    let family = crate::claim_family::claim_family(package, kind, &claim);
-    Some(
-        AnalyzeItem::new_with_output_admission(
-            index,
-            Capability::TemporalSatisfaction,
-            family,
-            Mode::Bounded,
-            en6::BACKEND_ID,
-            move |cancel, _engine, request_claim, _diagnostic, output_owner| {
-                let simulation = certificate_simulation(&input, &binding, limits, &form);
-                let system = match ModelSystem::new(simulation) {
-                    Ok(system) => system,
-                    Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
-                };
-                let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
-                let timed = match TimedSystem::with_max_clocks(&system, &model, max_clocks) {
-                    Ok(timed) => timed,
-                    Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
-                };
-                let replay_exploration = fsl_eval::simulation::ExplorationLimits::default();
-                let inputs = ReplayInputs {
-                    cancel,
-                    reference_budget: super::clause_item::replay_budget(system.input()),
-                    backend: en6::BACKEND_ID,
-                    package,
-                    binding: &binding,
-                    limits: &limits,
-                    provision,
-                    max_candidates: form.max_candidates,
-                    timed: Some(TimedReplay {
-                        model: model.clone(),
-                        exploration: replay_exploration,
-                        max_clocks,
-                        digital: false,
-                    }),
-                    stutter_closure: false,
-                    invocation: invocation.as_ref(),
-                    source_observation: source_observation.as_ref(),
-                };
-                let reductions = form.reductions.clone();
-                let (zone_item, certified, obligation) = match kind {
-                    ItemKind::TimeLockFreedom => (
-                        ZoneCheckItem::TimeLockFreedom,
-                        CertifiedItem::TimeLockFreedom,
-                        ObligationKind::TimeLockFreedom,
-                    ),
-                    _ => (
-                        ZoneCheckItem::DeadlockFreedom,
-                        CertifiedItem::DeadlockFreedom,
-                        ObligationKind::DeadlockFreedom,
-                    ),
-                };
-                let Some(certificate_subject) = fsl_replay::checked_subject(
-                    &certificate_simulation(&input, &binding, limits, &form),
-                    Vec::new(),
-                ) else {
-                    return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
-                };
-                let item = TimedItem {
-                    exploration: replay_exploration,
-                    request: ZoneCheckRequest {
-                        subject: &timed,
-                        item: zone_item,
-                        obligation: ItemObligation {
-                            subject: serde_json::Value::Null,
-                            kind: obligation,
-                            reductions: ObligationReductions::default(),
-                        },
-                        limits: zone_limits(&zone_bounds(&form, limits.engines)),
-                        reductions: &reductions,
-                    },
-                    certificate: ZoneCertificateRequest {
-                        identity: system.identity_limits(),
-                        subject: certificate_subject,
-                        package_provision: Ok(None),
-                        model: &model,
-                        max_clocks,
-                        item: certified,
-                    },
-                    certificate_limits: certificate_limits(&limits.engines),
-                    replay: joined_replay(
-                        super::clause_item::source_replay_data(
-                            &inputs,
-                            ReplayShape {
-                                target: RequestTargetWire::default(),
-                                members: Default::default(),
-                                node: claim.node().clone(),
-                                occurrence: claim.clone(),
-                                transcript: CLAUSE_TRANSCRIPT,
-                            },
-                        ),
-                        package.checked().terminal_keys(),
-                    ),
-                };
-                settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)
+    let input = &analysis.model;
+    let model = match form.item_kind {
+        ItemKind::DeadlockFreedom => timed_model(analysis.package)?,
+        ItemKind::TimeLockFreedom => {
+            let mut sources = input.time_sources.iter().filter(|source| {
+                source.model_node().package() == claim.node().package()
+                    && input
+                        .timed_model_in(source.model(), claim.node().package())
+                        .is_some_and(|model| model.is_timed_by(source))
+            });
+            let selected = sources.next()?;
+            if sources.next().is_some() {
+                return None;
+            }
+            selected.model().to_owned()
+        }
+        _ => return None,
+    };
+    Some(zone_derived(
+        DerivedZoneInput {
+            input: input.clone(),
+            binding: binding.clone(),
+            limits,
+            replay: DerivedZoneReplay::Source {
+                package: analysis.package,
+                provision,
             },
-        )
-        .claimed(claimed),
+            model,
+            invocation: analysis.invocation.clone(),
+            source_observation: analysis.source_observation.clone(),
+        },
+        claim,
+        index,
+        form,
+    ))
+}
+
+#[implements("FR-626-AC-3", "FR-1051-AC-43")]
+pub(super) fn package_zone_time_lock_item<'a>(
+    inputs: super::PackageItemInputs<'a>,
+    source: &'a filament_checked::model::timed::CheckedTimeSourceRef,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+    form: &TemporalItem,
+) -> AnalyzeItem<'a> {
+    zone_derived(
+        DerivedZoneInput {
+            input: inputs.input.input(),
+            binding: inputs.binding,
+            limits: inputs.limits,
+            replay: DerivedZoneReplay::Package {
+                bytes: inputs.package_bytes,
+                supply: inputs.supply,
+            },
+            model: source.model().to_owned(),
+            invocation: inputs.invocation,
+            source_observation: inputs.source_observation,
+        },
+        claim,
+        index,
+        form,
     )
+}
+
+enum DerivedZoneReplay<'a> {
+    Source {
+        package: &'a CheckedPackage,
+        provision: &'a SourceProvision,
+    },
+    Package {
+        bytes: &'a [u8],
+        supply: fsl_replay::HandoffSupply<'a>,
+    },
+}
+
+struct DerivedZoneInput<'a> {
+    input: ModelCheckInput<'a>,
+    binding: SubjectBinding<'a>,
+    limits: AnalyzeLimits,
+    replay: DerivedZoneReplay<'a>,
+    model: String,
+    invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
+    source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
+}
+
+fn zone_derived<'a>(
+    read: DerivedZoneInput<'a>,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+    form: &TemporalItem,
+) -> AnalyzeItem<'a> {
+    let claim = claim.clone();
+    let claimed = claim.clone();
+    let form = form.clone();
+    let family = crate::claim_family::kind_family(form.item_kind);
+    AnalyzeItem::new_with_output_admission(
+        index,
+        Capability::TemporalSatisfaction,
+        family,
+        Mode::Bounded,
+        en6::BACKEND_ID,
+        move |cancel, _engine, request_claim, _diagnostic, output_owner| {
+            let simulation = certificate_simulation(&read.input, &read.binding, read.limits, &form);
+            let identity = read.input.reference_budget().map_or_else(
+                || super::reference_output::identity_limits(&read.limits),
+                |(_, limits)| limits,
+            );
+            let system = match ModelSystem::new_with_cancel(simulation.clone(), cancel) {
+                Ok(system) => system.with_identity_limits(identity),
+                Err(failure) => return Ok(EngineReport::Refused(admission(&failure))),
+            };
+            system.cancel_plan_with(cancel);
+            let max_clocks = form.max_clocks.unwrap_or(DEFAULT_MAX_CLOCKS);
+            let timed = match form.item_kind {
+                ItemKind::TimeLockFreedom => TimedSystem::in_package_with_max_clocks(
+                    &system,
+                    &read.model,
+                    claim.node().package(),
+                    max_clocks,
+                ),
+                _ => TimedSystem::with_max_clocks(&system, &read.model, max_clocks),
+            };
+            let timed = match timed {
+                Ok(timed) => timed,
+                Err(refusal) => return Ok(EngineReport::Refused(subject_refusal(&refusal))),
+            };
+            let Some(certificate_subject) = fsl_replay::checked_subject(&simulation, Vec::new())
+            else {
+                return Ok(EngineReport::Refused(Refusal::Failed(BROKEN)));
+            };
+            let exploration = fsl_eval::simulation::ExplorationLimits::default();
+            let shape = ReplayShape {
+                target: RequestTargetWire::default(),
+                members: Default::default(),
+                node: claim.node().clone(),
+                occurrence: claim.clone(),
+                transcript: CLAUSE_TRANSCRIPT,
+            };
+            let replay = match &read.replay {
+                DerivedZoneReplay::Source { package, provision } => {
+                    let inputs = ReplayInputs {
+                        cancel,
+                        reference_budget: super::clause_item::replay_budget(system.input()),
+                        backend: en6::BACKEND_ID,
+                        package,
+                        binding: &read.binding,
+                        limits: &read.limits,
+                        provision,
+                        max_candidates: form.max_candidates,
+                        timed: Some(TimedReplay {
+                            model: read.model.clone(),
+                            exploration,
+                            max_clocks,
+                            digital: false,
+                        }),
+                        stutter_closure: false,
+                        invocation: read.invocation.as_ref(),
+                        source_observation: read.source_observation.as_ref(),
+                    };
+                    super::clause_item::source_replay_data(&inputs, shape)
+                }
+                DerivedZoneReplay::Package { bytes, supply } => {
+                    super::clause_item::trace_replay_data(
+                        fsl_replay::TraceReplayRoute::Package {
+                            bytes,
+                            supply: *supply,
+                        },
+                        &read.binding,
+                        &read.limits,
+                        shape,
+                        en6::BACKEND_ID,
+                        read.invocation.as_ref(),
+                        read.source_observation.as_ref(),
+                    )
+                }
+            };
+            let (zone_item, certified, obligation) = match form.item_kind {
+                ItemKind::TimeLockFreedom => (
+                    ZoneCheckItem::TimeLockFreedom,
+                    CertifiedItem::TimeLockFreedom,
+                    ObligationKind::TimeLockFreedom,
+                ),
+                _ => (
+                    ZoneCheckItem::DeadlockFreedom,
+                    CertifiedItem::DeadlockFreedom,
+                    ObligationKind::DeadlockFreedom,
+                ),
+            };
+            let item = TimedItem {
+                exploration,
+                request: ZoneCheckRequest {
+                    subject: &timed,
+                    item: zone_item,
+                    obligation: ItemObligation {
+                        subject: serde_json::Value::Null,
+                        kind: obligation,
+                        reductions: ObligationReductions::default(),
+                    },
+                    limits: zone_limits(&zone_bounds(&form, read.limits.engines)),
+                    reductions: &form.reductions,
+                },
+                certificate: ZoneCertificateRequest {
+                    identity,
+                    subject: certificate_subject,
+                    package_provision: Ok(None),
+                    model: &read.model,
+                    max_clocks,
+                    item: certified,
+                },
+                certificate_limits: certificate_limits(&read.limits.engines),
+                replay: joined_replay(replay, read.input.terminal_keys()),
+            };
+            settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)
+        },
+    )
+    .claimed(claimed)
 }
 
 #[cfg(test)]

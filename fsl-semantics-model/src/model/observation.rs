@@ -2215,16 +2215,6 @@ pub(crate) fn model_views<'a>(
     model_views_retaining(model_selections, packages, limits, SnapshotProvenance::Omit)
 }
 
-/// Test-support wrapper used by the checker-owned observation regressions.
-#[cfg(feature = "test-support")]
-pub fn model_views_for_test<'a>(
-    model_selections: impl Into<ModelSelections<'a>>,
-    packages: &ModelPackageInput,
-    limits: ModelNormalizationLimits,
-) -> Result<Vec<ModelView>, ()> {
-    model_views(model_selections, packages, limits).map_err(|_| ())
-}
-
 /// Retain the owners produced by ordinary model preparation, without
 /// manufacturing an observation document or normalizing a second time.
 #[implements("FR-940-AC-61")]
@@ -3486,6 +3476,10 @@ pub use preparation::ObservationPreparationError;
 mod relationships;
 mod tree;
 mod write;
+#[cfg(feature = "test-support")]
+mod test_support;
+#[cfg(feature = "test-support")]
+pub use test_support::{model_views_for_test, ObservationFixtureRefusal};
 pub use relationships::ModelFacts;
 
 #[cfg(feature = "test-support")]

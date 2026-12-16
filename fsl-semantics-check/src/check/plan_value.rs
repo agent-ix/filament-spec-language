@@ -18,7 +18,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_checked::key::DeclarationKey;
 use filament_exact::{
     CollectionKind, CollectionType, EffectiveId, Identifier, Integer, IntegerInterval, NodeKey,
     OriginalDeclarationKey, Presence, RationalDomain, ValueType,

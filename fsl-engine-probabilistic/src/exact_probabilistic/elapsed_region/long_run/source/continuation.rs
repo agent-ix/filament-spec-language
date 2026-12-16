@@ -90,7 +90,7 @@ impl Source {
                     );
                     return self.mark_ready_persistent_locks(timed, &mut admission);
                 }
-                Err(error) => return Err(Error::Product(error)),
+                Err(error) => return Err(Error::Product(Box::new(error))),
             },
         };
         let source = &*self.continuation.insert(source);
@@ -129,7 +129,7 @@ impl Source {
                     &position.geometry.live,
                     &mut admission,
                 )
-                .map_err(Error::Product)?
+                .map_err(|error| Error::Product(Box::new(error)))?
                 != Some(true)
             {
                 continue;

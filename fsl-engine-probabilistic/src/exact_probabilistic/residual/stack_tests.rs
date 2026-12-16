@@ -2,16 +2,20 @@
 //! The walks over [`Source`], [`Nnf`] and [`Residual`] against the recursive
 //! bodies they replaced, and on inputs 100,000 levels deep on a 512 KiB stack.
 
+#[cfg(test)]
 use filament_walk::drop_children;
 use ix_trace_rs::trace;
+#[cfg(test)]
 use serde_json::{json, Value};
+#[cfg(test)]
 use std::cell::RefCell;
 
+use super::{encode, encode_bytes, jcs, monitor_key, pending_chain, read_key, Formula, Source, Window};
+#[cfg(test)]
 use super::{
-    advance, chain_sum, decimal, encode, encode_bytes, has_clock_atom, has_operator, jcs,
-    monitor_key, nnf, normalize, pending_chain, read as read_at, read_key, read_member,
-    read_obligation, retag, shape, start, tail_truth, time_lock_value, EncodedBytes, Formula,
-    KeyRefusal, Kind, Nnf, Obligation, Operands, Operator, Place, Residual, Source, Window,
+    advance, chain_sum, decimal, has_clock_atom, has_operator, nnf, normalize, read as read_at,
+    read_member, read_obligation, retag, shape, start, tail_truth, time_lock_value, EncodedBytes,
+    KeyRefusal, Kind, Nnf, Obligation, Operands, Operator, Place, Residual,
 };
 
 const DEPTH: usize = 100_000;
@@ -19,6 +23,7 @@ const SMALL_STACK: usize = 512 * 1024;
 
 // --- The recursive bodies replaced, kept as oracles -----------------------
 
+#[cfg(test)]
 fn nnf_recursive(source: &Source, negated: bool, operators: &mut Vec<Option<Operator>>) -> Nnf {
     let pair = |left: &Source,
                 right: &Source,
@@ -95,6 +100,7 @@ fn nnf_recursive(source: &Source, negated: bool, operators: &mut Vec<Option<Oper
     }
 }
 
+#[cfg(test)]
 fn has_operator_recursive(node: &Nnf) -> bool {
     match node {
         Nnf::Constant(_) | Nnf::Atom { .. } => false,
@@ -105,6 +111,7 @@ fn has_operator_recursive(node: &Nnf) -> bool {
     }
 }
 
+#[cfg(test)]
 fn has_clock_atom_recursive(node: &Nnf, formula: &Formula) -> bool {
     match node {
         Nnf::Constant(_) => false,
@@ -123,6 +130,7 @@ fn has_clock_atom_recursive(node: &Nnf, formula: &Formula) -> bool {
     }
 }
 
+#[cfg(test)]
 fn chain_sum_recursive(node: &Nnf, formula: &Formula) -> u64 {
     match node {
         Nnf::Constant(_) | Nnf::Atom { .. } => 0,
@@ -141,6 +149,7 @@ fn chain_sum_recursive(node: &Nnf, formula: &Formula) -> u64 {
     }
 }
 
+#[cfg(test)]
 fn tail_truth_recursive(
     formula: &Formula,
     node: &Nnf,
@@ -193,6 +202,7 @@ fn tail_truth_recursive(
 /// The derived `Debug` of [`Source`] as it was, on a mirror type.
 #[derive(Debug)]
 #[allow(dead_code, reason = "the fields are read by the derived Debug")]
+#[cfg(test)]
 enum SourceMirror {
     Constant(bool),
     Atom { atom: usize, clocked: bool },
@@ -205,6 +215,7 @@ enum SourceMirror {
     Until(Window, Box<SourceMirror>, Box<SourceMirror>),
 }
 
+#[cfg(test)]
 fn source_mirror(source: &Source) -> SourceMirror {
     let m = |s: &Source| Box::new(source_mirror(s));
     match source {
@@ -226,6 +237,7 @@ fn source_mirror(source: &Source) -> SourceMirror {
 /// The derived `Debug` of [`Nnf`] as it was, on a mirror type.
 #[derive(Debug)]
 #[allow(dead_code, reason = "the fields are read by the derived Debug")]
+#[cfg(test)]
 enum NnfMirror {
     Constant(bool),
     Atom {
@@ -238,6 +250,7 @@ enum NnfMirror {
     Operator(usize),
 }
 
+#[cfg(test)]
 fn nnf_mirror(node: &Nnf) -> NnfMirror {
     let m = |n: &Nnf| Box::new(nnf_mirror(n));
     match node {
@@ -260,8 +273,10 @@ fn nnf_mirror(node: &Nnf) -> NnfMirror {
 // --- Generated inputs -----------------------------------------------------
 
 /// A deterministic generator (xorshift), so a failure repeats.
+#[cfg(test)]
 struct Rng(u64);
 
+#[cfg(test)]
 impl Rng {
     fn next(&mut self, below: u64) -> u64 {
         self.0 ^= self.0 << 13;
@@ -271,6 +286,7 @@ impl Rng {
     }
 }
 
+#[cfg(test)]
 fn generated(rng: &mut Rng, depth: u32) -> Source {
     let sub = |rng: &mut Rng| Box::new(generated(rng, depth - 1));
     let window = |rng: &mut Rng| {
@@ -370,6 +386,7 @@ fn the_walks_match_the_recursive_bodies_on_generated_sources() {
 /// A source `DEPTH` levels deep that cycles through every operator, with a
 /// constant at each branch and `clocked` at the bottom atom; its horizon is
 /// two for each interval level.
+#[cfg(test)]
 fn deep_source(clocked: bool) -> Source {
     let window = || Window::closed(0, 2);
     let leaf = || Box::new(Source::Constant(true));
@@ -430,6 +447,7 @@ fn a_deep_source_runs_on_a_small_stack() {
 
 /// Run `body` on a thread whose stack holds the recursive oracle at the
 /// depth of the deep inputs.
+#[cfg(test)]
 fn on_big_stack<T: Send>(body: impl FnOnce() -> T + Send) -> T {
     std::thread::scope(|scope| {
         std::thread::Builder::new()
@@ -445,6 +463,7 @@ fn on_big_stack<T: Send>(body: impl FnOnce() -> T + Send) -> T {
 /// interval operator, so its normal form is itself `DEPTH` levels deep. The
 /// constants leave the atom's value as the formula's: `p and true`,
 /// `false or p`.
+#[cfg(test)]
 fn plain_source() -> Source {
     let mut source = Source::Atom {
         atom: 0,
@@ -506,6 +525,7 @@ fn a_deep_plain_source_runs_on_a_small_stack() {
 
 // --- The residual: the recursive bodies replaced, kept as oracles ---------
 
+#[cfg(test)]
 fn start_recursive<T: Clone>(
     formula: &Formula,
     node: &Nnf,
@@ -536,6 +556,7 @@ fn start_recursive<T: Clone>(
     }
 }
 
+#[cfg(test)]
 fn read_obligation_recursive<T: Clone>(
     formula: &Formula,
     obligation: Obligation<T>,
@@ -574,6 +595,7 @@ fn read_obligation_recursive<T: Clone>(
     }
 }
 
+#[cfg(test)]
 fn obligations_recursive<'r, T>(residual: &'r Residual<T>, found: &mut Vec<&'r Obligation<T>>) {
     match residual {
         Residual::Accept | Residual::Reject => {}
@@ -586,6 +608,7 @@ fn obligations_recursive<'r, T>(residual: &'r Residual<T>, found: &mut Vec<&'r O
     }
 }
 
+#[cfg(test)]
 fn map_obligations_recursive<T: Clone>(
     residual: &Residual<T>,
     change: &mut dyn FnMut(Obligation<T>) -> Residual<T>,
@@ -611,6 +634,7 @@ fn map_obligations_recursive<T: Clone>(
     }
 }
 
+#[cfg(test)]
 fn retag_recursive<T, U>(
     residual: &Residual<T>,
     change: &mut dyn FnMut(&Obligation<T>) -> U,
@@ -641,6 +665,7 @@ fn retag_recursive<T, U>(
     }
 }
 
+#[cfg(test)]
 fn time_lock_recursive<T>(residual: &Residual<T>) -> bool {
     match residual {
         Residual::Accept => true,
@@ -651,6 +676,7 @@ fn time_lock_recursive<T>(residual: &Residual<T>) -> bool {
     }
 }
 
+#[cfg(test)]
 fn encode_recursive<T>(residual: &Residual<T>) -> Value {
     match residual {
         Residual::Accept => json!(["accept"]),
@@ -674,10 +700,12 @@ fn encode_recursive<T>(residual: &Residual<T>) -> Value {
     }
 }
 
+#[cfg(test)]
 fn encode_bytes_recursive<T>(residual: &Residual<T>) -> Vec<u8> {
     jcs(&encode_recursive(residual))
 }
 
+#[cfg(test)]
 fn shape_recursive<T>(residual: Residual<T>) -> Residual<T> {
     let conjunction = matches!(residual, Residual::And(_));
     let operands = match residual {
@@ -712,6 +740,7 @@ fn shape_recursive<T>(residual: Residual<T>) -> Residual<T> {
     }
 }
 
+#[cfg(test)]
 fn read_member_recursive(formula: &Formula, value: &Value) -> Result<Residual<()>, KeyRefusal> {
     let members = value.as_array().ok_or(KeyRefusal::Shape)?;
     let head = members
@@ -781,6 +810,7 @@ fn read_member_recursive(formula: &Formula, value: &Value) -> Result<Residual<()
 /// The derived `Debug` of [`Residual`] as it was, on a mirror type.
 #[derive(Debug)]
 #[allow(dead_code, reason = "the fields are read by the derived Debug")]
+#[cfg(test)]
 enum ResidualMirror<T> {
     Accept,
     Reject,
@@ -789,6 +819,7 @@ enum ResidualMirror<T> {
     Or(Vec<ResidualMirror<T>>),
 }
 
+#[cfg(test)]
 fn residual_mirror<T: Clone>(residual: &Residual<T>) -> ResidualMirror<T> {
     match residual {
         Residual::Accept => ResidualMirror::Accept,
@@ -805,6 +836,7 @@ fn residual_mirror<T: Clone>(residual: &Residual<T>) -> ResidualMirror<T> {
 
 /// A residual of generated shape over `formula`'s operators: constants,
 /// obligations of the right kind and connectives of up to four operands.
+#[cfg(test)]
 fn generated_residual(rng: &mut Rng, depth: u32, formula: &Formula) -> Residual<()> {
     if depth == 0 || rng.next(4) == 0 || formula.operators.is_empty() {
         let occurrences = u64::try_from(formula.operators.len()).expect("small");
@@ -840,6 +872,7 @@ fn generated_residual(rng: &mut Rng, depth: u32, formula: &Formula) -> Residual<
 }
 
 /// A generated change to a member, as a corrupt key would carry.
+#[cfg(test)]
 fn mutate(value: &mut Value, rng: &mut Rng) {
     match value {
         Value::Array(members) if members.len() > 1 => {
@@ -1021,6 +1054,7 @@ fn the_residual_walks_match_the_recursive_bodies_on_generated_inputs() {
 
 /// Take a value apart from a heap stack, since `serde_json`'s own drop
 /// recurses.
+#[cfg(test)]
 fn dismantle(mut value: Value) {
     drop_children(&mut value, |node, out| {
         if let Value::Array(members) = node {
@@ -1236,6 +1270,7 @@ fn a_deep_key_member_reads_on_a_small_stack() {
 }
 
 /// A letter over the bits of `letters` that notes each atom it is asked.
+#[cfg(test)]
 fn recording(asked: &RefCell<Vec<usize>>, letters: u64) -> impl Fn(usize) -> bool + '_ {
     move |atom| {
         asked.borrow_mut().push(atom);
@@ -1244,6 +1279,7 @@ fn recording(asked: &RefCell<Vec<usize>>, letters: u64) -> impl Fn(usize) -> boo
 }
 
 /// The value of a residual with no obligation left.
+#[cfg(test)]
 fn evaluate_recursive<T>(residual: &Residual<T>) -> bool {
     match residual {
         Residual::Accept => true,

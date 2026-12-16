@@ -197,7 +197,7 @@ pub fn retain_model_population_domains(model: &mut fsl_semantics_model::model::s
         .flat_map(|table| {
             table
                 .population_domains()
-                .filter_map(|(ordinal, population, canonical)| {
+                .map(|(ordinal, population, canonical)| {
                     let members = population
                         .member_types
                         .iter()
@@ -207,11 +207,11 @@ pub fn retain_model_population_domains(model: &mut fsl_semantics_model::model::s
                             })
                         })
                         .collect();
-                    Some((
+                    (
                         population.key.clone(),
                         members,
                         filament_checked::construct::population_domain(canonical, ordinal, None),
-                    ))
+                    )
                 })
         })
         .collect();
@@ -256,7 +256,7 @@ pub mod test_support {
     /// Text of a value's `Debug` rendering. `CheckCause` carries no value
     /// equality (its `Debug` is the stack-safe typed-graph rendering), so
     /// tests compare causes through this text.
-    #[cfg(test)]
+    #[cfg(all(test, feature = "test-heavy"))]
     pub(crate) fn debug_text<T: std::fmt::Debug + ?Sized>(value: &T) -> String {
         format!("{value:?}")
     }
@@ -413,11 +413,6 @@ pub use probabilistic::{
     PreconditionSite, ProbabilisticCause, ProbabilisticDeclaration, ProbabilisticFeature,
     QualitativeForm, SchedulerRead, Statement, TimeTypeMismatchReason, WeightOwner,
 };
-pub(crate) use probabilistic::{
-    ActivationDraft, ClaimDraft, ClockPartDraft, EventDraft, FractionDraft, MeasureDraft,
-    PredicateDraft, ProbFormDraft, ProbabilisticModelDraft, ReachDraft, RewardDraft,
-    TemporalFormulaDraft,
-};
 pub use state_model::StateModelRefusal;
 pub use sum_case::{mint_union_member_key, ExhaustivenessObligation, SumCaseCause};
 pub use task_set::{
@@ -437,10 +432,7 @@ pub use refinement::{
     RefinementRefusal, RefinementStepSource, RefinementSupport, RefinementThreadTarget, RowClass,
     RowObservation, StepLabel, UnsupportedFeature,
 };
-pub(crate) use refinement::{
-    FieldRowDraft, HistoryRowDraft, HistoryUpdateDraft, ObjectRowDraft, RefinementDraft, RowDraft,
-    StepRowDraft, StepTargetDraft, UseDraft,
-};
+pub(crate) use refinement::{RefinementDraft, RowDraft, StepTargetDraft};
 pub use terminal::{
     terminal_predicate_site, TerminalClauseDeclaration, TerminalClauseKind, TerminalMode,
     TerminalNode, TerminalRefusal,
@@ -475,7 +467,7 @@ use filament_exact::Identifier;
 use crate::family::FamilyContract;
 use filament_exact::{Cancel, ValueType};
 use filament_semantic_value::node_table::{
-    scoped, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, NodeMap, Seq, ValueMap, With,
+    scoped, DebugTable, DebugWith, Maybe, NodeKeyDebug, NodeList, Seq, ValueMap, With,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_forms::{ClauseKind, Expression, FunctionDeclaration};
@@ -2488,11 +2480,11 @@ impl SourceCheckedGraph {
         let mut claims = std::collections::HashSet::new();
         for relation in relations.iter() {
             if let Some(key) = relation.identity() {
-                self.semantic_graph.remove_finalized(&key);
+                self.semantic_graph.remove_finalized(key);
                 self.occurrences
-                    .retract_last(&key, family::OccurrenceRole::Declaration);
+                    .retract_last(key, family::OccurrenceRole::Declaration);
                 self.occurrences
-                    .retract_last(&key, family::OccurrenceRole::Claim);
+                    .retract_last(key, family::OccurrenceRole::Claim);
             }
             claims.extend(relation.occurrence().cloned());
         }
@@ -3074,7 +3066,7 @@ impl SourceCheckedGraph {
     #[must_use]
     pub fn model_inputs(&self) -> crate::model::observation::ModelSelections<'_> {
         crate::model::observation::ModelSelections::new(
-            &self.checked.model_selections(),
+            self.checked.model_selections(),
             &self.source_packages,
         )
         .with_clock_declaration_table(&self.clock_declaration_table)
@@ -3651,7 +3643,7 @@ impl SourceCheckedGraph {
         let slots = typer.slots();
         Definedness::new(
             parameters.len(),
-            &self.checked.dispatch_tables(),
+            self.checked.dispatch_tables(),
             &self.scope.dispatch_operations,
         )
         .with_source_facts(&self.scope.facts)
@@ -4254,8 +4246,8 @@ impl SourceCheckedGraph {
         filament_semantic_value::catalog::InternalFault,
     > {
         population_domain_key(
-            &self.checked.object_types(),
-            &self.checked.object_nodes(),
+            self.checked.object_types(),
+            self.checked.object_nodes(),
             domain,
         )
     }
@@ -4279,7 +4271,7 @@ impl SourceCheckedGraph {
         &self,
         selection: &OperationSelection,
     ) -> Option<(filament_exact::EffectiveId, &CheckedOperationFrame)> {
-        let context = self.checked.owner_types().get(&selection.object())?.clone();
+        let context = self.checked.owner_types().get(selection.object())?.clone();
         let filament_checked::model::operation::OperationLookup::Declared {
             declaring,
             operation,
@@ -4306,7 +4298,7 @@ impl SourceCheckedGraph {
     /// and neither is more derived than the other (FSpec FR-342
     /// `ambiguous_declaration`).
     pub fn operation_is_ambiguous(&self, selection: &OperationSelection) -> bool {
-        let Some(context) = self.checked.owner_types().get(&selection.object()) else {
+        let Some(context) = self.checked.owner_types().get(selection.object()) else {
             return false;
         };
         matches!(
@@ -4569,13 +4561,13 @@ fn register_protocol_sites(
     for control in checked.controls.controls() {
         if let Some(declaration) = protocol.declarations.get(control.node().index()) {
             type_spans.insert(
-                protocol_site(name, ProtocolSite::Control(&control.path())),
+                protocol_site(name, ProtocolSite::Control(control.path())),
                 declaration.name.span,
             );
             for end in declaration.related.iter().flat_map(|related| &related.ends) {
                 if let Some(span) = protocol_slots::decision_span(end) {
                     site_spans.insert(
-                        protocol_site(name, ProtocolSite::Related(&control.path(), span)),
+                        protocol_site(name, ProtocolSite::Related(control.path(), span)),
                         end.spans.clone(),
                     );
                 }
@@ -4609,7 +4601,7 @@ fn register_protocol_sites(
                 ))
         {
             site_spans.insert(
-                protocol_site(name, ProtocolSite::ControlBody(&control.path())),
+                protocol_site(name, ProtocolSite::ControlBody(control.path())),
                 body.expression.spans.clone(),
             );
         }
@@ -4649,7 +4641,7 @@ fn register_protocol_sites(
         for entry in entries {
             if let Some(span) = protocol_slots::decision_span(entry) {
                 site_spans.insert(
-                    protocol_site(name, ProtocolSite::Decision(&control.path(), span)),
+                    protocol_site(name, ProtocolSite::Decision(control.path(), span)),
                     entry.spans.clone(),
                 );
             }
@@ -4669,7 +4661,7 @@ fn register_protocol_sites(
             site_spans.insert(
                 protocol_site(
                     name,
-                    ProtocolSite::CaseGuard(&control.path(), &case.name.name),
+                    ProtocolSite::CaseGuard(control.path(), &case.name.name),
                 ),
                 case.guard.spans.clone(),
             );

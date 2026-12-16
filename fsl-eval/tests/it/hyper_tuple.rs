@@ -69,7 +69,7 @@ fn fixture_with(operations: Vec<serde_json::Value>, alignment: &str, body: &str)
     let (text, package) = fixture_package(operations, alignment, body);
     let mut checked = check_hyper_clauses(&package);
     let clause = match checked.pop() {
-        Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => (*clause),
+        Some(Ok(CheckedHyper::Behaviours(clause))) if checked.is_empty() => *clause,
         other => panic!("{body}: one checked hyper clause, not {other:?}"),
     };
     let (clause, facts) = clause;

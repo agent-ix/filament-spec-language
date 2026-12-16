@@ -7,7 +7,6 @@ use crate::retention_fixtures::{
 };
 use fsl_replay_settle::settle::settlement::TerminalRecordSettlement;
 use fsl_replay_base::proof_result::*;
-use fsl_replay_settle::TerminalRecord;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::trace;

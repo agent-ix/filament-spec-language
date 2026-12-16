@@ -285,8 +285,7 @@ mod tests {
                 package.checked(),
                 Some(package.clock_declaration_table()),
                 &post,
-                Some(&pre),
-                Some(&reads),
+                PreObservation { pre_objects: Some(&pre), reads: Some(&reads) },
                 &mut meter,
                 &[],
             )
@@ -575,8 +574,7 @@ mod tests {
             graph,
             None,
             &objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             &mut meter,
             graph.dispatch_tables(),
         )
@@ -657,8 +655,7 @@ mod tests {
             graph,
             None,
             &objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             &mut meter,
             graph.dispatch_tables(),
         )
@@ -689,8 +686,7 @@ mod tests {
             graph,
             None,
             &objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             &mut meter,
             graph.dispatch_tables(),
         )
@@ -740,8 +736,7 @@ mod tests {
             graph,
             None,
             &objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             &mut meter,
             graph.dispatch_tables(),
         )
@@ -864,8 +859,7 @@ mod tests {
             graph.checked(),
             None,
             &objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             &mut meter,
             graph.checked().dispatch_tables(),
         )
@@ -1002,8 +996,7 @@ mod tests {
             graph.checked(),
             None,
             &objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             &mut meter,
             graph.checked().dispatch_tables(),
         )
@@ -1255,8 +1248,7 @@ mod tests {
             graph,
             None,
             &objects,
-            None,
-            Some(&reads),
+            PreObservation { pre_objects: None, reads: Some(&reads) },
             &mut meter,
             graph.dispatch_tables(),
         )

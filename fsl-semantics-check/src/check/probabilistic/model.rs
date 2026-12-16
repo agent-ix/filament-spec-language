@@ -86,7 +86,7 @@ pub(crate) struct RewardDraft {
     /// The operand that names the expression in the reward node's identity
     /// (FSpec FR-640-AC-3): the key of the expression node the function body
     /// names, which is keyed by the expression's content, or the text of a
-    /// literal body, which has no node. Set with [`Self::function`].
+    /// literal body, which has no node. Set by `set_function`.
     expression_operand: Option<filament_exact::PathSegment>,
     /// The node of the object type that declares the operation: a `model`
     /// node, or a source object type's own node. Set with [`Self::function`].
@@ -107,26 +107,6 @@ impl RewardDraft {
     /// The source location of the reward expression.
     pub(crate) fn evaluation_location(&self) -> Location {
         site_location(self.declared, Site::Reward)
-    }
-
-    /// The node of the clause function the expression lowers to (FSpec
-    /// FR-640), once lowered.
-    pub(crate) fn function(&self) -> Option<&NodeKey> {
-        self.function.as_ref()
-    }
-
-    /// The operand that carries the expression's content in the reward's
-    /// identity, once lowered: it is the key of an already content-keyed
-    /// node (or a literal's text), so its size does not depend on how deep
-    /// the expression nests and no source position enters it.
-    pub(crate) fn expression_operand(&self) -> Option<&filament_exact::PathSegment> {
-        self.expression_operand.as_ref()
-    }
-
-    /// The node of the object type that declares the reward's operation,
-    /// once lowered.
-    pub(crate) fn declaring_node(&self) -> Option<&NodeKey> {
-        self.declaring_node.as_ref()
     }
 
     /// Record the function node the expression lowered to and the operand
@@ -199,15 +179,6 @@ impl RewardDraft {
         self.body.root()
     }
 
-    /// Source-free checked body used by evaluator model projections.
-    pub(crate) fn evaluator_body(&self) -> &filament_checked::CheckedBody {
-        &self.body
-    }
-
-    /// The evaluation slot count.
-    pub(crate) fn slots(&self) -> usize {
-        self.slots
-    }
 }
 
 /// Every checked `random`, `reward` and `workload` declaration of a package,
@@ -229,17 +200,6 @@ impl ProbabilisticModelDraft {
         &self.random_parameters
     }
 
-    /// The random parameter `parameter` of the operation `operation`.
-    pub(crate) fn random_parameter(
-        &self,
-        operation: &DeclarationKey,
-        parameter: &str,
-    ) -> Option<&CheckedRandomParameter> {
-        self.random_parameters
-            .iter()
-            .find(|random| random.operation().key() == operation && random.parameter() == parameter)
-    }
-
     /// Every reward.
     pub(crate) fn rewards(&self) -> &[RewardDraft] {
         &self.rewards
@@ -248,15 +208,6 @@ impl ProbabilisticModelDraft {
     /// Every checked delay distribution, in declaration order.
     pub(crate) fn delays(&self) -> &[CheckedDelay] {
         &self.delays
-    }
-
-    /// The delay distribution of the operation `operation`: `None` for a free
-    /// delay, an operation with no `delay` declaration (FR-253).
-    pub(crate) fn delay(&self, operation: &DeclarationKey) -> Option<&DelayDistribution> {
-        self.delays
-            .iter()
-            .find(|delay| delay.operation().key() == operation)
-            .map(CheckedDelay::distribution)
     }
 
     /// Every workload.
@@ -279,26 +230,6 @@ impl ProbabilisticModelDraft {
     /// The checked claims, to assemble into a package (FR-498).
     pub(crate) fn claims_mut(&mut self) -> &mut [ClaimDraft] {
         &mut self.claims
-    }
-
-    /// The claim named `name`.
-    pub(crate) fn claim(&self, name: &str) -> Option<&ClaimDraft> {
-        self.claims.iter().find(|claim| claim.name == name)
-    }
-
-    /// Whether the package declares none of the four.
-    pub(crate) fn is_empty(&self) -> bool {
-        self.random_parameters.is_empty()
-            && self.rewards.is_empty()
-            && self.read_rewards.is_empty()
-            && self.workloads.is_empty()
-            && self.delays.is_empty()
-            && self.claims.is_empty()
-    }
-
-    /// The rewards a package read rebuilt, in package order.
-    pub(crate) fn read_rewards(&self) -> &[CheckedReadReward] {
-        &self.read_rewards
     }
 
     /// Every reward, to record the node its function lowered to.
@@ -1359,7 +1290,7 @@ impl Pass<'_, '_> {
         let name = form.operation.name.as_str();
         let Some(source) = self
             .input
-            .time_source(&operation.model(), &operation.key().package)
+            .time_source(operation.model(), &operation.key().package)
             .filter(|source| matches!(source.source, TimeSourceKind::Dense))
         else {
             return self.refuse(ProbabilisticCause::DelayOnUntimedModel {
@@ -1374,7 +1305,7 @@ impl Pass<'_, '_> {
                 span,
             })
         };
-        if self.delays.contains(&operation.key()) {
+        if self.delays.contains(operation.key()) {
             return self
                 .refusals
                 .push(malformed(DelayFault::RepeatedDeclaration, form.span));
@@ -1544,7 +1475,7 @@ impl Pass<'_, '_> {
                     continue;
                 }
             };
-            if weighted.contains(&operation.key()) {
+            if weighted.contains(operation.key()) {
                 refusals.extend(weight.err());
                 refusals.push(refusal(ProbabilisticCause::DuplicateWeight {
                     workload: workload.to_owned(),

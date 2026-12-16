@@ -173,7 +173,8 @@ fn native_key_projection_keeps_original_registration_rest_and_memory_fields() {
                 .iter()
                 .find(|entry| {
                     entry["key"]["template"] == registration.template()
-                        && entry["key"]["ordinal"] == registration.ordinal().to_string()
+                        && entry["key"]["ordinal"].as_str()
+                            == Some(registration.ordinal().to_string().as_str())
                 })
                 .expect("each native registration has its full key and state");
             let status = match registration.status() {

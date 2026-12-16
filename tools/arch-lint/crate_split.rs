@@ -22,7 +22,7 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    rc::Rc,
 };
 
 use arch_lint::{
@@ -443,7 +443,7 @@ struct Source {
     relative: PathBuf,
     module: Vec<String>,
     lines: usize,
-    parsed: Arc<syn::File>,
+    parsed: Rc<syn::File>,
 }
 
 #[implements("FR-059-AC-19")]
@@ -471,7 +471,7 @@ fn read_sources(src: &Path) -> Result<Vec<Source>> {
             _ => {
                 let text = fs::read_to_string(&file).map_err(|error| Error::io(&file, error))?;
                 let parsed = syn::parse_file(&text)
-                    .map(Arc::new)
+                    .map(Rc::new)
                     .map_err(|error| Error::source_parse(&file, error))?;
                 (text, parsed)
             }
@@ -1102,20 +1102,20 @@ fn analyse(root: &Path, policy: &Policy) -> Result<Counts> {
             continue;
         };
         let parsed = &source.parsed;
-        let excluded = cfg_test_lines(&parsed);
+        let excluded = cfg_test_lines(parsed);
         let mut scan = Collector::new(&source.module).with_known(&known);
-        AliasScan(&mut scan).visit_file(&parsed);
+        AliasScan(&mut scan).visit_file(parsed);
         let mut defs = DefCollector {
             module: &source.module,
             excluded: &excluded,
             imports: std::rc::Rc::new(scan.aliases),
             defs: Vec::new(),
         };
-        defs.visit_file(&parsed);
+        defs.visit_file(parsed);
         all_defs.extend(defs.defs);
         for reference in Collector::new(&source.module)
             .with_known(&known)
-            .read(&parsed)
+            .read(parsed)
         {
             if excluded.contains(&reference.line) {
                 continue;

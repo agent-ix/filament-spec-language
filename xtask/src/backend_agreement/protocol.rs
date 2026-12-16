@@ -78,7 +78,7 @@ pub(super) fn recheck_protocol(
     }
     let package = item.checked.package();
     let key = &item.claim.item.claim;
-    let Some(clause) = package
+    let Some(_clause) = package
         .checked()
         .temporal_clauses()
         .iter()
@@ -118,7 +118,7 @@ pub(super) fn recheck_protocol(
             emit: limits.spine.package.emit(),
         },
     };
-    let system = match ModelSystem::new(simulation.clone()) {
+    let _system = match ModelSystem::new(simulation.clone()) {
         Ok(system) => system,
         Err(failure) => return from_refusal(&ReplayRefusal::Admission(failure)),
     };

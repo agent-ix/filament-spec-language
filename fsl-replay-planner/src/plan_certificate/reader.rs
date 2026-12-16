@@ -33,7 +33,7 @@ use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::{AtomStop, ModelLetters};
 use fsl_eval::simulation::model::{read_clause, ClauseReading, PreparedClauseLetters};
 use fsl_eval::simulation::model::{ModelSimState, ModelSystem, NoClaimInstances};
-use fsl_eval::simulation::{ConflictingIdentity, NotSimulated};
+use fsl_eval::simulation::NotSimulated;
 use fsl_eval::temporal::AtomReading;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::CheckedSynthesis;
@@ -41,7 +41,7 @@ use fsl_semantics::model::state::StateObject;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
-use num_traits::{CheckedMul, One};
+use num_traits::One;
 
 use super::types::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanRules, PlanStep, PlanView,
@@ -772,29 +772,26 @@ impl<'a> CheckedPlanReader<'a> {
                 return None;
             }
             let value = Value::Reference(reference.clone());
-            if let Some(handle) = shape.receiver_union() {
-                let (_, case) = shape
-                    .receiver_cases()
-                    .iter()
-                    .find(|(ty, _)| ty == operation.declaring())?;
-                let CompositeShape::Union(members) = self
-                    .facts
-                    .scope()
-                    .types()
-                    .composite(handle.clone())?
-                    .shape()
-                else {
-                    return None;
-                };
-                let member = members
-                    .iter()
-                    .find(|member| member.identifier() == case.as_str())?
-                    .member()?
-                    .clone();
-                Some(UnionValue::from_admitted(member, vec![value]))
-            } else {
+            let handle = shape.receiver_union()?;
+            let (_, case) = shape
+                .receiver_cases()
+                .iter()
+                .find(|(ty, _)| ty == operation.declaring())?;
+            let CompositeShape::Union(members) = self
+                .facts
+                .scope()
+                .types()
+                .composite(handle.clone())?
+                .shape()
+            else {
                 return None;
-            }
+            };
+            let member = members
+                .iter()
+                .find(|member| member.identifier() == case.as_str())?
+                .member()?
+                .clone();
+            Some(UnionValue::from_admitted(member, vec![value]))
         } else {
             if step.receiver().is_some() {
                 return None;
@@ -1990,12 +1987,12 @@ impl PlanRules for CheckedPlanReader<'_> {
         let Some(index) = plan.steps.len().checked_sub(1) else {
             return Ok(None);
         };
-        let Some(summand) = fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&cost).cloned() else {
+        let Some(summand) = fsl_replay_base::plan_certificate::types::vocabulary::retained_value(cost).cloned() else {
             self.fault
                 .get_or_insert_with(|| "an exact step cost lost its admitted payload".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
         };
-        if index > 0 && fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&total).is_none() {
+        if index > 0 && fsl_replay_base::plan_certificate::types::vocabulary::retained_value(total).is_none() {
             self.fault
                 .get_or_insert_with(|| "a typed step total lost its admitted payload".to_owned());
             return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
@@ -2007,7 +2004,7 @@ impl PlanRules for CheckedPlanReader<'_> {
             .unwrap_or(ValueType::Integer);
         let added = collections::sum_exact(
             &value_type,
-            fsl_replay_base::plan_certificate::types::vocabulary::retained_value(&total).cloned(),
+            fsl_replay_base::plan_certificate::types::vocabulary::retained_value(total).cloned(),
             summand,
             &mut self.system.evaluation_meter(),
         );

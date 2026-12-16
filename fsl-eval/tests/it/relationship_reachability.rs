@@ -117,13 +117,14 @@ fn declared_end(role: &str, multiplicity: Option<Multiplicity>) -> DeclaredEnd {
 fn orders_package(shape: Shape, declarations: &str) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let relationship = |relationship_key, direction, source: DeclaredEnd, target: DeclaredEnd| {
-        DomainPackageRecord::Relationship(RelationshipRecord {
-            key: relationship_key,
-            declared_at: None,
+        DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+            relationship_key,
+            None,
             source,
             target,
             direction,
-        })
+            false,
+        ))
     };
     let records = vec![
         object_type("Order", &[]),

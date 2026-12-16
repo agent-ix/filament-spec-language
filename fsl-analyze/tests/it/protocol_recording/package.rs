@@ -351,7 +351,7 @@ fn package_metadata_baseline_charges_exact_work_and_storage_before_storage_denia
                 "stage_limit_exceeded/work-budget-exceeded: "
             );
             let failure = refusal.native_join().unwrap();
-            let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
+            let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
                 panic!("metadata storage denial must retain the selected row refusal");
             };
             assert_eq!(row.denied(), Some(denied));
@@ -450,7 +450,7 @@ fn package_metadata_work_denial_preserves_admitted_prefix() {
                 "stage_limit_exceeded/work-budget-exceeded: "
             );
             let failure = refusal.native_join().unwrap();
-            let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
+            let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
                 panic!("metadata work denial must retain the selected row refusal");
             };
             assert_eq!(row.denied(), Some(denied));
@@ -543,7 +543,7 @@ fn repeat_metadata_charges_continue_precharged_allowance() {
                 "stage_limit_exceeded/work-budget-exceeded: "
             );
             let failure = refusal.native_join().unwrap();
-            let fsl_package_base::NativeJoinFailure::Rows(row) = failure.native() else {
+            let fsl_package_base::NativeJoinCause::Rows(row) = failure.native() else {
                 panic!("repeat metadata denial must retain the selected row refusal");
             };
             assert_eq!(row.denied(), Some(denied));

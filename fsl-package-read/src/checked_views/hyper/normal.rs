@@ -301,6 +301,7 @@ fn segments<'a>(
     Ok(bytes)
 }
 
+#[implements("FR-940-AC-84")]
 fn combine(
     tag: Vec<u8>,
     children: Vec<Encoded>,
@@ -760,10 +761,12 @@ fn expression(
                 &mut values,
                 tag,
                 count,
-                associative,
-                symmetric,
-                model_read,
-                opaque,
+                FinishShape {
+                    associative,
+                    symmetric,
+                    model_read,
+                    opaque,
+                },
                 budget,
                 claim,
             )?,
@@ -775,17 +778,29 @@ fn expression(
     values.pop().ok_or_else(|| malformed(claim))
 }
 
-fn finish_work(
-    values: &mut Vec<Encoded>,
-    tag: Vec<u8>,
-    count: usize,
+/// Flags governing the normal form of one completed child group.
+struct FinishShape {
     associative: bool,
     symmetric: bool,
     model_read: bool,
     opaque: bool,
+}
+
+#[implements("FR-940-AC-84")]
+fn finish_work(
+    values: &mut Vec<Encoded>,
+    tag: Vec<u8>,
+    count: usize,
+    shape: FinishShape,
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
 ) -> Result<(), BareClauseRefusal> {
+    let FinishShape {
+        associative,
+        symmetric,
+        model_read,
+        opaque,
+    } = shape;
     let from = values
         .len()
         .checked_sub(count)

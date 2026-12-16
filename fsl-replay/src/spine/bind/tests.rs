@@ -11,7 +11,6 @@ use ix_trace_rs::trace;
 use filament_contract_model::{CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError, CheckedScalarOperandRange};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::{location::ExpressionOwner as BodyOrigin, provenance::OccurrenceKey};
-use fsl_package::CheckedPackage;
 use fsl_foundation::Code;
 use fsl_package_base::wire_id::WireGraph;
 use crate::spine::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
@@ -905,8 +904,6 @@ fn tc_1053_step_5_binder_operand_is_not_an_argument() {
 #[trace("TC-1053", "FR-367-AC-4")]
 #[test]
 fn tc_1053_step_3_foreign_model_selection_equals_runs() {
-    use fsl_model_intake::package_input;
-
     let base = include_str!("../../../../tests/fixtures/spine-model.semantic-ir.json");
     let first = base.as_bytes().to_vec();
     let second = base
@@ -1019,8 +1016,6 @@ fn node_unit(
     items: &[i64],
 ) -> (Unit, ObjectEnvironment, filament_exact::ObjectReference) {
     use crate::graph_fixture::{domain_document, PACKAGE};
-    use fsl_model_intake::package_input;
-
     use filament_semantic_value::object_closure::ObjectClosure;
 
     let document = domain_document();

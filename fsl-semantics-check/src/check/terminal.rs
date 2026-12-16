@@ -16,7 +16,6 @@
 //! invariant's does.
 
 use crate::check::Edge;
-use std::collections::BTreeMap;
 
 use filament_exact::{EffectiveId, NodeKey, ValueType};
 use filament_semantic_value::provenance::OccurrenceKey;

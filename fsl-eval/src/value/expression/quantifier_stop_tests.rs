@@ -53,13 +53,13 @@ fn source_and_package_stops(clause: &str, body: &str) -> Vec<(String, String)> {
     )
     .expect("the package reads");
     let identities = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
     .expect("identity rows");
     let equality = fsl_package::equality_witness(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )

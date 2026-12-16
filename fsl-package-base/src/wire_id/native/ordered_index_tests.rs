@@ -28,21 +28,20 @@ fn original_graph() -> (Vec<CheckedNodeId>, WireGraph) {
     (ids, graph)
 }
 
+type InverseIndexRows = (HashMap<NodeKey, u64>, Vec<(NodeKey, u64)>);
+
 fn insert_originals(
     keys: &[NodeKey],
     budget: &mut NativeJoinBudget,
     cancel: &Cancel,
-) -> Result<
-    (HashMap<NodeKey, u64>, Vec<(NodeKey, u64)>),
-    NativeWireGraphError<CheckedTraversalBudgetError>,
-> {
+) -> Result<InverseIndexRows, NativeWireGraphError<CheckedTraversalBudgetError>> {
     insert_with(keys, &mut CheckedNativeTraversalBudget::new(budget, cancel))
 }
 
 fn insert_with<B: CheckedTraversalBudget>(
     keys: &[NodeKey],
     budget: &mut B,
-) -> Result<(HashMap<NodeKey, u64>, Vec<(NodeKey, u64)>), NativeWireGraphError<B::Error>> {
+) -> Result<InverseIndexRows, NativeWireGraphError<B::Error>> {
     let mut index = HashMap::new();
     let mut ordered = Vec::new();
     let mut owner = Native { budget };

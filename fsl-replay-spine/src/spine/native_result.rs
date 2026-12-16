@@ -53,54 +53,125 @@ pub use temporal::{
 };
 
 /// Why a clause-run report could not be written as a canonical document.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 pub enum NativeRunResultError {
     /// A composed disposition does not satisfy the shared reader's contract.
-    #[error("invalid composed disposition: {0}")]
-    Disposition(#[from] NativeRunReadError),
+    Disposition(Box<NativeRunReadError>),
     /// The report's settlement basis and witness disagree.
-    #[error("basis and witness presence disagree")]
     BasisWitness,
     /// A verdict has no decisive or closed settlement, or a non-verdict has one.
-    #[error("basis and disposition disagree")]
     BasisDisposition,
     /// A separating witness did not have the record its family assigns.
-    #[error("invalid separating witness: {0}")]
-    Witness(#[from] crate::result::CauseCodecError),
+    Witness(crate::result::CauseCodecError),
     /// A temporal violation's report holds no observed counterexample at its
     /// position (FR-330 Outputs), or one of the other refutation kind.
-    #[error("a temporal violation needs its observed counterexample at its position")]
     Counterexample,
     /// A carried model witness needs the actual request's expansion ceiling.
-    #[error("a model counterexample requires its actual model selection")]
     ModelSelectionRequired,
     /// A body-walk failure reached a boundary that only reads occurrence metadata.
-    #[error("unexpected body-walk attribution at a metadata boundary: {}", .0.reason)]
     SourceAttributionInvariant(Box<super::PackageAtomAttributionFailure>),
     /// A temporal report's basis is not its verdict's FR-266 Temporal row.
-    #[error("temporal basis disagrees with its verdict")]
     TemporalBasis,
     /// The finite-window result's correction relation is refused (FR-526).
-    #[error("the correction relation is refused: {0}")]
-    Correction(#[from] super::CorrectionRefusal),
+    Correction(super::CorrectionRefusal),
     /// The report's progress ledger has no document form.
-    #[error("cannot write the progress ledger: {0}")]
     Ledger(LocatedReason),
     /// An item refusal names a code the catalog does not define.
-    #[error("unknown catalog code `{0}`")]
     UnknownCatalogCode(String),
     /// The typed report could not be represented as JSON.
-    #[error("cannot serialize clause-run result: {0}")]
-    Json(#[from] serde_json::Error),
+    Json(serde_json::Error),
     /// The canonical reader refused a producer document.
-    #[error("cannot read clause-run result for canonical encoding: {0}")]
-    Read(#[from] filament_canonical::ReadError),
+    Read(filament_canonical::ReadError),
     /// The canonical encoder could not write the report.
-    #[error("cannot encode clause-run result canonically: {0}")]
-    Canonical(#[from] filament_canonical::Error),
+    Canonical(filament_canonical::Error),
     /// A semantic-incomplete result has not reached its owner-funded field boundary.
-    #[error("semantic-incomplete projection has not been admitted by its owner: {0:?}")]
     IncompleteProjection(fsl_foundation::semantic_incomplete::IncompleteProjectionState),
+}
+
+impl core::fmt::Display for NativeRunResultError {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Disposition(error) => write!(f, "invalid composed disposition: {error}"),
+            Self::BasisWitness => f.write_str("basis and witness presence disagree"),
+            Self::BasisDisposition => f.write_str("basis and disposition disagree"),
+            Self::Witness(error) => write!(f, "invalid separating witness: {error}"),
+            Self::Counterexample => f.write_str(
+                "a temporal violation needs its observed counterexample at its position",
+            ),
+            Self::ModelSelectionRequired => {
+                f.write_str("a model counterexample requires its actual model selection")
+            }
+            Self::SourceAttributionInvariant(error) => write!(
+                f,
+                "unexpected body-walk attribution at a metadata boundary: {}",
+                error.reason,
+            ),
+            Self::TemporalBasis => f.write_str("temporal basis disagrees with its verdict"),
+            Self::Correction(error) => write!(f, "the correction relation is refused: {error}"),
+            Self::Ledger(error) => write!(f, "cannot write the progress ledger: {error}"),
+            Self::UnknownCatalogCode(code) => write!(f, "unknown catalog code `{code}`"),
+            Self::Json(error) => write!(f, "cannot serialize clause-run result: {error}"),
+            Self::Read(error) => write!(
+                f,
+                "cannot read clause-run result for canonical encoding: {error}",
+            ),
+            Self::Canonical(error) => write!(f, "cannot encode clause-run result canonically: {error}"),
+            Self::IncompleteProjection(state) => write!(
+                f,
+                "semantic-incomplete projection has not been admitted by its owner: {state:?}",
+            ),
+        }
+    }
+}
+
+impl core::error::Error for NativeRunResultError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        match self {
+            Self::Disposition(error) => Some(error.as_ref()),
+            Self::Witness(error) => Some(error),
+            Self::Correction(error) => Some(error),
+            Self::Json(error) => Some(error),
+            Self::Read(error) => Some(error),
+            Self::Canonical(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<NativeRunReadError> for NativeRunResultError {
+    fn from(error: NativeRunReadError) -> Self {
+        Self::Disposition(Box::new(error))
+    }
+}
+
+impl From<crate::result::CauseCodecError> for NativeRunResultError {
+    fn from(error: crate::result::CauseCodecError) -> Self {
+        Self::Witness(error)
+    }
+}
+
+impl From<super::CorrectionRefusal> for NativeRunResultError {
+    fn from(error: super::CorrectionRefusal) -> Self {
+        Self::Correction(error)
+    }
+}
+
+impl From<serde_json::Error> for NativeRunResultError {
+    fn from(error: serde_json::Error) -> Self {
+        Self::Json(error)
+    }
+}
+
+impl From<filament_canonical::ReadError> for NativeRunResultError {
+    fn from(error: filament_canonical::ReadError) -> Self {
+        Self::Read(error)
+    }
+}
+
+impl From<filament_canonical::Error> for NativeRunResultError {
+    fn from(error: filament_canonical::Error) -> Self {
+        Self::Canonical(error)
+    }
 }
 
 /// A refused `native-run-result/2` read, with the failing wire member named.
@@ -3495,6 +3566,39 @@ mod admitted_fault_result_tests {
                 .filter(|key| key.as_str() == "internal_fault")
                 .count(),
             1
+        );
+    }
+}
+
+#[cfg(test)]
+mod disposition_source_tests {
+    use super::{NativeRunReadError, NativeRunResultError};
+    use ix_trace_rs::trace;
+
+    // The conversion must retain the bounded reader's original typed denial;
+    // this supplements the actual read controls for FR-535-AC-3.
+    #[test]
+    #[trace("FR-535-AC-3")]
+    fn disposition_conversion_preserves_concrete_working_bound_source() {
+        let result = NativeRunResultError::from(NativeRunReadError::WorkingBytes {
+            bound: 11,
+            required: 29,
+        });
+        let source = core::error::Error::source(&result)
+            .expect("the disposition refusal retains its original reader error");
+        let original = source
+            .downcast_ref::<NativeRunReadError>()
+            .expect("the immediate source is the concrete reader error");
+        assert!(matches!(
+            original,
+            NativeRunReadError::WorkingBytes {
+                bound: 11,
+                required: 29,
+            }
+        ));
+        assert_eq!(
+            result.to_string(),
+            "invalid composed disposition: native run result needs 29 working bytes, over the bound of 11"
         );
     }
 }

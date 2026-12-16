@@ -720,12 +720,3 @@ fn unwritten_constraint(constraint: &CheckedClockConstraint) -> Option<Unwritten
         .contains(&ClockSlotRef::Family)
         .then_some(UnwrittenTimedMember::QuantifiedClause)
 }
-
-impl UrgencyFacts {
-    pub(super) fn when(
-        span: Span,
-        alternatives: Vec<crate::check::source_facts::PredicateFacts>,
-    ) -> Self {
-        Self::new(span, alternatives)
-    }
-}

@@ -118,7 +118,7 @@ use reference_codec::ReferenceHelper;
 use replay_model_input::PackageWindowEvaluation;
 use result::runtime_value_path_json;
 use witness::FrameOperation;
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 use fsl_replay_base::test_support;
 
 #[cfg(feature = "filament-extraction")]

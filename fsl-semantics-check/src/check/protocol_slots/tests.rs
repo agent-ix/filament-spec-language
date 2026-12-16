@@ -161,7 +161,7 @@ impl std::ops::Deref for AnchorRefusal {
 }
 
 fn terminal(graph: &SourceCheckedGraph) -> &CheckedTerminalMember {
-    &graph
+    graph
         .checked()
         .protocol("Fill")
         .expect("the checked protocol")
@@ -861,7 +861,7 @@ const CHATTER: &str = "protocol Chatter using p over (k: M::Node) on origin {\n\
 #[test]
 fn the_reference_protocols_check_with_their_edges() {
     use filament_checked::construct;
-    use filament_checked::model::protocol::{CausalEdge, EdgeKind, Port, PortRef};
+    use filament_checked::model::protocol::{EdgeKind, Port};
     let port = |node, port| construct::protocol_port(node, port);
 
     let fill_text = fill(ORIGIN, "");

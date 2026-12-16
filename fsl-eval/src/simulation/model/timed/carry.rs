@@ -115,13 +115,13 @@ impl TimedSystem<'_, '_> {
     pub(super) fn matched(
         &self,
         receiver: &ObjectReference,
-        state: &ModelSimState,
-        post: &ModelSimState,
+        states: TimedTransitionStates<'_, '_>,
         resets: &mut Vec<(usize, Rational)>,
         carries: &mut Vec<(usize, usize)>,
         (before, after): (&Layout, &Layout),
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<(), ExpansionStop> {
+        let TimedTransitionStates { state, post } = states;
         if policy.is_none() && self.has_nested_banks() {
             let cancel = self
                 .system
@@ -134,8 +134,7 @@ impl TimedSystem<'_, '_> {
                 |policy| {
                     self.matched(
                         receiver,
-                        state,
-                        post,
+                        TimedTransitionStates { state, post },
                         resets,
                         carries,
                         (before, after),

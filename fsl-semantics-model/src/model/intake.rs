@@ -54,7 +54,7 @@ use crate::model::domain_package::{
     ValueBoundRecord, ValueTypeRef, VariantRecord,
 };
 use crate::model::normalize::{ModelRefusal, ModelRefusalCause, Refusals};
-use crate::model::refusal::{IntakeLimit, MemberPath, MemberRoot};
+use crate::model::refusal::{IntakeLimit, MemberPath, MemberRoot, MemberSegment};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
 use filament_checked::model::domain_package::OperationEffect;
@@ -207,8 +207,8 @@ mod numbers;
 mod options;
 mod package;
 mod unit;
-pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub(crate) use numbers::{first_inexact_number, out_of_range_number};
+pub use numbers::{number_lexeme_inexactness, parse_neutral_document};
 pub use package::{DuplicatePackageIdentity, ModelPackageInput};
 pub use unit::SelectedModelsParts;
 pub use unit::{
@@ -3293,6 +3293,7 @@ fn read_connection(
             multiplicity: Some(target_multiplicity),
         },
         direction,
+        composite: false,
     })
 }
 
@@ -3398,6 +3399,10 @@ fn read_relationship(
             ));
         }
     };
+    let composite = relationship
+        .get("composite")
+        .and_then(Value::as_bool)
+        .ok_or_else(|| ctx.malformed_in("composite", "missing or not a Boolean"))?;
     Ok(RelationshipRecord {
         key: declaration_key(package, node),
         declared_at: Some(DeclaredSlot {
@@ -3407,6 +3412,7 @@ fn read_relationship(
         source,
         target,
         direction,
+        composite,
     })
 }
 
@@ -5063,13 +5069,19 @@ enum DocumentNode<'a> {
     Population(&'a Value, usize, String),
 }
 
+fn document_node_label<'a, 'value>(node: &'a DocumentNode<'value>) -> &'a str {
+    match node {
+        DocumentNode::Type(_, _, label) | DocumentNode::Population(_, _, label) => label,
+    }
+}
+
 /// Reads an admitted Semantic IR 2.0.0 document's `types[]` and
 /// `populations[]` into [`DomainPackageRecord`]s under `package_identity`.
 /// Reads every node -- ascending by its own declaration key -- and collects
 /// every refusal rather than stopping at the first (FR-154,
 /// `model-complete.md`:74-83): `Ok` only when every node read cleanly,
 /// `Err` with every node's refusal, in that same ascending order, otherwise.
-#[implements("FR-056-AC-2", "FR-260-AC-1")]
+#[implements("FR-056-AC-2", "FR-260-AC-1", "FR-260-AC-3")]
 pub fn read_records(
     package_identity: &str,
     document: &ModelPackageDocument,
@@ -5097,7 +5109,7 @@ pub fn read_records(
     "FSpec-FR-208-AC-4",
     "FSpec-FR-208-AC-12"
 )]
-#[implements("FR-056-AC-5")]
+#[implements("FR-056-AC-5", "FR-260-AC-3")]
 pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
@@ -5108,8 +5120,9 @@ pub fn read_domain_package(
     }
     let mut intake_refusals = Vec::new();
     let semantic = document.semantic.as_ref();
-    let (records, reader_refusals) =
+    let (records, reader_refusals, type_positions) =
         read_nodes_partial(&selection.identity, &document.tree, semantic, true);
+    let reader_clean = reader_refusals.is_empty();
     let mut reported = std::collections::BTreeSet::new();
     let mut reader_stopping_refusals = semantic_ir_preflight(&document.tree, &records);
     for refusal in reader_refusals {
@@ -5139,6 +5152,12 @@ pub fn read_domain_package(
     let reader_stopping_refusals = unique_reader_stopping;
     if !reader_stopping_refusals.is_empty() {
         return Err(reader_stopping_refusals);
+    }
+    if reader_clean {
+        if let Some(refusal) = validate_composite_cycles(&document.tree, &records, &type_positions)
+        {
+            return Err(vec![refusal]);
+        }
     }
     sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let refused_nodes: std::collections::BTreeSet<String> = intake_refusals
@@ -5490,6 +5509,11 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
         {
             true
         }
+        ModelRefusalCause::IntakeMalformedDeclaration { member, .. }
+            if is_inline_relationship_composite_member(member) =>
+        {
+            true
+        }
         ModelRefusalCause::UnsupportedDeclarationForm { what, .. }
             if what == PERSISTENCE_INTERFACE_SUPERTYPES.as_str()
                 || what == NAMESPACE_SUPERTYPES.as_str() =>
@@ -5525,6 +5549,391 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
     }
 }
 
+/// The inline relationship ownership flag is a member-schema edge: identify
+/// its exact typed path without parsing the human-readable refusal spelling.
+#[ix_trace_rs::string_edge]
+fn is_inline_relationship_composite_member(member: &MemberPath) -> bool {
+    member.root() == MemberRoot::TypeDefinition
+        && matches!(
+            member.segments(),
+            [
+                MemberSegment::Name(array),
+                MemberSegment::Index(_),
+                MemberSegment::Name(field),
+            ] if array == "relationships" && field == "composite"
+        )
+}
+
+#[derive(Clone, Copy)]
+struct CompositeEdge {
+    owner: usize,
+    target: usize,
+    record: usize,
+    next: usize,
+}
+
+#[derive(Clone, Copy)]
+struct CompositeFrame {
+    vertex: usize,
+    next_edge: usize,
+}
+
+fn allocation_refusal(requested: usize, detail: &'static str) -> ModelRefusal {
+    ModelRefusal {
+        code: Code::ResourceExhausted,
+        cause: ModelRefusalCause::AllocationFailed { requested },
+        detail: detail.to_owned(),
+    }
+}
+
+fn checked_buffer_bytes<T>(count: usize) -> Result<usize, ModelRefusal> {
+    count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(|| allocation_refusal(usize::MAX, "composite cycle validation size overflow"))
+}
+
+fn reserve_composite<T>(buffer: &mut Vec<T>, count: usize) -> Result<(), ModelRefusal> {
+    let bytes = checked_buffer_bytes::<T>(count)?;
+    buffer.try_reserve_exact(count).map_err(|_| {
+        allocation_refusal(
+            bytes,
+            "composite cycle validation could not reserve graph storage",
+        )
+    })
+}
+
+fn checked_cycle_detail_size<'a>(
+    locus_bytes: usize,
+    prefix_bytes: usize,
+    identity_bytes: impl IntoIterator<Item = usize>,
+) -> Option<usize> {
+    let mut bytes = locus_bytes.checked_add(prefix_bytes)?;
+    for (index, identity_len) in identity_bytes.into_iter().enumerate() {
+        if index > 0 {
+            bytes = bytes.checked_add(" -> ".len())?;
+        }
+        bytes = bytes.checked_add(identity_len)?;
+    }
+    Some(bytes)
+}
+
+#[implements("FR-260-AC-3")]
+fn validate_composite_cycles(
+    document: &Value,
+    records: &[DomainPackageRecord],
+    type_positions: &HashMap<String, usize>,
+) -> Option<ModelRefusal> {
+    let types = document.get("types")?.as_array()?;
+    // Duplicate type identities remain owned by the existing conflicting
+    // binding admission boundary. The identity index is ambiguous in that
+    // case, so do not assign a composite edge to another raw declaration.
+    if type_positions.len() != types.len() {
+        return None;
+    }
+    let edge_count = records.iter().try_fold(0usize, |count, record| {
+        let is_edge = matches!(record, DomainPackageRecord::Relationship(value) if value.composite && value.declared_at.is_some());
+        if is_edge { count.checked_add(1) } else { Some(count) }
+    });
+    let Some(edge_count) = edge_count else {
+        return Some(allocation_refusal(
+            usize::MAX,
+            "composite edge count overflow",
+        ));
+    };
+    if edge_count == 0 {
+        return None;
+    }
+
+    let mut heads = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut heads, types.len()) {
+        return Some(refusal);
+    }
+    heads.resize(types.len(), usize::MAX);
+    let mut edges = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut edges, edge_count) {
+        return Some(refusal);
+    }
+    for (record_index, record) in records.iter().enumerate().rev() {
+        let DomainPackageRecord::Relationship(relationship) = record else {
+            continue;
+        };
+        if !relationship.composite {
+            continue;
+        }
+        let Some(slot) = relationship.declared_at.as_ref() else {
+            continue;
+        };
+        let (Some(&owner), Some(&target)) = (
+            type_positions.get(&slot.owner.node),
+            type_positions.get(&relationship.target.type_identity.node),
+        ) else {
+            // Reference admission owns missing endpoints; this path is only
+            // reachable for malformed internal records, which are not an edge.
+            continue;
+        };
+        let next = heads[owner];
+        edges.push(CompositeEdge {
+            owner,
+            target,
+            record: record_index,
+            next,
+        });
+        heads[owner] = edges.len() - 1;
+    }
+
+    let mut colors = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut colors, types.len()) {
+        return Some(refusal);
+    }
+    colors.resize(types.len(), 0u8);
+    let mut stack = Vec::new();
+    if let Err(refusal) = reserve_composite(&mut stack, types.len()) {
+        return Some(refusal);
+    }
+
+    for root in 0..types.len() {
+        if colors[root] != 0 {
+            continue;
+        }
+        colors[root] = 1;
+        stack.push(CompositeFrame {
+            vertex: root,
+            next_edge: heads[root],
+        });
+        while let Some(frame) = stack.last_mut() {
+            if frame.next_edge == usize::MAX {
+                colors[frame.vertex] = 2;
+                stack.pop();
+                continue;
+            }
+            let edge_index = frame.next_edge;
+            let edge = edges[edge_index];
+            frame.next_edge = edge.next;
+            match colors[edge.target] {
+                0 => {
+                    colors[edge.target] = 1;
+                    stack.push(CompositeFrame {
+                        vertex: edge.target,
+                        next_edge: heads[edge.target],
+                    });
+                }
+                1 => {
+                    let cycle_start = stack
+                        .iter()
+                        .position(|active| active.vertex == edge.target)
+                        .expect("on-path composite vertex is on the DFS stack");
+                    return Some(composite_cycle_refusal(
+                        types,
+                        records,
+                        &stack,
+                        cycle_start,
+                        edge,
+                    ));
+                }
+                _ => {}
+            }
+        }
+    }
+    None
+}
+
+fn composite_cycle_refusal(
+    types: &[Value],
+    records: &[DomainPackageRecord],
+    stack: &[CompositeFrame],
+    cycle_start: usize,
+    closing_edge: CompositeEdge,
+) -> ModelRefusal {
+    let DomainPackageRecord::Relationship(relationship) = &records[closing_edge.record] else {
+        unreachable!("composite edge refers to a relationship record");
+    };
+    let slot = relationship
+        .declared_at
+        .as_ref()
+        .expect("composite inline edge retains its declaration slot");
+    let type_position = closing_edge.owner;
+    let raw_relationship = types[type_position]
+        .get("relationships")
+        .and_then(Value::as_array)
+        .and_then(|values| values.get(slot.index))
+        .expect("the typed declaration slot identifies the original relationship");
+    let locus = format!("$.types[{type_position}].relationships[{}]", slot.index);
+    let prefix = ": composite cycle: ";
+    let identity = |position: usize| {
+        types[position]
+            .get("identity")
+            .and_then(Value::as_str)
+            .expect("admitted type has an identity")
+    };
+    let cycle_len = stack.len() - cycle_start + 1;
+    let identity_bytes = stack[cycle_start..]
+        .iter()
+        .map(|frame| identity(frame.vertex).len())
+        .chain(std::iter::once(identity(closing_edge.target).len()));
+    let Some(detail_len) = checked_cycle_detail_size(locus.len(), prefix.len(), identity_bytes)
+    else {
+        return allocation_refusal(usize::MAX, "composite cycle diagnostic size overflow");
+    };
+    let mut detail = String::new();
+    if detail.try_reserve_exact(detail_len).is_err() {
+        return allocation_refusal(
+            detail_len,
+            "composite cycle diagnostic could not be reserved",
+        );
+    }
+    detail.push_str(&locus);
+    detail.push_str(prefix);
+    for offset in 0..cycle_len {
+        if offset > 0 {
+            detail.push_str(" -> ");
+        }
+        let position = if offset + 1 == cycle_len {
+            closing_edge.target
+        } else {
+            stack[cycle_start + offset].vertex
+        };
+        detail.push_str(identity(position));
+    }
+    debug_assert_eq!(detail.len(), detail_len);
+    let member = MemberPath::type_definition()
+        .name("relationships")
+        .index(slot.index)
+        .name("targetEnd")
+        .name("type");
+    let (artifact, span) = node_span(raw_relationship);
+    malformed_declaration(
+        node_identity_label(raw_relationship, &locus),
+        artifact,
+        span,
+        member,
+        detail,
+    )
+}
+
+#[cfg(test)]
+mod composite_cycle_size_tests {
+    use super::{checked_cycle_detail_size, DomainPackageRecord, ModelPackageDocument};
+    use ix_trace_rs::trace;
+
+    fn cycle_document(edges: &[(usize, usize, bool)], type_count: usize) -> ModelPackageDocument {
+        let package = "test/composite";
+        let mut relationships = vec![Vec::new(); type_count];
+        for (ordinal, (owner, target, composite)) in edges.iter().enumerate() {
+            relationships[*owner].push(serde_json::json!({
+                "category": "structural",
+                "composite": composite,
+                "direction": "source-to-target",
+                "identity": format!("ix://{package}/relationship/C{owner}-has{ordinal}-C{target}"),
+                "origin": {"generated": {
+                    "generatorIdentity": "ix://test/composite/generator",
+                    "generatorVersion": "1.0.0",
+                    "inputIdentities": ["ix://test/composite/generator"],
+                }},
+                "sourceEnd": {
+                    "role": "has",
+                    "type": format!("ix://{package}/C{owner}"),
+                    "multiplicity": {"lower": 0, "ordered": false, "unique": false},
+                },
+                "targetEnd": {
+                    "role": "part_of",
+                    "type": format!("ix://{package}/C{target}"),
+                    "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": false},
+                },
+            }));
+        }
+        let types = (0..type_count)
+            .map(|position| {
+                serde_json::json!({
+                    "identity": format!("ix://{package}/C{position}"),
+                    "displayName": "C",
+                    "kind": {"module": package, "name": "object_type"},
+                    "roles": [],
+                    "origin": {"generated": {
+                        "generatorIdentity": "ix://test/composite/generator",
+                        "generatorVersion": "1.0.0",
+                        "inputIdentities": ["ix://test/composite/generator"],
+                    }},
+                    "constraints": [],
+                    "extensions": [],
+                    "unknownPolicy": "reject",
+                    "supertypes": [],
+                    "fields": [],
+                    "operations": [],
+                    "relationships": relationships[position],
+                })
+            })
+            .collect::<Vec<_>>();
+        ModelPackageDocument::from_value(serde_json::json!({
+            "contractVersion": "2.0.0",
+            "canonicalization": {"algorithm": "rfc8785-v1"},
+            "source": {
+                "identity": "ix://test/composite/spec",
+                "version": "1.0.0",
+                "dialect": "spec-bundle",
+            },
+            "package": {
+                "identity": package,
+                "version": "1.0.0",
+                "mappingVersions": [],
+                "profileVersions": [],
+            },
+            "occurrences": [],
+            "extensions": [],
+            "constructs": [{
+                "kind": {"module": package, "name": "object_type"},
+                "moduleVersion": "1.0.0",
+                "construct": {
+                    "identity": "none",
+                    "shape": "record",
+                    "members": {},
+                    "meaning": super::meaning::OBJECT_TYPE,
+                },
+            }],
+            "types": types,
+        }))
+    }
+
+    #[trace("FR-260-AC-3")]
+    #[test]
+    fn cycle_detail_size_checks_every_addition() {
+        assert_eq!(checked_cycle_detail_size(1, 2, [3, 4]), Some(14));
+        assert_eq!(checked_cycle_detail_size(usize::MAX, 1, []), None);
+        assert_eq!(checked_cycle_detail_size(0, 0, [usize::MAX, 1]), None);
+    }
+
+    #[trace("FR-260-AC-3")]
+    #[test]
+    fn the_typed_record_retains_ordinary_and_composite_bits() {
+        let ordinary = cycle_document(
+            &[(0, 1, false), (1, 2, false), (2, 3, false), (3, 0, false)],
+            4,
+        );
+        let records = super::read_records("test/composite", &ordinary).unwrap();
+        let bits: Vec<_> = records
+            .iter()
+            .filter_map(|record| match record {
+                DomainPackageRecord::Relationship(link) => Some(link.composite),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bits, [false, false, false, false]);
+
+        let mixed = cycle_document(
+            &[(0, 1, true), (1, 2, false), (2, 3, true), (3, 0, true)],
+            4,
+        );
+        let records = super::read_records("test/composite", &mixed).unwrap();
+        let bits: Vec<_> = records
+            .iter()
+            .filter_map(|record| match record {
+                DomainPackageRecord::Relationship(link) => Some(link.composite),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bits, [true, false, true, true]);
+    }
+}
+
 /// Validate the typed semantic relationships FR-208 requires before a
 /// package can enter normalization. This is deliberately separate from the
 /// recoverable declaration reader: invalid typed bindings stop intake, while
@@ -5533,6 +5942,35 @@ fn is_reader_stopping_semantic_refusal(refusal: &ModelRefusal, document: &Value)
 fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> Vec<ModelRefusal> {
     let mut refusals = Vec::new();
     let record_for = |node: &str| records.iter().find(|record| record.key().node == node);
+    let mut first_record_is_package_shell = HashMap::new();
+    let classification_index_bytes = records
+        .len()
+        .checked_mul(std::mem::size_of::<(&str, bool)>())
+        .unwrap_or(usize::MAX);
+    if classification_index_bytes == usize::MAX {
+        return vec![allocation_refusal(
+            classification_index_bytes,
+            "semantic preflight could not reserve record classification index",
+        )];
+    }
+    if first_record_is_package_shell
+        .try_reserve(records.len())
+        .is_err()
+    {
+        return vec![allocation_refusal(
+            classification_index_bytes,
+            "semantic preflight could not reserve record classification index",
+        )];
+    }
+    for record in records {
+        let is_package_shell = matches!(
+            record,
+            DomainPackageRecord::Namespace(_) | DomainPackageRecord::PersistenceInterface(_)
+        );
+        first_record_is_package_shell
+            .entry(record.key().node.as_str())
+            .or_insert(is_package_shell);
+    }
     let construct_meanings = meaning_index(document).ok();
     let type_meanings: HashMap<&str, &str> = document
         .get("types")
@@ -5559,7 +5997,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             .enumerate()
             .find(|(_, value)| value.get("identity").and_then(Value::as_str) == Some(node))
     };
-
     // A clause and an operation share the owning type's member namespace.
     // Preserve that collision at the raw-document admission boundary, where
     // its precise clause locus is still available.
@@ -5614,7 +6051,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             }
         }
     }
-
     // FR-154 relationship ends target object or process declarations. A
     // value type, relationship, or other declaration is not an endpoint;
     // absent package-local types remain the missing-name refusals collected
@@ -5661,24 +6097,25 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             }
         }
     }
-
     for record in records {
         match record {
             DomainPackageRecord::ObjectType(object) => {
-                if let Some((position, value)) = type_value_at(&object.key.node) {
-                    for (index, supertype) in object.supertypes.iter().enumerate() {
-                        if !matches!(
-                            record_for(&supertype.node),
-                            Some(DomainPackageRecord::ObjectType(_))
-                        ) {
-                            refusals.push(malformed_member(
-                                value,
-                                &format!("$.types[{position}]"),
-                                format!("TypeDefinition.supertypes[{index}]")
-                                    .parse()
-                                    .expect("member path is valid"),
-                                "supertypes: an object type must inherit an object type",
-                            ));
+                if !object.supertypes.is_empty() {
+                    if let Some((position, value)) = type_value_at(&object.key.node) {
+                        for (index, supertype) in object.supertypes.iter().enumerate() {
+                            if !matches!(
+                                record_for(&supertype.node),
+                                Some(DomainPackageRecord::ObjectType(_))
+                            ) {
+                                refusals.push(malformed_member(
+                                    value,
+                                    &format!("$.types[{position}]"),
+                                    format!("TypeDefinition.supertypes[{index}]")
+                                        .parse()
+                                        .expect("member path is valid"),
+                                    "supertypes: an object type must inherit an object type",
+                                ));
+                            }
                         }
                     }
                 }
@@ -5871,7 +6308,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             _ => {}
         }
     }
-
     for (position, type_value) in document
         .get("types")
         .and_then(Value::as_array)
@@ -5882,14 +6318,9 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
         if type_value
             .get("identity")
             .and_then(Value::as_str)
-            .and_then(record_for)
-            .is_some_and(|record| {
-                matches!(
-                    record,
-                    DomainPackageRecord::Namespace(_)
-                        | DomainPackageRecord::PersistenceInterface(_)
-                )
-            })
+            .and_then(|identity| first_record_is_package_shell.get(identity))
+            .copied()
+            .unwrap_or(false)
             && type_value
                 .get("supertypes")
                 .and_then(Value::as_array)
@@ -5953,6 +6384,44 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
 mod semantic_ir_preflight_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-208-AC-7", "FSpec-FR-208-AC-8")]
+    #[test]
+    fn preflight_shell_classification_uses_the_first_record_for_a_node() {
+        let package = "test/preflight";
+        let node = "ix://test/preflight/Node";
+        let document = serde_json::json!({
+            "types": [{"identity": node, "supertypes": ["ix://test/preflight/Parent"]}]
+        });
+        let scalar = DomainPackageRecord::ScalarType(ScalarTypeRecord {
+            key: declaration_key(package, node),
+            domain: ScalarValueDomain::Native(NativeValueType::Integer),
+        });
+        let namespace = DomainPackageRecord::Namespace(NamespaceRecord {
+            key: declaration_key(package, node),
+            members: Vec::new(),
+            vocabulary: Vec::new(),
+        });
+        let persistence_interface =
+            DomainPackageRecord::PersistenceInterface(PersistenceInterfaceRecord {
+                key: declaration_key(package, node),
+                persists: Vec::new(),
+            });
+
+        for shell in [namespace, persistence_interface] {
+            let first_non_shell =
+                semantic_ir_preflight(&document, &[scalar.clone(), shell.clone()]);
+            assert!(first_non_shell.is_empty(), "{first_non_shell:?}");
+
+            let first_shell = semantic_ir_preflight(&document, &[shell, scalar.clone()]);
+            assert_eq!(first_shell.len(), 1, "{first_shell:?}");
+            assert!(matches!(
+                &first_shell[0].cause,
+                ModelRefusalCause::UnsupportedDeclarationForm { member, .. }
+                    if member.to_string() == "TypeDefinition.supertypes"
+            ));
+        }
+    }
 
     #[trace("FSpec-FR-154-AC-10")]
     #[test]
@@ -6082,14 +6551,20 @@ fn read_nodes(
     read_nodes_with_semantic(package_identity, document, None)
 }
 
+#[implements("FR-260-AC-3")]
 fn read_nodes_with_semantic(
     package_identity: &str,
     document: &Value,
     semantic: Option<&SemanticReadIndex>,
 ) -> Result<Vec<DomainPackageRecord>, Vec<ModelRefusal>> {
-    let (records, refusals) = read_nodes_partial(package_identity, document, semantic, true);
+    let (records, refusals, type_positions) =
+        read_nodes_partial(package_identity, document, semantic, true);
     if refusals.is_empty() {
-        Ok(records)
+        if let Some(refusal) = validate_composite_cycles(document, &records, &type_positions) {
+            Err(vec![refusal])
+        } else {
+            Ok(records)
+        }
     } else {
         Err(refusals)
     }
@@ -6100,10 +6575,14 @@ fn read_nodes_partial(
     document: &Value,
     semantic: Option<&SemanticReadIndex>,
     resolve_frames: bool,
-) -> (Vec<DomainPackageRecord>, Vec<ModelRefusal>) {
+) -> (
+    Vec<DomainPackageRecord>,
+    Vec<ModelRefusal>,
+    HashMap<String, usize>,
+) {
     let meanings = match meaning_index(document) {
         Ok(meanings) => meanings,
-        Err(refusal) => return (Vec::new(), vec![refusal]),
+        Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
     };
     let shapes = shape_index(document);
     // `agent-ix-semantic-ir`'s own `IR_MEMBERS` requires `types` present and
@@ -6114,11 +6593,12 @@ fn read_nodes_partial(
         return (
             Vec::new(),
             vec![root.malformed_in("types", "missing or not an array")],
+            HashMap::new(),
         );
     };
     let populations = match root.array_field("populations") {
         Ok(populations) => populations,
-        Err(refusal) => return (Vec::new(), vec![refusal]),
+        Err(refusal) => return (Vec::new(), vec![refusal], HashMap::new()),
     };
 
     // Each type identity -> the meaning its `kind` resolves to, for the
@@ -6197,14 +6677,7 @@ fn read_nodes_partial(
         let label = node_identity_label(population, &at);
         nodes.push(DocumentNode::Population(population, position, label));
     }
-    nodes.sort_by(|a, b| {
-        let label = |node: &DocumentNode<'_>| match node {
-            DocumentNode::Type(_, _, label) | DocumentNode::Population(_, _, label) => {
-                label.clone()
-            }
-        };
-        label(a).cmp(&label(b))
-    });
+    nodes.sort_by(|a, b| document_node_label(a).cmp(document_node_label(b)));
 
     let mut records = Vec::new();
     let mut refusals = unresolved_package_references(package_identity, document);
@@ -6299,7 +6772,7 @@ fn read_nodes_partial(
     if refusals.is_empty() && resolve_frames {
         resolve_pending_frames(package_identity, &pending, &mut records, &mut refusals);
     }
-    (records, refusals)
+    (records, refusals, type_reader.type_positions)
 }
 
 #[implements("FSpec-FR-208-AC-5", "FR-056-AC-5", "FSpec-FR-154-AC-41")]
@@ -7937,6 +8410,7 @@ mod tests {
                 source: end("A"),
                 target: end("B"),
                 direction: RelationshipDirection::SourceToTarget,
+                composite: false,
             })
         };
         let frame = PendingFrame {

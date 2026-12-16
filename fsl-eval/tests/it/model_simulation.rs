@@ -492,7 +492,7 @@ fn request<'a>(
             normalization: ModelNormalizationLimits::default(),
             observation: ObservationLimits::default(),
             expansion: ExpansionLimits { max_candidates },
-            meter: meter,
+            meter,
             emit: fsl_package::EmitLimits::fixture(),
         },
     }

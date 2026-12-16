@@ -36,7 +36,7 @@ pub(super) enum Verdict {
     Vacuous(&'static str),
     /// A rejected certificate, a replay disagreement, a failed or stopped
     /// run, an invalid request or no record at all. No row accepts it.
-    Broken(#[expect(dead_code, reason = "read through Debug in failures")] String),
+    Broken(String),
 }
 
 /// A cause as its `Debug` rendering, payload included: a limit stop names

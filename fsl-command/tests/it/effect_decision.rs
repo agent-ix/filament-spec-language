@@ -262,6 +262,102 @@ fn receipt_binding_preserves_actual_source_outcome_and_model_truth() {
 }
 
 #[test]
+#[trace("FR-1046-AC-1", "FR-1046-AC-3", "FR-1046-AC-12")]
+fn caller_grant_controls_the_mock_effect_without_changing_the_fsl_verdict() {
+    struct Grant {
+        operation: &'static str,
+        receiver: &'static str,
+    }
+
+    fn apply(decision: &Value, grant: Option<&Grant>, counter: &mut u32) -> Option<Value> {
+        let grant = grant?;
+        let receiver = &decision["receiver"];
+        if decision["type"] != "protocol-recommendation"
+            || decision["operation"] != grant.operation
+            || receiver["type"] != "reference"
+            || receiver["identity"] != grant.receiver
+            || !decision["arguments"].as_array().is_some_and(Vec::is_empty)
+        {
+            return None;
+        }
+        *counter += 1;
+        Some(json!({
+            "contract_version": "filament.effect-decision/v1",
+            "decision": decision,
+            "authority_grant": {"operation": grant.operation, "receiver": grant.receiver},
+            "idempotency_key": "mock-increment",
+            "effect_request": {"operation": grant.operation, "receiver": receiver},
+            "transport_receipt": {"counter": *counter},
+            "lineage": {},
+        }))
+    }
+
+    fn has_effect_claim(value: &Value) -> bool {
+        match value {
+            Value::Object(fields) => {
+                [
+                    "effect",
+                    "authority_grant",
+                    "effect_request",
+                    "effect_observation",
+                    "transport_receipt",
+                ]
+                .iter()
+                .any(|name| fields.contains_key(*name))
+                    || fields.values().any(has_effect_claim)
+            }
+            Value::Array(items) => items.iter().any(has_effect_claim),
+            _ => false,
+        }
+    }
+
+    let mut fixture = Fixture::new();
+    let decision = &fixture.receipt["decision"];
+    let grant = Grant {
+        operation: r#"{"node":"ix://test/counter/Counter/inc","package":"test/counter"}"#,
+        receiver: "636f756e746572",
+    };
+    let mut counter = 7;
+    assert!(apply(decision, None, &mut counter).is_none());
+    let wrong_scope = Grant {
+        receiver: "6f74686572",
+        ..grant
+    };
+    assert!(apply(decision, Some(&wrong_scope), &mut counter).is_none());
+    assert_eq!(counter, 7);
+    let unselected = fixture.run();
+    assert_eq!(unselected.exit, fixture.baseline.exit);
+    assert_eq!(unselected.bytes, fixture.baseline.bytes);
+    assert!(!has_effect_claim(&unselected.document));
+
+    let receipt = apply(decision, Some(&grant), &mut counter).expect("grant covers this call");
+    assert_eq!(counter, 8);
+    assert_eq!(receipt["transport_receipt"]["counter"], counter);
+    fixture.select("caller-effect", &receipt);
+    let bound = fixture.run();
+    assert_eq!(bound.exit, fixture.baseline.exit);
+    assert_eq!(bound.bytes, fixture.baseline.bytes);
+    assert_eq!(counter, 8);
+
+    let other = Fixture::with_input(
+        &SOURCE.replace("recommend Advise", "recommend OtherAdvice"),
+        MODEL,
+    );
+    let other_decision = &other.receipt["decision"];
+    assert_ne!(other_decision["node"], receipt["decision"]["node"]);
+    let mut other_counter = 0;
+    let other_receipt = apply(other_decision, Some(&grant), &mut other_counter)
+        .expect("the same effect grant covers the other recommendation");
+    fixture.case.write(
+        "caller-effect.json",
+        &canonical_json::encode(&other_receipt).unwrap(),
+    );
+    let outcome = fixture.run();
+    refused(&outcome, "invalid-value", "wrong-decision", "/decision");
+    assert!(outcome.document["items"][0].get("counterexample").is_none());
+}
+
+#[test]
 #[trace("FR-620-AC-17", "FR-620-AC-22")]
 fn derived_protocol_model_subject_items_do_not_require_caller_invocation() {
     for item_kind in [

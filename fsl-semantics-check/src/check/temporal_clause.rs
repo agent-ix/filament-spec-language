@@ -1519,7 +1519,7 @@ fn is_reachable_invariant<P: PropertyProvision>(
     provision.work(Some(operand.index()))?;
     Ok(matches!(
         nodes.get(operand.index()),
-        Some(FormulaNode::Holds { .. })
+        Some(FormulaNode::Holds)
     ))
 }
 
@@ -1563,8 +1563,8 @@ fn in_safety_fragment_with_provision<P: PropertyProvision>(
         let here = negated.get(index).copied().unwrap_or(false);
         let (admitted, first, second) = match node {
             FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
-            | FormulaNode::Aggregate { .. }
+            | FormulaNode::Holds
+            | FormulaNode::Aggregate
             | FormulaNode::And(..)
             | FormulaNode::Or(..) => (true, here, here),
             FormulaNode::Not(_) | FormulaNode::Implies(..) => (true, !here, here),
@@ -2268,8 +2268,8 @@ pub(crate) fn package_horizon(nodes: &[FormulaNode]) -> Result<u64, PackageClaus
     let rows = nodes.iter().enumerate().filter_map(|(index, node)| {
         let (operands, interval) = match node {
             FormulaNode::Constant(_)
-            | FormulaNode::Holds { .. }
-            | FormulaNode::Aggregate { .. } => return None,
+            | FormulaNode::Holds
+            | FormulaNode::Aggregate => return None,
             FormulaNode::Not(operand) => (vec![operand.index()], None),
             FormulaNode::And(left, right)
             | FormulaNode::Or(left, right)

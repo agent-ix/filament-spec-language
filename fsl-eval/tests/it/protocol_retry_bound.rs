@@ -597,7 +597,7 @@ fn package_route_resolves_authored_root_and_refuses_unknown_protocol_targets() {
         filament_semantic_value::fairness::FairnessGranularity::Whole,
     );
     let actual = package
-        .fairness_set_with_targets(&[], &[root.clone()])
+        .fairness_set_with_targets(&[], std::slice::from_ref(&root))
         .unwrap();
     let expected = source.fairness_set_with_targets(&[], &[root]).unwrap();
     assert_eq!(
@@ -823,7 +823,7 @@ fn complete_fixture_graph(
     const MAX_STATES: usize = 16_384;
     const MAX_KEY_BYTES: usize = 32 * 1024 * 1024;
     let mut states: Vec<ReachedState<Sc>> = Vec::new();
-    let mut known = BTreeMap::new();
+    let mut known = fsl_eval::simulation::StateKeyMap::default();
     let mut key_bytes = 0;
     for state in system.try_initial().expect("initial states settle") {
         let key = system

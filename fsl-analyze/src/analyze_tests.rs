@@ -48,9 +48,11 @@ mod tests {
         let mut looked_up = Vec::new();
         let mut owner = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
         let document = analyze_document_routed_with_conformance(
-            &mut records,
-            &counterexamples,
-            &Default::default(),
+            RoutedRecordViews {
+                records: &mut records,
+                counterexamples: &counterexamples,
+                routes: &Default::default(),
+            },
             Default::default(),
             &Default::default(),
             &Default::default(),
@@ -115,9 +117,11 @@ mod tests {
         let (mut records, counterexamples, _, mut precomputed) =
             split_records_over_retaining_with_precomputed(vec![record], None);
         let document = analyze_document_routed_with_precomputed(
-            &mut records,
-            &counterexamples,
-            &Default::default(),
+            RoutedRecordViews {
+                records: &mut records,
+                counterexamples: &counterexamples,
+                routes: &Default::default(),
+            },
             &mut precomputed,
             Default::default(),
             &Default::default(),
@@ -157,9 +161,11 @@ mod tests {
             let (mut records, counterexamples, _, mut precomputed) =
                 split_records_over_retaining_with_precomputed(vec![record], None);
             let returned = analyze_document_routed_with_precomputed(
-                &mut records,
-                &counterexamples,
-                &Default::default(),
+                RoutedRecordViews {
+                    records: &mut records,
+                    counterexamples: &counterexamples,
+                    routes: &Default::default(),
+                },
                 &mut precomputed,
                 Default::default(),
                 &Default::default(),
@@ -880,9 +886,11 @@ mod tests {
         };
         let mut records = [*settled];
         let document = analyze_document_routed_with_conformance(
-            &mut records,
-            &[],
-            &std::collections::BTreeMap::new(),
+            RoutedRecordViews {
+                records: &mut records,
+                counterexamples: &[],
+                routes: &std::collections::BTreeMap::new(),
+            },
             std::collections::BTreeMap::new(),
             &shared,
             &std::collections::BTreeMap::new(),
@@ -960,9 +968,11 @@ mod tests {
             },
         );
         let document = analyze_document_routed_with_conformance(
-            &mut [terminal],
-            &[],
-            &std::collections::BTreeMap::new(),
+            RoutedRecordViews {
+                records: &mut [terminal],
+                counterexamples: &[],
+                routes: &std::collections::BTreeMap::new(),
+            },
             [(index, output)].into_iter().collect(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
@@ -1003,9 +1013,11 @@ mod tests {
             },
         );
         let document = analyze_document_routed_with_conformance(
-            &mut [terminal],
-            &[],
-            &std::collections::BTreeMap::new(),
+            RoutedRecordViews {
+                records: &mut [terminal],
+                counterexamples: &[],
+                routes: &std::collections::BTreeMap::new(),
+            },
             std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),
             &std::collections::BTreeMap::new(),

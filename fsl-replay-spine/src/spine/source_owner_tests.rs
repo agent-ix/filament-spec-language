@@ -242,8 +242,7 @@ fn identical_bytes_from_a_second_operation_on_the_same_checked_graph_are_refused
         &Cancel::new(),
     );
     let error = result
-        .err()
-        .expect("second operation replaced the original emission");
+        .expect_err("second operation replaced the original emission");
     assert!(matches!(
         *refusal_or_fault(error).expect("typed refusal"),
         CompileRefusal::Emit(EmitRefusal::SourceUseContextChanged, _)
@@ -260,8 +259,7 @@ fn a_second_emission_with_a_consistent_writer_receipt_is_refused() {
         &Cancel::new(),
     );
     let failure = result
-        .err()
-        .expect("swapped emission cannot stand for the original source");
+        .expect_err("swapped emission cannot stand for the original source");
     assert!(matches!(
         *refusal_or_fault(failure).expect("typed refusal"),
         CompileRefusal::Emit(EmitRefusal::SourceUseContextChanged, _)

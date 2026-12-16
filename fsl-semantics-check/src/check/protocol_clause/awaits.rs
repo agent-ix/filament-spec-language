@@ -17,6 +17,8 @@ use filament_checked::construct;
 use filament_checked::model::protocol::{CheckedAwait, ProtocolNodeId};
 use filament_checked::model::temporal::TemporalProfile;
 
+type CheckedAwaits = Result<(Vec<CheckedAwait>, Vec<Span>), Vec<(Span, SemanticCheckRefusal)>>;
+
 /// The profile selections an `await` reads: the selected protocol
 /// profile's identity, which an awaited-form refusal names, and whether the
 /// unit selects any `temporal_profile`.
@@ -38,7 +40,7 @@ pub(crate) struct Selections<'a> {
 pub(super) fn check(
     protocol: &ProtocolDeclarationForm,
     selections: Selections<'_>,
-) -> Result<(Vec<CheckedAwait>, Vec<Span>), Vec<(Span, SemanticCheckRefusal)>> {
+) -> CheckedAwaits {
     let mut checked = Vec::with_capacity(protocol.awaits.len());
     let mut spans = Vec::with_capacity(protocol.awaits.len());
     let mut refusals = Vec::new();

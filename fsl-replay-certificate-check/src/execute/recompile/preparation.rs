@@ -5,7 +5,6 @@ use super::*;
 use crate::request::decoder::{
     decoded_dependency, measured_encoded_bytes_with, validate_wire_target, ReplayRequestWire,
 };
-use fsl_replay_base::identity::DefinitionSourceRefExt as _;
 use fsl_replay_base::limits::spine_limits::StageLimitsExt as _;
 use fsl_replay_base::request::package;
 use fsl_replay_base::target::{ReplayEntry, ReplayTarget, TargetMember};

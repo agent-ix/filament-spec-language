@@ -985,7 +985,7 @@ fn aggregate_atoms_are_checked_and_admitted() {
     assert_eq!(bounded.horizon(), Some(2));
     assert!(matches!(
         bounded.formula().nodes().get(1),
-        Some(FormulaNode::Aggregate { .. })
+        Some(FormulaNode::Aggregate)
     ));
 }
 

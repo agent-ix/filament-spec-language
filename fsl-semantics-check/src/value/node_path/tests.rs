@@ -153,15 +153,16 @@ fn a_clock_place_is_its_template_ordinal() {
     }
 }
 
-/// FSL FR-850, FR-940: a timed root is `[alias, Timed]`, its repeats told
-/// apart by ordinal.
+/// FSL FR-850, FR-940: a timed root is named by its model's package identity.
 #[test]
-fn a_timed_root_is_alias_and_timed() {
-    for ordinal in [0, 1] {
-        let built = node_key("p", timed_root_path("M").unwrap(), ordinal).unwrap();
-        assert_eq!(built, texts("p", &["M", "Timed"], ordinal));
-    }
-    assert_eq!(timed_root_name("M"), ["M".to_owned(), "Timed".to_owned()]);
+fn a_timed_root_is_model_identity_and_timed() {
+    let model = "test/config";
+    let built = node_key("p", timed_root_path(model).unwrap(), 0).unwrap();
+    assert_eq!(built, texts("p", &["M_test_u2F_config", "Timed"], 0));
+    assert_eq!(
+        timed_root_name(model).unwrap(),
+        ["M_test_u2F_config".to_owned(), "Timed".to_owned()]
+    );
 }
 
 /// FSpec FR-441: a union member is its union's path with the member last.

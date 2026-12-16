@@ -522,7 +522,7 @@ fn verify(
         .clone();
     poll(cancel)?;
     Ok((
-        ExactProbabilityCertificateCheck::Accepted(ExactProbabilityAcceptance {
+        ExactProbabilityCertificateCheck::Accepted(Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             value,
             side: ProbabilityBoundSide::AtLeast,
@@ -532,7 +532,7 @@ fn verify(
             document: Some(bytes.into()),
             bound: Some(super::super::super::SubsystemBoundKind::Lower.into()),
             policy: Vec::new(),
-        }),
+        })),
         initial,
     ))
 }

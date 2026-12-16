@@ -2864,7 +2864,7 @@ mod tests {
                 .unwrap()
                 .downcast_ref::<fsl_package_base::NativeJoinFailure>()
                 .unwrap();
-            let fsl_package_base::NativeJoinFailure::Rows(original) = original.native() else {
+            let fsl_package_base::NativeJoinCause::Rows(original) = original.native() else {
                 panic!("original row source");
             };
             assert_eq!(original.denied(), Some(denied));
