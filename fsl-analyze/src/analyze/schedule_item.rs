@@ -32,7 +32,7 @@ use crate::schedulability::{self, manifest, ScheduleLimits};
 #[derive(Debug)]
 pub(crate) struct ClosedFormReport {
     /// The value FR-248's map settled the outcome as.
-    pub(crate) value: TerminalValue,
+    pub(crate) terminal: fsl_replay::TerminalRecord,
     /// EN-7's outcome, with its evidence.
     pub(crate) outcome: ClosedFormOutcome,
     /// FSpec FR-419's `schedulability-miss` counterexample of a miss.
@@ -76,6 +76,7 @@ pub(super) fn schedule_item<'a>(
     };
     Some(subject_item(
         request_index,
+        claim.clone(),
         subject,
         CheckedSchedule::from_checked(package, claim).ok(),
         name,
@@ -106,8 +107,10 @@ pub(super) fn refused_item<'a>(
 /// task set's time unit is `unit`. Both routes build their item here, so a
 /// task set settles identically from the source's checked rows and from a
 /// package's admitted rows.
+#[implements("FR-289-AC-3", "FR-248-AC-6")]
 pub(super) fn subject_item<'a>(
     request_index: RequestIndex,
+    expected: OccurrenceKey,
     subject: ScheduleSubject,
     admitted: Option<CheckedSchedule>,
     name: String,
@@ -137,31 +140,37 @@ pub(super) fn subject_item<'a>(
             let outcome =
                 schedulability::analyze(&subject, &ScheduleLimits { max_demand_points }, cancel);
             let miss = miss_wire(&name, &unit, &subject, &outcome);
-            let (value, outcome) = match settle_analyzed(schedule, outcome, output_owner, cancel) {
+            let checked = schedule.settle(outcome, cancel);
+            let (terminal, outcome) = match fsl_replay::settle::closed_form_terminal(
+                request_index, fsl_foundation::BackendId::new(manifest::BACKEND_ID),
+                &expected, checked, output_owner,
+            ) {
                 Ok(pair) => pair,
-                Err(ClosedFormRetentionError::OutputAdmission { original, failure }) => {
+                Err(fsl_replay::settle::ClosedFormTerminalRefusal::Retention(original, failure)) => {
+                    let (value, _, _) = original.into_parts();
+                    let original = match stopped_outcome(value) {
+                        Ok(original) => original,
+                        Err(terminal) => return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
+                            subject: Box::new(subject), terminal, miss,
+                            accounting: Box::new(accounting),
+                        }),
+                    };
                     return Err(super::AnalyzeRefusal::ClosedFormRetention {
                         subject: Box::new(subject),
-                        original,
+                        original: Box::new(original),
                         miss,
                         accounting: Box::new(accounting),
                         failure,
                     })
                 }
-                Err(ClosedFormRetentionError::UnexpectedTerminal(terminal)) => {
-                    return Err(super::AnalyzeRefusal::ClosedFormRetentionInvariant {
-                        subject: Box::new(subject),
-                        terminal,
-                        miss,
-                        accounting: Box::new(accounting),
-                    })
-                }
+                Err(fsl_replay::settle::ClosedFormTerminalRefusal::ForeignClaim(original)) =>
+                    return Err(super::AnalyzeRefusal::ClosedFormClaim(Box::new(original))),
             };
             super::accounting::update(&mut accounting, |record| {
-                super::settlement::accounting::value_stop(record, &value)
+                super::settlement::accounting::value_stop(record, terminal.value())
             });
             Ok(EngineReport::ClosedForm(Box::new(ClosedFormReport {
-                value,
+                terminal,
                 outcome,
                 miss,
             }))
@@ -175,6 +184,7 @@ pub(super) fn subject_item<'a>(
 /// checker's own settlement over the subject it admitted for the claim, so
 /// this code writes no certification (FR-248-AC-6).
 #[implements("FR-248-AC-1", "FR-248-AC-2", "FR-248-AC-3", "FSpec-FR-331-AC-87")]
+#[cfg(test)]
 pub(super) fn settle_analyzed(
     schedule: &CheckedSchedule,
     outcome: fsl_replay::ClosedFormOutcome,

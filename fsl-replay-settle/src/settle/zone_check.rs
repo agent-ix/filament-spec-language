@@ -150,15 +150,33 @@ impl ZoneCheckRecord {
         self.counterexample
     }
 
-    /// Retain the identical terminal value for output, preserving the original on refusal.
+    /// Retain the terminal under this checked record's own settlement owner.
+    /// A terminal value extracted by a caller is not accepted as evidence.
     #[implements("FSpec-FR-331-AC-87")]
-    pub fn try_split_for_retention(
+    #[implements("FR-289-AC-3")]
+    pub fn retain_terminal(
         mut self: Box<Self>,
+        request_index: fsl_foundation::RequestIndex,
+        backend: fsl_foundation::BackendId,
         owner: &mut OutputAdmission,
-    ) -> Result<(Box<Self>, TerminalValue), (Box<Self>, OutputAdmissionFailure)> {
+    ) -> Result<(Box<Self>, crate::TerminalRecord), (Box<Self>, OutputAdmissionFailure)> {
         match self.value.try_split_for_retention(owner) {
             Ok((native, terminal)) => {
                 self.value = native;
+                let terminal = if matches!(terminal.native_value(), TerminalValue::Refuted)
+                    && self.counterexample.is_none()
+                {
+                    crate::TerminalRecord::failed(request_index, backend)
+                } else if matches!(terminal.native_value(), TerminalValue::Refuted) {
+                    crate::settling::checked_record_value(request_index, backend, terminal)
+                } else {
+                    crate::settling::settled_record(
+                        request_index,
+                        backend,
+                        terminal,
+                        crate::settling::SettledEvidence::default(),
+                    )
+                };
                 Ok((self, terminal))
             }
             Err((original, failure)) => {

@@ -166,7 +166,7 @@ impl OutcomeAccounting {
     }
 
     #[doc(hidden)]
-    pub fn from_terminal(record: &TerminalRecord) -> Self {
+    pub fn from_terminal<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
         Self {
             core: ItemAccounting::from_terminal(record).map(Some),
             original_recording: None,
@@ -176,7 +176,9 @@ impl OutcomeAccounting {
 
     #[implements("FR-621-AC-37", "FR-226-AC-6", "FSpec-FR-331-AC-87")]
     #[doc(hidden)]
-    pub fn from_admitted_terminal(record: &TerminalRecord) -> Self {
+    pub fn from_admitted_terminal<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
+    ) -> Self {
         Self {
             core: ItemAccounting::from_admitted_terminal(record).map(Some),
             original_recording: None,
@@ -187,7 +189,7 @@ impl OutcomeAccounting {
     #[doc(hidden)]
     pub fn from_graph(
         index: RequestIndex,
-        record: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord,
+        record: &crate::model_check::graph_settle::StateGraphRecord,
     ) -> Self {
         let core = (|| {
             let mut core = ItemAccounting::new(index, AccountingSettlement::Result)?;

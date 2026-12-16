@@ -1699,12 +1699,12 @@ fn a_later_instance_violated_earlier_does_not_displace_the_first() {
     .expect("the outcome settles");
     assert!(
         matches!(
-            record.value,
+            record.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
                 fsl_replay::DisagreementCause::Verdicts { .. }
             ))
         ),
         "{:?}",
-        record.value
+        record.value()
     );
 }

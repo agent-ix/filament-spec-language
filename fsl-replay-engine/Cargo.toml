@@ -14,6 +14,7 @@ test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 bench-counters = []
 
 [dependencies]
+fsl-route = { path = "../fsl-route" }
 fsl-replay-base = { workspace = true }
 fsl-replay-spine = { workspace = true, features = ["fsl-package"] }
 fsl-replay-certificate-check = { workspace = true }
@@ -37,6 +38,7 @@ filament-canonical = { workspace = true, features = ["serde_json"] }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 thiserror = "2.0.20"
+sha2 = "0.10.9"
 jsonschema = { version = "0.17.1", default-features = false, features = ["draft202012"] }
 num-bigint = "0.4.8"
 num-integer = "0.1.47"

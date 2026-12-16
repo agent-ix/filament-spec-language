@@ -675,7 +675,7 @@ pub(super) fn model_counterexample(
 ) {
     let (at, interval, built) = match &disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
-            (*at, super::temporal::step_interval(clause), true)
+            (*at, fsl_replay_engine::observed_counterexample::step_interval(clause), true)
         }
         ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
             if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>

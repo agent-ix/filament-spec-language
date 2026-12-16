@@ -126,18 +126,32 @@
 //! let _ = TerminalRecord::new(RequestIndex::new(0), TerminalValue::Refuted);
 //! ```
 //!
-//! A replay result supplies the evidence required by the constructor.
+//! A caller-produced replay result cannot construct a native terminal record.
 //!
-//! ```no_run
+//! ```compile_fail,E0599
 //! use fsl_foundation::BackendId;
 //! use fsl_replay::{ReplayResult, RequestIndex, TerminalRecord};
+//! use ix_trace_rs::trace;
 //!
-//! # let replay: ReplayResult = unimplemented!();
-//! let _ = TerminalRecord::new(
-//!     RequestIndex::new(0),
-//!     BackendId::new("backend"),
-//!     replay,
-//! );
+//! #[trace("FR-289-AC-3")]
+//! fn supplied(replay: ReplayResult) {
+//!     let _ = TerminalRecord::new(
+//!         RequestIndex::new(0), BackendId::new("backend"), replay,
+//!     );
+//! }
+//! ```
+//!
+//! The request-data entry performs the original replay before settlement.
+//!
+//! ```
+//! use fsl_foundation::BackendId;
+//! use fsl_replay::{ReplayJob, RequestIndex, TerminalRecord};
+//! use fsl_replay::settle::plugin_counterexample_record;
+//! use ix_trace_rs::trace;
+//! #[trace("FR-289-AC-3", "FR-289-AC-4")]
+//! fn replay_original(job: ReplayJob<'_>) -> TerminalRecord {
+//!     plugin_counterexample_record(RequestIndex::new(0), BackendId::new("backend"), job)
+//! }
 //! ```
 //!
 //! A successful proof likewise requires a producing backend.  There is no
@@ -992,7 +1006,8 @@ pub use certificate::zone_certificate::AbstractPackageProvision;
 pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
-    CertifiedItem, CheckerFault, ComponentReason, Components, DivergenceWitness, DivergentTarget,
+    CertifiedItem, CheckedStateGraphCertificate, CheckerFault, ComponentReason, Components,
+    DivergenceWitness, DivergentTarget,
     EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
     QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
     StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, StoredCertNode,
@@ -1262,7 +1277,7 @@ pub use model_check::step_safety::{
     StepCertificationError, StepRecordVerdict, StepRecordsSettlement, StepSafety,
 };
 pub use model_check::step_settle::{
-    settle_step_simulation, BackendCertificate, OtherBackendResult, StepBackendOutcome,
+    BackendCertificate, OtherBackendResult, StepBackendOutcome,
     StepSimulationSettlement, STEP_INDUCTION_DEPTH,
 };
 pub use model_check::subject_identity::SubjectIdentity;

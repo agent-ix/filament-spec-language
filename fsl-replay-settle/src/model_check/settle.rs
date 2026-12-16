@@ -411,13 +411,14 @@ impl<T: SubjectTransition, D> SettlementProduct<T, D> {
 
 /// The record of `value`. A `refuted` value comes only from a record whose
 /// counterexample the replay reproduced; the callers hold that gate.
+#[implements("FR-289-AC-3")]
 fn record_of_value(
     request_index: RequestIndex,
     backend: BackendId,
     value: TerminalValue,
 ) -> TerminalRecord {
     if matches!(value.native_value(), TerminalValue::Refuted) {
-        refuted_record(request_index, backend, None)
+        crate::settling::checked_record_value(request_index, backend, value)
     } else {
         settled_record(request_index, backend, value, SettledEvidence::default())
     }
@@ -742,6 +743,7 @@ pub fn retain_model_terminal<T: SubjectTransition, DLink>(
 #[implements("FR-226-AC-6")]
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
 #[implements("FR-1030-AC-13")]
+#[implements("FR-289-AC-3")]
 pub fn model_terminal<T: SubjectTransition>(
     record: ModelCheckRecord<T>,
     request_index: RequestIndex,
@@ -756,12 +758,10 @@ pub fn model_terminal<T: SubjectTransition>(
         warnings,
         ..
     } = record;
-    let terminal = TerminalRecord::of_model_settlement(
-        request_index,
-        backend,
-        value,
-        counterexample.as_deref(),
-    )?;
+    if matches!(value.native_value(), TerminalValue::Refuted) && counterexample.is_none() {
+        return Err(TerminalRecordRefusal::RefutedWithoutCounterexample);
+    }
+    let terminal = record_of_value(request_index, backend, value);
     let terminal = attach_warnings(warnings, terminal);
     let terminal = crate::settling::retain_transfer_context(terminal, transfer_context);
     Ok(record_provenance(
@@ -1162,6 +1162,9 @@ fn retain_temporal_transfer_context(
             None,
             stutter_closure,
             &record.value,
+            filament_checked::model::capability::Capability::TemporalSatisfaction,
+            None,
+            None,
         ));
     }
 }

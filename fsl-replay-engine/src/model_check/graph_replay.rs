@@ -23,6 +23,7 @@ struct GraphReplayEvidence<'a> {
     temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
     provision: &'a PackageProvision,
     expected: Option<&'a fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    expected_over: Option<Option<&'a filament_exact::ObjectReference>>,
 }
 
 /// Validate the graph envelope before the producer recompiles the request.
@@ -41,23 +42,21 @@ fn prepare_model_graph<'a>(
         temporal_clock_selections,
         provision,
         expected,
+        expected_over,
     } = evidence;
-    let subject =
-        graph_replay::preflight_graph(
-            fsl_replay_certificate_check::model_check::replay::ReplayRequestInput {
-                wire,
-                packages,
-            },
-            subject,
-            provision,
-            expected,
-            fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
-                reference_budget,
-                identity,
-                replay_limits,
-                cancel,
-            },
-        )?;
+    let subject = graph_replay::preflight_graph(
+        fsl_replay_certificate_check::model_check::replay::ReplayRequestInput { wire, packages },
+        subject,
+        provision,
+        expected,
+        expected_over,
+        fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+            reference_budget,
+            identity,
+            replay_limits,
+            cancel,
+        },
+    )?;
     Ok(SourceRequest {
         packages,
         selections: temporal_clock_selections,
@@ -84,6 +83,7 @@ pub type GraphReplay<'a> = SourcePhase<
         &'a [fsl_package_base::TemporalClockSelection],
         &'a PackageProvision,
         Option<&'a fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+        Option<Option<&'a filament_exact::ObjectReference>>,
         Option<fsl_eval::simulation::model::ReferenceBudget>,
         filament_semantic_value::identity_limits::IdentityLimits,
         ReplayLimits,
@@ -109,23 +109,34 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
     step: GraphReplay<'a>,
 ) -> GraphVerdict<'a> {
     match step {
-        SourcePhase::Input((wire, packages, subject, selections, provision, expected, reference_budget, identity, limits, cancel)) => {
-            prepare_model_graph(
-                wire,
-                GraphReplayEvidence {
-                    packages,
-                    subject,
-                    temporal_clock_selections: selections,
-                    provision,
-                    expected,
-                },
-                reference_budget,
-                identity,
-                limits,
-                cancel,
-            )
-            .map(ControlFlow::Continue)
-        }
+        SourcePhase::Input((
+            wire,
+            packages,
+            subject,
+            selections,
+            provision,
+            expected,
+            expected_over,
+            reference_budget,
+            identity,
+            limits,
+            cancel,
+        )) => prepare_model_graph(
+            wire,
+            GraphReplayEvidence {
+                packages,
+                subject,
+                temporal_clock_selections: selections,
+                provision,
+                expected,
+                expected_over,
+            },
+            reference_budget,
+            identity,
+            limits,
+            cancel,
+        )
+        .map(ControlFlow::Continue),
         SourcePhase::Compiled(source) => check_graph(source).map(ControlFlow::Break),
     }
 }

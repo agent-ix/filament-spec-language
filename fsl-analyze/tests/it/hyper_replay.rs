@@ -820,12 +820,12 @@ fn a_witness_set_emptied_by_a_refused_match_reproduces_nothing() {
     )
     .expect("settles");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
             DisagreementCause::NoValue { .. }
         ))
     ));
-    assert_eq!(record.counterexample, None);
+    assert_eq!(record.counterexample(), None);
 }
 
 /// Only the authored existential match exceeds this request's scalar bound;
@@ -915,12 +915,12 @@ fn an_authored_existential_match_budget_stop_does_not_empty_the_witness_set() {
     )
     .expect("the unfinished replay settles");
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
             DisagreementCause::NoValue { .. }
         ))
     ));
-    assert_eq!(record.counterexample, None);
+    assert_eq!(record.counterexample(), None);
 }
 
 /// A set emptied by an existential `μ_E` with no value is the same: §8.2's

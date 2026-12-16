@@ -5,7 +5,6 @@
 
 pub mod analyze;
 pub mod claim_family;
-pub mod contract_check;
 pub mod engine_kernel;
 pub mod exact_probabilistic;
 pub mod extent_failure;

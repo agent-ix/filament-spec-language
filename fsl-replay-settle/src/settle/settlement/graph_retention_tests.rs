@@ -3,6 +3,7 @@
 
 use fsl_replay_base::proof_result::*;
 use crate::TerminalRecord;
+use super::TerminalRecordSettlement;
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_foundation::{BackendId, RequestIndex};
 use crate::model_check::settle::{Execution, ResultLabel, Truth, EXPLICIT_STATE};
@@ -16,8 +17,9 @@ fn owner(bytes: u64) -> OutputAdmission {
     })
 }
 
-fn report(value: TerminalValue) -> fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
-    fsl_replay_base::proof_result::state_graph_record::StateGraphRecord {
+fn report(value: TerminalValue) -> crate::model_check::graph_settle::StateGraphRecord {
+    crate::model_check::graph_settle::StateGraphRecord {
+        transfer_context: None,
         value,
         state_constraint: true,
         label: ResultLabel::Unsupported,
@@ -43,7 +45,7 @@ fn report(value: TerminalValue) -> fsl_replay_base::proof_result::state_graph_re
     }
 }
 
-fn assert_metadata(record: &fsl_replay_base::proof_result::state_graph_record::StateGraphRecord) {
+fn assert_metadata(record: &crate::model_check::graph_settle::StateGraphRecord) {
     assert!(record.state_constraint);
     assert_eq!(record.label, ResultLabel::Unsupported);
     assert_eq!(record.basis, SettlementBasis::Unavailable);

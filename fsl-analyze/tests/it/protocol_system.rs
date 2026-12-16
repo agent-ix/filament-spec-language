@@ -397,7 +397,7 @@ fn assert_source_provision_refusal(
         &mut output_owner,
     )
     .expect("the missing-provision refusal settles");
-    assert!(matches!(record.value, TerminalValue::Failed));
+    assert!(matches!(record.value(), TerminalValue::Failed));
     let mut terminal = fsl_replay::model_terminal(
         record,
         RequestIndex::new(0),
@@ -507,7 +507,7 @@ fn non_clause_provision_errors_preserve_main_baseline() {
             &mut output_owner,
         )
         .expect("the fixture native construction succeeds");
-        let label = record.label;
+        let label = record.label();
         let mut terminal = fsl_replay::model_terminal(
             record,
             RequestIndex::new(0),
@@ -1283,7 +1283,7 @@ fn an_empty_initial_set_does_not_refuse_an_outside_over_binding() {
     )
     .expect("the empty protocol settles without native construction failure");
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
 }
@@ -2018,8 +2018,8 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         "reproduced-with-evaluated-witness: {replayed:?}"
     );
     let record = case.settle("Fill", outcome, &mut protocol_output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
-    assert_eq!(record.counterexample.as_deref(), Some(&counterexample));
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.counterexample(), Some(&counterexample));
 
     let intended = Case::new(&fill_unit("self.v = 0", "terminal when { k.v = 1 };"), &[0]);
     let outcome = intended.deadlock("Fill");
@@ -2028,7 +2028,7 @@ fn a_protocol_deadlock_names_its_blocked_threads_and_settles_refuted() {
         "{outcome:?}"
     );
     let record = intended.settle("Fill", outcome, &mut protocol_output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
 
     let any = Case::new(&fill_unit("self.v = 0", "terminal any;"), &[0]);
     let (protocol, protocol_facts) = protocol_of(any.checked.checker_record(), "Fill");
@@ -2391,7 +2391,7 @@ fn each_channel_wait_cause_names_its_condition() {
             "{blocked:?}"
         );
         let record = case.settle("P", outcome, &mut protocol_output_owner);
-        assert_eq!(record.label, ResultLabel::Refuted, "{run}: {record:?}");
+        assert_eq!(record.label(), ResultLabel::Refuted, "{run}: {record:?}");
     }
 
     // The root at `finish` while branch `b` waits at a false `check`.
@@ -2415,7 +2415,7 @@ fn each_channel_wait_cause_names_its_condition() {
         }
     );
     let record = case.settle("P", outcome, &mut protocol_output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
 }
 
 /// FR-211-AC-3 (TC-656): over `Fill` with `TwoPre: self.v <= 1` the
@@ -2440,7 +2440,7 @@ fn the_repaired_fill_is_deadlock_free_over_ten_states() {
     let record = case.settle("Fill", outcome, &mut protocol_output_owner);
     assert!(
         matches!(
-            record.value,
+            record.value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Exhaustive,
                 ..
@@ -3034,7 +3034,7 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     let proved = at_two.settle("P", at_two.deadlock("P"), &mut protocol_output_owner);
     assert!(
         matches!(
-            proved.value,
+            proved.value(),
             TerminalValue::Proved {
                 basis: ProofBasis::Exhaustive,
                 ..
@@ -3080,7 +3080,7 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     );
     assert!(
         matches!(
-            parity.value,
+            parity.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
         ),
         "{parity:?}"
@@ -3104,7 +3104,7 @@ fn a_result_holds_at_the_bound_value_and_its_counterexample_replays_there() {
     assert_eq!(
         at_one
             .settle("P", refuted, &mut protocol_output_owner)
-            .label,
+            .label(),
         ResultLabel::Refuted
     );
 }
@@ -3458,7 +3458,7 @@ fn a_protocol_replay_recomputes_the_blocked_threads() {
         );
         assert!(
             matches!(
-                record.value,
+                record.value(),
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(_))
             ),
             "{record:?}"

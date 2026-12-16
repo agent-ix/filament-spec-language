@@ -28,11 +28,10 @@ fn read_proof_cap_shared_keeps_original_arc_basis_and_certified_sibling() {
     let source = Arc::clone(source);
     let original_basis = basis_buffer(&native);
     let before = (output.work_units(), output.output_bytes());
-    let record = TerminalRecord::of_hybrid(
+    let record = TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(7),
         BackendId::new("cap-fixture"),
         native,
-        None,
     ).expect("proof");
     let record = with_stream(record);
     let stream = std::ptr::from_ref(record.load_buffering_diagnostics().unwrap().native());

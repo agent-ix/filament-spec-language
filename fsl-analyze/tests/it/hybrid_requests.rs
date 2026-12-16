@@ -209,29 +209,56 @@ pub(crate) fn answering(
     id: &str,
     answer: impl Fn(&HybridSolveRequest<'_>) -> HybridAnswer + Send + Sync + 'static,
 ) -> (Engine, Arc<Seen>) {
+    answering_party(id, answer, fsl_route::ProviderParty::FirstParty)
+}
+
+fn answering_party(
+    id: &str,
+    answer: impl Fn(&HybridSolveRequest<'_>) -> HybridAnswer + Send + Sync + 'static,
+    party: fsl_route::ProviderParty,
+) -> (Engine, Arc<Seen>) {
     let seen = Arc::new(Seen::default());
-    let engine = build_hybrid(
+    let engine = build_hybrid_party(
         id,
         Box::new(AnsweringProvider {
             seen: Arc::clone(&seen),
             answer: Box::new(answer),
         }),
+        party,
     )
     .unwrap_or_else(|error| panic!("the fixture engine is made: {error}"));
     (engine, seen)
 }
 
 fn build_hybrid(id: &str, provider: Box<dyn HybridProvider>) -> Result<Engine, String> {
-    let descriptor = descriptor_of(&json!({"backend": id, "dynamics": ["hybrid"],
+    build_hybrid_party(id, provider, fsl_route::ProviderParty::FirstParty)
+}
+
+fn build_hybrid_party(
+    id: &str,
+    provider: Box<dyn HybridProvider>,
+    party: fsl_route::ProviderParty,
+) -> Result<Engine, String> {
+    let descriptor = descriptor_of_party(
+        &json!({"backend": id, "dynamics": ["hybrid"],
         "advertises": [{"kind": "temporal-satisfaction", "mode": "bounded"},
             {"kind": "temporal-satisfaction", "mode": "unbounded"}],
         "options": ["step"],
-        "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}}))?;
+        "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}}),
+        party,
+    )?;
     Engine::hybrid(descriptor, provider).map_err(|error| error.to_string())
 }
 
 /// The routed descriptor of the FSpec FR-331 descriptor `descriptor`.
 pub(crate) fn descriptor_of(descriptor: &Value) -> Result<fsl_route::BackendDescriptor, String> {
+    descriptor_of_party(descriptor, fsl_route::ProviderParty::FirstParty)
+}
+
+fn descriptor_of_party(
+    descriptor: &Value,
+    party: fsl_route::ProviderParty,
+) -> Result<fsl_route::BackendDescriptor, String> {
     let id = descriptor["backend"].as_str().unwrap_or("hybrid-fixture");
     let pairs: Vec<(String, String)> = descriptor["advertises"]
         .as_array()
@@ -254,7 +281,7 @@ pub(crate) fn descriptor_of(descriptor: &Value) -> Result<fsl_route::BackendDesc
     fsl_route::descriptor_from_manifest_with_dynamics(
         fsl_route::Candidate::new(fsl_foundation::BackendId::new(id)),
         fsl_route::ProviderOrigin::Linked,
-        fsl_route::ProviderParty::FirstParty,
+        party,
         pairs
             .iter()
             .map(|(kind, mode)| (Some(kind.as_str()), Some(mode.as_str()))),
@@ -1385,6 +1412,273 @@ fn a_covering_delta_complete_proof_settles_proved_bounded_solver() {
     assert_eq!(record["certification"], "uncertified", "{item}");
     assert_eq!(record["backend"], "hybrid-fixture", "{item}");
     assert_eq!(seen.calls(), 1, "the provider is dispatched once");
+}
+
+/// The original native hybrid issuer preserves registered-party proof labels,
+/// rejected certificates and nonreproducing traces on both party routes.
+#[test]
+#[trace("FR-289-AC-3", "FR-290-AC-22", "FR-250-AC-2")]
+fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
+    for (party, certification, suffix) in [
+        (fsl_route::ProviderParty::FirstParty, "uncertified", "first"),
+        (fsl_route::ProviderParty::ThirdParty, "trusted", "third"),
+    ] {
+        let proof = json!({"request_index": 0, "result": "proved", "certification": "uncertified",
+            "basis": {"type": "bounded-solver", "method": "delta-complete",
+                "horizon": {"numerator": "10", "denominator": "1"}, "jumps": 1,
+                "exhaustive": ["time"]}});
+        let (engine, seen) = answering_party("hybrid-fixture", entry_answer(proof), party);
+        let (_, item) = first_item(
+            &format!("hybrid-sealed-proof-{suffix}"),
+            &braking_pair(),
+            named("SlowEnough", "hybrid-fixture"),
+            json!({}),
+            vec![engine],
+        );
+        assert_eq!(item["record"]["result"], "proved", "{item}");
+        assert_eq!(item["record"]["certification"], certification, "{item}");
+        assert_eq!(item["record"]["basis"]["type"], "bounded-solver", "{item}");
+        assert_eq!(seen.calls(), 1);
+
+        let (engine, seen) = answering_party(
+            "hybrid-fixture",
+            entry_answer(picard_violating_entry("delta-complete", 3)),
+            party,
+        );
+        let (_, rejected) = first_item(
+            &format!("hybrid-sealed-rejected-{suffix}"),
+            &braking_pair(),
+            named("SlowEnough", "hybrid-fixture"),
+            json!({}),
+            vec![engine],
+        );
+        assert_eq!(rejected["record"]["result"], "inconclusive", "{rejected}");
+        assert!(
+            rejected["record"].get("certification").is_none(),
+            "{rejected}"
+        );
+        assert_eq!(
+            rejected["record"]["cause"],
+            json!({"kind": "certificate-rejected", "rule": "picard", "at": "/certificate/steps/0"}),
+            "{rejected}"
+        );
+        assert_eq!(seen.calls(), 1);
+
+        let (engine, seen) = answering_party(
+            "hybrid-fixture",
+            |_| HybridAnswer {
+                verdict: HybridVerdict::Refuted(Box::new(point_counterexample_with_acceleration(
+                    1, 20,
+                ))),
+                certificate: None,
+            },
+            party,
+        );
+        let (_, disagreement) = first_item(
+            &format!("hybrid-sealed-parity-{suffix}"),
+            &braking_pair(),
+            named("TooSlow", "hybrid-fixture"),
+            json!({}),
+            vec![engine],
+        );
+        assert_eq!(
+            disagreement["record"]["result"], "inconclusive",
+            "{disagreement}"
+        );
+        assert_eq!(
+            disagreement["record"]["cause"]["kind"], "replay-parity",
+            "{disagreement}"
+        );
+        assert!(
+            disagreement.get("counterexample").is_none(),
+            "{disagreement}"
+        );
+        assert_eq!(seen.calls(), 1);
+    }
+}
+
+/// Native hybrid context keeps the actual checked occurrence and the same
+/// invocation owner, including a pre-existing native stop and first denial.
+#[test]
+#[trace("FR-289-AC-3", "FR-1051-AC-43")]
+fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay_base::proof_result::transfer_context::TransferOwner;
+    use fsl_replay_settle::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
+
+    let package =
+        crate::counter::package_from_text(&crate::counter::document(false), &braking_pair());
+    let occurrence = |name: &str| {
+        let site = package
+            .checker_record()
+            .hybrid_claim_sites()
+            .iter()
+            .find(|site| site.name == name)
+            .expect("actual checked hybrid occurrence");
+        OccurrenceKey::new(site.identity.clone(), site.claim.clone())
+    };
+    let proof = || {
+        HybridVerdict::Solved(fsl_replay::SolverResult {
+            method: fsl_replay::SolverMethod::DeltaComplete,
+            outcome: fsl_replay::SolverOutcome::Unsat,
+            coverage: fsl_replay::SolverCoverage::Bounded {
+                horizon: fsl_replay::SolverHorizon::new(exact(10)).expect("positive horizon"),
+                jumps: 1,
+                exhaustive: std::collections::BTreeSet::from([fsl_replay::BoundDimension::Time]),
+            },
+        })
+    };
+    let index = fsl_foundation::RequestIndex::new(7);
+    let backend = fsl_foundation::BackendId::new("hybrid-original-owner");
+    let selected = occurrence("SlowEnough");
+    let mut output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 64,
+        output_bytes: 1_000_000,
+    });
+    output
+        .admit_work(7)
+        .expect("earlier original invocation work");
+    let mut meter = HybridReplayMeter::new(10_000);
+    let (terminal, counterexample, certificate) = settle_hybrid_answer(
+        index,
+        backend.clone(),
+        fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+        &selected,
+        proof(),
+        None,
+        fsl_route::ProviderParty::FirstParty,
+        &mut meter,
+        &mut output,
+    )
+    .expect("funded native provider holding");
+    assert_eq!(
+        terminal.value().certification(),
+        Some(fsl_replay::Certification::Uncertified)
+    );
+    assert!(counterexample.is_none() && certificate.is_none());
+    let context = terminal
+        .transfer_context()
+        .expect("native original claim custody");
+    assert_eq!(context.claim(), &selected);
+    assert!(
+        matches!(context.owner(), TransferOwner::Source(original) if Arc::ptr_eq(original, &package.shared_graph()))
+    );
+    assert_eq!(output.work_units(), 8);
+    assert!(output.output_bytes() > 0);
+
+    // This separate invocation keeps its one already-spent owner through the
+    // same native settlement and the newly retained context.
+    let mut denied = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 8,
+        output_bytes: 1_000_000,
+    });
+    denied
+        .admit_work(8)
+        .expect("original invocation already spent its work");
+    let mut meter = HybridReplayMeter::new(10_000);
+    let refusal = settle_hybrid_answer(
+        index,
+        backend.clone(),
+        fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+        &selected,
+        proof(),
+        None,
+        fsl_route::ProviderParty::FirstParty,
+        &mut meter,
+        &mut denied,
+    )
+    .expect_err("first unpaid original context work");
+    let HybridTerminalRefusal::Retention(original, failure) = refusal else {
+        panic!("typed original context denial")
+    };
+    assert!(matches!(
+        failure,
+        OutputAdmissionFailure::Work {
+            limit: 8,
+            consumed: 8,
+            requested: 1
+        }
+    ));
+    assert_eq!(
+        original.value().certification(),
+        Some(fsl_replay::Certification::Uncertified)
+    );
+    assert!(original.counterexample().is_none() && original.certificate().is_none());
+    assert_eq!((denied.work_units(), denied.output_bytes()), (8, 0));
+
+    // An earlier real native stop remains the result, before any new context
+    // funding. No reset or replacement owner makes that stop decisive.
+    let mut stopped_output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
+    let mut stopped_meter = HybridReplayMeter::new(0);
+    let (stopped, counterexample, _) = settle_hybrid_answer(
+        index,
+        backend.clone(),
+        fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+        &occurrence("TooSlow"),
+        HybridVerdict::Refuted(Box::new(point_counterexample())),
+        None,
+        fsl_route::ProviderParty::FirstParty,
+        &mut stopped_meter,
+        &mut stopped_output,
+    )
+    .expect("original native work stop remains nondecisive");
+    assert!(matches!(
+        stopped.value().incomplete_cause(),
+        Some(fsl_replay::IncompleteCause::LimitReached {
+            limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits
+            },
+            value: 0,
+            required: None,
+        })
+    ));
+    assert!(counterexample.is_none() && stopped.transfer_context().is_none());
+    assert_eq!(
+        (
+            stopped_output.work_units(),
+            stopped_output.output_bytes(),
+            stopped_meter.consumed()
+        ),
+        (0, 0, 0)
+    );
+
+    let foreign = crate::counter::package_from_text(
+        &crate::counter::document(false),
+        &braking(&claim("Foreign", "always [0, 17] holds(h.v > 1)")),
+    );
+    let site = &foreign.checker_record().hybrid_claim_sites()[0];
+    let foreign_occurrence = OccurrenceKey::new(site.identity.clone(), site.claim.clone());
+    let mut foreign_output = OutputAdmission::new(OutputAdmissionLimits {
+        work_units: 0,
+        output_bytes: 0,
+    });
+    let mut foreign_meter = HybridReplayMeter::new(0);
+    assert!(matches!(
+        settle_hybrid_answer(
+            index,
+            backend,
+            fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+            &foreign_occurrence,
+            proof(),
+            None,
+            fsl_route::ProviderParty::FirstParty,
+            &mut foreign_meter,
+            &mut foreign_output
+        ),
+        Err(HybridTerminalRefusal::ForeignClaim(_))
+    ));
+    assert_eq!(
+        (
+            foreign_output.work_units(),
+            foreign_output.output_bytes(),
+            foreign_meter.consumed()
+        ),
+        (0, 0, 0)
+    );
 }
 
 /// FR-750-AC-6: an item's `options` reach the provider as the strings the

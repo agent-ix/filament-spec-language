@@ -6,9 +6,8 @@
 use filament_exact::Cancel;
 use fsl_eval::smt::RefinementQueryKind;
 use fsl_replay::{
-    certify_step_records, settle_step_records, CertificateCheckLimits, CertificateLocus,
-    CertificateRule, InconclusiveCause, ProofFormat, RefinementSmtCertificate, SmtProofCheck,
-    StepRecordVerdict, TerminalValue,
+    certify_step_records, BackendCertificate, CertificateCheckLimits, CertificateLocus,
+    CertificateRule, ProofFormat, RefinementSmtCertificate, SmtProofCheck,
 };
 use ix_trace_rs::trace;
 
@@ -41,8 +40,8 @@ use crate::refinement_proofs::{
 /// rejects it `ProofStepInvalid` at index 1 of the `commitA` row. The query
 /// carried is the one the checker rebuilds, so the query identity holds. The
 /// true refinement's own certificate is verified, and the false one never
-/// settles proved: its settlement is `CertificateRejected` at that command,
-/// and without a certificate the honest `Counterexample` verdict refutes.
+/// supplies no proof standing: the actual certifier retains its rejection at
+/// that command. Conditional row folding is tested privately by its owner.
 #[trace("FR-1051-AC-16")]
 #[test]
 fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_extraction() {
@@ -119,23 +118,14 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
         let selected = smt_request(request);
         let cancel = Cancel::new();
         let checked =
-            certify_step_records(&selected, Some(&forged), 7, &limits, &cancel, output_owner)
+            certify_step_records(&selected, Some(&forged), &limits, &cancel, output_owner)
                 .expect("the fixture native construction succeeds");
-        let settled = settle_step_records(
-            (0..8).map(|_| StepRecordVerdict::Holds).collect(),
-            checked,
-            &[],
-            None,
-        )
-        .expect("the fixture native construction succeeds");
-        let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
-            rule,
-            at: retained,
-        }) = settled.safety().value.native_value()
+        let BackendCertificate::Rejected { rule, at: retained } =
+            checked.certificate(usize::try_from(commit).expect("small row") + 1)
         else {
-            panic!("the forged certificate cannot certify the safety settlement");
+            panic!("the original certifier must retain this exact query rejection");
         };
-        assert_eq!(*rule, CertificateRule::ProofStepInvalid);
+        assert_eq!(rule, CertificateRule::ProofStepInvalid);
         assert!(
             matches!(retained.as_locus(), CertificateLocus::ProofStep { part, index: 1 } if *part == step_part(commit))
         );
@@ -143,22 +133,13 @@ fn r43_a_stutter_refutation_written_for_a_false_refinement_is_rejected_at_its_ex
             unreachable!()
         };
         assert_eq!((part, index), (step_part(commit), 1));
-        let mut honest: Vec<_> = (0..8).map(|_| StepRecordVerdict::Holds).collect();
-        honest[usize::try_from(commit).expect("small") + 1] = StepRecordVerdict::Counterexample;
-        let selected = smt_request(request);
-        let cancel = Cancel::new();
-        let uncertified =
-            certify_step_records(&selected, None, 7, &limits, &cancel, settled.output_owner)
-                .expect("the fixture native construction succeeds");
-        let refuted = settle_step_records(honest, uncertified, &[], None)
-            .expect("the fixture native construction succeeds");
-        assert!(
-            !matches!(
-                refuted.safety().value.native_value(),
-                TerminalValue::Proved { .. }
-            ),
-            "{:?}",
-            refuted.safety().value.native_value()
-        );
+        for index in 0..8 {
+            if index != usize::try_from(commit).expect("small row") + 1 {
+                assert!(matches!(
+                    checked.certificate(index),
+                    BackendCertificate::Unverifiable
+                ));
+            }
+        }
     });
 }

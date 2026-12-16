@@ -295,7 +295,7 @@ fn a_release_acquire_flag_proves_race_freedom_under_ra() {
         "{outcome:?}"
     );
     let record = case.settle_race(&ra(), outcome, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
 }
 
 #[trace("TC-3245", "FR-126-AC-33", "FR-126-AC-34", "FR-224-AC-1")]
@@ -347,9 +347,9 @@ fn a_relaxed_flag_refutes_race_freedom_under_ra_and_the_race_replays() {
         "the prefix ends at the step that completes the race"
     );
     let record = case.settle_race(&ra(), outcome, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
     let counterexample = record
-        .counterexample
+        .into_counterexample()
         .expect("the original race witness is retained");
     let replayed = case
         .replay_race(&ra(), (*counterexample).clone())
@@ -1101,9 +1101,9 @@ fn a_relaxed_flag_refutes_race_freedom_under_tso_and_the_race_replays() {
         })
     );
     let record = case.settle_race(&tso(), outcome, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
     let counterexample = record
-        .counterexample
+        .into_counterexample()
         .expect("the original race witness is retained");
     let replayed = case
         .replay_race(&tso(), (*counterexample).clone())
@@ -1291,7 +1291,7 @@ fn the_tso_race_summary_holds_the_typed_values_of_the_message_passing_shape() {
     let outcome = case.check(&tso(), ModelCheckItem::RaceFreedom, None);
     assert!(holds(&outcome), "{outcome:?}");
     assert_eq!(
-        case.settle_race(&tso(), outcome, &mut output_owner).label,
+        case.settle_race(&tso(), outcome, &mut output_owner).label(),
         ResultLabel::Proved
     );
 
@@ -1299,7 +1299,7 @@ fn the_tso_race_summary_holds_the_typed_values_of_the_message_passing_shape() {
     let outcome = sent.check(&tso(), ModelCheckItem::RaceFreedom, None);
     assert!(holds(&outcome), "{outcome:?}");
     assert_eq!(
-        sent.settle_race(&tso(), outcome, &mut output_owner).label,
+        sent.settle_race(&tso(), outcome, &mut output_owner).label(),
         ResultLabel::Proved
     );
     let keys = tso_keys_after(
@@ -1322,7 +1322,7 @@ fn the_tso_race_summary_holds_the_typed_values_of_the_message_passing_shape() {
     assert_eq!(
         relaxed
             .settle_race(&tso(), outcome, &mut output_owner)
-            .label,
+            .label(),
         ResultLabel::Refuted
     );
 }
@@ -1398,7 +1398,7 @@ fn a_later_enabled_rmw_creates_the_race_freedom_item_under_ra_and_tso() {
         assert_eq!(
             relaxed
                 .settle_race(selection, outcome, &mut output_owner)
-                .label,
+                .label(),
             ResultLabel::Refuted,
             "{selection:?}"
         );
@@ -2284,7 +2284,7 @@ fn a_protocol_derived_items_caller_limits_reach_en1() {
         record
             .protocol_check
             .as_ref()
-            .and_then(|check| check.memory_bound.as_ref())
+            .and_then(|check| check.memory_bound())
             .map(|stated| stated.bound)
     };
     let messages = |value| MemoryBound {
@@ -2451,7 +2451,7 @@ fn a_protocol_derived_items_max_store_buffer_reaches_the_run_and_the_check() {
         record
             .protocol_check
             .as_ref()
-            .and_then(|check| check.memory_bound)
+            .and_then(|check| check.memory_bound())
             .map(|stated| (stated.bound, stated.reached))
     };
     let buffer = |value| MemoryBound {

@@ -6,6 +6,13 @@ use filament_exact::{Cancel, Meter};
 use fsl_eval::simulation::model::{TaskProductSystem, TimedSystem};
 use ix_trace_rs::trace;
 
+fn output_owner() -> OutputAdmission {
+    OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 100_000,
+        output_bytes: 1_000_000,
+    })
+}
+
 fn scalar_fields(stop: &filament_exact::Incomplete) -> serde_json::Value {
     serde_json::json!({
         "stage": "value-evaluation",
@@ -101,7 +108,7 @@ fn public_refusal(refusal: Refusal) -> super::super::AnalyzeRefusal {
     result.expect_err("the native refusal reaches the public analyze envelope")
 }
 
-#[trace("FR-237-AC-16")]
+#[trace("FR-237-AC-16", "FR-289-AC-3")]
 #[test]
 fn task_readmission_executes_the_public_native_replay_refusal_variant() {
     let world = world();
@@ -115,6 +122,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
         limits.work_units = work;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         let result = readmit_task_counterexample(
+            RequestIndex::new(0),
             &product,
             &subject,
             &claim,
@@ -124,6 +132,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
                 identity: system.identity_limits(),
                 cancel: &cancel,
             },
+            &mut output_owner(),
         );
         if work == 0 {
             let original = result.expect_err("the replay stage's original meter refuses");
@@ -138,12 +147,61 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
                 filament_semantic_value::catalog::Category::Incomplete
             );
         } else {
-            assert!(
-                matches!(result, Ok(Some(_))),
-                "the honest complete counterexample replays"
-            );
+            let (_, _, terminal) = result
+                .unwrap_or_else(|_| panic!("the honest complete counterexample replays"))
+                .expect("the honest miss is decisive");
+            assert!(matches!(
+                terminal.value().native_value(),
+                fsl_replay::TerminalValue::Refuted
+            ));
+            let context = terminal
+                .transfer_context()
+                .expect("the native issuer retains its own request");
+            assert_eq!(context.claim, claim);
+            assert_eq!(context.kind, Capability::Schedulability);
+            assert!(context.matches_value(terminal.value()));
         }
     }
+}
+
+#[trace("FR-289-AC-3", "FR-237-AC-16", "FSpec-FR-331-AC-87")]
+#[test]
+fn task_native_seal_keeps_the_original_output_retention_first_denial() {
+    let world = world();
+    let (claim, candidate) = candidate(&world);
+    let subject = fsl_replay::checked_subject(&world.request(), Vec::new()).unwrap();
+    let system = world.system();
+    let product = TaskProductSystem::new(TimedSystem::new(&system, "M").unwrap(), "SFp").unwrap();
+    let cancel = Cancel::new();
+    let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+    let mut output = OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: 3,
+        output_bytes: 0,
+    });
+    output.admit_work(3).unwrap();
+    let refused = readmit_task_counterexample(
+        RequestIndex::new(0),
+        &product,
+        &subject,
+        &claim,
+        Some(candidate),
+        &mut fsl_replay::TaskReplayResources {
+            accounting: &mut meter,
+            identity: system.identity_limits(),
+            cancel: &cancel,
+        },
+        &mut output,
+    );
+    let Err(Refusal::ReplayMaterialization(original)) = refused else {
+        panic!("retaining the checked context must return its original owner refusal");
+    };
+    assert!(matches!(*original, fsl_replay::ReplayRefusal::OutputAdmission(
+        fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 3, consumed: 3, requested: 1 }
+    )));
+    assert_eq!(output.work_units(), 3);
+    assert_eq!(output.output_bytes(), 0);
+    assert!(meter.consumed(filament_exact::LimitKind::WorkUnits) > 0,
+        "the one independent replay precedes the new retained context");
 }
 
 #[trace("FR-237-AC-16")]
@@ -158,6 +216,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
     let cancel = Cancel::new();
     let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let original = readmit_task_counterexample(
+        RequestIndex::new(0),
         &product,
         &subject,
         &claim,
@@ -167,6 +226,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
             identity: system.identity_limits(),
             cancel: &cancel,
         },
+        &mut output_owner(),
     )
     .expect_err("the actual wire reader refuses its malformed prefix");
     let error = public_refusal(original);
@@ -204,6 +264,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
         )
         .unwrap();
         readmitted_report(
+            RequestIndex::new(0),
             &product,
             &subject,
             &claim,
@@ -214,6 +275,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 cancel: &cancel,
             },
             outcome,
+            &mut output_owner(),
         )
     };
     let pre_entry = || {
@@ -230,6 +292,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
         limits.work_units = 0;
         let mut meter = Meter::new(limits).with_cancel(cancel.clone());
         let report = readmitted_report(
+            RequestIndex::new(0),
             &product,
             &subject,
             &claim,
@@ -240,6 +303,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
                 cancel: &cancel,
             },
             outcome,
+            &mut output_owner(),
         )
         .unwrap_or_else(|_| panic!("an earlier search stop never enters readmission"));
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
@@ -453,6 +517,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
     let cancel = Cancel::new();
     let mut meter = Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
     let result = readmission_result(readmit_task_counterexample(
+        RequestIndex::new(0),
         &product,
         &subject,
         &claim,
@@ -462,6 +527,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
             identity: system.identity_limits(),
             cancel: &cancel,
         },
+        &mut output_owner(),
     ));
     let error = public_refusal(result.unwrap_err());
     assert!(
