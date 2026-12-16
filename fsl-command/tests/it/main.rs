@@ -17,8 +17,8 @@ mod effect_decision;
 mod emit_checked_v2;
 #[cfg(feature = "test-support")]
 mod emit_memory;
-mod evidence_settings;
 mod evidence_attachment;
+mod evidence_settings;
 mod export_selection;
 mod extension_input_locus;
 mod extraction_request_refusals;

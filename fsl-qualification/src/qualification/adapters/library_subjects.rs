@@ -146,7 +146,9 @@ pub(super) fn execute(
             .and_then(|(file, bytes)| super::refinement_gate::execute(inputs, file, bytes)),
         Adapter::QualifyCorpus => super::qualify_corpus::request(inputs)
             .and_then(|(file, bytes)| super::qualify_corpus::execute(inputs, file, bytes, schemas)),
-        Adapter::AttachEvidence => super::evidence_attachment::execute(inputs, overrides, limits, cancel),
+        Adapter::AttachEvidence => {
+            super::evidence_attachment::execute(inputs, overrides, limits, cancel)
+        }
         Adapter::Lineage => super::decided_contracts::counterexample_lineage(inputs),
         Adapter::View => super::decided_contracts::view(inputs, cancel),
         Adapter::ProtocolAnalysis => {
