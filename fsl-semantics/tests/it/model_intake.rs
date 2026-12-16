@@ -2005,29 +2005,6 @@ fn a_composite_cycle_of_any_length_is_refused_by_the_readers_rule() {
     });
 }
 
-#[test]
-fn qsl4830_package_reader_phase_probe() {
-    let package = "acme/orders";
-    for count in [1_000_usize, 5_000, 10_000] {
-        let fixture_started = std::time::Instant::now();
-        let document = composite_cycle_document(package, count);
-        let fixture_elapsed = fixture_started.elapsed();
-        let read_started = std::time::Instant::now();
-        let refusals = read_domain_package(
-            DomainPackageRef {
-                identity: package.to_owned(),
-            },
-            &document,
-        )
-        .expect_err("the phase probe retains the cycle refusal");
-        eprintln!(
-            "QSL-4830 growth count={count} fixture={fixture_elapsed:?} read_domain_package={:?}",
-            read_started.elapsed()
-        );
-        assert_eq!(refusals.len(), 1);
-    }
-}
-
 #[trace("FR-260-AC-3")]
 #[test]
 fn composite_cycle_walk_uses_only_true_owner_to_target_edges() {

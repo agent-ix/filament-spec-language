@@ -5109,17 +5109,7 @@ pub fn read_domain_package(
     selection: DomainPackageRef,
     document: &ModelPackageDocument,
 ) -> Result<DomainPackage, Vec<ModelRefusal>> {
-    #[cfg(feature = "test-support")]
-    let mut phase_started = std::time::Instant::now();
     let graph_refusals = unresolved_package_references(&selection.identity, &document.tree);
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 package phase unresolved={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
     if !graph_refusals.is_empty() {
         return Err(graph_refusals);
     }
@@ -5127,25 +5117,9 @@ pub fn read_domain_package(
     let semantic = document.semantic.as_ref();
     let (records, reader_refusals, type_positions) =
         read_nodes_partial(&selection.identity, &document.tree, semantic, true);
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 package phase read_nodes={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
     let reader_clean = reader_refusals.is_empty();
     let mut reported = std::collections::BTreeSet::new();
     let mut reader_stopping_refusals = semantic_ir_preflight(&document.tree, &records);
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 package phase preflight={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
     for refusal in reader_refusals {
         // A node read once per path that reaches it (an alias chain over a
         // Decimal reaches it again) repeats one refusal.
@@ -5177,21 +5151,8 @@ pub fn read_domain_package(
     if reader_clean {
         if let Some(refusal) = validate_composite_cycles(&document.tree, &records, &type_positions)
         {
-            #[cfg(feature = "test-support")]
-            eprintln!(
-                "QSL-4830 package phase composite={:?}",
-                phase_started.elapsed()
-            );
             return Err(vec![refusal]);
         }
-    }
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 package phase composite={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
     }
     sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let refused_nodes: std::collections::BTreeSet<String> = intake_refusals
@@ -5383,14 +5344,6 @@ pub fn read_domain_package(
             }
         }
     }
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 package phase originals={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
     sort_constraint_refusals_in_document_order(&document.tree, &mut intake_refusals);
     let declared_dimensions = document.tree.get("dimensions").and_then(Value::as_array);
     if let Some(dimensions) = declared_dimensions {
@@ -5457,8 +5410,6 @@ pub fn read_domain_package(
             })
         })
         .collect();
-    #[cfg(feature = "test-support")]
-    eprintln!("QSL-4830 package phase final={:?}", phase_started.elapsed());
     Ok(DomainPackage {
         model_selection: selection,
         records,
@@ -5965,10 +5916,37 @@ mod composite_cycle_size_tests {
 /// declaration refusals remain available for normalization and charging.
 #[implements("FSpec-FR-154-AC-10", "FSpec-FR-208-AC-4", "FSpec-FR-208-AC-12")]
 fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> Vec<ModelRefusal> {
-    #[cfg(feature = "test-support")]
-    let mut phase_started = std::time::Instant::now();
     let mut refusals = Vec::new();
     let record_for = |node: &str| records.iter().find(|record| record.key().node == node);
+    let mut first_record_is_package_shell = HashMap::new();
+    let classification_index_bytes = records
+        .len()
+        .checked_mul(std::mem::size_of::<(&str, bool)>())
+        .unwrap_or(usize::MAX);
+    if classification_index_bytes == usize::MAX {
+        return vec![allocation_refusal(
+            classification_index_bytes,
+            "semantic preflight could not reserve record classification index",
+        )];
+    }
+    if first_record_is_package_shell
+        .try_reserve(records.len())
+        .is_err()
+    {
+        return vec![allocation_refusal(
+            classification_index_bytes,
+            "semantic preflight could not reserve record classification index",
+        )];
+    }
+    for record in records {
+        let is_package_shell = matches!(
+            record,
+            DomainPackageRecord::Namespace(_) | DomainPackageRecord::PersistenceInterface(_)
+        );
+        first_record_is_package_shell
+            .entry(record.key().node.as_str())
+            .or_insert(is_package_shell);
+    }
     let construct_meanings = meaning_index(document).ok();
     let type_meanings: HashMap<&str, &str> = document
         .get("types")
@@ -5995,15 +5973,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             .enumerate()
             .find(|(_, value)| value.get("identity").and_then(Value::as_str) == Some(node))
     };
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 preflight phase indexes={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
-
     // A clause and an operation share the owning type's member namespace.
     // Preserve that collision at the raw-document admission boundary, where
     // its precise clause locus is still available.
@@ -6058,15 +6027,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             }
         }
     }
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 preflight phase clauses={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
-
     // FR-154 relationship ends target object or process declarations. A
     // value type, relationship, or other declaration is not an endpoint;
     // absent package-local types remain the missing-name refusals collected
@@ -6113,15 +6073,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             }
         }
     }
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 preflight phase endpoints={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
-
     for record in records {
         match record {
             DomainPackageRecord::ObjectType(object) => {
@@ -6333,15 +6284,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             _ => {}
         }
     }
-    #[cfg(feature = "test-support")]
-    {
-        eprintln!(
-            "QSL-4830 preflight phase records={:?}",
-            phase_started.elapsed()
-        );
-        phase_started = std::time::Instant::now();
-    }
-
     for (position, type_value) in document
         .get("types")
         .and_then(Value::as_array)
@@ -6352,14 +6294,9 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
         if type_value
             .get("identity")
             .and_then(Value::as_str)
-            .and_then(record_for)
-            .is_some_and(|record| {
-                matches!(
-                    record,
-                    DomainPackageRecord::Namespace(_)
-                        | DomainPackageRecord::PersistenceInterface(_)
-                )
-            })
+            .and_then(|identity| first_record_is_package_shell.get(identity))
+            .copied()
+            .unwrap_or(false)
             && type_value
                 .get("supertypes")
                 .and_then(Value::as_array)
@@ -6416,11 +6353,6 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
             .cmp(&refusal_node(right))
             .then_with(|| left.detail.cmp(&right.detail))
     });
-    #[cfg(feature = "test-support")]
-    eprintln!(
-        "QSL-4830 preflight phase sort={:?}",
-        phase_started.elapsed()
-    );
     refusals
 }
 
@@ -6428,6 +6360,36 @@ fn semantic_ir_preflight(document: &Value, records: &[DomainPackageRecord]) -> V
 mod semantic_ir_preflight_tests {
     use super::*;
     use ix_trace_rs::trace;
+
+    #[test]
+    fn package_shell_classification_uses_the_first_record_for_a_node() {
+        let package = "test/preflight";
+        let node = "ix://test/preflight/Node";
+        let document = serde_json::json!({
+            "types": [{"identity": node, "supertypes": ["ix://test/preflight/Parent"]}]
+        });
+        let scalar = DomainPackageRecord::ScalarType(ScalarTypeRecord {
+            key: declaration_key(package, node),
+            domain: ScalarValueDomain::Native(NativeValueType::Integer),
+        });
+        let namespace = DomainPackageRecord::Namespace(NamespaceRecord {
+            key: declaration_key(package, node),
+            members: Vec::new(),
+            vocabulary: Vec::new(),
+        });
+
+        let first_non_shell =
+            semantic_ir_preflight(&document, &[scalar.clone(), namespace.clone()]);
+        assert!(first_non_shell.is_empty(), "{first_non_shell:?}");
+
+        let first_shell = semantic_ir_preflight(&document, &[namespace, scalar]);
+        assert_eq!(first_shell.len(), 1, "{first_shell:?}");
+        assert!(matches!(
+            &first_shell[0].cause,
+            ModelRefusalCause::UnsupportedDeclarationForm { member, .. }
+                if member.to_string() == "TypeDefinition.supertypes"
+        ));
+    }
 
     #[trace("FSpec-FR-154-AC-10")]
     #[test]
