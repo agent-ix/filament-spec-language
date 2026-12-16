@@ -1267,7 +1267,7 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
         let unit = unit
             .replace("time M dense unit s;", "unit half : Time = rational(1,2) * s; time M dense unit s;")
             .replace("Int[1,1]", &format!("Int[{length},{length}]"));
-        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
             directory.path(),
