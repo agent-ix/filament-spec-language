@@ -338,7 +338,9 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
         16
     );
 
-    for (bound, retained, spent) in [(1841, 1841, 8), (1840, 17, 4)] {
+    // Scoped clock selectors add eight inline bytes to TimedSystem. The
+    // digital builder's 16-byte alignment increases the reservation by 16.
+    for (bound, retained, spent) in [(1857, 1857, 8), (1856, 17, 4)] {
         let work = WorkScope::new(system.meter_limits());
         work.meter()
             .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::from(3_u64)))
@@ -364,8 +366,8 @@ fn native_source_constructor_preserves_original_first_reservation_and_prefix() {
             work.consumed_work()
         );
         assert_eq!(
-            request, 1824,
-            "the original complete allocation request is unchanged"
+            request, 1840,
+            "the complete first allocation includes the scoped clock selectors"
         );
         assert_eq!(storage, retained);
         assert_eq!(work.consumed_work(), spent);

@@ -3219,7 +3219,7 @@ const MODEL_STEPS: StepRules<ModelTransition> = StepRules {
 
 /// The rules of a protocol step.
 pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition> = StepRules {
-    same_identity: |left, right| left == right,
+    same_identity: vocabulary::same_typed_protocol_step,
     not_enabled: protocol_not_enabled,
     result: protocol_result,
 };

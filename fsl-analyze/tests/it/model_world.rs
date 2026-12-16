@@ -673,6 +673,7 @@ impl WorldHandoff {
     /// The admitted package with the handoff's rows attached.
     pub(crate) fn bare(&self) -> fsl_package::BarePackage<'_> {
         fsl_package::BarePackage::new(&self.admitted)
+            .with_canonical_bytes(&self.bytes)
             .with_supply(
                 fsl_package::BareSupply {
                     identities: &self.identities,

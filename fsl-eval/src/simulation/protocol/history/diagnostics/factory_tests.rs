@@ -550,7 +550,7 @@ fn actual_two_route_frontier_prepares_one_original_output_loan_before_h() {
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
-fn original_reference_over_cancellation_precedes_output_loan() {
+fn original_reference_over_cancellation_retains_the_output_loan() {
     let text = NONEMPTY.replace("input: Boolean", "input: Reference<M::ConfigVersion>");
     super::super::over_domain_tests::fixture_source(&text, |source, bare| {
         for system in [source, bare] {
@@ -578,12 +578,13 @@ fn original_reference_over_cancellation_precedes_output_loan() {
                  _: &fsl_foundation::budget::DiagnosticBudget|
                  -> Result<(), fsl_foundation::budget::DiagnosticProjectionError> {
                     point_calls += 1;
-                    panic!("cancellation before output prepares no point");
+                    panic!("cancelled native setup prepares no point");
                 };
             let mut prepare =
-                |_: &fsl_foundation::budget::DiagnosticBudget| -> Result<(), BudgetStop> {
+                |actual: &fsl_foundation::budget::DiagnosticBudget| -> Result<(), BudgetStop> {
+                    assert!(actual.shares_owner_with(&owner));
                     output_calls += 1;
-                    panic!("cancellation before output takes no shared output loan");
+                    Ok(())
                 };
             let (result, token) = diagnostics.run_system_with_output(
                 system,
@@ -592,9 +593,9 @@ fn original_reference_over_cancellation_precedes_output_loan() {
                 &mut point,
                 &mut prepare,
             );
-            assert!(token.is_none());
+            assert_eq!(token, Some(()));
             assert_eq!(point_calls, 0);
-            assert_eq!(output_calls, 0);
+            assert_eq!(output_calls, 1);
             assert!(matches!(
                 original_budget(&result),
                 Some(BudgetStop::Cancelled(CancelCause::Requested))
