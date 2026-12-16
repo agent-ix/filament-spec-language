@@ -10,6 +10,7 @@ fn lifecycle_state(owner: &str, name: &str) -> Value {
 }
 
 #[trace("FSpec-FR-154-AC-54")]
+#[trace("FR-056-AC-33")]
 #[test]
 fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreign_guards() {
     use fsl_semantics::model::normalize::normalize;
@@ -63,7 +64,10 @@ fn filament_clause_language_admission_retains_loci_and_refuses_legacy_and_foreig
             artifact.as_deref(),
             Some("ix://test/orders/language-source")
         );
-        assert!(span.is_none(), "line/column metadata supplies no byte span");
+        let coordinates = span.expect("the language refusal retains authored coordinates");
+        assert_eq!(coordinates.start.line.get(), 7);
+        assert_eq!(coordinates.start.column.get(), 3);
+        assert_eq!(coordinates.end, coordinates.start);
         assert_eq!(member.to_string(), "TypeDefinition.clauses[0].language");
     }
     for language in ["ocl", "sysml", "fretish", "acme:tla"] {
@@ -486,14 +490,13 @@ fn tc235_m06_run7_postcondition_is_bound_to_place() {
     assert_eq!(ensures.position, 0);
     assert_eq!(ensures.language, "filament");
     assert_eq!(ensures.text, "self.placed");
-    assert!(
-        ensures.artifact.is_some(),
-        "the clause keeps its artifact id"
-    );
-    assert!(
-        ensures.span.is_none(),
-        "line/column metadata supplies no byte span"
-    );
+    assert_eq!(ensures.artifact.as_deref(), Some("ix://test/orders/source"));
+    let coordinates = ensures
+        .span
+        .expect("the postcondition retains authored coordinates");
+    assert_eq!(coordinates.start.line.get(), 7);
+    assert_eq!(coordinates.start.column.get(), 3);
+    assert_eq!(coordinates.end, coordinates.start);
     record_charges(&package, 22);
 }
 
