@@ -807,7 +807,12 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         (result, exchange_at, frame_bytes)
     };
     let (healthy, exchange_at, frame_bytes) = run(1 << 40, None);
-    assert!(healthy.is_ok() && frame_bytes > bytes.len() && exchange_at > 5);
+    let healthy = healthy.expect("a healthy transport budget admits");
+    assert!(
+        frame_bytes > bytes.len() && exchange_at > 5,
+        "frame bytes {frame_bytes}, polls before exchange {exchange_at}: {}",
+        healthy.document,
+    );
     let mut initial = NativeJoinBudget::new(1 << 40, 1 << 24);
     let cancel = Cancel::new();
     bare.hybrid_reader().select("Bounded", &mut InputPreparation::new(
