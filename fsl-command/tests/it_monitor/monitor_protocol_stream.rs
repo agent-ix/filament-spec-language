@@ -613,16 +613,21 @@ fn cancellation_after_the_second_send_retains_the_admitted_refutation() {
         "the actual second send admitted the violation: {events:?}"
     );
     assert!(
-        violated
-            .iter()
-            .any(|event| event["row"]["witness"] == json!([0, 1])),
-        "{violated:?}"
+        violated.iter().all(|event| event["record"] == 1),
+        "the second admitted send: {violated:?}"
     );
-    assert!(summary["protocol"]["obligations"]
-        .as_array()
-        .unwrap()
+    let original_row = &violated
         .iter()
-        .any(|row| row["verdict"] == "violated" && row["witness"] == json!([0, 1])));
+        .find(|event| event["row"]["witness"] == json!([1]))
+        .expect("enabledness keeps the second observation's own witness")["row"];
+    assert!(
+        summary["protocol"]["obligations"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row == original_row),
+        "the exact admitted row/witness is retained"
+    );
 }
 
 /// FR-644-AC-32: one refusal event; the rest equals the stream without it.
