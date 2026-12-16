@@ -1962,6 +1962,29 @@ impl<'f> Located<'f> {
         // parent is reached.
         for node in form.expression.iter() {
             let id = node.id();
+            if let ExprNode::Size { operand, .. } = node.node() {
+                if clocks.names_slot_domain(form, *operand, context) {
+                    // The authenticated carrier contributes only its held
+                    // shape. The selector expressions still read normally.
+                    let mut path = *operand;
+                    while let Some(node) = form.expression.get(path) {
+                        match node.node() {
+                            ExprNode::Field { operand, .. } => path = *operand,
+                            ExprNode::Index { operand, index } => {
+                                if let Some(span) = first.get(index.index()).copied().flatten() {
+                                    let at = &mut first[id.index()];
+                                    if at.is_none_or(|earlier| span.start < earlier.start) {
+                                        *at = Some(span);
+                                    }
+                                }
+                                path = *operand;
+                            }
+                            _ => break,
+                        }
+                    }
+                    continue;
+                }
+            }
             // Another object's guarded place: a field read already taken
             // as a clock read, named like an `Option<Clock>` field or a
             // clock case of a union field.
