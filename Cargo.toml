@@ -57,7 +57,7 @@ fsl-package-write = { path = "fsl-package-write", default-features = false }
 
 [package]
 name = "filament-spec-language"
-version = "0.3.0"
+version = "0.3.1"
 publish = false
 edition = "2021"
 rust-version = "1.98"
