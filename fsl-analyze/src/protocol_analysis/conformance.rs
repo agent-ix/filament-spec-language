@@ -6,7 +6,6 @@
     reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording: actual RecordingRefusal/PrefixRefusal are 272/288 bytes; historical candidate minima with retained pointer/position/output are 160/176, native PrefixBudget 96. Different large-error origins require separate justification."
 )]
 
-mod cut_parity;
 mod pending_delivery;
 mod pointer_bound;
 mod recording_payload;
