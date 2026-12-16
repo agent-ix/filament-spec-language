@@ -2381,7 +2381,7 @@ impl PositionAutomaton {
         future
             .chain(past)
             .filter(|window| open(window))
-            .map(TimedInterval::lower)
+            .map(Window::lower)
             .max()
     }
 
