@@ -628,6 +628,57 @@ fn whole_package_simulation_still_refuses_a_hybrid_model() {
 }
 
 #[test]
+fn claimless_package_analyze_simulation_retains_the_hybrid_refusal() {
+    use crate::analyze_cli_support::{package_selection_named, Fr290};
+    use fsl_command::command::{analyze_with_providers, RunCause};
+
+    let ws = Workspace::new("hybrid-claimless-simulation");
+    let path = request(
+        &ws,
+        &braking(&claim("Bounded", "always holds(h.v < 30)")),
+        json!([{"kind": "simulation", "simulation": {"mode": "enumerate"}}]),
+        json!({}),
+    );
+    let source: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut members = source["request"].clone();
+    members["models"] = json!([]);
+    let (package, _) = package_selection_named(&ws, &members, "hybrid-unit");
+    let path = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": package}).to_string().as_bytes(),
+    );
+    let failure = analyze_with_providers(
+        &path, &Fr290, Vec::new(), &Default::default(), &filament_exact::Cancel::new(),
+    ).unwrap_err();
+    assert!(matches!(failure.cause, RunCause::AnalyzeNotYetImplemented {
+        member: "package", ref detail, ..
+    } if detail == ": the hybrid form has no package form yet"), "{failure}");
+}
+
+#[test]
+fn callable_hybrid_with_an_unknown_request_kind_keeps_the_command_error() {
+    let unit = format!(
+        "{}\nfunction accepts using vals(): Boolean pure {{ true }}\n",
+        braking(&claim("Bounded", "always holds(h.v < 30 or accepts())"))
+            .replace("profile p =", "profile vals = \"filament.value.complete/v1\";\nprofile p ="),
+    );
+    let mut items = named("Bounded", "hybrid-fixture");
+    items[0]["kind"] = json!("unknown-hybrid-kind");
+    let (source, package) = from_source_and_package(
+        "hybrid-unknown-kind", &unit, items, json!({}), || {
+            vec![hybrid_engine(&json!({"backend": "hybrid-fixture", "dynamics": ["hybrid"],
+                "advertises": [{"kind": "temporal-satisfaction", "mode": "unbounded"}]})).unwrap()]
+        },
+    );
+    assert_eq!(source.exit, package.exit);
+    for run in [source, package] {
+        let item = run.item(0);
+        assert_eq!(item["category"], "invalid-request", "{item}");
+        assert!(item.to_string().contains("unknown-kind"), "{item}");
+    }
+}
+
+#[test]
 #[trace("FR-447-AC-4", "FR-447-AC-20", "FR-751-AC-1")]
 fn package_hybrid_process_transport_projects_only_the_request_item() {
     use fsl_analyze::analyze::{BackendTool, HybridExchangeError, HybridProcessExchange};
@@ -691,6 +742,8 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
 fn package_hybrid_process_validation_preserves_its_original_stops() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_contract_model::{
+        read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
+        CheckedPackageEvidence, CheckedPackageReadLimits,
         CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
     };
     use filament_exact::{Cancel, CancelCause};
@@ -699,7 +752,9 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         AnalyzeLimits, AnalyzeRefusal, BackendTool, DeadlineSupply, Engines, HybridExchangeError,
         HybridProcessExchange, SubjectBinding,
     };
-    use fsl_package::{input_preparation::{InputPreparation, InputPreparationStop}, BarePackage, PackageAdmissionReaderFailure};
+    use fsl_package::{input_preparation::{InputPreparation, InputPreparationStop},
+        AdmittedDependencyPackage, BarePackage, DependencyArtifact, PackageAdmissionReaderFailure,
+        ReadEqualityRows, ReadIdentityRows};
     const BACKEND: &str = "hybrid-transport-stop";
     #[derive(Debug, Default)]
     struct Transport {
@@ -711,24 +766,52 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     struct Exchange(Arc<Transport>);
     impl HybridProcessExchange for Exchange {
         fn exchange(&self, request: &[u8], _: &Cancel) -> Result<Vec<u8>, HybridExchangeError> {
+            use base64::Engine as _;
+            let frame: Value = serde_json::from_slice(request).unwrap();
+            let dependencies = frame["request"]["dependencies"].as_array().unwrap();
+            let [dependency] = dependencies.as_slice() else { panic!("{dependencies:?}") };
+            assert_eq!(dependency["identity"], "transport-lib");
+            let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(dependency["package"].as_str().unwrap()).unwrap();
+            assert!(std::str::from_utf8(&bytes).unwrap().contains("transport-lib"));
             self.0.frame_bytes.store(request.len(), Ordering::SeqCst);
             self.0.exchange_at.store(self.0.polls.load(Ordering::SeqCst), Ordering::SeqCst);
             Err(HybridExchangeError::TimedOut)
         }
     }
     let ws = Workspace::new("hybrid-native-transport-stop");
+    ws.write("library.fsl", b"language \"ix:native\" edition \"1-draft\";\n\
+        profile v = \"filament.value.complete/v1\";\n\
+        function Ready using v(): Boolean pure { true }\n");
     let path = request(
         &ws,
         &braking(&claim("Bounded", "always holds(h.v < 30)")),
         named("Bounded", BACKEND),
-        json!({}),
+        json!({"libraries": [{"identity": "transport-lib", "source": {"file": "library.fsl",
+            "authority": "test", "identity": "transport-lib", "document": "TransportLibrary",
+            "formal_revision": 1}}]}),
     );
     let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let mut members = document["request"].clone();
     members["models"] = json!([]);
     let (_, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
-    let bare = BarePackage::new(compiled.admitted());
+    let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let dep_file = |name| std::fs::read(ws.path(&format!("{HANDOFF}/dependencies/0/{name}"))).unwrap();
+    let mut setup = NativeJoinBudget::new(1 << 40, 1 << 24).with_read_storage_limit(1 << 24);
+    let mut evidence = CheckedPackageEvidence::new();
+    evidence.support_feature("filament.value.complete/v1");
+    let dependency = AdmittedDependencyPackage::read(
+        dep_file("checked-package.json"), &evidence, &catalog,
+        fsl_package_base::V2ReadLimits::bounded(1 << 24), &mut setup,
+    ).unwrap();
+    let identity_bytes = dep_file("identities.json");
+    let equality_bytes = dep_file("equality.json");
+    let identity_rows = ReadIdentityRows::read(&identity_bytes, dependency.package(), &mut setup).unwrap();
+    let equality_rows = ReadEqualityRows::read(&equality_bytes, dependency.package()).unwrap();
+    let dependencies = [DependencyArtifact::from_admission(dependency,
+        (identity_bytes.into(), identity_rows), (equality_bytes.into(), equality_rows))];
+    let bare = BarePackage::new(compiled.admitted()).with_dependency_artifacts(&dependencies, &mut setup).unwrap();
     let identities = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
@@ -770,7 +853,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 package: &bare,
                 package_bytes: &bytes,
                 supply: fsl_replay::HandoffSupply {
-                    dependencies: &[],
+                    dependencies: &dependencies,
                     identities: &identities,
                     equality: Some(&equality),
                     definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
@@ -812,23 +895,36 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         "frame bytes {frame_bytes}, polls before exchange {exchange_at}: {}",
         healthy.document,
     );
-    let mut initial = NativeJoinBudget::new(1 << 40, 1 << 24);
     let cancel = Cancel::new();
-    bare.hybrid_reader().select("Bounded", &mut InputPreparation::new(
-        Some(&mut initial),
-        &cancel,
-        NativeJoinLocus { source: NativeJoinLocusSource::Package, form: "hybrid-claim-selection" },
-    )).unwrap().unwrap();
-    let base = initial.consumed().work;
-    let encoded = bytes.len() / 3 * 4 + [0, 2, 3][bytes.len() % 3];
-    let strict_bound = base + u64::try_from(3 + bytes.len() + frame_bytes + 2 * encoded).unwrap();
+    let preparation_prefix = |budget: &mut NativeJoinBudget| {
+        bare.hybrid_reader().select("Bounded", &mut InputPreparation::new(
+            Some(budget), &cancel,
+            NativeJoinLocus { source: NativeJoinLocusSource::Package, form: "hybrid-claim-selection" },
+        )).unwrap().unwrap();
+        InputPreparation::new(Some(budget), &cancel, NativeJoinLocus {
+            source: NativeJoinLocusSource::Package, form: "task-product-selection",
+        }).work(1).unwrap();
+    };
+    let mut initial = NativeJoinBudget::new(1 << 40, 1 << 24);
+    preparation_prefix(&mut initial);
+    let strict_bound = initial.consumed().work;
+    let mut expected_budget = NativeJoinBudget::new(strict_bound, 1 << 24).with_read_storage_limit(1 << 24);
+    preparation_prefix(&mut expected_budget);
+    let expected = match read_checked_package_with_budget(
+        &dependencies[0].bytes, CheckedPackageReadLimits::bounded(), &evidence, &mut expected_budget,
+    ) {
+        CheckedPackageBudgetedDispatchResult::BudgetIncomplete(original) =>
+            PackageAdmissionReaderFailure::BudgetIncomplete(original),
+        CheckedPackageBudgetedDispatchResult::Exhausted(original) =>
+            PackageAdmissionReaderFailure::Exhausted(original),
+        other => panic!("expected the dependency's first unpaid strict read: {other:?}"),
+    };
     let (limited, exchange, _) = run(strict_bound, None);
     assert_eq!(exchange, 0);
     let Err(AnalyzeRefusal::Package(original)) = limited else {
         panic!("the strict transport byte read must reach its original native denial");
     };
-    assert!(matches!(original.reader_failure.as_deref(),
-        Some(PackageAdmissionReaderFailure::BudgetIncomplete(_) | PackageAdmissionReaderFailure::Exhausted(_))));
+    assert_eq!(original.reader_failure.as_deref(), Some(&expected));
     let (cancelled, exchange, _) = run(1 << 40, Some(exchange_at - 5));
     assert_eq!(exchange, 0);
     let Err(AnalyzeRefusal::HybridProcessPreparation(original)) = cancelled else {
@@ -1146,6 +1242,66 @@ fn package_hybrid_keeps_the_cause_when_a_transition_occurrence_is_ambiguous() {
     assert_eq!(source["record"]["result"], "unsupported", "{source}");
     assert_eq!(package["record"]["result"], "unsupported", "{package}");
     assert_eq!(find(&source, "cause"), find(&package, "cause"));
+    let source_locus = find(&source, "locus").unwrap();
+    let package_locus = find(&package, "locus").unwrap();
+    assert_eq!(source_locus["node"], package_locus["node"]);
+    assert!(source_locus["occurrence"].is_object());
+    assert_eq!(package_locus["occurrence"], "ambiguous");
+}
+
+#[test]
+#[trace("FR-447-AC-20")]
+fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
+    use fsl_replay::{ExpressionSite, HybridCounterexampleKind, UndefinedCause};
+
+    let ordinary = "transition to Stopped when { v = 0 } reset { v = 0 };";
+    let undefined = "transition to Stopped when { 1 / v >= 0 } reset { v = 0 };";
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"))
+        .replace(ordinary, &format!("{undefined}\n{undefined}"));
+    let source_locus = Arc::new(Mutex::new(None));
+    let providers = || {
+        let source_locus = Arc::clone(&source_locus);
+        vec![answering("hybrid-fixture", move |request| {
+            let mut trace = point_counterexample().trace;
+            trace.jumps[0].transition = 1;
+            let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
+                request.input, &trace, &mut HybridReplayMeter::new(1_000_000),
+            ).expect("replay runs through the second transition") else {
+                panic!("the guard divides by zero at the jump")
+            };
+            let HybridCounterexampleKind::UndefinedEvaluation {
+                at, cause: UndefinedCause::DivisionByZero,
+            } = &found.kind else { panic!("an undefined guard: {:?}", found.kind) };
+            assert_eq!(at.locus.site, ExpressionSite::Guard { mode: 0, transition: 1 });
+            if let Some(graph) = request.input.source_graph() {
+                let locus = fsl_replay::hybrid_locus_wire(graph, request.wire, 0, &at.locus).unwrap();
+                *source_locus.lock().unwrap() = Some(locus);
+            } else {
+                let exact = source_locus.lock().unwrap().clone().unwrap();
+                let ambiguous = json!({"node": exact["node"], "occurrence": "ambiguous"});
+                for locus in [exact, ambiguous] {
+                    let forged = found.to_wire(request.input.model(), &|_| locus.clone());
+                    let refusal = HybridAnswer::read_entry_for(
+                        &json!({"request_index": 0, "result": "refuted", "counterexample": 0}),
+                        &[forged], request.input, request.wire,
+                    ).unwrap_err();
+                    assert!(format!("{refusal:?}").contains("/kind/where/locus"), "{refusal:?}");
+                }
+            }
+            HybridAnswer { verdict: HybridVerdict::Refuted(Box::new(found)), certificate: None }
+        }).0]
+    };
+    let (source, package) = from_source_and_package(
+        "hybrid-ambiguous-refutation", &unit,
+        named("Bounded", "hybrid-fixture"), json!({}), providers,
+    );
+    assert_eq!(source.exit, package.exit);
+    let source = source.item(0);
+    let package = package.item(0);
+    for item in [&source, &package] {
+        assert_eq!(item["record"]["result"], "refuted", "{item}");
+        assert!(item["counterexample"].to_string().contains("division-by-zero"), "{item}");
+    }
     let source_locus = find(&source, "locus").unwrap();
     let package_locus = find(&package, "locus").unwrap();
     assert_eq!(source_locus["node"], package_locus["node"]);
