@@ -12,6 +12,7 @@ mod letter;
 mod monitor;
 mod numbering;
 mod past;
+pub(crate) mod plan_word;
 pub(crate) mod shape;
 mod state;
 pub(crate) mod subject_context;

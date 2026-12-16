@@ -290,7 +290,7 @@ pub fn select_plan_policies<'a>(
                 format!("the clause `{name}` is not over an object of the plan grammar's model"),
             ));
         }
-        if !CheckedPlanReader::admits_policy(node.clause(), lengths.max() > 0) {
+        if !CheckedPlanReader::admits_policy(node.clause(), lengths.max() > 0, synthesis.plan_facts().and_then(|facts| facts.time_source())) {
             return Err(refuse(
                 fsl_foundation::Code::UnsupportedConstruct,
                 "not-yet-implemented",
@@ -803,7 +803,7 @@ pub fn execute_package_plan_with<'a, T, E>(
                 reason: format!("the clause `{name}` is not over an object of the plan grammar's model"),
             }));
         }
-        if !CheckedPlanReader::admits_policy(&clause, request.lengths.max() > 0) {
+        if !CheckedPlanReader::admits_policy(&clause, request.lengths.max() > 0, time) {
             return Err(PlanRenderFailure::analysis(PlanExecutionError::Policy {
                 position,
                 name: name.clone(),

@@ -10,6 +10,7 @@ mod timed_regions;
 mod weighted_timed;
 pub(crate) mod reader;
 mod types;
+pub(crate) use types::RuleStop;
 
 pub use checker::{
     check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,

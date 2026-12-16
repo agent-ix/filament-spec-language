@@ -6185,6 +6185,7 @@ fn native_policy_histories_keep_the_original_identity_byte_allowance() {
             &system,
             0,
             prefix,
+            Vec::new(),
             &mut traces,
             &mut index,
             &mut system.evaluation_meter(),

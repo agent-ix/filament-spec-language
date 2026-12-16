@@ -292,8 +292,8 @@ pub fn append_policy_state(
     Ok(())
 }
 
-/// The original history index, keyed by policy and full native state keys.
-pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>), usize)>;
+/// The original history index, keyed by policy, native state keys and actual stamps.
+pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>, Vec<Rational>), usize)>;
 
 /// Retain an original history using its complete native state-key sequence.
 /// Index growth, compared bytes, insertion movement and the returned monitor
@@ -307,10 +307,14 @@ pub fn retain_policy_trace(
     system: &ModelSystem<'_>,
     policy: usize,
     prefix: Vec<ModelSimState>,
+    stamps: Vec<Rational>,
     traces: &mut Vec<Vec<ModelSimState>>,
     index: &mut PolicyTraceIndex,
     meter: &mut Meter,
 ) -> Result<Vec<u8>, PolicyStateError> {
+    if !stamps.is_empty() && stamps.len() != prefix.len() {
+        return Err(PolicyStateError::Invalid);
+    }
     let cancel = cancellation(system, meter);
     let budget = Budget::new(meter);
     let mut keys = Vec::new();
@@ -324,7 +328,7 @@ pub fn retain_policy_trace(
     let mut upper = index.len();
     while lower < upper {
         let middle = lower + (upper - lower) / 2;
-        let ((stored_policy, stored_keys), id) = &index[middle];
+        let ((stored_policy, stored_keys, stored_stamps), id) = &index[middle];
         budget.work(1)?;
         let mut order = stored_policy.cmp(&policy);
         if order == std::cmp::Ordering::Equal {
@@ -339,6 +343,20 @@ pub fn retain_policy_trace(
                 order = stored_keys.len().cmp(&keys.len());
             }
         }
+        if order.is_eq() && !(stored_stamps.is_empty() && stamps.is_empty()) {
+            for (left, right) in stored_stamps.iter().zip(&stamps) {
+                budget.work(1)?;
+                order = left.compare_with_funding(right, &mut |event| stamp_funding(&budget, &cancel, event))
+                    .map_err(stamp_native_failure)?;
+                if !order.is_eq() {
+                    break;
+                }
+            }
+            if order.is_eq() {
+                budget.work(1)?;
+                order = stored_stamps.len().cmp(&stamps.len());
+            }
+        }
         match order {
             std::cmp::Ordering::Equal => return monitor_bytes(*id, &budget),
             std::cmp::Ordering::Less => lower = middle + 1,
@@ -350,7 +368,7 @@ pub fn retain_policy_trace(
     budget.growth(traces, 1)?;
     budget.growth(index, 1)?;
     budget.work(index.len() - lower)?;
-    index.insert(lower, ((policy, keys), id));
+    index.insert(lower, ((policy, keys, stamps), id));
     traces.push(prefix);
     Ok(monitor)
 }
@@ -475,7 +493,11 @@ fn stamp_native_failure(
 /// # Errors
 /// Original accounting/cancellation or native capacity/allocation failure.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-fn append_policy_stamp(
+/// Append an exact timestamp under the original evaluation allowance.
+///
+/// # Errors
+/// The original scalar, storage or cancellation failure.
+pub fn append_policy_stamp(
     system: &ModelSystem<'_>,
     stamps: &mut Vec<Rational>,
     elapsed: &Rational,
@@ -510,6 +532,93 @@ pub fn plan_stamps<'a>(
         append_policy_stamp(system, &mut stamps, delay, &mut meter)?;
     }
     Ok(stamps)
+}
+
+/// Copy the actual timestamps of a retained history using the original allowance.
+///
+/// # Errors
+/// The original session failure or an unknown history identity.
+pub fn copy_policy_stamps(
+    system: &ModelSystem<'_>,
+    policy: usize,
+    monitor: &[u8],
+    index: &PolicyTraceIndex,
+    meter: &mut Meter,
+) -> Result<Vec<Rational>, PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    budget.work(monitor.len())?;
+    let bytes = <[u8; 8]>::try_from(monitor).map_err(|_| PolicyStateError::Invalid)?;
+    let id = usize::try_from(u64::from_le_bytes(bytes))?;
+    for ((stored_policy, _, stamps), stored_id) in index {
+        budget.work(1)?;
+        if *stored_id != id {
+            continue;
+        }
+        if *stored_policy != policy {
+            return Err(PolicyStateError::Invalid);
+        }
+        let mut copied = Vec::new();
+        budget.growth(&mut copied, stamps.len())?;
+        for stamp in stamps {
+            copied.push(native(&budget, |admission| {
+                system.clone_rational_with_budget(stamp, system.identity_limits(), admission, &cancel)
+            })?);
+        }
+        return Ok(copied);
+    }
+    Err(PolicyStateError::Invalid)
+}
+
+/// Build an exact timed prefix or tick-stutter word funded by the original plan.
+///
+/// # Errors
+/// Trace validation or an original scalar, storage or cancellation failure.
+pub fn policy_tick_trace(
+    system: &ModelSystem<'_>,
+    stamps: &[Rational],
+    tail_period: Option<Rational>,
+    meter: &mut Meter,
+) -> Result<Result<crate::temporal::TimedTrace, crate::temporal::TemporalRefusal>, PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    let mut owned = Vec::new();
+    budget.growth(&mut owned, stamps.len())?;
+    for stamp in stamps {
+        owned.push(native(&budget, |admission| {
+            system.clone_rational_with_budget(stamp, system.identity_limits(), admission, &cancel)
+        })?);
+    }
+    let mut before = |event| stamp_funding(&budget, &cancel, event);
+    let result = match tail_period {
+        Some(period) => {
+            let start = u64::try_from(stamps.len().saturating_sub(1))?;
+            crate::temporal::TimedTrace::lasso_with_funding(owned, start, period, &mut before)
+        }
+        None => crate::temporal::TimedTrace::new_with_funding(owned, &mut before),
+    };
+    result.map_err(stamp_native_failure)
+}
+
+/// Read the original final state's idle admission under the original allowance.
+///
+/// # Errors
+/// Original native predicate or session funding failure.
+pub fn policy_plan_quiescence(
+    timed: &crate::simulation::model::TimedSystem<'_, '_>,
+    state: &ModelSimState,
+) -> Result<Result<bool, crate::simulation::model::TimedStop>, PolicyStateError> {
+    let stopped = std::cell::RefCell::new(None);
+    let mut admission = SystemAdmission::new(timed.system(), &stopped)?;
+    let cancel = {
+        let meter = timed.system().evaluation_meter();
+        cancellation(timed.system(), &meter)
+    };
+    let result = timed.is_quiescent_with_budget(state, timed.system().identity_limits(), &mut admission, &cancel);
+    if let Some(original) = stopped.borrow_mut().take() {
+        return Err(original);
+    }
+    result.map_err(PolicyStateError::NativeKey)
 }
 
 /// Compare complete native state identities on the original plan session.

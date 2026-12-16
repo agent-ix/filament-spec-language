@@ -51,10 +51,57 @@ pub fn read_prepared_plan_clause<E>(
 where
     E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
 {
-    use crate::temporal::{TemporalOutcome, TemporalRefusal};
+    use crate::temporal::TemporalRefusal;
     let Ok(len) = u64::try_from(states.len()) else {
         return Err(E::from(TemporalRefusal::TraceTooLong));
     };
+    read_prepared_policy(prepared, instances, states, false, meter, |letters, meter| {
+        if closed {
+            crate::temporal::evaluate_plan_stutter(prepared.clause(), len, letters, meter)
+        } else {
+            crate::temporal::evaluate_open_prefix(prepared.clause(), len, letters, meter)
+        }
+    })
+}
+
+/// Read the producer's original tick policy over its time-stamped plan word.
+///
+/// # Errors
+/// Original timed trace, native instance, use, evaluation or accounting error.
+pub fn read_prepared_tick_plan_clause<E>(
+    prepared: &crate::simulation::model::PreparedClauseLetters<'_, '_>,
+    instances: &[crate::model_subject::ModelInstance],
+    states: &[ModelSimState],
+    trace: &crate::temporal::TimedTrace,
+    meter: &mut Meter,
+) -> Result<crate::temporal::TemporalOutcome, E>
+where
+    E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
+{
+    if states.is_empty() || states.len() != trace.stamps().len() {
+        return Err(E::from(crate::temporal::TemporalRefusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "plan-policy", "tick-plan-retains-original-states-and-stamps",
+            ),
+        )));
+    }
+    read_prepared_policy(prepared, instances, states, trace.is_lasso(), meter, |letters, meter| {
+        crate::temporal::evaluate_timed_clause(prepared.clause(), trace, letters, meter, |_, _, _, _| {})
+    })
+}
+
+fn read_prepared_policy<E>(
+    prepared: &crate::simulation::model::PreparedClauseLetters<'_, '_>,
+    instances: &[crate::model_subject::ModelInstance],
+    states: &[ModelSimState],
+    plan_stutter: bool,
+    meter: &mut Meter,
+    mut evaluate: impl FnMut(&mut ModelTemporalLetters<'_, '_, '_>, &mut Meter) -> Result<crate::temporal::TemporalOutcome, crate::temporal::TemporalRefusal>,
+) -> Result<crate::temporal::TemporalOutcome, E>
+where
+    E: From<crate::temporal::TemporalRefusal> + From<crate::value::TemporalUseFailure>,
+{
+    use crate::temporal::TemporalOutcome;
     let mut unsettled = None;
     for instance in instances {
         let mut letters = prepared.reader();
@@ -64,13 +111,9 @@ where
             states,
             capture_values: Vec::new(),
             selected_activation: None,
-            plan_stutter: false,
+            plan_stutter,
         };
-        let outcome = if closed {
-            crate::temporal::evaluate_plan_stutter(prepared.clause(), len, &mut temporal_letters, meter)
-        } else {
-            crate::temporal::evaluate_open_prefix(prepared.clause(), len, &mut temporal_letters, meter)
-        };
+        let outcome = evaluate(&mut temporal_letters, meter);
         if let Some(original) = letters.take_use_failure() {
             return Err(E::from(crate::value::TemporalUseFailure::Use(original)));
         }

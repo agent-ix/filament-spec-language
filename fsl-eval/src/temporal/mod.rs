@@ -55,6 +55,7 @@ mod tape;
 mod tick_monitor;
 mod tick_shape;
 mod timed;
+mod timed_clause;
 mod timed_idle;
 mod timed_measure;
 mod tuple;
@@ -110,6 +111,7 @@ pub use tick_monitor::{
 };
 pub use tick_shape::{operator_parts, temporal_leaves, NodeShape, TickShape};
 pub use timed::{evaluate_timed_at, evaluate_timed_formula_at, TimedTrace};
+pub(crate) use timed_clause::evaluate_timed_clause;
 pub use timed_idle::{idle_tail_fraction, idle_tail_stutters};
 pub use timed_measure::{
     timed_accumulate, timed_delay_fraction, timed_elapsed, timed_fraction, timed_steps,
