@@ -373,7 +373,7 @@ impl<'owner> NativeValues<'owner> {
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn with_admission<T>(
+    pub(super) fn with_admission<T>(
         &mut self,
         build: impl FnOnce(&mut dyn crate::simulation::model::DiagnosticValueAdmission) -> T,
     ) -> Result<T, ProjectionStop> {

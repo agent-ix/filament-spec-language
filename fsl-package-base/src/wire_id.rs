@@ -1446,6 +1446,7 @@ const ASSUMPTIONS: &str = "/assumptions";
 /// node, by graph index, and the index of every key.
 #[derive(Clone, Default)]
 pub struct WireGraph {
+    admission: Option<filament_contract_model::AdmissionBinding>,
     keys: Vec<NodeKey>,
     /// Each node's id with its operands resolved, in graph order.
     resolved: Vec<Arc<CheckedNodeId>>,
@@ -2113,6 +2114,7 @@ impl WireGraph {
             .map(|(at, key)| (key.clone(), at as u64))
             .collect();
         Ok(Self {
+            admission: None,
             keys,
             resolved,
             index,

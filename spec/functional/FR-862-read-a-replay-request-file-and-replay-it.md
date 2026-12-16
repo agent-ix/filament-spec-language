@@ -71,7 +71,11 @@ request's files (`RunLimits`).
 ## Outputs
 
 The outcome document for operation `replay`, holding FR-072's typed replay
-result; the exit code is FR-285's for its category.
+result. When a successfully encoded FR-323 row belongs to an `Input` arm
+settled `reproduced-without-witness`, its outer category is `success` and the
+row retains its FR-323 category. Both `OutcomeDocument::from_replay` and
+`OutcomeDocument::from_replay_with_row` produce this outcome. The exit code is
+FR-285's for the outcome document's category.
 
 ## Behavior
 
@@ -179,6 +183,7 @@ replacement or new budget-family admission.
 | FR-862-AC-13 | At caller pointer `/assignments/2/value`, a tuple with valid declaration and valid first component but unknown `kind` in component 1 returns outer pointer `/assignments/2/value` and inner `RequestDefect.pointer()` `/assignments/2/value/components/1`. The original task traversal carries escaped member/index paths to defect construction. A tuple or union with both an invalid declaration reference and malformed child reports the declaration lookup defect first at the owning value's `/declaration` pointer. Record declarations and quantity units still resolve at Finish after children. Duplicate JSON members retain the original reader defect. | Test |
 | FR-862-AC-14 | The public witness reader preserves scalar/exact/reference, quantity/optional, record-slot, tuple, union and collection representations from lexical corpus bytes against the supplied proved graph; noncanonical collections retain native admission refusals. Runtime value-wire spelling is not accepted as a replacement corpus mapping. | Test |
 | FR-862-AC-15 | The public domain reader preserves complete ordered node/population keys and nested paths and uses the original domain-kind and finite-bound constructors, including their malformed-key and invalid-bound refusals. Outside-crate callers can use both documented leaves and distinguish original defect, byte-bound and cancellation payloads. | Test |
+| FR-862-AC-16 | Through `command::run`, replay the declaration occurrence of a supplied Boolean function `entry` whose body is `false`, using self-consistent supplied invocation and pre-state documents. This typed `Input` fixture has value `false`, settles `reproduced-without-witness` and has a successfully encoded FR-323 results row with category `violation`. `OutcomeDocument::from_replay` and `OutcomeDocument::from_replay_with_row` each produce an outcome document with category `success` and FR-285 exit 0. The command's `results[0]` and the outcome document's JSON results row are the same FR-323 row. `render_outcome` with `RenderForm::Text` writes header `replay: success (exit 0) at stage replay` and line `result 0: input reproduced-without-witness` (FR-865-AC-6). Controls cover all six `ReplayResult` arms (`Witness`, `Input`, `ObservedTemporal`, `ModelGraph`, `ProtocolAnalysis` and `Hybrid`) and the other settlements. Only this settlement overrides the arm category. All other settlements use their arm category and FR-285 exit, including a `Witness` violation at exit 10. Request refusals and FR-862-AC-3's result-row encoding failure retain their specified refusal and internal-failure outcomes. | Test (TC-2443) |
 
 ## Dependencies
 

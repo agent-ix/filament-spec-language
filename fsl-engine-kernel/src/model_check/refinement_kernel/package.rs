@@ -6,6 +6,7 @@ use filament_checked::model::refinement::CheckedStepClass;
 use filament_contract_model::{CheckedNodeId, RefinementKey, RefinementStepTarget};
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package::{AnalysisView, BarePackage, RefinementView};
+use fsl_replay_base::refinement::package::{prepare_package_history, PreparedPackageHistory};
 use ix_trace_rs::implements;
 
 use fsl_replay_base::refinement::package::vocabulary::{
@@ -152,24 +153,11 @@ fn source_operation<'a>(
         .ok_or_else(unsupported)
 }
 
-/// Read original mapping rows, retaining actual model keys and byte expressions.
-///
-/// # Errors
-/// Names unsupported row forms, unavailable original identities or projection failures.
-#[implements("FR-940-AC-54")]
-#[implements("FR-630-AC-13")]
-#[implements("FR-940-AC-81", "FR-137-AC-1")]
-pub fn read_package_refinement<'a>(
-    view: RefinementView<'a>,
+fn read_populations(
+    view: RefinementView<'_>,
     package: &BarePackage<'_>,
-    input: &'a PackageModelInput<'_>,
-    open_arguments: OpenArgumentRows,
-) -> Result<PackageRefinement<'a>, PackageRefinementRefusal> {
-    let unsupported = |fact| PackageRefinementRefusal::Unsupported(fact);
-    let region = view
-        .declaration_region()
-        .ok_or_else(|| unsupported("refinement declaration source"))?;
-    let world = input.refinement_world();
+) -> Result<Vec<Population>, PackageRefinementRefusal> {
+    let unsupported = PackageRefinementRefusal::Unsupported;
     let mut populations = Vec::new();
     for row in view.populations() {
         let (abstract_owner, abstract_node) = selected(package, &row.r#abstract)?;
@@ -191,6 +179,35 @@ pub fn read_package_refinement<'a>(
             order_key: abstract_key,
         });
     }
+    Ok(populations)
+}
+
+/// Read original mapping rows, retaining actual model keys and byte expressions.
+///
+/// # Errors
+/// Names unsupported row forms, unavailable original identities or projection failures.
+#[implements("FR-940-AC-54")]
+#[implements("FR-630-AC-13")]
+#[implements("FR-940-AC-81", "FR-137-AC-1")]
+pub fn read_package_refinement<'a>(
+    view: RefinementView<'a>,
+    package: &BarePackage<'_>,
+    input: &'a PackageModelInput<'_>,
+    open_arguments: OpenArgumentRows,
+) -> Result<PackageRefinement<'a>, PackageRefinementRefusal> {
+    let unsupported = |fact| PackageRefinementRefusal::Unsupported(fact);
+    let region = view
+        .declaration_region()
+        .ok_or_else(|| unsupported("refinement declaration source"))?;
+    let world = input.refinement_world();
+    let PreparedPackageHistory {
+        histories,
+        fields,
+        steps: prepared_steps,
+    } = prepare_package_history(view, package, input)?;
+    let mut prepared_fields = fields.into_iter();
+    let mut prepared_steps = prepared_steps.into_iter();
+    let populations = read_populations(view, package)?;
     let mut objects = Vec::new();
     for row in view.objects() {
         let (abstract_owner, abstract_node) = selected(package, &row.abstract_type)?;
@@ -227,7 +244,13 @@ pub fn read_package_refinement<'a>(
                 key,
                 expression: Expression {
                     world,
-                    projection: package.project_refinement_row(&field.expression, region, world)?,
+                    projection: if histories.is_empty() {
+                        package.project_refinement_row(&field.expression, region, world)?
+                    } else {
+                        prepared_fields
+                            .next()
+                            .ok_or_else(|| unsupported("history refinement field projection"))?
+                    },
                 },
             });
         }
@@ -242,6 +265,17 @@ pub fn read_package_refinement<'a>(
     let (concrete_protocol, concrete_protocol_name) = concrete_clause(package, view)?.unzip();
     let mut steps = Vec::new();
     for (ordinal, row) in view.steps().iter().enumerate() {
+        let (step_region, receiver_projection) = if histories.is_empty() {
+            (
+                view.step_region(ordinal)
+                    .ok_or_else(|| unsupported("authored step source"))?,
+                None,
+            )
+        } else {
+            prepared_steps
+                .next()
+                .ok_or_else(|| unsupported("prepared refinement step"))?
+        };
         let concrete = match &row.source_node {
             Some(node)
                 if matches!(
@@ -254,9 +288,6 @@ pub fn read_package_refinement<'a>(
             None if row.source_class.starts_with("memory ") => None,
             _ => Some(source_operation(view, package, input, row)?),
         };
-        let step_region = view
-            .step_region(ordinal)
-            .ok_or_else(|| unsupported("authored step source"))?;
         let target = match &row.target {
             RefinementStepTarget::Operation {
                 operation: target,
@@ -301,7 +332,13 @@ pub fn read_package_refinement<'a>(
                     target_type,
                     receiver: Expression {
                         world,
-                        projection: package.project_refinement_row(receiver, step_region, world)?,
+                        projection: if histories.is_empty() {
+                            package.project_refinement_row(receiver, step_region, world)?
+                        } else {
+                            receiver_projection.ok_or_else(|| {
+                                unsupported("history refinement receiver projection")
+                            })?
+                        },
                     },
                     arguments,
                     binds_result: concrete.is_some_and(|op| op.result.is_some())
@@ -421,6 +458,7 @@ pub fn read_package_refinement<'a>(
         })
         .collect::<Result<_, _>>()?;
     Ok(PackageRefinement {
+        histories,
         name: view.name(),
         concrete_model,
         concrete_protocol,

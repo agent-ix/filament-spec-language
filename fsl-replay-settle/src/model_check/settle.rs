@@ -2166,6 +2166,7 @@ pub(super) fn row_refused(refusal: ReplayRefusal) -> Result<Row, ModelCheckSettl
             )));
         }
         original @ (ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::InitialMapping(_)
         | ReplayRefusal::Provision(_)) => {
@@ -2275,6 +2276,14 @@ pub(super) fn row_of_check(
             return Err(ModelCheckSettlementError::ReplayMaterialization(Box::new(
                 ReplayRefusal::NativeClause(original),
             )))
+        }
+        Err(ClosureRefusal::RefinementPreparation(original)) => {
+            use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
+            return row_refused(ReplayRefusal::RefinementSubject(Box::new(
+                ProtocolSystemsRefusal::Package(Box::new(
+                    fsl_eval::simulation::model::PendingPackageForm::Preparation(original),
+                )),
+            )));
         }
         Ok(TemporalCertificateCheck::Accepted) => {
             return accepted().map_err(ModelCheckSettlementError::NativeConstruction)

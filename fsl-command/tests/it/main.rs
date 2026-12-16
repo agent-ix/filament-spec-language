@@ -40,6 +40,7 @@ mod override_members;
 #[path = "../../../tests/support/package_inputs_helpers.rs"]
 mod package_inputs_helpers;
 mod package_run;
+mod package_workflows;
 mod prepared_command;
 mod probabilistic_package_locus;
 mod protocol_recommendation;

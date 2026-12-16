@@ -17,3 +17,4 @@ mod location_tests;
 
 #[path = "reader_tests/equality_precheck_tests.rs"]
 mod equality_precheck_tests;
+pub(crate) use equality_precheck_tests::tests::assert_paid_precheck;

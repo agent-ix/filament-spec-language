@@ -15,6 +15,8 @@ mod owned_stream;
 pub use owned_stream::OwnedDiagnosticStream;
 mod package_factory;
 mod package_preparation;
+#[cfg(test)]
+mod population_bound_tests;
 mod reader_roots;
 mod recovery;
 #[cfg(test)]

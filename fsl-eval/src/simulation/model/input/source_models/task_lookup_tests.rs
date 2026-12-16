@@ -253,6 +253,7 @@ fn task_availability_observes_cancellation_inside_long_prefix_comparisons() {
         let mut owner_budget = NativeJoinBudget::new(u64::MAX, u64::MAX);
         let owner = super::super::PackageModelInput::of_trace_input_for_refinements(
             super::super::TraceInputRequest {
+                dense_observer: None,
                 package: bare,
                 packages,
                 normalization: Default::default(),

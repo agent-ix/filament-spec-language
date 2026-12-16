@@ -113,6 +113,7 @@ fn prepare<'p>(
 ) -> Result<super::super::PackageModelInput<'p>, PendingPackageForm> {
     super::super::PackageModelInput::of_trace_input_for_refinements(
         super::super::TraceInputRequest {
+            dense_observer: None,
             package: bare,
             packages,
             normalization: Default::default(),

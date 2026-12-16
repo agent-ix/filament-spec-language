@@ -2,7 +2,9 @@
 //! Item-scoped clock binding, independent of package emission acquisition.
 
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
+use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2, TemporalClauseName};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_base::TemporalClockSelection;
 use fsl_package_read::analysis_view::AnalysisView;
 use ix_trace_rs::implements;
@@ -11,6 +13,9 @@ use super::subject::{CheckedSubject, SettlementClockSelection, SubjectPackage};
 use crate::execute::ReplayRefusal;
 use crate::trace_refusal::ModelTraceRefusal;
 use fsl_replay_base::model_check::item::CheckItem;
+
+#[cfg(test)]
+mod modes;
 
 fn unresolved(claim: &OccurrenceKey) -> fsl_package_read::ClauseRootUnresolved {
     fsl_package_read::ClauseRootUnresolved {
@@ -192,13 +197,16 @@ pub fn validate_settlement_clocks(
             if native != rows {
                 return Err(refused(claim));
             }
-            let (clause, _) = owner
-                .temporal_clause_with_source(
-                    claim,
-                    filament_semantic_value::checking::CheckingLimits::default().nodes(),
-                )
-                .map_err(|error| ReplayRefusal::NativeClause(Box::new(error)))?;
-            validate_package_clock(owner, &clause, claim, rows).map_err(|error| {
+            let declaration = prepare_package_clock_declaration(owner, claim)?;
+            package_clock_binding(
+                owner.package().package(),
+                declaration,
+                claim,
+                rows,
+                matches!(selected, SettlementClockSelection::RetainedNative),
+            )
+            .map(|_| ())
+            .map_err(|error| {
                 ReplayRefusal::ModelTrace(Box::new(ModelTraceRefusal::ClockSelection(Box::new(
                     error,
                 ))))
@@ -207,24 +215,71 @@ pub fn validate_settlement_clocks(
     }
 }
 
+#[implements("FR-1051-AC-43", "FR-752-AC-26")]
+fn prepare_package_clock_declaration<'p>(
+    owner: &PackageModelInput<'p>,
+    claim: &OccurrenceKey,
+) -> Result<&'p TemporalClauseName, ReplayRefusal> {
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() {
+        return Err(refused(claim));
+    }
+    let package = owner.package();
+    for row in package.package().temporal_clause_names().unwrap_or_default() {
+        let key = owner
+            .prepare_node_key(package, &row.declaration)
+            .map_err(|failure| ReplayRefusal::NativeClausePreparation(Box::new(failure)))?;
+        if key == *claim.node() && row.occurrence == claim.origin().ordinal() {
+            return Ok(row);
+        }
+    }
+    Err(refused(claim))
+}
+
 /// A package root is useful only with the same occurrence's admitted clock.
 #[implements("FR-1051-AC-43")]
 pub(crate) fn validate_package_clock(
-    owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    owner: &PackageModelInput<'_>,
     clause: &CheckedTemporalClause,
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],
 ) -> Result<(), fsl_package_read::ClauseRootUnresolved> {
-    let fail = || unresolved(claim);
     let package = owner.package();
+    let fail = || unresolved(claim);
+    if claim.origin().role().as_str() != CheckedOccurrenceRole::Claim.as_wire() {
+        return Err(fail());
+    }
     let node = package
         .temporal_clause_node(claim.node())
         .map_err(|_| fail())?;
     let admitted = package.package();
-    // This is a metadata binding, not another formula read. In particular,
-    // the owning clause reader keeps its original formula limits/refusals.
+    let declaration = admitted
+        .temporal_clause_names()
+        .unwrap_or_default()
+        .iter()
+        .find(|row| row.declaration == *node && row.occurrence == claim.origin().ordinal())
+        .ok_or_else(fail)?;
+    let profile = package_clock_binding(admitted, declaration, claim, selections, false)?;
+    if profile != clause.profile() {
+        return Err(unresolved(claim));
+    }
+    Ok(())
+}
+
+/// Authenticate the selected reading from admitted metadata. Formula admission
+/// remains with the original clause reader and its original limits.
+#[implements("FR-1051-AC-43")]
+fn package_clock_binding(
+    admitted: &CheckedPackageV2,
+    declaration: &TemporalClauseName,
+    claim: &OccurrenceKey,
+    selections: &[TemporalClockSelection],
+    retained: bool,
+) -> Result<TemporalProfile, fsl_package_read::ClauseRootUnresolved> {
+    let fail = || unresolved(claim);
+    // Strict admission joins this naming row to the exact Claim occurrence
+    // and checks the whole declaration region against its source.
     let filament_contract_model::CheckedTerm::Application { operation, .. } =
-        admitted.term(node).ok_or_else(fail)?
+        admitted.term(&declaration.declaration).ok_or_else(fail)?
     else {
         return Err(fail());
     };
@@ -240,65 +295,53 @@ pub(crate) fn validate_package_clock(
             })
         })
         .ok_or_else(fail)?;
-    let occurrence = admitted
-        .source_map()
-        .iter()
-        .find(|row| {
-            row.node_id == *node
-                && row.role.as_wire() == claim.origin().role().as_str()
-                && row.ordinal == claim.origin().ordinal()
-        })
+    let kind = fsl_semantics::check::temporal_profile_from_identity(&profile.definition.identity)
         .ok_or_else(fail)?;
-    let needs_clock = match clause.profile() {
+    let binding = admitted.temporal_bindings().unwrap_or_default().iter().find(|row| {
+        row.declaration == declaration.declaration && row.occurrence == declaration.occurrence
+    });
+    let needs_clock = match kind {
         TemporalProfile::InfiniteTrace => false,
-        TemporalProfile::Timed => {
-            !matches!(clause.over().1, filament_exact::ValueType::Reference(_))
-        }
+        // Strict admission authenticates coverage: a timed trace has a row;
+        // a model/hybrid subject takes model time and forbids a row.
+        TemporalProfile::Timed => binding.is_some(),
         TemporalProfile::EventPositionFalseExtension
         | TemporalProfile::FixedSampleFalseExtension
         | TemporalProfile::TimestampedEventFiniteWindow => true,
     };
-    if needs_clock {
-        if selections.len() != 1
-            || selections[0].trace.is_some()
-            || occurrence.role != filament_contract_model::CheckedOccurrenceRole::Claim
-        {
-            return Err(fail());
-        }
-        let binding = admitted
-            .temporal_bindings()
-            .ok_or_else(fail)?
-            .iter()
-            .find(|row| row.declaration == *node && row.occurrence == occurrence.ordinal)
-            .ok_or_else(fail)?;
-        // Clock selections carry the whole declaration region (FR-322),
-        // while the occurrence source map can contain only its name token.
-        let declaration = admitted
-            .temporal_clause_names()
-            .ok_or_else(fail)?
-            .iter()
-            .find(|row| row.declaration == *node && row.occurrence == occurrence.ordinal)
-            .ok_or_else(fail)?;
-        let region = &declaration.declaration_region;
-        // The label fixes the native interpretation; each row below binds
-        // the complete selected definition, including its authority.
-        if Some(fsl_package_base::clock_kind(&binding.clock))
-            != fsl_package_base::profile_clock_kind(clause.profile())
-            || fsl_package_base::clock_configuration_invalid_field(&binding.clock).is_some()
-            || profile.definition.identity.as_ref() != clause.profile().identity()
-            || selections.iter().any(|row| {
-                row.clock != binding.clock
-                    || row.definition != profile.definition
-                    || row.source.authority() != region.source.authority.as_ref()
-                    || row.source.identity() != region.source.identity.as_ref()
-                    || u64::try_from(row.declaration_span.start).ok() != Some(region.start)
-                    || u64::try_from(row.declaration_span.end).ok() != Some(region.end)
-            })
-        {
-            return Err(fail());
-        }
+    if retained && !selections.is_empty() {
+        return Err(fail());
     }
-    Ok(())
+    if !needs_clock {
+        return if binding.is_none() && selections.is_empty() {
+            Ok(kind)
+        } else {
+            Err(fail())
+        };
+    }
+    if !retained && (selections.len() != 1 || selections[0].trace.is_some()) {
+        return Err(fail());
+    }
+    let binding = binding.ok_or_else(fail)?;
+    let region = &declaration.declaration_region;
+    // The label fixes the native interpretation; each row below binds
+    // the complete selected definition, including its authority.
+    if Some(fsl_package_base::clock_kind(&binding.clock))
+        != fsl_package_base::profile_clock_kind(kind)
+        || fsl_package_base::clock_configuration_invalid_field(&binding.clock).is_some()
+        || profile.definition.identity.as_ref() != kind.identity()
+        || selections.iter().any(|row| {
+            row.clock != binding.clock
+                || row.definition != profile.definition
+                || row.source.authority() != region.source.authority.as_ref()
+                || row.source.identity() != region.source.identity.as_ref()
+                || u64::try_from(row.declaration_span.start).ok() != Some(region.start)
+                || u64::try_from(row.declaration_span.end).ok() != Some(region.end)
+        })
+    {
+        return Err(fail());
+    }
+    Ok(kind)
 }
 
 #[cfg(test)]
@@ -479,6 +522,46 @@ mod tests {
                 }
                 let mut selected = source_rows[index].clone();
                 selected.definition.authority = authorities[index].into();
+                let simulation = world.concrete_request(crate::refinement_cas::UNLIMITED);
+                let subject = CheckedSubject {
+                    package: SubjectPackage::Package(&input),
+                    binding: super::super::subject::SubjectBinding {
+                        packages: simulation.packages,
+                        snapshots: simulation.snapshots,
+                        initial: simulation.initial,
+                        universe_selectors: Vec::new(),
+                        universes: simulation.universes,
+                    },
+                    limits: simulation.limits,
+                    proof_bounds: Vec::new(),
+                    reference_budget: None,
+                };
+                validate_settlement_clocks(&subject, CheckItem::Clause { claim: &claim }, &[],
+                    &SettlementClockSelection::RetainedNative)
+                    .expect("the top-level gate authenticates the actual retained bounded clock without a formula read");
+                assert!(
+                    validate_settlement_clocks(
+                        &subject,
+                        CheckItem::Clause { claim: &claim },
+                        &[],
+                        &SettlementClockSelection::Configured(Vec::new())
+                    )
+                    .is_err(),
+                    "an explicitly empty configured clock is not the retained-native selector"
+                );
+                assert!(
+                    validate_settlement_clocks(
+                        &subject,
+                        CheckItem::Clause { claim: &claim },
+                        std::slice::from_ref(&selected),
+                        &SettlementClockSelection::RetainedNative
+                    )
+                    .is_err(),
+                    "retained-native cannot accept repeated external clock rows"
+                );
+                validate_settlement_clocks(&subject, CheckItem::Clause { claim: &claim },
+                    std::slice::from_ref(&selected), &SettlementClockSelection::Configured(vec![selected.clone()]))
+                    .expect("the top-level configured gate retains the exact full profile authority and region");
                 if let Err(error) =
                     validate_package_clock(&input, &clause, &claim, std::slice::from_ref(&selected))
                 {
@@ -501,6 +584,16 @@ mod tests {
                 for wrong in [authorities[1 - index], "not-selected"] {
                     let mut different = selected.clone();
                     different.definition.authority = wrong.into();
+                    assert!(
+                        validate_settlement_clocks(
+                            &subject,
+                            CheckItem::Clause { claim: &claim },
+                            std::slice::from_ref(&different),
+                            &SettlementClockSelection::Configured(vec![different.clone()]),
+                        )
+                        .is_err(),
+                        "the top-level configured entry refuses a foreign full authority"
+                    );
                     let refused = validate_package_clock(
                         &input,
                         &clause,
@@ -512,6 +605,16 @@ mod tests {
                 }
                 let mut wrong_region = selected.clone();
                 wrong_region.declaration_span.start += 1;
+                assert!(
+                    validate_settlement_clocks(
+                        &subject,
+                        CheckItem::Clause { claim: &claim },
+                        std::slice::from_ref(&wrong_region),
+                        &SettlementClockSelection::Configured(vec![wrong_region.clone()]),
+                    )
+                    .is_err(),
+                    "the top-level entry refuses another declaration region"
+                );
                 let refused = validate_package_clock(
                     &input,
                     &clause,

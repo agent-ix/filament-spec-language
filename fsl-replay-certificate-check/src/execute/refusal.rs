@@ -75,6 +75,9 @@ pub enum ReplayRefusal {
     /// Original checked-package clause admission refusal and native ledger denial.
     #[error("native checked clause refused: {0}")]
     NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// Original package-input refusal while preparing a selected clause's key.
+    #[error("native checked clause key refused: {0}")]
+    NativeClausePreparation(Box<fsl_eval::simulation::model::PendingPackageForm>),
     /// Original native mapping failure of an Initial query, including its
     /// row, object and evaluation allocation location.
     #[error("native Initial mapping stopped")]
@@ -744,6 +747,25 @@ impl From<&ReplayRefusal> for InconclusiveCause {
                 },
                 _ => Self::ReplayRefused(refusal.code()),
             },
+            ReplayRefusal::RefinementSubject(subject) => {
+                use fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal;
+                let limit = match subject.as_ref() {
+                    ProtocolSystemsRefusal::Package(input) => match input.as_ref() {
+                        fsl_eval::simulation::model::PendingPackageForm::Preparation(failure) => {
+                            failure.limit()
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                };
+                match limit {
+                    Some(limit) => Self::ReplayRefusedAtLimit {
+                        code: refusal.code(),
+                        limit: Box::new(limit),
+                    },
+                    None => Self::ReplayRefused(refusal.code()),
+                }
+            }
             _ => Self::ReplayRefused(refusal.code()),
         }
     }
