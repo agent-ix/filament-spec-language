@@ -9,6 +9,7 @@ use filament_exact::{
 use crate::automaton::error::AutomatonError;
 use crate::policy_budget::{Budget, PolicyBudgetFailure};
 
+/// The native timed translation's original refusal, including funded work.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum TimedClaimError {
     /// The original timed translation or state-numbering refusal.
