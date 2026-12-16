@@ -330,10 +330,12 @@ fn limb_work(bits: u64) -> u64 {
 #[cfg(test)]
 mod witness_charge_tests {
     use filament_exact::ScalarLimits;
+    use ix_trace_rs::trace;
 
     use super::*;
 
     #[test]
+    #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
     fn witness_storage_denial_preserves_the_admitted_limb_work() {
         let cancel = Cancel::new();
         let arithmetic = ChargePoint::IntegerArithmeticArithmetic;
