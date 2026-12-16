@@ -382,8 +382,8 @@ implementations.
 - `fsl_foundation::task_transition::TaskTransitionIdentity`
 
 The checker guard tests that these types are accepted while a method on one
-of them is still rejected. B-12 holds 143 type items and B-15 holds 3,
-for a combined count of 146.
+of them is still rejected. B-12 holds 145 type items and B-15 holds 3,
+for a combined count of 148.
 
 #### Native interface data (B-12)
 
@@ -400,6 +400,8 @@ interface data definition:
 - `fsl_replay_base::model_check::hyper_smt_outcome::ProductMember`
 - `fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity`
 - `fsl_replay_base::target::ReplayTarget`
+- `fsl_replay_settle::settle::premise::TransferPremiseValue`
+- `fsl_replay_settle::settle::premise::PremiseDecision`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::WireStep`
