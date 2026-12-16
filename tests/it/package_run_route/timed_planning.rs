@@ -1042,27 +1042,31 @@ fn a_wide_strict_endpoint_admits_the_midpoint_at_its_integer_bit_limit() {
 #[test]
 #[trace("FR-1012-AC-21")]
 fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
+    use fsl_eval::automaton::AutomatonError;
+
     let timed_forms = [
-        ("eventually[0 s,2 s] holds(c.done)", "on origin"),
-        ("once[1 s,2 s] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
+        (
+            "eventually[0 s,2 s] always[1 s,1 s] holds(c.done)",
+            "on origin",
+            Some(AutomatonError::RepeatedPunctualInterval),
+        ),
+        (
+            "once[1 s,2 s] eventually[0 s,1 s] holds(c.done)",
+            "on each (q: M::Machine) when (q.done)",
+            Some(AutomatonError::PastOverFuture),
+        ),
+        ("always[0 s,1 s] holds(c.done)", "on origin", None),
     ];
-    let event_forms = [
-        ("always[0,2] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
-        ("always[0,2] holds(c.done) and eventually[0,2] holds(c.done)", "on origin"),
-    ];
-    for (time, profile, clock, forms) in [
-        ("dense unit s", "filament.temporal.timed/v1", "model-time", timed_forms),
-        ("tick M::Machine::go period 1 s unit s", "filament.temporal.timed/v1", "model-time", timed_forms),
-        ("dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", event_forms),
+    for (time, forms) in [
+        ("dense unit s", &timed_forms[..]),
+        ("tick M::Machine::go period 2 s unit s", &timed_forms[1..]),
     ] {
-        for (formula, activation) in forms {
+        for &(formula, activation, expected) in forms {
             for length in [0, 1] {
                 let (directory, unit, models, mut synthesis) =
                     timed_plan_request(GO_MODEL, formula, activation, 1);
                 let unit = unit.replacen("profile v", "profile invariants = \"filament.model.complete/v1\"; profile v", 1)
-                    .replace("filament.temporal.timed/v1", profile)
                     .replace("time M dense unit s", &format!("time M {time}"))
-                    .replace("model-time", clock)
                     .replace("Int[1,1]", &format!("Int[{length},{length}]"))
                     + r#"
                     invariant InitialDone using invariants on M::Machine at current { self.done }
@@ -1078,26 +1082,317 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
                     "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
                 }));
                 for (exit, document) in [from_source, from_package] {
-                    assert_eq!(exit, 21, "{time}, length {length}, {formula}: {document}");
-                    assert_eq!(document["code"], "unsupported_construct", "{document}");
-                    assert_eq!(document["cause"], "not-yet-implemented", "{document}");
-                    super::names(&document, "/request/synthesis/policy/0");
-                    assert!(document["synthesis"].is_null(), "{document}");
+                    let context = format!("{time}, length {length}, {formula}: {document}");
+                    if expected.is_some() {
+                        assert_eq!(exit, 21, "{context}");
+                        assert_eq!(document["code"], "unsupported_construct", "{context}");
+                        assert_eq!(document["cause"], "not-yet-implemented", "{context}");
+                        super::names(&document, "/request/synthesis/policy/0");
+                        assert!(document["synthesis"].is_null(), "{context}");
+                    } else {
+                        assert_eq!(exit, 10, "{context}");
+                        assert_eq!(document["synthesis"]["status"], "infeasible", "{context}");
+                        assert_eq!(
+                            document["synthesis"]["certificate"]["outcome"],
+                            "accepted",
+                            "{context}"
+                        );
+                    }
                 }
-                directly_check_excluded_policy(directory.path(), &unit, length, clock == "model-time");
+                directly_check_policy_admission(directory.path(), &unit, length, expected);
             }
         }
     }
 }
 
-fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, length: u64, timed: bool) {
+#[test]
+#[trace("FR-1012-AC-22", "FR-1012-AC-23")]
+fn fixed_tick_and_counted_plan_policy_words_agree_on_both_routes() {
+    let tick = "time M tick M::Machine::go period 2 s unit s";
+    for (time, profile, clock, length, activation, formula, expected) in [
+        (tick, "filament.temporal.timed/v1", "model-time", 0, "on origin", "eventually[2 s,2 s] holds(not c.done)", "optimal"),
+        (tick, "filament.temporal.timed/v1", "model-time", 0, "on origin", "eventually[1 s,1 s] holds(not c.done)", "infeasible"),
+        (tick, "filament.temporal.timed/v1", "model-time", 0, "on each (q: M::Machine)", "eventually(0 s,2 s] holds(not c.done)", "optimal"),
+        ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 0, "on origin", "once[1,1] (not holds(not c.done))", "optimal"),
+        ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 1, "on each (q: M::Machine) when (q.done)", "capture e: Boolean = q.done; always[1,2] (once[1,1] holds(c.done = e) and eventually[1,1] holds(c.done))", "optimal"),
+        ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 1, "on each (q: M::Machine) when (q.done)", "capture e: Boolean = q.done; always[0,2] (once[1,1] holds(c.done = e) and eventually[1,1] holds(c.done))", "infeasible"),
+    ] {
+        let (directory, unit, models, mut synthesis) = timed_plan_request(GO_MODEL, formula, activation, 1);
+        let unit = unit.replace("filament.temporal.timed/v1", profile)
+            .replace("time M dense unit s", time)
+            .replace("model-time", clock)
+            .replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, if expected == "infeasible" { 10 } else { 0 }, "{formula}: {document}");
+            assert_eq!(document["synthesis"]["status"], expected, "{formula}: {document}");
+            assert_eq!(document["synthesis"]["certificate"]["outcome"], "accepted", "{document}");
+        }
+    }
+}
+
+#[test]
+#[trace("FR-1012-AC-23")]
+fn tick_each_cannot_skip_the_only_bad_costamped_activation() {
+    let model = GO_MODEL.replace("        }\n        population", r#"
+            operation tick() modifies self.mark {
+                pre Waiting { self.done and self.mark = 0 };
+                post Ticked { self.mark = 1 };
+            }
+        }
+        population"#);
+    let formula = "capture e: Boolean = q.done and q.mark = 0; once[2 s,2 s] holds((c.done and c.mark = 0) = e)";
+    for (activation, expected) in [
+        ("on each (q: M::Machine) when (q.done)", "infeasible"),
+        ("on each (q: M::Machine) when (q.done and q.mark = 1)", "optimal"),
+    ] {
+        let (directory, unit, models, mut synthesis) = timed_plan_request(&model, formula, activation, 1);
+        let unit = unit.replace("time M dense unit s", "time M tick M::Machine::tick period 2 s unit s")
+            .replace("Int[1,1]", "Int[2,2]")
+            .replace("satisfies { true }", "satisfies { Reach.elapsed = 2 s }");
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, if expected == "infeasible" { 10 } else { 0 }, "{activation}: {document}");
+            assert_eq!(document["synthesis"]["status"], expected, "{activation}: {document}");
+            assert_eq!(document["synthesis"]["certificate"]["outcome"], "accepted", "{document}");
+            if expected == "optimal" {
+                let steps = document["synthesis"]["plan"]["steps"].as_array().unwrap();
+                assert_eq!(steps.len(), 2, "{document}");
+                for (step, operation) in steps.iter().zip(["go", "tick"]) {
+                    assert_eq!(step["operation"], operation);
+                    assert_eq!(step["delay"]["numerator"], "0");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn counted_model_clock_admission_does_not_supply_a_foreign_or_external_clock() {
+    let (directory, unit, models, synthesis) =
+        timed_plan_request(GO_MODEL, "always[0,1] holds(not c.done)", "on origin", 1);
+    let counted = unit.replace("filament.temporal.timed/v1", "filament.temporal.event-position.false-extension/v1")
+        .replace("model-time", "model-steps");
+    std::fs::write(directory.path().join("unit.native"), &counted).unwrap();
+    let (exit, document) = run(directory.path(), json!({
+        "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        "clocks":{"model-steps":{"kind":"event_position","sequence_authority":"foreign"}},
+    }));
+    assert_eq!(exit, 20, "{document}");
+    assert_eq!(document["code"], "invalid-request", "{document}");
+    super::names(&document, "clocks");
+
+    let foreign = counted.replace("clock \"model-steps\"", "clock \"foreign\"");
+    std::fs::write(directory.path().join("unit.native"), foreign).unwrap();
+    let (exit, document) = run(directory.path(), json!({
+        "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+    }));
+    assert_eq!(exit, 21, "{document}");
+    assert_eq!(document["code"], "unsupported_construct", "{document}");
+    assert_eq!(document["cause"], "declaration-form", "{document}");
+    assert_eq!(document["stage"], "check", "{document}");
+    assert!(document["message"].as_str().is_some_and(|message|
+        message.contains("the clock of a model claim is `model-steps` or `model-time`")), "{document}");
+    assert!(document["synthesis"].is_null(), "{document}");
+}
+/// Different positive idle delays can hit or skip the same punctual window.
+/// Infinite positions with a bounded time sum supply no admissible tail.
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-24")]
+fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
+    for (length, activation, formula, expected) in [
+        (
+            0,
+            "on origin",
+            "always[1 half,1 half] holds(c.done)",
+            "infeasible",
+        ),
+        (
+            0,
+            "on origin",
+            "eventually[2 s,2 s] holds(not c.done)",
+            "infeasible",
+        ),
+        (
+            0,
+            "on origin",
+            "always[0 s,1 s] holds(not c.done)",
+            "optimal",
+        ),
+        (
+            1,
+            "on origin",
+            "always[0 s,1 s] holds(not c.done) and eventually[2 s,2 s] holds(c.done)",
+            "optimal",
+        ),
+        (
+            1,
+            "on each (q: M::Machine) when (q.done)",
+            "capture e: Boolean = q.done; always[0 s,1 s] holds(c.done = e)",
+            "optimal",
+        ),
+        (
+            1,
+            "on each (q: M::Machine) when (q.done)",
+            "capture e: Boolean = q.done; always[0 s,1 s] (once[0 s,1 s] holds(c.done = e) and holds(c.done))",
+            "optimal",
+        ),
+        (
+            0,
+            "on origin",
+            "eventually(3 s,*) holds(not c.done)",
+            "optimal",
+        ),
+    ] {
+        let (directory, unit, models, mut synthesis) =
+            timed_plan_request(GO_MODEL, formula, activation, 1);
+        let unit = unit
+            .replace("time M dense unit s;", "unit half : Time = rational(1,2) * s; time M dense unit s;")
+            .replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(
+            directory.path(),
+            json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }),
+        );
+        assert_eq!(
+            from_source.0,
+            if expected == "infeasible" { 10 } else { 0 },
+            "{formula}: {}", from_source.1
+        );
+        compile(directory.path(), &unit, json!({"models":models}));
+        let from_package = run(
+            directory.path(),
+            json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+            }),
+        );
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(
+                exit,
+                if expected == "infeasible" { 10 } else { 0 },
+                "{formula}: {document}"
+            );
+            assert_eq!(
+                document["synthesis"]["status"], expected,
+                "{formula}: {document}"
+            );
+            assert_eq!(
+                document["synthesis"]["certificate"]["outcome"], "accepted",
+                "{document}"
+            );
+            if length == 1 && activation == "on origin" {
+                let step = &document["synthesis"]["plan"]["steps"][0];
+                assert_eq!(step["delay"]["numerator"], "2", "{document}");
+                assert_eq!(step["delay"]["denominator"], "1", "{document}");
+                assert_eq!(
+                    document["synthesis"]["replay"]["outcome"], "reproduced",
+                    "{document}"
+                );
+            }
+        }
+    }
+}
+#[test]
+fn dense_plan_guard_capture_and_atom_cannot_read_physical_clock_values() {
+    let model = GO_MODEL.replace("done: Boolean;", "done: Boolean; age: Clock;");
+    for (activation, formula) in [
+        ("on origin", "holds(c.age >= 1 s)"),
+        (
+            "on each (q: M::Machine) when (q.age >= 1 s)",
+            "holds(not c.done)",
+        ),
+        (
+            "on origin",
+            "capture e: Quantity<s> = c.age; holds(e >= 1 s)",
+        ),
+    ] {
+        let (directory, unit, models, synthesis) =
+            timed_plan_request(&model, formula, activation, 1);
+        let unit = unit.replace("Int[1,1]", "Int[0,0]");
+        std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+        let (exit, result) = run(
+            directory.path(),
+            json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }),
+        );
+        assert_eq!(exit, 20, "{formula}: {result}");
+        assert_eq!(result["stage"], "check", "{result}");
+        assert_eq!(result["code"], "ill_typed", "{result}");
+        assert_eq!(result["cause"], "type-mismatch", "{result}");
+        assert!(result["message"].as_str().is_some_and(|message| message.contains("has no field `age`")), "{result}");
+        assert!(result["synthesis"].is_null(), "{result}");
+    }
+}
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-24")]
+fn dense_policy_requires_an_admitted_idle_tail_after_the_actual_final_state() {
+    let model = GO_MODEL.replace("done: Boolean;", "done: Boolean; age: Clock;");
+    let (directory, unit, models, mut synthesis) = timed_plan_request(
+        &model,
+        "always[0 s,1 s] holds(not c.done) and eventually[2 s,2 s] holds(c.done)",
+        "on origin",
+        1,
+    );
+    let unit = unit.replace("satisfies { true }", "satisfies { Reach.final.done }")
+        + "\ntime invariant Bounded when { self.done } { self.age <= 3 s }\n";
+    synthesis["i2"] = json!({"work_units":100_000_000_u64});
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    let from_source = run(
+        directory.path(),
+        json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }),
+    );
+    compile(directory.path(), &unit, json!({"models":models}));
+    let from_package = run(
+        directory.path(),
+        json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }),
+    );
+    for (exit, document) in [from_source, from_package] {
+        assert_eq!(exit, 10, "{document}");
+        assert_eq!(document["synthesis"]["status"], "infeasible", "{document}");
+        assert_eq!(
+            document["synthesis"]["certificate"]["outcome"], "accepted",
+            "{document}"
+        );
+    }
+}
+
+fn directly_check_policy_admission(
+    directory: &std::path::Path,
+    unit: &str,
+    length: u64,
+    expected: Option<fsl_eval::automaton::AutomatonError>,
+) {
     use std::collections::BTreeMap;
     use std::sync::{Arc, Mutex};
 
-    use filament_checked::model::temporal::TemporalProfile;
     use filament_exact::{Cancel, Meter, Origin, Role};
     use filament_semantic_value::{identity_limits::IdentityLimits, provenance::OccurrenceKey};
-    use fsl_eval::automaton::{AutomatonError, PolicyStateError};
+    use fsl_eval::automaton::PolicyStateError;
     use fsl_eval::simulation::model::{
         plan_ledger::PlanLedger, ExpansionLimits, ModelCheckInput, ModelSimulationRequest,
         PackageModelInput, PopulationUniverse, SubjectRunLimits,
@@ -1194,7 +1489,6 @@ fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, lengt
             cancel: &cancel, plan_value: None,
         })
     };
-    let expected = if timed { TemporalProfile::Timed } else { TemporalProfile::EventPositionFalseExtension };
     let source_policies = [source_policy];
     let package_policies = [(&policy.declaration, occurrence)];
     for with_policy in [false, true] {
@@ -1206,12 +1500,12 @@ fn directly_check_excluded_policy(directory: &std::path::Path, unit: &str, lengt
             policies: if with_policy { &package_policies } else { &[] },
         };
         for result in [check(&source_subject, &source), check(&package_subject, &packaged)] {
-            if with_policy {
+            if let Some(expected) = expected.filter(|_| with_policy) {
                 assert!(matches!(&result,
                     Err(PlanCertificateCheckStop::NativeFailure(original)) if matches!(original.as_ref(),
                         PlanCertificateCheckFailure::NativePolicy(PolicyStateError::Automaton(
-                            AutomatonError::ProfileNotTranslated { profile }
-                        )) if *profile == expected
+                            error
+                        )) if *error == expected
                     )
                 ), "length {length}, expected {expected:?}: {result:?}");
             } else {
@@ -1425,4 +1719,284 @@ fn check_package_plan_replay_custody(request: &fsl_eval::simulation::model::Mode
     diagnostic_request.cancel(CancelCause::Requested);
     assert!(diagnostic.evaluation_meter().charge(work()).is_err());
     assert_eq!(grant.cancellation_cause(), Some(CancelCause::Requested));
+}
+/// Each single-mark policy holds on one complete word and fails on the other.
+/// A checker that uses either representative word misses one failure.
+#[test]
+#[trace("FR-1012-AC-24", "FSpec-FR-809-AC-2")]
+fn a_dense_policy_reads_every_positive_weighted_word() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            mark: Int[0,1];
+            ready: Boolean;
+            operation flip(ok: Boolean) modifies self.ready, self.mark {
+                pre Unflipped { not self.ready };
+                post Chosen { self.ready and ((ok and self.mark = 0) or (not ok and self.mark = 1)) };
+            }
+        }
+        population machines: Machine;
+    "#;
+    for (mark_policy, expected_exit, expected_status) in [
+        ("c.mark = 0 or c.mark = 1", 0, "optimal"),
+        ("c.mark = 0", 10, "infeasible"),
+        ("c.mark = 1", 10, "infeasible"),
+    ] {
+        let formula = format!("always[0 s,1 s] holds(not c.ready or {mark_policy})");
+        let (directory, unit, models, mut synthesis) =
+            timed_plan_request(model, &formula, "on origin", 1);
+        let mut unit = unit.replace("satisfies { true }", "satisfies { Reach.elapsed = 1 s }");
+        unit.push_str("\nrandom M::Machine::flip(ok) ~ { true: 1, false: 1 };\n");
+        let snapshot_path = directory.path().join("initial.json");
+        let mut snapshot: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        snapshot["populations"][0]["objects"][0]["fields"]["ready"] = json!({"boolean":false});
+        std::fs::write(&snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        synthesis["i2"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let source_result = run(
+            directory.path(),
+            json!({"models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis}),
+        );
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let package_result = run(
+            directory.path(),
+            json!({"models":models, "package":{"directory":"handoff"}, "synthesis":synthesis}),
+        );
+        for (exit, result) in [source_result, package_result] {
+            assert_eq!(exit, expected_exit, "{mark_policy}: {result}");
+            let outcome = &result["synthesis"];
+            assert_eq!(
+                outcome["status"], expected_status,
+                "{mark_policy}: {result}"
+            );
+            assert_eq!(outcome["certificate"]["outcome"], "accepted", "{result}");
+            if expected_exit == 0 {
+                let steps = outcome["plan"]["steps"].as_array().unwrap();
+                assert_eq!(steps.len(), 1, "{result}");
+                assert_eq!(steps[0]["operation"], "flip", "{result}");
+                assert_eq!(steps[0]["delay"]["numerator"], "1", "{result}");
+            } else {
+                assert!(outcome["plan"].is_null(), "{result}");
+            }
+        }
+    }
+}
+#[test]
+#[trace("FR-1012-AC-17")]
+fn dense_each_reads_each_instances_captured_prehistory() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            active: Boolean;
+            settled: Boolean;
+            mark: Int[0,1];
+            x: Clock;
+            operation go() modifies self.active, self.done {
+                pre Before { not self.active and not self.settled };
+                post Active { self.active and (self.done = (self.mark = 0)) };
+            }
+            operation settle() modifies self.active, self.settled {
+                pre During { self.active };
+                post Settled { not self.active and self.settled };
+            }
+        }
+        population machines: Machine;"#;
+    let activation = "on each (q: M::Machine) when (q.active)";
+    // Neither post-state can witness its own body. The first instance reads
+    // its false initial value, and the second must read its own true value.
+    let body = "capture e: Boolean = q.mark = 0; once[0 s,2 s] holds(((c.mark = 0) = e) and (c.done = not e))";
+    for (second_initial, expected) in [(true, "optimal"), (false, "infeasible")] {
+        let (directory, unit, models, mut synthesis) = timed_plan_request(model, body, activation, 2);
+        let path = directory.path().join("initial.json");
+        let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let objects = snapshot["populations"][0]["objects"].as_array_mut().unwrap();
+        for (index, object) in objects.iter_mut().enumerate() {
+            object["fields"]["done"] = json!({"boolean": index == 1 && second_initial});
+            object["fields"]["active"] = json!({"boolean":false});
+            object["fields"]["settled"] = json!({"boolean":false});
+        }
+        std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        let unit = unit
+            .replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1)
+            .replace("Int[2,2]", "Int[4,4]").replace(
+            "satisfies { true }", "satisfies { Reach.elapsed = 2 s }",
+        ) + r#"
+            pre StartAt using ops on M::Machine::go {
+                (self.mark = 0 and self.x = 1 s) or (self.mark = 1 and self.x = 2 s)
+            }
+            pre SettleAt using ops on M::Machine::settle {
+                (self.mark = 0 and self.x = 1 s) or (self.mark = 1 and self.x = 2 s)
+            }
+            "#;
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, if expected == "optimal" { 0 } else { 10 }, "second initial {second_initial}: {document}");
+            let outcome = &document["synthesis"];
+            assert_eq!(outcome["status"], expected, "second initial {second_initial}: {document}");
+            assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+            if expected == "optimal" {
+                assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
+                assert_eq!(outcome["plan"]["length"], 4, "{document}");
+                let steps = outcome["plan"]["steps"].as_array().unwrap();
+                for (step, operation) in steps.iter().zip(["go", "settle", "go", "settle"]) {
+                    assert_eq!(step["operation"], operation, "{document}");
+                }
+                for (step, delay) in steps.iter().zip(["1", "0", "1", "0"]) {
+                    assert_eq!(step["delay"]["numerator"], delay, "{document}");
+                    assert_eq!(step["delay"]["denominator"], "1", "{document}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_safety_prunes_at_the_first_decisive_model_position() {
+    for (formula, length, work, expected) in [
+        ("always[0 s,1 s] holds(c.done)", 1, 1, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 2, 3, "infeasible"),
+        ("always[0 s,1 s] holds(not c.done)", 1, 100, "optimal"),
+    ] {
+        let model = GO_MODEL.replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;");
+        let (directory, unit, models, mut synthesis) = timed_plan_request(&model, formula, "on origin", 1);
+        let unit = unit.replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        // At 1 s the existing goal has both a boundary and an open region.
+        // Pin the rejecting controls, and leave the viable chamber free.
+        let unit = if work == 3 {
+            unit.replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1)
+                .replace("satisfies { true }", "satisfies { Reach.elapsed = 0 s }")
+                + "\npre AtStart using ops on M::Machine::go { self.x = 0 s }\n"
+        } else { unit };
+        synthesis["limits"] = json!({"max_work":work});
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let from_source = run(directory.path(), json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }));
+        compile(directory.path(), &unit, json!({"models":models}));
+        let from_package = run(directory.path(), json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }));
+        for (exit, document) in [from_source, from_package] {
+            assert_eq!(exit, if expected == "optimal" { 0 } else { 10 }, "{formula}: {document}");
+            let outcome = &document["synthesis"];
+            assert_eq!(outcome["status"], expected, "{formula}: {document}");
+            assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+            if expected == "infeasible" {
+                assert_eq!(outcome["explored"]["work"], work, "{document}");
+                assert_eq!(outcome["explored"]["states"], 1, "{document}");
+            }
+        }
+    }
+}
+
+#[test]
+fn dense_safety_removes_only_the_child_relation_over_a_refuted_parent() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            mark: Int[0,1];
+            reached: Boolean;
+            x: Clock;
+            operation mark_dirty() modifies self.done {
+                pre Clean { not self.done };
+                post Dirty { self.done };
+            }
+            operation early() modifies self.reached {
+                pre PendingEarly { self.done and not self.reached };
+                post Early { self.reached };
+            }
+            operation late() modifies self.reached {
+                pre PendingLate { self.done and not self.reached };
+                post Late { self.reached };
+            }
+        }
+        population machines: Machine;"#;
+    let formula = "always[0 s,1 s] holds(not c.done)";
+    let (directory, unit, models, mut synthesis) = timed_plan_request(model, formula, "on origin", 1);
+    let initial = directory.path().join("initial.json");
+    let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&initial).unwrap()).unwrap();
+    snapshot["populations"][0]["objects"][0]["fields"]["reached"] = json!({"boolean":false});
+    std::fs::write(initial, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    let unit = unit.replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1)
+        .replace("Int[1,1]", "Int[2,2]")
+        .replace("satisfies { true }", "satisfies { Reach.final.reached }") + r#"
+        pre MarkAt using ops on M::Machine::mark_dirty { self.x <= 2 s }
+        pre EarlyAt using ops on M::Machine::early { self.x <= 1 s }
+        pre LateAt using ops on M::Machine::late { self.x >= 2 s }
+    "#;
+    // Initial policy, three authored trials per expanded node, two admitted
+    // policy updates, one terminal goal and one objective. Early is a raw
+    // trial at the live mark node, with no admitted timed child to update.
+    synthesis["limits"] = json!({"max_work":11});
+    synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    let from_source = run(directory.path(), json!({
+        "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+    }));
+    compile(directory.path(), &unit, json!({"models":models}));
+    assert!(!directory.path().join("unit.native").exists());
+    let from_package = run(directory.path(), json!({
+        "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+    }));
+    for (exit, document) in [from_source, from_package] {
+        assert_eq!(exit, 0, "{document}");
+        let outcome = &document["synthesis"];
+        assert_eq!(outcome["status"], "optimal", "{document}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+        assert_eq!(outcome["explored"]["work"], 11, "{document}");
+        assert_eq!(outcome["explored"]["states"], 3, "{document}");
+        assert_eq!(outcome["plan"]["steps"][0]["operation"], "mark_dirty", "{document}");
+        assert_eq!(outcome["plan"]["steps"][1]["operation"], "late", "{document}");
+    }
+}
+#[test]
+#[trace("FR-1012-AC-17")]
+fn dense_each_cannot_skip_its_final_position_at_one_second() {
+    let model = GO_MODEL.replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;");
+    for body in [
+        "once[2 s,3 s] holds(c.done)",
+        "capture e: Boolean = q.done; once[2 s,3 s] holds(c.done = e)",
+    ] {
+        for (guard, expected) in [("q.done", "infeasible"), ("q.done and q.mark = 1", "optimal")] {
+            let activation = format!("on each (q: M::Machine) when ({guard})");
+            let (directory, unit, models, mut synthesis) = timed_plan_request(&model, body, &activation, 1);
+            let unit = unit.replacen("profile v", "profile ops = \"filament.model.complete/v1\"; profile v", 1).replace("satisfies { true }", "satisfies { Reach.final.done and Reach.elapsed = 1 s }")
+                + "\npre AtOne using ops on M::Machine::go { self.x = 1 s }\n";
+            synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+            std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+            let from_source = run(directory.path(), json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }));
+            compile(directory.path(), &unit, json!({"models":models}));
+            assert!(!directory.path().join("unit.native").exists());
+            let from_package = run(directory.path(), json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+            }));
+            for (exit, document) in [from_source, from_package] {
+                assert_eq!(exit, if expected == "optimal" { 0 } else { 10 }, "{guard} {body}: {document}");
+                let outcome = &document["synthesis"];
+                assert_eq!(outcome["status"], expected, "{document}");
+                assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+                if expected == "optimal" {
+                    assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "1", "{document}");
+                    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
+                }
+            }
+        }
+    }
 }

@@ -1,19 +1,18 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The producer's common timestamp cells for weighted native histories.
 
+use fsl_engine_kernel::zone_check::dbm::Dbm;
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Integer, Rational};
-use fsl_engine_kernel::zone_check::dbm::Dbm;
-use fsl_eval::simulation::model::plan_zone::{
-    restrict_clock, JointClockZone,
-};
 use fsl_eval::automaton::{
-    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale, policy_states_equal,
-    policy_timed_initial, AutomatonError, PolicyStateError,
+    copy_policy_delay, fund_plan_matrix, grow_policy_storage, plan_clock_scale,
+    policy_states_equal, policy_timed_initial, AutomatonError, PolicyStateError,
 };
+use fsl_eval::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use fsl_eval::simulation::model::{
-    native_plan_regions, weighted_plan_regions, Action, ModelSimState, NativeWeightedPlanHistory,
-    NativeWeightedPlanScenario, PlanRegionFailure, TimedState, TimedStop, TimedSystem,
+    native_plan_regions, weighted_plan_regions, Action, ModelSimState, ModelSystem,
+    NativeWeightedPlanHistory, NativeWeightedPlanScenario, PlanRegionFailure, TimedState,
+    TimedStop, TimedSystem,
 };
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
@@ -38,13 +37,41 @@ pub(super) struct Cell {
 }
 
 impl Timing {
+    pub(super) fn goal_regions(
+        &self,
+        system: &ModelSystem<'_>,
+        cancel: &Cancel,
+        cell: &Cell,
+    ) -> Result<super::timed_regions::Regions, PlanRegionFailure> {
+        let cut = cell.zone.dim().checked_sub(1).ok_or_else(broken)?;
+        let mut owner = PlanZones {
+            system,
+            cancel,
+            scale: &self.scale,
+            cut,
+        };
+        let zone = owner.copy_zone(&cell.zone)?;
+        let mut phases = Vec::new();
+        partition_goal_comparisons(&mut owner, zone, cut, &self.goals, |owner, phase| {
+            owner.reserve(&mut phases, 1)?;
+            phases.push(phase);
+            Ok(())
+        })?;
+        let scale = fund_plan_matrix(system, |admission, _| {
+            admission.integer(&self.scale)?;
+            self.scale.add_reserved(&Integer::zero(), admission)
+        })?
+        .map_err(|_| PolicyStateError::Invalid)?;
+        Ok(super::timed_regions::Regions { scale, cut, phases })
+    }
+
     #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
     pub(super) fn initial<'replay>(
         timed: &TimedSystem<'_, '_>,
         cancel: &Cancel,
         discrete: &ModelSimState,
         goals: Vec<(bool, Rational)>,
-            recorded_delays: impl Iterator<Item = &'replay Rational>,
+        recorded_delays: impl Iterator<Item = &'replay Rational>,
     ) -> Result<(Self, Cell), PlanRegionFailure> {
         let system = timed.system();
         let mut matched = None;
@@ -236,7 +263,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             self.request.cancel,
             start,
             goals,
-            std::iter::empty(),
+            self.ops.dense_policy_bounds(self.rules),
         )
         .map_err(translate)?;
         let evidence = timing
@@ -318,7 +345,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     .weighted_timing
                     .as_ref()
                     .ok_or_else(|| translated(broken().into()))?;
-                let cells = timing
+                timing
                     .advance(
                         timed,
                         self.request.cancel,
@@ -327,23 +354,29 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                         &scheduled,
                         None,
                     )
-                    .map_err(translated)?;
-                let mut retained = Vec::new();
-                grow_policy_storage(&mut retained, cells.len(), &mut system.evaluation_meter())
-                    .map_err(|stop| translated(stop.into()))?;
-                for cell in cells {
-                    let claim = timing
-                        .evidence(timed, self.request.cancel, &cell)
-                        .map_err(translated)?;
-                    retained.push((cell, claim));
-                }
-                retained
+                    .map_err(translated)?
             };
             let key = self
                 .ops
                 .step_key(self.rules, &step)
                 .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
-            for (cell, claim) in variants {
+            for cell in variants {
+                if self.has_dense_policies() {
+                    let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
+                    let regions = timing.goal_regions(system, self.request.cancel, &cell).map_err(translated)?;
+                    let words = super::dense_policies::weighted_histories(system, &cell.support)
+                        .map_err(translated)?;
+                    let mut parents = words;
+                    for history in &mut parents {
+                        history.pop();
+                    }
+                    if !self.dense_prefix_viable(&regions, &parents, None)? {
+                        continue;
+                    }
+                }
+                let timing = self.weighted_timing.as_ref().ok_or_else(|| translated(broken().into()))?;
+                let timed = self.ops.dense_timed_system(self.rules).ok_or_else(|| translated(broken().into()))?;
+                let claim = timing.evidence(timed, self.request.cancel, &cell).map_err(translated)?;
                 self.charge(super::PlanLimit::MaxWork)?;
                 let scenarios =
                     project_support(system, &self.nodes[parent].scenarios, &cell.support)

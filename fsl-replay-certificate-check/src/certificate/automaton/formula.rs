@@ -15,7 +15,10 @@ use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, CheckedTemporalClause,
     FormulaNode, FormulaNodeId, UnaryTemporal,
 };
+use filament_exact::{Charge, ChargePoint, Meter};
 use filament_semantic_value::bound::TemporalUpper;
+use fsl_eval::automaton::{grow_policy_storage, PolicyStateError};
+use fsl_eval::simulation::model::PlanRegionFailure;
 use ix_trace_rs::implements;
 
 use crate::certificate::automaton::error::AutomatonError;
@@ -28,6 +31,10 @@ use crate::certificate::automaton::letter::Atom;
 pub(super) struct AutomatonNodeId(usize);
 
 impl AutomatonNodeId {
+    pub(super) const fn at(index: usize) -> Self {
+        Self(index)
+    }
+
     pub(super) const fn index(self) -> usize {
         self.0
     }
@@ -96,8 +103,11 @@ pub(crate) fn plan_event_window(
         return None;
     }
     let formula = clause.formula();
-    let FormulaNode::Unary { operator, interval, operand } =
-        formula.nodes().get(formula.root().index())?
+    let FormulaNode::Unary {
+        operator,
+        interval,
+        operand,
+    } = formula.nodes().get(formula.root().index())?
     else {
         return None;
     };
@@ -109,8 +119,11 @@ pub(crate) fn plan_event_window(
     let Window::Closed { lower, upper } = Window::of(interval.as_ref()).ok()? else {
         return None;
     };
-    matches!(formula.nodes().get(operand.index()), Some(FormulaNode::Holds))
-        .then_some((always, lower, upper, *operand))
+    matches!(
+        formula.nodes().get(operand.index()),
+        Some(FormulaNode::Holds)
+    )
+    .then_some((always, lower, upper, *operand))
 }
 
 /// A future operator; the second of each pair is the dual of the first.
@@ -139,7 +152,7 @@ pub(super) enum PastKind {
 
 /// One node of the arena.
 #[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
-pub(super) enum Node {
+pub(super) enum Node<W = Window> {
     Constant(bool),
     Atom(Atom),
     /// The negation of a state formula.
@@ -148,7 +161,7 @@ pub(super) enum Node {
     Or(AutomatonNodeId, AutomatonNodeId),
     Past {
         kind: PastKind,
-        window: Window,
+        window: W,
         /// The left operand of `since`.
         left: Option<AutomatonNodeId>,
         /// The operand of `once`, the witness of `since`.
@@ -156,7 +169,7 @@ pub(super) enum Node {
     },
     Future {
         kind: FutureKind,
-        window: Window,
+        window: W,
         /// The left operand of `until` and `release`.
         left: Option<AutomatonNodeId>,
         /// The operand of `eventually` and `always`, the witness of
@@ -166,14 +179,14 @@ pub(super) enum Node {
 }
 
 /// The arena.
-#[derive(Debug, Default)]
-pub(super) struct Ir {
-    nodes: Vec<Node>,
+#[derive(Debug)]
+pub(super) struct Ir<W = Window> {
+    nodes: Vec<Node<W>>,
     has_future: Vec<bool>,
     /// For a future operator, the same operator with lower bound 0; the
     /// node itself otherwise.
     cores: Vec<AutomatonNodeId>,
-    interned: BTreeMap<Node, AutomatonNodeId>,
+    interned: BTreeMap<Node<W>, AutomatonNodeId>,
     /// For an arena in normal form (ADR-023 CS-2), the flattened operands of
     /// each node that is an `and` or `or`, and none for any other. The
     /// operands of one are a set: sorted by node, without repeats, folded to
@@ -186,7 +199,112 @@ pub(super) fn invariant(invariant: &'static str) -> AutomatonError {
     AutomatonError::Invariant { invariant }
 }
 
-impl Ir {
+struct LoweringStorage<'a, W> {
+    meter: Option<&'a mut Meter>,
+    plan_keys: Vec<(Node<W>, AutomatonNodeId)>,
+}
+
+impl<W: Copy + Ord> LoweringStorage<'_, W> {
+    fn visit(&mut self) -> Result<(), PlanRegionFailure> {
+        if let Some(meter) = self.meter.as_mut() {
+            meter
+                .charge(Charge::new(ChargePoint::TemporalVisit))
+                .map_err(PolicyStateError::Accounting)?;
+        }
+        Ok(())
+    }
+
+    fn reserve<T>(&mut self, slots: &mut Vec<T>, extra: usize) -> Result<(), PlanRegionFailure> {
+        if let Some(meter) = self.meter.as_mut() {
+            grow_policy_storage(slots, extra, meter)?;
+        }
+        Ok(())
+    }
+
+    fn initialized<T: Clone>(
+        &mut self,
+        size: usize,
+        initial: T,
+    ) -> Result<Vec<T>, PlanRegionFailure> {
+        let mut slots = Vec::new();
+        self.reserve(&mut slots, size)?;
+        if let Some(meter) = self.meter.as_mut() {
+            meter
+                .charge(
+                    Charge::new(ChargePoint::ModelCandidate)
+                        .work(filament_exact::Integer::from(size)),
+                )
+                .map_err(PolicyStateError::Accounting)?;
+        }
+        slots.resize(size, initial);
+        Ok(slots)
+    }
+
+    fn intern(
+        &mut self,
+        ir: &mut Ir<W>,
+        node: Node<W>,
+        future: bool,
+        core: Option<AutomatonNodeId>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
+        if self.meter.is_none() {
+            return Ok(ir.intern(node, future, core));
+        }
+        let (mut start, mut end) = (0, self.plan_keys.len());
+        while start < end {
+            self.visit()?;
+            let middle = start + (end - start) / 2;
+            let (known, id) = self.plan_keys[middle];
+            match known.cmp(&node) {
+                std::cmp::Ordering::Less => start = middle + 1,
+                std::cmp::Ordering::Greater => end = middle,
+                std::cmp::Ordering::Equal => return Ok(id),
+            }
+        }
+        self.reserve(&mut ir.nodes, 1)?;
+        self.reserve(&mut ir.has_future, 1)?;
+        self.reserve(&mut ir.cores, 1)?;
+        let meter = self
+            .meter
+            .as_mut()
+            .ok_or_else(|| invariant("metered-arena-has-original-session"))?;
+        meter
+            .charge(
+                Charge::new(ChargePoint::ModelCandidate).work(filament_exact::Integer::from(
+                    self.plan_keys.len() - start + 1,
+                )),
+            )
+            .map_err(PolicyStateError::Accounting)?;
+        grow_policy_storage(&mut self.plan_keys, 1, meter)?;
+        let id = AutomatonNodeId(ir.nodes.len());
+        ir.nodes.push(node);
+        ir.has_future.push(future);
+        ir.cores.push(core.unwrap_or(id));
+        self.plan_keys.insert(start, (node, id));
+        Ok(id)
+    }
+}
+
+fn ordinary_lowering(original: PlanRegionFailure) -> AutomatonError {
+    match original {
+        PlanRegionFailure::Automaton(original) => original,
+        _ => unreachable!("ordinary checker lowering has no original plan ledger"),
+    }
+}
+
+impl<W> Default for Ir<W> {
+    fn default() -> Self {
+        Self {
+            nodes: Vec::new(),
+            has_future: Vec::new(),
+            cores: Vec::new(),
+            interned: BTreeMap::new(),
+            operands: None,
+        }
+    }
+}
+
+impl<W: Copy + Ord> Ir<W> {
     /// An arena in normal form.
     pub(super) fn normal() -> Self {
         Self {
@@ -199,7 +317,7 @@ impl Ir {
         self.nodes.len()
     }
 
-    pub(super) fn node(&self, id: AutomatonNodeId) -> Result<Node, AutomatonError> {
+    pub(super) fn node(&self, id: AutomatonNodeId) -> Result<Node<W>, AutomatonError> {
         self.nodes
             .get(id.0)
             .copied()
@@ -218,7 +336,7 @@ impl Ir {
     }
 
     /// The operands of `node`.
-    pub(super) fn operands(node: Node) -> [Option<AutomatonNodeId>; 2] {
+    pub(super) fn operands(node: Node<W>) -> [Option<AutomatonNodeId>; 2] {
         match node {
             Node::Constant(_) | Node::Atom(_) => [None, None],
             Node::Not(only) => [Some(only), None],
@@ -231,7 +349,7 @@ impl Ir {
 
     fn intern(
         &mut self,
-        node: Node,
+        node: Node<W>,
         future: bool,
         core: Option<AutomatonNodeId>,
     ) -> AutomatonNodeId {
@@ -242,7 +360,7 @@ impl Ir {
     /// `operands`.
     fn intern_operands(
         &mut self,
-        node: Node,
+        node: Node<W>,
         future: bool,
         core: Option<AutomatonNodeId>,
         operands: Vec<AutomatonNodeId>,
@@ -274,13 +392,28 @@ impl Ir {
         &mut self,
         operand: AutomatonNodeId,
     ) -> Result<AutomatonNodeId, AutomatonError> {
+        self.not_using(
+            operand,
+            &mut LoweringStorage {
+                meter: None,
+                plan_keys: Vec::new(),
+            },
+        )
+        .map_err(ordinary_lowering)
+    }
+
+    fn not_using(
+        &mut self,
+        operand: AutomatonNodeId,
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
         if self.has_future(operand) {
-            return Err(invariant("negation-of-state-formula"));
+            return Err(invariant("negation-of-state-formula").into());
         }
         Ok(match self.node(operand)? {
-            Node::Constant(value) => self.constant(!value),
+            Node::Constant(value) => storage.intern(self, Node::Constant(!value), false, None)?,
             Node::Not(inner) => inner,
-            _ => self.intern(Node::Not(operand), false, None),
+            _ => storage.intern(self, Node::Not(operand), false, None)?,
         })
     }
 
@@ -308,6 +441,25 @@ impl Ir {
         right: AutomatonNodeId,
         conjunction: bool,
     ) -> Result<AutomatonNodeId, AutomatonError> {
+        self.connective_using(
+            left,
+            right,
+            conjunction,
+            &mut LoweringStorage {
+                meter: None,
+                plan_keys: Vec::new(),
+            },
+        )
+        .map_err(ordinary_lowering)
+    }
+
+    fn connective_using(
+        &mut self,
+        left: AutomatonNodeId,
+        right: AutomatonNodeId,
+        conjunction: bool,
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
         for (constant, other) in [(left, right), (right, left)] {
             if let Node::Constant(value) = self.node(constant)? {
                 return Ok(if value == conjunction {
@@ -323,7 +475,7 @@ impl Ir {
         if self.operands.is_some() {
             let mut operands = self.operands_of(left, conjunction);
             operands.extend(self.operands_of(right, conjunction));
-            return self.fold(operands, conjunction);
+            return Ok(self.fold(operands, conjunction)?);
         }
         let (first, second) = (left.min(right), left.max(right));
         let node = if conjunction {
@@ -332,7 +484,7 @@ impl Ir {
             Node::Or(first, second)
         };
         let future = self.has_future(left) || self.has_future(right);
-        Ok(self.intern(node, future, None))
+        storage.intern(self, node, future, None)
     }
 
     /// The flattened operands of `id` read as an `and` (`conjunction`) or an
@@ -375,18 +527,16 @@ impl Ir {
         Ok(folded)
     }
 
-    /// A past operator; its operands must be state formulas.
-    pub(super) fn past(
+    fn past_using(
         &mut self,
         kind: PastKind,
-        window: Window,
+        window: W,
         left: Option<AutomatonNodeId>,
         right: AutomatonNodeId,
-    ) -> Result<AutomatonNodeId, AutomatonError> {
-        if self.has_future(right) || left.is_some_and(|left| self.has_future(left)) {
-            return Err(AutomatonError::PastOverFuture);
-        }
-        Ok(self.intern(
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
+        storage.intern(
+            self,
             Node::Past {
                 kind,
                 window,
@@ -395,19 +545,59 @@ impl Ir {
             },
             false,
             None,
-        ))
+        )
     }
 
-    /// A future operator, with its lower-bound-0 core interned first.
-    pub(super) fn future(
+    fn future_with_shift(
         &mut self,
         kind: FutureKind,
-        window: Window,
+        window: W,
         left: Option<AutomatonNodeId>,
         right: AutomatonNodeId,
+        shifted: Option<W>,
     ) -> AutomatonNodeId {
-        let core = (window.lower() != 0).then(|| self.future(kind, window.shifted(), left, right));
-        self.intern(
+        self.future_using(
+            kind,
+            window,
+            left,
+            right,
+            shifted,
+            &mut LoweringStorage {
+                meter: None,
+                plan_keys: Vec::new(),
+            },
+        )
+        .unwrap_or_else(|original| {
+            unreachable!("ordinary future interning cannot refuse: {original:?}")
+        })
+    }
+
+    fn future_using(
+        &mut self,
+        kind: FutureKind,
+        window: W,
+        left: Option<AutomatonNodeId>,
+        right: AutomatonNodeId,
+        shifted: Option<W>,
+        storage: &mut LoweringStorage<'_, W>,
+    ) -> Result<AutomatonNodeId, PlanRegionFailure> {
+        let core = shifted
+            .map(|window| {
+                storage.intern(
+                    self,
+                    Node::Future {
+                        kind,
+                        window,
+                        left,
+                        right,
+                    },
+                    true,
+                    None,
+                )
+            })
+            .transpose()?;
+        storage.intern(
+            self,
             Node::Future {
                 kind,
                 window,
@@ -467,6 +657,25 @@ impl Ir {
     }
 }
 
+impl Ir {
+    /// A future operator, with its lower-bound-0 core interned first.
+    pub(super) fn future(
+        &mut self,
+        kind: FutureKind,
+        window: Window,
+        left: Option<AutomatonNodeId>,
+        right: AutomatonNodeId,
+    ) -> AutomatonNodeId {
+        self.future_with_shift(
+            kind,
+            window,
+            left,
+            right,
+            (window.lower() != 0).then(|| window.shifted()),
+        )
+    }
+}
+
 /// A checked formula lowered into the arena.
 pub(super) struct Lowered {
     pub(super) ir: Ir,
@@ -491,125 +700,12 @@ pub(super) struct Lowered {
 /// Lower `formula`: every `holds` atom becomes a letter atom, `implies`
 /// becomes `or`, and each node is built with its negation.
 pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, AutomatonError> {
-    let mut ir = if normal { Ir::normal() } else { Ir::default() };
-    let mut atoms = Vec::new();
-    let mut letters = vec![None; formula.nodes().len()];
-    for (index, node) in formula.nodes().iter().enumerate() {
-        if matches!(node, FormulaNode::Holds) {
-            let id = formula
-                .node_id(index)
-                .ok_or_else(|| invariant("atom-has-node-id"))?;
-            if let Some(slot) = letters.get_mut(index) {
-                *slot = Some(Atom::new(atoms.len())?);
-            }
-            atoms.push(id);
-        }
-    }
-    // Both polarities of each node, filled from the last node to the first,
-    // so every operand's pair exists before its operator's.
-    let mut pairs: Vec<Option<(AutomatonNodeId, AutomatonNodeId)>> =
-        vec![None; formula.nodes().len()];
-    for (index, node) in formula.nodes().iter().enumerate().rev() {
-        let pair_of = |operand: FormulaNodeId| {
-            pairs
-                .get(operand.index())
-                .copied()
-                .flatten()
-                .ok_or_else(|| invariant("operands-follow-operator"))
-        };
-        let pair = match node {
-            FormulaNode::Constant(value) => (ir.constant(*value), ir.constant(!*value)),
-            FormulaNode::Holds => {
-                let atom = letters
-                    .get(index)
-                    .copied()
-                    .flatten()
-                    .ok_or_else(|| invariant("atom-has-letter"))?;
-                let positive = ir.atom(atom);
-                (positive, ir.not(positive)?)
-            }
-            FormulaNode::Aggregate => {
-                return Err(invariant("aggregate-atom-under-automaton-profile"));
-            }
-            FormulaNode::Not(operand) => {
-                let (positive, negative) = pair_of(*operand)?;
-                (negative, positive)
-            }
-            FormulaNode::And(left, right) => {
-                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
-                (ir.and(lp, rp)?, ir.or(ln, rn)?)
-            }
-            FormulaNode::Or(left, right) => {
-                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
-                (ir.or(lp, rp)?, ir.and(ln, rn)?)
-            }
-            FormulaNode::Implies(left, right) => {
-                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
-                (ir.or(ln, rp)?, ir.and(lp, rn)?)
-            }
-            FormulaNode::Unary {
-                operator,
-                interval,
-                operand,
-            } => {
-                let (positive, negative) = pair_of(*operand)?;
-                let window = Window::of(interval.as_ref())?;
-                match operator {
-                    UnaryTemporal::Eventually => (
-                        ir.future(FutureKind::Eventually, window, None, positive),
-                        ir.future(FutureKind::Always, window, None, negative),
-                    ),
-                    UnaryTemporal::Always => (
-                        ir.future(FutureKind::Always, window, None, positive),
-                        ir.future(FutureKind::Eventually, window, None, negative),
-                    ),
-                    UnaryTemporal::Once => {
-                        let once = ir.past(PastKind::Once, window, None, positive)?;
-                        (once, ir.not(once)?)
-                    }
-                    UnaryTemporal::Historically => {
-                        let once = ir.past(PastKind::Once, window, None, negative)?;
-                        (ir.not(once)?, once)
-                    }
-                }
-            }
-            FormulaNode::Binary {
-                operator,
-                interval,
-                left,
-                right,
-            } => {
-                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
-                let window = Window::of(interval.as_ref())?;
-                match operator {
-                    BinaryTemporal::Until => (
-                        ir.future(FutureKind::Until, window, Some(lp), rp),
-                        ir.future(FutureKind::Release, window, Some(ln), rn),
-                    ),
-                    BinaryTemporal::Release => (
-                        ir.future(FutureKind::Release, window, Some(lp), rp),
-                        ir.future(FutureKind::Until, window, Some(ln), rn),
-                    ),
-                    BinaryTemporal::Since => {
-                        let since = ir.past(PastKind::Since, window, Some(lp), rp)?;
-                        (since, ir.not(since)?)
-                    }
-                    BinaryTemporal::Triggered => {
-                        let since = ir.past(PastKind::Since, window, Some(ln), rn)?;
-                        (ir.not(since)?, since)
-                    }
-                }
-            }
-        };
-        if let Some(slot) = pairs.get_mut(index) {
-            *slot = Some(pair);
-        }
-    }
-    let (positive, negative) = pairs
-        .get(formula.root().index())
-        .copied()
-        .flatten()
-        .ok_or_else(|| invariant("root-has-pair"))?;
+    let (ir, atoms, pairs) = lower_pairs(formula, normal, false, None, |_, interval| {
+        let window = Window::of(interval)?;
+        Ok((window, (window.lower() != 0).then(|| window.shifted())))
+    })
+    .map_err(ordinary_lowering)?;
+    let (positive, negative) = root_pair(formula, &pairs)?;
     let Occurrences {
         occurrences: positive_occurrences,
         past: positive_past_occurrences,
@@ -632,6 +728,266 @@ pub(super) fn lower(formula: &CheckedFormula, normal: bool) -> Result<Lowered, A
         positive_nested_intervals,
         negative_nested_intervals,
     })
+}
+
+type PolarityPair = (AutomatonNodeId, AutomatonNodeId);
+
+pub(super) struct LoweredPlan<W> {
+    pub(super) ir: Ir<W>,
+    pub(super) atoms: Vec<FormulaNodeId>,
+    pub(super) negative: AutomatonNodeId,
+}
+
+/// Lower one plan policy with its original windows and negative root.
+pub(super) fn lower_plan(
+    formula: &CheckedFormula,
+    past_over_future: bool,
+    meter: &mut Meter,
+) -> Result<LoweredPlan<usize>, PlanRegionFailure> {
+    let (ir, atoms, pairs) = lower_pairs(
+        formula,
+        false,
+        past_over_future,
+        Some(meter),
+        |position, _| Ok((position, None)),
+    )?;
+    let (_, negative) = root_pair(formula, &pairs)?;
+    Ok(LoweredPlan {
+        ir,
+        atoms,
+        negative,
+    })
+}
+
+fn root_pair(
+    formula: &CheckedFormula,
+    pairs: &[Option<PolarityPair>],
+) -> Result<PolarityPair, AutomatonError> {
+    pairs
+        .get(formula.root().index())
+        .copied()
+        .flatten()
+        .ok_or_else(|| invariant("root-has-pair"))
+}
+
+type LoweredPairs<W> = (Ir<W>, Vec<FormulaNodeId>, Vec<Option<PolarityPair>>);
+
+fn lower_pairs<W: Copy + Ord>(
+    formula: &CheckedFormula,
+    normal: bool,
+    past_over_future: bool,
+    meter: Option<&mut Meter>,
+    mut window: impl FnMut(usize, Option<&CheckedInterval>) -> Result<(W, Option<W>), AutomatonError>,
+) -> Result<LoweredPairs<W>, PlanRegionFailure> {
+    let mut ir = if normal { Ir::normal() } else { Ir::default() };
+    let mut storage = LoweringStorage {
+        meter,
+        plan_keys: Vec::new(),
+    };
+    let mut atoms = Vec::new();
+    let mut letters = storage.initialized(formula.nodes().len(), None)?;
+    for (index, node) in formula.nodes().iter().enumerate() {
+        storage.visit()?;
+        if matches!(node, FormulaNode::Holds) {
+            let id = formula
+                .node_id(index)
+                .ok_or_else(|| invariant("atom-has-node-id"))?;
+            if let Some(slot) = letters.get_mut(index) {
+                *slot = Some(Atom::new(atoms.len())?);
+            }
+            storage.reserve(&mut atoms, 1)?;
+            atoms.push(id);
+        }
+    }
+    // Both polarities of each node, filled from the last node to the first,
+    // so every operand's pair exists before its operator's.
+    let mut pairs: Vec<Option<(AutomatonNodeId, AutomatonNodeId)>> =
+        storage.initialized(formula.nodes().len(), None)?;
+    for (index, node) in formula.nodes().iter().enumerate().rev() {
+        storage.visit()?;
+        let pair_of = |operand: FormulaNodeId| {
+            pairs
+                .get(operand.index())
+                .copied()
+                .flatten()
+                .ok_or_else(|| invariant("operands-follow-operator"))
+        };
+        let pair = match node {
+            FormulaNode::Constant(value) => (
+                storage.intern(&mut ir, Node::Constant(*value), false, None)?,
+                storage.intern(&mut ir, Node::Constant(!*value), false, None)?,
+            ),
+            FormulaNode::Holds => {
+                let atom = letters
+                    .get(index)
+                    .copied()
+                    .flatten()
+                    .ok_or_else(|| invariant("atom-has-letter"))?;
+                let positive = storage.intern(&mut ir, Node::Atom(atom), false, None)?;
+                (positive, ir.not_using(positive, &mut storage)?)
+            }
+            FormulaNode::Aggregate => {
+                return Err(invariant("aggregate-atom-under-automaton-profile").into());
+            }
+            FormulaNode::Not(operand) => {
+                let (positive, negative) = pair_of(*operand)?;
+                (negative, positive)
+            }
+            FormulaNode::And(left, right) => {
+                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
+                (
+                    ir.connective_using(lp, rp, true, &mut storage)?,
+                    ir.connective_using(ln, rn, false, &mut storage)?,
+                )
+            }
+            FormulaNode::Or(left, right) => {
+                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
+                (
+                    ir.connective_using(lp, rp, false, &mut storage)?,
+                    ir.connective_using(ln, rn, true, &mut storage)?,
+                )
+            }
+            FormulaNode::Implies(left, right) => {
+                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
+                (
+                    ir.connective_using(ln, rp, false, &mut storage)?,
+                    ir.connective_using(lp, rn, true, &mut storage)?,
+                )
+            }
+            FormulaNode::Unary {
+                operator,
+                interval,
+                operand,
+            } => {
+                let (positive, negative) = pair_of(*operand)?;
+                let (window, shifted) = window(index, interval.as_ref())?;
+                match operator {
+                    UnaryTemporal::Eventually => (
+                        ir.future_using(
+                            FutureKind::Eventually,
+                            window,
+                            None,
+                            positive,
+                            shifted,
+                            &mut storage,
+                        )?,
+                        ir.future_using(
+                            FutureKind::Always,
+                            window,
+                            None,
+                            negative,
+                            shifted,
+                            &mut storage,
+                        )?,
+                    ),
+                    UnaryTemporal::Always => (
+                        ir.future_using(
+                            FutureKind::Always,
+                            window,
+                            None,
+                            positive,
+                            shifted,
+                            &mut storage,
+                        )?,
+                        ir.future_using(
+                            FutureKind::Eventually,
+                            window,
+                            None,
+                            negative,
+                            shifted,
+                            &mut storage,
+                        )?,
+                    ),
+                    UnaryTemporal::Once => {
+                        check_past_operand(&ir, past_over_future, [positive])?;
+                        let once =
+                            ir.past_using(PastKind::Once, window, None, positive, &mut storage)?;
+                        (once, ir.not_using(once, &mut storage)?)
+                    }
+                    UnaryTemporal::Historically => {
+                        check_past_operand(&ir, past_over_future, [negative])?;
+                        let once =
+                            ir.past_using(PastKind::Once, window, None, negative, &mut storage)?;
+                        (ir.not_using(once, &mut storage)?, once)
+                    }
+                }
+            }
+            FormulaNode::Binary {
+                operator,
+                interval,
+                left,
+                right,
+            } => {
+                let ((lp, ln), (rp, rn)) = (pair_of(*left)?, pair_of(*right)?);
+                let (window, shifted) = window(index, interval.as_ref())?;
+                match operator {
+                    BinaryTemporal::Until => (
+                        ir.future_using(
+                            FutureKind::Until,
+                            window,
+                            Some(lp),
+                            rp,
+                            shifted,
+                            &mut storage,
+                        )?,
+                        ir.future_using(
+                            FutureKind::Release,
+                            window,
+                            Some(ln),
+                            rn,
+                            shifted,
+                            &mut storage,
+                        )?,
+                    ),
+                    BinaryTemporal::Release => (
+                        ir.future_using(
+                            FutureKind::Release,
+                            window,
+                            Some(lp),
+                            rp,
+                            shifted,
+                            &mut storage,
+                        )?,
+                        ir.future_using(
+                            FutureKind::Until,
+                            window,
+                            Some(ln),
+                            rn,
+                            shifted,
+                            &mut storage,
+                        )?,
+                    ),
+                    BinaryTemporal::Since => {
+                        check_past_operand(&ir, past_over_future, [lp, rp])?;
+                        let since =
+                            ir.past_using(PastKind::Since, window, Some(lp), rp, &mut storage)?;
+                        (since, ir.not_using(since, &mut storage)?)
+                    }
+                    BinaryTemporal::Triggered => {
+                        check_past_operand(&ir, past_over_future, [ln, rn])?;
+                        let since =
+                            ir.past_using(PastKind::Since, window, Some(ln), rn, &mut storage)?;
+                        (ir.not_using(since, &mut storage)?, since)
+                    }
+                }
+            }
+        };
+        if let Some(slot) = pairs.get_mut(index) {
+            *slot = Some(pair);
+        }
+    }
+    Ok((ir, atoms, pairs))
+}
+
+fn check_past_operand<W: Copy + Ord>(
+    ir: &Ir<W>,
+    past_over_future: bool,
+    operands: impl IntoIterator<Item = AutomatonNodeId>,
+) -> Result<(), AutomatonError> {
+    if !past_over_future && operands.into_iter().any(|operand| ir.has_future(operand)) {
+        return Err(AutomatonError::PastOverFuture);
+    }
+    Ok(())
 }
 
 /// The lower-bound-zero NNF cores of finite future occurrences whose
@@ -850,7 +1206,7 @@ fn occurrence_nodes(
     })
 }
 
-impl Ir {
+impl<W: Copy + Ord> Ir<W> {
     /// The negation of a state formula that `reachable` interned.
     pub(super) fn negation(&self, id: AutomatonNodeId) -> Result<AutomatonNodeId, AutomatonError> {
         let found = match self.node(id)? {

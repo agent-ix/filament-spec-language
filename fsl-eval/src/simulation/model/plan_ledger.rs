@@ -26,12 +26,27 @@ impl Drop for PackagePlanReplay<'_, '_> {
     fn drop(&mut self) {
         if let Some((meter, cancel)) = self.search.take() {
             *self.system.plan_request_cancel() = cancel;
-            *self.system.shared_evaluation_meter() = meter;
+            let mut shared = self.system.shared_evaluation_meter();
+            *shared = meter;
+            self.system
+                .plan_evaluation_epoch
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
     }
 }
 
 impl PlanLedger {
+    /// Select the original replay meter or open the simulation's own session.
+    pub(super) fn initial_shared_meter(
+        replay: Option<&Self>,
+        limits: ScalarLimits,
+    ) -> Arc<Mutex<Meter>> {
+        match replay {
+            Some(original) => Arc::clone(&original.meter),
+            None => Arc::new(Mutex::new(Meter::new(limits))),
+        }
+    }
+
     /// Move the request's already consumed scalar session into plan custody.
     pub fn from_original_meter(meter: Meter) -> Self {
         Self {
@@ -86,7 +101,11 @@ impl ModelSystem<'_> {
             Some(cancel) => meter.with_cancel(cancel),
             None => meter,
         };
-        *self.shared_meter.lock().expect("evaluation meter lock") = meter;
+        let mut shared = self.shared_evaluation_meter();
+        *shared = meter;
+        self.plan_evaluation_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        drop(shared);
         *self.shared_limits.lock().expect("evaluation limits lock") = limits;
         self.shared_accounting
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -109,6 +128,12 @@ impl ModelSystem<'_> {
             .expect("request cancellation lock") = None;
         self.share_evaluation_meter(limits);
     }
+    /// Identifies the active request ledger for native policy preparation.
+    pub fn plan_evaluation_epoch(&self) -> u64 {
+        self.plan_evaluation_epoch
+            .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
     /// Whether optional fresh-meter optimizations must defer to enumeration.
     pub fn shares_evaluation_meter(&self) -> bool {
         self.shared_accounting
@@ -160,7 +185,9 @@ impl ModelSystem<'_> {
 
     #[implements("FR-226-AC-13")]
     pub(super) fn plan_request_cancel(&self) -> MutexGuard<'_, Option<Cancel>> {
-        self.request_cancel.lock().expect("request cancellation lock")
+        self.request_cancel
+            .lock()
+            .expect("request cancellation lock")
     }
 
     #[implements("FR-226-AC-13")]
@@ -181,6 +208,8 @@ impl ModelSystem<'_> {
         let mut meter = self.shared_evaluation_meter();
         let replay_meter = Meter::new(*meter.limits()).with_cancel(replay);
         let search_meter = std::mem::replace(&mut *meter, replay_meter);
+        self.plan_evaluation_epoch
+            .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Some(PackagePlanReplay {
             system: self,
             search: Some((search_meter, search_cancel)),

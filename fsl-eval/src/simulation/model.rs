@@ -91,6 +91,7 @@ pub use packed::{PackedLayout, PackedModelSnapshot, PackedModelState};
 mod model_based_test;
 pub use model_based_test::{
     model_based_test_types_need_value_bits, read_clause, read_prepared_plan_clause,
+    read_prepared_tick_plan_clause,
     run_model_based_state_invariant, run_model_based_state_invariant_with_value_bits,
     run_model_based_test, run_model_based_test_in_model, run_model_based_test_with_system,
     run_model_based_test_with_value_bits,
@@ -1703,6 +1704,7 @@ pub struct ModelSystem<'a> {
     probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
+    plan_evaluation_epoch: std::sync::atomic::AtomicU64,
     shared_limits: std::sync::Mutex<ScalarLimits>,
     request_cancel: std::sync::Mutex<Option<filament_exact::Cancel>>,
     footprints: footprints::FootprintCache,
@@ -3729,11 +3731,9 @@ impl<'a> ModelSystem<'a> {
             diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
-            shared_meter: replay.map_or_else(
-                || std::sync::Arc::new(std::sync::Mutex::new(Meter::new(request.limits.meter))),
-                |ledger| std::sync::Arc::clone(&ledger.meter),
-            ),
+            shared_meter: plan_ledger::PlanLedger::initial_shared_meter(replay, request.limits.meter),
             shared_accounting: std::sync::atomic::AtomicBool::new(replay.is_some()),
+            plan_evaluation_epoch: std::sync::atomic::AtomicU64::new(0),
             shared_limits: std::sync::Mutex::new(request.limits.meter),
             request_cancel: std::sync::Mutex::new(replay.and(cancel.cloned())),
             footprints: footprints::FootprintCache::default(),

@@ -2,6 +2,7 @@
 //! Checker-owned temporal translation and automaton kernels (FR-1051).
 
 mod counters;
+pub(in crate::certificate) mod dense_plan;
 mod dnf;
 mod formula;
 mod gba;
@@ -12,6 +13,7 @@ mod letter;
 mod monitor;
 mod numbering;
 mod past;
+pub(crate) mod plan_word;
 pub(crate) mod shape;
 mod state;
 pub(crate) mod subject_context;
