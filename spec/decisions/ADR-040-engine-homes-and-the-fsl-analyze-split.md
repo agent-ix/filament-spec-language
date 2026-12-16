@@ -162,6 +162,12 @@ fsl-command, fsl-inspect, filament-driver
   -> fsl-replay (facade), whose settle crate calls its checker crate
 ```
 
+The FR-650 plan producer uses the existing difference-bound matrix operations
+in `fsl-engine-kernel` for dense-time coverage. Its independent certificate
+checker reconstructs coverage using its own zone algebra. [The QSL-4475 timed
+design review](https://linear.app/agent-ix/issue/QSL-4475#comment-214c238d)
+records the distinction.
+
 `fsl-analyze` reaches the checkers only through settlement and the
 check entries FR-1051 lets producer code name. Engine crates and the kernel
 depend on `fsl-replay-base` only within the replay split. The eight engines
