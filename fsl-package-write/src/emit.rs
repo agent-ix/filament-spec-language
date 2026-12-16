@@ -7654,18 +7654,12 @@ pub fn emit_timed_models(
             if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::TimedModel) {
                 return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
             }
-            // Equal auxiliary declarations share one node (FR-322).
             match timed.entry(node.node_id.clone()) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert(node);
                 }
                 std::collections::btree_map::Entry::Occupied(held) => {
-                    if timed_model::is_root(held.get()) || timed_model::is_root(&node) {
-                        return Err(timed_model::duplicate_root(held.get(), &node));
-                    }
-                    if *held.get() != node {
-                        return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
-                    }
+                    timed_model::check_repeated_node(held.get(), &node)?;
                 }
             }
         }

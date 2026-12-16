@@ -107,6 +107,20 @@ pub(super) fn is_root(node: &CheckedSemanticNodeV2) -> bool {
         && node.semantic_form.as_ref() == TimedModelForm::Model.as_wire()
 }
 
+pub(super) fn check_repeated_node(
+    first: &CheckedSemanticNodeV2,
+    second: &CheckedSemanticNodeV2,
+) -> Result<(), EmitRefusal> {
+    if is_root(first) || is_root(second) {
+        return Err(duplicate_root(first, second));
+    }
+    // Equal auxiliary declarations share one node (FR-322).
+    if first != second {
+        return Err(EmitRefusal::TimedModelNodeSetMismatch);
+    }
+    Ok(())
+}
+
 fn root_binding(node: &CheckedSemanticNodeV2) -> Option<&CheckedNodeId> {
     if !is_root(node) {
         return None;
