@@ -36,6 +36,17 @@ impl Drop for PackagePlanReplay<'_, '_> {
 }
 
 impl PlanLedger {
+    /// Select the original replay meter or open the simulation's own session.
+    pub(super) fn initial_shared_meter(
+        replay: Option<&Self>,
+        limits: ScalarLimits,
+    ) -> Arc<Mutex<Meter>> {
+        match replay {
+            Some(original) => Arc::clone(&original.meter),
+            None => Arc::new(Mutex::new(Meter::new(limits))),
+        }
+    }
+
     /// Move the request's already consumed scalar session into plan custody.
     pub fn from_original_meter(meter: Meter) -> Self {
         Self {

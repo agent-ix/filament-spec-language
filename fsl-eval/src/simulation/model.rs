@@ -3731,10 +3731,7 @@ impl<'a> ModelSystem<'a> {
             diagnostic_budget: None,
             probability_work,
             probability_admission: std::sync::Mutex::new(None),
-            shared_meter: replay.map_or_else(
-                || std::sync::Arc::new(std::sync::Mutex::new(Meter::new(request.limits.meter))),
-                |ledger| std::sync::Arc::clone(&ledger.meter),
-            ),
+            shared_meter: plan_ledger::PlanLedger::initial_shared_meter(replay, request.limits.meter),
             shared_accounting: std::sync::atomic::AtomicBool::new(replay.is_some()),
             plan_evaluation_epoch: std::sync::atomic::AtomicU64::new(0),
             shared_limits: std::sync::Mutex::new(request.limits.meter),
