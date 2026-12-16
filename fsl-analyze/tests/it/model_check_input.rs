@@ -398,7 +398,7 @@ fn package_direct_dense_clocks_preserve_initial_and_delay_identity() {
     assert_eq!(source_delayed.clocks(), bytes_delayed.clocks());
     // Evaluation's table holds the source-free reference of the package
     // reader's time source; spans and nominal nodes stay on the reader's.
-    let (_, read_sources) = {
+    let (_, read_sources, _) = {
         let caller_cancel = filament_exact::Cancel::new();
         let mut preparation = fsl_package::input_preparation::InputPreparation::new(
             None,
@@ -527,7 +527,7 @@ fn package_direct_dense_reader_reads_derived_units_and_timed_guards() {
         assert_eq!(source.model().guards().len(), 1);
         assert_eq!(bytes.model().guards().len(), 1);
         // The reader's time source is the checker's.
-        let (_, read_sources) = {
+        let (_, read_sources, _) = {
             let cancel = filament_exact::Cancel::new();
             let mut preparation = fsl_package::input_preparation::InputPreparation::new(
                 None,

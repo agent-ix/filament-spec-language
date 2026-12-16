@@ -1838,6 +1838,35 @@ impl StateModel {
         )
     }
 
+    /// Admit selected clock collection shapes together with the original
+    /// initial snapshot and its original provenance.
+    ///
+    /// # Errors
+    /// The original ordered snapshot admission failures.
+    #[implements("FR-106-AC-84", "FR-230-AC-67")]
+    pub fn admit_initial_with_clock_shapes(
+        &self,
+        all_models: Option<&Self>,
+        provision: &BTreeMap<DocumentRef, Vec<u8>>,
+        selected: &DocumentRef,
+        limits: ObservationLimits,
+        shapes: &[crate::model::observation::ClockSnapshotShape<'_>],
+    ) -> Result<
+        (ModelState, SelectedAnchor, crate::model::object_environment::ObjectEnvironment),
+        AdmissionFailure,
+    > {
+        crate::model::observation::admit_initial_state_scoped_with_clock_shapes(
+            &self.views,
+            all_models.map(|all| all.views.as_slice()),
+            &self.types,
+            provision,
+            selected,
+            limits,
+            self.limits.ancestor_steps,
+            shapes,
+        )
+    }
+
     /// The `min`/`max` bounds on the quantities each member of the
     /// selected models holds (the `member_bounds` of its views).
     pub fn member_bounds(&self) -> Vec<MemberBound> {

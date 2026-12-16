@@ -16,6 +16,8 @@ use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
+mod clock_size;
+
 struct ReconstructionBudget {
     meter: Meter,
 }
@@ -263,8 +265,25 @@ impl Restore<'_, '_, '_> {
         owner: &DeclarationKey,
         field: &super::StateField,
         raw: NodeRef<'_>,
+        shapes: &mut BTreeMap<DeclarationKey, Value>,
     ) -> Result<Value, ModelRestoreError> {
         let system = self.system;
+        for selected in &system.clock_size_places {
+            self.tick(1)?;
+            let [_, filament_checked::model::timed::ClockPlaceStep::Slot(shape)] = selected.field.path() else {
+                continue;
+            };
+            if shape.is_map() && field.key == *selected.field.field()
+                && system.model.type_identity(owner).is_some_and(|owner| {
+                    system.types.conforms(owner, selected.field.owner().clone())
+                })
+            {
+                return self.clock_map(raw, selected.field.field(), *shape);
+            }
+        }
+        if let Some(value) = self.clock_sized_records(owner, field, raw, shapes)? {
+            return Ok(value);
+        }
         for (ty, count, min, max) in &system.clock_counts {
             self.tick(1)?;
             if ty != owner || field.key != count.key {
@@ -1112,7 +1131,7 @@ impl Restore<'_, '_, '_> {
                                     .saturating_mul(2),
                             ),
                     )?;
-                    let value = self.state_field(&object_type, declared, raw)?;
+                    let value = self.state_field(&object_type, declared, raw, &mut values)?;
                     values.insert(declared.key.clone(), value);
                 }
                 self.retain(

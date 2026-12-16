@@ -289,6 +289,7 @@ fn domain_len_recursive(domain: &Domain, cache: &mut TextCache) -> u128 {
         Domain::Reference(objects) => objects.len() as u128,
         Domain::ClockReference(references) => references.len() as u128,
         Domain::Listed(values) => values.len() as u128,
+        Domain::CarriedQuantity(_) => unreachable!("the recursive oracle has no tester mode"),
         Domain::Space(space) => space_len_recursive(space),
         Domain::Sequence {
             element, min, max, ..
@@ -359,6 +360,7 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
             .cloned()
             .map(Value::ClockReference),
         Domain::Listed(values) => values.get(usize::try_from(index).ok()?).cloned(),
+        Domain::CarriedQuantity(_) => unreachable!("the recursive oracle has no tester mode"),
         Domain::Space(space) => space_nth_recursive(space, index),
         Domain::Sequence {
             collection,

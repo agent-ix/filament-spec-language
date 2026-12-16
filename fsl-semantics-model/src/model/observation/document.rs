@@ -4,6 +4,7 @@
 //! resolving `self`, `parameters` and `result` (checks 9 and 10).
 
 use super::{admission_record, AdmissionRecordExt};
+mod clock_size;
 #[cfg(feature = "test-support")]
 pub use super::ObservationFixtureRefusal;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -1689,7 +1690,7 @@ fn admit_field_form(
     presence: filament_exact::Presence,
     witness: Option<&mut Vec<RangeBreach>>,
 ) -> Result<FieldValue, AdmissionRecord> {
-    admit_value(references, raw, value_type, presence, witness)
+    admit_value(references, raw, value_type, presence, witness, &mut [])
 }
 
 /// A form admitted as a value of `value_type`: a boolean, an integer in its
@@ -1708,6 +1709,7 @@ fn admit_form(
         value_type,
         filament_exact::Presence::Required,
         witness,
+        &mut [],
     )? {
         FieldValue::Present(value) => Ok(value),
         FieldValue::Absent | FieldValue::Null => Err(admission_record(
@@ -2105,6 +2107,18 @@ fn admit_native(
             record
         }
     };
+    let quantity_in = |unit: &filament_exact::UnitId| {
+        if unit_name(types, unit.clone()).as_deref() != Some(payload_text(native, "unit")) {
+            return Err(wrong("unit"));
+        }
+        let magnitude = native
+            .object("magnitude")
+            .ok_or_else(|| wrong("magnitude"))?;
+        Ok(Value::Quantity(filament_exact::Quantity::new(
+            quantity_magnitude(magnitude)?,
+            unit.clone(),
+        )))
+    };
     match (kind, value_type) {
         (NativeKind::String, filament_exact::ValueType::String) => {
             Ok(Value::String(payload_text(native, "text").to_owned()))
@@ -2177,34 +2191,15 @@ fn admit_native(
             rational_in_domain(domain, value).map(Value::Rational)
         }
         (NativeKind::Decimal, filament_exact::ValueType::Decimal(domain)) => {
-            let value =
-                filament_exact::Decimal::from_representation(decimal_representation(native)?);
-            if domain.contains(&value) {
-                return Ok(Value::Decimal(value));
-            }
-            let representation = value.representation();
-            Err(admission_record(Code::InvalidRuntimeInput, "invalid-value")
-                .with(
-                    "expected",
-                    format!(
-                        "Decimal[{}, {}; {}, {}; {}]",
-                        domain.lower(),
-                        domain.upper(),
-                        domain.min_scale(),
-                        domain.max_scale(),
-                        domain.rounding().as_str()
-                    ),
-                )
-                .with("coefficient", representation.coefficient().to_string())
-                .with("scale", representation.scale().to_string()))
+            decimal_in_domain(domain, decimal_representation(native)?).map(Value::Decimal)
         }
-        // FR-505-AC-5, the unit sentence: a Quantity of the carried unit whose
-        // magnitude is a Rational admits as that quantity when the normalized
-        // magnitude is within the carrier's bounds.
+        // Match the carried unit and the magnitude's declared numeric domain.
         (NativeKind::Quantity, filament_exact::ValueType::CarriedQuantity(carried)) => {
-            let filament_exact::QuantityCarrier::Rational(domain) = carried.carrier() else {
+            use filament_exact::QuantityCarrier;
+
+            if matches!(carried.carrier(), QuantityCarrier::Integer { .. }) {
                 return Err(wrong("magnitude"));
-            };
+            }
             if unit_name(types, carried.unit().clone()).as_deref()
                 != Some(payload_text(native, "unit"))
             {
@@ -2213,31 +2208,34 @@ fn admit_native(
             let magnitude = native
                 .object("magnitude")
                 .ok_or_else(|| wrong("magnitude"))?;
-            // A Rational slot refuses a Decimal object (FR-106-AC-56), so its
-            // unit-bearing form takes only a Rational magnitude.
             let at =
                 |record: AdmissionRecord| record.at(vec![PathStep::Field("magnitude".to_owned())]);
-            let magnitude = match native_payload(magnitude).map_err(at)? {
-                NativeKind::Rational => rational_payload(magnitude).map_err(at)?,
+            let magnitude = match (carried.carrier(), native_payload(magnitude).map_err(at)?) {
+                (QuantityCarrier::Rational(domain), NativeKind::Rational) => {
+                    rational_in_domain(domain, rational_payload(magnitude).map_err(at)?)?
+                }
+                (QuantityCarrier::Decimal(domain), NativeKind::Decimal) => {
+                    let representation = decimal_representation(magnitude).map_err(at)?;
+                    let value = decimal_in_domain(domain, representation).map_err(at)?;
+                    value.representation().to_rational()
+                }
                 _ => return Err(wrong("magnitude")),
             };
-            let magnitude = rational_in_domain(domain, magnitude)?;
             Ok(Value::Quantity(filament_exact::Quantity::new(
                 magnitude,
                 carried.unit().clone(),
             )))
         }
-        (NativeKind::Quantity, filament_exact::ValueType::Quantity(unit)) => {
-            if unit_name(types, unit.clone()).as_deref() != Some(payload_text(native, "unit")) {
-                return Err(wrong("unit"));
+        (NativeKind::Quantity, filament_exact::ValueType::Quantity(unit)) => quantity_in(unit),
+        (NativeKind::Quantity, filament_exact::ValueType::BoundedQuantity(bounds)) => {
+            let value = quantity_in(bounds.unit())?;
+            if value_type.admits(&value) {
+                Ok(value)
+            } else {
+                Err(admission_record(Code::InvalidRuntimeInput, "invalid-value")
+                    .with("member", "magnitude")
+                    .at(vec![PathStep::Field("magnitude".to_owned())]))
             }
-            let magnitude = native
-                .object("magnitude")
-                .ok_or_else(|| wrong("magnitude"))?;
-            Ok(Value::Quantity(filament_exact::Quantity::new(
-                quantity_magnitude(magnitude)?,
-                unit.clone(),
-            )))
         }
         // Type fit (check 6) refuses every other pairing before any length,
         // naming no member (FR-106-AC-35).
@@ -2512,6 +2510,7 @@ fn admit_value<'a: 'w, 'w>(
     value_type: &'w filament_exact::ValueType,
     presence: filament_exact::Presence,
     mut witness: Option<&mut Vec<RangeBreach>>,
+    clock_shapes: &mut [clock_size::Capture<'_>],
 ) -> Result<FieldValue, AdmissionRecord> {
     let types: &'w TypeEnvironment = references.types;
     let mut work = vec![Admit::Value {
@@ -2614,9 +2613,21 @@ fn admit_value<'a: 'w, 'w>(
                         FieldValue::Absent | FieldValue::Null => None,
                     })
                     .collect();
-                done.push(FieldValue::Present(form_collection_value(
-                    collection, elements, &path,
-                )?));
+                let positional_capture = !clock_shapes.is_empty()
+                    && !collection.kind().is_ordered()
+                    && matches!(path.as_slice(), [] | [PathStep::OptionValue]);
+                let original = positional_capture.then(|| elements.clone());
+                let value = form_collection_value(collection, elements, &path)?;
+                if let (Some(original), Value::Collection(formed)) = (&original, &value) {
+                    let permutation = formed.elements().iter()
+                        .map(|record| clock_size::occurrence_index(record, original))
+                        .collect::<Option<Vec<_>>>()
+                        .ok_or_else(|| refuse_at("invalid-value", &path))?;
+                    for capture in &mut *clock_shapes {
+                        capture.align(&permutation);
+                    }
+                }
+                done.push(FieldValue::Present(value));
             }
             Admit::Value {
                 form,
@@ -2951,9 +2962,15 @@ fn admit_value<'a: 'w, 'w>(
                             )
                             .at(nested(missing.name())));
                         }
+                        for capture in &mut *clock_shapes {
+                            capture.record(&path, record)?;
+                        }
                         if let Some((extra, _)) = record
                             .fields()
-                            .find(|(name, _)| !declared.iter().any(|field| field.name() == *name))
+                            .find(|(name, _)| {
+                                !declared.iter().any(|field| field.name() == *name)
+                                    && !clock_shapes.iter().any(|capture| capture.member_at(&path) == Some(*name))
+                            })
                         {
                             return Err(admission_record(
                                 Code::InvalidRuntimeInput,
@@ -3278,6 +3295,31 @@ fn rational_in_domain(
             ),
         )
         .with("actual", value.to_string()))
+}
+
+fn decimal_in_domain(
+    domain: &filament_exact::DecimalType,
+    representation: filament_exact::DecimalRepresentation,
+) -> Result<filament_exact::Decimal, AdmissionRecord> {
+    let value = filament_exact::Decimal::from_representation(representation);
+    if domain.contains(&value) {
+        return Ok(value);
+    }
+    let representation = value.representation();
+    Err(admission_record(Code::InvalidRuntimeInput, "invalid-value")
+        .with(
+            "expected",
+            format!(
+                "Decimal[{}, {}; {}, {}; {}]",
+                domain.lower(),
+                domain.upper(),
+                domain.min_scale(),
+                domain.max_scale(),
+                domain.rounding().as_str()
+            ),
+        )
+        .with("coefficient", representation.coefficient().to_string())
+        .with("scale", representation.scale().to_string()))
 }
 
 /// The name of the first element type inside `value_type` (through `Option`
@@ -3762,6 +3804,7 @@ fn population_reference_closures(
 /// 6 to 8 before starting the other's check 6 (SR-750 FND-005).
 pub(super) struct PopulationValues<'t> {
     objects: Vec<(ObjectReference, Vec<(&'t str, FieldValue)>)>,
+    clock_sizes: BTreeMap<usize, Vec<(DeclarationKey, Value)>>,
     /// The wire population that lists each object of `objects`, in step.
     holders: Vec<String>,
     field_origins: Vec<(filament_exact::NodeKey, String, FieldRef, ReferenceOrigins)>,
@@ -4259,8 +4302,25 @@ pub(super) fn admit_population_values<'t>(
     range: PostStateRange,
     ancestor_steps: u64,
 ) -> Result<PopulationValues<'t>, AdmissionFailure> {
+    admit_population_values_with_clock_shapes(
+        views, types, snapshot, document, read_machine, range, ancestor_steps, &[],
+    )
+}
+
+#[implements("FR-106-AC-84", "FR-230-AC-67")]
+fn admit_population_values_with_clock_shapes<'t>(
+    views: &[ModelView],
+    types: &'t TypeEnvironment,
+    snapshot: &SnapshotDocument,
+    document: &DocumentRef,
+    read_machine: Option<filament_exact::EffectiveId>,
+    range: PostStateRange,
+    ancestor_steps: u64,
+    clock_shapes: &[super::ClockSnapshotShape<'_>],
+) -> Result<PopulationValues<'t>, AdmissionFailure> {
     let populations = &snapshot.populations[..];
     let mut objects: Vec<(ObjectReference, Vec<(&str, FieldValue)>)> = Vec::new();
+    let mut clock_sizes = BTreeMap::new();
     let mut holders: Vec<String> = Vec::new();
     let mut field_origins = Vec::new();
     let mut listed = super::relationships::Listed::new();
@@ -4417,8 +4477,15 @@ pub(super) fn admit_population_values<'t>(
             // 6.4: a declared field missing (`missing-member`), then an
             // undeclared field present (`unknown-member`), in the order
             // FR-106 lists them -- both before any 6.5 value check.
-            for attribute in declared {
-                let name = attribute.field().name();
+            let selected_maps = clock_shapes.iter().filter_map(|shape| {
+                use filament_checked::model::timed::ClockPlaceStep;
+                let [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(slot)] = shape.path else {
+                    return None;
+                };
+                (slot.is_map() && types.conforms(effective_type.clone(), shape.owner.clone()))
+                    .then_some(name.as_str())
+            });
+            for name in declared.iter().map(|attribute| attribute.field().name()).chain(selected_maps) {
                 if raw_field(&object.fields, name).is_none() {
                     return Err(refuse(
                         admission_record(Code::InvalidRuntimeInput, "missing-member")
@@ -4533,8 +4600,12 @@ pub(super) fn admit_population_values<'t>(
                     PostStateRange::Witness => Some(&mut found),
                     PostStateRange::Refuse => None,
                 };
+                let mut captures: Vec<_> = clock_shapes.iter()
+                    .filter(|selected| types.conforms(effective_type.clone(), selected.owner.clone()))
+                    .filter_map(|selected| clock_size::Capture::new(selected, name))
+                    .collect();
                 let field_value =
-                    admit_object_field(&mut references, raw, value_type, presence, witness)
+                    admit_value(&mut references, raw.form(), value_type, presence, witness, &mut captures)
                         .map_err(|record| {
                             let field_path =
                                 snapshot_field_path(population_index, object_index, name);
@@ -4549,15 +4620,25 @@ pub(super) fn admit_population_values<'t>(
                             let mut steps =
                                 snapshot_field_steps(population_index, object_index, name);
                             steps.extend(record.path.iter().cloned());
+                            let field = if captures.is_empty() {
+                                name.to_owned()
+                            } else {
+                                record.fields.get("field").cloned().unwrap_or_else(|| name.to_owned())
+                            };
                             refuse(
                                 record
                                     .with("object", object.key.clone())
                                     .with("population", entry.population.clone())
-                                    .with("field", name.to_owned())
+                                    .with("field", field)
                                     .with("path", refusal_path)
                                     .at(steps),
                             )
                         })?;
+                for capture in captures {
+                    if let Some(shape) = capture.finish(&field_value) {
+                        clock_sizes.entry(objects.len()).or_insert_with(Vec::new).push(shape);
+                    }
+                }
                 let origins = references.take_origins();
                 if !origins.is_empty() {
                     field_origins.push((
@@ -4664,6 +4745,7 @@ pub(super) fn admit_population_values<'t>(
     let population_reference_closures = population_reference_closures(snapshot, &facts, &extents);
     Ok(PopulationValues {
         objects,
+        clock_sizes,
         holders,
         field_origins,
         context_origins: Vec::new(),
@@ -5536,6 +5618,7 @@ pub(super) struct AdmittedInitial {
 pub(super) struct AdmittedObject {
     pub(super) reference: ObjectReference,
     pub(super) fields: Vec<(String, FieldValue)>,
+    pub(super) clock_sizes: Vec<(DeclarationKey, Value)>,
 }
 
 /// FR-106 checks 6 to 8 over an initial state's one snapshot, where check 7
@@ -5549,10 +5632,11 @@ pub(super) fn admit_initial_populations(
     snapshot: &SnapshotDocument,
     document: &DocumentRef,
     ancestor_steps: u64,
+    clock_shapes: &[super::ClockSnapshotShape<'_>],
 ) -> Result<AdmittedInitial, AdmissionFailure> {
     // An initialization snapshot is `current`: it holds no machine context.
     let populations = &snapshot.populations[..];
-    let values = admit_population_values(
+    let mut values = admit_population_values_with_clock_shapes(
         views,
         types,
         snapshot,
@@ -5560,6 +5644,7 @@ pub(super) fn admit_initial_populations(
         None,
         PostStateRange::Refuse,
         ancestor_steps,
+        clock_shapes,
     )?;
     let required: Vec<String> = populations
         .iter()
@@ -5603,7 +5688,7 @@ pub(super) fn admit_initial_populations(
             },
         ));
     }
-    for ((reference, fields), holder) in values.objects.iter().zip(&values.holders) {
+    for (index, ((reference, fields), holder)) in values.objects.iter().zip(&values.holders).enumerate() {
         let (_, population) = admitted
             .iter_mut()
             .find(|(name, _)| name == holder)
@@ -5614,6 +5699,7 @@ pub(super) fn admit_initial_populations(
                 .iter()
                 .map(|(name, value)| ((*name).to_owned(), value.clone()))
                 .collect(),
+            clock_sizes: values.clock_sizes.remove(&index).unwrap_or_default(),
         });
     }
     let extents = super::relationships::supplied_extents(&values.extents)?;

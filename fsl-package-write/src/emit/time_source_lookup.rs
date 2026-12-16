@@ -9,6 +9,42 @@ pub(super) type TimedClockPlaces = HashMap<
     Result<fsl_package_read::CheckedClockPlace, fsl_package_read::TimedModelError>,
 >;
 
+/// Reject a recognized clock-map selector before encoding a package the
+/// selected Contract IR would reject. QSL-4856 removes this compatibility
+/// boundary when its reader can admit the same native selector.
+#[implements("FR-230-AC-62", "FSpec-FR-154-AC-48")]
+pub(super) fn refuse_unsupported_clock_map_selectors(
+    nodes: &[CheckedSemanticNodeV2],
+) -> Result<(), EmitRefusal> {
+    let bytes = |node: &CheckedSemanticNodeV2| {
+        CheckedNodeTag::from_wire(&node.node_tag) == Some(CheckedNodeTag::ScalarType)
+            && ScalarTypeForm::from_wire(&node.semantic_form) == Some(ScalarTypeForm::Bytes)
+    };
+    if !nodes.iter().any(bytes) {
+        return Ok(());
+    }
+    for node in nodes {
+        if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::TimedModel)
+            || TimedModelForm::from_wire(&node.semantic_form) != Some(TimedModelForm::Place)
+        {
+            continue;
+        }
+        let Ok(place) = fsl_package_read::internal::read::project_clock_place(node) else {
+            continue;
+        };
+        for step in place.path {
+            if let fsl_package_read::ClockPathStep::Slot { collection, selector, .. } = step {
+                if collection == "map"
+                    && nodes.iter().any(|node| node.node_id == selector && bytes(node))
+                {
+                    return Err(EmitRefusal::BytesClockMapNotEmitted { place: node.node_id.clone() });
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 pub(super) struct TimeSourceLookup {
     pub(super) keys: StructuralKeys,
     pub(super) existing_node_ids: HashSet<NodeKey>,

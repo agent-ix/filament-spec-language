@@ -5,27 +5,42 @@ use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use filament_exact::Cancel;
+use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_analyze::analyze::document::Negotiate;
 use fsl_analyze::analyze::{
     AnalyzeLimits, ClaimItem, DeadlineSupply, DispositionDiagnostic, Engines, SourceProvision,
     SubjectBinding,
 };
-use fsl_analyze::plan::{execute_plan as execute_resolved_plan, PlanInputs, PlanRefusal, PlanResult, PlanStatus, PlanPackage, ResolvedPlan, PlanOutcome};
+use fsl_analyze::plan::{
+    execute_plan as execute_resolved_plan, PlanInputs, PlanOutcome, PlanPackage, PlanRefusal,
+    PlanResult, PlanStatus, ResolvedPlan,
+};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_package::{
     emit_verification_plans, read_verification_plan, CheckedPackage, VerificationPlan,
-    VerificationPlanEdge, VerificationPlanNodeIdentity, VerificationPlanRefusal,
+    VerificationPlanEdge, VerificationPlanMethod, VerificationPlanNodeIdentity,
+    VerificationPlanRefusal,
 };
 use fsl_route::{routing::RouteDisposition, CandidateOutcome};
 use fsl_semantics::check::PackageDeclarations;
-use fsl_semantics::model::observation::DocumentProvision;
+use fsl_semantics::model::intake::ModelPackageInput;
+use fsl_semantics::model::observation::{DocumentProvision, DocumentRef};
 use ix_trace_rs::trace;
+use serde_json::{json, Value};
+
+use crate::shared_world::ModelDocuments;
+
+mod value_bound;
 
 fn execute_plan(
-    package: &CheckedPackage, document: &VerificationPlan,
-    inputs: &PlanInputs<'_>, engines: &Engines, negotiate: &dyn Negotiate,
-    limits: &AnalyzeLimits, cancel: &Cancel,
+    package: &CheckedPackage,
+    document: &VerificationPlan,
+    inputs: &PlanInputs<'_>,
+    engines: &Engines,
+    negotiate: &dyn Negotiate,
+    limits: &AnalyzeLimits,
+    cancel: &Cancel,
 ) -> Result<fsl_foundation::diagnostic::Staged<PlanOutcome>, StageFailure<PlanRefusal>> {
     let plan = ResolvedPlan::admit(PlanPackage::Source(package), document, limits, cancel)?;
     execute_resolved_plan(&plan, inputs, engines, negotiate, limits, cancel)
@@ -42,26 +57,28 @@ const SOURCE_WITH_PLAN: &str = "language \"ix:native\" edition \"1-draft\";\n\
       check timely claim Reaches method model_check domain Config::Widget depends [safe];\n\
     }\n";
 
-fn checked() -> CheckedPackage {
+const MODEL: &[u8] = include_bytes!(
+    "../../../tests/fixtures/package-facade/verification-plan-model.semantic-ir.json"
+);
+const MODEL_ID: &str = "acme/orders";
+const WIDGET: &str = "ix://acme/orders/Widget";
+const WIDGETS: &str = "ix://acme/orders/widgets";
+
+fn checked(source: &str, packages: &ModelPackageInput) -> CheckedPackage {
     let context = fsl_cst::ParserContext::new();
     let parsed = fsl_cst::parse(
         &context,
         fsl_foundation::SourceIdentity::new("agent-ix", "test:qsl-2509"),
         "unit.native",
-        SOURCE_WITH_PLAN.as_bytes(),
+        source.as_bytes(),
         fsl_cst::SyntaxLimits::default(),
     )
     .expect("same real plan source parses");
-    assert!(parsed.is_admissible());
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
     let unit = fsl_forms::build_unit(&parsed).expect("same source forms");
-    let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../tests/fixtures/package-facade/verification-plan-model.semantic-ir.json"
-    )
-    .as_slice()])
-    .expect("same selected model admits");
     let models = fsl_semantics::model::intake::admit_unit(
         &unit.selections().models,
-        &packages,
+        packages,
         fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
     )
     .expect("same model selection resolves");
@@ -82,6 +99,62 @@ fn checked() -> CheckedPackage {
             )
             .expect("same source checks"),
     )
+}
+
+fn widget_documents() -> (ModelDocuments, DocumentRef) {
+    widget_documents_from(widget_model())
+}
+
+fn widget_model() -> Value {
+    let mut model: Value = serde_json::from_slice(MODEL).expect("the selected model is JSON");
+    model["constructs"].as_array_mut().unwrap().push(json!({
+        "kind": {"module": MODEL_ID, "name": "population"},
+        "moduleVersion": "1.0.0",
+        "construct": {"identity": "none", "shape": "record", "members": {},
+            "meaning": fsl_semantics::model::intake::meaning::POPULATION},
+    }));
+    model["populations"] = json!([{
+        "identity": WIDGETS, "displayName": WIDGETS,
+        "kind": {"module": MODEL_ID, "name": "population"},
+        "members": [WIDGET], "extent": "closed",
+        "origin": {"generated": {"generatorIdentity": WIDGETS,
+            "generatorVersion": "1.0.0", "inputIdentities": [WIDGETS]}},
+    }]);
+    let widget = model["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|node| node["identity"] == WIDGET)
+        .expect("the selected model declares Widget");
+    widget["operations"].as_array_mut().unwrap().push(json!({
+        "identity": "ix://acme/orders/Widget/inspect", "name": "inspect",
+        "params": [{
+            "identity": "ix://acme/orders/Widget/inspect/candidate", "name": "candidate",
+            "typeRef": "ix://filament/native/Integer", "presence": "required",
+            "nullable": false, "defaultKind": "none",
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "origin": {"generated": {"generatorIdentity": "ix://acme/orders/Widget/inspect",
+                "generatorVersion": "1.0.0", "inputIdentities": [WIDGET]}},
+        }],
+        "pre": [], "post": [],
+        "origin": {"source": {"sourceIdentity": "ix://acme/orders/spec", "path": "spec.fspec",
+            "startLine": 1, "startColumn": 1}},
+        "frame": {"modifies": [], "creates": [], "deletes": []},
+    }));
+    model
+}
+
+fn widget_documents_from(model: Value) -> (ModelDocuments, DocumentRef) {
+    let mut documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
+    let initial = documents.write(
+        "widget-start",
+        MODEL_ID,
+        vec![json!({
+            "population": WIDGETS, "complete": true,
+            "objects": [{"key": "widget", "type": WIDGET, "fields": {"code": {"integer": "1"}}}],
+        })],
+    );
+    (documents, initial)
 }
 
 fn deep_document(plan: &mut VerificationPlan, depth: usize) -> String {
@@ -141,38 +214,51 @@ fn inputs(binding: SubjectBinding<'_>) -> PlanInputs<'_> {
     }
 }
 
-fn assert_unknown_claim(failure: StageFailure<PlanRefusal>) {
-    let StageFailure::Fault(fault) = failure else {
-        panic!("an unmatched claim retains its internal fault: {failure:?}");
+fn assert_unknown_claim_refusal(failure: StageFailure<PlanRefusal>) {
+    let StageFailure::Refused(refusal @ PlanRefusal::InvalidMember { .. }) = failure else {
+        panic!("an unmatched claim is a preflight document refusal: {failure:?}");
     };
-    assert_eq!(fault.stage(), "verification-plan");
-    assert_eq!(fault.invariant(), "unknown-plan-claim");
+    assert_eq!(
+        refusal.catalog_code(),
+        CatalogCode::new("invalid_runtime_input", "invalid-value")
+    );
+    let PlanRefusal::InvalidMember { pointer, .. } = refusal else {
+        unreachable!()
+    };
+    assert_eq!(pointer, "/nodes/0/claim/node/package");
 }
 
 #[test]
 #[trace("FR-753-AC-5")]
 fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
-    let package = checked();
+    let (documents, initial) = widget_documents();
+    // The operation supplies a real unbounded argument root. Its guard keeps
+    // the admitted Widget's positive-code state terminal.
+    let source = SOURCE_WITH_PLAN.replacen(
+        "profile p =",
+        "profile v = \"filament.value.complete/v1\";\nprofile p =",
+        1,
+    ) + "pre DisabledInspect using v on Config::Widget::inspect { false }\n";
+    let package = checked(&source, &documents.packages);
     let plans = emit_verification_plans(&package).expect("checked plan emits");
     let bytes = fsl_package::write_verification_plan(&plans[0]).expect("emitted plan writes");
     let plan = read_verification_plan(&package, &bytes).expect("emitted plan reads");
-    let packages = fsl_model_intake::package_input([include_bytes!(
-        "../../../tests/fixtures/package-facade/verification-plan-model.semantic-ir.json"
-    )
-    .as_slice()])
-    .expect("selected model admits");
-    let snapshots = DocumentProvision::new();
     let mut inputs = inputs(SubjectBinding {
         universe_selectors: Vec::new(),
-        packages: &packages,
-        snapshots: &snapshots,
-        initial: Vec::new(),
-        universes: Vec::new(),
+        packages: &documents.packages,
+        snapshots: &documents.snapshots,
+        initial: vec![initial],
+        universes: vec![fsl_eval::simulation::model::PopulationUniverse {
+            population: filament_checked::key::DeclarationKey {
+                package: MODEL_ID.to_owned(),
+                node: WIDGETS.to_owned(),
+            },
+            keys: vec!["widget".to_owned()],
+        }],
     });
-    inputs.provision.insert(
-        package.checker_record().source(),
-        SOURCE_WITH_PLAN.as_bytes().to_vec(),
-    );
+    inputs
+        .provision
+        .insert(package.checker_record().source(), source.into_bytes());
     let negotiate = SingleCandidate::default();
     inputs.max_trace_length = None;
     inputs.max_value_bits = None;
@@ -213,9 +299,8 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         }) if step == "tested"
     ));
     assert!(negotiate.calls.borrow().is_empty());
-    inputs.max_value_bits = Some(8);
-    // Empty registered engines make safe unsupported (or declined at
-    // subject admission); tested still takes the native FR-752 entry.
+    inputs.max_value_bits = Some(2);
+    // With no registered engines, only the native tester can run.
     let outcome = execute_plan(
         &package,
         &plan,
@@ -240,15 +325,18 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         ("safe", "tested", "timely")
     );
     assert_eq!(safe_step.method, "model_check");
-    assert!(matches!(
-        safe_step.status,
-        PlanStatus::Unsupported | PlanStatus::Declined
-    ));
+    assert_eq!(safe_step.status, PlanStatus::Unsupported);
     assert_eq!(tested_step.method, "model_based_test");
-    assert!(matches!(
-        &tested_step.result,
-        Some(PlanResult::ModelBasedTest(_) | PlanResult::NotRun { .. })
-    ));
+    let Some(PlanResult::ModelBasedTest(record)) = &tested_step.result else {
+        panic!("tested's FR-190 record: {tested_step:?}");
+    };
+    assert_eq!(tested_step.status, PlanStatus::Tested, "{record:?}");
+    assert_eq!(tested_step.evidence.as_deref(), Some("tested"));
+    assert_eq!(record.max_cases, 500);
+    assert_eq!(record.seed, 7);
+    assert_eq!(record.max_trace_length, 8);
+    assert_eq!(record.max_value_bits, Some(2));
+    assert!(record.counts.passing > 0);
     assert_eq!(timely_step.status, PlanStatus::Blocked);
     assert_eq!(timely_step.blocked_by.as_deref(), Some("safe"));
     assert!(timely_step.result.is_none());
@@ -257,16 +345,13 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
 
 #[test]
 #[trace("FR-753-AC-5", "FR-356-AC-14")]
-fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
+fn native_read_then_execute_refuses_shallow_and_deep_unknown_claims_before_dispatch() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(|| {
-            let package = checked();
-            let packages = fsl_model_intake::package_input([include_bytes!(
-                "../../../tests/fixtures/package-facade/verification-plan-model.semantic-ir.json"
-            )
-            .as_slice()])
-            .expect("the actual selected model admits");
+            let packages =
+                fsl_model_intake::package_input([MODEL]).expect("the actual selected model admits");
+            let package = checked(SOURCE_WITH_PLAN, &packages);
             let snapshots = DocumentProvision::new();
             let engines = Engines::fsl().expect("real engine registry admits");
             let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -294,12 +379,16 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
                     &Cancel::new(),
                 )
                 .expect_err("an admitted plan with an unknown claim cannot execute");
-                assert_unknown_claim(failure);
+                assert_unknown_claim_refusal(failure);
                 assert!(negotiate.calls.borrow().is_empty());
 
-                // An unknown model-based-test claim fails consumer discovery
+                // An unknown model-based-test claim fails document preflight
                 // before step negotiation, with all required bounds supplied.
-                plan.nodes[0].method.name = "model_based_test".into();
+                plan.nodes[0].method = VerificationPlanMethod::named(
+                    "model_based_test",
+                    plan.nodes[0].bound.is_some(),
+                )
+                .expect("the bounded tester method is defined");
 
                 // Keep every later defect present while exposing each earlier
                 // validator in turn, including the coordinator's cycle check.
@@ -376,8 +465,8 @@ fn native_read_then_execute_preserves_shallow_and_deep_unknown_claim_faults() {
                     &limits,
                     &Cancel::new(),
                 )
-                .expect_err("consumer discovery keeps the unknown-claim fault");
-                assert_unknown_claim(failure);
+                .expect_err("preflight still owns the unknown-claim refusal");
+                assert_unknown_claim_refusal(failure);
                 assert!(negotiate.calls.borrow().is_empty());
             }
         })

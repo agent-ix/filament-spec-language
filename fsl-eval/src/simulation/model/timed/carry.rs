@@ -269,11 +269,30 @@ impl TimedSystem<'_, '_> {
         for step in steps {
             match step {
                 ClockPlaceStep::Field(name) => {
-                    let Some(component) = typing.component(post_value, name) else {
-                        return Ok(Origin::Unreadable);
-                    };
-                    post_value = component;
-                    pre_value = pre_value.and_then(|value| typing.component(value, name));
+                    if let Some(component) = typing.component(post_value, name) {
+                        post_value = component;
+                        pre_value = pre_value.and_then(|value| typing.component(value, name));
+                    } else {
+                        // The stripped selected clock member is held beside
+                        // each record. Its shape follows the outer element
+                        // already matched by the ordinary carry walk.
+                        let (Some(&to), Some(&from), Some(shape)) = (
+                            tuple.first(),
+                            source.first(),
+                            self.system.selected_record_clock_shape(field, after, policy)?,
+                        ) else {
+                            return Ok(Origin::Unreadable);
+                        };
+                        let Some(row) = super::super::clock_size::record_clock_shape_at(shape, to)
+                        else {
+                            return Ok(Origin::Unreadable);
+                        };
+                        post_value = row;
+                        pre_value = self.system.selected_record_clock_shape(field, before, policy)?
+                            .and_then(|shape| {
+                                super::super::clock_size::record_clock_shape_at(shape, from)
+                            });
+                    }
                 }
                 ClockPlaceStep::Union(case) => {
                     if !is_case(post_value, case) {

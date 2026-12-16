@@ -43,6 +43,9 @@ use combinations_impl::combinations;
 #[cfg(kani)]
 use combinations_impl::small_binomial;
 
+mod exact_rank;
+mod tester_quantity;
+pub(super) use tester_quantity::{finite_tester_domain, supports_carried_quantity};
 #[cfg(test)]
 mod value_tests;
 pub(super) mod values;
@@ -58,18 +61,20 @@ pub(super) struct ReferenceDomains<'a> {
     clocks: &'a [ClockPlaceReference],
     populations: Option<&'a [NodeKey]>,
     clock_populations: Option<&'a [NodeKey]>,
+    tester_quantities: bool,
     fund: Option<&'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>>,
     stopped: RefCell<Option<ModelKeyExpansionError>>,
     values: RefCell<Option<values::Values<'a>>>,
 }
 
 impl<'a> ReferenceDomains<'a> {
-    fn plain(objects: &'a [ObjectReference], clocks: &'a [ClockPlaceReference]) -> Self {
+    pub(super) fn plain(objects: &'a [ObjectReference], clocks: &'a [ClockPlaceReference]) -> Self {
         Self {
             objects,
             clocks,
             populations: None,
             clock_populations: None,
+            tester_quantities: false,
             fund: None,
             stopped: RefCell::new(None),
             values: RefCell::new(None),
@@ -89,6 +94,7 @@ impl<'a> ReferenceDomains<'a> {
             clocks,
             populations: Some(populations),
             clock_populations: Some(clock_populations),
+            tester_quantities: false,
             fund: Some(fund),
             stopped: RefCell::new(None),
             values: RefCell::new(None),
@@ -1164,6 +1170,7 @@ fn take_domain_children(domain: &mut Domain, out: &mut Vec<Domain>) {
         Domain::Boolean
         | Domain::SizeInteger { .. }
         | Domain::Int { .. }
+        | Domain::CarriedQuantity(_)
         | Domain::Reference(_)
         | Domain::ClockReference(_)
         | Domain::Text(_)
@@ -1340,6 +1347,8 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
         let leaf = |domain| Ok(Entered::Done(Built::Domain(domain)));
         match value_type {
             ValueType::Boolean => leaf(Domain::Boolean),
+            ValueType::BoundedQuantity(bounds) => leaf(self.references.singleton_quantity(bounds)?),
+            ValueType::CarriedQuantity(carried) => leaf(self.carried_quantity(carried)?),
             ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
             ValueType::Int(interval) => {
                 let (span, lower) = match self.references.values.borrow_mut().as_mut() {
@@ -1955,6 +1964,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                         Domain::Boolean => 2,
                         Domain::SizeInteger { bits } => (1_u128 << (u32::from(*bits) + 1)) - 1,
                         Domain::Int { len, .. } => *len,
+                        Domain::CarriedQuantity(domain) => domain.len(&mut self.origins)?,
                         Domain::Reference(objects) => objects.len() as u128,
                         Domain::ClockReference(references) => references.len() as u128,
                         Domain::Listed(values) => values.len() as u128,
@@ -2301,6 +2311,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                         .ok_or(PastEnd)?,
                 )))
             }
+            Domain::CarriedQuantity(domain) => leaf(domain.nth(index, &mut self.origins)),
             Domain::Option {
                 payload_type,
                 inner,
@@ -2997,6 +3008,7 @@ pub(super) enum Domain {
         lower: Integer,
         len: u128,
     },
+    CarriedQuantity(Box<tester_quantity::CarriedDomain>),
     Option {
         // The declared Option already owns this exact descriptor backing.
         // Preparation keeps that owner; materialization uses the native
@@ -3098,20 +3110,18 @@ impl Domain {
         orders: &RecordOrders,
         max_value_bits: Option<u8>,
     ) -> Option<Self> {
-        Self::of_bounded_with_clock_references(
+        Self::of_bounded_with_references(
             value_type,
-            objects,
-            &[],
+            &ReferenceDomains::plain(objects, &[]),
             types,
             orders,
             max_value_bits,
         )
     }
 
-    pub(super) fn of_bounded_with_clock_references(
+    pub(super) fn of_bounded_with_references(
         value_type: &ValueType,
-        objects: &[ObjectReference],
-        clock_references: &[ClockPlaceReference],
+        references: &ReferenceDomains<'_>,
         types: &TypeEnvironment,
         orders: &RecordOrders,
         max_value_bits: Option<u8>,
@@ -3120,9 +3130,7 @@ impl Domain {
             ValueType::Integer => Some(Self::SizeInteger {
                 bits: max_value_bits?,
             }),
-            _ => {
-                Self::of_with_clock_references(value_type, objects, clock_references, types, orders)
-            }
+            _ => Self::of_references(value_type, references, types, orders),
         }
     }
 
@@ -3176,6 +3184,7 @@ impl Domain {
                 clocks: references.clocks,
                 populations: references.populations,
                 clock_populations: references.clock_populations,
+                tester_quantities: references.tester_quantities,
                 fund: references.fund,
                 stopped: RefCell::new(None),
                 values: RefCell::new(Some(values::Values {
@@ -3396,33 +3405,6 @@ impl Domain {
         unrank_selected(Ranked::Domain(self, index), cache, origins)
     }
 
-    /// The exact number of values when this domain has a supported exact
-    /// count. Text counts may exceed the machine integer used by iteration.
-    ///
-    #[implements("FR-752-AC-9", "FR-752-AC-10")]
-    pub(super) fn exact_len_with_cache(&self, cache: &mut TextCache) -> Option<Integer> {
-        match self {
-            Self::Text(text_type) => text_domain_count(text_type, cache),
-            _ => Integer::from_str(&self.len_with_cache(cache).to_string()).ok(),
-        }
-    }
-
-    /// The value at an exact integer index, including Text domains wider than
-    /// the machine index used by finite graph enumeration.
-    ///
-    #[implements("FR-752-AC-9", "FR-752-AC-10")]
-    pub(super) fn nth_exact_with_cache(
-        &self,
-        index: &Integer,
-        cache: &mut TextCache,
-    ) -> Option<Value> {
-        match self {
-            Self::Text(text_type) => text_unrank(text_type, index, cache)
-                .and_then(|text| admitted_text_value(text_type, &text)),
-            _ => self.nth_with_cache(index.to_string().parse().ok()?, cache),
-        }
-    }
-
     /// The zero-based FR-120/FR-190 domain index of `value`.
     pub(super) fn index_of(&self, value: &Value) -> Option<u128> {
         self.index_of_with_cache(value, &mut TextCache::default())
@@ -3461,6 +3443,7 @@ impl Domain {
         }
         match (self, value) {
             (Self::Attributed { inner, .. }, value) => inner.index_of_selected(value, cache, walk),
+            (Self::CarriedQuantity(domain), Value::Quantity(value)) => domain.index_of(value, walk),
             (Self::Boolean, Value::Boolean(false)) => Ok(Some(0)),
             (Self::Boolean, Value::Boolean(true)) => Ok(Some(1)),
             (Self::Int { lower, len }, Value::Integer(value)) => {
@@ -4756,13 +4739,12 @@ mod tests {
             .expect("checked native clock reference target")
             .key();
         let value_type = ValueType::Reference(target);
-        let owners_only = Domain::of_bounded_with_clock_references(
+        let owners_only = Domain::of_with_clock_references(
             &value_type,
             &references,
             &[],
             graph.scope().types(),
             &RecordOrders::new(),
-            None,
         )
         .expect("a clock reference domain is finite");
         assert_eq!(
@@ -4784,13 +4766,12 @@ mod tests {
             .expect("a supplied canonical clock-place identity")
         });
         let candidates = [c1.clone(), c2.clone()];
-        let supplied = Domain::of_bounded_with_clock_references(
+        let supplied = Domain::of_with_clock_references(
             &value_type,
             &candidates,
             &clock_places,
             graph.scope().types(),
             &RecordOrders::new(),
-            None,
         )
         .expect("a clock reference domain is finite");
         assert_eq!(supplied.len(), 2);

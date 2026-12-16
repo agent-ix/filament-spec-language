@@ -714,18 +714,51 @@ const SECOND_UNIT: &str = "unit s : Time = rational(1000, 1) * ms;\n\
 /// FR-740: each unit of a package emits its declarations on its own source
 /// object types, whichever unit declares them.
 #[trace("TC-3012", "FR-740-AC-5")]
+#[trace("FR-850-AC-18")]
 #[test]
 fn the_declarations_of_each_unit_of_a_package_are_emitted_on_its_own_types() {
     let package = check_units(&[("test:first", FIRST_UNIT), ("test:second", SECOND_UNIT)])
         .unwrap_or_else(|refusals| panic!("S3 admits the units: {refusals:?}"));
-    let (wire, _) = emitted_and_joined(&package);
+    let (mut wire, _) = emitted_and_joined(&package);
+    fsl_package::wire_id::resolve_operand_slots(&mut wire)
+        .expect("each source reference resolves through its holder's operand row");
     let delays = probabilistic(&wire, "delay_distribution");
     assert_eq!(delays.len(), 2);
     assert_eq!(probabilistic(&wire, "random_parameter").len(), 2);
     let workloads = probabilistic(&wire, "workload");
     assert_eq!(workloads.len(), 2);
-    for (name, unit) in [("A", "ms"), ("B", "s")] {
+    let nodes = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the graph");
+    let roots: Vec<_> = nodes
+        .iter()
+        .filter(|node| node["semantic_form"] == "timed_model")
+        .collect();
+    assert_eq!(roots.len(), 2);
+    for (name, unit, owner) in [("A", "ms", "test:first"), ("B", "s", "test:second")] {
         let object = source_node(&wire, name);
+        let root = roots
+            .iter()
+            .find(|root| first_reference(root) == object)
+            .unwrap_or_else(|| panic!("a timed root for {name}"));
+        let path = serde_json::json!([
+            "M_agent_u2D_ix",
+            fsl_foundation::identifier_mangling::module_name(owner),
+            "Timed"
+        ]);
+        assert_eq!(root["declaration"]["qualified_name"], path);
+        assert_eq!(root["node_id"]["path"], path);
+        assert_eq!(root["node_id"]["ordinal"], 0);
+        let source_id = &root["body"]["members"][2]["value"]["target"];
+        let source = nodes
+            .iter()
+            .find(|node| &node["node_id"] == source_id)
+            .expect("the source");
+        assert_eq!(source["semantic_form"], "time_source");
+        assert_eq!(
+            source["body"]["members"][1]["value"]["target"],
+            unit_node(&wire, unit)
+        );
         let delay = delays
             .iter()
             .find(|node| first_reference(node) == object)
@@ -988,28 +1021,37 @@ fn the_source_map_regions_of_a_later_units_time_nodes_name_that_unit() {
     let package = check_units(&[("test:first", FIRST_UNIT), ("test:second", SECOND_UNIT)])
         .unwrap_or_else(|refusals| panic!("S3 admits: {refusals:?}"));
     let (wire, _) = emitted_and_joined(&package);
+    let object = source_node(&wire, "B");
+    let root = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the graph")
+        .iter()
+        .find(|node| node["semantic_form"] == "timed_model" && first_reference(node) == object)
+        .expect("the timed root for the later unit");
+    let root_id = &root["node_id"];
+    let unit_id = unit_node(&wire, "s");
     let text: String = HEADER
         .lines()
         .take(3)
         .map(|line| format!("{line}\n"))
         .collect::<String>()
         + SECOND_UNIT;
-    let mut checked = 0;
-    for entry in wire["source_map"].as_array().expect("source map") {
-        let path = &entry["node_id"]["path"];
-        if !(path[0] == "B" && path[1] == "Timed" || path[0] == "s") {
-            continue;
-        }
-        for region in entry["regions"].as_array().expect("regions") {
+    let source_map = wire["source_map"].as_array().expect("source map");
+    for (id, expected) in [(root_id, "time B"), (&unit_id, "s")] {
+        let entry = source_map
+            .iter()
+            .find(|entry| &entry["node_id"] == id)
+            .expect("a time node's source entry");
+        let regions = entry["regions"].as_array().expect("regions");
+        assert!(!regions.is_empty(), "{entry}");
+        for region in regions {
             assert_eq!(region["source"]["identity"], "test:second", "{entry}");
             let (start, end) = (
                 region["start"].as_u64().expect("start") as usize,
                 region["end"].as_u64().expect("end") as usize,
             );
             let label = text.get(start..end).expect("a region of the second unit");
-            assert!(label == "s" || label.starts_with("time B"), "{label}");
-            checked += 1;
+            assert!(label.starts_with(expected), "{label}");
         }
     }
-    assert!(checked >= 2, "the unit's time nodes were found");
 }

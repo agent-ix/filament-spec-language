@@ -71,8 +71,8 @@ pub fn plan_candidate_refusal(
             extension_detail: None,
             protocol_detail: None,
             type_argument_detail: None,
-            clause_occurrence: None,
             selected_function_name: None,
+            clause_occurrence: None,
         });
     }
     None

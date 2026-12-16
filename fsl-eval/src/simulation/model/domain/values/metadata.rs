@@ -398,6 +398,14 @@ impl Values<'_> {
     ) -> Option<()> {
         NativeMetadataAdmission::same_quantity_comparison_work(self, left, right)
     }
+
+    pub(in crate::simulation::model) fn same_unit_comparison_work(
+        &mut self,
+        left: &UnitId,
+        right: &UnitId,
+    ) -> Option<()> {
+        NativeMetadataAdmission::unit_comparison_work(self, left, right)
+    }
     pub(in crate::simulation::model) fn enum_member_comparison_work(
         &mut self,
         left: &filament_exact::EnumMember,

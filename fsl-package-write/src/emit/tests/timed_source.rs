@@ -105,6 +105,95 @@ fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
     }
 }
 
+#[trace("FR-850-AC-18")]
+#[test]
+fn public_timed_writer_refuses_a_repeated_root_key() {
+    let (base, mut typed, _) = admitted_timed_root_fixture();
+    let original = typed[0].model.clone();
+    let mut conflicting = typed[0].clone();
+    conflicting.model.ordinal += 1;
+    let different_ordinal = conflicting.model.clone();
+    typed.push(conflicting);
+    let refusal = crate::emit::emit_timed_models(&base, &typed, crate::EmitLimits::fixture())
+        .expect_err("both checked bindings request the same timed root key");
+    let fsl_package_base::EmitRefusal::DuplicateTimedRoot { first, second } = refusal else {
+        panic!("a repeated root key must refuse with both bindings: {refusal:?}");
+    };
+    assert_eq!(*first, original);
+    assert_eq!(*second, different_ordinal);
+}
+
+#[trace("FR-850-AC-18")]
+#[test]
+fn a_source_model_and_a_selected_model_keep_distinct_timed_roots() {
+    let document = super::clock_places::clocked_document_with(false);
+    let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let unit = super::clock_places::clocked_unit(
+        "object Local { n: Integer; }\n\
+         unit s : Time = rational(1000, 1) * ms;\n\
+         time Local dense unit s;\n",
+    );
+    let graph = assemble_with_models_as(unit.as_bytes(), &packages, "example/config-version")
+        .expect("both models assemble")
+        .check(
+            CheckMode::Linked,
+            CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator,
+        )
+        .unwrap_or_else(|refusals| panic!("both time declarations check: {refusals:?}"));
+    let checked = CheckedPackage::link(graph);
+    let emission = emit_checked(&checked).expect("both timed roots emit");
+    let mut evidence = read_evidence(&emission);
+    evidence
+        .insert_domain_package_document(package_identity(&document), document)
+        .expect("the selected model document is available");
+    let admitted = read_checked_package_v2(
+        emission.package().bytes(),
+        library(),
+        V2ReadLimits::fixture(),
+        &evidence,
+    )
+    .expect("the strict reader admits both timed roots")
+    .into_value()
+    .admitted;
+    let roots = TimedModelNodes::from_admitted(&admitted).expect("both roots project");
+    assert_eq!(roots.len(), 2);
+    let module = "M_example_u2F_config_u2D_version";
+    let source_path = ["M_agent_u2D_ix", module, "Timed"];
+    let selected_path = [module, "Timed"];
+    let graph = checked.checker_record();
+    for (index, source) in graph.time_sources().iter().enumerate() {
+        let model = crate::wire_id::structural_id(&source.model_node);
+        let root = roots
+            .iter()
+            .find(|root| root.model == model)
+            .expect("the exact model root");
+        let key = graph.time_source_root_key(index).unwrap().unwrap();
+        assert_eq!(root.metadata.node_id, crate::wire_id::structural_id(key));
+        assert_eq!(
+            root.source.unit,
+            crate::wire_id::structural_id(&source.unit_node)
+        );
+        assert_eq!(root.metadata.node_id.ordinal, 0);
+        let (expected_path, expected_unit): (&[&str], _) = match source.model.as_str() {
+            "Local" => (&source_path, "s"),
+            "Config" => (&selected_path, "ms"),
+            other => panic!("unexpected time subject {other}"),
+        };
+        assert_eq!(source.unit, expected_unit);
+        let actual = &root
+            .metadata
+            .declaration
+            .as_ref()
+            .expect("a declared root")
+            .qualified_name;
+        assert!(actual
+            .iter()
+            .map(|name| &**name)
+            .eq(expected_path.iter().copied()));
+    }
+}
+
 #[trace("FR-850-AC-9")]
 #[test]
 fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
