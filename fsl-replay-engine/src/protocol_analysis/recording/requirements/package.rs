@@ -1,0 +1,198 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The recording's admitted-package finite requirement adapter.
+
+use super::super::{RecordingRefusal, RequirementVerdict};
+use crate::package_finite_subject::{
+    admitted_binding, run_package_finite_subject, PackageFiniteSubjectRefusal,
+    PackageFiniteSubjectRun, PackageSampledRequest, PackageSelectionNotRead,
+};
+use fsl_replay_spine::spine::call::{convert_call_failure, RunRefusal};
+use fsl_replay_spine::spine::temporal_verdict::{trace_refusal, verdict};
+use fsl_replay_spine::spine::trace_input::{sample_position, TraceInput};
+use fsl_replay_spine::spine::TemporalVerdict;
+
+fn selection_failure(
+    name: &str,
+    error: PackageSelectionNotRead,
+    cancel: &filament_exact::Cancel,
+) -> RecordingRefusal {
+    if let Some(cause) = cancel.cause() {
+        return super::cancelled(cause);
+    }
+    RecordingRefusal::fault(
+        "requirement-evaluation",
+        format!("requirement `{name}` could not be evaluated on the package route: {error:?}"),
+    )
+}
+
+fn refusal_text(refusal: RunRefusal) -> String {
+    match refusal {
+        RunRefusal::Fault(fault) => format!("EvaluateFault({fault:?})"),
+        other => format!("ArgumentRefusal({other:?})"),
+    }
+}
+
+fn call_failure_text(failure: filament_eval::CallFailure) -> String {
+    match failure {
+        filament_eval::CallFailure::Admission(failure) => format!("PackageAdmission({failure:?})"),
+        other => refusal_text(*convert_call_failure(other)),
+    }
+}
+
+pub(super) fn package_requirement(
+    (owner, clause, key): (
+        &fsl_eval::simulation::model::PackageModelInput<'_>,
+        &filament_checked::model::temporal::CheckedTemporalClause,
+        &filament_exact::NodeKey,
+    ),
+    records: &[String],
+    budget: Option<std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>>,
+    name: &str,
+    closed: bool,
+    cancel: &filament_exact::Cancel,
+    accounting: filament_exact::ScalarLimits,
+) -> Result<RequirementVerdict, RecordingRefusal> {
+    use fsl_eval::temporal::HoldsStop;
+    use PackageFiniteSubjectRefusal as Refusal;
+
+    let bare = owner.package();
+    let trace = TraceInput::Finite(
+        records
+            .iter()
+            .map(|record| sample_position(record))
+            .collect(),
+    );
+    let request = PackageSampledRequest {
+        package: bare,
+        sources: &[],
+        ledger: None,
+        progress_capacity: fsl_replay_base::limits::spine_limits::SpineLimits::default()
+            .progress
+            .covered_positions,
+        evaluator: bare.into(),
+        name,
+        clause: Some((clause, key)),
+        types: owner.input().types,
+        trace: &trace,
+        authenticated: None,
+        native_join_budget: budget,
+        cancel,
+        accounting,
+    };
+    let mut retained_counterexample = None;
+    let mut retained_usage = crate::clause_usage::ClauseRunUsage::default();
+    let candidate = match run_package_finite_subject(&request) {
+        Err(Refusal::Selection(error)) => return Err(selection_failure(name, error, cancel)),
+        Err(Refusal::Trace(refusal)) => Err(RecordingRefusal::new(
+            "invalid-value",
+            format!("requirement `{name}`: {}", refusal.message),
+            None,
+        )),
+        Err(Refusal::MissingName) => Err(super::non_temporal(
+            name,
+            format!("MissingName {{ name: {name:?} }}"),
+        )),
+        Err(Refusal::Admission(record)) => {
+            let failure =
+                fsl_semantics::model::observation::AdmissionFailure::Refused(Box::new(record));
+            Err(super::non_temporal(name, format!("Admit({failure:?})")))
+        }
+        Err(Refusal::Fault(fault)) => Err(super::non_temporal(
+            name,
+            format!("EvaluateFault({fault:?})"),
+        )),
+        Ok(PackageFiniteSubjectRun {
+            context,
+            observed,
+            mut meter,
+            samples: _samples,
+        }) => {
+            let candidate = match observed.stopped {
+                Some(HoldsStop::Refused { evaluation, .. }) => {
+                    let outcome = context
+                        .refused(evaluation, &mut meter)
+                        .map_err(|error| selection_failure(name, error, cancel))?;
+                    Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
+                }
+                Some(HoldsStop::RefusedUse {
+                    evaluation, slot, ..
+                }) => {
+                    let outcome = context
+                        .refused_at_slot(evaluation, &slot, &mut meter)
+                        .map_err(|error| selection_failure(name, error, cancel))?;
+                    Err(super::non_temporal(name, format!("Evaluate({outcome:?})")))
+                }
+                Some(HoldsStop::UseAt { failure, slot }) => {
+                    return Err(selection_failure(
+                        name,
+                        context.use_failure_at_slot(failure, &slot),
+                        cancel,
+                    ));
+                }
+                Some(HoldsStop::Use(failure)) => {
+                    return Err(selection_failure(
+                        name,
+                        context.use_failure(failure),
+                        cancel,
+                    ));
+                }
+                Some(HoldsStop::Failed(failure)) => {
+                    Err(super::non_temporal(name, call_failure_text(failure)))
+                }
+                Some(HoldsStop::FailedUse { failure, slot }) => {
+                    let original = call_failure_text(failure);
+                    Err(super::non_temporal(
+                        name,
+                        format!("ConsumingSlot {{ original: {original}, slot: {slot:?} }}"),
+                    ))
+                }
+                None => match observed.result {
+                    Ok(_) if observed.inactive => Ok(TemporalVerdict::Inactive),
+                    Ok(outcome) => Ok(verdict(outcome)),
+                    Err(fsl_eval::temporal::TemporalRefusal::Fault(fault)) => Err(
+                        super::non_temporal(name, format!("EvaluateFault({fault:?})")),
+                    ),
+                    Err(refusal) => {
+                        let refusal = trace_refusal(refusal);
+                        if refusal.catalog_code().code() == "invalid_runtime_input" {
+                            Err(RecordingRefusal::new(
+                                refusal.catalog_code().cause(),
+                                format!("requirement `{name}`: {refusal}"),
+                                None,
+                            ))
+                        } else {
+                            Err(super::non_temporal(
+                                name,
+                                format!("TemporalRefusal({refusal:?})"),
+                            ))
+                        }
+                    }
+                },
+            };
+            let counterexample = crate::observed_counterexample::with_observed_counterexample(
+                clause,
+                &trace,
+                candidate.as_ref().ok(),
+                observed.undefined,
+            );
+            let candidate = match counterexample {
+                Ok(counterexample) => {
+                    retained_counterexample = counterexample;
+                    candidate
+                }
+                Err(fault) => Err(super::non_temporal(
+                    name,
+                    format!("EvaluateFault({fault:?})"),
+                )),
+            };
+            retained_usage =
+                crate::clause_usage::ClauseRunUsage::from_meter(&meter, Default::default());
+            candidate
+        }
+    };
+    // The original report binds even an early admission refusal before interpretation.
+    let _binding = admitted_binding(bare.package(), name, Some(key))
+        .map_err(|error| selection_failure(name, error, cancel))?;
+    let _retained = (retained_counterexample, retained_usage);
+    super::temporal_verdict(name, &candidate?, closed, cancel)
+}
