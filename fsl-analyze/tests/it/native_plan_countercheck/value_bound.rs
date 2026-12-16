@@ -412,6 +412,8 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
                 "fields": {"code": {"integer": "1"}}}]
         })],
     );
+    let selected_provision =
+        DocumentProvision::from([(selected.clone(), documents.snapshots[&selected].clone())]);
     let source = PROGRAM.replace(
         "model Config = \"acme/orders\";",
         &format!("model Config = \"{MODEL_ID}\";\nmodel Foreign = \"{FOREIGN_ID}\";"),
@@ -449,12 +451,18 @@ fn a_foreign_model_cannot_supply_the_initial_snapshot_or_demand_its_value_bound(
     ));
     let failure = direct(&inputs).expect_err("the selected tester cannot use the foreign snapshot");
     assert!(
-        matches!(failure, ModelBasedTestError::RequestRefused(refused) if refused.member == "subject")
+        matches!(failure, ModelBasedTestError::RequestRefused(refused)
+            if (refused.code, refused.cause, refused.member)
+                == ("invalid_model_binding", "wrong-model-selection", "subject"))
     );
     assert!(negotiate.calls.borrow().is_empty());
 
+    // With no initial snapshot, only the selected universe is provisioned.
+    // Both model packages are still available to the plan and the tester.
     for initial in [vec![selected], Vec::new()] {
-        inputs.bindings.get_mut("tested").unwrap().initial = initial;
+        let binding = inputs.bindings.get_mut("tested").unwrap();
+        binding.initial = initial;
+        binding.snapshots = &selected_provision;
         let consumers =
             plan_consumers(&plan, &inputs, &limits).expect("selected input is admitted");
         assert!(
