@@ -902,7 +902,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .iter()
         .find(|row| row.id == "B-12")
         .expect("B-12 native interface row is present");
-    assert_eq!(b12.type_items.len(), 141);
+    assert_eq!(b12.type_items.len(), 143);
     for item in [
         "fsl_eval_kernel::automaton::capture_vector::CaptureBound",
         "fsl_eval_kernel::automaton::capture_vector::CaptureVector",
@@ -911,6 +911,8 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         "fsl_replay_base::model_check::subject_identity::SubjectIdentity",
         "fsl_replay_base::model_check::hyper_smt_outcome::ProductMember",
         "fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity",
+        "fsl_eval::temporal::outcome::UndefinedEvaluation",
+        "fsl_replay_base::plan_certificate_transport::TimedCertificateCell",
     ] {
         assert!(b12.type_items.contains(&item), "missing {item}");
     }
@@ -924,7 +926,7 @@ fn qsl_4417_kernel_automaton_data_keeps_the_recorded_base_extent() {
         .find(|row| row.id == "B-15")
         .expect("B-15 shared task-transition data row is present");
     assert_eq!(b15.type_items.len(), 3);
-    assert_eq!(b12.type_items.len() + b15.type_items.len(), 144);
+    assert_eq!(b12.type_items.len() + b15.type_items.len(), 146);
     assert!(b15
         .type_items
         .contains(&"fsl_foundation::task_transition::TaskTransitionAction"));

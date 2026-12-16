@@ -139,6 +139,7 @@ pub(super) const B12_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::temporal::letters::UndefinedCause",
     "fsl_eval::temporal::outcome::TemporalOutcome",
     "fsl_eval::temporal::outcome::TemporalRefusal",
+    "fsl_eval::temporal::outcome::UndefinedEvaluation",
     "fsl_eval::simulation::reduction::ConstraintValue",
     "fsl_eval::simulation::protocol::ProtocolLoopProofFailure",
     "fsl_eval::smt::kind::SmtQueryKind",

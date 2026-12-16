@@ -168,6 +168,12 @@ checker reconstructs coverage using its own zone algebra. [The QSL-4475 timed
 design review](https://linear.app/agent-ix/issue/QSL-4475#comment-214c238d)
 records the distinction.
 
+The independent event-position plan reader carries an undefined atom's exact
+position and original cause in `UndefinedEvaluation`. FR-1051 B-12 admits
+this outcome data. The checker owns window interpretation and final-state
+stutter. Its zone adapter converts the original unit reservation refusal to
+the native-key denial locally.
+
 `fsl-analyze` reaches the checkers only through settlement and the
 check entries FR-1051 lets producer code name. Engine crates and the kernel
 depend on `fsl-replay-base` only within the replay split. The eight engines

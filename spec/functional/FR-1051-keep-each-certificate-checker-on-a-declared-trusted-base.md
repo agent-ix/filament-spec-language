@@ -361,8 +361,8 @@ implementations.
 - `fsl_foundation::task_transition::TaskTransitionIdentity`
 
 The checker guard tests that these types are accepted while a method on one
-of them is still rejected. B-12 now holds 141 type items; B-15 holds 3; the
-combined count is 144.
+of them is still rejected. B-12 holds 143 type items and B-15 holds 3,
+for a combined count of 146.
 
 #### Native interface data (B-12)
 
@@ -424,6 +424,7 @@ interface data definition:
 - `fsl_eval::temporal::letters::UndefinedCause`
 - `fsl_eval::temporal::outcome::TemporalOutcome`
 - `fsl_eval::temporal::outcome::TemporalRefusal`
+- `fsl_eval::temporal::outcome::UndefinedEvaluation` — carries the original undefined atom's position and cause for the independent event-position plan reader.
 - `fsl_eval::simulation::reduction::ConstraintValue`
 - `fsl_eval::simulation::protocol::ProtocolLoopProofFailure`
 
