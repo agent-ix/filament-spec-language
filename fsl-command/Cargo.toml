@@ -88,6 +88,11 @@ path = "tests/it/main.rs"
 required-features = ["test-support"]
 
 [[test]]
+name = "it_derived_state_conjunction"
+path = "tests/it/derived_state_conjunction.rs"
+required-features = ["test-support"]
+
+[[test]]
 name = "replay_leaf_facade"
 path = "tests/it/replay_leaf_facade_main.rs"
 
