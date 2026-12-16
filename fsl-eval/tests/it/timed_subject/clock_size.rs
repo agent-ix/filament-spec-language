@@ -308,7 +308,7 @@ fn clock_size_selected_inner_lower_bound_without_maximum() {
     };
     let empty = world(0);
     let cancel = Cancel::new();
-    let refuse = |result| {
+    fn refuse(result: Result<ModelSystem<'_>, AdmissionFailure>) {
         let Err(AdmissionFailure::Refused(record)) = result else {
             panic!("the declared minimum rejects the original snapshot");
         };
@@ -323,7 +323,7 @@ fn clock_size_selected_inner_lower_bound_without_maximum() {
             PathStep::Index(0),
             PathStep::Field("ys".into()),
         ]));
-    };
+    }
     refuse(ModelSystem::new_with_cancel(
         model_request(&empty, &["c"], 1_000_000, METER),
         &cancel,
@@ -597,12 +597,7 @@ fn clock_size_missing_selected_record_shape_refuses_at_the_nested_member() {
 }
 
 fn map_owner_document() -> Json {
-    let mut document: Json = serde_json::from_slice(&rpc_document(true)).unwrap();
-    document["types"][1]["fields"]
-        .as_array_mut()
-        .unwrap()
-        .retain(|field| field["name"] != "x");
-    document
+    serde_json::from_slice(&rpc_document(false)).unwrap()
 }
 
 fn map_document_with_key(native: &str) -> Vec<u8> {
