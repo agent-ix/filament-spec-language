@@ -640,7 +640,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
             value: exact_value,
             required: exact_required,
         }),
-    ) = (&statistical.value, exact.value())
+    ) = (statistical.value(), exact.value())
     else {
         panic!("the same expansion stop settles native limits on both routes");
     };
@@ -648,7 +648,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     assert_eq!(statistical_value, exact_value);
     assert_eq!(statistical_required, exact_required);
     assert_eq!(statistical.measured(), None);
-    assert!(statistical.diagnostic.is_none());
+    assert!(statistical.diagnostic().is_none());
     assert_eq!(
         *statistical_limit,
         ModelCheckLimit::EvaluationMeter {
@@ -657,11 +657,11 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     );
     assert_eq!(*statistical_value, low);
     assert!(statistical_required.is_none());
-    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) = &statistical.value
+    let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) = statistical.value()
     else {
         panic!(
             "the work-unit stop remains incomplete: {:?}",
-            statistical.value
+            statistical.value()
         );
     };
     assert_eq!(limit.setting(), "accounting.work_units");
@@ -707,7 +707,7 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     let local_record = settle_statistical(local_candidate, local_limits)
         .expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
-        &(local_record.value),
+        local_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxCandidates,
             value: local_candidate_bound,
@@ -715,16 +715,16 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
         })),
     );
     let TerminalValue::Incomplete(IncompleteCause::LimitReached { limit, .. }) =
-        &local_record.value
+        local_record.value()
     else {
         panic!(
             "the candidate stop remains incomplete: {:?}",
-            local_record.value
+            local_record.value()
         );
     };
     assert_eq!(limit.setting(), "expansion.max_candidates");
     assert_eq!(local_record.measured(), None);
-    assert!(local_record.diagnostic.is_none());
+    assert!(local_record.diagnostic().is_none());
 
     let cancel = Cancel::new();
     cancel.cancel(filament_exact::CancelCause::Requested);
@@ -751,13 +751,13 @@ fn worker_binding_tests_share_the_probability_work_allowance_in_order() {
     let cancelled_record =
         settle_statistical(cancelled, limits).expect("the fixture native construction succeeds");
     assert_incomplete_terminal_fields(
-        &(cancelled_record.value),
+        cancelled_record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: filament_exact::CancelCause::Requested,
         })),
     );
     assert_eq!(cancelled_record.measured(), None);
-    assert!(cancelled_record.diagnostic.is_none());
+    assert!(cancelled_record.diagnostic().is_none());
 }
 
 /// FR-191-AC-3's sample-reproduction clauses through the public
@@ -2897,7 +2897,7 @@ fn a_draw_above_the_range_is_unsupported() {
         },
     )
     .expect("the fixture native construction succeeds");
-    let TerminalValue::Unsupported(cause) = &record.value else {
+    let TerminalValue::Unsupported(cause) = record.value() else {
         panic!("settles unsupported: {record:?}");
     };
     assert_eq!(cause.as_str(), "total-above-draw-range");
@@ -2951,7 +2951,7 @@ fn exact_only_claims_are_refused_before_any_sample() {
         ));
         let record =
             settle_statistical_refusal(refusal).expect("a gate refusal has a terminal settlement");
-        let TerminalValue::Unsupported(cause) = record.value else {
+        let TerminalValue::Unsupported(cause) = record.value() else {
             panic!("an exact-only gate refusal settles unsupported: {record:?}");
         };
         let refusal = match claim {
@@ -2960,7 +2960,7 @@ fn exact_only_claims_are_refused_before_any_sample() {
             "Expected" => StatisticalRequestRefusal::ExactOnlyForm,
             _ => unreachable!("listed claim"),
         };
-        assert_eq!(cause, UnavailabilityCause::StatisticalRequest(refusal));
+        assert_eq!(cause, &UnavailabilityCause::StatisticalRequest(refusal));
         assert_eq!(cause.as_str(), "unsupported-requested-capability");
     }
 }
@@ -2984,7 +2984,7 @@ fn a_subject_without_an_initial_binding_pair_is_inconclusive() {
     assert!(matches!(refusal, StatisticalRefusal::NoTest));
     let record = settle_statistical_refusal(refusal).expect("NoTest settles");
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInitialState)
     ));
     assert_eq!(record.measured(), None);
@@ -3010,7 +3010,7 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
     assert!(matches!(refusal, StatisticalRefusal::NoInstance));
     let record = settle_statistical_refusal(refusal).expect("NoInstance settles");
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::NoInstance)
     ));
     assert_eq!(record.measured(), None);
