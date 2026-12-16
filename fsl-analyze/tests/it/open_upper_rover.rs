@@ -12,6 +12,7 @@ use crate::analyze_cli_support::{
 const SOURCE: &str = r#"
 language "ix:native" edition "1-draft";
 profile v = "filament.model.complete/v1";
+profile tc = "filament.temporal.complete/v1";
 profile t = "filament.temporal.timed/v1";
 model Rover = "test/timed";
 dimension Time;
