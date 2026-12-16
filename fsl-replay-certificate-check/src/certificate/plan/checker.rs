@@ -1015,11 +1015,11 @@ mod tests {
         use crate::certificate::subject::checked_subject;
         let profiles = "profile t = \"filament.temporal.infinite-trace/v1\";\nprofile positions = \"filament.temporal.event-position.false-extension/v1\";\nmodel Other = \"example/other-counter\";\n";
         let declarations = r#"type Lengths = Int[0,1];
-record Local { count: Integer; }
+record Local { qty: Integer; }
 synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };
 temporal Good using t over (c: M::Counter) clock "model-steps" on origin { always holds(c.value >= 0) }
 temporal Different using t over (c: Other::Counter) clock "model-steps" on origin { always holds(c.value >= 0) }
-temporal NonReference using positions over (c: Local) clock "events" on origin { always[0,1] holds(c.count >= 0) }
+temporal NonReference using positions over (c: Local) clock "events" on origin { always[0,1] holds(c.qty >= 0) }
 "#;
         with_counter_subject(declarations, Default::default(), profiles, true, |request, system, _initial| {
             let package = system.source_package().unwrap();
