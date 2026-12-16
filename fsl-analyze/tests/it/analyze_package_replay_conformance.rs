@@ -1365,7 +1365,7 @@ fn a_conformance_recording_settles_as_the_source_route() {
 #[trace("FR-895-AC-67", "FR-850-AC-2", "FSpec-FR-464-AC-29")]
 fn authored_shared_node_requirements_publish_equal_closed_and_open_recordings() {
     let temporal = |name| format!(
-        "temporal {name} using t0 over (a: Ack) clock \"model-steps\" \
+        "temporal {name} using t0 over (a: Ack) clock \"events\" \
          on each (trigger: Ack) when (not trigger.ok) {{ always holds(a.ok) }}\n"
     );
     let protocol = format!(

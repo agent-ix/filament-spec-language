@@ -512,13 +512,18 @@ pub(crate) fn request_over(
         });
         if let (Some(observation), Some(invocation)) = (observation, invocation) {
             let mut documents = request["documents"].as_array().cloned().unwrap_or_default();
-            for (name, bytes) in
+            for (name, mut bytes) in
                 fsl_replay::test_support::function_source_documents(&invocation, &observation)
                     .into_iter()
                     .enumerate()
             {
                 let filename = match name {
-                    0 => "source-invocation.json",
+                    0 => {
+                        let mut document: Value = serde_json::from_slice(&bytes).unwrap();
+                        document["identity"] = serde_json::to_value(&invocation).unwrap();
+                        bytes = serde_json::to_vec(&document).unwrap();
+                        "source-invocation.json"
+                    }
                     1 => "source-pre.json",
                     _ => unreachable!("the shared builder returns invocation and pre-snapshot"),
                 };
