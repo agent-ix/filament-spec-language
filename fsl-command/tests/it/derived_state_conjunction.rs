@@ -253,11 +253,10 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
         let selected = bare
             .claim_name(name)
             .unwrap_or_else(|| panic!("package claim lookup finds {name}"));
-        assert_eq!(
-            selected.declaration, declaration,
-            "{name} selects its own node"
-        );
-        assert_ne!(selected.declaration, derived_pre["node_id"]);
-        assert_ne!(selected.declaration, derived_post["node_id"]);
+        let selected_id = serde_json::to_value(&selected.declaration)
+            .expect("serialize the reader's selected claim node id");
+        assert_eq!(selected_id, declaration, "{name} selects its own node");
+        assert_ne!(selected_id, derived_pre["node_id"]);
+        assert_ne!(selected_id, derived_post["node_id"]);
     }
 }
