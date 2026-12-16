@@ -317,7 +317,14 @@ fn a_strict_package_plan_keeps_the_original_operation_identity_refusal() {
     use fsl_command::command::{run, RequestOverrides, RunRequest};
     use fsl_foundation::Setting;
 
-    let operation = "reach".repeat(128);
+    let operation = "reach".repeat(512);
+    let key = filament_checked::key::DeclarationKey {
+        package: "test/plan-time".to_owned(),
+        node: format!("ix://test/plan-time/Machine/{operation}"),
+    };
+    let required = fsl_eval::simulation::model::declaration_identity_text(&key).unwrap().len();
+    let required = u64::try_from(required).unwrap();
+    let ceiling = required - 1;
     let model = GO_MODEL.replace("operation go()", &format!("operation {operation}()"));
     let (directory, unit, models, mut synthesis) = timed_plan_request(&model, "holds(c.done)", "on origin", 1);
     synthesis.as_object_mut().unwrap().remove("policy");
@@ -329,22 +336,43 @@ fn a_strict_package_plan_keeps_the_original_operation_identity_refusal() {
     assert_eq!(control["synthesis"]["plan"]["steps"][0]["operation"], operation);
 
     let path = directory.path().join("request.json");
-    // This snapshot admits its initial key at 528 bytes. The original
-    // operation text exceeds 600 bytes before its invocation is built.
-    let limits = std::collections::BTreeMap::from([(Setting::IdentityInputBytes, 600)]);
+    let limits = std::collections::BTreeMap::from([(Setting::IdentityInputBytes, ceiling)]);
     let denial = run(&RunRequest {
         overrides: RequestOverrides { limits: Some(&limits), ..RequestOverrides::default() },
         ..RunRequest::new(&path, &crate::negotiation::Fr290)
-    }).err().expect("the original operation identity must exceed 600 bytes");
+    }).err().expect("the original operation identity requires precisely one more byte");
     let legacy = denial.value().unwrap();
     assert_eq!(legacy["code"], "stage_limit_exceeded", "{legacy}");
     assert_eq!(legacy["cause"], "input-bytes-exceeded", "{legacy}");
     let original = &legacy["details"];
     assert_eq!(original["setting"], "identity.input_bytes", "{legacy}");
-    assert_eq!(original["bound"], "600", "{legacy}");
+    assert_eq!(original["bound"], ceiling.to_string(), "{legacy}");
     assert_eq!(original["site"], json!({"type":"operation"}), "{legacy}");
-    assert!(original["actual"].as_str().unwrap().parse::<u64>().unwrap() > 600, "{legacy}");
+    assert_eq!(original["actual"], required.to_string(), "{legacy}");
     let bytes = fsl_command::outcome_format::outcome_document_bytes(&denial.outcome_document()).unwrap();
     let outcome: Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(outcome["diagnostics"][0]["details"], *original, "{outcome}");
+}
+
+/// The default scalar allowance stays in force when the caller supplies no
+/// override, including across native policy search, replay and checking.
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-19")]
+fn a_two_instance_capture_keeps_the_original_default_work_denial() {
+    let (directory, _, models, synthesis) = timed_plan_request(
+        GO_MODEL,
+        "capture n: Int[0,1] = q.mark; once[1 s,3 s] holds(c.mark = n)",
+        "on each (q: M::Machine) when (q.done)",
+        2,
+    );
+    let (exit, result) = run(directory.path(), json!({
+        "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis
+    }));
+    let outcome = &result["synthesis"];
+    assert_eq!(exit, 22, "{result}");
+    assert_eq!(outcome["status"], "incomplete", "{result}");
+    assert_eq!(outcome["cause"], json!({"type":"limit-reached", "limit":"work_units",
+        "setting":"accounting.work_units", "value":1000000}));
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{result}");
+    assert_eq!(outcome["certification"], "uncertified", "{result}");
 }

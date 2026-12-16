@@ -2489,7 +2489,6 @@ fn positive_length_tick_policies_use_the_original_tick_stamps() {
                     "profile policy_clock = \"filament.temporal.timed/v1\";\nmodel M",
                     1,
                 )
-                    .replace("self.work < 2", "self.work < 0")
                     .replace("Int[0, 5]", "Int[3, 3]")
                     .replace("Reach.final.work = 2", "Reach.final.work = 0");
                 format!(
@@ -2621,7 +2620,7 @@ fn a_probabilistic_plan_cannot_schedule_only_its_enabled_draws() {
         "probabilistic-try",
         &|unit| {
             unit.replace("type Lengths = Int[1, 2]", "type Lengths = Int[1, 1]")
-                .replace("post Try using", "pre OnlyTrue using p on M::Device::try { ok }\npost Try using")
+                .replace("self.done = (pre(self.done) or ok)", "self.done = (pre(self.done) or ok) and ok")
                 .replace(
                     "satisfies { Reach.final.done }",
                     "satisfies { Reach.final.done and forall(s in Reach.steps: s.operation = M::Op::try) }",
@@ -2645,7 +2644,7 @@ fn a_dense_plan_cannot_stutter_in_a_native_time_locked_state() {
         "timed-go",
         &|unit| {
             unit.replacen("model M", "profile timing_policy = \"filament.temporal.timed/v1\";\nmodel M", 1)
-                + "\ninvariant ClockLimit using p on M::Machine at current { self.x <= 2 s }\n\
+                + "\ntime invariant ClockLimit when { self.done } { self.x <= 2 s }\n\
                    temporal Hold using timing_policy over (c: M::Machine) clock \"model-time\" on origin { eventually[2 s,2 s] holds(c.done) }"
         },
         json!({"policy":["Hold"]}),
