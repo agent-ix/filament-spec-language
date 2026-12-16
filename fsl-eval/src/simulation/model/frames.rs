@@ -22,7 +22,6 @@ use filament_checked::model::operation_clause::CheckedOperationClause;
 use filament_checked::model::state_clause::CheckedStateClause;
 use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::node::{Connective, NodeKind};
-use filament_checked::CheckedNode;
 use filament_exact::{
     FieldValue, IeeeValue, IeeeWidth, Integer, NodeKey, ObjectReference, OrderingOperator, Value,
     ValueType,
@@ -46,6 +45,7 @@ use super::contracts::{conjunction, operation_conjunction, Conjunction};
 use super::domain::{Domain, Odometer};
 use super::encode::{self, value_enc, values_equal, Typing};
 use super::footprints::ReadCheck;
+use super::plan_native::plan_transition;
 use super::walk::{
     stop, Applied, CandidateCount, ContractFinding, FindingCase, Row, Selected, Walk,
 };
@@ -176,22 +176,8 @@ pub(super) fn finite_result_constants<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        let mut pending = vec![StatePredicate::body(clause)?];
-        while let Some(node) = pending.pop() {
-            if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
-                pending.push(node.at(*right));
-                pending.push(node.at(*left));
-                continue;
-            }
-            let Some(values) = result_constant_disjunction(node, result_slot) else {
-                continue;
-            };
-            return Some(
-                values
-                    .into_iter()
-                    .filter(|value| result_type.admits(value))
-                    .collect(),
-            );
+        if let Some(values) = finite_result_conjunct(StatePredicate::body(clause)?, result_slot, result_type) {
+            return Some(values);
         }
     }
     None
@@ -238,23 +224,8 @@ pub(super) fn finite_state_result_constants<'a>(
             .parameters()
             .iter()
             .position(|(name, _)| name == "result")?;
-        let root = clause.body().root();
-        let mut pending = vec![root];
-        while let Some(node) = pending.pop() {
-            if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
-                pending.push(node.at(*right));
-                pending.push(node.at(*left));
-                continue;
-            }
-            let Some(values) = result_constant_disjunction(node, result_slot) else {
-                continue;
-            };
-            return Some(
-                values
-                    .into_iter()
-                    .filter(|value| result_type.admits(value))
-                    .collect(),
-            );
+        if let Some(values) = finite_result_conjunct(clause.body().root(), result_slot, result_type) {
+            return Some(values);
         }
     }
     None
@@ -288,9 +259,35 @@ pub(super) fn state_result_contract_locus<'a>(
     None
 }
 
+/// An admitted state predicate proves completeness only when an original
+/// conjunct restricts the result slot to a nonempty authored set.
+#[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9", "FR-1012-AC-18")]
+pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
+    root: N,
+    result_slot: usize,
+    result_type: &ValueType,
+) -> Option<Vec<Value>> {
+    let mut pending = vec![root];
+    while let Some(node) = pending.pop() {
+        if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
+            pending.push(node.at(*right));
+            pending.push(node.at(*left));
+            continue;
+        }
+        if let Some(mut values) = result_constant_disjunction(node, result_slot) {
+            values.retain(|value| result_type.admits(value));
+            return Some(values);
+        }
+    }
+    None
+}
+
 /// A finite disjunction whose every leaf equates the result slot with a
 /// typed literal. Non-literal expressions do not establish completeness.
-fn result_constant_disjunction(node: CheckedNode<'_>, result_slot: usize) -> Option<Vec<Value>> {
+fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
+    node: N,
+    result_slot: usize,
+) -> Option<Vec<Value>> {
     let mut pending = vec![node];
     let mut values = Vec::new();
     while let Some(node) = pending.pop() {
@@ -325,7 +322,7 @@ fn result_constant_disjunction(node: CheckedNode<'_>, result_slot: usize) -> Opt
     (!values.is_empty()).then_some(values)
 }
 
-fn result_local(node: CheckedNode<'_>, result_slot: usize) -> bool {
+fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(node: N, result_slot: usize) -> bool {
     match node.kind() {
         NodeKind::Local(slot) => *slot == result_slot,
         NodeKind::Coerce(inner, _) => result_local(node.at(*inner), result_slot),
@@ -333,9 +330,11 @@ fn result_local(node: CheckedNode<'_>, result_slot: usize) -> bool {
     }
 }
 
-fn typed_literal(node: CheckedNode<'_>) -> Option<Value> {
+fn typed_literal<'a, N: crate::value::plan_nodes::PlanNode<'a>>(node: N) -> Option<Value> {
     match node.kind() {
-        NodeKind::Literal(value) if node.value_type().admits(&value.0) => Some(value.0.clone()),
+        NodeKind::Literal(value) if node.value_type().admits(N::literal(value)) => {
+            Some(N::literal(value).clone())
+        }
         NodeKind::Coerce(inner, _) => typed_literal(node.at(*inner)),
         _ => None,
     }
@@ -894,7 +893,7 @@ pub(super) fn visit_operation(
     declaring: &filament_exact::EffectiveId,
     name: &str,
     budget: &mut CandidateCount,
-) -> Result<(), ExpansionStop> {
+) -> Result<(), super::NativeCandidateError> {
     let mut rows: Vec<_> = walk
         .rows
         .iter()
@@ -943,13 +942,13 @@ pub(super) fn visit_operation(
                 )
             })
         {
-            return Err(stop(BROKEN));
+            return Err(stop(BROKEN).into());
         }
         let domains = argument_domains(walk, application)?;
         let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
         while let Some(digits) = arguments.next_digits() {
             let args = arguments_of(application, &domains, &digits)?;
-            let transition = transition_of(row, application, &args, walk.system.typing())?;
+            let transition = plan_transition(walk.system, application, &row.reference, &args)?;
             match walk.visit(super::NativeCandidateEvent::Begin(&transition))? {
                 super::NativeCandidateControl::Skip => {
                     // Replay selection still accounts for walking the finite
@@ -958,7 +957,7 @@ pub(super) fn visit_operation(
                     continue;
                 }
                 super::NativeCandidateControl::Continue => {}
-                super::NativeCandidateControl::Stop => return Err(stop(BROKEN)),
+                super::NativeCandidateControl::Stop => return Err(stop(BROKEN).into()),
             }
             walk.retained_occurrences
                 .replace(filament_exact::Integer::one());
@@ -1004,7 +1003,7 @@ pub(super) fn visit_operation(
                         (None, None) => std::cmp::Ordering::Equal,
                         (Some(left), Some(right)) => crate::value::compare_map_keys(left, right)
                             .ok_or_else(|| stop(BROKEN))?,
-                        (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN)),
+                        (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN).into()),
                     };
                     let order = if result.is_eq() {
                         let left_key = walk
@@ -1046,7 +1045,7 @@ pub(super) fn visit_operation(
                     (Some(left), Some(right)) => crate::value::compare_map_keys(left, right)
                         .ok_or_else(|| stop(BROKEN))?
                         .is_eq(),
-                    (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN)),
+                    (None, Some(_)) | (Some(_), None) => return Err(stop(BROKEN).into()),
                 };
                 let same_state = same_result
                     && walk
@@ -2981,19 +2980,20 @@ impl Run<'_, '_, '_> {
             if self.walk.diagnostic_value_constructor.is_some() {
                 return Err(stop(BROKEN));
             }
-            let values = self
-                .walk
-                .system
-                .source_package()
-                .and_then(|package| {
-                    self.walk.system.finite_native_result_values(
-                        package,
-                        &self.application.declaring,
-                        &self.application.name,
-                        result_type,
-                    )
-                })
-                .ok_or_else(|| stop(BROKEN))?;
+            let system = self.walk.system;
+            let declaring = &self.application.declaring;
+            let name = &self.application.name;
+            let values = match system.source_package() {
+                Some(package) => system.finite_native_result_values(package, declaring, name, result_type),
+                None if self.walk.candidate_visitor.is_some() => {
+                    system.finite_package_result_values(declaring, name, result_type).map_err(|original| {
+                        self.walk.plan_candidate_failure.borrow_mut()
+                            .get_or_insert(super::NativeCandidateError::Preparation(original));
+                        stop(BROKEN)
+                    })?
+                }
+                None => None,
+            }.ok_or_else(|| stop(BROKEN))?;
             let values = order_result_candidates(values, self.walk.system.typing())?;
             *self.result_order_cache.borrow_mut() =
                 Some((post_references.to_vec(), values.clone()));

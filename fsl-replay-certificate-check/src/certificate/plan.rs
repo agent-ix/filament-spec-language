@@ -4,10 +4,15 @@
 mod algorithm;
 mod checker;
 mod distribution;
+mod event_window;
+mod time_expression;
+mod timed_regions;
+mod weighted_timed;
 pub(crate) mod reader;
 mod types;
 
 pub use checker::{
     check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
     PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateSelection, SourcePlanSelection,
 };

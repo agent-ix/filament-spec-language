@@ -8066,6 +8066,9 @@ pub fn convert_text_value(
 mod clock_size;
 mod dispatch;
 pub(super) mod node_source;
+mod plan_classification;
+pub mod plan_nodes;
+pub use plan_classification::{plan_is_step_sum, plan_reads_field};
 pub(super) mod reader_source;
 mod world;
 

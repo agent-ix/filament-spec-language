@@ -8,9 +8,11 @@ use crate::plan_search::{
 use filament_exact::{ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
-    Action, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
+    Action, Draw, ModelSimState, ModelSystem, PlanRegionFailure, ScheduledIdentity,
+    SharedClauseOutcome, TimedSystem,
 };
 use fsl_replay_base::plan_certificate_transport::CertificateStep;
+use ix_trace_rs::implements;
 
 /// Borrow a prefix without choosing its caller's step representation.
 #[derive(Debug)]
@@ -37,7 +39,7 @@ pub trait PlanOperations<R> {
     /// Original step retained in prefixes and certificates.
     type Step: Clone + std::fmt::Debug;
     /// Original stopped rule evaluation.
-    type Stop: std::fmt::Debug;
+    type Stop: std::fmt::Debug + From<fsl_eval::automaton::PolicyStateError>;
     /// Validated original semantic-incomplete conjunction handle.
     type Retained: std::fmt::Debug;
     /// Canonical operation and argument order.
@@ -58,6 +60,63 @@ pub trait PlanOperations<R> {
         step: &Self::Step,
         post: &ModelSimState,
     ) -> Result<Option<Self::Step>, Self::Stop>;
+    /// Validate the recorded delay against the original invocation and post-state.
+    /// Integrations with one possible delay retain their default preparation.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+    fn prepare_replayed_step(
+        &self,
+        rules: &mut R,
+        prefix: PlanPrefix<'_, Self::Step>,
+        step: &Self::Step,
+        post: &ModelSimState,
+        recorded: &Self::Step,
+    ) -> Result<Option<Self::Step>, Self::Stop> {
+        let prepared = self.prepare_step(rules, prefix, step, post)?;
+        Ok(prepared.filter(|step| self.delay(step) == self.delay(recorded)))
+    }
+    /// Read the already admitted dense native time source.
+    fn dense_timed_system<'s>(&self, _rules: &'s R) -> Option<&'s TimedSystem<'s, 's>> {
+        None
+    }
+    /// Exact comparisons that separate the goal's continuous truth cells.
+    fn timed_goal_bounds(&self, _rules: &R) -> Result<Vec<(bool, Rational)>, Self::Stop> {
+        Ok(Vec::new())
+    }
+    /// Read the original native receiver and argument values of a step.
+    fn native_values<'s>(
+        &self,
+        _step: &'s Self::Step,
+    ) -> Option<(&'s ObjectReference, &'s [Value])> {
+        None
+    }
+    /// Attach a solver's exact dense delay under the original plan request.
+    fn with_delay(&self, step: &Self::Step, _delay: Rational) -> Self::Step {
+        step.clone()
+    }
+    /// Whether the original objective minimizes the dense elapsed time.
+    fn minimizes_elapsed(&self, _rules: &R) -> bool {
+        false
+    }
+    /// Read the original monotone objective at an independently derived
+    /// elapsed endpoint. The reported plan still uses its attained delays.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
+    fn objective_at_elapsed(
+        &self,
+        _rules: &mut R,
+        _plan: PlanPrefix<'_, Self::Step>,
+        elapsed: &Rational,
+    ) -> Result<Rational, Self::Stop> {
+        Ok(elapsed.clone())
+    }
+    /// Preserve a dense-region refusal in the caller's original stop union.
+    fn timed_region_stop(
+        &self,
+        original: PlanRegionFailure,
+    ) -> PlanStopCause<Self::Stop, Self::Retained> {
+        self.stop_cause(self.timed_read_stop(original))
+    }
+    /// Move the original native region stop into this owner's evaluator stop.
+    fn timed_read_stop(&self, original: PlanRegionFailure) -> Self::Stop;
     /// Read an exact objective bound and its attainment.
     fn objective_bound(
         &self,
@@ -115,6 +174,7 @@ pub trait PlanOperations<R> {
         rules: &mut R,
         policy: usize,
         monitor: &[u8],
+        step: &Self::Step,
         state: &ModelSimState,
     ) -> Result<MonitorStep, Self::Stop>;
     /// Read terminal-stutter acceptance.
@@ -123,6 +183,7 @@ pub trait PlanOperations<R> {
         rules: &mut R,
         policy: usize,
         monitor: &[u8],
+        prefix: PlanPrefix<'_, Self::Step>,
         last: &ModelSimState,
     ) -> Result<bool, Self::Stop>;
     /// Evaluate the goal over the original prefix.

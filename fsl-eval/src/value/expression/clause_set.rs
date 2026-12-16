@@ -226,13 +226,13 @@ pub(crate) trait ClauseSetPolicy {
         name: &QualifiedName,
         observations: &Self::Input,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<Self::Evaluation, CallFailure>;
 }
 
 struct Ordinary<'a, H: ?Sized>(
     &'a H,
     &'a filament_semantic_value::declaration::TypeEnvironment,
+    std::cell::RefCell<&'a mut dyn FnMut() -> Meter>,
 );
 impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
     type Input = AdmittedObservations;
@@ -267,11 +267,62 @@ impl<H: ClauseHost + ?Sized> ClauseSetPolicy for Ordinary<'_, H> {
         name: &QualifiedName,
         observations: &Self::Input,
         types: &filament_semantic_value::declaration::TypeEnvironment,
-        fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<Self::Evaluation, CallFailure> {
-        let mut meter = fresh_meter();
+        let mut meter = (self.2.borrow_mut())();
         let evaluation = self.0.clause(name, observations, types, &mut meter)?;
         Ok((evaluation, meter))
+    }
+}
+
+type PlanMeterLoan<'a> = dyn FnMut(
+    &mut dyn FnMut(&mut Meter) -> Result<ClauseEvaluation, CallFailure>,
+) -> Result<ClauseEvaluation, CallFailure> + 'a;
+
+struct PlanClauses<'a, H: ?Sized> {
+    package: &'a H,
+    types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    loan: std::cell::RefCell<&'a mut PlanMeterLoan<'a>>,
+}
+
+impl<H: ClauseHost + ?Sized> ClauseSetPolicy for PlanClauses<'_, H> {
+    type Input = AdmittedObservations;
+    type Evaluation = ClauseEvaluation;
+    type Entry = (QualifiedName, ClauseEvaluation);
+
+    fn entry(&self, name: QualifiedName, evaluation: Self::Evaluation) -> Self::Entry {
+        (name, evaluation)
+    }
+
+    fn split_entry(&self, entry: Self::Entry) -> (QualifiedName, Self::Evaluation) {
+        entry
+    }
+
+    fn verdict(&self, evaluation: &Self::Evaluation) -> ClauseSetOutcome {
+        verdict(evaluation)
+    }
+
+    fn allocation_failed(&self, evaluation: &Self::Evaluation) -> bool {
+        allocation_failed(evaluation)
+    }
+
+    fn clause_observation(
+        &self,
+        name: &QualifiedName,
+        observations: &Self::Input,
+    ) -> Result<Observation, CallFailure> {
+        self.package.clause_observation(name, observations, self.types)
+    }
+
+    #[implements("FR-940-AC-78", "FR-1012-AC-19")]
+    fn clause_using(
+        &self,
+        name: &QualifiedName,
+        observations: &Self::Input,
+        types: &filament_semantic_value::declaration::TypeEnvironment,
+    ) -> Result<Self::Evaluation, CallFailure> {
+        (self.loan.borrow_mut())(&mut |meter| {
+            self.package.clause(name, observations, types, meter)
+        })
     }
 }
 
@@ -290,7 +341,6 @@ fn run_group<H: ClauseSetPolicy + ?Sized>(
     package: &H,
     group: &[(&QualifiedName, &H::Input)],
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    fresh_meter: &mut dyn FnMut() -> Meter,
     short_circuit: bool,
     results: &mut Vec<H::Entry>,
     seen: &mut Vec<ClauseSetOutcome>,
@@ -314,7 +364,7 @@ fn run_group<H: ClauseSetPolicy + ?Sized>(
                 }
                 None => None,
             };
-            let evaluation = package.clause_using(name, observations, types, fresh_meter)?;
+            let evaluation = package.clause_using(name, observations, types)?;
             let verdict = package.verdict(&evaluation);
             let allocation_failed = package.allocation_failed(&evaluation);
             Ok((prepared_name, evaluation, verdict, allocation_failed))
@@ -425,9 +475,25 @@ pub(crate) fn evaluate_with_meter_factory<H: ClauseHost + ?Sized>(
     types: &filament_semantic_value::declaration::TypeEnvironment,
     fresh_meter: &mut dyn FnMut() -> Meter,
 ) -> Result<ClauseSetEvaluation, CallFailure> {
-    let PolicyEvaluation { results, outcome } =
-        evaluate_policy(&Ordinary(package, types), clauses, types, fresh_meter)?;
+    let owner = Ordinary(package, types, std::cell::RefCell::new(fresh_meter));
+    let PolicyEvaluation { results, outcome } = evaluate_policy(&owner, clauses, types)?;
     Ok(ClauseSetEvaluation { results, outcome })
+}
+
+/// Run the original clause-set recipe with one native ledger loan per body.
+#[implements("FR-107-AC-18", "FR-940-AC-78", "FR-1012-AC-19")]
+pub(crate) fn evaluate_plan_clause_set<'a, H: ClauseHost + ?Sized>(
+    package: &'a H,
+    clauses: &[(QualifiedName, &AdmittedObservations)],
+    types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    loan: &'a mut PlanMeterLoan<'a>,
+) -> Result<PolicyEvaluation<(QualifiedName, ClauseEvaluation)>, CallFailure> {
+    let owner = PlanClauses {
+        package,
+        types,
+        loan: std::cell::RefCell::new(loan),
+    };
+    evaluate_policy(&owner, clauses, types)
 }
 
 #[implements("FR-107-AC-18", "FR-226-AC-13")]
@@ -435,7 +501,6 @@ pub(crate) fn evaluate_policy<H: ClauseSetPolicy + ?Sized>(
     package: &H,
     clauses: &[(QualifiedName, &H::Input)],
     types: &filament_semantic_value::declaration::TypeEnvironment,
-    fresh_meter: &mut dyn FnMut() -> Meter,
 ) -> Result<PolicyEvaluation<H::Entry>, CallFailure> {
     // Refuse a bad set whole, before any clause is evaluated.
     package.check_distinct(clauses)?;
@@ -462,7 +527,6 @@ pub(crate) fn evaluate_policy<H: ClauseSetPolicy + ?Sized>(
             package,
             group,
             types,
-            fresh_meter,
             short_circuit,
             &mut results,
             &mut seen,

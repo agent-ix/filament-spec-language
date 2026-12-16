@@ -93,6 +93,13 @@ mod carry;
 mod guarded_memo;
 pub(super) mod initial_nested;
 mod layout;
+mod plan_regions;
+pub use plan_regions::{advance_native_plan_frontier, native_plan_regions, PlanRegionFailure};
+mod weighted_plan_regions;
+pub use weighted_plan_regions::{
+    native_weighted_draw_regions, weighted_plan_regions, NativeWeightedPlanHistory,
+    NativeWeightedPlanScenario,
+};
 use layout::Layout;
 pub(super) mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};
@@ -556,6 +563,17 @@ pub enum TimedSite {
 pub enum TimedStop {
     /// The model state could not be expanded or observed.
     Expansion(ExpansionStop),
+    /// A native timed predicate could not pay its next evaluation charge.
+    PredicateAccounting(filament_exact::Incomplete),
+    /// The exact native timed predicate allocation and available source point.
+    PredicateAllocation {
+        /// Bytes requested by the native allocator.
+        requested: usize,
+        /// Original expression point, when the predicate reader retained one.
+        location: Option<ExpressionLocation>,
+    },
+    /// Original semantic refusal of a timed predicate or successor relation.
+    PredicateReadingRefused(std::sync::Arc<super::ClauseOutcome>),
     /// A timed member's predicate had no truth value, or the successor
     /// relation was refused, at the state.
     Undecided(Box<UndecidedReading>),
@@ -775,6 +793,7 @@ pub struct TimedSystem<'s, 'a> {
     /// The checked source operations that release task jobs.
     task_releases: Vec<TaskReleaseBinding>,
     task_guarded: Option<guarded_memo::GuardedMemo>,
+    retain_plan_predicate_stops: bool,
 }
 
 impl<'s, 'a> TimedSystem<'s, 'a> {
@@ -1067,6 +1086,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
             task_guarded: None,
+            retain_plan_predicate_stops: false,
         })
     }
 
@@ -1127,7 +1147,16 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             task_timing_rows: Vec::new(),
             task_releases: Vec::new(),
             task_guarded: None,
+            retain_plan_predicate_stops: false,
         })
+    }
+
+    /// Preserve native predicate refusals for plan evaluation and replay.
+    #[must_use]
+    #[implements("FR-1012-AC-19")]
+    pub fn retaining_plan_predicate_stops(mut self) -> Self {
+        self.retain_plan_predicate_stops = true;
+        self
     }
 
     /// The bound on the live clocks of a state.
@@ -1139,18 +1168,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// each object the state holds and each clock field of its type, one
     /// clock outside collections, and below a collection one for each
     /// element it holds, whether or not the element has a listed place.
-    #[implements("FR-230-AC-78")]
+    #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13")]
     pub fn live_clocks(&self, state: &ModelSimState) -> u64 {
         self.count_live(state, None, false).unwrap_or(u64::MAX)
     }
 
-    #[implements("FR-230-AC-78")]
+    #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13", "FR-204-AC-45", "FR-1012-AC-19")]
     fn count_live(
         &self,
         state: &ModelSimState,
         policy: Option<&dyn KeyPolicy>,
         stop_at_excess: bool,
     ) -> Result<u64, ExpansionStop> {
+        visit(policy, 1)?;
         if self.free_delay {
             return Ok(0);
         }
@@ -1160,6 +1190,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             if stop_at_excess && live > self.max_clocks.get() {
                 break;
             }
+            visit(policy, 1)?;
             if holder.is_nested_bank() {
                 self.nested_slots(holder, state.state(), policy, |tuple| {
                     visit(policy, tuple.len())?;
@@ -1172,7 +1203,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 continue;
             };
             let Some(stored) = holder
-                .stored(state)
+                .stored_in_policy(state.state(), policy)?
                 .filter(|stored| self.owner_type_matches(&holder.object, stored))
             else {
                 continue;
@@ -1196,13 +1227,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             }
             // The steps through the innermost collection: the clock below
             // it is no data component to read.
-            let through = field
-                .path()
-                .iter()
-                .rposition(|step| {
-                    matches!(step, ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_))
-                })
-                .map_or(0, |last| last + 1);
+            let mut through = 0;
+            for (at, step) in field.path().iter().enumerate().rev() {
+                visit(policy, 1)?;
+                if matches!(step, ClockPlaceStep::Slot(_) | ClockPlaceStep::Union(_)) {
+                    through = at + 1;
+                    break;
+                }
+            }
             if through == 0 {
                 // An absent `Option<Clock>` holds no clock.
                 let absent = field.presence_bit()
@@ -1221,16 +1253,23 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             let Some(fields) = self.system.fields.get(&stored.type_identity) else {
                 continue;
             };
-            let Some(value) = fields
-                .iter()
-                .find(|declared| declared.name == *first)
-                .and_then(|declared| stored.fields.get(&declared.key))
-            else {
+            let mut selected = None;
+            for declared in fields.iter() {
+                visit(policy, 1)?;
+                if declared.name == *first {
+                    selected = stored.fields.get(&declared.key);
+                    break;
+                }
+            }
+            let Some(value) = selected else {
                 continue;
             };
             // Every value the path reaches, element by element.
-            let mut pending = vec![(value, &field.path()[1..through])];
+            let mut pending = Vec::new();
+            reserve(policy, &mut pending, 1)?;
+            pending.push((value, &field.path()[1..through]));
             while let Some((value, rest)) = pending.pop() {
+                visit(policy, 1)?;
                 match rest.split_first() {
                     // An element of a `Sequence<Option<Clock>>` is live
                     // while its bit is set.
@@ -1239,6 +1278,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     None => live = live.saturating_add(1),
                     Some((ClockPlaceStep::Field(name), rest)) => {
                         if let Some(next) = typing.component(value, name) {
+                            reserve(policy, &mut pending, 1)?;
                             pending.push((next, rest));
                         }
                     }
@@ -1246,11 +1286,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     // that case.
                     Some((ClockPlaceStep::Union(case), rest)) => {
                         if is_case(value, case) {
+                            reserve(policy, &mut pending, 1)?;
                             pending.push((value, rest));
                         }
                     }
                     Some((ClockPlaceStep::Slot(_), rest)) => match value {
                         filament_exact::Value::Collection(collection) => {
+                            reserve(policy, &mut pending, collection.elements().len())?;
                             pending.extend(
                                 collection.elements().iter().map(|element| (element, rest)),
                             );
@@ -1258,6 +1300,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                         // A collection of bare clocks: one live clock per
                         // element its count member holds.
                         filament_exact::Value::Integer(count) => {
+                            if let Some(policy) = policy {
+                                policy.integer(count)?;
+                            }
                             live = live.saturating_add(count.to_u64().unwrap_or(u64::MAX));
                         }
                         _ => {}
@@ -1275,7 +1320,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     ///
     /// [`TimedStop::UnplacedElement`] when a live clock has no place: the
     /// listing is sized so that this never happens within the bound.
-    #[implements("FR-230-AC-78")]
+    #[implements("FR-230-AC-78", "FSpec-FR-415-AC-13", "FR-204-AC-45", "FR-1012-AC-19")]
     fn within_max_clocks(
         &self,
         state: &ModelSimState,
@@ -1288,17 +1333,18 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             });
         }
         let layout = self.layout(state, policy)?;
-        let placed = self
-            .places
-            .iter()
-            .filter(|place| {
-                if place.is_nested_bank() {
-                    layout.slots(place).is_some()
-                } else {
-                    self.live(place, state)
-                }
-            })
-            .count() as u64;
+        let mut placed = 0_u64;
+        for place in &self.places {
+            visit(policy, 1)?;
+            let present = if place.is_nested_bank() {
+                layout.slots(place).is_some()
+            } else {
+                self.live_in_policy(place, state.state(), policy)?
+            };
+            if present {
+                placed = placed.saturating_add(1);
+            }
+        }
         if placed < live {
             return Err(TimedStop::UnplacedElement { live, placed });
         }
@@ -2162,6 +2208,7 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
     /// The truth of `reading` for `object`, or the stop an undecided one is.
     #[implements("FR-204-AC-45")]
     fn truth(
+        &self,
         reading: PredicateReading,
         object: Option<&ObjectReference>,
         site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
@@ -2183,6 +2230,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                     location,
                 ))
             }
+            PredicateReading::Refused(original) if self.retain_plan_predicate_stops => {
+                Err(TimedStop::PredicateReadingRefused(original))
+            }
             PredicateReading::Refused(_) => {
                 if let Some(object) = object {
                     super::key_budget::admit_reference_clone(object, policy)?;
@@ -2190,6 +2240,27 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 local_admission::admit(policy, size_of::<UndecidedReading>())?;
                 Err(TimedStop::undecided(site()?, object.cloned(), None))
             }
+        }
+    }
+
+    #[implements("FR-1012-AC-19")]
+    fn read_predicates(
+        &self,
+        state: &ModelSimState,
+        bound: &[(&CheckedTimedPredicate, Option<&ObjectReference>, Vec<Value>)],
+        policy: Option<&dyn KeyPolicy>,
+        inspect: impl Fn(
+            PredicateReading,
+            Option<&ObjectReference>,
+        ) -> Result<PredicateReading, TimedStop>,
+    ) -> Result<Vec<PredicateReading>, TimedStop> {
+        let presence = self.place_presences_in(state.state(), policy)?;
+        if self.retain_plan_predicate_stops {
+            self.system
+                .plan_predicates_with_in(state, bound, presence, policy, inspect)
+        } else {
+            self.system
+                .state_predicates_with_in(state, bound, presence, policy)
         }
     }
 
@@ -2220,18 +2291,19 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             visit(policy, 1)?;
             bound.push((predicate, Some(object), Vec::new()));
         }
-        let readings = self.system.state_predicates_with_in(
-            state,
-            &bound,
-            self.place_presences_in(state.state(), policy)?,
-            policy,
-        )?;
+        let readings =
+            self.read_predicates(state, &bound, policy, |reading, object| match reading {
+                PredicateReading::Undefined { ref cause, .. } if !absent(cause) => self
+                    .truth(reading, object, site, policy)
+                    .map(|_| PredicateReading::False),
+                other => Ok(other),
+            })?;
         let mut result = Vec::new();
         reserve(policy, &mut result, present.len())?;
         for (object, reading) in present.into_iter().zip(readings) {
             visit(policy, 1)?;
             // Preserve predicate refusal precedence over the retained result copy.
-            let holds = Self::truth(reading, Some(object), site, policy)?;
+            let holds = self.truth(reading, Some(object), site, policy)?;
             super::key_budget::admit_reference_clone(object, policy)?;
             result.push((object.clone(), holds));
         }
@@ -2247,14 +2319,14 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         site: &dyn Fn() -> Result<TimedSite, ExpansionStop>,
         policy: Option<&dyn KeyPolicy>,
     ) -> Result<bool, TimedStop> {
-        let readings = self.system.state_predicates_with_in(
+        let readings = self.read_predicates(
             state,
             &[(predicate, None, Vec::new())],
-            self.place_presences_in(state.state(), policy)?,
             policy,
+            |reading, _| Ok(reading),
         )?;
         let [reading] = <[PredicateReading; 1]>::try_from(readings).map_err(|_| stop(BROKEN))?;
-        Self::truth(reading, None, site, policy)
+        self.truth(reading, None, site, policy)
     }
 
     /// The upper bounds of every time invariant that applies at `state`,
@@ -2919,7 +2991,15 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
 
     /// The undecided stop for a refused expansion finding (ADR-018 V-6).
     #[must_use]
+    #[implements("FR-1012-AC-19")]
     pub fn refused_stop(&self, finding: super::ModelFinding) -> TimedStop {
+        if let Some(original) = self
+            .retain_plan_predicate_stops
+            .then(|| finding.retained_refused_evaluation())
+            .flatten()
+        {
+            return TimedStop::PredicateReadingRefused(original);
+        }
         let clause = match &finding {
             super::ModelFinding::ContractUndetermined { clause, .. } => clause.clone(),
             super::ModelFinding::ProtocolExpressionUndetermined { node, .. } => node.clone(),
@@ -4225,12 +4305,13 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
         policy: Option<&dyn KeyPolicy>,
         site: impl Fn() -> TimedSite,
     ) -> Result<bool, TimedStop> {
-        let [reading] = &self.system.state_predicates_with_in(
+        let readings = self.read_predicates(
             state,
             &[(predicate, Some(object), values)],
-            self.place_presences_in(state.state(), policy)?,
             policy,
-        )?[..] else {
+            |reading, _| Ok(reading),
+        )?;
+        let Ok([reading]) = <[PredicateReading; 1]>::try_from(readings) else {
             return Err(TimedStop::undecided(site(), Some(object.clone()), None));
         };
         match reading {
@@ -4239,9 +4320,12 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             PredicateReading::Undefined { cause, location } => Err(TimedStop::undecided_at(
                 site(),
                 Some(object.clone()),
-                cause.clone(),
-                location.clone(),
+                cause,
+                location,
             )),
+            PredicateReading::Refused(original) if self.retain_plan_predicate_stops => {
+                Err(TimedStop::PredicateReadingRefused(original))
+            }
             PredicateReading::Refused(_) => {
                 Err(TimedStop::undecided(site(), Some(object.clone()), None))
             }
@@ -4533,6 +4617,46 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
             Some((tick, period)) if tick == operation => period.clone(),
             _ => zero(),
         }
+    }
+
+    /// Copy the actual tick increment through the original caller's native
+    /// comparison, scalar-copy and cancellation capability.
+    ///
+    /// # Errors
+    /// Original work, storage, representation or cancellation failure.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19", "FSpec-FR-808-AC-1")]
+    pub(crate) fn tick_of_with_budget(
+        &self,
+        operation: &str,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn super::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Rational, super::ModelKeyError> {
+        let matched = {
+            let scope = super::key_budget::KeyScope {
+                identity,
+                budget: std::cell::RefCell::new(&mut *budget),
+                cancel,
+                refused: std::cell::RefCell::new(None),
+            };
+            let matching = (|| {
+                scope.work(1)?;
+                match &self.tick {
+                    Some((tick, _)) => scope
+                        .compare(tick.as_bytes(), operation.as_bytes())
+                        .map(|order| order.is_eq()),
+                    None => Ok(false),
+                }
+            })();
+            scope.finish_key(matching)?
+        };
+        let zero = zero();
+        let value = match (&self.tick, matched) {
+            (Some((_, period)), true) => period,
+            _ => &zero,
+        };
+        self.system
+            .clone_rational_with_budget(value, identity, budget, cancel)
     }
 
     /// The model system the subject is read over.

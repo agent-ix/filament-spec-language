@@ -4,8 +4,14 @@
 use fsl_eval::simulation::ConflictingIdentity;
 
 /// Why a checked synthesis cannot be judged as a plan.
-#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[derive(Debug, thiserror::Error)]
 pub enum PlanReaderError {
+    /// The package's native term or operation refused preparation.
+    #[error(transparent)]
+    PackageInput(Box<fsl_eval::simulation::model::PendingPackageForm>),
+    /// The selected package plan has an unsupported admitted form.
+    #[error("package planning of {0} is not supported")]
+    PackageUnsupported(String),
     /// An original native model constructor stopped before a domain existed.
     #[error("native model construction stopped: {0:?}")]
     Native(fsl_eval::simulation::ExpansionStop),

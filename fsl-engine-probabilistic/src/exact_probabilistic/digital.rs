@@ -3236,6 +3236,23 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
         }
         match stop {
             TimedStop::Expansion(stop) => ProductRefusal::Expansion(stop).into(),
+            TimedStop::PredicateReadingRefused(original) => {
+                ProductRefusal::PredicateShared(original).into()
+            }
+            TimedStop::PredicateAccounting(original) => ProductRefusal::predicate_refused(
+                fsl_eval::simulation::model::ClauseOutcome::Incomplete(original),
+            )
+            .into(),
+            TimedStop::PredicateAllocation {
+                requested,
+                location,
+            } => ProductRefusal::predicate_refused(
+                fsl_eval::simulation::model::ClauseOutcome::Allocation {
+                    requested,
+                    location,
+                },
+            )
+            .into(),
             TimedStop::MaxClocks { max_clocks } => ProductRefusal::Stopped(ProductStop::Limit {
                 limit: ModelCheckLimit::MaxClocks,
                 value: max_clocks,

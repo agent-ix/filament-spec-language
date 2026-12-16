@@ -178,6 +178,7 @@ impl BarePackage<'_> {
                         .node_by_key(&key(&row.node)?)?
                         .ok_or_else(|| fault("terminal-node"))?;
                     let index = declaration_index(package, &node.node_id, "terminal")
+                        .map_err(|_| fault("original-terminal-declaration-index-fits"))?
                         .ok_or_else(|| fault("terminal-declaration-index"))?;
                     let projection = walker
                         .project_term(

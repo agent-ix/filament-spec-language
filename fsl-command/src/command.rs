@@ -2,6 +2,7 @@
 //! Local orchestration for the `1-draft` spine compiler and runner.
 
 mod analyze;
+mod cause;
 mod clause;
 mod dependency_manifest;
 mod execution;
@@ -1068,6 +1069,24 @@ pub enum RunCause {
     /// The original conjunction owner of a native plan allocation failure.
     #[error("native plan construction failed")]
     NativeConstructionRetained(fsl_eval::simulation::model::SharedClauseOutcome),
+    /// The original state or policy identity encoder stopped during planning.
+    #[error(transparent)]
+    PlanEncoding(fsl_foundation::diagnostic::EncodingRefusal),
+    /// The original plan transition constructor and its exact input site.
+    #[error(transparent)]
+    PlanTransition(filament_semantic_value::model_transition::InvalidModelTransition),
+    /// The original operation identity refusal after transition construction.
+    #[error(transparent)]
+    PlanTransitionIdentity(filament_semantic_value::semantic_node::IdentityRefusal),
+    /// An original native plan predicate stopped without a Boolean reading.
+    #[error("native plan predicate reading failed: {code}", code = cause::plan_predicate_catalog(.0))]
+    PlanTimedPredicate(fsl_eval::simulation::model::SharedClauseOutcome),
+    /// A native plan buffer's requested layout is not representable.
+    #[error("resource_exhausted/reservation-size-overflow: {requested} bytes")]
+    PlanStorageCapacity {
+        /// The native requested size, or the saturated size on overflow.
+        requested: usize,
+    },
     /// Local file could not be opened, read or written.
     #[error("cannot access {path}: {error}")]
     Io {
@@ -1706,229 +1725,6 @@ impl From<ir::Diagnostic> for RunCause {
     }
 }
 
-impl RunCause {
-    // The boxed `#[source]` payloads are `Pin<Box<T>>`, not `Box<T>`: `Box<T>`
-    // is itself an `Error`, so `source()` would yield the box. `Pin<Box<T>>`
-    // is not, so `source()` yields the `T` that callers downcast to.
-    fn clause_output(error: impl Into<Box<fsl_replay::spine::NativeRunResultError>>) -> Self {
-        Self::ClauseOutput(Box::into_pin(error.into()))
-    }
-
-    /// The codec failure a clause-output cause retains, when that is its source.
-    fn codec_failure(&self) -> Option<&fsl_replay::CauseCodecError> {
-        match self {
-            Self::ClauseOutput(source) => match &**source {
-                fsl_replay::spine::NativeRunResultError::Witness(original) => Some(original),
-                _ => None,
-            },
-            _ => None,
-        }
-    }
-
-    /// FR-1047: the `details` of a missing-members or format refusal.
-    fn request_details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
-        match self {
-            Self::MissingMembers { missing, .. } => Some(serde_json::Map::from_iter([(
-                "missing".to_owned(),
-                serde_json::Value::Array(missing.clone()),
-            )])),
-            Self::FormatNotRead { accepted, .. } => Some(serde_json::Map::from_iter([
-                (
-                    "path".to_owned(),
-                    serde_json::Value::String("/format".to_owned()),
-                ),
-                ("accepted".to_owned(), serde_json::json!(accepted)),
-            ])),
-            _ => None,
-        }
-    }
-
-    /// Stable catalogued code for this cause, independent of its display message.
-    #[implements("FR-286-AC-21", "FR-286-AC-43")]
-    #[implements("FR-862-AC-3")]
-    #[implements("FR-255-AC-68")]
-    pub fn code(&self) -> Code {
-        match self {
-            Self::NativeConstruction { .. } => Code::ResourceExhausted,
-            Self::NativeConstructionShared(source) => match source.as_ref() {
-                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
-                    Code::ResourceExhausted
-                }
-                _ => Code::RuntimeInvariant,
-            },
-            Self::NativeConstructionRetained(source) => match &**source {
-                fsl_eval::simulation::model::ClauseOutcome::Allocation { .. } => {
-                    Code::ResourceExhausted
-                }
-                _ => Code::RuntimeInvariant,
-            },
-            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
-                original.catalog().0
-            }
-            Self::Io { .. } => Code::IoError,
-            Self::Json(_) => Code::InvalidRequest,
-            Self::ClauseRequest { .. }
-            | Self::MonitorTargetRequest { .. }
-            | Self::RequiresDirectory { .. }
-            | Self::ClocksGivenTwice
-            | Self::OutputGivenTwice
-            | Self::OverrideUnapplied { .. }
-            | Self::OutputExists { .. }
-            | Self::ExportProtocolRequest { .. } => Code::InvalidRequest,
-            Self::ExportMapper { .. } => Code::RuntimeInvariant,
-            Self::ExportRequest { .. } => Code::InvalidRuntimeInput,
-            Self::PlanRequest { code, .. }
-            | Self::SynthesisRequest { code, .. }
-            | Self::ModelBasedTestRequest { code, .. } => *code,
-            Self::Output(_) | Self::ClauseOutput(_) | Self::ExportOutput { .. } => {
-                Code::OutputFailure
-            }
-            Self::TransferSelection { code, .. } => *code,
-            Self::MissingMembers { .. } | Self::FormatNotRead { .. } => Code::InvalidRequest,
-            Self::Limit(_) => Code::ResourceExhausted,
-            Self::Identifier { .. } => Code::InvalidIdentifier,
-            Self::Native(error) => error.code,
-            Self::SynthesisUnsupported { .. } => Code::UnsupportedConstruct,
-            Self::Source(error) => error.diagnostic.code,
-            Self::ModelUnit(error) => {
-                Code::from_code(error.diagnostic.code.as_str()).unwrap_or(Code::InvalidModelBinding)
-            }
-            Self::ModelPackageInput(refusal) => refusal.code,
-            Self::UnitIntake(refusal) => refusal.cause.code(),
-            Self::CompleteSelection(_)
-            | Self::Libraries(_)
-            | Self::CompleteRunSelection(_)
-            | Self::EmptyCompileProgram => Code::InvalidRequest,
-            Self::ExtractionRequiresRun => Code::ExtractionRequiresRun,
-            Self::ExtractionPackageConflict => Code::ExtractionPackageConflict,
-            Self::ExtractionClauseCount { .. } => Code::ExtractionClauseCount,
-            #[cfg(feature = "filament-extraction")]
-            Self::InvalidQuireContext { .. } => Code::InvalidQuireContext,
-            #[cfg(feature = "filament-extraction")]
-            Self::ExtractionFailure { code, .. } => *code,
-            Self::Spine(failure) => failure.refusal.code(),
-            Self::SpineInputLocus { failure, .. } => failure.refusal.code(),
-            Self::CallSite(refusal) => refusal.code(),
-            Self::ExtensionCatalog(_) => Code::InvalidPackage,
-            Self::UnknownExtensionCapability(_) => Code::UnknownRequiredFeature,
-            Self::SpineRun(refusal) => refusal.code(),
-            Self::UnknownRequirementClaim { .. } => Code::MissingDeclaration,
-            Self::TemporalCorrection(_) => Code::InvalidRuntimeInput,
-            Self::AnalyzeRequest { .. } | Self::ProveRequest { .. } => Code::InvalidRequest,
-            Self::AnalyzeMemory { .. } => Code::InvalidRuntimeInput,
-            Self::AnalyzePackage { code, .. } => *code,
-            Self::AnalyzeComposition(refusal) => match refusal.as_ref() {
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::NativeLimit {
-                    ..
-                } => Code::StageLimitExceeded,
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::Request(refusal) => {
-                    Code::from_code(refusal.code()).unwrap_or(Code::RuntimeInvariant)
-                }
-                fsl_analyze::analyze::document::CompositionSettlementRefusal::BudgetPoisoned => {
-                    Code::RuntimeInvariant
-                }
-                _ => Code::InvalidRuntimeInput,
-            },
-            Self::PackageReadLimit { .. } => Code::StageLimitExceeded,
-            Self::NativeJoinLimit { .. } => Code::StageLimitExceeded,
-            Self::AnalyzeNotYetImplemented { .. } => Code::UnsupportedConstruct,
-            Self::AnalyzeAmbiguousTimedPrecondition { .. }
-            | Self::AnalyzeAmbiguousTimedPostcondition { .. } => Code::UnsupportedConstruct,
-            Self::TlCorrespondence { .. } | Self::IntegerDivisionLaw { .. } => Code::UnknownProfile,
-            Self::TlClause { .. } => Code::MissingDeclaration,
-            Self::SynthesisSnapshot { record, .. } | Self::TlSubject(record) => {
-                Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput)
-            }
-            Self::TlFault(_) => Code::RuntimeInvariant,
-            Self::AnalyzeUniverse(
-                fsl_analyze::analyze::document::UniverseRefusal::Unprovisioned { .. },
-            ) => Code::InvalidRequest,
-            Self::AnalyzeUniverse(
-                fsl_analyze::analyze::document::UniverseRefusal::Incomplete { .. },
-            ) => Code::IncompletePopulation,
-            Self::RecordingResultRead(error) => recording_read_code(error),
-            Self::AnalyzeOutcomeRead(error) => recording_read_code(error),
-            Self::AnalyzeRefused(refusal) => refusal
-                .document()
-                .diagnostics()
-                .first()
-                .and_then(|diagnostic| Code::from_code(diagnostic.code()))
-                .unwrap_or(Code::RuntimeInvariant),
-            Self::MonitorRefused(refusal) => refusal
-                .document()
-                .diagnostics()
-                .first()
-                .and_then(|diagnostic| Code::from_code(diagnostic.code()))
-                .unwrap_or(Code::RuntimeInvariant),
-            Self::AnalyzeEmission(cause) => cause.code(),
-            Self::AnalyzeAccounting(original) => match original {
-                fsl_replay::outcome::accounting::AccountingError::WarningStorageOverflow => {
-                    Code::ResourceExhausted
-                }
-                fsl_replay::outcome::accounting::AccountingError::OutputAdmission(failure) => {
-                    fsl_replay::output_admission_catalog(failure).0
-                }
-                _ => Code::RuntimeInvariant,
-            },
-            Self::PlanOutputAdmission(failure) => fsl_replay::output_admission_catalog(failure).0,
-            Self::AnalyzeFault | Self::MonitorFault | Self::ItemsFault => Code::RuntimeInvariant,
-            Self::ReplayRequest(_) => Code::InvalidRequest,
-            Self::ReplayBytes { cause, .. } => cause.code(),
-            Self::Replay(failure) => failure.refusal.code(),
-            Self::ReplayOutput { error, .. } => error
-                .output_admission_failure()
-                .map_or(Code::OutputFailure, |failure| {
-                    fsl_replay::output_admission_catalog(failure).0
-                }),
-        }
-    }
-
-    /// Whether the retained cause prevented completion.
-    pub fn is_incomplete(&self) -> bool {
-        self.code().is_incomplete()
-    }
-
-    /// The cause's ADR-013 O-16 category, whose
-    /// [`Category::exit_code`](filament_semantic_value::catalog::Category::exit_code)
-    /// is the command's exit status (FR-285): writing the outcome out is an
-    /// internal failure, as is a broken S6a invariant (FR-100 "Internal
-    /// failure at S6a"). Typed codec refusals retain their catalog category;
-    /// every other cause takes its code's category.
-    #[implements("FSpec-FR-805-AC-13")]
-    #[implements("FR-286-AC-21")]
-    #[implements("FR-862-AC-3")]
-    #[implements("FR-255-AC-68")]
-    pub fn category(&self) -> filament_semantic_value::catalog::Category {
-        match self {
-            Self::ClauseOutput(_) if let Some(original) = self.codec_failure() => {
-                original.catalog().0.category()
-            }
-            Self::Output(_)
-            | Self::ClauseOutput(_)
-            | Self::ExportOutput { .. }
-            | Self::TlFault(_) => filament_semantic_value::catalog::Category::InternalFailure,
-            Self::CallSite(refusal) => match **refusal {
-                fsl_replay::CallSiteRefusal::Fault(_) => {
-                    filament_semantic_value::catalog::Category::InternalFailure
-                }
-                _ => self.code().category(),
-            },
-            Self::SpineRun(refusal) => refusal.category(),
-            // FSpec FR-805-AC-13: a reader limit the request may raise refuses.
-            Self::PackageReadLimit {
-                plan_request: true, ..
-            } => filament_semantic_value::catalog::Category::Refusal,
-            Self::AnalyzeRefused(refusal) => refusal.document().category(),
-            Self::MonitorRefused(refusal) => refusal.document().category(),
-            Self::AnalyzeFault => filament_semantic_value::catalog::Category::InternalFailure,
-            Self::MonitorFault => filament_semantic_value::catalog::Category::InternalFailure,
-            Self::ItemsFault => filament_semantic_value::catalog::Category::InternalFailure,
-            Self::ReplayBytes { cause, .. } => cause.category(),
-            Self::Replay(failure) => failure.outcome.category(),
-            _ => self.code().category(),
-        }
-    }
-}
 
 /// The run cause of a result whose node ids could not be held: the typed
 /// emission cause when its package has no graph, an internal failure when an
@@ -2308,49 +2104,20 @@ impl RunError {
     #[implements("FR-255-AC-68")]
     #[implements("FSpec-FR-461-AC-1")]
     #[implements("FR-940-AC-83")]
+    #[implements("FR-259-AC-7")]
     fn refusal_document(&self) -> fsl_replay::OutcomeDocument {
         use fsl_replay::{OutcomeDiagnostic, OutcomeDocument, OutcomeLocus};
 
         let operation = self.operation;
         match &self.cause {
-            RunCause::NativeConstruction {
-                requested,
-                location,
-            } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
-            RunCause::NativeConstructionShared(source) => match source.as_ref() {
-                fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                    requested,
-                    location,
-                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
-                _ => OutcomeDocument::new(
-                    operation,
-                    None,
-                    filament_semantic_value::catalog::Category::InternalFailure,
-                )
-                .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    Some("established-invariant-broken"),
-                    Code::RuntimeInvariant.as_str(),
-                    None,
-                    self.cause.to_string(),
-                )]),
-            },
-            RunCause::NativeConstructionRetained(source) => match &**source {
-                fsl_eval::simulation::model::ClauseOutcome::Allocation {
-                    requested,
-                    location,
-                } => OutcomeDocument::native_allocation(operation, *requested, location.as_ref()),
-                _ => OutcomeDocument::new(
-                    operation,
-                    None,
-                    filament_semantic_value::catalog::Category::InternalFailure,
-                )
-                .with_diagnostics(vec![OutcomeDiagnostic::new(
-                    Some("established-invariant-broken"),
-                    Code::RuntimeInvariant.as_str(),
-                    None,
-                    self.cause.to_string(),
-                )]),
-            },
+            RunCause::PlanTimedPredicate(_)
+            | RunCause::PlanTransition(_)
+            | RunCause::PlanTransitionIdentity(_)
+            | RunCause::PlanEncoding(_)
+            | RunCause::PlanStorageCapacity { .. }
+            | RunCause::NativeConstruction { .. }
+            | RunCause::NativeConstructionShared(_)
+            | RunCause::NativeConstructionRetained(_) => self.native_refusal_document(),
             RunCause::ClauseOutput(_) if let Some(original) = self.cause.codec_failure() => {
                 let code = original.catalog().0;
                 OutcomeDocument::new(operation, None, code.category())
@@ -2973,9 +2740,13 @@ impl Intake<'_> {
     }
 
     fn additional_file(&mut self) -> Result<()> {
+        self.admit_additional_file(FileCategory::Program)
+    }
+
+    fn admit_additional_file(&mut self, category: FileCategory) -> Result<()> {
         if self.additional_files == 0 {
             return Err(RunCause::Limit(IntakeLimitKind::SelectedFiles {
-                category: FileCategory::Program,
+                category,
                 requested: 1,
                 remaining: 0,
                 maximum: FILES,

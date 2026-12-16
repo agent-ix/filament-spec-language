@@ -308,7 +308,7 @@ tests (AC-8).
 | B-10 | Locked-run mapping value | `fsl_eval_kernel::probabilistic` (only `MonitorVerdict`, the value type of `LOCKED_RUN_TERMINAL` in `fsl_eval::simulation::model`, B-6, FSpec FR-416 “How claims read a time-lock”) | data items only, restricted to the one recorded enum. No function that tests a condition or reads a subject. |
 | B-11 | Replay services | `fsl_replay_certificate_check::request`, `fsl_replay_base::request`, `fsl_replay_base::bounds`, `fsl_replay_base::limits`, `fsl_replay_base::identity`, `fsl_replay::execute`, `fsl_replay_certificate_check::execute`, `fsl_replay_base::execute`, `fsl_replay::spine`, `fsl_replay_spine::spine`, `fsl_replay_base::spine`, `fsl_replay_engine::application`, `fsl_replay_base::model_check::identity`, `fsl_replay_base::model_check::limits`, `fsl_replay_outcome::outcome`, `fsl_replay_base::outcome`, `fsl_replay_spine::spine_eval_api` | type items |
 | B-12 | Replay codecs and result data | `fsl_replay_base::reference_codec`, `fsl_replay_base::product_action`, `fsl_replay_outcome::outcome`, `fsl_replay_base::outcome`, `fsl_replay_base::outcome::counterexample`, `fsl_replay_certificate_check::probability_certificate::document`, `fsl_replay_base::probability_certificate::document`, `fsl_replay_certificate_check::probability_certificate::document::value_bounds`, `fsl_replay::result`, `fsl_replay_base::result`, `fsl_replay_base::result::terminal_data`, `fsl_replay::result::wire`, `fsl_replay_base::result::wire`, `fsl_replay::proof_result`, `fsl_replay_base::proof_result`, `fsl_replay_base::witness`, `fsl_replay_base::task_transition`, `fsl_replay_base::exact_probabilistic`, `fsl_replay_certificate_check::hybrid`, `fsl_replay_base::probability_certificate_data`, `fsl_replay_base::witness_payload`, `fsl_replay::protocol_analysis`, `fsl_replay_base::protocol_analysis`, `fsl_replay_base::model_check::counterexample`, `fsl_replay_base::model_check::hyper_counterexample`, `fsl_replay::model_check::graph_settle`, `fsl_replay_base::model_check::graph_settle`, `fsl_replay_base::model_check::outcome`, `fsl_replay_base::model_check::state_graph`, `fsl_replay_base::model_check::state_graph_certificate`, `fsl_replay_base::model_check::item`, `fsl_replay_certificate_check::not_digitisable`, `fsl_replay_base::not_digitisable`, `fsl_replay_base::written_operation`, `fsl_replay_base::shared_wire`, `fsl_replay_base::model_check::bound`, `fsl_replay_base::shared_wire::dbm`, `fsl_replay_base::model_check::graph_evidence`, `fsl_replay_base::shared_wire::rational`, `fsl_replay_base::shared_wire::state`, `fsl_replay_base::shared_wire::transition`, `fsl_replay_base::shared_wire::locus`, `fsl_replay_base::shared_wire::wire_values`, `fsl_replay_base::result::wire::witness_record` | type items, plus the individual plain-data evidence type `fsl_replay_certificate_check::certificate::zone_certificate::AbstractModelJoinSupply` |
-| B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::semantic_incomplete`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the items the check's data records |
+| B-13 | Plan certificate evaluation | `fsl_eval::automaton::policy`, `fsl_eval::automaton::policy_native`, `fsl_eval::semantic_incomplete`, `fsl_eval::simulation::model::timed::weighted_plan_regions`, `fsl_eval::value::collections`, `fsl_eval::value::expression` | the exact items the check's data records |
 | B-14 | Moved model StateKey | `fsl_eval_kernel` | the items the check's data records |
 | B-15 | Shared task-transition data (narrows B-1) | `fsl_foundation::task_transition` | type items |
 
@@ -382,8 +382,8 @@ implementations.
 - `fsl_foundation::task_transition::TaskTransitionIdentity`
 
 The checker guard tests that these types are accepted while a method on one
-of them is still rejected. B-12 now holds 141 type items; B-15 holds 3; the
-combined count is 144.
+of them is still rejected. B-12 holds 145 type items and B-15 holds 3,
+for a combined count of 148.
 
 #### Native interface data (B-12)
 
@@ -400,6 +400,8 @@ interface data definition:
 - `fsl_replay_base::model_check::hyper_smt_outcome::ProductMember`
 - `fsl_replay_base::model_check::hyper_smt_outcome::HyperProductIdentity`
 - `fsl_replay_base::target::ReplayTarget`
+- `fsl_replay_settle::settle::premise::TransferPremiseValue`
+- `fsl_replay_settle::settle::premise::PremiseDecision`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::HybridCertificate`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::Body`
 - `fsl_replay_certificate_check::hybrid_replay::certificate::wire::WireStep`
@@ -445,6 +447,7 @@ interface data definition:
 - `fsl_eval::temporal::letters::UndefinedCause`
 - `fsl_eval::temporal::outcome::TemporalOutcome`
 - `fsl_eval::temporal::outcome::TemporalRefusal`
+- `fsl_eval::temporal::outcome::UndefinedEvaluation` — carries the original undefined atom's position and cause for the independent event-position plan reader.
 - `fsl_eval::simulation::reduction::ConstraintValue`
 - `fsl_eval::simulation::protocol::ProtocolLoopProofFailure`
 
@@ -527,22 +530,20 @@ interface data definition:
 
 #### Plan certificate evaluator types (B-13)
 
-This PR records 12 exact B-13 items (four types and eight operations); before
-this change B-13 recorded zero items. The approved list includes every
-operation used by the independent plan-certificate checker. It also includes
-`StepPolicy::copy_states`, called by the producer/search-side checked plan
-reader; that operation copies only the supplied monitor slices and charges the
-supplied meter, without reading hidden producer or global state. These types
-carry only checker-owned policy data or typed evaluation stops:
+These types carry checker-owned policy data, borrowed term views or typed
+evaluation stops:
 
 - `fsl_eval::automaton::policy::PolicyContext` — holds the checked clause node, claim occurrence, checked parameter and actual instance key supplied by the checker.
 - `fsl_eval::automaton::policy::PolicyState` — represents one checker-owned policy monitor state.
 - `fsl_eval::automaton::policy::PolicyStateError` — carries typed policy-evaluation refusals.
 - `fsl_eval::automaton::policy::StepPolicy` — describes a supported policy compiled from the checked temporal clause.
+- `fsl_eval::automaton::policy_native::PolicyTraceIndex` — holds only the invoking reader's copied states.
+- `fsl_eval::value::expression::evaluate::plan_nodes::PlanNode` and `fsl_eval::value::expression::plan_terms::PlanTerms` — borrow original checked bodies or authenticated native reader terms.
+- `fsl_eval::value::expression::TemporalUseFailure` — retains an original predicate-use refusal.
 
 #### Plan certificate evaluation functions (B-13)
 
-These eight exact operations evaluate checked inputs or carry their typed
+These exact operations evaluate checked inputs or carry their typed
 outcomes. They do not read producer search state or process-global state:
 
 - `fsl_eval::automaton::policy::StepPolicy::new` — compiles a policy from the checked temporal clause supplied by the checker.
@@ -554,6 +555,41 @@ outcomes. They do not read producer search state or process-global state:
 - `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and supplied meter, returning the existing typed collection outcome.
 - `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under the supplied meter; it creates a fresh evaluator over checked package data and reads no producer search state or global state.
 
+The invoking reader's own copies, storage and scalar operations use its
+original ledger. A refused charge retains the original denial.
+
+- `fsl_eval::automaton::policy_native::append_policy_state` — appends the supplied state under the original storage allowance.
+- `fsl_eval::automaton::policy_native::copy_policy_delay` — copies an original exact delay under that allowance.
+- `fsl_eval::automaton::policy_native::copy_policy_integer` — copies an original integer under that allowance.
+- `fsl_eval::automaton::policy_native::copy_policy_trace` — copies the invoking reader's original trace prefix.
+- `fsl_eval::automaton::policy_native::fund_plan_matrix` — lends the original native ledger for primitive matrix operations.
+- `fsl_eval::automaton::policy_native::grow_policy_storage` — admits the original requested storage before growth.
+- `fsl_eval::automaton::policy_native::policy_number` — borrows the original scalar admission for an exact numeric operation.
+- `fsl_eval::automaton::policy_native::retain_policy_trace` — retains that reader's original trace on its current ledger.
+
+Four operations borrow the original checked time data and convert exact
+coordinates. Four read original model state and invocation data. The
+checker obtains all inputs from its own subject.
+
+- `fsl_eval::automaton::policy_native::plan_clock_bound` — expresses an exact time comparison in the active coordinate system.
+- `fsl_eval::automaton::policy_native::plan_clock_scale` — reads the exact coordinate scale from original clock bounds.
+- `fsl_eval::automaton::policy_native::plan_clock_ratio` — expresses an original integer coordinate on its exact scale.
+- `fsl_eval::automaton::policy_native::policy_tick_duration` — reads the admitted operation's original tick duration.
+- `fsl_eval::automaton::policy_native::policy_states_equal` — compares original admitted model states.
+- `fsl_eval::automaton::policy_native::policy_timed_initial` — reads original native initial states and clocks.
+- `fsl_eval::automaton::policy_native::retain_complete_plan_actions` — retains the original native invocation distributions.
+- `fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions` — reads the original guards, clock carries and resets for one draw and emits individual convex parts and draw-local successor lineage through the caller's zone operations and allowance. The checker derives positive-draw obligations, timestamp partitions and complete support.
+
+Four operations inspect checked syntax and borrow original nodes. The
+checker derives affine coefficients, cuts, endpoint admissibility and zone
+partitions from its own terms. It checks weighted closure and certificates
+using checker-owned zone operations.
+
+- `fsl_eval::value::expression::evaluate::plan_classification::is_field` — reads a checked field selection from one supplied node.
+- `fsl_eval::value::expression::evaluate::plan_classification::plan_reads_field` — locates field reads in the supplied checked plan expression.
+- `fsl_eval::value::expression::evaluate::plan_classification::reads_field` — locates field reads in the supplied original subtree.
+- `fsl_eval::value::expression::evaluate::plan_classification::step_sum_node` — borrows the supplied checked step-sum operand.
+
 #### Moved model StateKey type (B-14)
 
 The checker may name only the already-admitted model key moved from
@@ -564,7 +600,7 @@ The checker may name only the already-admitted model key moved from
 #### Plan certificate transport data (B-12)
 
 The producer and independent checker share this data-only representation.
-These nine exact types carry the plan certificate to the checker; the
+These exact types carry the plan certificate to the checker; the
 transport contains no producer rules or checker decisions:
 
 - `fsl_replay_base::plan_certificate_transport::CertificateKind`
@@ -575,6 +611,7 @@ transport contains no producer rules or checker decisions:
 - `fsl_replay_base::plan_certificate_transport::CertificateScenario`
 - `fsl_replay_base::plan_certificate_transport::PlanCertificateEntry`
 - `fsl_replay_base::plan_certificate_transport::PlanCertificateCheckConfig`
+- `fsl_replay_base::plan_certificate_transport::TimedCertificateCell`
 - `fsl_replay_base::plan_certificate_transport::PlanCertificateTransport`
 
 This is a type-only extent. It admits no other SMT or probabilistic type,
@@ -737,6 +774,12 @@ The checker constructs any semantic request fields from its own checked owner;
 the shared storage does not grant a caller's readers or systems authority.
 
 ### No other shared semantics
+
+The exact C-2 builder
+`fsl_replay_base::certificate::plan::checker::vocabulary::SourcePlanSelection::new`
+verifies ownership of the declarations supplied by its caller and copies their
+existing synthesis and policy occurrence identities. The checker resolves
+these selections again in its actual subject.
 
 - Outside the trusted base, no function or method SHALL be named both by
   checker code and by producer code.

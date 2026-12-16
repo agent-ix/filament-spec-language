@@ -143,6 +143,7 @@ struct Host<'a> {
     prepared: bool,
     slots: Option<&'a DiagnosticBudget>,
     cancel_after_body: bool,
+    limits: filament_exact::ScalarLimits,
     first: RefCell<Option<BudgetStop>>,
     events: RefCell<Vec<&'static str>>,
     bodies: Cell<usize>,
@@ -159,6 +160,7 @@ impl<'a> Host<'a> {
             prepared,
             slots,
             cancel_after_body: false,
+            limits: SCALAR_LIMITS_UNLIMITED,
             first: RefCell::new(None),
             events: RefCell::new(Vec::new()),
             bodies: Cell::new(0),
@@ -240,9 +242,8 @@ impl ClauseSetPolicy for Host<'_> {
         name: &QualifiedName,
         observations: &AdmittedObservations,
         types: &TypeEnvironment,
-        fresh_meter: &mut dyn FnMut() -> Meter,
     ) -> Result<Self::Evaluation, CallFailure> {
-        let mut meter = fresh_meter();
+        let mut meter = Meter::new(self.limits);
         self.events.borrow_mut().push("body");
         self.bodies.set(self.bodies.get() + 1);
         let original = <CheckedPackage as ClauseHost>::clause(
@@ -271,18 +272,18 @@ fn clause_result_capacity_precedes_body_and_ready_slots_follow_actual_native_res
             .collect();
         for stopped in [false, true] {
             let owner = DiagnosticBudget::new(1_000_000, SCALAR_LIMITS_UNLIMITED, &Cancel::new());
-            let host = Host::new(package, true, Some(&owner));
+            let mut host = Host::new(package, true, Some(&owner));
             let mut limits = SCALAR_LIMITS_UNLIMITED;
             if stopped {
                 limits.work_units = 0;
             }
+            host.limits = limits;
             let mut results = Vec::new();
             let mut seen = Vec::new();
             let complete = run_group(
                 &host,
                 &group,
                 package.checked().scope().types(),
-                &mut || Meter::new(limits),
                 true,
                 &mut results,
                 &mut seen,
@@ -333,7 +334,6 @@ fn clause_result_zero_grant_never_debits_an_unproduced_future_slot() {
             &host,
             &group,
             package.checked().scope().types(),
-            &mut || Meter::new(SCALAR_LIMITS_UNLIMITED),
             true,
             &mut results,
             &mut seen
@@ -373,7 +373,6 @@ fn ordinary_clause_result_order_and_names_keep_the_existing_native_sequence() {
             &host,
             &group,
             package.checked().scope().types(),
-            &mut || Meter::new(SCALAR_LIMITS_UNLIMITED),
             false,
             &mut results,
             &mut seen

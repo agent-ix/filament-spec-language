@@ -7,25 +7,43 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
 };
-use fsl_eval::simulation::{ExpansionLimit, ExpansionStop};
+use fsl_eval::simulation::ExpansionStop;
 use ix_trace_rs::implements;
 
 use super::{PlanOutcome, PlanScenario};
 use crate::plan_source::PlanOperations;
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Debug)]
 pub(crate) enum DistributionKeyError {
-    State,
+    Encoding(fsl_foundation::diagnostic::EncodingRefusal),
+    Capacity { requested: usize },
     Limit,
+}
+
+impl From<filament_exact::IdentityCopyError<std::convert::Infallible>> for DistributionKeyError {
+    fn from(original: filament_exact::IdentityCopyError<std::convert::Infallible>) -> Self {
+        use filament_exact::IdentityCopyError;
+        match original {
+            IdentityCopyError::Capacity { requested } => Self::Capacity { requested },
+            IdentityCopyError::Allocation { requested } => {
+                Self::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+            IdentityCopyError::Policy(never) => match never {},
+        }
+    }
 }
 
 #[derive(Debug)]
 pub(crate) enum AdvanceError<T> {
     Expansion(ExpansionStop),
+    Invocation(fsl_eval::automaton::PolicyStateError),
+    Preparation(fsl_eval::simulation::model::PendingPackageForm),
     RetainedNativeEvaluation(SharedClauseOutcome),
     RetainedFamilyIncomplete(T),
     Undecided,
-    StateKey,
+    StateKey(fsl_foundation::diagnostic::EncodingRefusal),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -110,93 +128,98 @@ pub(crate) fn actions_at<R, O: PlanOperations<R>>(
     state: &ModelSimState,
     cancel: &filament_exact::Cancel,
 ) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
-    use fsl_eval::simulation::model::{
-        NativeCandidateControl as Control, NativeCandidateEvent as Event,
-    };
     let operations = system
         .operations()
         .into_iter()
         .map(|(declaring, name, _)| (declaring, name.to_owned()))
         .collect::<Vec<_>>();
+    actions_at_with_guards(system, ops, state, &operations, None, cancel)
+}
+
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-262-AC-14", "FR-090-AC-27")]
+#[implements("FR-1012-AC-19")]
+pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
+    system: &ModelSystem<'_>,
+    ops: &O,
+    state: &ModelSimState,
+    operations: &[(filament_exact::EffectiveId, String)],
+    guards: Option<&[(filament_exact::EffectiveId, String, String)]>,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<Action>, AdvanceError<O::Retained>> {
+    use fsl_eval::simulation::model::{
+        NativeCandidateControl as Control, NativeCandidateEvent as Event,
+    };
     let mut actions: Vec<Action> = Vec::new();
     let mut undecided = false;
     let mut denied = None;
     let mut family_incomplete = None;
     let mut native_failure = None;
-    system
-        .visit_plan_candidates(state, &operations, Some(cancel), &mut |event| match event {
-            Event::Begin(_) | Event::Disabled(_) => Control::Continue,
-            Event::Completed {
-                transition,
-                receiver,
-                arguments,
-                state,
-                ..
-            } => match derive_action(system, transition, receiver, arguments, state) {
-                Ok(action) => {
-                    group_action(&mut actions, action);
-                    Control::Continue
-                }
-                Err(ActionDerivationError) => {
-                    denied = Some(ExpansionStop {
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
-                        allocation_requested: None,
-                    });
-                    Control::Stop
-                }
-            },
-            Event::Undetermined {
-                transition,
-                outcome,
-                ..
-            } => match &*outcome {
-                ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
-                    undecided = true;
-                    let _ = transition;
-                    Control::Stop
-                }
-                ClauseOutcome::Incomplete(incomplete) => {
-                    denied = Some(ExpansionStop {
-                        cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                        limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                        allocation_requested: None,
-                    });
-                    Control::Stop
-                }
-                ClauseOutcome::Allocation { .. } => {
-                    native_failure = Some(outcome);
-                    Control::Stop
-                }
-                ClauseOutcome::FamilyIncomplete(_) => {
-                    family_incomplete = Some(AdvanceError::RetainedFamilyIncomplete(
-                        ops.retain_semantic_incomplete(outcome)
-                            .expect("the original event was classified as semantic incomplete"),
-                    ));
-                    Control::Stop
-                }
-                ClauseOutcome::KernelRefused(_)
-                | ClauseOutcome::FamilyRefused(_)
-                | ClauseOutcome::NotBoolean
-                | ClauseOutcome::Stopped(_) => {
-                    denied = Some(ExpansionStop {
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
-                        allocation_requested: None,
-                    });
-                    Control::Stop
-                }
-            },
-        })
-        .map_err(AdvanceError::Expansion)?;
+    let mut native_accounting = None;
+    let mut visit = |event: Event<'_>| match event {
+        Event::Begin(_) | Event::Disabled(_) => Control::Continue,
+        Event::Completed {
+            transition,
+            receiver,
+            arguments,
+            state,
+            ..
+        } => match derive_action(system, transition, receiver, arguments, state) {
+            Ok(action) => {
+                group_action(&mut actions, action);
+                Control::Continue
+            }
+            Err(ActionDerivationError) => {
+                denied = Some(ExpansionStop {
+                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    limit: None,
+                    allocation_requested: None,
+                });
+                Control::Stop
+            }
+        },
+        Event::Undetermined {
+            transition,
+            outcome,
+            ..
+        } => match &*outcome {
+            ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
+                undecided = true;
+                let _ = transition;
+                Control::Stop
+            }
+            ClauseOutcome::Incomplete(incomplete) => {
+                native_accounting = Some(incomplete.clone());
+                Control::Stop
+            }
+            ClauseOutcome::FamilyIncomplete(_) => {
+                family_incomplete = Some(AdvanceError::RetainedFamilyIncomplete(
+                    ops.retain_semantic_incomplete(outcome)
+                        .expect("the original event was classified as semantic incomplete"),
+                ));
+                Control::Stop
+            }
+            ClauseOutcome::Allocation { .. }
+            | ClauseOutcome::KernelRefused(_)
+            | ClauseOutcome::FamilyRefused(_)
+            | ClauseOutcome::NotBoolean
+            | ClauseOutcome::Stopped(_) => {
+                native_failure = Some(outcome);
+                Control::Stop
+            }
+        },
+    };
+    let native = match guards {
+        Some(guards) => {
+            system.visit_timed_plan_candidates(state, operations, guards, Some(cancel), &mut visit)
+        }
+        None => system.visit_plan_candidates(state, operations, Some(cancel), &mut visit),
+    };
     if let Some(original) = native_failure {
         return Err(AdvanceError::RetainedNativeEvaluation(original));
+    }
+    if let Some(original) = native_accounting {
+        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original)));
     }
     if let Some(error) = family_incomplete {
         return Err(error);
@@ -204,10 +227,28 @@ pub(crate) fn actions_at<R, O: PlanOperations<R>>(
     if let Some(stop) = denied {
         return Err(AdvanceError::Expansion(stop));
     }
+    native.map_err(|original| match original {
+        fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
+            AdvanceError::Expansion(original)
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
+            AdvanceError::Invocation(original)
+        }
+        fsl_eval::simulation::model::NativeCandidateError::ContractAccounting(original) => {
+            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original))
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Cancelled(original) => {
+            AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Cancelled(original))
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
+            AdvanceError::Preparation(original)
+        }
+    })?;
     if undecided {
         return Err(AdvanceError::Undecided);
     }
-    Ok(actions)
+    fsl_eval::automaton::retain_complete_plan_actions(system, actions)
+        .map_err(AdvanceError::Invocation)
 }
 
 pub(crate) fn common_actions<R, O: PlanOperations<R>>(
@@ -366,6 +407,7 @@ pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
     Ok(Some(reached))
 }
 
+#[implements("FR-259-AC-7")]
 pub(crate) fn canonicalize_scenario<T>(
     system: &ModelSystem<'_>,
     scenario: &mut PlanScenario,
@@ -375,12 +417,9 @@ pub(crate) fn canonicalize_scenario<T>(
         .drain(..)
         .map(|outcome| {
             system
-                .state_key(
-                    &outcome.state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
+                .state_key(&outcome.state, system.identity_limits())
                 .map(|(key, _)| (key, outcome))
-                .map_err(|_| AdvanceError::StateKey)
+                .map_err(AdvanceError::StateKey)
         })
         .collect::<Result<Vec<_>, _>>()?;
     keyed.sort_by(|(left_key, left), (right_key, right)| {
@@ -391,11 +430,8 @@ pub(crate) fn canonicalize_scenario<T>(
     for (state_key, outcome) in keyed {
         if let Some(previous) = scenario.outcomes.last_mut() {
             let (previous_key, _) = system
-                .state_key(
-                    &previous.state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| AdvanceError::StateKey)?;
+                .state_key(&previous.state, system.identity_limits())
+                .map_err(AdvanceError::StateKey)?;
             if merge_equal_probability(
                 &previous_key,
                 &state_key,
@@ -414,39 +450,47 @@ pub(crate) fn canonicalize_scenario<T>(
 
 /// The canonical identity of the support and its adversarial alternatives.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-259-AC-7")]
 pub(crate) fn key(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
-    bound: u64,
+    bound: Option<u64>,
 ) -> Result<Vec<u8>, DistributionKeyError> {
-    fn append(output: &mut Vec<u8>, bytes: &[u8], bound: u64) -> Result<(), DistributionKeyError> {
-        let length = u64::try_from(bytes.len()).map_err(|_| DistributionKeyError::State)?;
-        let needed = u64::try_from(output.len())
-            .ok()
-            .and_then(|used| used.checked_add(8))
-            .and_then(|used| used.checked_add(length))
-            .ok_or(DistributionKeyError::Limit)?;
-        if needed > bound {
+    use fsl_foundation::native_allocation::try_grow_vec;
+
+    fn append(
+        output: &mut Vec<u8>,
+        bytes: &[u8],
+        bound: Option<u64>,
+    ) -> Result<(), DistributionKeyError> {
+        let length = u64::try_from(bytes.len()).map_err(|_| DistributionKeyError::Capacity {
+            requested: bytes.len(),
+        })?;
+        let needed = output.len() as u128 + 8 + u128::from(length);
+        if bound.is_some_and(|bound| needed > u128::from(bound)) {
             return Err(DistributionKeyError::Limit);
         }
-        output
-            .try_reserve(8_usize.saturating_add(bytes.len()))
-            .map_err(|_| DistributionKeyError::State)?;
+        let additional = bytes
+            .len()
+            .checked_add(8)
+            .ok_or(DistributionKeyError::Capacity {
+                requested: usize::MAX,
+            })?;
+        try_grow_vec(output, additional)?;
         output.extend_from_slice(&length.to_be_bytes());
         output.extend_from_slice(bytes);
         Ok(())
     }
 
-    let mut encoded_scenarios = Vec::with_capacity(scenarios.len());
+    let mut encoded_scenarios = Vec::new();
+    try_grow_vec(&mut encoded_scenarios, scenarios.len())?;
     for scenario in scenarios {
-        let mut encoded_outcomes = Vec::with_capacity(scenario.outcomes.len());
+        let mut encoded_outcomes = Vec::new();
+        try_grow_vec(&mut encoded_outcomes, scenario.outcomes.len())?;
         for outcome in &scenario.outcomes {
             let (state, _) = system
-                .state_key(
-                    &outcome.state,
-                    filament_semantic_value::identity_limits::IdentityLimits::default(),
-                )
-                .map_err(|_| DistributionKeyError::State)?;
+                .state_key(&outcome.state, system.identity_limits())
+                .map_err(DistributionKeyError::Encoding)?;
             let probability = rational_text(&outcome.probability);
             let mut encoded = Vec::new();
             append(&mut encoded, &state, bound)?;
@@ -456,14 +500,14 @@ pub(crate) fn key(
             }
             encoded_outcomes.push(encoded);
         }
-        encoded_outcomes.sort();
+        encoded_outcomes.sort_unstable();
         let mut encoded = Vec::new();
         for outcome in encoded_outcomes {
             append(&mut encoded, &outcome, bound)?;
         }
         encoded_scenarios.push(encoded);
     }
-    encoded_scenarios.sort();
+    encoded_scenarios.sort_unstable();
     let mut encoded = Vec::new();
     for scenario in encoded_scenarios {
         append(&mut encoded, &scenario, bound)?;

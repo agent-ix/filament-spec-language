@@ -462,11 +462,16 @@ declaration for it:
   document whose population members name object types directly, which FR-533-AC-5
   vectors; a member written through an alias is unmet parity.
 
-- **Clock-place object fields:** the source route keeps a `Clock` place out of an
-  object's kernel attributes. Contract IR's `declared_fields()` carries no place
-  kind, so the bare route cannot tell such a field apart and declares it as
-  IR returns it; a selected object with a `Clock` place differs from the source
-  route's attributes until IR marks the field.
+
+### Clock-place object fields
+
+Both source and strict package readers keep physical clock-place fields out of
+kernel object attributes. The package reader builds attributes from Contract
+IR's selected object data fields and uses the separate authenticated clock-field
+declarations when joining the object's original clock places. Each clock field
+retains its original declaring object, identity, presence and position in
+authored order. A clock reference stored as data remains an object attribute.
+Exact value-type projection of a physical clock place still refuses.
 
 ### Equivalence
 

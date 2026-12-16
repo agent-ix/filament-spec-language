@@ -24,7 +24,7 @@ pub(crate) use expression::call_prepared_package_function;
 pub(crate) use expression::OperationClause;
 pub(crate) use expression::evaluate_bound_frame;
 pub(crate) use expression::evaluate_bare_model_capture;
-pub(crate) use expression::evaluate_clause_set;
+pub(crate) use expression::{evaluate_clause_set, evaluate_plan_clause_set, ClauseHost};
 pub(crate) use expression::evaluate_source_clause_with_observation_using_allocation;
 pub(crate) use expression::evaluate_generated_package_protocol_slot;
 #[cfg(test)]
@@ -224,3 +224,9 @@ mod map_order_tests {
         assert!(map_entry(&held, &integer(11)).is_none());
     }
 }
+
+pub use expression::{plan_is_step_sum, plan_reads_field};
+
+pub use expression::plan_nodes;
+
+pub use expression::PlanTerms;

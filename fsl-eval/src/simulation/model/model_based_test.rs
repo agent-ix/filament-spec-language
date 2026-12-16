@@ -21,6 +21,9 @@ use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::{Deserialize, Serialize};
 
 mod graph_reads;
+mod capture_storage;
+mod plan_clause;
+pub use plan_clause::{read_clause, read_prepared_plan_clause};
 mod value_target;
 use value_target::ValueTarget;
 mod temporal_target;
@@ -5007,26 +5010,6 @@ pub enum ClauseReading {
         /// The counter's configured limit.
         value: u64,
     },
-}
-
-/// Read `node` over `states`, which is a prefix of an unknown continuation
-/// when `closed` is false and a plan ending in its last state, read with that
-/// state repeated forever, when `closed` is true. An open reading is
-/// `Violated` only when every continuation violates the clause. Every
-/// instance and read charges the caller's shared `meter`; an empty
-/// population holds vacuously.
-///
-/// # Errors
-/// [`ModelBasedTestError`] when an instance cannot be listed or the clause
-/// cannot be evaluated.
-pub fn read_clause(
-    system: &ModelSystem<'_>,
-    node: &CheckedTemporalClauseNode,
-    states: &[super::ModelSimState],
-    closed: bool,
-    meter: &mut Meter,
-) -> Result<ClauseReading, ModelBasedTestError> {
-    read_temporal_target(system, &TemporalTarget::Source(node), states, closed, meter)
 }
 
 fn read_temporal_target(

@@ -56,6 +56,9 @@ pub enum LettersRefusal {
     /// Exact consuming-use evaluation requires the invocation's original ledger.
     #[error("the original native join budget is unavailable")]
     NativeJoinBudgetUnavailable,
+    /// The actual selected clause's native preparation or consuming use refused.
+    #[error(transparent)]
+    PackagePlanProjection(#[from] fsl_package_read::BareUseProjectionRefusal),
     /// A package capture or holds projection has no readable footprint.
     #[error(transparent)]
     PackageCaptureReads(#[from] FootprintRefusal),
@@ -119,6 +122,7 @@ pub struct PreparedClauseLetters<'s, 'a> {
     /// checked temporal clause.
     reference_bindings: std::borrow::Cow<'s, super::reference_bindings::ReferenceBindings>,
     capture_reads: Vec<usize>,
+    capture_atoms: Vec<usize>,
     parameter: &'s EffectiveId,
     /// The declaration key of the parameter's object type.
     type_key: &'s DeclarationKey,
@@ -142,6 +146,11 @@ impl<'s, 'a> std::ops::Deref for Preparation<'s, 'a> {
 }
 
 impl<'a> PreparedClauseLetters<'_, 'a> {
+    /// The original clause whose selected policy terms this reader borrows.
+    pub fn clause(&self) -> &CheckedTemporalClause {
+        self.node.clause()
+    }
+
     /// Read with fresh transient state, borrowing only this checked preparation.
     #[must_use]
     #[implements("FSpec-FR-803-AC-3")]
@@ -180,20 +189,39 @@ pub struct ClauseLetters<'s, 'a> {
 /// The clause a [`ClauseLetters`] reads: the source route's checked node, or
 /// the package route's package form keyed by its node (FR-940).
 #[derive(Clone, Copy)]
-enum ClauseSource<'s> {
+pub enum ClauseSource<'s> {
+    /// The original checked temporal declaration on the source route.
     Source(&'s CheckedTemporalClauseNode),
+    /// The original package temporal clause and its declaration occurrence.
     Package {
+        /// The authenticated checked clause read from this package.
         clause: &'s CheckedTemporalClause,
+        /// The structural node of that clause.
         key: &'s NodeKey,
+        /// The actual consuming claim, required for plan policies.
         use_claim: Option<&'s filament_semantic_value::provenance::OccurrenceKey>,
+        /// The actual `over` binder used to key a canonical plan monitor.
+        parameter: Option<&'s NodeKey>,
     },
 }
 
 impl<'s> ClauseSource<'s> {
-    fn clause(self) -> &'s CheckedTemporalClause {
+    /// The original temporal semantics selected by this form.
+    pub fn clause(self) -> &'s CheckedTemporalClause {
         match self {
             Self::Source(node) => node.clause(),
             Self::Package { clause, .. } => clause,
+        }
+    }
+
+    /// The exact original declaration, claim and binder of this monitor.
+    pub fn monitor_context(self) -> Option<(&'s NodeKey, &'s filament_exact::Origin, &'s NodeKey)> {
+        match self {
+            Self::Source(node) => Some((node.identity(), node.claim(), node.over())),
+            Self::Package { key, use_claim: Some(claim), parameter: Some(parameter), .. } => {
+                Some((key, claim.origin(), parameter))
+            }
+            Self::Package { .. } => None,
         }
     }
 }
@@ -267,28 +295,39 @@ impl<'a> ModelSystem<'a> {
     /// # Errors
     /// The original clause admission, accounting, cancellation or storage refusal.
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
     pub fn prepare_clause_letters_with_meter<'s>(
         &'s self,
         node: &'s CheckedTemporalClauseNode,
         meter: &mut filament_exact::Meter,
     ) -> Result<PreparedClauseLetters<'s, 'a>, LettersPreparationError> {
+        self.prepare_plan_clause_letters(ClauseSource::Source(node), meter)
+    }
+
+    /// Prepare the policy's original declaration and exact term occurrences.
+    /// # Errors
+    /// Original native projection, instance, accounting and binding refusals.
+    pub fn prepare_plan_clause_letters<'s>(
+        &'s self,
+        source: ClauseSource<'s>,
+        meter: &mut Meter,
+    ) -> Result<PreparedClauseLetters<'s, 'a>, LettersPreparationError> {
         let budget: fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError> =
             fsl_eval_kernel::policy_budget::Budget::new(meter);
         budget.work(1)?;
-        let ValueType::Reference(parameter) = &node.clause().over().1 else {
+        let ValueType::Reference(parameter) = &source.clause().over().1 else {
             return Err(LettersRefusal::OverNotReference.into());
         };
         let type_key = self
             .model
             .declaration_key_with_work(parameter, &mut |units| {
-                budget.work(
-                    usize::try_from(units)
-                        .map_err(|_| crate::automaton::PolicyStateError::Invalid)?,
-                )
+                budget.work(usize::try_from(units)?)
             })?
             .ok_or(LettersRefusal::OverTypeUndeclared)?;
-        let reference_bindings = match self.source_package() {
-            Some(package)
+        let mut capture_reads = Vec::new();
+        let mut capture_atoms = Vec::new();
+        let reference_bindings = match (source, self.source_package()) {
+            (ClauseSource::Source(node), Some(package))
                 if !self
                     .reference_bindings
                     .contains_temporal_literals_with_budget(package.checked(), node, &budget)? =>
@@ -306,6 +345,65 @@ impl<'a> ModelSystem<'a> {
                     &budget,
                 )?)
             }
+            (ClauseSource::Package { clause, key, use_claim: Some(claim), .. }, None)
+                if claim.node() == key => {
+                let package = self.input().package_owner()
+                    .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?.package();
+                let (ledger, _) = self.input().reference_budget()
+                    .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?;
+                let Ok(mut native) = ledger.lock() else {
+                    return Err(LettersRefusal::NativeJoinBudgetUnavailable.into());
+                };
+                let mut literals = Vec::new();
+                for (position, node) in clause.formula().nodes().iter().enumerate() {
+                    budget.work(1)?;
+                    if !matches!(node, filament_checked::model::temporal::FormulaNode::Holds) {
+                        continue;
+                    }
+                    let term = package.project_holds_for_use(claim, position, &mut native)
+                        .map_err(LettersRefusal::from)?;
+                    let mut captures = false;
+                    for &(_, binder) in term.binders() {
+                        budget.work(1)?;
+                        if let fsl_package_read::ClauseBinder::Capture(capture) = binder {
+                            captures = true;
+                            if !capture_reads.contains(&capture) {
+                                budget.growth(&mut capture_reads, 1)?;
+                                capture_reads.push(capture);
+                            }
+                        }
+                    }
+                    if captures {
+                        budget.growth(&mut capture_atoms, 1)?;
+                        capture_atoms.push(position);
+                    }
+                    retain_policy_literals(&term, &mut literals, &budget)?;
+                }
+                if let Some(term) = package.project_guard_for_use(claim, &mut native)
+                    .map_err(LettersRefusal::from)? {
+                    retain_policy_literals(&term, &mut literals, &budget)?;
+                }
+                for index in 0..clause.captures().len() {
+                    let term = package.project_capture_for_use(claim, index, &mut native)
+                        .map_err(LettersRefusal::from)?;
+                    retain_policy_literals(&term, &mut literals, &budget)?;
+                }
+                drop(native);
+                std::borrow::Cow::Owned(self.reference_bindings.with_policy_literals(
+                    literals,
+                    super::reference_bindings::ReferenceLiteralContext {
+                        model: &self.model,
+                        types: self.types,
+                        populations: &self.populations,
+                        universes: &self.universes,
+                        initial: &self.initial_base,
+                    },
+                    &budget,
+                )?)
+            }
+            (ClauseSource::Package { .. }, _) => {
+                return Err(LettersRefusal::NativeJoinBudgetUnavailable.into());
+            }
             _ => std::borrow::Cow::Borrowed(&self.reference_bindings),
         };
         let mut overlapping = Vec::new();
@@ -317,10 +415,11 @@ impl<'a> ModelSystem<'a> {
             }
         }
         Ok(PreparedClauseLetters {
-            identity: IdentityLimits::default(),
+            identity: self.identity_limits(),
             system: self,
-            node: ClauseSource::Source(node),
-            capture_reads: Vec::new(),
+            node: source,
+            capture_reads,
+            capture_atoms,
             reference_bindings,
             parameter,
             type_key,
@@ -362,6 +461,7 @@ impl<'a> ModelSystem<'a> {
                 clause,
                 key,
                 use_claim: None,
+                parameter: None,
             },
             identity,
         )
@@ -396,6 +496,7 @@ impl<'a> ModelSystem<'a> {
                 clause,
                 key: claim.node(),
                 use_claim: Some(claim),
+                parameter: None,
             },
             identity,
         )
@@ -490,6 +591,7 @@ impl<'a> ModelSystem<'a> {
                 system: self,
                 node,
                 capture_reads,
+                capture_atoms: Vec::new(),
                 reference_bindings: std::borrow::Cow::Owned(reference_bindings),
                 parameter,
                 type_key,
@@ -502,6 +604,22 @@ impl<'a> ModelSystem<'a> {
             },
         )))
     }
+}
+
+fn retain_policy_literals(
+    term: &fsl_package_read::BareClauseTerm,
+    literals: &mut Vec<super::ReferenceLiteralKey>,
+    budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
+) -> Result<(), crate::automaton::PolicyStateError> {
+    let mut index = 0;
+    while let Some(node) = term.projection().kind(index) {
+        budget.work(1)?;
+        if let filament_checked::node::NodeKind::ReferenceLiteral { object_type, identity } = node {
+            super::reference_bindings::retain_policy_literal(literals, object_type, identity, budget)?;
+        }
+        index += 1;
+    }
+    Ok(())
 }
 
 /// One `holds` condition as a predicate of the clause evaluator.
@@ -521,6 +639,18 @@ impl StatePredicate for Condition<'_> {
 }
 
 impl<'s, 'a> ClauseLetters<'s, 'a> {
+    pub(super) fn plan_clause(&self) -> &CheckedTemporalClause {
+        self.preparation.clause()
+    }
+
+    pub(super) fn plan_atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
+        match self.preparation.node {
+            ClauseSource::Source(node) => node.atom_reads_captures(
+                FormulaNodeId::from_arena_index(atom.index()),
+            ),
+            ClauseSource::Package { .. } => self.preparation.capture_atoms.binary_search(&atom.index()).is_ok(),
+        }
+    }
     #[implements("FSpec-FR-803-AC-3", "FR-205-AC-17")]
     fn from_preparation(preparation: Preparation<'s, 'a>) -> Self {
         Self {
@@ -537,12 +667,16 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
 impl ClauseLetters<'_, '_> {
     /// Take the original checked-package call failure after the letter engine
     /// stops. Its admission diagnostic and package locus are kept intact.
+    #[implements("FR-1012-AC-19")]
     pub fn take_call_failure(&self) -> Option<filament_eval::CallFailure> {
         self.call_failure.borrow_mut().take()
     }
 
     /// Take the original consuming-use refusal before the engine stop is interpreted.
-    pub fn take_use_failure(&self) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
+    #[implements("FR-1012-AC-19")]
+    pub fn take_use_failure(
+        &self,
+    ) -> Option<fsl_package_read::occurrence_source::UseSourceRefusal> {
         self.use_failure.borrow_mut().take()
     }
 
@@ -920,7 +1054,7 @@ impl ClauseLetters<'_, '_> {
                     .preparation
                     .system
                     .value_key(other)
-                    .map_err(|_| fault("a-capture-value-has-a-canonical-key"))?;
+                    .map_err(AtomStop::Encoding)?;
                 key.extend_from_slice(&(typed.len() as u64).to_le_bytes());
                 key.extend(typed);
             }
@@ -1064,7 +1198,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     node.identity().clone(), node.claim().clone(),
                 ),
             )),
-            ClauseSource::Package { clause, key, use_claim } => (clause, key, use_claim.cloned()),
+            ClauseSource::Package { clause, key, use_claim, .. } => {
+                (clause, key, use_claim.cloned())
+            }
         };
         let count_for = |model: &str, population: &str| {
             state.state().populations.iter().find_map(|(key, objects)| {
@@ -1352,7 +1488,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
                     .map_err(|failure| match failure {
                         crate::automaton::KeyRefusal::Canonical(error) => AtomStop::Encoding(error),
                         other => AtomStop::Encoding(
-                            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(other.to_string()),
+                            fsl_foundation::diagnostic::EncodingRefusal::NoEncoding(
+                                other.to_string(),
+                            ),
                         ),
                     })?
                 } else {

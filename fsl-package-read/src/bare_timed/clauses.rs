@@ -66,7 +66,13 @@ impl TimedClauses<'_, '_> {
         };
         let index = crate::bare_term::declaration_index(
             self.package.package(), identity, StateForm::StateClause.as_wire(),
-        ).ok_or_else(bad)?;
+        )
+        .map_err(|original| {
+            BareTimedModelFailure::SourceInput(Box::new(
+                crate::input_preparation::InputPreparationFailure::from(original).into(),
+            ))
+        })?
+        .ok_or_else(bad)?;
         Ok((index, Some(receiver)))
     }
 

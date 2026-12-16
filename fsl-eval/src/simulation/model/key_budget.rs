@@ -134,6 +134,18 @@ pub enum ModelKeyError {
     SizeOverflow,
 }
 
+impl From<ReservationDenied> for ModelKeyError {
+    fn from(ReservationDenied: ReservationDenied) -> Self {
+        Self::Denied
+    }
+}
+
+impl From<std::num::TryFromIntError> for ModelKeyError {
+    fn from(_: std::num::TryFromIntError) -> Self {
+        Self::SizeOverflow
+    }
+}
+
 /// A qualified expansion either failed its raw state-key admission or stopped for
 /// one of the existing semantic expansion reasons.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
