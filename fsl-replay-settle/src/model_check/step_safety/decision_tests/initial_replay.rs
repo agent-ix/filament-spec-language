@@ -438,17 +438,34 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
         });
         owner.admit_work(7).unwrap();
         cancel.cancel(filament_exact::CancelCause::Requested);
-        let settled = settle(&selected, &cancel, Some(candidate(&payload)), owner);
+        // The native hypothesis check observes cancellation before any of its
+        // work or storage, independently of the enclosing row-output stage.
+        let native = fsl_replay_certificate_check::model_check::refinement_replay::replay_initial_refinement_query(
+            &selected, payload.initial_state, &payload, &cancel, &mut owner,
+        );
         assert!(
             matches!(
-                test_safety(&settled).value.incomplete_cause(),
-                Some(IncompleteCause::Cancelled {
-                    source: filament_exact::CancelCause::Requested
-                })
+                native,
+                Err(ReplayRefusal::Cancelled(filament_exact::CancelCause::Requested))
             ),
-            "{settled:?}"
+            "{native:?}"
         );
-        assert_eq!(settled.output_owner.work_units(), 7);
-        assert_eq!(settled.output_owner.output_bytes(), 0);
+        assert_eq!(owner.work_units(), 7);
+        assert_eq!(owner.output_bytes(), 0);
+
+        // The aggregate must fund its row storage before reaching that check.
+        // A denied earlier stage keeps its original typed refusal, rather
+        // than being overwritten by the already requested cancellation.
+        let refusal = fold(&selected, &cancel, Some(candidate(&payload)), owner)
+            .expect_err("zero row-output storage refuses before native evaluation");
+        let requested = u64::try_from(8 * std::mem::size_of::<StepRowSettlement>()).unwrap();
+        assert!(matches!(
+            refusal,
+            StepSimulationRefusal::Certification(StepCertificationError::OutputAdmission(
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes {
+                    limit: 0, consumed: 0, requested: actual,
+                }
+            )) if actual == requested
+        ));
     });
 }
