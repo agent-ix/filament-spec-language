@@ -1,11 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Strict intake coverage for selected functions of a distinct model package.
 
-use super::{Twin, Unit, MODEL};
+use super::{holds, reader_dispatch::with_dispatch, Twin, Unit, MODEL, POPULATION, UNLIMITED};
 use filament_contract_model::{
     CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
     CheckedPackageV2ReadResult,
 };
+use filament_exact::Meter;
+use filament_semantic_value::location::ExpressionOwner;
+use fsl_eval::value::CheckedPackageEvaluation;
+use fsl_foundation::QualifiedName;
 use fsl_package::{EmitLimits, EmitRequest, V2ReadLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -24,7 +28,13 @@ fn removing_all_foreign_body_or_guard_rows_names_the_exact_function() {
         .expect("foreign selected functions emit");
     let bytes = emission.package().bytes();
     let limits = V2ReadLimits::fixture();
-    let original = CheckedPackageV2::read(bytes, limits.for_ir(), emission.evidence());
+    let mut evidence = emission.evidence().clone();
+    for (identity, document) in unit.packages.iter() {
+        evidence
+            .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
+            .expect("the selected model is supplied with its original identity");
+    }
+    let original = CheckedPackageV2::read(bytes, limits.for_ir(), &evidence);
     assert!(
         matches!(&original, CheckedPackageV2ReadResult::Admitted(_)),
         "the unmodified emission admits: {original:?}"
@@ -79,7 +89,7 @@ fn removing_all_foreign_body_or_guard_rows_names_the_exact_function() {
 
         let bytes = serde_json::to_vec(&wire).expect("the changed package serializes");
         let CheckedPackageV2ReadResult::Refused(refusal) =
-            CheckedPackageV2::read(&bytes, limits.for_ir(), emission.evidence())
+            CheckedPackageV2::read(&bytes, limits.for_ir(), &evidence)
         else {
             panic!("strict intake requires all locations of the selected {member}");
         };
@@ -101,4 +111,47 @@ fn removing_all_foreign_body_or_guard_rows_names_the_exact_function() {
             Some("/checked_term_data/body_locations")
         );
     }
+}
+
+#[test]
+#[trace("FSpec-FR-322-AC-678", "FR-940-AC-86")]
+fn selected_imported_body_rounding_keeps_the_original_location() {
+    let mut unit = Unit::new(
+        Twin::Model,
+        "body RoundBase using P on M::Order::scaled(n) { 1 }
+         body RoundOverride using P on M::Sub::scaled(m) {
+             let third: Rational[0, 2; 1, 3] = rational(1, 3) in
+             if convert<Decimal[0, 100; 2, 2; nearest-even]>(third) = decimal(33, 2)
+             then m + 1 else 0
+         }
+         invariant Rounded using P on M::Order at current { self.scaled(3) = 4 }",
+    );
+    let current = unit.snapshot("current", "current", &POPULATION);
+    let observations = unit.current("Rounded", &current, "o2").unwrap();
+    let name = QualifiedName::unqualified("Rounded").unwrap();
+    let source = unit
+        .package
+        .evaluate_clause(&name, &observations, &mut Meter::new(UNLIMITED))
+        .expect("the source clause runs")
+        .evaluation;
+    assert!(holds(&source.outcome));
+    let [loss] = source.losses.as_slice() else {
+        panic!("one rounding loss in the source body");
+    };
+    assert!(matches!(
+        &loss.location.origin,
+        ExpressionOwner::Body { function, .. } if function == "ix://test/orders/Sub/scaled"
+    ));
+    with_dispatch(&unit, |bare| {
+        let evaluation = bare
+            .evaluate_clause(&name, &observations, &mut Meter::new(UNLIMITED))
+            .expect("the package clause runs")
+            .evaluation;
+        assert!(holds(&evaluation.outcome));
+        let [actual] = evaluation.losses.as_slice() else {
+            panic!("one rounding loss in the package body");
+        };
+        assert_eq!(actual.location, loss.location);
+        assert_eq!(actual.loss, loss.loss);
+    });
 }
