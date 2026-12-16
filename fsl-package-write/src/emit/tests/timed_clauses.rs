@@ -1241,19 +1241,22 @@ fn clock_map_slots_admit_unary_size() {
 fn clock_map_slots_refuse_at_the_ineligible_source_operand() {
     let document = slot_presence_map_document();
     for (body, path) in [
-        ("count<Integer>(e in self.q: true) = 1", &[0, 0][..]),
+        ("count<Cardinality>(e in self.q: true) = 1", &[0, 0][..]),
         (
-            "size(self.q) = 1 and count<Integer>(e in self.q: true) = 1",
+            "size(self.q) = 1 and count<Cardinality>(e in self.q: true) = 1",
             &[1, 0, 0][..],
         ),
         ("size(filter(e in self.q: true)) = 1", &[0, 0, 0][..]),
-        ("sum<Integer>(e in self.q: 1) = 1", &[0, 0][..]),
+        ("sum<Cardinality>(e in self.q: 1) = 1", &[0, 0][..]),
         ("let q = self.q in size(q) = 1", &[0][..]),
         ("self.q", &[][..]),
     ] {
         let (_, checked) = checked(
             &document,
-            &format!("pre Count using v on Config::ConfigVersion::attemptUpdate {{ {body} }}\n"),
+            &format!(
+                "type Cardinality = Integer;\n\
+                 pre Count using v on Config::ConfigVersion::attemptUpdate {{ {body} }}\n"
+            ),
         );
         let refusals = checked.expect_err("the slot domain has no eligible consumer");
         let [refusal] = refusals.as_slice() else {
