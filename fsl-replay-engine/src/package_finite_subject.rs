@@ -176,9 +176,9 @@ pub enum PackageFiniteSubjectRefusal {
 }
 
 /// One native finite evaluation, retaining its original samples through reporting.
-pub struct PackageFiniteSubjectRun<'a> {
+pub struct PackageFiniteSubjectRun<'request, 'package> {
     /// The original selected package clause and attribution owner.
-    pub context: PackageSubjectContext<'a, 'a>,
+    pub context: PackageSubjectContext<'request, 'package>,
     /// The original evaluator observations and typed stop.
     pub observed: fsl_eval::temporal::ObservedRun,
     /// The same meter, before diagnostic and counterexample work.
@@ -214,9 +214,9 @@ pub fn admit_package_samples(
 /// Run the package's original finite samples through its own native evaluator.
 /// Progress, timed and lasso orchestration remains with its existing adapters.
 #[implements("FR-895-AC-67", "FR-895-AC-72", "FR-895-AC-73")]
-pub fn run_package_finite_subject<'a>(
-    request: &PackageSampledRequest<'a>,
-) -> Result<PackageFiniteSubjectRun<'a>, PackageFiniteSubjectRefusal> {
+pub fn run_package_finite_subject<'request, 'package>(
+    request: &'request PackageSampledRequest<'package>,
+) -> Result<PackageFiniteSubjectRun<'request, 'package>, PackageFiniteSubjectRefusal> {
     use crate::trace_refusal::{PackageClauseSite, TraceSite};
     use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
     use PackageFiniteSubjectRefusal as Refusal;
