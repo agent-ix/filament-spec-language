@@ -88,8 +88,8 @@ fn alternating_enabled_identities_are_weak_each_fair_but_not_weak_whole_fair() {
                     matches!(
                         replayed.as_ref().map(|actual| actual.settlement()),
                         Ok(ModelTraceObservation::Reproduced {
-                                value: ModelTraceValue::Truth(false),
-                                ..
+                            value: ModelTraceValue::Truth(false),
+                            ..
                         })
                     ),
                     "{fairness}, taking_both={taking_both}: {replayed:?}"
@@ -633,15 +633,15 @@ fn a_closure_lasso_the_evaluator_does_not_refute_disagrees() {
     .expect("the fixture native construction succeeds");
     assert!(
         matches!(
-            &settled.value,
+            &settled.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(
                 DisagreementCause::NoValue { .. }
             ))
         ),
         "{:?}",
-        settled.value
+        settled.value()
     );
-    assert!(settled.counterexample.is_none());
+    assert!(settled.counterexample().is_none());
 }
 
 /// Both native replay entries read the authored atom after re-executing a

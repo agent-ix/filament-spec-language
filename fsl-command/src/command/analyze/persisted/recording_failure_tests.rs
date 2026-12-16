@@ -8,7 +8,7 @@ use fsl_analyze::provider::ProviderOptions;
 use ix_trace_rs::trace;
 use serde_json::json;
 
-struct NativeOnly;
+pub(super) struct NativeOnly;
 
 impl Negotiate for NativeOnly {
     fn negotiate(
@@ -38,7 +38,7 @@ const READ_LIMITS: AnalyzeReadLimits = AnalyzeReadLimits {
     replay_cases: 1000,
 };
 
-fn caller_limits() -> CommandLimits {
+pub(super) fn caller_limits() -> CommandLimits {
     let mut caller = CommandLimits::analyze();
     for setting in [
         fsl_foundation::Setting::I2WorkUnits,
@@ -56,7 +56,7 @@ fn caller_limits() -> CommandLimits {
 
 // These input bytes are exported by protocol_recording_fixture_handoffs's
 // original compiler/package owner. No produced outcome or native facts are fixtures.
-fn fixture(route: &str) -> tempfile::TempDir {
+pub(super) fn fixture(route: &str) -> tempfile::TempDir {
     let directory = tempfile::tempdir().unwrap();
     macro_rules! stage {
         ($route:literal, $($name:literal),+ $(,)?) => {{

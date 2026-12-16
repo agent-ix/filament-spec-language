@@ -131,7 +131,7 @@ pub(crate) fn set_fingerprint_collision(
         fingerprint_bits,
         fingerprint_seed,
         fingerprint_key_inputs,
-    }) = hyper.value.native_value()
+    }) = hyper.value().native_value()
     {
         accounting.set_fingerprint(*fingerprint_bits, fingerprint_seed, *fingerprint_key_inputs)?;
     }
@@ -146,16 +146,16 @@ pub(crate) fn hyper_parameters(
     form: Option<&filament_checked::model::hyper::HyperForm>,
     used_reductions: bool,
 ) -> Result<(), AccountingError> {
-    let method = if hyper.method == fsl_replay::K_INDUCTION {
+    let method = if hyper.method() == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
     } else if used_reductions {
         AccountingMethod::ReducedExploration
     } else {
-        exploration_method(&hyper.value)
+        exploration_method(hyper.value())
     };
-    accounting.set_method(method, hyper.depth)?;
+    accounting.set_method(method, hyper.depth())?;
     set_fingerprint_collision(accounting, hyper)?;
-    for used in &hyper.limits {
+    for used in hyper.limits() {
         match used.limit {
             fsl_replay::ModelCheckLimit::MaxWitnessSet
                 if !matches!(
@@ -170,7 +170,7 @@ pub(crate) fn hyper_parameters(
         }
         accounting.set_limit(used.limit.as_str(), used.value)?;
     }
-    super::super::accounting::reached(accounting, hyper.limit_reached)
+    super::super::accounting::reached(accounting, hyper.limit_reached())
 }
 
 /// Apply model-result metadata after the engine returns its terminal value.
@@ -180,13 +180,13 @@ pub(crate) fn model_parameters<T: fsl_eval::simulation::SubjectTransition, D>(
     model: &fsl_replay::ModelCheckRecord<T, D>,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<(), AccountingError> {
-    for (limit, value) in &model.limits {
+    for (limit, value) in &model.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    let method = if model.method == fsl_replay::K_INDUCTION {
+    let method = if model.method() == fsl_replay::K_INDUCTION {
         AccountingMethod::Induction
     } else {
-        exploration_method(&model.value)
+        exploration_method(model.value())
     };
     model_metadata(accounting, model, method, output_owner)
 }
@@ -197,11 +197,11 @@ pub(crate) fn graph_parameters(
     accounting: &mut ItemAccounting,
     graph: &fsl_replay::StateGraphRecord,
 ) -> Result<(), AccountingError> {
-    accounting.set_method(exploration_method(&graph.value), graph.max_depth)?;
-    for (limit, value) in &graph.limits {
+    accounting.set_method(exploration_method(graph.value()), graph.max_depth())?;
+    for (limit, value) in graph.limits() {
         accounting.set_limit(limit.as_str(), *value)?;
     }
-    super::super::accounting::reached(accounting, graph.limit_reached)
+    super::super::accounting::reached(accounting, graph.limit_reached())
 }
 
 #[cfg(test)]
@@ -306,8 +306,8 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
     method: AccountingMethod,
     output_owner: &mut OutputAdmission,
 ) -> Result<(), AccountingError> {
-    accounting.set_method(method, model.depth)?;
-    if let Some(reached) = model.limit_reached {
+    accounting.set_method(method, model.depth())?;
+    if let Some(reached) = model.limit_reached() {
         if !matches!(
             reached.limit,
             fsl_replay::ModelCheckLimit::EvaluationMeter { .. }
@@ -315,19 +315,19 @@ pub(crate) fn model_metadata<T: fsl_eval::simulation::SubjectTransition, D>(
             accounting.mark_reached(reached.limit.as_str())?;
         }
     }
-    if let Some(memory) = model.memory_bound {
+    if let Some(memory) = model.memory_bound() {
         accounting.set_limit(memory.bound.member.as_str(), memory.bound.value)?;
         if memory.reached {
             accounting.mark_reached(memory.bound.member.as_str())?;
         }
     }
-    if let Some(instances) = model.instance_bound {
+    if let Some(instances) = model.instance_bound() {
         accounting.set_limit(fsl_replay::InstanceBound::MEMBER, instances.bound.value)?;
         if instances.reached {
             accounting.mark_reached(fsl_replay::InstanceBound::MEMBER)?;
         }
     }
-    for hint in &model.hints {
+    for hint in model.hints() {
         accounting.push_warning_once(
             fsl_replay::RecordedWarning::StrongFairnessWouldExclude(hint.clone()),
             output_owner,

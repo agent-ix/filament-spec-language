@@ -107,6 +107,8 @@ mod relation_claims_support;
 mod repeat_guard;
 mod require_certified;
 mod simulation_findings;
+#[path = "../../../tests/support/step_simulation_native.rs"]
+mod step_simulation_native;
 mod step_simulation;
 mod strong_fairness;
 mod strong_hint;

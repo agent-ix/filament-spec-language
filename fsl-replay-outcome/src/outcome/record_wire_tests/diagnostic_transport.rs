@@ -2,6 +2,7 @@
 //! Diagnostic streams carried from a terminal record into the outcome document.
 
 use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
 use fsl_replay_settle::settle::cross_check::TerminalRecordCrossCheck;
 use fsl_replay_base::proof_result::diagnostic_transport_tests::{grant, source, with_stop};
 use fsl_replay_base::proof_result::*;
@@ -121,7 +122,12 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
             basis: ProofBasis::BoundedComplete { depth: 1 },
             certification: Certification::Uncertified,
         };
-        let mut terminal = TerminalRecord::from_value(RequestIndex::new(0), value)
+        let mut terminal = TerminalRecord::from_nonrefuting_value(
+            RequestIndex::new(0),
+            fsl_foundation::BackendId::new("diagnostic-fixture"),
+            value,
+        )
+            .expect("the original failed observation is nonrefuting")
             .with_load_buffering_diagnostics(stream);
         assert!(matches!(
             terminal.value(),
@@ -225,10 +231,17 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
 fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority() {
     let cancel = filament_exact::Cancel::new();
     let snapshot = VerdictCancellation::capture(&cancel);
-    let record: TerminalRecord = with_stop(DiagnosticStop::Budget(
+    let observed = with_stop(DiagnosticStop::Budget(
         fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
-    ))
-    .with_verdict_cancellation(snapshot);
+    ));
+    let mut stream = None;
+    let _ = observed.try_map_load_buffering_diagnostics(|original| {
+        stream = original;
+        Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(None::<()>)
+    }).unwrap();
+    let record = TerminalRecord::proved_by_provider(
+        RequestIndex::new(0), fsl_foundation::BackendId::new("en-1"), Certification::Uncertified,
+    ).with_load_buffering_diagnostics(stream.unwrap()).with_verdict_cancellation(snapshot);
     let before = serde_json::to_value(record.load_buffering_diagnostics()).unwrap();
     cancel.cancel(CancelCause::Requested);
     let mut settled = record

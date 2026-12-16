@@ -224,13 +224,14 @@ fn certification_refreshes_the_precomputed_item_and_moves_its_stream_once() {
     use fsl_replay::{Certification, ItemLabel, ProofBasis, TerminalValue};
 
     let index = RequestIndex::new(2);
-    let mut terminal = TerminalRecord::from_value(
+    let mut terminal = TerminalRecord::from_nonrefuting_value(
         index,
+        BackendId::new("en-1"),
         TerminalValue::Proved {
             basis: ProofBasis::Checks { success_checks: 1 },
             certification: Certification::Uncertified,
         },
-    );
+    ).expect("the provider's proof is nonrefuting and retains its backend");
     let stream =
         fsl_replay::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Complete {
             warnings: Vec::new(),
@@ -364,7 +365,8 @@ fn direct_outcome_item_consumption_keeps_complete_and_incomplete_streams() {
     ];
     for (stream, verdict) in streams.into_iter().zip(verdicts) {
         let expected_stream = serde_json::to_value(&stream).expect("stream wire form");
-        let mut terminal = TerminalRecord::from_value(index, verdict);
+        let mut terminal = TerminalRecord::from_nonrefuting_value(index, BackendId::new("en-1"), verdict)
+            .expect("the diagnostic fixture has only proof and incomplete values");
         let prepared = OutcomeItem::from_terminal(&mut terminal);
         terminal = terminal.with_load_buffering_diagnostics(stream);
         let (terminal, item, previous) =

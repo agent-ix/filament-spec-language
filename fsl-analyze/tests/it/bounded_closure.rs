@@ -484,7 +484,7 @@ fn a_bounded_eventually_that_is_met_carries_a_certificate_the_core_accepts() {
         &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(record.label(), ResultLabel::Proved);
 }
 
 #[trace("FR-1051-AC-43", "FR-338-AC-6")]
@@ -526,7 +526,7 @@ fn bounded_settlement_requires_the_original_configured_clock() {
         original.clone(),
     ))
     .expect("the original configured reading settles");
-    assert_eq!(accepted.label, ResultLabel::Proved);
+    assert_eq!(accepted.label(), ResultLabel::Proved);
     let mut wrong_span = original.clone();
     wrong_span[0].declaration_span.start += 1;
     let mut wrong_authority = original.clone();
@@ -827,7 +827,7 @@ fn an_infinite_always_closes_its_window_over_the_terminal_stutter() {
         &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(record.label(), ResultLabel::Proved);
     // The tampered certificates: each stutter state is a reached state, and
     // a state held under another monitor state is the one it was read to
     // missing.
@@ -940,7 +940,7 @@ fn proved_and_accepted(clause: &Bounded, expected: &[(i64, BoundedState)]) -> Cl
         &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(record.label(), ResultLabel::Proved);
     expected
 }
 
@@ -1407,5 +1407,5 @@ fn a_guarded_each_window_reached_two_ways_is_one_certificate_the_checker_accepts
         &mut output_owner,
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(record.label(), ResultLabel::Proved);
 }

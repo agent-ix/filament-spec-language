@@ -403,26 +403,225 @@ impl CheckOutcome {
 /// and bounded by `s1.input_bytes` at parse, as in compile.
 #[implements("FR-287-AC-15")]
 pub fn check_outcome(source_path: &Path, inputs: &CheckInputs) -> CheckOutcome {
-    let result = check_outcome_inner(source_path, inputs);
-    match result {
-        Ok((document, sources)) => CheckOutcome { document, sources },
+    check_outcome_with_source(
+        source_path,
+        inputs,
+        None,
+        &std::collections::BTreeMap::new(),
+        &filament_exact::Cancel::new(),
+    )
+}
+
+/// Check a disk or in-memory primary source with the existing configured inputs.
+/// An overlay replaces a read only for a configured dependency's exact path.
+#[implements("FR-866-AC-11")]
+pub fn check_outcome_with_source(
+    source_path: &Path,
+    inputs: &CheckInputs,
+    source_bytes: Option<&[u8]>,
+    overlays: &std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    cancel: &filament_exact::Cancel,
+) -> CheckOutcome {
+    let files = CheckFiles {
+        source_bytes,
+        overlays,
+        cancel,
+    };
+    let (result, sources) = match check_outcome_inner(source_path, inputs, &files) {
+        Ok((document, sources)) => (Ok(document), sources),
         Err(failure) => {
             let (cause, sources) = *failure;
-            let document = RunError::new(fsl_replay::Operation::Check, cause, sources.clone())
-                .outcome_document();
-            CheckOutcome { document, sources }
+            (Err(cause), sources)
         }
+    };
+    settle_source_check(result, sources, cancel)
+}
+
+/// Prepare the same configured source intake for one checked position before S3.
+#[implements("FSpec-FR-303-AC-4", "FSpec-FR-303-AC-5", "FR-866-AC-11")]
+pub fn prepare_check_position(
+    source_path: &Path,
+    inputs: &CheckInputs,
+    source_bytes: &[u8],
+    overlays: &std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    cancel: &filament_exact::Cancel,
+) -> std::result::Result<fsl_replay::spine::PreparedPositionInputs, CheckOutcome> {
+    use fsl_replay::spine::{PositionCheckOptions, PreparedPositionInputs, DEFAULT_WORK_UNITS};
+
+    let files = CheckFiles {
+        source_bytes: Some(source_bytes),
+        overlays,
+        cancel,
+    };
+    let mut intake = check_intake(inputs)
+        .map_err(|cause| settle_source_check(Err(cause), crate::Sources::default(), cancel))?;
+    let (source, prepared) = prepare_source_check(source_path, inputs, &files, &mut intake)
+        .map_err(|cause| {
+            settle_source_check(
+                Err(cause),
+                crate::Sources::from_sources(intake.sources),
+                cancel,
+            )
+        })?;
+    let limits = fsl_foundation::budget::OutputAdmissionLimits {
+        work_units: DEFAULT_WORK_UNITS,
+        output_bytes: inputs.limits.package.output_bytes,
+    };
+    Ok(match prepared {
+        PreparedSourceCheck::DomainUnit => {
+            PreparedPositionInputs::without_view(source.source().clone(), limits, cancel.clone())
+        }
+        PreparedSourceCheck::Refused(failure) => PreparedPositionInputs::refused(
+            source.source().clone(),
+            failure,
+            limits,
+            cancel.clone(),
+        ),
+        PreparedSourceCheck::Unit {
+            parsed,
+            models,
+            dependencies,
+        } => PreparedPositionInputs::admitted(
+            parsed,
+            models,
+            dependencies,
+            PositionCheckOptions {
+                package_name: package_name(source.source().identity()),
+                limits: inputs.limits,
+                output_work_units: limits.work_units,
+                cancel: cancel.clone(),
+                integer_division: inputs.integer_division,
+                execution_points: None,
+                temporal_selections: Vec::new(),
+            },
+        ),
+    })
+}
+
+fn settle_source_check(
+    result: Result<fsl_replay::OutcomeDocument>,
+    sources: crate::Sources,
+    cancel: &filament_exact::Cancel,
+) -> CheckOutcome {
+    let _ = cancel.poll();
+    let document = if let Some(cause) = cancel.cause() {
+        fsl_replay::OutcomeDocument::from_check(&Err(
+            fsl_replay::spine::FrontEndFailure::Cancelled(cause),
+        ))
+    } else {
+        result.unwrap_or_else(|cause| {
+            RunError::new(fsl_replay::Operation::Check, cause, sources.clone()).outcome_document()
+        })
+    };
+    CheckOutcome { document, sources }
+}
+
+struct CheckFiles<'a> {
+    source_bytes: Option<&'a [u8]>,
+    overlays: &'a std::collections::BTreeMap<PathBuf, Vec<u8>>,
+    cancel: &'a filament_exact::Cancel,
+}
+
+impl CheckFiles<'_> {
+    fn poll(&self) -> Result<()> {
+        let _ = self.cancel.poll();
+        if let Some(cause) = self.cancel.cause() {
+            return Err(RunCause::SpineRun(Box::new(
+                fsl_replay::spine::RunRefusal::Cancelled(cause),
+            )));
+        }
+        Ok(())
+    }
+
+    fn primary(
+        &self,
+        intake: &mut Intake<'_>,
+        selected: &wire::SourceFile,
+        ceiling: usize,
+    ) -> Result<FormalSource> {
+        self.poll()?;
+        let Some(bytes) = self.source_bytes else {
+            return intake.source_outside_budget(selected, "source", ceiling);
+        };
+        let identity = selected.identity.bind("source")?;
+        if bytes.len() > ceiling {
+            return Err(RunCause::Limit(IntakeLimitKind::FileBytes));
+        }
+        intake.admit_source(selected, identity, bytes, ceiling)
+    }
+
+    fn dependent(
+        &self,
+        intake: &mut Intake<'_>,
+        selected: &wire::SourceFile,
+        path: &Path,
+        request_member: &str,
+    ) -> Result<FormalSource> {
+        self.poll()?;
+        let Some(bytes) = self.overlays.get(path) else {
+            return intake.source(selected, request_member);
+        };
+        let identity = selected.identity.bind(request_member)?;
+        intake.admit_dependent_bytes(bytes.len())?;
+        intake.admit_source(selected, identity, bytes, intake.maximum)
+    }
+
+    fn extension(&self, intake: &mut Intake<'_>, path: &Path, selected: &str) -> Result<Vec<u8>> {
+        self.poll()?;
+        let Some(bytes) = self.overlays.get(path) else {
+            return intake.file(selected, intake.remaining);
+        };
+        intake.admit_dependent_bytes(bytes.len())?;
+        Ok(bytes.clone())
     }
 }
 
 fn check_outcome_inner(
     source_path: &Path,
     inputs: &CheckInputs,
+    files: &CheckFiles<'_>,
 ) -> std::result::Result<
     (fsl_replay::OutcomeDocument, crate::Sources),
     Box<(RunCause, crate::Sources)>,
 > {
-    let mut intake = intake_with_bytes(
+    let mut intake =
+        check_intake(inputs).map_err(|cause| Box::new((cause, crate::Sources::default())))?;
+    let run =
+        prepare_source_check(source_path, inputs, files, &mut intake).map(|(source, prepared)| {
+            match prepared {
+                PreparedSourceCheck::DomainUnit => fsl_replay::OutcomeDocument::new(
+                    fsl_replay::Operation::Check,
+                    Some(fsl_replay::OutcomeStage::I1),
+                    filament_semantic_value::catalog::Category::Success,
+                ),
+                PreparedSourceCheck::Unit {
+                    parsed,
+                    models,
+                    dependencies,
+                } => {
+                    let mut options = fsl_replay::spine::UnitCheckOptions::new(
+                        package_name(source.source().identity()),
+                        &models,
+                        &dependencies,
+                        inputs.limits,
+                        files.cancel,
+                    );
+                    options.integer_division = inputs.integer_division;
+                    let checked = fsl_replay::spine::check(&parsed, options);
+                    fsl_replay::OutcomeDocument::from_check(&checked)
+                }
+                PreparedSourceCheck::Refused(failure) => {
+                    fsl_replay::OutcomeDocument::from_check(&Err(failure))
+                }
+            }
+        });
+    let sources = crate::Sources::from_sources(intake.sources);
+    run.map(|document| (document, sources.clone()))
+        .map_err(|cause| Box::new((cause, sources)))
+}
+
+fn check_intake(inputs: &CheckInputs) -> Result<Intake<'static>> {
+    intake_with_bytes(
         Path::new("."),
         FileCounts {
             programs: inputs.libraries.len().saturating_add(1),
@@ -432,161 +631,158 @@ fn check_outcome_inner(
         },
         inputs.dependent_bytes,
     )
-    .map_err(|cause| Box::new((cause, crate::Sources::default())))?;
-    let run = (|| -> Result<fsl_replay::OutcomeDocument> {
-        validate_check_selections(&inputs.models, "--model")?;
-        validate_check_selections(&inputs.libraries, "--library")?;
-        let extensions = inputs
-            .extensions
-            .iter()
-            .map(|extension| wire::Extension {
-                authority: extension.authority.clone(),
-                identity: extension.identity.clone(),
-                file: extension.file.to_string_lossy().into_owned(),
-                depends_on: extension
-                    .depends_on
-                    .iter()
-                    .map(|(authority, identity)| wire::DefinitionReference {
-                        authority: authority.clone(),
-                        identity: identity.clone(),
-                    })
-                    .collect(),
-                capabilities: extension.capabilities.clone(),
-            })
-            .collect::<Vec<_>>();
-        validate_extension_entries(&extensions)?;
+}
 
-        let source_identity = source_path.to_string_lossy();
-        let source = intake.source_outside_budget(
-            &check_source_file(source_path, "filament", &source_identity, "CheckSource"),
-            "source",
-            check_source_read_ceiling(inputs.limits.source.source_bytes),
-        )?;
-        if fsl_model_intake::is_model_unit_source(source.source().text().as_bytes()) {
-            compile_formal_model_unit(intake.parser_context(), &source)?;
-            return Ok(fsl_replay::OutcomeDocument::new(
-                fsl_replay::Operation::Check,
-                Some(fsl_replay::OutcomeStage::I1),
-                filament_semantic_value::catalog::Category::Success,
-            ));
-        }
-        let extension_catalog = extension_catalog(&extensions, &mut intake)?;
-        let cancel = filament_exact::Cancel::new();
-        let parsed = match fsl_replay::spine::parse_selecting_extensions_context(
-            &fsl_replay::spine::ParseRequest {
-                source: source.source().identity(),
-                path: source.source().path(),
-                bytes: source.source().text().as_bytes(),
-            },
-            fsl_replay::spine::ProfileCatalogInput {
-                catalog: &extension_catalog,
-                limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
-            },
-            inputs.limits.source,
-            &cancel,
-            intake.parser_context(),
-        ) {
-            Ok(parsed) => parsed.into_value(),
-            Err(failure) => {
-                return Ok(fsl_replay::OutcomeDocument::from_check(&Err(failure)));
-            }
-        };
+enum PreparedSourceCheck {
+    DomainUnit,
+    Unit {
+        parsed: fsl_replay::spine::ParsedUnitSource,
+        models: fsl_replay::spine::AdmittedModels,
+        dependencies: fsl_replay::spine::DependencyInput,
+    },
+    Refused(fsl_replay::spine::FrontEndFailure),
+}
 
-        let mut declared_models: Vec<&str> = Vec::new();
-        for selection in &parsed.unit().selections().models {
-            if !declared_models.contains(&selection.identity.as_str()) {
-                declared_models.push(selection.identity.as_str());
-            }
-        }
-        let declared_libraries: std::collections::BTreeSet<_> = parsed
-            .unit()
-            .selections()
-            .imports
-            .iter()
-            .map(|selection| selection.identity.as_str())
-            .collect();
-        reject_unselected_check_models(&inputs.models, &declared_models)?;
-        reject_unselected_check_inputs(&inputs.libraries, "--library", &declared_libraries)?;
-
-        let models = inputs
-            .models
-            .iter()
-            .map(|(identity, path)| {
-                Ok(wire::Model {
-                    format: DOMAIN_PACKAGE_PROFILE.to_owned(),
-                    source: check_source_file(path, "fsl-command", identity, "CheckModel"),
-                })
-            })
-            .collect::<Result<Vec<_>>>()?;
-        let model_documents = models
-            .iter()
-            .map(|model| intake.source(&model.source, "models"))
-            .collect::<Result<Vec<_>>>()?;
-        let packages = package_input_from_formal_sources(&inputs.models, &model_documents)?;
-        let admitted_models =
-            match fsl_replay::spine::select(&parsed, &packages, inputs.limits.model, &cancel) {
-                Ok(models) => models.into_value(),
-                Err(failure) => {
-                    return Ok(fsl_replay::OutcomeDocument::from_check(&Err(failure)));
-                }
-            };
-
-        let libraries = inputs
-            .libraries
-            .iter()
-            .map(|(identity, path)| {
-                let source = intake.source(
-                    &check_source_file(path, "fsl-command", identity, "CheckLibrary"),
-                    "libraries",
-                )?;
-                Ok(fsl_replay::spine::SuppliedLibrary {
+fn prepare_source_check(
+    source_path: &Path,
+    inputs: &CheckInputs,
+    files: &CheckFiles<'_>,
+    intake: &mut Intake<'_>,
+) -> Result<(FormalSource, PreparedSourceCheck)> {
+    files.poll()?;
+    validate_check_selections(&inputs.models, "--model")?;
+    validate_check_selections(&inputs.libraries, "--library")?;
+    let extensions = inputs
+        .extensions
+        .iter()
+        .map(|extension| wire::Extension {
+            authority: extension.authority.clone(),
+            identity: extension.identity.clone(),
+            file: extension.file.to_string_lossy().into_owned(),
+            depends_on: extension
+                .depends_on
+                .iter()
+                .map(|(authority, identity)| wire::DefinitionReference {
+                    authority: authority.clone(),
                     identity: identity.clone(),
-                    source: source.source().identity().clone(),
-                    path: source.source().path().to_owned(),
-                    bytes: source.source().text().as_bytes().to_vec(),
                 })
+                .collect(),
+            capabilities: extension.capabilities.clone(),
+        })
+        .collect::<Vec<_>>();
+    validate_extension_entries(&extensions)?;
+
+    let source_identity = source_path.to_string_lossy();
+    let source = files.primary(
+        intake,
+        &check_source_file(source_path, "filament", &source_identity, "CheckSource"),
+        check_source_read_ceiling(inputs.limits.source.source_bytes),
+    )?;
+    files.poll()?;
+    if fsl_model_intake::is_model_unit_source(source.source().text().as_bytes()) {
+        compile_formal_model_unit(intake.parser_context(), &source)?;
+        return Ok((source, PreparedSourceCheck::DomainUnit));
+    }
+    let extension_catalog = extension_catalog_using(&extensions, |index, selected| {
+        files.extension(intake, &inputs.extensions[index].file, selected)
+    })?;
+    let cancel = files.cancel;
+    let parsed = match fsl_replay::spine::parse_selecting_extensions_context(
+        &fsl_replay::spine::ParseRequest {
+            source: source.source().identity(),
+            path: source.source().path(),
+            bytes: source.source().text().as_bytes(),
+        },
+        fsl_replay::spine::ProfileCatalogInput {
+            catalog: &extension_catalog,
+            limits: fsl_semantics::library::bundle::ResolvedPackageLimits::default(),
+        },
+        inputs.limits.source,
+        cancel,
+        intake.parser_context(),
+    ) {
+        Ok(parsed) => parsed.into_value(),
+        Err(failure) => {
+            return Ok((source, PreparedSourceCheck::Refused(failure)));
+        }
+    };
+
+    let mut declared_models: Vec<&str> = Vec::new();
+    for selection in &parsed.unit().selections().models {
+        files.poll()?;
+        if !declared_models.contains(&selection.identity.as_str()) {
+            declared_models.push(selection.identity.as_str());
+        }
+    }
+    let declared_libraries: std::collections::BTreeSet<_> = parsed
+        .unit()
+        .selections()
+        .imports
+        .iter()
+        .map(|selection| selection.identity.as_str())
+        .collect();
+    reject_unselected_check_models(&inputs.models, &declared_models)?;
+    reject_unselected_check_inputs(&inputs.libraries, "--library", &declared_libraries)?;
+
+    let models = inputs
+        .models
+        .iter()
+        .map(|(identity, path)| {
+            Ok(wire::Model {
+                format: DOMAIN_PACKAGE_PROFILE.to_owned(),
+                source: check_source_file(path, "fsl-command", identity, "CheckModel"),
             })
-            .collect::<Result<Vec<_>>>()?;
-        let dependencies = match fsl_replay::spine::DependencyInput::new(libraries) {
-            Ok(dependencies) => dependencies,
-            Err(refusal) => {
-                let failure = fsl_replay::spine::FrontEndFailure::Refused(Box::new(
-                    fsl_replay::spine::CompileRefusal::DependencyInput(refusal),
-                ));
-                return Ok(fsl_replay::OutcomeDocument::from_check(&Err(failure)));
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let model_documents = models
+        .iter()
+        .zip(&inputs.models)
+        .map(|(model, (_, path))| files.dependent(intake, &model.source, path, "models"))
+        .collect::<Result<Vec<_>>>()?;
+    let packages = package_input_from_formal_sources(&inputs.models, &model_documents)?;
+    let admitted_models =
+        match fsl_replay::spine::select(&parsed, &packages, inputs.limits.model, cancel) {
+            Ok(models) => models.into_value(),
+            Err(failure) => {
+                return Ok((source, PreparedSourceCheck::Refused(failure)));
             }
         };
-        let checked = if let Some(integer_division) = &inputs.integer_division {
-            fsl_replay::spine::check(
-                &parsed,
-                fsl_replay::spine::UnitCheckOptions {
-                    integer_division: Some(*integer_division),
-                    ..fsl_replay::spine::UnitCheckOptions::new(
-                        package_name(source.source().identity()),
-                        &admitted_models,
-                        &dependencies,
-                        inputs.limits,
-                        &cancel,
-                    )
-                },
-            )
-        } else {
-            fsl_replay::spine::check(
-                &parsed,
-                fsl_replay::spine::UnitCheckOptions::new(
-                    package_name(source.source().identity()),
-                    &admitted_models,
-                    &dependencies,
-                    inputs.limits,
-                    &cancel,
-                ),
-            )
-        };
-        Ok(fsl_replay::OutcomeDocument::from_check(&checked))
-    })();
-    let sources = crate::Sources::from_sources(intake.sources);
-    run.map(|document| (document, sources.clone()))
-        .map_err(|cause| Box::new((cause, sources)))
+
+    let libraries = inputs
+        .libraries
+        .iter()
+        .map(|(identity, path)| {
+            let source = files.dependent(
+                intake,
+                &check_source_file(path, "fsl-command", identity, "CheckLibrary"),
+                path,
+                "libraries",
+            )?;
+            Ok(fsl_replay::spine::SuppliedLibrary {
+                identity: identity.clone(),
+                source: source.source().identity().clone(),
+                path: source.source().path().to_owned(),
+                bytes: source.source().text().as_bytes().to_vec(),
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let dependencies = match fsl_replay::spine::DependencyInput::new(libraries) {
+        Ok(dependencies) => dependencies,
+        Err(refusal) => {
+            let failure = fsl_replay::spine::FrontEndFailure::Refused(Box::new(
+                fsl_replay::spine::CompileRefusal::DependencyInput(refusal),
+            ));
+            return Ok((source, PreparedSourceCheck::Refused(failure)));
+        }
+    };
+    Ok((
+        source,
+        PreparedSourceCheck::Unit {
+            parsed,
+            models: admitted_models,
+            dependencies,
+        },
+    ))
 }
 
 fn validate_check_selections(selections: &[(String, PathBuf)], option: &str) -> Result<()> {
@@ -2799,24 +2995,32 @@ impl Intake<'_> {
     fn bounded_file(&mut self, path: &str, ceiling: usize) -> Result<Vec<u8>> {
         let bytes = read_file(&self.directory.join(path), ceiling.min(self.remaining)).map_err(
             |cause| match cause {
-                RunCause::Limit(IntakeLimitKind::FileBytes) => match self.dependent_limit {
-                    Some(DependentLimit::CallerConfigured) => {
-                        RunCause::Limit(IntakeLimitKind::DependentBytes {
-                            maximum: self.maximum,
-                        })
-                    }
-                    Some(DependentLimit::Fixed) => {
-                        RunCause::Limit(IntakeLimitKind::FixedDependentBytes {
-                            maximum: self.maximum,
-                        })
-                    }
-                    None => RunCause::Limit(IntakeLimitKind::FileBytes),
-                },
+                RunCause::Limit(IntakeLimitKind::FileBytes) => self.dependent_bytes_refusal(),
                 cause => cause,
             },
         )?;
-        self.remaining -= bytes.len();
+        self.admit_dependent_bytes(bytes.len())?;
         Ok(bytes)
+    }
+
+    fn dependent_bytes_refusal(&self) -> RunCause {
+        RunCause::Limit(match self.dependent_limit {
+            Some(DependentLimit::CallerConfigured) => IntakeLimitKind::DependentBytes {
+                maximum: self.maximum,
+            },
+            Some(DependentLimit::Fixed) => IntakeLimitKind::FixedDependentBytes {
+                maximum: self.maximum,
+            },
+            None => IntakeLimitKind::FileBytes,
+        })
+    }
+
+    fn admit_dependent_bytes(&mut self, bytes: usize) -> Result<()> {
+        self.remaining = self
+            .remaining
+            .checked_sub(bytes)
+            .ok_or_else(|| self.dependent_bytes_refusal())?;
+        Ok(())
     }
 
     fn source(
@@ -2826,7 +3030,7 @@ impl Intake<'_> {
     ) -> Result<FormalSource> {
         let identity = selected.identity.bind(request_member)?;
         let bytes = self.file(&selected.file, self.remaining)?;
-        self.admit_source(selected, identity, bytes, self.maximum)
+        self.admit_source(selected, identity, &bytes, self.maximum)
     }
 
     /// Reads a source under `ceiling` (see `check_source_read_ceiling`) without
@@ -2840,22 +3044,20 @@ impl Intake<'_> {
     ) -> Result<FormalSource> {
         let identity = selected.identity.bind(request_member)?;
         let bytes = read_file(&self.directory.join(&selected.file), ceiling)?;
-        self.admit_source(selected, identity, bytes, ceiling)
+        self.admit_source(selected, identity, &bytes, ceiling)
     }
 
     fn admit_source(
         &mut self,
         selected: &wire::SourceFile,
         identity: crate::formal_source::SourceIdentities,
-        bytes: Vec<u8>,
+        bytes: &[u8],
         byte_limit: usize,
     ) -> Result<FormalSource> {
-        let source = Source::read_typed(identity.native, &selected.file, &bytes, byte_limit)
+        let source = Source::read_typed(identity.native, &selected.file, bytes, byte_limit)
             .map_err(|refusal| {
                 RunCause::Source(Box::new(SourceFailure {
-                    native: fsl_foundation::diagnostic::source_refusal(
-                        &refusal, &bytes, byte_limit,
-                    ),
+                    native: fsl_foundation::diagnostic::source_refusal(&refusal, bytes, byte_limit),
                     diagnostic: fsl_cst::diagnostic::source_refusal(*refusal, byte_limit),
                 }))
             })?;
@@ -5586,13 +5788,20 @@ fn extension_catalog(
     extensions: &[wire::Extension],
     intake: &mut Intake<'_>,
 ) -> Result<fsl_semantics::library::bundle::DefinitionCatalog> {
+    extension_catalog_using(extensions, |_, file| intake.file(file, intake.remaining))
+}
+
+fn extension_catalog_using(
+    extensions: &[wire::Extension],
+    mut read: impl FnMut(usize, &str) -> Result<Vec<u8>>,
+) -> Result<fsl_semantics::library::bundle::DefinitionCatalog> {
     use filament_semantic_value::selection::DefinitionRef;
     use fsl_semantics::library::bundle::{CapabilityId, ExtensionDefinitionSource};
 
     validate_extension_entries(extensions)?;
 
     let mut definitions = Vec::with_capacity(extensions.len());
-    for extension in extensions {
+    for (index, extension) in extensions.iter().enumerate() {
         let dependencies = extension
             .depends_on
             .iter()
@@ -5609,7 +5818,7 @@ fn extension_catalog(
         definitions.push(ExtensionDefinitionSource {
             authority: extension.authority.clone(),
             identity: extension.identity.clone(),
-            exact_bytes: intake.file(&extension.file, intake.remaining)?,
+            exact_bytes: read(index, &extension.file)?,
             dependencies,
             capabilities,
         });
@@ -7759,7 +7968,7 @@ mod host_allocation_tests {
                 "package_bytes",
                 32,
                 64,
-                "Envelope",
+                "reading the package bytes:",
             ),
             (
                 filament_contract_model::PackageReadStage::Graph,
@@ -7767,7 +7976,7 @@ mod host_allocation_tests {
                 "model_correspondence_node_ref_order",
                 128,
                 512,
-                "Graph",
+                "reading the package semantic graph:",
             ),
         ] {
             let failure = CheckedPackageHostAllocationFailed {

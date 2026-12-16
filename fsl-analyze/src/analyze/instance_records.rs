@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-621 item reporting for claims with no admitted instance.
 
-use fsl_replay::{
-    Execution, InconclusiveCause, ResultLabel, RunStats, SettlementBasis, StateGraphMethod,
-    StateGraphRecord, TerminalValue, Truth, EXPLICIT_STATE,
-};
+use fsl_replay::{InconclusiveCause, RunStats, StateGraphMethod, StateGraphRecord, TerminalValue};
 use ix_trace_rs::implements;
 
 use super::items::BROKEN;
@@ -20,23 +17,7 @@ pub(super) fn undecided(
     method: &StateGraphMethod,
     witness_samples: u64,
 ) -> EngineReport {
-    let record = StateGraphRecord {
-        value: TerminalValue::Inconclusive(cause),
-        state_constraint: method.state_constraint,
-        label: ResultLabel::Inconclusive,
-        basis: SettlementBasis::Unsettled,
-        execution: Execution::Completed,
-        truth: Truth::Pending,
-        method: EXPLICIT_STATE,
-        max_depth: method.max_depth,
-        limits: method.limits.used(),
-        limit_reached: None,
-        seed: method.seed,
-        witness_samples,
-        walks_stopped: 0,
-        end: None,
-        undefined: None,
-    };
+    let record = StateGraphRecord::inconclusive(cause, method, witness_samples);
     EngineReport::StateGraph(Box::new(GraphReport {
         backend_instance: None,
         backend_counterexample: None,
@@ -62,7 +43,7 @@ pub(super) fn single_existential_item(mut reports: Vec<GraphReport>) -> EngineRe
     let chosen = decisive(&records);
     let proved = records
         .get(chosen)
-        .is_some_and(|record| matches!(record.value.native_value(), TerminalValue::Proved { .. }));
+        .is_some_and(|record| matches!(record.value().native_value(), TerminalValue::Proved { .. }));
     if proved {
         // Every proof of an instance replayed a witness.
         let Some(arms) = reports

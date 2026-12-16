@@ -40,7 +40,21 @@ use fsl_package::protocol_view::{
 use ix_trace_rs::implements;
 
 pub(crate) use fsl_replay_base::protocol_analysis::vocabulary;
-pub use vocabulary::{AnalysisOutcome, PremiseRefusal, ProtocolAnalysisResult, RunLimit};
+pub use vocabulary::{AnalysisOutcome, PremiseRefusal, RunLimit};
+mod native_result;
+pub use native_result::ProtocolAnalysisResult;
+
+pub mod profile;
+pub mod project;
+pub mod realize;
+pub mod native_prefix;
+pub use native_prefix::{with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView};
+pub mod obligation_order;
+pub mod recording;
+pub mod recording_input;
+pub mod recording_request;
+pub mod recording_workflow_bindings;
+mod required_clause;
 
 /// Charge producer-owned native protocol work or storage against the original
 /// operation. Certificate replay retains its independent admission path.
@@ -106,7 +120,8 @@ pub fn native_protocol_recording_root_matches<M: fsl_eval::simulation::protocol:
     cancel: &filament_exact::Cancel,
     reference: &filament_exact::ObjectReference,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<bool, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
+) -> Result<bool, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
+{
     let actual_cancel = verify_producer_protocol_owner(system, original, cancel)?;
     let scope = ProducerNativeBudget::new(original, &actual_cancel, locus);
     let result = system.model().recording_root_reference_with_budget(
@@ -122,7 +137,10 @@ fn verify_producer_protocol_owner<M: fsl_eval::simulation::protocol::MemoryModel
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
-) -> Result<filament_exact::Cancel, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
+) -> Result<
+    filament_exact::Cancel,
+    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+> {
     use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as Refusal;
 
     let Some((actual, identity)) = system.model().input().reference_budget() else {
@@ -152,7 +170,9 @@ struct ProducerNativeBudget<'a> {
     original: &'a fsl_eval::simulation::model::ReferenceBudget,
     cancel: &'a filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-    first: std::cell::RefCell<Option<fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>>,
+    first: std::cell::RefCell<
+        Option<fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>,
+    >,
 }
 
 impl<'a> ProducerNativeBudget<'a> {
@@ -173,7 +193,8 @@ impl<'a> ProducerNativeBudget<'a> {
         &self,
         kind: filament_contract_model::NativeJoinChargeKind,
         amount: u128,
-    ) -> Result<(), fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
+    ) -> Result<(), fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
+    {
         let result =
             admit_recording_read_charge(self.original, self.cancel, kind, amount, self.locus);
         if let Err(error) = &result {
@@ -188,7 +209,8 @@ impl<'a> ProducerNativeBudget<'a> {
     fn key_result<T>(
         &self,
         result: Result<T, fsl_eval::simulation::model::ModelKeyError>,
-    ) -> Result<T, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
+    ) -> Result<T, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal>
+    {
         match result {
             Ok(value) => Ok(value),
             Err(error) => Err(self
@@ -352,9 +374,7 @@ pub mod arena;
 mod artifact;
 mod counterexample;
 mod realizability_replay;
-mod settle;
 use fsl_replay_base::protocol_analysis::strategy;
-pub use settle::SettleProtocolAnalysis;
 mod structure;
 pub use artifact::*;
 pub use counterexample::{

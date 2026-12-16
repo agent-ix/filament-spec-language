@@ -205,6 +205,9 @@ impl Lowering<'_> {
         )?;
         let claim_record =
             self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        if self.scope.authoring.is_some() {
+            self.authoring_body(clause.typed_body().root().location(), claim_record, std::iter::empty());
+        }
         self.capture_owner(
             claim_record,
             vec![(UseSlot::HyperBody, body_capture)],
@@ -279,6 +282,13 @@ impl Lowering<'_> {
                     },
                     key.clone(),
                 );
+                if let Some(query) = &self.scope.authoring {
+                    let site = crate::check::authoring::binding_site(relation.typed_body.root().location(), next_level);
+                    self.authoring_bound_parameter(site.clone(), &parameter_at, &key);
+                    if let Some(index) = parameter_index.checked_sub(1 + usize::from(has_result)) {
+                        query.relation_parameter(site, &anchor.declaring, anchor.operation.name(), index);
+                    }
+                }
                 parameters.push(LeafTerm::reference(key.clone()));
                 all_parameters.push(key.clone());
                 if parameter_index == 0 || (parameter_index > 1 || !has_result) {
@@ -622,6 +632,24 @@ impl Lowering<'_> {
         )?;
         let claim_record =
             self.selected_record(key.clone().into(), OccurrenceRole::Claim, &claim)?;
+        if let Some(query) = &self.scope.authoring {
+            self.authoring_body(&claim, claim_record, std::iter::empty());
+            for condition in conditions.values() {
+                self.authoring_body(condition.root.location(), claim_record, std::iter::empty());
+            }
+            query.with_state(|state| {
+                for (index, quantifier) in clause.quantifiers().iter().enumerate() {
+                    let Some(subject) = clause.aliases().iter().position(|alias| {
+                        alias == quantifier.model_alias()
+                    }) else { continue; };
+                    let Some(root) = input.subject_roots.get(subject) else { continue; };
+                    if !state.charge(1, core::mem::size_of::<(Location, crate::check::HyperBindingSlot, NodeKey)>()) {
+                        return;
+                    }
+                    state.hyper_domains.insert((claim.clone(), crate::check::HyperBindingSlot::Trace(index)), root.clone());
+                }
+            });
+        }
         self.capture_owner(claim_record, match_captures, Some(formula_capture), &claim)?;
         Ok(LoweredHyperClause { key })
     }

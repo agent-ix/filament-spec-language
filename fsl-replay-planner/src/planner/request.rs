@@ -67,7 +67,7 @@ pub struct PremiseResult {
     /// The premise request item as read.
     pub(crate) item: PremiseItem,
     /// The result entry as a terminal record.
-    pub(crate) record: TerminalRecord,
+    pub(crate) record: PremiseRecord,
     /// The record's FR-354 certification when `proved`. An entry read from
     /// request bytes is never `certified`; only [`Self::from_record`] keeps
     /// it.
@@ -86,6 +86,31 @@ pub struct PremiseResult {
     pub(crate) wire: Option<Value>,
 }
 
+/// Keep native custody distinct from an immutable decoded observation.
+#[derive(Debug)]
+pub(crate) enum PremiseRecord {
+    Native(TerminalRecord),
+    Supplied(fsl_replay_base::proof_result::TerminalRecord),
+}
+
+impl PremiseRecord {
+    #[implements("FR-289-AC-3")]
+    pub(crate) fn value(&self) -> &TerminalValue {
+        match self {
+            Self::Native(record) => record.value(),
+            Self::Supplied(record) => record.value(),
+        }
+    }
+
+    #[implements("FR-289-AC-3")]
+    pub(super) fn cause_value(&self) -> Option<Value> {
+        match self {
+            Self::Native(record) => fsl_replay_outcome::outcome::cause_value(record),
+            Self::Supplied(record) => fsl_replay_outcome::outcome::cause_value(record),
+        }
+    }
+}
+
 impl PremiseResult {
     /// The slot key of the item.
     pub fn key(&self) -> &ItemKey {
@@ -94,12 +119,12 @@ impl PremiseResult {
 
     /// A premise result built in process from FSL's own terminal record: its
     /// certification, `certified` included, is the record's.
-    #[implements("FR-530-AC-12")]
+    #[implements("FR-530-AC-12", "FR-289-AC-3")]
     pub fn from_record(item: PremiseItem, record: TerminalRecord) -> Self {
         let certification = record.value().certification();
         Self {
             item,
-            record,
+            record: PremiseRecord::Native(record),
             certification,
             model_claim_assumptions: BTreeSet::new(),
             assumptions_used: Vec::new(),
@@ -121,7 +146,7 @@ impl PremiseResult {
             assumptions_used: Vec::new(),
             diagnostic: entry.diagnostic,
             limit_reached: entry.limit_reached,
-            record: entry.record,
+            record: PremiseRecord::Supplied(entry.record),
             wire: Some(wire),
         }
     }

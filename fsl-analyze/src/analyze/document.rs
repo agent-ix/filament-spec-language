@@ -5753,6 +5753,9 @@ fn with_settlement<'a, R>(
                     engines,
                     operation,
                     &limits,
+                    Some((fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Source {
+                        package, read: source_input.source_read,
+                    }, binding)),
                     source_input
                         .reference_budget()
                         .map(|(budget, limits)| (std::sync::Arc::clone(budget), limits))
@@ -6254,6 +6257,10 @@ fn negotiate_items(
             },
         );
         if settles_natively {
+            echoes.get_mut(&item.request_index)
+                .and_then(|echo| echo.native.as_mut())
+                .ok_or(AnalyzeDocumentError::Fault)?
+                .bind_claim(item.claim);
             settled.insert(
                 item.request_index,
                 SettledItem::echoed(composition_native::placeholder(item.request_index)),
@@ -6469,6 +6476,10 @@ fn write_run(
     engines: &Engines,
     operation: fsl_replay::Operation,
     limits: &AnalyzeLimits,
+    composition_subject: Option<(
+        fsl_replay_base::certificate::subject::vocabulary::SubjectPackage<'_>,
+        &fsl_replay_base::certificate::subject::vocabulary::SubjectBinding<'_>,
+    )>,
     original: Option<&fsl_eval::simulation::model::ReferenceBudget>,
     cancel: Option<&Cancel>,
 ) -> Result<SettledRun, AnalyzeDocumentError> {
@@ -6506,7 +6517,8 @@ fn write_run(
     }
     records.sort_by_key(TerminalRecord::request_index);
     let native =
-        composition_native::settle_natives(&mut records, &mut outcome.counterexamples, echoes)?;
+        composition_native::settle_natives(&mut records, &mut outcome.counterexamples, echoes,
+            composition_subject, original, &mut output_admission)?;
     // The base FR-621 writer turns an unlisted certificate-rejection pair
     // into an internal-failure document. Do not then overlay the original
     // inconclusive item or derive its exit code and aggregate from that stale
@@ -6731,7 +6743,7 @@ fn write_run(
                 .find(|found| found.request_index == index)
                 .map(|found| &found.counterexample)
             {
-                axes.settlement = Some(graph.record.basis);
+                axes.settlement = Some(graph.record.basis());
             }
         }
         let mut item = item_document(

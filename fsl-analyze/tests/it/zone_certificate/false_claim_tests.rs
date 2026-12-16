@@ -196,6 +196,7 @@ fn settle(claim_name: &str) -> Settled {
             CertificateCheckLimits::default(),
             &Cancel::new(),
         )
+        .map(|checked| checked.into_observations())
         .unwrap_or_else(|_| panic!("the check entry decides the certificate"))
     };
     // The forgery: every reachable node is claimed to reach phase 2.

@@ -141,6 +141,7 @@ struct SourceUnits {
     primary: RawSourceRef,
     sources: Vec<RawSourceRef>,
     source_owners: BTreeMap<String, RawSourceRef>,
+    authoring: Option<super::AuthoringObservation>,
 }
 
 /// The explicit limits the assembler takes (ADR-011 §2.3 Limits).
@@ -911,7 +912,7 @@ struct Composite {
 enum Declared {
     Alias(usize),
     Composite,
-    Enum,
+    Enum(usize),
 }
 
 mod clock_forms;
@@ -1210,7 +1211,7 @@ impl Unit {
                 }
                 DeclarationForm::Unit(quantity) => unit.units.push(*quantity),
                 DeclarationForm::Enum(enumeration) => {
-                    unit.declare(&enumeration.name, Declared::Enum);
+                    unit.declare(&enumeration.name, Declared::Enum(unit.enums.len()));
                     unit.enums.push(enumeration);
                 }
                 DeclarationForm::StateClause(clause) => unit.state_clauses.push(*clause),
@@ -1328,6 +1329,7 @@ impl Unit {
 struct Names {
     unit_table: std::cell::RefCell<filament_semantic_value::quantity::UnitTable>,
     types: BTreeMap<String, Vec<ValueType>>,
+    authoring_enum_rows: Vec<NodeKey>,
     /// The unit's declared units by name, for `Quantity<u>`.
     units: BTreeMap<String, filament_exact::UnitId>,
     /// Duplicate source unit names and the span of each candidate declaration.
@@ -1346,6 +1348,7 @@ impl Names {
             names: self,
             spellings,
             unit,
+            authoring: None,
         }
     }
 }
@@ -1355,11 +1358,129 @@ struct UnitNames<'a> {
     names: &'a Names,
     spellings: &'a ModelSpellings,
     unit: Option<&'a RawSourceRef>,
+    authoring: Option<(&'a super::AuthoringObservation, &'a Unit)>,
+}
+
+impl<'a> UnitNames<'a> {
+    fn with_authoring(
+        mut self,
+        query: Option<&'a super::AuthoringObservation>,
+        unit: &'a Unit,
+    ) -> Self {
+        self.authoring = query.map(|query| (query, unit));
+        self
+    }
+
+    fn authoring_type_target(
+        &self,
+        unit: &Unit,
+        name: &str,
+        value_type: &ValueType,
+    ) -> Option<super::authoring::Target> {
+        use super::authoring::Target;
+        match unit.declared.get(name)?.as_slice() {
+            [(Declared::Alias(index), _)] => Some(Target::SourceAlias(*index)),
+            [(Declared::Composite, _)] => match value_type {
+                ValueType::Composite(node) => Some(Target::Declaration(node.clone())),
+                _ => None,
+            },
+            [(Declared::Enum(index), _)] => self.names.authoring_enum_rows
+                .get(*index).cloned().map(Target::Declaration),
+            _ => None,
+        }
+    }
+    fn settle_type_site(&self) {
+        let Some((query, unit)) = self.authoring else { return };
+        if query.kind() != super::AuthoringQueryKind::Completion {
+            return;
+        }
+        query.with_state(|state| {
+            let Some(span) = state.type_site.take() else { return };
+            if !state.charge(1, std::mem::size_of::<super::authoring::ScopeObservation>()) {
+                return;
+            }
+            let mut candidates = Vec::new();
+            for spelling in self.names.types.keys() {
+                if !state.charge(1, 0) {
+                    return;
+                }
+                let [value_type] = self.named_types(spelling) else {
+                    continue;
+                };
+                if super::type_form::is_native_scalar_name(spelling) {
+                    continue;
+                }
+                let Some(target) = self.authoring_type_target(unit, spelling, value_type) else {
+                    continue;
+                };
+                if !state.charge(
+                    0,
+                    std::mem::size_of::<super::authoring::CandidateObservation>() + spelling.len(),
+                ) {
+                    return;
+                }
+                let admitted_type = if matches!(&target,
+                    super::authoring::Target::SourceAlias(index) if !state.alias_types.contains_key(index)
+                ) {
+                    let Some(value_type) = state.copy_type(value_type) else { return; };
+                    Some(super::ResolvedDeclarationType::AdmittedValue(value_type))
+                } else {
+                    None
+                };
+                candidates.push(super::authoring::CandidateObservation {
+                    spelling: spelling.clone(),
+                    target,
+                    admitted_type,
+                });
+            }
+            state.scope = Some(super::authoring::ScopeObservation {
+                region: span,
+                replacement: span,
+                candidates,
+            });
+            state.independent_profile();
+        });
+    }
 }
 
 impl TypeNames for UnitNames<'_> {
     fn named_types(&self, name: &str) -> &[ValueType] {
         self.spellings.types(self.unit, name, &self.names.types)
+    }
+
+    fn observe_type(&self, name: &fsl_forms::NameForm, value_type: &ValueType) {
+        let Some((query, unit)) = self.authoring else {
+            return;
+        };
+        if let Some(target) = self.authoring_type_target(unit, &name.name, value_type) {
+            query.independent_context(name.span);
+            query.record_use(name.span, || target);
+        }
+    }
+
+    fn observe_type_site(&self, span: Span) {
+        let Some((query, _)) = self.authoring else { return };
+        if query.kind() != super::AuthoringQueryKind::Completion || !query.contains(span) {
+            return;
+        }
+        query.with_state(|state| {
+            if state.type_site.is_none_or(|known| span.end - span.start < known.end - known.start)
+                && state.charge(1, 0)
+            {
+                state.type_site = Some(span);
+            }
+        });
+    }
+
+    fn observe_object_type(&self, name: &fsl_forms::NameForm, object: Option<&EffectiveId>) {
+        let Some((query, _)) = self.authoring else { return };
+        query.reference_type(name, object, self.spellings, self.unit);
+    }
+
+    fn observe_missing_type(&self, name: &fsl_forms::NameForm) {
+        if let Some((query, _)) = self.authoring {
+            query.unbound(name.span);
+        }
     }
 
     fn unbounded_rational(&self, name: &str) -> bool {
@@ -3654,6 +3775,7 @@ struct SourceObjectTypeContext<'a> {
     spellings: &'a ModelSpellings,
     source_owners: &'a BTreeMap<String, RawSourceRef>,
     object_sources: &'a [Option<RawSourceRef>],
+    authoring: Option<&'a super::AuthoringObservation>,
 }
 
 #[implements("FR-096-AC-1", "FR-569-AC-6")]
@@ -3670,6 +3792,7 @@ fn resolve_source_object_members(
         spellings,
         source_owners,
         object_sources,
+        authoring,
     } = context;
     let mut normalized_fields = BTreeMap::new();
     let mut normalized_operations = BTreeMap::new();
@@ -3688,6 +3811,15 @@ fn resolve_source_object_members(
         };
         let declaration = &object_types[index];
         let key = declaration.key();
+        let authoring = authoring.filter(|query|
+            object_sources.get(object_index).and_then(Option::as_ref)
+                .is_none_or(|source| source == query.source().reference())
+        );
+        if let Some(query) = authoring {
+            query.definition_with(object.name.span, || {
+                super::authoring::Target::ModelObject(key.clone())
+            });
+        }
         let object_name = declaration.name().to_owned();
         let supertypes = declaration.supertypes().to_vec();
         let owner_key = models.iter().find_map(|model| {
@@ -3708,7 +3840,8 @@ fn resolve_source_object_members(
                     .then(|| object_type.key.clone())
                 })
         });
-        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name));
+        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name))
+            .with_authoring(authoring, unit);
         let mut fields = Vec::new();
         for member in &object.members {
             let ObjectMemberForm::Field(field) = member else {
@@ -3723,8 +3856,17 @@ fn resolve_source_object_members(
                 // the value type environment.
                 continue;
             };
-            match resolve_form(&object_names, &field.type_form) {
+            let resolved = resolve_form(&object_names, &field.type_form);
+            object_names.settle_type_site();
+            match resolved {
                 Ok(value_type) => {
+                    if let Some(query) = authoring {
+                        query.definition_with(field.name.span, || super::authoring::Target::ModelField(
+                            filament_semantic_value::declaration::FieldRef {
+                                owner: key.clone(), name: field.name.name.clone(),
+                            },
+                        ));
+                    }
                     let resolved = FieldDeclaration::new(
                         field.name.name.clone(),
                         value_type.clone(),
@@ -3769,8 +3911,13 @@ fn resolve_source_object_members(
                     normalized_parameters.push((ValueTypeRef::Clock, Multiplicity::one()));
                     continue;
                 }
-                match resolve_form(&object_names, &parameter.value_type) {
+                let resolved = resolve_form(&object_names, &parameter.value_type);
+                object_names.settle_type_site();
+                match resolved {
                     Ok(value_type) => {
+                        if let Some(query) = authoring {
+                            query.operation_parameter(&key, &operation.name.name, parameters.len(), parameter.name.span);
+                        }
                         parameters.push((parameter.name.name.clone(), value_type.clone()));
                         normalized_parameters.push(source_member_type(&value_type));
                     }
@@ -3817,6 +3964,11 @@ fn resolve_source_object_members(
                 .find(|existing| existing.name() == operation.name.name)
                 .map(|existing| existing.effect().clone())
                 .unwrap_or_default();
+            if let Some(query) = authoring {
+                query.definition_with(operation.name.span, || super::authoring::Target::ModelOperation(
+                    key.clone(), operation.name.name.clone(),
+                ));
+            }
             resolved_operations.push(construct::operation_declaration_with_clocks(
                 construct::operation_declaration(
                     operation.name.name.clone(),
@@ -3965,6 +4117,7 @@ struct AssemblyStage0<'a> {
     sources: Vec<RawSourceRef>,
     source_owners: BTreeMap<String, RawSourceRef>,
     source_order: Vec<SourceOwner>,
+    authoring: Option<super::AuthoringObservation>,
     cancel: &'a Cancel,
     execution_points: BTreeMap<String, crate::value::member::AcceptedPoint>,
     model_selection_units: Vec<usize>,
@@ -4976,6 +5129,7 @@ impl PackageDeclarations {
                 primary: source,
                 sources,
                 source_owners,
+                authoring: None,
             },
         )
     }
@@ -5067,6 +5221,51 @@ impl PackageDeclarations {
         limits: AssemblyLimits,
         run: AssemblyRun<'_>,
     ) -> Result<Self, AssemblyRefusal> {
+        Self::assemble_observed(
+            source,
+            package_name,
+            unit,
+            models,
+            imports,
+            limits,
+            run,
+            None,
+        )
+    }
+
+    /// Assemble the original declaration rows while observing an authoring query.
+    pub fn assemble_for_authoring(
+        source: RawSourceRef,
+        package_name: String,
+        unit: ParsedUnit,
+        models: impl Into<SelectedModels>,
+        imports: Vec<AdmittedImport>,
+        limits: AssemblyLimits,
+        run: AssemblyRun<'_>,
+        authoring: super::AuthoringObservation,
+    ) -> Result<Self, AssemblyRefusal> {
+        Self::assemble_observed(
+            source,
+            package_name,
+            unit,
+            models,
+            imports,
+            limits,
+            run,
+            Some(authoring),
+        )
+    }
+
+    fn assemble_observed(
+        source: RawSourceRef,
+        package_name: String,
+        unit: ParsedUnit,
+        models: impl Into<SelectedModels>,
+        imports: Vec<AdmittedImport>,
+        limits: AssemblyLimits,
+        run: AssemblyRun<'_>,
+        authoring: Option<super::AuthoringObservation>,
+    ) -> Result<Self, AssemblyRefusal> {
         let form_sources = vec![source.clone(); unit.forms().len()];
         Self::assemble_with_execution_points_and_cancel_and_owners(
             package_name,
@@ -5080,6 +5279,7 @@ impl PackageDeclarations {
                 primary: source.clone(),
                 sources: vec![source],
                 source_owners: BTreeMap::new(),
+                authoring,
             },
         )
     }
@@ -5128,6 +5328,7 @@ impl PackageDeclarations {
             primary: source,
             sources,
             mut source_owners,
+            authoring,
         } = source_units;
         let source_order: Vec<SourceOwner> = sources.iter().map(SourceOwner::from).collect();
         let AssemblyRun {
@@ -5274,6 +5475,7 @@ impl PackageDeclarations {
             sources,
             source_owners,
             source_order,
+            authoring,
             cancel,
             execution_points,
             model_selection_units,
@@ -5672,18 +5874,26 @@ impl PackageDeclarations {
         // of the unit's profile selections, as a `temporal` clause's does.
         for clause in &stage_0.unit.hyper_clauses {
             let using = clause.profile();
-            if !stage_0
+            let selected = stage_0
                 .selections
                 .profiles
                 .iter()
-                .any(|profile| profile.selection.alias == using.alias)
-            {
+                .find(|profile| profile.selection.alias == using.alias);
+            if selected.is_none() {
                 stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
                         alias: using.alias.clone(),
                     },
                     span: using.span,
                 });
+            }
+            if let (Some(query), Some(selected), super::hyper_clause::HyperDeclaration::Relation(form)) =
+                (&stage_0.authoring, selected, clause)
+            {
+                let owner = stage_0.source_owners.get(&form.name.name).unwrap_or(&stage_0.source);
+                if query.source().reference() == owner {
+                    query.context(form.span, selected, true, &stage_0.selections.profiles);
+                }
             }
         }
         // FR-304: an `abstraction` declaration's `using` alias names one of
@@ -5751,8 +5961,28 @@ impl PackageDeclarations {
                         {
                             let selected_admission =
                                 LayerAdmission::new(layer, &predicates, selects_model);
-                            if selects_model && selected_admission.body_needs_model_family(function)
+                            let widens_body = selects_model
+                                && selected_admission.body_needs_model_family(function);
+                            if let (Some(query), Some(spans)) =
+                                (stage_0.authoring.as_ref(), function.spans())
                             {
+                                let own_source = stage_0
+                                    .source_owners
+                                    .get(&function.name)
+                                    .unwrap_or(&stage_0.source);
+                                if query.source().reference() == own_source {
+                                    let effective_body = widens_body
+                                        && spans.body.span(spans.body.root())
+                                            .is_some_and(|span| query.contains(span));
+                                    query.context(
+                                        spans.declaration,
+                                        profile,
+                                        effective_body,
+                                        &stage_0.selections.profiles,
+                                    );
+                                }
+                            }
+                            if widens_body {
                                 let model_admission = LayerAdmission::new(
                                     HeaderLayer::ModelComplete,
                                     &predicates,
@@ -6112,6 +6342,36 @@ impl PackageDeclarations {
                 &owners,
             ) {
                 Ok(binding) => {
+                    if let Some(query) = &stage_0.authoring {
+                        if query.admit_source_work() {
+                            names.authoring_enum_rows.push(binding.declaration.key());
+                        }
+                        let mut authored = Vec::new();
+                        for member in &enumeration.members {
+                            if !query.admit_source_work() {
+                                break;
+                            }
+                            authored.push(member);
+                        }
+                        if !enumeration.ordered {
+                            authored.sort_unstable_by(|left, right| {
+                                left.case.name.cmp(&right.case.name)
+                            });
+                        }
+                        for (member, form) in binding.members.iter().zip(authored) {
+                            query.definition(
+                                super::authoring::Target::EnumCase(
+                                    binding.declaration.key(),
+                                    member.member(),
+                                ),
+                                form.case.span,
+                            );
+                        }
+                        query.definition(
+                            super::authoring::Target::Declaration(binding.declaration.key()),
+                            enumeration.name.span,
+                        );
+                    }
                     names
                         .types
                         .entry(enumeration.name.name.clone())
@@ -6133,6 +6393,23 @@ impl PackageDeclarations {
                 .declared_type_handle(&composite.name.name)
             {
                 Ok(handle) => {
+                    if let Some(query) = &stage_0.authoring {
+                        query.definition(
+                            super::authoring::Target::Declaration(handle.clone()),
+                            composite.name.span,
+                        );
+                        if let Members::Union(members) = &composite.members {
+                            for (position, member) in members.iter().enumerate() {
+                                if !query.admit_source_work() {
+                                    break;
+                                }
+                                query.definition(
+                                    super::authoring::Target::UnionMember(handle.clone(), position),
+                                    member.name.span,
+                                );
+                            }
+                        }
+                    }
                     names
                         .types
                         .entry(composite.name.name.clone())
@@ -6208,12 +6485,23 @@ impl PackageDeclarations {
                     continue;
                 }
                 let alias = &stage_0.unit.aliases[member];
-                let alias_names = stage_2.names.in_unit(
-                    &stage_1.model_spellings,
-                    stage_0.source_owners.get(&alias.name.name),
-                );
+                let alias_names = stage_2
+                    .names
+                    .in_unit(
+                        &stage_1.model_spellings,
+                        stage_0.source_owners.get(&alias.name.name),
+                    )
+                    .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
                 match resolve_form(&alias_names, &alias.target) {
                     Ok(value_type) => {
+                        if let Some(query) = &stage_0.authoring {
+                            query.alias(
+                                member,
+                                alias.name.span,
+                                &stage_0.package_name,
+                                &value_type,
+                            );
+                        }
                         stage_2
                             .names
                             .types
@@ -6234,6 +6522,7 @@ impl PackageDeclarations {
             source_operation_spans = resolve_source_object_members(
                 SourceObjectTypeContext {
                     object_sources: &stage_0.unit.object_sources,
+                    authoring: stage_0.authoring.as_ref(),
                     unit: &stage_0.unit,
                     names: &stage_2.names,
                     spellings: &stage_1.model_spellings,
@@ -6391,24 +6680,32 @@ impl PackageDeclarations {
                 .map(|selection| (selection.alias.clone(), selection.span)),
         );
         for (composite, handle) in stage_0.unit.composites.iter().zip(&stage_2.handles) {
-            let names = stage_2.names.in_unit(
-                &stage_1.model_spellings,
-                stage_0.source_owners.get(&composite.name.name),
-            );
+            let names = stage_2
+                .names
+                .in_unit(
+                    &stage_1.model_spellings,
+                    stage_0.source_owners.get(&composite.name.name),
+                )
+                .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
             let shape = match &composite.members {
                 Members::Record(fields) => {
                     let mut declared = Vec::with_capacity(fields.len());
-                    for field in fields {
+                    for (position, field) in fields.iter().enumerate() {
                         match resolve_form(&names, &field.type_form) {
-                            Ok(value_type) => declared.push(FieldDeclaration::new(
-                                field.name.clone(),
-                                value_type,
-                                if field.optional {
-                                    Presence::Optional
-                                } else {
-                                    Presence::Required
-                                },
-                            )),
+                            Ok(value_type) => {
+                                if let Some(query) = &stage_0.authoring {
+                                    query.record_field_definition(composite.name.span, position, handle, &field.name);
+                                }
+                                declared.push(FieldDeclaration::new(
+                                    field.name.clone(),
+                                    value_type,
+                                    if field.optional {
+                                        Presence::Optional
+                                    } else {
+                                        Presence::Required
+                                    },
+                                ));
+                            }
                             Err(error) => {
                                 stage_0.errors.push(resolution_error(&stage_0.unit, error))
                             }
@@ -6480,10 +6777,13 @@ impl PackageDeclarations {
         let mut signatures: Vec<ResolvedSignature> =
             Vec::with_capacity(stage_0.unit.functions.len());
         for function in &stage_0.unit.functions {
-            let names = stage_2.names.in_unit(
-                &stage_1.model_spellings,
-                stage_0.source_owners.get(&function.name),
-            );
+            let names = stage_2
+                .names
+                .in_unit(
+                    &stage_1.model_spellings,
+                    stage_0.source_owners.get(&function.name),
+                )
+                .with_authoring(stage_0.authoring.as_ref(), &stage_0.unit);
             let mut parameters = Vec::with_capacity(function.parameters.len());
             for (name, form) in &function.parameters {
                 match resolve_form(&names, form) {
@@ -6506,6 +6806,12 @@ impl PackageDeclarations {
         }
         if !stage_0.errors.is_empty() {
             return refuse(std::mem::take(&mut stage_0.errors));
+        }
+        if let Some(query) = &stage_0.authoring {
+            stage_2.names
+                .in_unit(&stage_1.model_spellings, Some(query.source().reference()))
+                .with_authoring(Some(query), &stage_0.unit)
+                .settle_type_site();
         }
         // A refused object type is located at its `model` declaration.
         let mut type_spans = std::mem::take(&mut stage_1.object_spans);

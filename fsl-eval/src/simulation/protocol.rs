@@ -5728,17 +5728,11 @@ impl PackageProgramRefusal {
             PackageProgramRefusal::Unsupported(operation) => {
                 ProtocolRefusal::Unsupported(Unsupported::PackageControl(operation))
             }
-            PackageProgramRefusal::Correlation { .. } => {
-                ProtocolRefusal::Unsupported(Unsupported::PackageCorrelation)
-            }
             PackageProgramRefusal::CorrelationProvenance(cause) => {
                 ProtocolRefusal::Unsupported(Unsupported::PackageCorrelationProvenance(cause))
             }
             PackageProgramRefusal::RepeatProof { .. } => {
                 ProtocolRefusal::Unsupported(Unsupported::PackageRepeatProof)
-            }
-            PackageProgramRefusal::RoleLifetime { .. } => {
-                ProtocolRefusal::Unsupported(Unsupported::PackageRoleLifetime)
             }
             PackageProgramRefusal::ParameterType {
                 package,
