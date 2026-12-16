@@ -116,29 +116,43 @@ fn compare_scalar_keys(
             left.width() == right.width() && left.total_order_key() == right.total_order_key()
         );
     }
+    let order = match funding {
+        NativeFunding::OrdinaryNoQuota(allocation) => {
+            compare_ordinary_keys(left, right, meter, allocation)
+        }
+        NativeFunding::BorrowedOrdinary(allocation) => {
+            compare_ordinary_keys(left, right, meter, *allocation)
+        }
+        NativeFunding::Diagnostic { allocation, denied } => {
+            use super::super::diagnostic::{funding_stop, reservation_request};
+            filament_exact::compare_keys_with_funding(left, right, &mut |request| {
+                reservation_request(*allocation, *denied, request)
+            })
+            .map_err(|failure| Halt::Diagnostic(funding_stop(failure)))
+        }
+    }?;
+    Ok(order.is_some_and(|order| order.is_eq()))
+}
+
+fn compare_ordinary_keys(
+    left: &Value,
+    right: &Value,
+    meter: &mut Meter,
+    allocation: &mut dyn filament_exact::Reservation,
+) -> Result<Option<std::cmp::Ordering>, Halt> {
     filament_exact::compare_keys_with_funding(left, right, &mut |request| {
-        if let ValueFundingRequest::Work { units } = request {
-            charge_work(meter, units)?;
-        }
-        match funding {
-            NativeFunding::OrdinaryNoQuota(allocation) => ordinary_request(allocation, request),
-            NativeFunding::BorrowedOrdinary(allocation) => ordinary_request(*allocation, request),
-            NativeFunding::Diagnostic { allocation, denied } => {
-                super::super::diagnostic::reservation_request(*allocation, *denied, request)
-                    .map_err(Halt::Diagnostic)
-            }
-        }
+        ordinary_request(meter, allocation, request)
     })
     .map_err(funding_failure)
-    .map(|order| order.is_some_and(|order| order.is_eq()))
 }
 
 fn ordinary_request(
+    meter: &mut Meter,
     allocation: &mut dyn filament_exact::Reservation,
     request: ValueFundingRequest,
 ) -> Result<(), Halt> {
     match request {
-        ValueFundingRequest::Work { units } => allocation.mechanical_work(units),
+        ValueFundingRequest::Work { units } => return charge_work(meter, units),
         ValueFundingRequest::Reserve { bytes } => allocation.reserve(bytes),
         ValueFundingRequest::InitializePayload { initialized_bytes } => {
             allocation.initialize_payload(initialized_bytes)

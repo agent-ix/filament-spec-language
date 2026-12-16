@@ -7703,6 +7703,7 @@ impl<'a> Lowering<'a> {
                 Ok(LowerStep::Lowered(term))
             }
             LowerFrame::Operands(mut frame) => {
+                let term = self.lower_slot_selector(&frame, term)?;
                 frame.terms.push(term);
                 self.next_operand(frame, frames)
             }
@@ -7928,6 +7929,54 @@ impl<'a> Lowering<'a> {
                 .map(LowerStep::Lowered)
             }
         }
+    }
+
+    /// The positional slot domain's selector type is the Integer scalar.
+    /// Preserve the checked range proof on the source Index and convert its
+    /// bounded operand only when writing the admitted selector term.
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+    fn lower_slot_selector(
+        &mut self,
+        frame: &OperandsFrame<'_>,
+        term: CapturedLeaf,
+    ) -> Result<CapturedLeaf, SemanticCheckRefusal> {
+        let node = frame.node;
+        if frame.next <= 1
+            || !matches!(node.kind(), NodeKind::PlaceReference { .. })
+            || !matches!(node.value_type(), ValueType::Collection(_))
+        {
+            return Ok(term);
+        }
+        let Some(slot) = frame.operands.get(frame.next - 1) else {
+            return Ok(term);
+        };
+        let NodeKind::Index {
+            index,
+            kind: filament_checked::node::IndexedKind::Sequence
+                | filament_checked::node::IndexedKind::OrderedSet,
+            ..
+        } = node.at(slot).kind()
+        else {
+            return Ok(term);
+        };
+        let selector = node.at(*index);
+        if !matches!(self.scope.facts.lowered_value_type(selector).as_ref(), ValueType::Int(_)) {
+            return Ok(term);
+        }
+        let location = selector.location();
+        let integer = self.type_ref(&ValueType::Integer, location)?;
+        let member = self.type_argument(&ValueType::Integer, location)?;
+        self.captured_typed_application(
+            location,
+            integer,
+            Operator::Convert,
+            Operation {
+                member: Some(member),
+                ..Operation::plain("filament.op.numeric.convert")
+            },
+            vec![MemberTerm::Leaf(term.term)],
+            term.edge.into_iter().collect(),
+        )
     }
 
     /// The slot-domain application of the clock collection `field` of the

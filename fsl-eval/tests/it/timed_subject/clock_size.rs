@@ -431,6 +431,36 @@ fn clock_size_round_trips_kind_and_record_shape_association() {
     });
 }
 
+#[test]
+#[trace("FR-230-AC-67")]
+fn clock_size_an_unordered_record_domain_has_no_positional_selector() {
+    use fsl_semantics::check::CheckCause;
+
+    let document = nested_shapes_document(
+        shape(Some(2), true, true),
+        Some(shape(Some(3), false, true)),
+    );
+    let result = try_world_of_mode(
+        document,
+        "",
+        &guards("size(self.ts[0].ys)", "size(self.ts) >= 1 and "),
+        json!([{"key": "c", "type": ident("Call"),
+            "fields": initial_fields(json!({"t": timer(0, None), "ts": {"set": []}}))
+        }]),
+        CheckMode::Linked,
+    );
+    let Err(refusals) = result else {
+        panic!("a Set does not admit a positional outer selector");
+    };
+    assert!(
+        refusals.iter().any(|refusal| matches!(
+            refusal.cause.as_ref(),
+            CheckCause::IllTyped(filament_exact::IllTypedCause::OperatorIneligible)
+        )),
+        "{refusals:?}"
+    );
+}
+
 fn key_fields(key: &mut Json) -> &mut Vec<Json> {
     key.pointer_mut("/semantic/entries/0/value/entries/0/value/fields")
         .and_then(Json::as_array_mut)
@@ -1125,7 +1155,9 @@ fn clock_size_spends_the_original_meter_at_the_shape_lookup() {
         let counting = Cancel::new();
         let count = counting.count_charges();
         let (limited, attempted) = events(short, &counting, budget);
-        let at_lookup = counting.charges();
+        // The budgeted entry polls once more before returning the terminal
+        // result. Interrupt the refused lookup charge itself.
+        let at_lookup = counting.charges().checked_sub(1).unwrap();
         drop(count);
         assert!(
             matches!(limited, Ok(Err(TimedStop::Expansion(stop)))
