@@ -159,11 +159,9 @@ impl PlanZones<'_, '_> {
             match (actual, claimed) {
                 (None, None) => {}
                 (Some((actual, strict)), Some((expected, expected_strict))) if strict == *expected_strict => {
-                    let same = fund_plan_matrix(self.system, |admission, _| {
-                        admission.integer(expected)?;
-                        admission.work(expected.magnitude_bits().min(actual.magnitude_bits()).div_ceil(32).max(1))?;
-                        Ok::<_, filament_exact::ReservationDenied>(actual == *expected)
-                    })?.map_err(PolicyStateError::from)?;
+                    fund_plan_matrix(self.system, |admission, _| admission.integer(expected))?
+                        .map_err(PolicyStateError::from)?;
+                    let same = self.order_dense(&actual, expected)?.is_eq();
                     if !same {
                         return Ok(false);
                     }
@@ -203,29 +201,6 @@ impl PlanZones<'_, '_> {
         })?
         .map_err(PolicyStateError::NativeKey)?
         .map_err(shape)
-    }
-
-    pub(in crate::certificate) fn constrain(
-        &mut self,
-        zone: &mut Zone<Integer>,
-        left: usize,
-        right: usize,
-        value: &Integer,
-        strict: bool,
-    ) -> Result<(), PlanRegionFailure> {
-        let cells = zone.dim().checked_mul(zone.dim()).ok_or_else(capacity)?;
-        zone.constrain_with(
-            left,
-            right,
-            value,
-            strict,
-            |zone| {
-                fund_plan_matrix(self.system, |admission, _| admission.work(cells as u64))?
-                    .map_err(PolicyStateError::from)?;
-                self.copy_zone(zone)
-            },
-            shape,
-        )
     }
 
     /// Re-derive exact representative timestamps and the global lower endpoint
@@ -337,12 +312,12 @@ impl JointClockZone for PlanZones<'_, '_> {
         let (left, right, value) =
             plan_clock_bound(self.system, self.scale, self.cut, position, start, bound)?;
         let (left, right, value) = if reversed {
-            (right, left, value.neg())
+            (right, left, self.subtract_dense(&Integer::zero(), &value)?)
         } else {
             (left, right, value)
         };
         let mut refined = self.copy_zone(zone)?;
-        self.constrain(&mut refined, left, right, &value, strict)?;
+        self.constrain_dense(&mut refined, left, right, &value, strict)?;
         Ok((!refined.is_empty()).then_some(refined))
     }
 }

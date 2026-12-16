@@ -16,12 +16,15 @@ pub(super) fn admit_timed_policy(
     clause: &CheckedTemporalClause,
     clock: &TimeSourceKind,
     meter: &mut Meter,
-) -> Result<(), RuleStop> {
+) -> Result<Option<TimedClaim>, RuleStop> {
     match clock {
-        TimeSourceKind::Dense => Ok(
-            TimedClaim::validate_plan_negation(clause, meter).map_err(PolicyStateError::from)?
-        ),
-        TimeSourceKind::Tick { .. } => sampled_shape(clause, meter),
+        TimeSourceKind::Dense => Ok(Some(
+            TimedClaim::prepare_plan_negation(clause, meter).map_err(PolicyStateError::from)?,
+        )),
+        TimeSourceKind::Tick { .. } => {
+            sampled_shape(clause, meter)?;
+            Ok(None)
+        }
     }
 }
 

@@ -105,6 +105,7 @@ impl Matrix {
         owner.visit_units(entries)?;
         bounds.resize_with(entries, || Bound::Infinite);
         for index in 0..size {
+            owner.visit_units(2)?;
             bounds[index] = Bound::closed(Integer::zero());
             bounds[index * size + index] = Bound::closed(Integer::zero());
         }
@@ -164,6 +165,7 @@ impl Matrix {
                 extended.bounds[row * extended.size + column] =
                     self.bound(row, column)?.owned(owner)?;
             }
+            owner.visit_units(1)?;
             extended.bounds[row * extended.size + self.size] = self.bound(row, 0)?.owned(owner)?;
         }
         extended.empty = self.empty;

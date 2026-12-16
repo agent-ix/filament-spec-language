@@ -45,6 +45,7 @@ impl PlanZones<'_, '_> {
         self.reserve(&mut cell, dim.checked_mul(dim).ok_or_else(capacity)?)?;
         for left in 0..dim {
             for right in 0..dim {
+                self.visit()?;
                 let bound = zone.bound(left, right)?.owned(self)?;
                 cell.push(match bound {
                     Bound::Finite { value, strict } => Some((value, strict)),

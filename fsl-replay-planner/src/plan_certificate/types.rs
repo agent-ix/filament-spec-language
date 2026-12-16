@@ -261,6 +261,13 @@ impl PlanView<'_> {
 /// Why an evaluation the search or the checker asked for stopped it.
 #[derive(Debug)]
 pub enum RuleStop {
+    /// A selected timed clause refused its original native translation layout.
+    UnsupportedTimedPolicy {
+        /// The policy's ordinal in the request.
+        ordinal: usize,
+        /// The original unsupported operator shape or clock layout.
+        form: fsl_eval::automaton::AutomatonError,
+    },
     /// The original temporal refusal, without string projection or cancellation.
     Temporal(fsl_eval::temporal::TemporalRefusal),
     /// The original native atom refusal, without reducing it to policy false.

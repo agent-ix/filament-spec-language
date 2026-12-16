@@ -866,16 +866,15 @@ fn uncovered_policy_forms_refuse_before_source_or_package_planning() {
         ("eventually[0 s,2 s] always[1 s,1 s] holds(c.done)", "on origin"),
         ("once[1 s,2 s] eventually[0 s,1 s] holds(c.done)", "on each (q: M::Machine) when (q.done)"),
     ];
-    for (time, profile, clock, forms) in [
-        ("dense unit s", "filament.temporal.timed/v1", "model-time", timed_forms),
+    for (time, forms) in [
+        ("dense unit s", &timed_forms[..]),
+        ("tick M::Machine::go period 2 s unit s", &timed_forms[1..]),
     ] {
-        for (formula, activation) in forms {
+        for &(formula, activation) in forms {
             for length in [0, 1] {
                 let (directory, unit, models, mut synthesis) =
                     timed_plan_request(GO_MODEL, formula, activation, 1);
-                let unit = unit.replace("filament.temporal.timed/v1", profile)
-                    .replace("time M dense unit s", &format!("time M {time}"))
-                    .replace("model-time", clock)
+                let unit = unit.replace("time M dense unit s", &format!("time M {time}"))
                     .replace("Int[1,1]", &format!("Int[{length},{length}]"));
                 synthesis["i2"] = json!({"work_units":100_000_000_u64});
                 std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
@@ -906,7 +905,7 @@ fn fixed_tick_and_counted_plan_policy_words_agree_on_both_routes() {
     for (time, profile, clock, length, activation, formula, expected) in [
         (tick, "filament.temporal.timed/v1", "model-time", 0, "on origin", "eventually[2 s,2 s] holds(not c.done)", "optimal"),
         (tick, "filament.temporal.timed/v1", "model-time", 0, "on origin", "eventually[1 s,1 s] holds(not c.done)", "infeasible"),
-        (tick, "filament.temporal.timed/v1", "model-time", 0, "on each (q: M::Machine) when (not q.done)", "eventually(0 s,2 s] holds(not c.done)", "optimal"),
+        (tick, "filament.temporal.timed/v1", "model-time", 0, "on each (q: M::Machine)", "eventually(0 s,2 s] holds(not c.done)", "optimal"),
         ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 0, "on origin", "once[1,1] (not holds(not c.done))", "optimal"),
         ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 1, "on each (q: M::Machine) when (q.done)", "capture e: Boolean = q.done; always[1,2] (once[1,1] holds(c.done = e) and eventually[1,1] holds(c.done))", "optimal"),
         ("time M dense unit s", "filament.temporal.event-position.false-extension/v1", "model-steps", 1, "on each (q: M::Machine) when (q.done)", "capture e: Boolean = q.done; always[0,2] (once[1,1] holds(c.done = e) and eventually[1,1] holds(c.done))", "infeasible"),
@@ -1041,6 +1040,12 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
             1,
             "on each (q: M::Machine) when (q.done)",
             "capture e: Boolean = q.done; always[0 s,1 s] holds(c.done = e)",
+            "optimal",
+        ),
+        (
+            1,
+            "on each (q: M::Machine) when (q.done)",
+            "capture e: Boolean = q.done; always[0 s,1 s] (once[0 s,1 s] holds(c.done = e) and holds(c.done))",
             "optimal",
         ),
         (

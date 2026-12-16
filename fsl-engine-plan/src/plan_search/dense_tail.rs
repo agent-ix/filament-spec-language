@@ -8,6 +8,7 @@ use fsl_eval::automaton::{
     plan_clock_bound, AutomatonError, ClockedEdge, Letter, PolicyStateError, StateId, TimedClaim,
 };
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlaceConstraint, PlanRegionFailure};
+use ix_trace_rs::implements;
 
 use super::timed_regions::PlanZones;
 
@@ -414,6 +415,7 @@ struct LivePrefix {
 
 /// Enter the producer automaton at each real model position in its authored
 /// order. Substitute original timestamp coordinates for its clock guards.
+#[implements("FR-1012-AC-19", "FR-1012-AC-24")]
 pub(super) fn word_violations(
     owner: &mut PlanZones<'_, '_>,
     native: &mut TimedClaim,

@@ -96,14 +96,14 @@ pub trait PlanOperations<R> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
     /// Read the dense producer negation and original letters for one instance.
-    fn dense_policy_words(
+    fn dense_policy_words<'r>(
         &self,
-        _rules: &mut R,
+        _rules: &'r mut R,
         _policy: usize,
         _instance: usize,
         _history: &[&ModelSimState],
         _state_limit: u64,
-    ) -> Result<Vec<(TimedClaim, Vec<Letter>)>, Self::Stop> {
+    ) -> Result<(&'r mut TimedClaim, Vec<Vec<Letter>>), Self::Stop> {
         Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
     }
     /// Read the original native receiver and argument values of a step.

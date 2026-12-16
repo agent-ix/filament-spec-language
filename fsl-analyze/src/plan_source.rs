@@ -94,14 +94,14 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<usize, RuleStop> {
         rules.dense_policy_instances(policy)
     }
-    fn dense_policy_words(
+    fn dense_policy_words<'r>(
         &self,
-        rules: &mut CheckedPlanReader<'a, T>,
+        rules: &'r mut CheckedPlanReader<'a, T>,
         policy: usize,
         instance: usize,
         history: &[&ModelSimState],
         state_limit: u64,
-    ) -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, RuleStop> {
+    ) -> Result<(&'r mut fsl_eval::automaton::TimedClaim, Vec<Vec<fsl_eval::automaton::Letter>>), RuleStop> {
         rules.dense_policy_words(policy, instance, history, state_limit)
     }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
@@ -362,8 +362,8 @@ pub(crate) fn stop_cause(
         )) => PlanStopCause::LimitReached {
             limit: limit_kind.as_str(), value: limit, setting: format!("accounting.{}", limit_kind.as_str()),
         },
-        RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
-            PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
+        RuleStop::NativePolicy(_) | RuleStop::UnsupportedTimedPolicy { .. } => PlanStopCause::NativeFailure(Box::new(
+            PlanSearchError::RuleStopped(Box::new(stop)),
         )),
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::MaxClocks { max_clocks }) => {
             let limit = fsl_replay::ModelCheckLimit::MaxClocks;

@@ -136,11 +136,18 @@ pub struct CheckedPlanReader<
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
     policy_instances: Option<Vec<Option<Vec<ModelInstance>>>>,
+    timed_policies: Option<PreparedTimedPolicies>,
     trace_ids: fsl_eval::automaton::PolicyTraceIndex,
     /// Whether the last objective read produced a NaN, kept separate from an
     /// ordinary undefined objective for FR-802 result accounting.
     last_objective_nan: bool,
     fault: Option<String>,
+}
+
+struct PreparedTimedPolicies {
+    epoch: u64,
+    limits: ScalarLimits,
+    programs: Vec<Option<fsl_eval::automaton::TimedClaim>>,
 }
 
 impl<'a> CheckedPlanReader<'a> {
@@ -455,6 +462,7 @@ impl<'a> CheckedPlanReader<'a> {
             policy_cache: Vec::new(),
             policy_letters: Vec::new(),
             policy_instances: None,
+            timed_policies: None,
             trace_ids: Vec::new(),
             last_objective_nan: false,
             fault: None,
@@ -628,6 +636,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
             policy_cache: Vec::new(),
             policy_letters: Vec::new(),
             policy_instances: None,
+            timed_policies: None,
             trace_ids: Vec::new(),
             last_objective_nan: false,
             fault: None,
@@ -2215,23 +2224,11 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     #[implements("FR-1012-AC-11")]
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn has_empty_policy_instance(&mut self) -> Result<bool, RuleStop> {
+        self.prepare_timed_policies()?;
         if let Some(instances) = &self.policy_instances {
             return Ok(instances
                 .iter()
                 .any(|instances| instances.as_ref().is_some_and(|items| items.is_empty())));
-        }
-
-        if let Some(time) = self.time_source {
-            for policy in &self.policies {
-                let clause = policy.clause();
-                if clause.profile() == TemporalProfile::Timed {
-                    timed_admission::admit_timed_policy(
-                        clause,
-                        time.source(),
-                        &mut self.system.evaluation_meter(),
-                    )?;
-                }
-            }
         }
 
         let mut policy_instances = Vec::new();
@@ -2591,7 +2588,11 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     fn begin_replay(&mut self) {
         self.policy_letters = Vec::new();
+        let before = self.system.plan_evaluation_epoch();
         self.system.begin_plan_replay(self.limits);
+        if self.system.plan_evaluation_epoch() != before {
+            self.timed_policies = None;
+        }
     }
 }
 

@@ -16,6 +16,7 @@ use fsl_eval::simulation::model::{
     plan_zone::JointClockZone, ClauseLetters, ModelSimState, PreparedClauseLetters,
 };
 use fsl_eval::temporal::{AtomReading, CaptureReading};
+use ix_trace_rs::implements;
 
 use super::plan_word::{native, undefined};
 use crate::certificate::{plan::RuleStop, zone::Zone};
@@ -28,6 +29,7 @@ pub(in crate::certificate) fn validate(
     Ok(())
 }
 
+#[implements("FR-1012-AC-19", "FR-1012-AC-24")]
 pub(in crate::certificate) fn bad_schedules(
     owner: &mut PlanZones<'_, '_>,
     prepared: &PreparedClauseLetters<'_, '_>,

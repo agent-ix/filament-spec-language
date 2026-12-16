@@ -1691,6 +1691,7 @@ pub struct ModelSystem<'a> {
     probability_admission: std::sync::Mutex<Option<filament_exact::WorkScopeAdmission>>,
     shared_meter: std::sync::Arc<std::sync::Mutex<filament_exact::Meter>>,
     shared_accounting: std::sync::atomic::AtomicBool,
+    plan_evaluation_epoch: std::sync::atomic::AtomicU64,
     shared_limits: std::sync::Mutex<ScalarLimits>,
     request_cancel: std::sync::Mutex<Option<filament_exact::Cancel>>,
     footprints: footprints::FootprintCache,
@@ -2062,7 +2063,10 @@ impl ModelSystem<'_> {
             Some(cancel) => meter.with_cancel(cancel),
             None => meter,
         };
-        *self.shared_meter.lock().expect("evaluation meter lock") = meter;
+        let mut shared = self.shared_meter.lock().expect("evaluation meter lock");
+        *shared = meter;
+        self.plan_evaluation_epoch.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        drop(shared);
         *self.shared_limits.lock().expect("evaluation limits lock") = limits;
         self.shared_accounting
             .store(true, std::sync::atomic::Ordering::Relaxed);
@@ -2089,6 +2093,12 @@ impl ModelSystem<'_> {
     pub fn shares_evaluation_meter(&self) -> bool {
         self.shared_accounting
             .load(std::sync::atomic::Ordering::Relaxed)
+    }
+    /// Identify the current model's plan evaluation session while lending its
+    /// meter. Policy preparation from an older session must be funded again.
+    #[implements("FR-1012-AC-19")]
+    pub fn plan_evaluation_epoch(&self) -> u64 {
+        self.plan_evaluation_epoch.load(std::sync::atomic::Ordering::Relaxed)
     }
     /// The cancellation reason of the active source request, when any.
     pub fn plan_cancel_cause(&self) -> Option<filament_exact::CancelCause> {
@@ -3743,6 +3753,7 @@ impl<'a> ModelSystem<'a> {
                 |ledger| std::sync::Arc::clone(&ledger.meter),
             ),
             shared_accounting: std::sync::atomic::AtomicBool::new(replay.is_some()),
+            plan_evaluation_epoch: std::sync::atomic::AtomicU64::new(0),
             shared_limits: std::sync::Mutex::new(request.limits.meter),
             request_cancel: std::sync::Mutex::new(replay.and(cancel.cloned())),
             footprints: footprints::FootprintCache::default(),

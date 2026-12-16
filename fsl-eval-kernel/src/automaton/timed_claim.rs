@@ -382,6 +382,7 @@ pub struct TimedClaim {
     metered_states: Vec<usize>,
     metered_expansions: Vec<((usize, Letter), Vec<ClockedEdge>)>,
     max_states: u64,
+    plan_mode: bool,
 }
 
 /// The lowering of a checked formula into the automaton's nodes.
@@ -1433,32 +1434,45 @@ impl TimedClaim {
         Ok(claim)
     }
 
-    /// Validate the producer's original checked operators and clock layout
+    /// Prepare the producer's original checked operators and clock layout
     /// before any policy instance, word, or verdict is considered.
     ///
     /// # Errors
     /// The original profile, atom, layout, accounting or storage refusal.
-    pub fn validate_plan_negation(
+    #[implements("FR-1012-AC-19", "FR-1012-AC-24")]
+    pub fn prepare_plan_negation(
         clause: &CheckedTemporalClause,
-        meter: &mut filament_exact::Meter,
-    ) -> Result<(), TimedClaimError> {
-        let budget = Budget::new(meter);
-        Self::build(clause, 0, true, Funding::metered(&budget)).map(drop)
-    }
-
-    /// Lower the producer plan's temporal claim against the active model meter.
-    /// # Errors
-    /// The original profile, clock, atom, accounting or storage refusal.
-    pub fn plan_negation(
-        clause: &CheckedTemporalClause,
-        max_states: u64,
         meter: &mut filament_exact::Meter,
     ) -> Result<Self, TimedClaimError> {
         let budget = Budget::new(meter);
+        Self::build(clause, 0, true, Funding::metered(&budget))
+    }
+
+    /// Number the initial state for a new capture word using the originally
+    /// prepared policy and the request's state bound for that word.
+    /// # Errors
+    /// The original profile, clock, atom, accounting or storage refusal.
+    pub fn begin_plan_word(
+        &mut self,
+        max_states: u64,
+        meter: &mut filament_exact::Meter,
+    ) -> Result<StateId, TimedClaimError> {
+        let budget = Budget::new(meter);
         let funding = Funding::metered(&budget);
-        let mut claim = Self::build(clause, max_states, true, funding)?;
-        claim.initial_funded(funding)?;
-        Ok(claim)
+        if !self.plan_mode {
+            return Err(AutomatonError::Invariant {
+                invariant: "native-plan-word-uses-its-prepared-program",
+            }
+            .into());
+        }
+        funding.work(self.states.len())?;
+        funding.work(self.metered_states.len())?;
+        funding.work(self.metered_expansions.len())?;
+        self.max_states = max_states;
+        self.states.clear();
+        self.metered_states.clear();
+        self.metered_expansions.clear();
+        self.initial_funded(funding)
     }
 
     fn build(
@@ -1477,6 +1491,25 @@ impl TimedClaim {
         let mut atoms = Vec::new();
         for (index, node) in formula.nodes().iter().enumerate() {
             funding.work(1)?;
+            if explicit_each_activation
+                && matches!(
+                    node,
+                    FormulaNode::Aggregate
+                        | FormulaNode::Unary {
+                            interval: Some(CheckedInterval::Steps(_)),
+                            ..
+                        }
+                        | FormulaNode::Binary {
+                            interval: Some(CheckedInterval::Steps(_)),
+                            ..
+                        }
+                )
+            {
+                return Err(AutomatonError::ProfileNotTranslated {
+                    profile: clause.profile(),
+                }
+                .into());
+            }
             if matches!(node, FormulaNode::Holds) {
                 let id = formula.node_id(index).ok_or(AutomatonError::Invariant {
                     invariant: "timed-claim-node-in-arena",
@@ -1611,6 +1644,7 @@ impl TimedClaim {
             metered_states: Vec::new(),
             metered_expansions: Vec::new(),
             max_states,
+            plan_mode: explicit_each_activation,
         })
     }
 
@@ -1847,6 +1881,12 @@ impl TimedClaim {
         letter: Letter,
         meter: &mut filament_exact::Meter,
     ) -> Result<Vec<ClockedEdge>, TimedClaimError> {
+        if !self.plan_mode {
+            return Err(AutomatonError::Invariant {
+                invariant: "native-plan-word-uses-its-prepared-program",
+            }
+            .into());
+        }
         let budget = Budget::new(meter);
         self.successors_funded(from, letter, Funding::metered(&budget))
     }

@@ -6496,6 +6496,7 @@ fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
         (0, "", counted, "on origin", "once[1,1] not holds(c.number = 0) and once[1,1] (eventually[1,1] holds(c.number = 0)) and eventually[1,1] (always[0,1] holds(c.number = 0))"),
         (1, "", counted, "on each (q: M::Counter) when (q.number >= 0)", "capture e: Boolean = q.number >= 0; always[0,1] eventually[0,1] holds((c.number >= 0) = e)"),
         (0, tick_source, tick, "on origin", "eventually[2 ms,2 ms] holds(c.number = 0)"),
+        (0, tick_source, tick, "on each (q: M::Counter)", "eventually(0 ms,2 ms] holds(c.number = 0)"),
         (1, tick_source, tick, "on each (q: M::Counter) when (q.number >= 0)", "eventually(0 ms,2 ms] holds(c.number >= 0)"),
     ] {
         let synthesis_profile = if time.is_empty() { "v" } else { "planProfile" };
@@ -6558,6 +6559,10 @@ fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
         ),
         (
             "always[0 ms,1 ms] holds(c.number = 0)",
+            PlanStatus::Feasible,
+        ),
+        (
+            "always[0 ms,1 ms] (eventually[0 ms,1 ms] holds(c.number = 0) and holds(c.number >= 0))",
             PlanStatus::Feasible,
         ),
         (
@@ -6681,4 +6686,65 @@ fn an_unbounded_dense_source_window_holds_on_every_divergent_tail() {
         result.certificate.unwrap().outcome,
         CertificateOutcome::Accepted
     );
+}
+
+#[test]
+#[trace("FR-1012-AC-19", "FR-1012-AC-24")]
+fn dense_policy_preparation_uses_the_current_request_ledger() {
+    use filament_exact::{ChargePoint, LimitKind};
+    use fsl_eval::automaton::PolicyStateError;
+
+    let world = native_plan_world_with_clock(
+        POLICY_DIAMOND_MODEL,
+        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms; type Lengths = Int[0,0]; synthesis Reach using planProfile grammar M::Counter domain Lengths satisfies { true };",
+        ("filament.temporal.timed/v1", "model-time"),
+        &[model_world::Clause {
+            activation: "on origin",
+            formula: "eventually[0 ms,1 ms] holds(c.number = 0)",
+        }],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    let system = world_system(&world);
+    let synthesis = &world.package.checker_record().syntheses()[0];
+    let policy = &world.package.checked().temporal_clauses()[0];
+    let mut reader = fsl_replay::plan_certificate::CheckedPlanReader::new(
+        &world.package,
+        synthesis,
+        &system,
+        vec![policy],
+        UNLIMITED,
+    )
+    .unwrap();
+    assert!(!reader.has_empty_policy_instance().unwrap());
+
+    system.share_evaluation_meter(ScalarLimits { work_units: 0, ..UNLIMITED });
+    let original = reader.has_empty_policy_instance().unwrap_err();
+    let RuleStop::NativePolicy(PolicyStateError::Accounting(next)) = original else {
+        panic!("expected the original temporal visit denial: {original:?}");
+    };
+    assert_eq!(next.limit_kind, LimitKind::WorkUnits);
+    assert_eq!(next.limit, 0);
+    assert_eq!(next.consumed, 0);
+    assert_eq!(next.next_charge, Integer::one());
+    assert_eq!(next.charge_point, ChargePoint::TemporalVisit);
+
+    system.share_evaluation_meter(ScalarLimits { result_units: 0, ..UNLIMITED });
+    let original = reader.has_empty_policy_instance().unwrap_err();
+    let RuleStop::NativePolicy(PolicyStateError::Accounting(next)) = original else {
+        panic!("expected the original program storage denial: {original:?}");
+    };
+    assert_eq!(next.limit_kind, LimitKind::ResultUnits);
+    assert_eq!(next.limit, 0);
+    assert_eq!(next.consumed, 0);
+    assert_eq!(
+        next.next_charge,
+        Integer::from(std::mem::size_of::<Option<fsl_eval::automaton::TimedClaim>>()),
+    );
+    assert_eq!(next.charge_point, ChargePoint::ModelCandidate);
+
+    let cancel = Cancel::new();
+    system.cancel_plan_with(&cancel);
+    system.share_evaluation_meter(UNLIMITED);
+    cancel.cancel(CancelCause::Deadline);
+    assert!(matches!(reader.has_empty_policy_instance(), Err(RuleStop::Cancelled(CancelCause::Deadline))));
 }

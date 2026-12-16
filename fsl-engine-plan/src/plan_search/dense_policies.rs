@@ -53,9 +53,17 @@ pub(super) fn partition<R, O: PlanOperations<R>>(
                 break;
             }
             for instance in 0..ops.dense_policy_instances(rules, policy)? {
-                let mut words =
+                let (machine, words) =
                     ops.dense_policy_words(rules, policy, instance, history, state_limit)?;
-                for (machine, letters) in &mut words {
+                for letters in &words {
+                    let started = {
+                        let mut meter = owner.system.evaluation_meter();
+                        machine.begin_plan_word(state_limit, &mut meter)
+                    };
+                    started
+                        .map_err(PolicyStateError::from)
+                        .map_err(PlanRegionFailure::from)
+                        .map_err(convert)?;
                     let mut pieces = Vec::new();
                     for cell in &undecided {
                         let bad =
