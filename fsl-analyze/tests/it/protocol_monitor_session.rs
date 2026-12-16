@@ -741,7 +741,7 @@ fn stream_equals_finite(case: &Case, name: &str, run: &Value) -> RecordingAssess
         .expect("the finite assessment");
         let streamed = monitor.summary().assessment;
         assert_eq!(rows(&streamed), rows(&finite));
-        assert_eq!(streamed.global, finite.global);
+        assert_eq!(streamed.global(), finite.global());
         finite
     })
 }
