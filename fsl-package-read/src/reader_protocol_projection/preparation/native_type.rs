@@ -341,6 +341,54 @@ impl<'a> NativeTypePreparation<'a> {
     fn codec<T>(&self, error: WireGraphPreparationError) -> Result<T, TypeError> {
         self.apply(|_| Err(InputPreparationFailure::Codec(error)))
     }
+
+    pub(crate) fn value_funding(
+        &self,
+        request: filament_exact::ValueFundingRequest,
+    ) -> Result<(), TypeError> {
+        use filament_exact::ValueFundingRequest::*;
+        match request {
+            Work { units } => self.apply(|input| input.work(u128::from(units)).map_err(Into::into)),
+            InitializePayload { initialized_bytes } => {
+                self.storage(initialized_bytes, initialized_bytes)
+            }
+            Reserve { bytes } => self.permit(bytes),
+            InitializeInteger {
+                previous_limbs32,
+                initialized_limbs32,
+            } => {
+                let bytes = previous_limbs32
+                    .checked_add(initialized_limbs32)
+                    .and_then(|after| after.div_ceil(2).checked_sub(previous_limbs32.div_ceil(2)))
+                    .and_then(|limbs| limbs.checked_mul(8));
+                match bytes {
+                    Some(bytes) => self.storage(bytes, bytes),
+                    None => self.codec(WireGraphPreparationError::SizeOverflow),
+                }
+            }
+        }
+    }
+
+    pub(crate) fn value_result<T>(
+        &self,
+        result: Result<T, filament_exact::ValueFundingError<TypeError>>,
+    ) -> Result<T, TypeError> {
+        use filament_exact::IdentityCopyError::*;
+        match result {
+            Ok(value) => Ok(value),
+            Err(Policy(original)) => Err(original),
+            Err(Allocation { requested }) => {
+                self.codec(WireGraphPreparationError::IdentityCopy(Allocation {
+                    requested,
+                }))
+            }
+            Err(Capacity { requested }) => {
+                self.codec(WireGraphPreparationError::IdentityCopy(Capacity {
+                    requested,
+                }))
+            }
+        }
+    }
 }
 
 struct RowFunding<'a, 'input>(&'a NativeTypePreparation<'input>);

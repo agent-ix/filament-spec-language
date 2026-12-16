@@ -9376,11 +9376,7 @@ fn write_time_source(
         },
         text_type.clone(),
         rational_type.clone(),
-        &source.model,
-    )
-    .ok_or(fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
-        "checked tick source has no operation anchor",
-    ))?;
+    )?;
     let source_region = SourceRegion::new(
         unit_source.clone(),
         source.span.start as u64,

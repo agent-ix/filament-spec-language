@@ -24,7 +24,12 @@ fn guard_families_typed_writer_round_trips_nested_and_predicate_only_scopes() {
         admitted_fixture_bytes, apply_json_patch,
     };
     let (_fspec, directory) = fspec_v2_fixtures();
-    let base = read_fixture(&directory.join("positive-guard-families.json"));
+    let mut base = read_fixture(&directory.join("positive-guard-families.json"));
+    let population_carrier = serde_json::from_str(include_str!(
+        "../../../tests/fixtures/guard-families-base-bound-carrier-patch.json"
+    ))
+    .unwrap();
+    apply_json_patch(&mut base, &population_carrier).unwrap();
     let vectors = read_fixture(
         &directory
             .parent()

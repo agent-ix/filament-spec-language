@@ -44,8 +44,8 @@ product for such a cycle with ADR-019's Streett filter. The steps are:
    `F_A` class, enables it at every state and takes it on no edge.
 
 The lasso is the canonical shortest one through that SCC (ADR-018 CX-5).
-Its failure is `AbstractUnfair{constraint}`, or `Divergence{constraint}` when
-the cycle is a concrete terminal stutter.
+The lasso's failure follows FR-143's classification by the mapped loop steps
+for either fairness strength. FR-145 applies the same classification in replay.
 
 **Hidden fields.** With a hidden field, a product state holds a candidate
 set of hidden valuations (FSpec FR-378), and the mapped abstract behaviour

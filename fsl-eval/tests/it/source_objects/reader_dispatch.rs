@@ -111,7 +111,7 @@ pub(super) fn with_dispatch(unit: &Unit, inspect: impl FnOnce(&BarePackage<'_>))
 }
 
 #[test]
-#[trace("FR-940-AC-86", "FR-390-AC-41", "FR-226-AC-13")]
+#[trace("FR-940-AC-86", "FR-390-AC-41")]
 fn a_foreign_model_guard_runs_with_its_body_locations() {
     let mut unit = Unit::new(Twin::Model, "");
     let current = unit.snapshot("current", "current", &POPULATION);

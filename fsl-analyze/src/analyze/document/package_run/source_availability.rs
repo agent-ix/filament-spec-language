@@ -14,23 +14,31 @@ fn record(
     else {
         return Ok(None);
     };
+    Ok(Some(refusal(claim.item.request_index, model, failure)))
+}
+
+pub(super) fn refusal(
+    index: RequestIndex,
+    model: &str,
+    failure: &fsl_package::SourceModelFault,
+) -> TerminalRecord {
     let detail = serde_json::Map::from_iter([
         ("model".to_owned(), json!(model)),
         ("source_node".to_owned(), json!(failure.node())),
         ("message".to_owned(), json!(failure.to_string())),
     ]);
-    Ok(Some(match failure.operation_effect_cause() {
+    match failure.operation_effect_cause() {
         Some(cause) => TerminalRecord::disposition_invalid_request(
-            claim.item.request_index,
+            index,
             CatalogCode::new("invalid_package", cause),
             detail,
         ),
         None => TerminalRecord::disposition_unsupported(
-            claim.item.request_index,
+            index,
             CatalogCode::new("unsupported_construct", "not-yet-implemented"),
             detail,
         ),
-    }))
+    }
 }
 
 #[implements("FR-940-AC-77", "FR-940-AC-67")]
@@ -41,7 +49,9 @@ pub(super) fn settle(
     inputs: &BTreeMap<RequestIndex, &PackageModelInput<'_>>,
 ) -> Result<Vec<ResolvedItem>, fsl_eval::simulation::model::PendingPackageForm> {
     let settlement = |claim: &super::super::ResolvedClaim| {
-        if matches!(routes.get(&claim.item.request_index), Some(Route::Value(_))) {
+        if matches!(routes.get(&claim.item.request_index), Some(Route::Value(_)))
+            || matches!(&claim.item.form, Some(ItemForm::Hybrid(_)))
+        {
             return Ok(None);
         }
         let Some(input) = inputs.get(&claim.item.request_index).copied().or(input) else {

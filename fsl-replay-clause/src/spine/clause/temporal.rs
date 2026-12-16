@@ -1158,6 +1158,9 @@ pub fn run_package_valuation(
     .map(Into::into)
     .map_err(|failure| {
         let disposition = match failure {
+            fsl_eval::temporal::ValuationStop::Refused(
+                refusal @ TemporalRefusal::PopulationRefused { .. },
+            ) => ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
             fsl_eval::temporal::ValuationStop::Use(failure) => ClauseDisposition::UseSource {
                 failure,
                 slot: None,
@@ -2276,6 +2279,17 @@ fn run_temporal_meter(
             )) => late(ClauseDisposition::Temporal(
                 TemporalVerdict::FamilyIncomplete(Box::new(*cause)),
             )),
+            Err(fsl_eval::temporal::ValuationStop::Refused(
+                refusal @ TemporalRefusal::PopulationRefused { at, .. },
+            )) => {
+                let mut report = report(
+                    ClauseDisposition::TemporalRefusal(trace_refusal(refusal)),
+                    ClauseRunUsage::from_meter(meter, admitted),
+                    authenticated_temporal_selection.clone(),
+                );
+                report.refused_at = Some(at.index());
+                report
+            }
             Err(
                 fsl_eval::temporal::ValuationStop::Letter(_)
                 | fsl_eval::temporal::ValuationStop::Refused(_),

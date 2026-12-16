@@ -166,8 +166,8 @@ impl<'owner> LoadBufferingDiagnostics<'owner> {
         )
     }
 
-    /// Prepare the original consuming output token only after genuine cached
-    /// native errors and setup have been checked, and before H frontier work.
+    /// Prepare the original consuming output token after checking cached native
+    /// errors and context availability, before fallible model or frontier setup.
     /// The callback is the owning result format's storage entry, never H or VM
     /// execution. Empty endpoint/OVER controls never invoke it.
     #[allow(
@@ -630,8 +630,8 @@ fn mint_source_population(
     session: SessionLimits,
 ) -> Result<NodeKey, native::Stop> {
     use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-    use fsl_foundation::diagnostic::EncodingRefusal;
     use filament_exact::{InvalidNodeKey, NodeKeyConstructionError};
+    use fsl_foundation::diagnostic::EncodingRefusal;
 
     source_work(owner, 1)?;
     let view =

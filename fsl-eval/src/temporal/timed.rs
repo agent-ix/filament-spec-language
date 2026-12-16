@@ -705,20 +705,13 @@ pub fn evaluate_timed_formula_at<L: TemporalLetters>(
         represented,
         loop_start,
     ) {
-        Ok((value, read)) => {
-            if let Some((at, refusal)) = read.population_refusal {
-                if value != Tri::False || position.index() >= at.index() {
-                    return Err(TemporalRefusal::PopulationRefused { at, refusal });
-                }
-            }
-            Ok(match (value, read.undefined, read.insufficient) {
+        Ok((value, read)) => Ok(match (value, read.undefined, read.insufficient) {
             (_, Some(undefined), _) => TemporalOutcome::Undefined(undefined),
             (Tri::False, None, None) => TemporalOutcome::Violated { at: position },
             (_, None, Some(insufficient)) => TemporalOutcome::InsufficientData(insufficient),
             (Tri::True, None, None) => TemporalOutcome::Holds,
             (Tri::Unknown, None, None) => TemporalOutcome::Pending,
-            })
-        },
+        }),
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
         Err(Stop::FamilyIncomplete(cause)) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
         Err(Stop::Refused(refusal)) => Err(refusal),
@@ -736,7 +729,32 @@ fn evaluate<L: TemporalLetters>(
     represented: usize,
     loop_start: usize,
 ) -> Result<(Tri, ReadAtoms), Stop> {
-    let read = read_atoms(formula, evaluator, letters, represented, loop_start)?;
+    let mut read = read_atoms(formula, evaluator, letters, represented, loop_start)?;
+    if let Some((denied, refusal)) = read.population_refusal.take() {
+        // An earlier violation is usable only if the admitted prefix proves
+        // it without the denied stamp, the lasso, or recording completeness.
+        let admitted = usize::try_from(denied.index()).unwrap_or(0);
+        if at < admitted {
+            evaluator.stamps = &evaluator.stamps[..admitted];
+            evaluator.tail = None;
+            evaluator.trace_through = None;
+            if matches!(solve_formula(formula, evaluator, at), Ok(Tri::False)) {
+                return Ok((Tri::False, read));
+            }
+        }
+        return Err(Stop::Refused(TemporalRefusal::PopulationRefused {
+            at: denied,
+            refusal,
+        }));
+    }
+    Ok((solve_formula(formula, evaluator, at)?, read))
+}
+
+fn solve_formula(
+    formula: &CheckedFormula,
+    evaluator: &mut Evaluator<'_>,
+    at: usize,
+) -> Result<Tri, Stop> {
     for (index, node) in formula.nodes().iter().enumerate().rev() {
         if matches!(node, FormulaNode::Holds) {
             continue;
@@ -751,7 +769,7 @@ fn evaluate<L: TemporalLetters>(
             *slot = value;
         }
     }
-    Ok((evaluator.value(formula.root().index(), at)?, read))
+    evaluator.value(formula.root().index(), at)
 }
 
 /// The stamps of `trace`'s lasso with its loop repeated until every node's

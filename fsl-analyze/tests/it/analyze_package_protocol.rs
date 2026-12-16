@@ -585,6 +585,7 @@ fn package_workflow_roles_empty_universe_and_binding_refusal() {
 /// A recorded actor must belong to the live role instances at that prefix,
 /// even when its transition came from a real branch of an admitted system.
 #[trace("TC-2958", "FR-940-AC-6", "FR-208-AC-2", "FR-850")]
+#[trace("FR-217-AC-13")]
 #[test]
 fn package_workflow_roles_replay_refuses_forged_actors() {
     use fsl_analyze::model_check::{check_protocol, ProtocolCheckRequest};
@@ -632,6 +633,22 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         memory: subject.memory.clone(),
         max_store_buffer: None,
         max_messages: None,
+        max_live_instances: None,
+    };
+    let wire_subject = fsl_replay::outcome::ProtocolWire {
+        protocol: subject.protocol.clone(),
+        over: fsl_eval::simulation::protocol::over_reference(
+            subject.model.simulation.clone(),
+            &subject.protocol,
+            &subject.over,
+        )
+        .expect("the checked protocol subject"),
+        roles: subject
+            .roles
+            .iter()
+            .map(|binding| (binding.role.clone(), binding.model.clone()))
+            .collect(),
+        capacities: Vec::new(),
         max_live_instances: None,
     };
     let outcome = check_protocol(
@@ -726,8 +743,9 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
     assert_ne!(unknown.actor(), work.actor());
     for replacement in [&other, &unknown] {
         assert_eq!(without_actor(replacement), without_actor(work));
-        assert_ne!(replacement, work);
     }
+    assert_ne!(&other, work, "the actor object contributes to identity");
+    assert_eq!(&unknown, work, "the actor role is derived on the wire");
     let unit = std::fs::read(ws.path("program.fsl")).expect("source bytes");
     let model = std::fs::read(ws.path("model.json")).expect("model bytes");
     let wire = crate::model_settle_support::request(
@@ -754,14 +772,33 @@ fn package_workflow_roles_replay_refuses_forged_actors() {
         legitimate.settlement(),
         ModelTraceObservation::Reproduced { .. }
     ));
-    let forged: Vec<_> = [other, unknown]
-        .into_iter()
-        .map(|replacement| {
-            let mut payload = valid.clone();
-            payload.prefix[at].transition = replacement;
-            payload
-        })
-        .collect();
+    let forged = [other, unknown].map(|replacement| {
+        let mut payload = valid.clone();
+        payload.prefix[at].transition = replacement;
+        payload
+    });
+    let rendered = |payload| {
+        fsl_replay::protocol_temporal_wire(payload, &wire_subject, Some(&occurrence))
+            .expect("the genuine counterexample writer")
+    };
+    let genuine = rendered(&valid);
+    assert_ne!(rendered(&forged[0]), genuine);
+    assert_eq!(rendered(&forged[1]), genuine);
+    let wire_payload = fsl_replay::read_protocol_counterexample(&genuine)
+        .expect("the genuine counterexample parses");
+    let wire_source = fsl_replay::CheckedItemSource {
+        package: compiled.checked(),
+        packages: &documents.packages,
+        snapshots: &documents.snapshots,
+        limits: &fsl_replay::CallerLimits::default(),
+    };
+    let wire_replay =
+        fsl_replay::replay_protocol_wire(&wire_source, &trace_subject, &wire_payload, &occurrence)
+            .expect("wire replay reconstructs the actual typed actor");
+    assert!(matches!(
+        wire_replay.settlement(),
+        ModelTraceObservation::Reproduced { .. }
+    ));
     let refuse = |result: Result<_, ReplayRefusal>| {
         let Err(ReplayRefusal::ModelTrace(refusal)) = result else {
             panic!("a forged actor must refuse");

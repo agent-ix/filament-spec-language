@@ -19,7 +19,7 @@ use std::time::{Duration, Instant};
 
 use filament_exact::{Cancel, CancelCause, Integer, Rational};
 use fsl_replay::{
-    check_hybrid_certificate, read_hybrid_certificate, BoundDimension, HybridAnswer, HybridBox,
+    check_hybrid_certificate_for, read_hybrid_certificate, BoundDimension, HybridAnswer, HybridBox,
     HybridCertificateExpect, HybridCertificateOutcome, HybridCertificateRule, HybridProofCoverage,
     HybridReplayMeter, HybridSolveRequest, SolverCoverage, SolverHorizon, SolverMethod,
     SolverOutcome, SolverResult, SolverStop,
@@ -167,7 +167,13 @@ pub(crate) fn cancelled(cause: CancelCause, cancel: &Cancel) -> HybridAnswer {
 #[implements("FR-1019-AC-1", "FR-1019-AC-2", "FR-1019-AC-6")]
 pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> HybridAnswer {
     let mut meter = HybridReplayMeter::new(WORK_UNITS);
-    let mut reader = match Reader::new(request.graph, request.model, &mut meter, cancel, None) {
+    let mut reader = match Reader::with_functions(
+        request.input.functions(),
+        request.input.model(),
+        &mut meter,
+        cancel,
+        None,
+    ) {
         Ok(reader) => reader,
         Err(Stop::Cancelled(cause)) => return cancelled(cause, cancel),
         Err(Stop::Deadline) => return stopped(SolverStop::Time),
@@ -314,7 +320,7 @@ impl<'a> Run<'a, '_> {
                 coverage: SolverCoverage::Inductive,
             }));
         }
-        let claim = self.req.claim;
+        let claim = self.req.input.claim();
         match (&claim.activation, claim.clock, &claim.horizon) {
             (HybridActivation::Each { .. }, _, _) | (_, _, None) => self.inductive(&starts),
             (HybridActivation::Origin, HybridClock::ModelTime, Some(HybridHorizon::Seconds(h))) => {
@@ -340,17 +346,9 @@ impl<'a> Run<'a, '_> {
         value: &Value,
         coverage: Option<&HybridProofCoverage>,
     ) -> Option<HybridCertificateOutcome> {
-        let certificate = read_hybrid_certificate(self.req.model, expect, value).ok()?;
-        let mut meter = HybridReplayMeter::new(WORK_UNITS);
-        check_hybrid_certificate(
-            self.req.graph,
-            self.req.claim,
-            &certificate,
-            coverage,
-            None,
-            &mut meter,
-        )
-        .ok()
+        let certificate = read_hybrid_certificate(self.req.input.model(), expect, value).ok()?;
+        let mut meter = HybridReplayMeter::new(WORK_UNITS).with_cancel(self.cancel);
+        check_hybrid_certificate_for(self.req.input, &certificate, coverage, None, &mut meter).ok()
     }
 
     /// The claim rule of `flowpipe` for a sub-box of the initial states:
@@ -361,12 +359,17 @@ impl<'a> Run<'a, '_> {
         value: &Value,
         coverage: &HybridProofCoverage,
     ) -> Result<Option<fsl_replay::HybridProbeOutcome>, Halt> {
-        let Ok(certificate) =
-            read_hybrid_certificate(self.req.model, HybridCertificateExpect::Bounded, value)
-        else {
+        let Ok(certificate) = read_hybrid_certificate(
+            self.req.input.model(),
+            HybridCertificateExpect::Bounded,
+            value,
+        ) else {
             return Ok(None);
         };
-        match self.reader.probe(self.req.claim, &certificate, coverage) {
+        match self
+            .reader
+            .probe(self.req.input.claim(), &certificate, coverage)
+        {
             Ok(outcome) => Ok(Some(outcome)),
             Err(Stop::Native(_)) => Ok(None),
             Err(stop) => Err(stop.into()),
@@ -563,7 +566,7 @@ impl<'a> Run<'a, '_> {
     fn bounded(&mut self, starts: &[Start], cap: Cap) -> Result<HybridAnswer, Halt> {
         let pipe = self.pipe(starts, &cap)?;
         let coverage = Self::coverage(&pipe, &cap);
-        let value = wire::flowpipe(self.req.model, &pipe.steps);
+        let value = wire::flowpipe(self.req.input.model(), &pipe.steps);
         let Some(outcome) = self.check(HybridCertificateExpect::Bounded, &value, Some(&coverage))
         else {
             return Err(Halt::Give);
@@ -670,7 +673,7 @@ impl<'a> Run<'a, '_> {
             };
             all.push(bx);
         }
-        let value = wire::inductive(self.req.model, &all);
+        let value = wire::inductive(self.req.input.model(), &all);
         match self.check(HybridCertificateExpect::Inductive, &value, None) {
             Some(HybridCertificateOutcome::Accepted(_)) => Ok(HybridAnswer {
                 verdict: fsl_replay::HybridVerdict::Solved(SolverResult {

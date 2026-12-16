@@ -703,7 +703,8 @@ impl LoadBufferingDiagnostics<'_> {
     /// Neither callback supplies H evaluation or a completion oracle.
     ///
     /// Cached native failures precede output reservation. Genuine independent
-    /// empty shortcuts use no output token. Every failure returns an owned
+    /// empty shortcuts use no output token. Once admitted, the token is kept
+    /// through later setup and frontier stops. Every failure returns an owned
     /// Incomplete stream, preserving any original validated prefix and point.
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     pub fn produce_with_output<Where, M: MemoryModel, Output>(
