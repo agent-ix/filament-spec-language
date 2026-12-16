@@ -119,6 +119,7 @@ where
     let mut activations = Vec::new();
     grow_policy_storage(&mut activations, states.len(), meter)?;
     for (index, state) in states.clone().enumerate() {
+        original_letter::<_, E>(&letters, letters.begin_position(state))?;
         let position = TemporalPosition::new(index as u64);
         let active = match clause.activation() {
             Activation::Origin => index == 0,

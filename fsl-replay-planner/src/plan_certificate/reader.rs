@@ -1680,8 +1680,9 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 Vec::new()
             };
             let prepared = self.prepared_policy_letters(index, node)?;
-            let mut letters = None;
+            let letters = prepared.reader();
             let result = (|| {
+                letters.begin_position(state)?;
                 let mut after = Vec::new();
                 self.policy_capacity(&mut after, instances.len())?;
                 for (position, instance) in instances.iter().enumerate() {
@@ -1697,19 +1698,18 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                         policy.reads(old)
                     };
                     let holds = if needs_atom {
-                        let reader = letters.get_or_insert_with(|| prepared.reader());
-                        let reading = reader.atom(
+                        let reading = letters.atom(
                             policy.atom(),
                             instance,
                             state,
                             &mut self.system.evaluation_meter(),
                         );
-                        if let Some(original) = reader.take_use_failure() {
+                        if let Some(original) = letters.take_use_failure() {
                             return Err(RuleStop::NativeUse(
                                 fsl_eval::value::TemporalUseFailure::Use(original),
                             ));
                         }
-                        if let Some(original) = reader.take_call_failure() {
+                        if let Some(original) = letters.take_call_failure() {
                             return Err(RuleStop::NativeUse(
                                 fsl_eval::value::TemporalUseFailure::Call(original),
                             ));

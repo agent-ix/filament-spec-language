@@ -461,6 +461,7 @@ fn common_native_clock_guard(include_package: bool) {
         if include_package {
             compile(directory.path(), &unit, json!({"models":models}));
             assert!(!directory.path().join("unit.native").exists());
+            synthesis["i2"] = json!({"work_units":100_000_000_u64});
             let package_result = run(directory.path(), json!({
                 "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
             }));

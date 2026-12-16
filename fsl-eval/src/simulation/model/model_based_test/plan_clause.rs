@@ -223,6 +223,17 @@ impl ModelTemporalLetters<'_, '_, '_> {
 }
 
 impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
+    fn begin_position(
+        &mut self,
+        position: crate::temporal::TemporalPosition,
+    ) -> Result<(), crate::temporal::LetterStop> {
+        crate::model_subject::ModelLetters::begin_temporal_position(
+            self.letters,
+            self.state(position)?,
+            position,
+        )
+    }
+
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn atom(
         &mut self,
