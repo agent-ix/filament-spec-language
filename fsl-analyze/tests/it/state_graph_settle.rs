@@ -1606,7 +1606,10 @@ fn accepted_certificates_settle_proved_certified() {
 
 /// FR-169-AC-9: a reduced state-graph proof keeps its reduction provenance
 /// and is never reported as a certified exhaustive proof.
-#[trace("FR-169-AC-6", "FR-169-AC-9", "FR-621-AC-37")]
+#[trace(
+    "FR-169-AC-6", "FR-169-AC-9", "FR-621-AC-37",
+    "FR-289-AC-3", "FR-1051-AC-43", "TC-773"
+)]
 #[test]
 fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
     let graph_output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -1625,6 +1628,24 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
         instance.outcome,
         StateGraphOutcome::Witnessed { .. }
     ));
+    let witnessed = settle(
+        &world,
+        AB,
+        "ReachesTwo",
+        &mut instance,
+        no_samples(),
+        &mut graph_output_owner,
+    );
+    let (witnessed_terminal, _) = fsl_replay::TerminalRecord::of_state_graph(
+        fsl_foundation::RequestIndex::new(2),
+        fsl_foundation::BackendId::new(fsl_analyze::model_check::manifest::BACKEND_ID),
+        witnessed,
+        &mut graph_output_owner,
+    )
+    .expect("the original owning certificate and witness replay retain their context");
+    assert!(witnessed_terminal
+        .transfer_context()
+        .is_some_and(|context| context.matches_value(witnessed_terminal.value())));
     let reductions = vec![AppliedReduction::PartialOrder {
         proviso: fsl_replay::Proviso::BreadthFirstRevisit,
     }];
@@ -1660,6 +1681,10 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
         &mut graph_output_owner,
     )
     .expect("the same request retains the original native row");
+    assert!(
+        terminal.transfer_context().is_none(),
+        "a supplied witness-free reduced result keeps its label without native checked custody"
+    );
     let item = fsl_replay::OutcomeItem::from_state_graph_using(
         &mut terminal,
         &record,

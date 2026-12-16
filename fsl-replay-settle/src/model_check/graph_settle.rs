@@ -434,13 +434,17 @@ pub fn settle_state_graph(
         },
     );
     match result {
-        Ok(mut record) => match retain_graph_context(&mut record, subject, claim, output) {
-            Ok(()) => Ok((record, instance)),
-            Err(refusal) => Err((
-                instance,
-                ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)),
-            )),
-        },
+        Ok((mut record, checked_decision)) => {
+            if checked_decision {
+                if let Err(refusal) = retain_graph_context(&mut record, subject, claim, output) {
+                    return Err((
+                        instance,
+                        ModelCheckSettlementError::ReplayMaterialization(Box::new(refusal)),
+                    ));
+                }
+            }
+            Ok((record, instance))
+        }
         Err(error) => Err((instance, error)),
     }
 }
@@ -457,7 +461,7 @@ fn settle_shared_state_graph(
         &StateGraphInstanceOutcome,
         &mut OutputAdmission,
     ) -> Result<GraphReplayResult, ReplayRefusal>,
-) -> Result<StateGraphRecord, ModelCheckSettlementError> {
+) -> Result<(StateGraphRecord, bool), ModelCheckSettlementError> {
     let (method, subject, claim, temporal_clock_selections) =
         vocabulary::settlement_inputs(context);
     let walks_stopped = instance.walks_stopped;
@@ -486,7 +490,10 @@ fn settle_shared_state_graph(
                 .find(|own| own.name() == claim.name())
                 .is_some_and(|own| std::ptr::eq(own, claim));
             if !held {
-                return Ok(record_of(row_failed(), walks_stopped, method, None, None));
+                return Ok((
+                    record_of(row_failed(), walks_stopped, method, None, None),
+                    false,
+                ));
             }
             if let Err(refusal) = StateGraphIdentity::resolve_for_run(
                 fsl_package::provide_package,
@@ -520,7 +527,7 @@ fn settle_shared_state_graph(
                     | ClauseRootRefusal::Provision(_)
                     | ClauseRootRefusal::MissingProvision => row_failed(),
                 };
-                return Ok(record_of(row, walks_stopped, method, None, None));
+                return Ok((record_of(row, walks_stopped, method, None, None), false));
             }
         }
     }
@@ -538,6 +545,10 @@ fn settle_shared_state_graph(
     };
     let mut end = None;
     let mut undefined = None;
+    // Only an accepted native certificate or independently reproduced
+    // evidence can establish custody for this decision. A supplied label is
+    // still reported under its existing policy, without acquiring custody.
+    let mut checked_decision = false;
     let row = match &instance.outcome {
         // FR-168 returns one witness per initial state, in order; any other
         // shape is the engine's broken invariant, never a proof.
@@ -554,6 +565,7 @@ fn settle_shared_state_graph(
         StateGraphOutcome::Witnessed { paths, certificate } => {
             check.row(certificate, output, |output| {
                 replayed(replay(instance, output), || {
+                    checked_decision = true;
                     row_proved(
                         ProofBasis::Witness {
                             sources: sources(paths),
@@ -564,6 +576,7 @@ fn settle_shared_state_graph(
             })?
         }
         StateGraphOutcome::Holds { certificate } => check.row(certificate, output, |_| {
+            checked_decision = true;
             Ok(if method.state_constraint {
                 row_proof(
                     ProofBasis::Exhaustive,
@@ -578,6 +591,7 @@ fn settle_shared_state_graph(
             reductions,
             witnesses: Some(_),
         } => replayed(replay(instance, output), || {
+            checked_decision = true;
             row_proof(
                 ProofBasis::Reduced {
                     reductions: reductions.clone(),
@@ -637,14 +651,17 @@ fn settle_shared_state_graph(
             })?
         }
         StateGraphOutcome::Trapped { .. } => replayed(replay(instance, output), || {
+            checked_decision = true;
             row_refuted(SettlementBasis::ClosedScope)
         })?,
         StateGraphOutcome::PathPair { .. } => replayed(replay(instance, output), || {
+            checked_decision = true;
             row_refuted(SettlementBasis::DecisiveCounterexample)
         })?,
         StateGraphOutcome::Undefined {
             undefined: found, ..
         } => replayed(replay(instance, output), || {
+            checked_decision = true;
             undefined = Some(found.clone());
             row_refuted(SettlementBasis::DecisiveCounterexample)
         })?,
@@ -687,7 +704,10 @@ fn settle_shared_state_graph(
         StateGraphOutcome::NoInitialState => row_inconclusive(InconclusiveCause::NoInitialState),
         StateGraphOutcome::NoInstance => row_inconclusive(InconclusiveCause::NoInstance),
     };
-    Ok(record_of(row, walks_stopped, method, end, undefined))
+    Ok((
+        record_of(row, walks_stopped, method, end, undefined),
+        checked_decision,
+    ))
 }
 
 /// Forward only the handle of a run end normalized by the owned entry.
