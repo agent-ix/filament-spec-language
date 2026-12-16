@@ -86,6 +86,76 @@ fn emit(document: &Value, clauses: &str) -> Emitted {
     admit(&emission, &bytes)
 }
 
+#[test]
+#[trace("FR-531-AC-84", "FR-531-AC-68")]
+fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
+    use fsl_package_base::internal::emission_model_aliases;
+    use fsl_semantics::check::SourceUseLocus;
+
+    struct Probe<'a> {
+        cancel: &'a filament_exact::Cancel,
+        cancel_at_aliases: bool,
+    }
+    impl EmitProbe for Probe<'_> {
+        fn event(&mut self, event: EmitProbeEvent<'_>) {
+            if self.cancel_at_aliases && matches!(
+                event,
+                EmitProbeEvent::PhaseStarted(S4Phase::RetainedEmissionAssembly)
+            ) {
+                self.cancel.cancel(filament_exact::CancelCause::Requested);
+            }
+        }
+    }
+
+    let bytes = crate::emit::tests::wire_bytes(&k2::k2()).unwrap();
+    let packages = fsl_model_intake::package_input([bytes.as_slice()]).unwrap();
+    let run = |limits, cancel_at_aliases| {
+        let cancel = filament_exact::Cancel::new();
+        let mut owner = crate::UseEmissionBudget::new(limits, &cancel);
+        let declarations = assemble_with_models(unit("").as_bytes(), &packages).unwrap();
+        let graph = owner.check_source(
+            declarations, CheckMode::Linked, CheckingLimits::default(),
+            &fsl_semantics::check::test_support::ZeroRewardEvaluator, false,
+        ).unwrap_or_else(|refusal| panic!("{refusal:?}"));
+        let checked = crate::link_prepared(graph, owner).unwrap();
+        let mut owner = crate::UseEmissionBudget::from_shared(Arc::clone(
+            crate::test_support::source_use_owner_for_test(&checked).expect("original owner"),
+        ));
+        let mut probe = Probe { cancel: &cancel, cancel_at_aliases };
+        let result = emit_package_nodes(
+            &checked, |location| checked.checker_record().region(location), |_| None,
+            &cancel, &ir_decodes, &[], limits, false, None, &mut probe, Some(&mut owner),
+        );
+        (result, owner.consumed())
+    };
+    let (measured, (work, storage)) = run(EmitLimits::fixture(), false);
+    let (measured, _) = measured.expect("the real alias emits");
+    let binding = [(String::from("M"), String::from(fixture::PACKAGE))];
+    assert_eq!(emission_model_aliases(&measured), &binding);
+    let exact = EmitLimits::fixture().with_use_location_limits(work, storage);
+    let (at_limit, consumed) = run(exact, false);
+    assert_eq!(consumed, (work, storage));
+    assert_eq!(emission_model_aliases(&at_limit.unwrap().0), &binding);
+    for (bound, want) in [
+        (exact.with_use_location_limits(work - 1, storage), work),
+        (exact.with_use_location_limits(work, storage - 1), storage),
+    ] {
+        let (result, _) = run(bound, false);
+        let refusal = result.expect_err("one short stops the real alias copy");
+        let (native, native_locus) = refusal.native_use_charge().expect("original charge");
+        assert!(native.amount > 0);
+        assert_eq!(native_locus.form, "identities.model_aliases");
+        let EmitRefusal::UseLocationLimit { limit, locus, .. } = refusal else {
+            panic!("{refusal:?}");
+        };
+        assert_eq!(locus, SourceUseLocus::ModelAlias(0));
+        assert_eq!(limit.configured_bound(), want - 1);
+        assert_eq!(limit.actual(), u128::from(want));
+    }
+    assert!(matches!(run(exact, true).0,
+        Err(EmitRefusal::Cancelled { cause: filament_exact::CancelCause::Requested })));
+}
+
 impl Emitted {
     fn verified(&self) -> bool {
         matches!(

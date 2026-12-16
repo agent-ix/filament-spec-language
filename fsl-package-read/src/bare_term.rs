@@ -50,6 +50,7 @@ use crate::reader_protocol_projection::{
 
 #[path = "bare_term_aggregate.rs"]
 mod aggregate;
+mod frame;
 
 mod imported;
 pub use imported::{BareImportedOperationClause, ImportedClauseFailure};

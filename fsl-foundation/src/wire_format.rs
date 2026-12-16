@@ -98,7 +98,7 @@ formats! {
     /// Checked-handoff equality document.
     HandoffEquality => "filament.checked-handoff.equality/1",
     /// Checked-handoff identities document.
-    HandoffIdentities => "filament.checked-handoff.identities/7",
+    HandoffIdentities => "filament.checked-handoff.identities/8",
 }
 
 /// A label that is not the one a document admits.

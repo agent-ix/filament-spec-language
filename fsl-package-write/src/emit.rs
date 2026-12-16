@@ -8263,6 +8263,7 @@ fn declared_forms_for_emission(graph: &SourceCheckedGraph) -> Vec<(SemanticNode,
     "NFR-141-AC-29"
 )]
 #[implements("FR-530-AC-11")]
+#[implements("FR-531-AC-84")]
 #[implements("FR-1064-AC-10", "FSpec-FR-322-AC-667")]
 #[implements("FSpec-FR-322-AC-120")]
 fn emit_package_nodes(
@@ -8959,12 +8960,15 @@ fn emit_package_nodes(
         capability_report.to_vec(),
         Arc::new(inspection_source_map),
     )
+    .with_model_aliases(model_aliases::retain(graph, use_budget)?)
     .selected_rows(selected_rows)
     .identity_row_selection(IdentityRowSelection::default())
     .equality_rows(equality_producer_identity_rows, equality_fact_witness_rows)
     .retained_nodes(retained_nodes)
     .temporal_rows(temporal_binding_rows, temporal_rows);
     let emission = fsl_package_base::internal::emission(parts);
+    let (use_work, use_storage) = use_budget.consumed();
+    probe.use_location_spend(use_work, use_storage);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,
     ));
@@ -13696,6 +13700,7 @@ mod original_roots;
 mod source_operation;
 mod timed_model;
 mod use_budget;
+mod model_aliases;
 pub use use_budget::UseEmissionBudget;
 
 /// Supply only the immutable dependency snapshots selected at link time.

@@ -1855,7 +1855,7 @@ fn replay_fixture_request(source: &str, native_request: fsl_replay::ReplayReques
 )]
 #[test]
 fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusal_routes() {
-    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/8","model_aliases":[],"declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
     let fixture = replay_fixture();
     let wire = fixture.native_replay.as_ref().unwrap().clone();
     let definition_catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
@@ -1994,7 +1994,7 @@ fn replay_strict_checked_package_matches_source_parameterized_nullary_and_refusa
     "FSpec-FR-323-AC-51"
 )]
 fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
-    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/8","model_aliases":[],"declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
     let fixture = replay_fixture();
     let mut malformed = fixture.native_replay.as_ref().unwrap().clone();
     replace_invocation_artifact(&mut malformed, b"not an invocation".to_vec());
@@ -2152,7 +2152,7 @@ fn replay_source_observation_uses_request_limits_owner_and_cancellation() {
     "FSpec-FR-323-AC-51"
 )]
 fn replay_observation_artifacts_are_kind_qualified_and_refusal_parity_holds() {
-    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/7","declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
+    const EMPTY_IDENTITIES: &[u8] = br#"{"format":"filament.checked-handoff.identities/8","model_aliases":[],"declarations":[],"fields":[],"source_records":[],"source_tuples":[],"source_unions":[],"source_enums":[],"source_objects":[],"source_operations":[],"model_enum_declarations":[],"model_enum_members":[],"model_enum_shapes":[],"model_tuples":[],"model_unions":[]}"#;
     let fixture = replay_fixture();
     let original = fixture.native_replay.as_ref().unwrap().clone();
     let packages = fsl_model_intake::package_input_from_documents(
