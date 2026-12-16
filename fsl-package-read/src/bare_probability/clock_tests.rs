@@ -466,3 +466,33 @@ fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
         assert_eq!(context.keys.key(&policy.node).unwrap(), *claim.node());
     });
 }
+#[trace("FR-254-AC-16", "FR-1012-AC-24")]
+#[test]
+fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node() {
+    let mut original = V2ReadLimits::fixture().native_join_budget();
+    let cancel = Cancel::new();
+    with_fixture(&PLACES, &mut original, &cancel, |bare, context| {
+        let claim = occurrence(bare, context, "Alpha");
+        let source = &bare.package().resolved_graph().nodes[14].node_id;
+        assert_eq!(
+            bare.package().node_kinds()[14],
+            CheckedNodeKind::Expression(ExpressionForm::ClockPredicate),
+        );
+        let predicate = context.key(source).unwrap();
+        let rejected = bare
+            .project_probability_predicate_node(&claim, &predicate)
+            .unwrap_err();
+        let BareSelectionFailure::Unsupported(view) = rejected else {
+            panic!("clock predicate requires a typed unsupported view: {rejected:?}");
+        };
+        assert_eq!(
+            view.catalog(),
+            ("unknown_required_feature", "unsupported-feature")
+        );
+        assert_eq!(view.locus().key(), Some(&predicate));
+        assert_eq!(
+            view.reason().name(),
+            "missing-operation-projection:expression/clock_predicate"
+        );
+    });
+}

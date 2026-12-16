@@ -1016,7 +1016,7 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
         (
             0,
             "on origin",
-            "always[0.5 s,0.5 s] holds(c.done)",
+            "always[1 half,1 half] holds(c.done)",
             "infeasible",
         ),
         (
@@ -1052,7 +1052,9 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
     ] {
         let (directory, unit, models, mut synthesis) =
             timed_plan_request(GO_MODEL, formula, activation, 1);
-        let unit = unit.replace("Int[1,1]", &format!("Int[{length},{length}]"));
+        let unit = unit
+            .replace("time M dense unit s;", "unit half : Time = rational(1,2) * s; time M dense unit s;")
+            .replace("Int[1,1]", &format!("Int[{length},{length}]"));
         synthesis["i2"] = json!({"work_units":100_000_000_u64});
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
         let from_source = run(
@@ -1060,6 +1062,11 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
             json!({
                 "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
             }),
+        );
+        assert_eq!(
+            from_source.0,
+            if expected == "infeasible" { 10 } else { 0 },
+            "{formula}: {}", from_source.1
         );
         compile(directory.path(), &unit, json!({"models":models}));
         let from_package = run(
@@ -1092,5 +1099,78 @@ fn dense_plan_policies_quantify_over_every_divergent_idle_continuation() {
                 );
             }
         }
+    }
+}
+#[test]
+#[trace("FR-1012-AC-24", "FR-230-AC-51")]
+fn dense_plan_guard_capture_and_atom_cannot_read_physical_clock_values() {
+    let model = GO_MODEL.replace("done: Boolean;", "done: Boolean; age: Clock;");
+    for (activation, formula) in [
+        ("on origin", "holds(c.age >= 1 s)"),
+        (
+            "on each (q: M::Machine) when (q.age >= 1 s)",
+            "holds(not c.done)",
+        ),
+        (
+            "on origin",
+            "capture e: Quantity<s> = c.age; holds(e >= 1 s)",
+        ),
+    ] {
+        let (directory, unit, models, synthesis) =
+            timed_plan_request(&model, formula, activation, 1);
+        let unit = unit.replace("Int[1,1]", "Int[0,0]");
+        std::fs::write(directory.path().join("unit.native"), unit).unwrap();
+        let (exit, result) = run(
+            directory.path(),
+            json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }),
+        );
+        assert_eq!(exit, 21, "{formula}: {result}");
+        assert_eq!(result["stage"], "check", "{result}");
+        assert!(
+            matches!(
+                result["code"].as_str(),
+                Some("missing_declaration" | "invalid_timed_model" | "ill_typed")
+            ),
+            "{result}"
+        );
+        assert!(result["synthesis"].is_null(), "{result}");
+    }
+}
+#[test]
+#[trace("FR-1012-AC-16", "FR-1012-AC-24")]
+fn dense_policy_requires_an_admitted_idle_tail_after_the_actual_final_state() {
+    let model = GO_MODEL.replace("done: Boolean;", "done: Boolean; age: Clock;");
+    let (directory, unit, models, mut synthesis) = timed_plan_request(
+        &model,
+        "always[0 s,1 s] holds(not c.done) and eventually[2 s,2 s] holds(c.done)",
+        "on origin",
+        1,
+    );
+    let unit = unit.replace("satisfies { true }", "satisfies { Reach.final.done }")
+        + "\ntime invariant Bounded when { self.done } { self.age <= 3 s }\n";
+    synthesis["i2"] = json!({"work_units":100_000_000_u64});
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    let from_source = run(
+        directory.path(),
+        json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+        }),
+    );
+    compile(directory.path(), &unit, json!({"models":models}));
+    let from_package = run(
+        directory.path(),
+        json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+        }),
+    );
+    for (exit, document) in [from_source, from_package] {
+        assert_eq!(exit, 10, "{document}");
+        assert_eq!(document["synthesis"]["status"], "infeasible", "{document}");
+        assert_eq!(
+            document["synthesis"]["certificate"]["outcome"], "accepted",
+            "{document}"
+        );
     }
 }

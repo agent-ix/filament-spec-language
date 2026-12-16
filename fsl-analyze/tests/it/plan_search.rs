@@ -6520,3 +6520,100 @@ fn independent_fixed_plan_rules_reject_forged_goal_free_answers() {
         assert!(matches!(certificate.outcome, CertificateOutcome::Rejected { rule: CertificateRule::GoalFree, .. }), "{certificate:?}");
     }
 }
+#[test]
+#[trace("FR-1012-AC-24", "FR-755-AC-2")]
+fn independent_dense_plan_rules_reject_flipped_idle_tail_labels() {
+    use fsl_replay::{
+        PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
+    };
+
+    fn flip_labels(
+        mut request: PlanCertificateCheckRequest<'_>,
+    ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
+        for cell in &mut request.transport.entries[0].timed_cells {
+            assert_eq!(cell.1, request.plan_value.is_none());
+            cell.1 = !cell.1;
+        }
+        assert!(!request.transport.entries[0].timed_cells.is_empty());
+        fsl_replay::check_plan_certificate(request)
+    }
+
+    let clock = ("filament.temporal.timed/v1", "model-time");
+    for (formula, expected) in [
+        (
+            "always[1 half,1 half] holds(c.number != 0)",
+            PlanStatus::Incomplete,
+        ),
+        (
+            "eventually[2 ms,2 ms] holds(c.number = 0)",
+            PlanStatus::Incomplete,
+        ),
+        (
+            "always[0 ms,1 ms] holds(c.number = 0)",
+            PlanStatus::Feasible,
+        ),
+        (
+            "eventually(3 ms,*) holds(c.number = 0)",
+            PlanStatus::Feasible,
+        ),
+    ] {
+        let world = native_plan_world_with_clock(
+            POLICY_DIAMOND_MODEL,
+            "dimension Time; unit ms : Time = rational(1,1); unit half : Time = rational(1,2) * ms; time M dense unit ms; type Lengths = Int[0,0]; synthesis Reach using v grammar M::Counter domain Lengths satisfies { true };",
+            clock,
+            &[model_world::Clause { activation: "on origin", formula }],
+            &[("c", json!({"number":{"integer":"0"}}))],
+        );
+        let system = world_system(&world);
+        let synthesis = &world.package.checker_record().syntheses()[0];
+        let policy = &world.package.checked().temporal_clauses()[0];
+        let selection =
+            fsl_replay::SourcePlanSelection::new(&world.package, synthesis, &[policy]).unwrap();
+        let mut checker = CheckedPackagePlanCertificateChecker::new(
+            fsl_replay::checked_subject(
+                &world
+                    .subject_populations(&[("counters", &["c"])], UNLIMITED)
+                    .simulation,
+                Vec::new(),
+            )
+            .unwrap(),
+            fsl_replay::PlanCertificateSelection::Source(selection),
+            checker_stop_cause,
+            flip_labels,
+        );
+        let mut rules = fsl_replay::plan_certificate::CheckedPlanReader::new(
+            &world.package,
+            synthesis,
+            &system,
+            vec![policy],
+            UNLIMITED,
+        )
+        .unwrap();
+        let result = fsl_analyze::plan_search::search(
+            &system,
+            &mut rules,
+            &mut checker,
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 0).unwrap(),
+                limits: PlanSearchLimits::default(),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(result.status, expected, "{formula}: {result:?}");
+        let certificate = result
+            .certificate
+            .expect("the altered certificate was checked");
+        assert!(
+            matches!(
+                certificate.outcome,
+                CertificateOutcome::Rejected {
+                    rule: CertificateRule::Closure,
+                    entry: 0
+                }
+            ),
+            "{certificate:?}"
+        );
+    }
+}
