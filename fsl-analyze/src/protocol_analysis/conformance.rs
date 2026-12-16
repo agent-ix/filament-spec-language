@@ -258,7 +258,7 @@ mod native_refusal_tests {
         let crate::analyze::Refusal::Recording(retained) = engine_refusal(&original) else {
             panic!("the engine must retain its actual typed source");
         };
-        let fsl_package_base::NativeJoinFailure::Rows(retained_row) =
+        let fsl_package_base::NativeJoinCause::Rows(retained_row) =
             retained.native_join().unwrap().native()
         else {
             panic!("original native row");

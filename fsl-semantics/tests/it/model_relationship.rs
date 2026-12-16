@@ -50,13 +50,14 @@ fn end(type_identity: &str, role: Option<&str>, multiplicity: Multiplicity) -> R
 /// source end declares a role, as the reader requires of every business
 /// relationship.
 fn places(source: &str, target: &str) -> DomainPackageRecord {
-    DomainPackageRecord::Relationship(RelationshipRecord {
-        key: DeclarationKey::fixture("ix://test/orders/places"),
-        declared_at: None,
-        source: end(source, Some("placed-by"), multiplicity(1, Some(1))),
-        target: end(target, None, multiplicity(0, None)),
-        direction: RelationshipDirection::SourceToTarget,
-    })
+    DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+        DeclarationKey::fixture("ix://test/orders/places"),
+        None,
+        end(source, Some("placed-by"), multiplicity(1, Some(1))),
+        end(target, None, multiplicity(0, None)),
+        RelationshipDirection::SourceToTarget,
+        false,
+    ))
 }
 
 fn package(records: Vec<DomainPackageRecord>) -> DomainPackage {

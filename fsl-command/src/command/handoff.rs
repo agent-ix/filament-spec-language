@@ -957,13 +957,6 @@ mod tests {
                 .native
                 .limit()
                 .expect("the native owner attaches its typed stage limit");
-            assert!(
-                matches!(
-                    refusal.native,
-                    fsl_package_base::NativeJoinFailure::Limit(_)
-                ),
-                "{refusal:?}"
-            );
             assert_eq!(refusal.native.setting(), Some(setting), "{refusal:?}");
             assert_eq!(original.setting(), setting, "{refusal:?}");
             assert_eq!(original.configured_bound(), completed - 1, "{refusal:?}");
@@ -980,8 +973,7 @@ mod tests {
             );
             // The closure holds no enum rows, so the pass ends in the
             // identity/type projection, which owns the last charge.
-            let fsl_package_base::NativeJoinFailure::Projection(projection) =
-                refusal.native.native()
+            let fsl_package_base::NativeJoinCause::Projection(projection) = refusal.native.native()
             else {
                 panic!("the original projection owner is preserved: {refusal:?}");
             };

@@ -612,6 +612,7 @@ mod tests {
                 source: end(None),
                 target: end(None),
                 direction: RelationshipDirection::SourceToTarget,
+                composite: false,
             }),
         ]) else {
             panic!("the package refuses")
@@ -678,6 +679,7 @@ mod tests {
                 source: end(role),
                 target: end(None),
                 direction: RelationshipDirection::SourceToTarget,
+                composite: false,
             })
         };
         let Err(AdmitFailure::Refused(refusals)) = admit(vec![

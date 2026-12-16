@@ -287,7 +287,7 @@ pub mod test_support {
 #[cfg(all(feature = "std", feature = "test-support"))]
 pub use fsl_package_base::{ClosureProvision, PackageProvision};
 #[cfg(feature = "std")]
-pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinFailure};
+pub use fsl_package_base::{DependencyJoinRefusal, NativeJoinCause, NativeJoinFailure};
 #[cfg(feature = "std")]
 pub use fsl_package_read::dependency_artifact::{AdmittedDependencyPackage, DependencyArtifact};
 #[cfg(feature = "std")]

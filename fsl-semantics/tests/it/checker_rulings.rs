@@ -155,13 +155,14 @@ fn rel(
             multiplicity,
         }
     };
-    DomainPackageRecord::Relationship(RelationshipRecord {
-        key: key(&format!("relationship/{}", id.replace('/', "-"))),
-        declared_at: None,
-        source: end(source),
-        target: end(target),
-        direction: RelationshipDirection::SourceToTarget,
-    })
+    DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+        key(&format!("relationship/{}", id.replace('/', "-"))),
+        None,
+        end(source),
+        end(target),
+        RelationshipDirection::SourceToTarget,
+        false,
+    ))
 }
 
 fn ordered(lower: u64, upper: Option<u64>, unique: bool) -> Option<Multiplicity> {

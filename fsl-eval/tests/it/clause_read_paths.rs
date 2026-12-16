@@ -95,13 +95,14 @@ fn orders_package() -> CheckedPackage {
             redefines: None,
             position: 0,
         }),
-        DomainPackageRecord::Relationship(RelationshipRecord {
-            key: housing(),
-            declared_at: None,
-            source: end("Pump", "home"),
-            target: end("Tank", "pump"),
-            direction: RelationshipDirection::Undirected,
-        }),
+        DomainPackageRecord::Relationship(RelationshipRecord::test_support(
+            housing(),
+            None,
+            end("Pump", "home"),
+            end("Tank", "pump"),
+            RelationshipDirection::Undirected,
+            false,
+        )),
     ];
     let package = DomainPackage::new(DomainPackageRef::fixture("bundle.orders"), records);
     let identity = package.model_selection.identity.clone();
