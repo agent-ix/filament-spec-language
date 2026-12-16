@@ -343,7 +343,7 @@ fn from_source_and_package(
 }
 
 #[test]
-#[trace("FR-447-AC-4", "FR-447-AC-13", "FR-447-AC-20", "FR-751-AC-1")]
+#[trace("FR-447-AC-4", "FR-447-AC-20", "FR-751-AC-1")]
 fn inventory_hybrid_model_compares_the_certified_source_result() {
     let unit = braking(&format!(
         "{}{}",
@@ -515,7 +515,7 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
 }
 
 #[test]
-#[trace("FR-447-AC-20", "FR-751-AC-1")]
+#[trace("FR-447-AC-20")]
 fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_exact::{Cancel, CancelCause};
@@ -577,7 +577,7 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
 }
 
 #[test]
-#[trace("FR-447-AC-17", "FR-447-AC-20")]
+#[trace("FR-447-AC-20")]
 fn package_hybrid_ignores_unselected_capture_and_runs_an_ordinary_sibling() {
     let unit = braking(&format!(
         r#"{}
@@ -603,7 +603,6 @@ fn package_hybrid_ignores_unselected_capture_and_runs_an_ordinary_sibling() {
 }
 
 #[test]
-#[trace("FR-447-AC-20", "FR-940-AC-39")]
 fn whole_package_simulation_still_refuses_a_hybrid_model() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use fsl_eval::simulation::model::{PackageModelInput, PendingPackageForm};
@@ -688,7 +687,7 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
 }
 
 #[test]
-#[trace("FR-447-AC-20", "FR-940-AC-67", "FR-751-AC-1")]
+#[trace("FR-447-AC-20", "FR-940-AC-67")]
 fn package_hybrid_process_validation_preserves_its_original_stops() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_contract_model::{
