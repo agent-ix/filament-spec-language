@@ -2061,95 +2061,6 @@ impl ModelSystem<'_> {
         walk::visit_plan_candidates(self, state, operations, Some(timed_guards), cancel, visitor)
     }
 
-    /// Start the source adapter's session, retaining any diagnostic grant and work prefix.
-    #[implements("FR-226-AC-13")]
-    pub fn share_evaluation_meter(&self, limits: ScalarLimits) {
-        let meter = match &self.diagnostic_budget {
-            Some(accounting) => filament_exact::Meter::clone(&accounting.budget.meter()),
-            None => filament_exact::Meter::new(limits),
-        };
-        let limits = *meter.limits();
-        let meter = match self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock")
-            .clone()
-        {
-            Some(cancel) => meter.with_cancel(cancel),
-            None => meter,
-        };
-        *self.shared_meter.lock().expect("evaluation meter lock") = meter;
-        *self.shared_limits.lock().expect("evaluation limits lock") = limits;
-        self.shared_accounting
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-    /// Native replay has its own evaluation allowance even after the search
-    /// was cancelled. Its engine still enforces the independent replay bound.
-    /// Diagnostic systems instead retain their diagnostic grant and token.
-    #[implements("FR-226-AC-13")]
-    pub fn begin_plan_replay(&self, limits: ScalarLimits) {
-        if self.input.package_owner().is_some() {
-            return;
-        }
-        if self.diagnostic_budget.is_some() {
-            self.share_evaluation_meter(limits);
-            return;
-        }
-        *self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock") = None;
-        self.share_evaluation_meter(limits);
-    }
-    /// Whether optional fresh-meter optimizations must defer to enumeration.
-    pub fn shares_evaluation_meter(&self) -> bool {
-        self.shared_accounting
-            .load(std::sync::atomic::Ordering::Relaxed)
-    }
-    /// The cancellation reason of the active source request, when any.
-    pub fn plan_cancel_cause(&self) -> Option<filament_exact::CancelCause> {
-        self.request_cancel
-            .lock()
-            .expect("request cancellation lock")
-            .as_ref()
-            .and_then(filament_exact::Cancel::cause)
-    }
-
-    /// The actual shared cancellation handle of the active native request.
-    /// Cloning the handle neither clears its cause nor replaces its owner.
-    #[implements("FR-226-AC-13")]
-    pub fn plan_cancel_handle(&self) -> Option<filament_exact::Cancel> {
-        self.plan_request_cancel().clone()
-    }
-
-    /// Share cancellation with expansion and every evaluation charge.
-    /// Diagnostic systems observe the signal without adopting its token.
-    #[implements("FR-226-AC-13")]
-    pub fn cancel_plan_with(&self, cancel: &filament_exact::Cancel) {
-        let cancel = self
-            .evaluation_cancel(Some(cancel))
-            .expect("an explicit native cancellation signal supplies a token");
-        *self
-            .request_cancel
-            .lock()
-            .expect("request cancellation lock") = Some(cancel.clone());
-        let mut meter = self.shared_meter.lock().expect("evaluation meter lock");
-        let limits = *meter.limits();
-        let owned = std::mem::replace(&mut *meter, filament_exact::Meter::new(limits));
-        *meter = owned.with_cancel(cancel);
-    }
-    /// Acquire the evaluation meter for one non-nested expression evaluation.
-    #[implements("FR-226-AC-13")]
-    pub fn evaluation_meter(&self) -> EvaluationMeter<'_> {
-        if let Some(accounting) = &self.diagnostic_budget {
-            EvaluationMeter::Diagnostic(Box::new(accounting.budget.meter()))
-        } else if self.shares_evaluation_meter() {
-            EvaluationMeter::Shared(self.shared_evaluation_meter())
-        } else {
-            EvaluationMeter::Local(Box::new(self.fresh_meter()))
-        }
-    }
-
     /// Charge one unit of FR-161 path-lifting work to this model's active
     /// evaluation meter.
     #[implements("FR-161-AC-5")]
@@ -3773,9 +3684,7 @@ impl<'a> ModelSystem<'a> {
             input.read_rewards,
         )?;
         let system = Self {
-            identity: input
-                .reference_budget()
-                .map_or_else(identity_limits, |(_, identity)| identity),
+            identity: input.operation_identity_limits(),
             output_admission: std::sync::Mutex::new(OutputAdmission::new(OutputAdmissionLimits {
                 work_units: worker_request.limits.meter.work_units,
                 output_bytes: emit_limit_values(&worker_request.limits.emit).0,

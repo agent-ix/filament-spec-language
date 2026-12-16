@@ -364,6 +364,14 @@ impl<'a> ModelCheckInput<'a> {
             .map(|(budget, identity)| (budget, *identity))
     }
 
+    #[implements("FR-259-AC-6", "FR-259-AC-7")]
+    pub(super) fn operation_identity_limits(
+        &self,
+    ) -> filament_semantic_value::identity_limits::IdentityLimits {
+        self.reference_budget()
+            .map_or_else(super::identity_limits, |(_, identity)| identity)
+    }
+
     /// Attach the caller's untimed model-check work probe to every system
     /// constructed from this input. Ordinary builds have no observer field.
     #[cfg(feature = "engine-probe")]
