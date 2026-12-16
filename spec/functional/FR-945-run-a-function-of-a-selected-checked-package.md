@@ -88,6 +88,11 @@ over the source the package was compiled from, and FR-650's refusals.
   `call`, `call_supplied` and `call_observing_applications` as available
   through this requirement, so FR-531-AC-9's one-row-per-method check holds.
 
+- For a record-valued function result, FSL SHALL use the handoff's source-record
+  identity rows where the checked type requires them (FR-531).
+  If the selected package file lacks that witness, FSL SHALL refuse at the
+  call stage and direct the caller to the package directory.
+
 ## Acceptance Criteria
 
 | ID | Criteria | Verification |

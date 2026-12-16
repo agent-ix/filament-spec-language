@@ -111,6 +111,11 @@ request echo carrying `package` where a source request carries `program`.
   `temporal_clause_names` or `claim_names` (FR-850), a synthesis declaration
   through `claim_names` (FR-1037), a plan through the supplied plan
   document (FSpec FR-824).
+- For a `frame` selection over a handoff, FSL SHALL resolve the model alias
+  through the root bindings in `identities.json` (FR-531), then use the
+  selected model's effective operations and the package's checked frame.
+  FSL SHALL preserve FR-115's invocation admission and witnesses and
+  FR-702's ordered operation contract results.
 - A `tl_lowering` member over a package SHALL lower the temporal clause that
   `tl_lowering.clause` names, resolved through `temporal_clause_names`
   (FR-850), under the correspondence it names or the clause's default, and
