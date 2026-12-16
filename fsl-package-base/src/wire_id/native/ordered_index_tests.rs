@@ -28,7 +28,7 @@ fn original_graph() -> (Vec<CheckedNodeId>, WireGraph) {
     (ids, graph)
 }
 
-type InverseIndexRows = (HashMap<NodeKey, u64>, Vec<(NodeKey, u64)>);
+type InverseIndexRows = (GraphIndex, Vec<(NodeKey, u64)>);
 
 fn insert_originals(
     keys: &[NodeKey],

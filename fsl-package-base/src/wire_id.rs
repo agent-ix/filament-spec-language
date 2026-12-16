@@ -22,6 +22,7 @@ use ix_trace_rs::implements;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeList};
 use std::collections::{BTreeMap, HashMap, TryReserveError};
 use std::convert::Infallible;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use filament_contract_model::{
@@ -32,6 +33,26 @@ use filament_contract_model::{
 use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use serde::Deserialize;
+
+/// Caller-funded graph lookup buckets, keyed by NodeKey's cached hash digest.
+pub(super) type GraphIndex = HashMap<u64, Vec<(NodeKey, u64)>>;
+
+#[implements("FR-226-AC-13")]
+pub(super) fn graph_index_hash(key: &NodeKey) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn graph_index_insert_unmetered(index: &mut GraphIndex, key: &NodeKey, position: u64) {
+    let bucket = index.entry(graph_index_hash(key)).or_default();
+    if let Some((_, previous)) = bucket.iter_mut().find(|(candidate, _)| candidate == key) {
+        *previous = position;
+    } else {
+        bucket.push((key.clone(), position));
+    }
+}
 
 mod native;
 mod preparation;
@@ -1450,9 +1471,9 @@ pub struct WireGraph {
     keys: Vec<NodeKey>,
     /// Each node's id with its operands resolved, in graph order.
     resolved: Vec<Arc<CheckedNodeId>>,
-    index: HashMap<NodeKey, u64>,
-    // Native preparation uses fallible canonical comparisons during ordered insertion.
-    // Diagnostic construction retains its original hash index and custody policy.
+    index: GraphIndex,
+    // Native preparation uses funded canonical ordered insertion. Other routes
+    // use hash buckets and preserve the last graph position for duplicate keys.
     ordered_index: Vec<(NodeKey, u64)>,
     slots: SlotIndex,
     rows: Vec<Vec<CheckedOperandEntry>>,
@@ -2038,7 +2059,7 @@ impl WireGraph {
         preparation::new_unmetered(ids)
     }
 
-    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    #[implements("FR-226-AC-13", "FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn new_with<'a, P: KeyProvision>(
         ids: impl IntoIterator<Item = &'a CheckedNodeId>,
         provision: &mut P,
@@ -2108,11 +2129,10 @@ impl WireGraph {
         }
         provision.retain(1 + len as u128 * 2)?;
         let keys: Vec<NodeKey> = keys.into_iter().flatten().collect();
-        let index = keys
-            .iter()
-            .enumerate()
-            .map(|(at, key)| (key.clone(), at as u64))
-            .collect();
+        let mut index = GraphIndex::new();
+        for (at, key) in keys.iter().enumerate() {
+            graph_index_insert_unmetered(&mut index, key, at as u64);
+        }
         Ok(Self {
             admission: None,
             keys,
@@ -2621,7 +2641,10 @@ impl WireGraph {
     #[implements("FR-226-AC-13")]
     pub fn index_of(&self, key: &NodeKey) -> Option<u64> {
         if self.ordered_index.is_empty() {
-            self.index.get(key).copied()
+            self.index
+                .get(&graph_index_hash(key))
+                .and_then(|bucket| bucket.iter().find(|(candidate, _)| candidate == key))
+                .map(|(_, position)| *position)
         } else {
             self.ordered_index
                 .binary_search_by(|(candidate, _)| candidate.cmp(key))

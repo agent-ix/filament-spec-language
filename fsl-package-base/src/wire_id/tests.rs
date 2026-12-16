@@ -347,11 +347,13 @@ fn wire_ids(keys: &[NodeKey]) -> Vec<CheckedNodeId> {
         resolved: Vec::new(),
         slots: SlotIndex::default(),
         rows: Vec::new(),
-        index: keys
-            .iter()
-            .enumerate()
-            .map(|(at, key)| (key.clone(), at as u64))
-            .collect(),
+        index: {
+            let mut index = GraphIndex::new();
+            for (at, key) in keys.iter().enumerate() {
+                graph_index_insert_unmetered(&mut index, key, at as u64);
+            }
+            index
+        },
     };
     keys.iter().map(|key| graph.wire_id(key).unwrap()).collect()
 }
