@@ -6,6 +6,7 @@ use filament_contract_model::{
     NativeJoinLocusSource,
 };
 use filament_exact::Cancel;
+use ix_trace_rs::trace;
 
 fn node(name: &str) -> CheckedNodeId {
     CheckedNodeId {
@@ -101,6 +102,7 @@ fn locus() -> NativeJoinLocus {
     }
 }
 
+#[trace("FR-230-AC-32")]
 #[test]
 fn shared_time_source_selects_a_distinct_expression_occurrence_for_each_owner() {
     let (roots, source, mut rows) = shared_fixture();
@@ -116,6 +118,7 @@ fn shared_time_source_selects_a_distinct_expression_occurrence_for_each_owner() 
     }
 }
 
+#[trace("FR-230-AC-32")]
 #[test]
 fn shared_time_source_refuses_missing_wrong_owner_or_duplicate_matching_occurrences() {
     let (roots, source, rows) = shared_fixture();
@@ -141,6 +144,7 @@ fn shared_time_source_refuses_missing_wrong_owner_or_duplicate_matching_occurren
     }
 }
 
+#[trace("FR-940-AC-67")]
 #[test]
 fn shared_time_source_join_preserves_the_original_first_unpaid_unit() {
     let (roots, source, rows) = shared_fixture();

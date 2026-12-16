@@ -46,6 +46,7 @@ pub(super) fn has_shared_expressions(
 
 // Shared structural sources retain one expression occurrence per authored declaration.
 // The root's own declaration identifies the region to join on its source edge.
+#[implements("FR-230-AC-32", "FR-940-AC-67")]
 pub(super) fn shared_time_source_region<'a>(
     source_map: &'a [CheckedSourceMapEntry],
     root: &TimedNodeMetadata,

@@ -105,6 +105,7 @@ fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
     }
 }
 
+#[trace("FR-850-AC-9")]
 #[test]
 fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
     let document = super::clock_places::clocked_document_with(false);

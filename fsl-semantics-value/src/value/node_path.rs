@@ -264,6 +264,7 @@ pub fn clock_place_path() -> Result<NodePath, InvalidNodeKey> {
 /// # Errors
 ///
 /// [`InvalidNodeKey::Allocation`] if the name cannot be allocated.
+#[implements("FR-850-AC-9")]
 pub fn timed_root_name(model_owner: &str) -> Result<[String; 2], InvalidNodeKey> {
     let module = fsl_foundation::identifier_mangling::try_module_name(model_owner)?;
     let mut timed = String::new();

@@ -1653,6 +1653,7 @@ fn shared_alias_preserves_checked_owner_bytes() {
     super::emission::assert_checked_owner_bytes(&CheckedPackage::link(graph), old::BYTES);
 }
 
+#[trace("FSpec-FR-322-AC-21")]
 #[test]
 fn the_strict_reader_still_refuses_two_timed_roots_with_the_same_declared_name() {
     let graph = two_packages_timed_under_one_alias();

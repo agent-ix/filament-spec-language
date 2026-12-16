@@ -3,6 +3,7 @@
 
 use alloc::string::String;
 use filament_exact::InvalidNodeKey;
+use ix_trace_rs::implements;
 
 /// Mangle a name with the ordinary export allocation behavior.
 #[must_use]
@@ -27,6 +28,7 @@ pub fn try_module_name(identity: &str) -> Result<String, InvalidNodeKey> {
 
 /// Encode `_` as `__`, `::` as `_N_`, and other non-alphanumeric
 /// scalars as `_uXX_` with uppercase hexadecimal.
+#[implements("FSpec-FR-814-AC-2")]
 fn try_mangle(prefix: &str, name: &str) -> Result<String, InvalidNodeKey> {
     let reserve = |output: &mut String, requested| {
         output
@@ -72,7 +74,9 @@ fn try_mangle(prefix: &str, name: &str) -> Result<String, InvalidNodeKey> {
 #[cfg(test)]
 mod tests {
     use super::{mangle, module_name, try_module_name};
+    use ix_trace_rs::trace;
 
+    #[trace("FSpec-FR-814-AC-2")]
     #[test]
     fn domain_module_names_preserve_punctuation_without_collisions() {
         for (identity, expected) in [
