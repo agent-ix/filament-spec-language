@@ -174,6 +174,12 @@ this outcome data. The checker owns window interpretation and final-state
 stutter. Its zone adapter converts the original unit reservation refusal to
 the native-key denial locally.
 
+The independent weighted plan checker reads native guards, clock lineage and
+exact arithmetic for one original draw through the single FR-1051 B-13
+operation `native_weighted_draw_regions`. The checker builds positive-draw
+obligations, partitions timestamp cells and checks complete support using its
+own zone algebra. FR-1051 B-9 continues to govern temporal translation.
+
 `fsl-analyze` reaches the checkers only through settlement and the
 check entries FR-1051 lets producer code name. Engine crates and the kernel
 depend on `fsl-replay-base` only within the replay split. The eight engines

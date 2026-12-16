@@ -1047,7 +1047,7 @@ temporal NonReference using event over (c: Local) clock "events" on origin { alw
                 let invalid = SourcePlanSelection::new(package, synthesis, &refused);
                 let error = checked_source_selection(package, &invalid, &mut system.fresh_meter(), &Cancel::new()).unwrap_err();
                 assert!(matches!(error, PlanStopCause::NativeFailure(failure)
-                    if matches!(*failure, PlanSearchError::CheckerInput(reason) if reason.contains("over type"))), "{name}");
+                    if matches!(&*failure, PlanSearchError::CheckerInput(reason) if reason.contains("over type"))), "{name}");
             }
         });
     }

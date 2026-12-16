@@ -3002,7 +3002,7 @@ fn plan_certificate_base_items_match_the_requirement() {
         .find(|row| row.id == "B-13")
         .expect("B-13 plan-certificate row is present");
     assert_eq!(plan_evaluator.type_items.len(), 8);
-    assert_eq!(plan_evaluator.recorded.len(), 27);
+    assert_eq!(plan_evaluator.recorded.len(), 28);
     assert!(plan_evaluator
         .recorded
         .contains(&"fsl_eval::automaton::policy::StepPolicy::copy_states"));
@@ -3011,12 +3011,17 @@ fn plan_certificate_base_items_match_the_requirement() {
         .iter()
         .chain(plan_evaluator.recorded.iter())
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(all_items.len(), 35);
+    assert_eq!(all_items.len(), 36);
+    assert!(all_items.contains(
+        &"fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions"
+    ));
     assert!(!all_items.iter().any(|item| item.contains("read_clocked_word")
         || item.contains("with_each_activation_atom")
         || item.contains("elapsed_objective_increases")
         || item.contains("plan_time_boundaries")
-        || item.contains("partition_goal_comparisons")));
+        || item.contains("partition_goal_comparisons")
+        || item.ends_with("::weighted_plan_regions")
+        || item.ends_with("::collect_supports")));
 
     let differences = spec::differences(&read(REQUIREMENT), &data::FSL)
         .into_iter()
