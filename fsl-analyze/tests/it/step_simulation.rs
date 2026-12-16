@@ -217,7 +217,10 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
             TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::InductionNotClosed { depth: 1 })));
         assert!(matches!(settled.safety().value.native_value(), TerminalValue::Refuted));
         assert_eq!(settled.safety().basis, fsl_replay::SettlementBasis::DecisiveCounterexample);
-        let aggregate = settled.into_safety();
+        let (items, aggregate) = settled
+            .into_outcome_items()
+            .expect("the original owner funds row presentation before aggregate extraction");
+        assert_eq!(items.len(), 8);
         assert!(matches!(aggregate.value().native_value(), TerminalValue::Refuted));
     });
 }
