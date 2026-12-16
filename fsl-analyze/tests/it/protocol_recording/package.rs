@@ -100,7 +100,11 @@ pub(crate) fn with_legacy_requirement_input<R>(
         &case.subject(name),
         name,
         Some(|wire| {
-            assert!(wire.as_object_mut().unwrap().remove("protocol_requirement_occurrences").is_some());
+            assert!(wire
+                .as_object_mut()
+                .unwrap()
+                .remove("protocol_requirement_occurrences")
+                .is_some());
         }),
         |input, _| visit(input),
     )
@@ -237,7 +241,8 @@ fn with_subject_package_input<R>(
         &cancel,
         Some(&mut original.lock().unwrap()),
     )
-    .unwrap().with_reference_budget(
+    .unwrap()
+    .with_reference_budget(
         Arc::clone(&original),
         filament_semantic_value::identity_limits::IdentityLimits::default(),
     );
@@ -319,6 +324,79 @@ fn recording_metadata_refusal(
         &Default::default(),
     )
     .unwrap_err()
+}
+
+#[test]
+#[trace("FR-895-AC-57", "FR-895-AC-67", "FR-991-AC-4")]
+fn exact_requirement_selection_uses_original_first_denial_and_cancel() {
+    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_exact::CancelCause;
+    use fsl_engine_protocol::protocol_analysis::recording_input::Protocol;
+    use fsl_replay::NativeProtocolPrefixRefusal;
+
+    let case = crate::protocol_monitor_session::requirement_case("");
+    with_package_input(&case, "Flow", |input, original| {
+        let metadata = metadata_amounts(input, "Flow");
+        let work = metadata.work_before_rows + metadata.rows;
+        let initial = {
+            let mut ledger = original.lock().unwrap();
+            let available = u128::from(ledger.work_limit() - ledger.consumed().work);
+            ledger
+                .accounted_charge(
+                    NativeJoinChargeKind::Work,
+                    available - work,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::Package,
+                        form: "fixture-prefix",
+                    },
+                )
+                .unwrap();
+            ledger.consumed()
+        };
+        let Err(refusal) = Protocol::package(input, "Flow") else {
+            panic!(
+                "the original allowance admits metadata and stops at the first required occurrence"
+            );
+        };
+        let Some(NativeProtocolPrefixRefusal::Budget {
+            denied,
+            consumed,
+            limits,
+            locus,
+        }) = refusal.native_prefix()
+        else {
+            panic!("retain the original native limit: {refusal:?}");
+        };
+        let ledger = original.lock().unwrap();
+        assert_eq!(denied.kind, NativeJoinChargeKind::Work);
+        assert_eq!(denied.amount, 1);
+        assert_eq!(Some(*denied), ledger.first_unpaid());
+        assert_eq!(*consumed, ledger.consumed());
+        assert_eq!(consumed.work, limits.work);
+        assert_eq!(
+            u128::from(consumed.storage - initial.storage),
+            metadata.storage
+        );
+        assert_eq!(*locus, ledger.first_unpaid_locus());
+        assert_eq!(locus.unwrap().form, "protocol-required-occurrences");
+    });
+    with_package_input(&case, "Flow", |input, original| {
+        input
+            .package_owner()
+            .unwrap()
+            .preparation_cancel()
+            .cancel(CancelCause::Requested);
+        let Err(refusal) = Protocol::package(input, "Flow") else {
+            panic!("the original cancellation stops exact requirement selection");
+        };
+        assert!(matches!(
+            refusal.native_prefix(),
+            Some(NativeProtocolPrefixRefusal::Cancelled(
+                CancelCause::Requested
+            ))
+        ));
+        assert!(original.lock().unwrap().first_unpaid().is_none());
+    });
 }
 
 #[test]

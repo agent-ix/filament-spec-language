@@ -260,7 +260,7 @@ const EVENT_PROFILE: &str =
 /// The order protocol requiring two clauses over `Ack`: `NeverRefused`, whose
 /// guard is false at every recorded `Ack`, and `Refused`, violated by any
 /// `Ack` whose `ok` is true.
-fn requirement_case(extra: &str) -> Case {
+pub(crate) fn requirement_case(extra: &str) -> Case {
     requirement_case_of(
         "requires temporal NeverRefused;\nrequires temporal Refused;\n",
         "temporal NeverRefused using ev over (a: Ack) clock \"events\" \
