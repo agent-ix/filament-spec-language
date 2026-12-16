@@ -130,6 +130,12 @@ checked package identity as checking the original source.
 
 ### Authoring boundary
 
+The bounded CST operation `format_with_limits_and_cancel` formats under
+the original caller's `Cancel`. Rendering polls that handle during
+traversal and before publication. A cancellation returns its original
+cause and no formatted text. `format_with_limits` uses the same operation
+with a fresh cancellation handle.
+
 The higher `complete` authoring boundary serves FSpec FR-302 and FR-303
 without changing the layer-1 formatter's responsibility. It has one
 document owner, immutable retained requests, sealed answers and typed
@@ -143,7 +149,7 @@ origin and reads its private full binding. Issuing that request needs no
 processing or receipt: the owner can edit while its first analysis is still
 pending, then receive that answer as `Stale`. Mutation checks the request's
 owner lineage and revision, retaining its requested profile in the receipt.
-No binding accessor or additional public processing method is required.
+The retained request is the origin for each authoring operation.
 
 | Existing authoring operation | Origin custody |
 | --- | --- |
@@ -151,6 +157,10 @@ No binding accessor or additional public processing method is required.
 | `edit(&DocumentRequest, ...)` | Checks that retained request's private binding at raw mutation |
 | `receive(DocumentAnswer<T>)` | Checks the sealed answer's binding before exposing its payload |
 | `apply_format(FormatResponse)` | Consumes and rechecks the sealed computed response at mutation |
+| `position_request` | Seals the current revision, original prepared source and requested byte |
+| `navigate_document(&DocumentPositionRequest)` | Returns a sealed `PositionAnswer<NavigationAnswer>` |
+| `complete_document(&DocumentPositionRequest)` | Returns a sealed `PositionAnswer<CompletionAnswer>` |
+| `receive_position` | Checks the originating position answer's owner and revision before exposing its payload |
 
 `analyze_document` and `format_document` accept only a retained
 `DocumentRequest`. The detached parsed-source/binding signatures retire.
@@ -162,6 +172,70 @@ failures retain the complete `FrontEndFailure` owner type, including its
 refusal/limit payloads, cancellation and fault; this deliberately retains
 more than the inner `CompileRefusal` alone. Related and unlocated regions
 remain with their original source/dependency owners.
+
+The owner issues an opaque `DocumentPositionRequest` for prepared compiler
+inputs and a zero-based UTF-8 byte offset. Preparation shares formal intake
+with `check_outcome_with_source` (FR-866) through the original lossless parse,
+forms, selected extension, model and dependency admission. The owner verifies
+the prepared primary source's labels, path and bytes against its current
+snapshot. Position execution observes the existing check with these inputs
+and the original cancellation handle. A code-point boundary through the end
+of the retained source is valid. An offset inside a code point or beyond the
+end returns `InvalidPosition` carrying the offered offset. `receive_position`
+checks the same owner and revision for both queries, including their failures. It returns
+`Stale` with the requested tuple and current revision when the origin is
+obsolete or belongs to another owner. Only `Current` exposes an outcome.
+
+The queries implement FSpec FR-303-AC-4 and FR-303-AC-5 through the existing
+parser and check. Each query may observe one check. An ordinary check with
+no query performs and charges no authoring observation. Navigation from a
+bound declaration or use returns the checked declaration's occurrence, its
+definition span and its authored reference spans in the requested document,
+deduplicated and ordered by source offset. Definition and reference spans
+are half-open and carry the exact admitted source, including the imported
+definition's source where applicable. A returned span's offsets are valid
+only against its own captured bytes. A checked position without a binding
+returns `Unbound`. If checking fails, only a checker-confirmed missing
+binding at that exact source occurrence can return `Unbound`.
+
+Completion reads the entire admitted lookup scope for the position, including
+unused declarations. The checker applies its normal visibility, shadowing,
+ambiguity and profile rules. A qualified name uses the checker's winner,
+ambiguity and eligibility rules for each full member spelling and lookup
+kind. An authored or directly inherited profile reports its resolved
+header identity. A checker-derived model body considers the actual admitted
+headers whose layer requirement closure supplies its effective model
+family, including a temporal header when it supplies that family. The
+checker uses that effective family for candidate admission. The receipt
+records the resolved context, including its effective family and provider.
+Several distinct admitted contexts return `AmbiguousPositionProfiles`
+naming each context. A profile-independent namespace is queryable only
+where the checker supplies its admitted view.
+
+Each proposal carries its admitted spelling, its declaration identity,
+its owning declaration's identity and its resolved type. A callable's
+resolved type contains the ordered parameter types and its result type.
+Proposals are ordered by spelling and declaration identity. The
+`CompletionAnswer` also carries the exact replacement span in the original
+source. A full qualified spelling replaces its whole authored name. An
+admitted insertion point uses a zero-width span. An admitted scope with
+no proposals carries an empty candidate list. Navigation and completion
+use the same identity for the same declared binding. A checked graph
+occurrence carries its original node, role and ordinal. A transparent
+source alias carries its admitted source and declaration row identity. An
+enum case or union member carries its owning declaration and admitted
+nominal member identity. Each of these identities keeps its original token
+and resolved type without adding a graph occurrence.
+
+Recovering syntax or an unavailable semantic view returns `NoCheckedView`
+with the diagnostics for that snapshot, if present. A prior checker refusal,
+limit or fault retains its original `FrontEndFailure`. Completion requires
+a fully admitted view with settled identities and types. A cancelled query
+preserves the original cancellation cause. A query whose output owner
+denies a charge returns `OutputLimit` with the original
+`OutputAdmissionFailure` and its request point under FR-255. These stopped
+queries expose no partial navigation or completion payload. Analysis
+continues to return diagnostics and outline symbols.
 
 Formatting reaches the same `fsl_cst::format::format_with_limits` function
 as the Driver's format operation, then checks original and candidate with
@@ -185,6 +259,9 @@ and comments intact, and a second format makes no edits.
 | Same-document stale receipt and sealed format application | FSpec FR-303-AC-3, FR-001-AC-12 | `authoring_lifecycle::one_host_lifecycle_drives_the_registered_authoring_boundary` |
 | Located checker failures and preserved typed stops | FSpec FR-303-AC-2 | `authoring_lifecycle`, `error_producer_inputs::real_editor_requests_reach_revision_profile_and_cancellation_producers` |
 | Semantic formatting round trip and idempotence | FSpec FR-303-AC-1, FR-003-AC-9 | `authoring_lifecycle`, `complete_editor`, `formatter_identity` |
+| Exact checked definition and reference spans, unbound and stale outcomes | FSpec FR-303-AC-4, FSpec TC-223 | `authoring_lifecycle` |
+| Complete checked scope, resolved types and owners, profile prohibitions and stale outcomes | FSpec FR-303-AC-5, FSpec TC-223 | `authoring_lifecycle` |
+| Query output limits and original cancellation | FR-255-AC-72, FSpec FR-303-AC-4/5 | `authoring_lifecycle::one_host_lifecycle_drives_the_registered_authoring_boundary` |
 
 ## Acceptance Criteria
 
@@ -206,6 +283,7 @@ and comments intact, and a second format makes no edits.
 | FR-003-AC-14 | Every unit of the complete-grammar corpus formats; for each, formatting the output again gives identical bytes, the output's significant token sequence equals the input's, and the output parses to the same production tree. | Test (TC-2784) |
 | FR-003-AC-15 | Formatting `function f using v(): Boolean pure { let o: Option < Int[0,9] > = none in present(o) }` prints `let o: Option<Int[0, 9]> = none in present(o)`; formatting `function g using v(x: Option<Int[0,9]>): Option<Int[0,9]>pure { x }` prints `g using v(x: Option<Int[0, 9]>): Option<Int[0, 9]> pure {`; formatting `function d using v(x: Decimal[0,9;0,2;exact]): Boolean pure { true }` prints `x: Decimal[0, 9; 0, 2; exact]` on one line; formatting a protocol `finish Closed as (r: Boolean){ true };` prints `finish Closed as (r: Boolean) {`. | Test (TC-2783) |
 | FR-003-AC-16 | Formatting a unit whose clause body is `self = M::Server#"s1" or self = V::Server#"s2"` prints `M::Server#"s1"` and `V::Server#"s2"` with no space on either side of `#`; formatting the output again gives identical bytes, and the output's significant token sequence equals the input's. | Test (TC-2954) |
+| FR-003-AC-17 | The bounded cancellable formatter returns the same bytes as existing formatting on the same clean CST and limit. When the caller's handle stops before or during traversal the formatter preserves that cause and returns no text. | Test (TC-404) |
 
 ## Dependencies
 
