@@ -1472,6 +1472,11 @@ impl TypeNames for UnitNames<'_> {
         });
     }
 
+    fn observe_object_type(&self, name: &fsl_forms::NameForm, object: Option<&EffectiveId>) {
+        let Some((query, _)) = self.authoring else { return };
+        query.reference_type(name, object, self.spellings, self.unit);
+    }
+
     fn observe_missing_type(&self, name: &fsl_forms::NameForm) {
         if let Some((query, _)) = self.authoring {
             query.unbound(name.span);
@@ -3810,6 +3815,11 @@ fn resolve_source_object_members(
             object_sources.get(object_index).and_then(Option::as_ref)
                 .is_none_or(|source| source == query.source().reference())
         );
+        if let Some(query) = authoring {
+            query.definition_with(object.name.span, || {
+                super::authoring::Target::ModelObject(key.clone())
+            });
+        }
         let object_name = declaration.name().to_owned();
         let supertypes = declaration.supertypes().to_vec();
         let owner_key = models.iter().find_map(|model| {
@@ -3830,7 +3840,8 @@ fn resolve_source_object_members(
                     .then(|| object_type.key.clone())
                 })
         });
-        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name));
+        let object_names = names.in_unit(spellings, source_owners.get(&object.name.name))
+            .with_authoring(authoring, unit);
         let mut fields = Vec::new();
         for member in &object.members {
             let ObjectMemberForm::Field(field) = member else {
@@ -3845,7 +3856,9 @@ fn resolve_source_object_members(
                 // the value type environment.
                 continue;
             };
-            match resolve_form(&object_names, &field.type_form) {
+            let resolved = resolve_form(&object_names, &field.type_form);
+            object_names.settle_type_site();
+            match resolved {
                 Ok(value_type) => {
                     if let Some(query) = authoring {
                         query.definition_with(field.name.span, || super::authoring::Target::ModelField(
@@ -3898,8 +3911,13 @@ fn resolve_source_object_members(
                     normalized_parameters.push((ValueTypeRef::Clock, Multiplicity::one()));
                     continue;
                 }
-                match resolve_form(&object_names, &parameter.value_type) {
+                let resolved = resolve_form(&object_names, &parameter.value_type);
+                object_names.settle_type_site();
+                match resolved {
                     Ok(value_type) => {
+                        if let Some(query) = authoring {
+                            query.operation_parameter(&key, &operation.name.name, parameters.len(), parameter.name.span);
+                        }
                         parameters.push((parameter.name.name.clone(), value_type.clone()));
                         normalized_parameters.push(source_member_type(&value_type));
                     }
@@ -5856,18 +5874,26 @@ impl PackageDeclarations {
         // of the unit's profile selections, as a `temporal` clause's does.
         for clause in &stage_0.unit.hyper_clauses {
             let using = clause.profile();
-            if !stage_0
+            let selected = stage_0
                 .selections
                 .profiles
                 .iter()
-                .any(|profile| profile.selection.alias == using.alias)
-            {
+                .find(|profile| profile.selection.alias == using.alias);
+            if selected.is_none() {
                 stage_0.errors.push(AssemblyError {
                     cause: AssemblyCause::UndeclaredAlias {
                         alias: using.alias.clone(),
                     },
                     span: using.span,
                 });
+            }
+            if let (Some(query), Some(selected), super::hyper_clause::HyperDeclaration::Relation(form)) =
+                (&stage_0.authoring, selected, clause)
+            {
+                let owner = stage_0.source_owners.get(&form.name.name).unwrap_or(&stage_0.source);
+                if query.source().reference() == owner {
+                    query.context(form.span, selected, true, &stage_0.selections.profiles);
+                }
             }
         }
         // FR-304: an `abstraction` declaration's `using` alias names one of
@@ -5935,8 +5961,28 @@ impl PackageDeclarations {
                         {
                             let selected_admission =
                                 LayerAdmission::new(layer, &predicates, selects_model);
-                            if selects_model && selected_admission.body_needs_model_family(function)
+                            let widens_body = selects_model
+                                && selected_admission.body_needs_model_family(function);
+                            if let (Some(query), Some(spans)) =
+                                (stage_0.authoring.as_ref(), function.spans())
                             {
+                                let own_source = stage_0
+                                    .source_owners
+                                    .get(&function.name)
+                                    .unwrap_or(&stage_0.source);
+                                if query.source().reference() == own_source {
+                                    let effective_body = widens_body
+                                        && spans.body.span(spans.body.root())
+                                            .is_some_and(|span| query.contains(span));
+                                    query.context(
+                                        spans.declaration,
+                                        profile,
+                                        effective_body,
+                                        &stage_0.selections.profiles,
+                                    );
+                                }
+                            }
+                            if widens_body {
                                 let model_admission = LayerAdmission::new(
                                     HeaderLayer::ModelComplete,
                                     &predicates,

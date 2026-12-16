@@ -13390,3 +13390,9 @@ origin	fsl-semantics-check	field	check::authoring::CheckedCompletion::resolved_t
 origin	fsl-semantics-check	field	check::authoring::CheckedCompletion::spelling
 origin	fsl-semantics-check	field	check::authoring::CompletionAnswer::candidates
 origin	fsl-semantics-check	field	check::authoring::CompletionAnswer::replacement
+# QSL-4854 named ruling 98363c94 retains FR-302 identity/reuse after retiring syntax queries.
+# fsl-cst/tests/it/cst_identity.rs and tests/it/complete_cst.rs drive the original identities and reuse map.
+origin	fsl-cst	reexport	NodeIdentity
+origin	fsl-cst	reexport	NodeIndex
+origin	fsl-cst	struct	cst::NodeIdentity
+origin	fsl-cst	struct	cst::NodeIndex

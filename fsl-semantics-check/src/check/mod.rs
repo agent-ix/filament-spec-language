@@ -96,7 +96,7 @@ mod assemble;
 mod authoring;
 pub use authoring::{
     AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
-    CheckedCompletion, CompletionAnswer, PositionProfile, ResolvedDeclarationType,
+    CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile, ResolvedDeclarationType,
 };
 mod call_target;
 mod capability;
@@ -2458,7 +2458,7 @@ impl SourceCheckedGraph {
         })?;
         let relations = graph.retract_step_relations();
         let lowered_relations = graph.step_relation_lowerings.clone();
-        finish_step_relations(&mut graph, relations, lowered_relations).map_err(|found| {
+        finish_step_relations(&mut graph, relations, lowered_relations, None).map_err(|found| {
             found
                 .into_iter()
                 .map(|refusal| match *refusal.cause {
@@ -2511,6 +2511,7 @@ fn finish_step_relations(
     graph: &mut SourceCheckedGraph,
     checked: Vec<hyper_clause::RelationDraft>,
     lowered: Vec<lowering::LoweredStepRelation>,
+    authoring: Option<&AuthoringObservation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     if checked.len() != lowered.len() {
         return Err(vec![SemanticCheckRefusal {
@@ -2594,6 +2595,13 @@ fn finish_step_relations(
                 .occurrences
                 .record(key.clone(), family::OccurrenceRole::Claim, location.clone());
         let occurrence = OccurrenceKey::new(claims::wire(key.clone()), claim_origin);
+        if let Some(query) = authoring {
+            query.with_state(|state| {
+                if state.charge(1, core::mem::size_of::<(Origin, OccurrenceKey)>()) {
+                    state.owners.insert(relation.typed_body.root().location().origin.clone(), occurrence.clone());
+                }
+            });
+        }
         let requirements = temporal_clause::claim_requirements(
             &relation.claim,
             None,

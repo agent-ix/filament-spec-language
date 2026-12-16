@@ -68,12 +68,30 @@ pub enum AuthoringDeclarationIdentity {
     ModelObject(EffectiveId),
     /// An admitted relationship owner without a source graph occurrence.
     ModelRelationship(DeclarationKey),
+    /// A binder admitted by a checked hyper claim, with no separate declaration occurrence.
+    HyperBinding {
+        /// The settled occurrence of the claim.
+        owner: OccurrenceKey,
+        /// The native declaration slot within that claim.
+        binding: HyperBindingSlot,
+    },
+}
+
+/// An authored slot in a checked hyper claim.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum HyperBindingSlot {
+    /// A trace quantifier in declaration order.
+    Trace(usize),
+    /// An object parameter in declaration order.
+    Parameter(usize),
+    /// A relation execution in declaration order.
+    Execution(usize),
 }
 
 /// The established semantic type or callable signature of an admitted name.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ResolvedDeclarationType {
-    /// The checked type node of a value, type or other typed name.
+    /// The checked type node of a value, or the checked domain of a trace role.
     SemanticType(NodeKey),
     /// The checker’s resolved value type where the graph has no corresponding type node.
     AdmittedValue(ValueType),
@@ -183,15 +201,31 @@ pub(crate) struct State {
     pub(crate) scope: Option<ScopeObservation>,
     pub(crate) type_site: Option<Span>,
     pub(crate) governing_layer: Option<crate::value::layer::HeaderLayer>,
-    profile: Option<PositionProfile>,
+    pub(crate) profile: Option<PositionProfile>,
     pub(crate) ambiguous: Vec<PositionProfile>,
     pub(crate) binders: BTreeMap<BinderSite, OccurrenceKey>,
+    pub(crate) binder_aliases: BTreeMap<BinderSite, BinderSite>,
+    pub(crate) readable_parameters: BTreeMap<ExpressionLocation, BTreeSet<usize>>,
+    pub(crate) owner_sites: BTreeMap<
+        filament_semantic_value::location::ExpressionOwner,
+        (
+            super::node_key::NodeRef,
+            ExpressionLocation,
+            super::family::OccurrenceRole,
+        ),
+    >,
+    pub(crate) owner_records: BTreeMap<filament_semantic_value::location::ExpressionOwner, usize>,
+    pub(crate) owners: BTreeMap<filament_semantic_value::location::ExpressionOwner, OccurrenceKey>,
+    pub(crate) hyper_bindings: BTreeMap<ExpressionLocation, BTreeMap<String, HyperRole>>,
+    pub(crate) hyper_domains: BTreeMap<(ExpressionLocation, HyperBindingSlot), NodeKey>,
+    pub(crate) hyper_token_spans: BTreeMap<(usize, usize), Span>,
+    operation_parameters: BTreeMap<(EffectiveId, String, usize), Span>,
     pub(crate) formal_tokens: BTreeMap<(usize, usize), Span>,
     pub(crate) record_field_tokens: BTreeMap<(usize, usize), Span>,
     pub(crate) dispatch_tokens: BTreeMap<(usize, usize), Span>,
     pub(crate) supplemental_dispatch: Vec<filament_checked::model::dispatch::DispatchOperation>,
     pub(crate) incomplete_dispatch: bool,
-    pub(crate) foreign_definitions: BTreeMap<(RawSourceRef, NodeKey), Span>,
+    pub(crate) foreign_definitions: BTreeMap<(RawSourceRef, NodeKey), (RawSourceRef, Span)>,
     pub(crate) alias_types: BTreeMap<usize, NodeKey>,
     pub(crate) predicates: BTreeSet<usize>,
     identifier_at_query: bool,
@@ -210,11 +244,13 @@ pub(crate) enum Target {
     EnumCase(NodeKey, NodeKey),
     UnionMember(NodeKey, usize),
     RecordField(RecordField),
+    ModelObject(EffectiveId),
     ModelField(FieldRef),
     ModelOperation(EffectiveId, String),
     RelationshipEnd(DeclarationKey, EndSide),
     TupleConstructor(NodeKey),
     Declaration(NodeKey),
+    HyperBinding(ExpressionLocation, HyperBindingSlot),
 }
 
 #[derive(Debug)]
@@ -229,6 +265,13 @@ pub(crate) struct CandidateObservation {
     pub(crate) spelling: String,
     pub(crate) target: Target,
     pub(crate) admitted_type: Option<ResolvedDeclarationType>,
+}
+
+#[derive(Debug)]
+pub(crate) struct HyperRole {
+    binding: HyperBindingSlot,
+    value_type: Option<ValueType>,
+    model: Option<String>,
 }
 
 impl AuthoringObservation {
@@ -257,12 +300,21 @@ impl AuthoringObservation {
                 profile: None,
                 ambiguous: Vec::new(),
                 binders: BTreeMap::new(),
+                binder_aliases: BTreeMap::new(),
+                readable_parameters: BTreeMap::new(),
+                owner_sites: BTreeMap::new(),
+                owner_records: BTreeMap::new(),
+                owners: BTreeMap::new(),
                 formal_tokens: BTreeMap::new(),
                 record_field_tokens: BTreeMap::new(),
                 dispatch_tokens: BTreeMap::new(),
                 supplemental_dispatch: Vec::new(),
                 incomplete_dispatch: false,
                 foreign_definitions: BTreeMap::new(),
+                hyper_bindings: BTreeMap::new(),
+                hyper_domains: BTreeMap::new(),
+                hyper_token_spans: BTreeMap::new(),
+                operation_parameters: BTreeMap::new(),
                 alias_types: BTreeMap::new(),
                 predicates: BTreeSet::new(),
                 identifier_at_query: false,
@@ -410,10 +462,11 @@ impl AuthoringObservation {
         });
     }
 
-    /// Keep a library's own token under the declaration settled by that library check.
+    /// Keep a settled library declaration's token from its actual declaring unit.
     pub fn imported_function_definition(
         &self,
         graph: &SourceCheckedGraph,
+        source: &RawSourceRef,
         index: usize,
         token: Span,
     ) {
@@ -421,10 +474,15 @@ impl AuthoringObservation {
             return;
         };
         self.with_state(|state| {
-            if state.charge(1, size_of::<((RawSourceRef, NodeKey), Span)>()) {
+            if state.charge(
+                1,
+                size_of::<((RawSourceRef, NodeKey), (RawSourceRef, Span))>()
+                    .saturating_add(source_label_bytes(graph.source()))
+                    .saturating_add(source_label_bytes(source)),
+            ) {
                 state
                     .foreign_definitions
-                    .insert((graph.source().clone(), node), token);
+                    .insert((graph.source().clone(), node), (source.clone(), token));
             }
         });
     }
@@ -481,6 +539,366 @@ impl AuthoringObservation {
         }
     }
 
+    pub(crate) fn protocol_scope(
+        &self,
+        body: &ExpressionLocation,
+        span: Span,
+        profile: &str,
+        bindings: impl Iterator<Item = (usize, BinderSite)>,
+    ) {
+        self.direct_context(span, profile, profile);
+        self.with_state(|state| {
+            let mut readable = BTreeSet::new();
+            for (slot, declaration) in bindings {
+                if !state.charge(
+                    1,
+                    size_of::<(BinderSite, BinderSite)>() + size_of::<usize>(),
+                ) {
+                    return;
+                }
+                readable.insert(slot);
+                state
+                    .binder_aliases
+                    .insert(binding_site(body, slot), declaration);
+            }
+            if state.charge(0, size_of::<(ExpressionLocation, BTreeSet<usize>)>()) {
+                state.readable_parameters.insert(body.clone(), readable);
+            }
+        });
+    }
+
+    pub(crate) fn direct_context(&self, span: Span, effective: &str, provider: &str) {
+        if self.contains(span) {
+            self.with_state(|state| {
+                state.governing_layer = crate::value::layer::HeaderLayer::from_identity(effective);
+                state.profile = state.scoped_profile(effective, provider);
+            });
+        }
+    }
+
+    pub(crate) fn readable_scope(
+        &self,
+        body: &ExpressionLocation,
+        slots: impl Iterator<Item = usize>,
+    ) {
+        self.with_state(|state| {
+            if !state.charge(1, size_of::<(ExpressionLocation, BTreeSet<usize>)>()) {
+                return;
+            }
+            let mut readable = BTreeSet::new();
+            for slot in slots {
+                if !state.charge(1, size_of::<usize>()) {
+                    return;
+                }
+                readable.insert(slot);
+            }
+            state.readable_parameters.insert(body.clone(), readable);
+        });
+    }
+
+    pub(crate) fn hyper_binding(
+        &self,
+        body: &ExpressionLocation,
+        token: &fsl_forms::DeclaredName,
+        binding: HyperBindingSlot,
+        value_type: Option<&ValueType>,
+        model: Option<&str>,
+    ) {
+        self.with_state(|state| {
+            if !state.charge(
+                1,
+                size_of::<(ExpressionLocation, String, HyperRole)>()
+                    .saturating_add(token.name.len())
+                    .saturating_add(model.map_or(0, str::len)),
+            ) {
+                return;
+            }
+            let value_type = match value_type {
+                Some(value_type) => {
+                    let Some(value_type) = state.copy_type(value_type) else {
+                        return;
+                    };
+                    Some(value_type)
+                }
+                None => None,
+            };
+            state
+                .hyper_bindings
+                .entry(body.clone())
+                .or_default()
+                .insert(
+                    token.name.clone(),
+                    HyperRole {
+                        binding,
+                        value_type,
+                        model: model.map(str::to_owned),
+                    },
+                );
+            if self.kind() == AuthoringQueryKind::Navigation
+                && state.charge(0, size_of::<(Target, Span)>())
+            {
+                state
+                    .definitions
+                    .insert(Target::HyperBinding(body.clone(), binding), token.span);
+            }
+        });
+    }
+
+    /// Keep the trace token of an actual indexed or step-label expression.
+    pub fn hyper_trace_token(&self, expression: Span, trace: Span) {
+        self.with_state(|state| {
+            if state.charge(1, size_of::<((usize, usize), Span)>()) {
+                state
+                    .hyper_token_spans
+                    .insert((expression.start, expression.end), trace);
+            }
+        });
+    }
+
+    pub(crate) fn hyper_trace_use(
+        &self,
+        owner: &ExpressionLocation,
+        trace: &str,
+        expression: Span,
+        model: Option<&str>,
+    ) {
+        let Some(span) = self
+            .with_state(|state| {
+                if !state.charge(1, 0) {
+                    return None;
+                }
+                state
+                    .hyper_token_spans
+                    .get(&(expression.start, expression.end))
+                    .copied()
+            })
+            .flatten()
+        else {
+            return;
+        };
+        self.hyper_role_use(owner, trace, span, model, false);
+    }
+
+    pub(crate) fn hyper_role_use(
+        &self,
+        owner: &ExpressionLocation,
+        selected: &str,
+        span: Span,
+        model: Option<&str>,
+        use_own_model: bool,
+    ) {
+        if self.kind() == AuthoringQueryKind::Completion && !self.contains(span) {
+            return;
+        }
+        self.with_state(|state| {
+            if !state.charge(1, 0) {
+                return;
+            }
+            let Some(bindings) = state.hyper_bindings.remove(owner) else {
+                return;
+            };
+            let Some(role) = bindings.get(selected) else {
+                state.hyper_bindings.insert(owner.clone(), bindings);
+                return;
+            };
+            let model = if use_own_model {
+                role.model.as_deref()
+            } else {
+                model
+            };
+            if self.kind() == AuthoringQueryKind::Navigation {
+                if state.charge(1, size_of::<(Span, Target)>()) {
+                    state
+                        .uses
+                        .push((span, Target::HyperBinding(owner.clone(), role.binding)));
+                }
+            } else if state.profile.is_some() && state.charge(1, size_of::<ScopeObservation>()) {
+                let mut candidates = Vec::new();
+                let namespace = std::mem::discriminant(&role.binding);
+                for (spelling, candidate) in &bindings {
+                    if !state.charge(1, 0) {
+                        break;
+                    }
+                    if std::mem::discriminant(&candidate.binding) != namespace
+                        || model.is_some_and(|model| candidate.model.as_deref() != Some(model))
+                    {
+                        continue;
+                    }
+                    let admitted_type = match &candidate.value_type {
+                        Some(value_type) => {
+                            let Some(value_type) = state.copy_type(value_type) else {
+                                break;
+                            };
+                            Some(ResolvedDeclarationType::AdmittedValue(value_type))
+                        }
+                        None => None,
+                    };
+                    if !state.charge(
+                        1,
+                        size_of::<CandidateObservation>().saturating_add(spelling.len()),
+                    ) {
+                        break;
+                    }
+                    candidates.push(CandidateObservation {
+                        spelling: spelling.clone(),
+                        target: Target::HyperBinding(owner.clone(), candidate.binding),
+                        admitted_type,
+                    });
+                }
+                state.scope = Some(ScopeObservation {
+                    region: span,
+                    replacement: span,
+                    candidates,
+                });
+            }
+            state.hyper_bindings.insert(owner.clone(), bindings);
+        });
+    }
+
+    pub(crate) fn hyper_parameter_use(
+        &self,
+        owner: &ExpressionLocation,
+        parameter: &str,
+        span: Span,
+    ) {
+        self.hyper_role_use(owner, parameter, span, None, true);
+    }
+
+    pub(crate) fn hyper_record_type(
+        &self,
+        owner: &ExpressionLocation,
+        name: &str,
+    ) -> Option<NodeKey> {
+        self.with_state(|state| {
+            if !state.charge(1, 0) {
+                return None;
+            }
+            match state
+                .hyper_bindings
+                .get(owner)?
+                .get(name)?
+                .value_type
+                .as_ref()?
+            {
+                ValueType::Composite(record) => Some(record.clone()),
+                _ => None,
+            }
+        })
+        .flatten()
+    }
+
+    pub(crate) fn reference_type(
+        &self,
+        name: &fsl_forms::NameForm,
+        object: Option<&EffectiveId>,
+        spellings: &super::model_spelling::ModelSpellings,
+        unit: Option<&RawSourceRef>,
+    ) {
+        if self.kind() == AuthoringQueryKind::Navigation {
+            if let Some(object) = object {
+                self.independent_context(name.span);
+                self.with_state(|state| {
+                    if !state.charge(1, size_of::<(Span, Target)>()) {
+                        return;
+                    }
+                    if let Some(object) = state.copy_object(object) {
+                        state.uses.push((name.span, Target::ModelObject(object)));
+                    }
+                });
+            } else {
+                self.unbound(name.span);
+            }
+            return;
+        }
+        if !self.contains(name.span) {
+            return;
+        }
+        self.with_state(|state| {
+            if !state.charge(1, size_of::<ScopeObservation>()) {
+                return;
+            }
+            let (alias, entries) = spellings.object_namespace(unit, &name.name);
+            let qualifier_bytes = if alias == super::source_model::ALIAS {
+                0
+            } else {
+                alias.len() + 2
+            };
+            let mut candidates = Vec::new();
+            for (member, object) in entries {
+                if !state.charge(1, 0) {
+                    return;
+                }
+                let Some(object) = object else { continue };
+                if !state.charge(
+                    0,
+                    size_of::<CandidateObservation>()
+                        .saturating_add(qualifier_bytes)
+                        .saturating_add(member.len()),
+                ) {
+                    return;
+                }
+                let Some(object) = state.copy_object(object) else {
+                    return;
+                };
+                candidates.push(CandidateObservation {
+                    spelling: super::source_model::qualified(alias, member),
+                    target: Target::ModelObject(object),
+                    admitted_type: None,
+                });
+            }
+            state.type_site = None;
+            state.scope = Some(ScopeObservation {
+                region: name.span,
+                replacement: name.span,
+                candidates,
+            });
+            state.independent_profile();
+        });
+    }
+
+    pub(crate) fn operation_parameter(
+        &self,
+        owner: &EffectiveId,
+        member: &str,
+        index: usize,
+        span: Span,
+    ) {
+        if self.kind() == AuthoringQueryKind::Navigation {
+            self.with_state(|state| {
+                if state.charge(
+                    1,
+                    size_of::<((EffectiveId, String, usize), Span)>().saturating_add(member.len()),
+                ) {
+                    state
+                        .operation_parameters
+                        .insert((owner.clone(), member.to_owned(), index), span);
+                }
+            });
+        }
+    }
+
+    pub(crate) fn relation_parameter(
+        &self,
+        site: BinderSite,
+        owner: &EffectiveId,
+        member: &str,
+        index: usize,
+    ) {
+        if self.kind() == AuthoringQueryKind::Navigation {
+            self.with_state(|state| {
+                if state.charge(1, size_of::<(Target, Span)>().saturating_add(member.len())) {
+                    if let Some(span) = state
+                        .operation_parameters
+                        .get(&(owner.clone(), member.to_owned(), index))
+                        .copied()
+                    {
+                        state.definitions.insert(Target::Binder(site), span);
+                    }
+                }
+            });
+        }
+    }
+
     pub(crate) fn context(
         &self,
         span: Span,
@@ -506,6 +924,12 @@ impl AuthoringObservation {
             state.profile = None;
             state.ambiguous.clear();
             if !derived {
+                state.profile = state.scoped_profile(governing, selected);
+                return;
+            }
+            if HeaderLayer::from_identity(selected)
+                .is_some_and(|layer| includes_layer(layer, HeaderLayer::ModelComplete))
+            {
                 state.profile = state.scoped_profile(governing, selected);
                 return;
             }
@@ -663,6 +1087,7 @@ impl AuthoringObservation {
                         | Target::EnumCase(_, _)
                         | Target::UnionMember(_, _)
                         | Target::RecordField(_)
+                        | Target::ModelObject(_)
                         | Target::ModelField(_)
                         | Target::ModelOperation(_, _)
                         | Target::Declaration(_)
@@ -679,29 +1104,55 @@ impl AuthoringObservation {
             });
         };
         state.profile.as_ref()?;
-        if !state.charge(1, size_of::<SourceRegion>()) {
+        let target = state.canonical_target(&target).into_owned();
+        let resolved = resolve_target(state, graph, &target, false)?;
+        let definition = match &target {
+            Target::Imported(owner, node) => {
+                if !state.charge(1, source_label_bytes(owner)) {
+                    return None;
+                }
+                let key = (owner.clone(), node.clone());
+                let (owner, span) = state.foreign_definitions.get(&key)?;
+                let reserved = size_of::<SourceRegion>().saturating_add(source_label_bytes(owner));
+                let span = *span;
+                if !state.charge(1, reserved) {
+                    return None;
+                }
+                source_region(&state.foreign_definitions.get(&key)?.0, span)?
+            }
+            _ => {
+                if !state.charge(
+                    1,
+                    size_of::<SourceRegion>().saturating_add(source_label_bytes(source)),
+                ) {
+                    return None;
+                }
+                source_region(source, *state.definitions.get(&target)?)?
+            }
+        };
+        let mut references = Vec::new();
+        let mut reference_count = 0usize;
+        for index in 0..state.uses.len() {
+            if !state.charge(1, 0) {
+                return None;
+            }
+            if state.same_binding(&state.uses[index].1, &target) {
+                reference_count = reference_count.saturating_add(1);
+            }
+        }
+        if !state.charge(0, reference_count.saturating_mul(size_of::<SourceRegion>()))
+            || references.try_reserve_exact(reference_count).is_err()
+        {
             return None;
         }
-        let resolved = resolve_target(state, graph, &target, false)?;
-        let (owner, span) = match &target {
-            Target::Imported(owner, node) => (
-                owner,
-                *state
-                    .foreign_definitions
-                    .get(&(owner.clone(), node.clone()))?,
-            ),
-            _ => (source, *state.definitions.get(&target)?),
-        };
-        let definition = source_region(owner, span)?;
-        let mut references = Vec::new();
         for index in 0..state.uses.len() {
             if !state.charge(1, 0) {
                 return None;
             }
             let (span, found) = &state.uses[index];
-            if found == &target {
+            if state.same_binding(found, &target) {
                 let span = *span;
-                if !state.charge(1, size_of::<SourceRegion>()) {
+                if !state.charge(1, source_label_bytes(source)) {
                     return None;
                 }
                 references.push(source_region(source, span)?);
@@ -727,15 +1178,22 @@ impl AuthoringObservation {
         state.profile.as_ref()?;
         let scope = state.scope.take()?;
         let mut candidates = Vec::new();
+        let count = scope.candidates.len();
+        if !state.charge(0, count.saturating_mul(size_of::<CheckedCompletion>()))
+            || candidates.try_reserve_exact(count).is_err()
+        {
+            return None;
+        }
         for CandidateObservation {
             spelling,
             target,
             admitted_type,
         } in scope.candidates
         {
-            if !state.charge(1, size_of::<CheckedCompletion>()) {
+            if !state.charge(1, 0) {
                 return None;
             }
+            let target = state.canonical_target(&target).into_owned();
             let resolved = resolve_target(state, graph, &target, admitted_type.is_none())?;
             candidates.push(CheckedCompletion {
                 spelling,
@@ -770,6 +1228,13 @@ fn source_region(source: &RawSourceRef, span: Span) -> Option<SourceRegion> {
         u64::try_from(span.end).ok()?,
     )
     .ok()
+}
+
+fn source_label_bytes(source: &RawSourceRef) -> usize {
+    source
+        .authority()
+        .len()
+        .saturating_add(source.identity().len())
 }
 
 struct Resolved {
@@ -816,6 +1281,17 @@ fn resolve_target(
         Target::Binder(site) => {
             use super::family::OccurrenceRole;
             let key = state.binders.get(site)?;
+            if let Some(owner) = state.owners.get(&site.binder.origin) {
+                let ty = graph
+                    .semantic_graph()
+                    .node(key.node().clone())?
+                    .semantic_type()?;
+                return Some(Resolved {
+                    declaration: Checked(key.clone()),
+                    owner: Checked(owner.clone()),
+                    resolved_type: Some(SemanticType(ty)),
+                });
+            }
             let (owner, role) = match &site.binder.origin {
                 filament_semantic_value::location::ExpressionOwner::Body { index, .. }
                 | filament_semantic_value::location::ExpressionOwner::Measure { index, .. } => (
@@ -918,6 +1394,37 @@ fn resolve_target(
             model_object_owner(state, graph, &field.owner)?,
             None,
         ),
+        Target::ModelObject(object) => {
+            let owner = model_object_owner(state, graph, object)?;
+            let resolved_type = if materialize_type {
+                Some(ResolvedDeclarationType::AdmittedValue(
+                    ValueType::Reference(state.copy_object(object)?),
+                ))
+            } else {
+                None
+            };
+            (owner.clone(), owner, resolved_type)
+        }
+        Target::HyperBinding(body, binding) => {
+            let owner = state.owners.get(&body.origin)?.clone();
+            let resolved_type = materialize_type
+                .then(|| {
+                    state
+                        .hyper_domains
+                        .get(&(body.clone(), *binding))
+                        .cloned()
+                        .map(SemanticType)
+                })
+                .flatten();
+            (
+                AuthoringDeclarationIdentity::HyperBinding {
+                    owner: owner.clone(),
+                    binding: *binding,
+                },
+                Checked(owner),
+                resolved_type,
+            )
+        }
         Target::ModelOperation(object, member) => (
             AuthoringDeclarationIdentity::ModelOperation {
                 owner: object.clone(),
@@ -1125,6 +1632,28 @@ fn callable(
 }
 
 impl State {
+    pub(crate) fn copy_source_label(&mut self, source: &RawSourceRef) -> Option<RawSourceRef> {
+        self.charge(1, source_label_bytes(source))
+            .then(|| source.clone())
+    }
+
+    fn same_binding(&self, observed: &Target, selected: &Target) -> bool {
+        if let (Target::Binder(observed), Target::Binder(selected)) = (observed, selected) {
+            self.binder_aliases.get(observed).unwrap_or(observed) == selected
+        } else {
+            observed == selected
+        }
+    }
+
+    fn canonical_target<'a>(&'a self, target: &'a Target) -> std::borrow::Cow<'a, Target> {
+        if let Target::Binder(site) = target {
+            if let Some(canonical) = self.binder_aliases.get(site) {
+                return std::borrow::Cow::Owned(Target::Binder(canonical.clone()));
+            }
+        }
+        std::borrow::Cow::Borrowed(target)
+    }
+
     fn scoped_profile(&mut self, effective: &str, provider: &str) -> Option<PositionProfile> {
         self.charge(
             1,

@@ -139,8 +139,12 @@ with a fresh cancellation handle.
 The higher `complete` authoring boundary serves FSpec FR-302 and FR-303
 without changing the layer-1 formatter's responsibility. It has one
 document owner, immutable retained requests, sealed answers and typed
-`Current`/`Stale` receipts. Every answer, including a refusal or cancellation,
-retains the full requested source, opaque revision and profile binding.
+`Current`/`Stale` receipts. Every answer carries its requested source and opaque
+revision. Analysis and formatting also retain their explicit requested profile,
+including on refusal and cancellation. The position receipt carries the
+checker’s scoped profile or `Independent` when the checker establishes that
+context. An early refusal, unavailable view or ambiguous context may leave
+the position profile absent.
 Opening the same labels again and editing A to B to A issue distinct
 revision identities; neither labels nor content equality establish freshness.
 

@@ -10,7 +10,7 @@ relationships:
 
 ## Description
 
-Verify `fsl_command::command::check_outcome` and the `missing_import` message. Scope: FR-866-AC-1 to FR-866-AC-4 and FR-866-AC-7.
+Verify `fsl_command::command::check_outcome` and the `missing_import` message. Scope: FR-866-AC-1 to FR-866-AC-4, FR-866-AC-7, and FR-866-AC-11.
 
 ## Test Procedure
 
@@ -30,4 +30,8 @@ Verify `fsl_command::command::check_outcome` and the `missing_import` message. S
 - Step 5: the `Eligible` check succeeds at S4 with no diagnostic; both checks at `N` succeed at S4; at `N - 1` the document is `incomplete`, `last_stage` `null`, one `resource_exhausted` diagnostic naming `dependent_bytes` and `N - 1`, never success.
 - Step 6: the same source and dependency bytes give the same encoded outcome. A configured overlay supplies the exact bytes and matching source path. A refused overlay byte count keeps the same bound, an unconfigured overlay cannot fill a selection, and cancellation preserves the original cause with no success.
 
-Test: `fsl-command/tests/it/check_imports_root.rs`.
+Steps 1–5 use the existing import and compile controls in
+`fsl-command/tests/it/check_imports_root.rs` and `fsl-command/tests/it/check_imports.rs`.
+Step 6 uses
+`fsl-command/tests/it/check_imports.rs::in_memory_check_uses_configured_paths_limits_and_cancellation`
+with `#[trace("TC-2457", "FR-866-AC-11")]`.

@@ -94,7 +94,7 @@ mod position_tests {
     use std::sync::OnceLock;
 
     #[test]
-    #[trace("FSpec-TC-223", "FR-255-AC-72")]
+    #[trace("FSpec-TC-223")]
     fn authoring_projection_returns_only_the_original_cancellation() {
         let source = b"language \"ix:native\" edition \"1-draft\"; profile v=\"filament.value.complete/v1\"; function f using v(x: Boolean): Boolean pure { x and x }";
         for cause in [CancelCause::Requested, CancelCause::Deadline] {

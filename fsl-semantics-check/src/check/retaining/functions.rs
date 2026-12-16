@@ -177,23 +177,6 @@ pub(in crate::check) fn check(
             function: function.name.clone(),
             index,
         });
-        if let (Some(query), Some(spans), Some(selection)) = (
-            scope.authoring.as_ref(),
-            function.spans(),
-            function_selections.get(&index),
-        ) {
-            let derived = model_function_bodies.get(index).copied().unwrap_or(false)
-                && spans
-                    .body
-                    .span(spans.body.root())
-                    .is_some_and(|span| query.contains(span));
-            query.context(
-                spans.declaration,
-                selection,
-                derived,
-                &unit.profile_selections,
-            );
-        }
         let declarations = family::ValueDeclarations {
             scope,
             signatures,

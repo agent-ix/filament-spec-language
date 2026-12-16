@@ -1144,6 +1144,53 @@ impl Checker<'_, '_> {
             self.input.scope,
             self.input.unit,
         ));
+        if let (Some(query), Some(profile), Some(root_span)) = (
+            self.input.scope.authoring.as_ref().filter(|query|
+                self.input.unit.is_none_or(|owner| owner == query.source().reference())
+            ),
+            self.profile,
+            form.spans.at(&[]),
+        ) {
+            if matches!(site.stage, ObligationStage::ProtocolActivation | ObligationStage::ProtocolCapture) {
+                let owner = protocol_location(&self.protocol.name.name, ProtocolSite::Declaration);
+                let activation = site.stage == ObligationStage::ProtocolActivation;
+                query.protocol_scope(
+                    declarations.location,
+                    root_span,
+                    profile,
+                    (0..site.bound.len())
+                        .filter(|slot| !activation || Some(*slot) != site.input)
+                        .map(|slot| {
+                            let source_slot = if activation { 1 - slot } else { slot };
+                            (slot, crate::check::authoring::binding_site(&owner, source_slot))
+                        }),
+                );
+            } else {
+                let template = site.template.and_then(|index| self.protocol.compensations.get(index));
+                let selected = template
+                    .and_then(|template| self.temporal.iter().find(|(alias, _)| *alias == template.using.alias))
+                    .map_or(profile, |(_, profile)| profile.identity());
+                query.direct_context(root_span, selected, selected);
+                let readable = (0..site.bound.len())
+                    .filter(|slot| !site.stage.bars_model_state() || Some(*slot) != site.input);
+                query.readable_scope(declarations.location, readable);
+                if let Some(template) = template {
+                    for declared in [
+                        &template.forward.name,
+                        &template.trigger.name,
+                        &template.retry.earlier.name,
+                        &template.retry.later.name,
+                        &template.recover.binder.name,
+                    ].into_iter().chain(template.registration_captures.iter()
+                        .chain(&template.activation_captures)
+                        .map(|capture| &capture.parameter.name))
+                    {
+                        if !query.admit_source_work() { break; }
+                        query.direct_context(declared.span, selected, selected);
+                    }
+                }
+            }
+        }
         let typed = type_named_body(
             form,
             &site.bound,
@@ -1371,6 +1418,8 @@ pub(super) fn type_named_body(
         ClauseKind::Invariant,
     )
     .with_cancel(input.cancel)
+    .with_source_owner(input.unit.cloned())
+    .with_authoring_spans(Some(&form.spans))
     .with_context(cx.reborrow(input.scope));
     if options.protocol_capture_definedness {
         typer = typer.with_protocol_capture_definedness();

@@ -16,7 +16,7 @@ pub use edit::{
 };
 pub use editor::{
     analyze_document, complete_document, format_document, navigate_document,
-    AuthoringDeclarationIdentity, AuthoringDocument, CheckedCompletion, CheckedSourceSpan,
+    AuthoringDeclarationIdentity, AuthoringDocument, CheckedCompletion, CheckedSourceSpan, HyperBindingSlot,
     CompletionAnswer, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
     DocumentRequest, DocumentResult, DocumentRevision, DocumentSnapshot, DocumentSymbol,
     FormatCorrespondence, FormatResponse, NavigationAnswer, PositionAnswer, PositionBinding,

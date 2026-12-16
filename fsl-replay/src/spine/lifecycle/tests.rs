@@ -59,7 +59,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile Complete = \"filament.protocol.finite-global/v1\";\n";
 
 #[test]
-#[trace("FSpec-TC-223", "FSpec-FR-303-AC-5", "FR-255-AC-72")]
+#[trace("FSpec-TC-223", "FSpec-FR-303-AC-5")]
 fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
     let types = format!("{HEADER}type Small = Int[0, 9]; function f using v(x: Small): Small pure {{ x }}");
     let (_, answer) = authoring_completion_preserves_check(
@@ -181,7 +181,7 @@ fn authoring_completion_preserves_check(
 }
 
 #[test]
-#[trace("FSpec-TC-223", "FR-255-AC-72")]
+#[trace("FSpec-TC-223")]
 fn authoring_capture_polls_the_original_cancel_without_starting_s3() {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::sync::{Arc, OnceLock};

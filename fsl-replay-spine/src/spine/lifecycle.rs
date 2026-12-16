@@ -3747,6 +3747,12 @@ fn authoring_member_tokens(cst: &fsl_cst::LosslessCst, observation: &AuthoringOb
             return;
         }
         let (record, field_kind) = match node.production() {
+            Production::IndexedRead | Production::StepLabel => {
+                if let Some(trace) = name(node) {
+                    observation.hyper_trace_token(node.span(), trace);
+                }
+                continue;
+            }
             Production::Postfix | Production::ScrutineePostfix | Production::HyperPostfix => {
                 authoring_dispatch_tokens(cst, node, observation);
                 continue;
@@ -3856,7 +3862,12 @@ fn authoring_function_tokens(
                 }
                 if token.kind() == fsl_cst::TokenKind::Identifier || token.spelling() == b"Text" {
                     if let Some(graph) = imported {
-                        observation.imported_function_definition(graph, index, token.span());
+                        observation.imported_function_definition(
+                            graph,
+                            unit.source().reference(),
+                            index,
+                            token.span(),
+                        );
                     } else {
                         observation.function_definition(index, token.span());
                     }

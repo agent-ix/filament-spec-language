@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Authoring observes the same active rows that the typer resolves against.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::mem::size_of;
 
 use filament_checked::node::NodeId;
-use filament_exact::{EffectiveId, Presence, ValueType};
+use filament_exact::{EffectiveId, NodeKey, Presence, ValueType};
 use filament_semantic_value::{
     declaration::{CompositeShape, FieldDeclaration},
     location::ExpressionOwner,
@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 use super::super::authoring::{
     binding_site, CandidateObservation, ResolvedDeclarationType, ScopeObservation, State, Target,
 };
-use super::super::call_target::{resolve_target, ResolvedTarget};
+use super::super::call_target::{resolve_with_import, ResolvedTarget};
 use super::super::family::Application;
 use super::super::{AuthoringObservation, AuthoringQueryKind};
 use super::{
@@ -88,7 +88,7 @@ impl<'a> Typer<'a> {
             return;
         }
         query.with_state(|state| {
-            if !state.ambiguous.is_empty() || state.governing_layer.is_none() {
+            if !state.ambiguous.is_empty() || state.profile.is_none() {
                 return;
             }
             if !state.charge(1, size_of::<ScopeObservation>()) {
@@ -114,6 +114,91 @@ impl<'a> Typer<'a> {
             }
             state.scope = Some(scope);
         });
+    }
+
+    pub(super) fn observe_hyper_root(&self, name: &NameForm, location: &Location) {
+        let Some(query) = self.authoring() else {
+            return;
+        };
+        if query.admit_source_work() {
+            let body = Location::root(location.origin.clone());
+            query.hyper_role_use(&body, &name.name, name.span, None, false);
+        }
+    }
+
+    pub(super) fn observe_finite_field(
+        &self,
+        trace: &NameForm,
+        field: &str,
+        span: Option<Span>,
+        location: &Location,
+    ) {
+        let Some(query) = self.authoring() else {
+            return;
+        };
+        self.observe_hyper_root(trace, location);
+        let record = query.hyper_record_type(&Location::root(location.origin.clone()), &trace.name);
+        let Some(record) = record else {
+            return;
+        };
+        if let Some(CompositeShape::Record(fields)) = self
+            .scope
+            .types()
+            .composite(record.clone())
+            .map(|declaration| declaration.shape())
+        {
+            self.observe_record_field(
+                span,
+                &filament_checked::node::RecordField::new(record, field),
+                &fields,
+            );
+        }
+    }
+
+    pub(super) fn observe_execution_field(
+        &self,
+        execution: &NameForm,
+        slot: usize,
+        span: Option<Span>,
+        location: &Location,
+    ) {
+        let Some(query) = self.authoring() else {
+            return;
+        };
+        self.observe_hyper_root(execution, location);
+        let Some(span) = span else {
+            return;
+        };
+        let body = Location::root(location.origin.clone());
+        if query.kind() == AuthoringQueryKind::Navigation {
+            query.record_use(span, || Target::Binder(binding_site(&body, slot)));
+        } else if query.contains(span) {
+            query.with_state(|state| {
+                let Some(fields) = self
+                    .hyper
+                    .as_ref()
+                    .and_then(|hyper| hyper.executions.get(&execution.name))
+                else {
+                    return;
+                };
+                if state.profile.is_none() || !state.charge(1, size_of::<ScopeObservation>()) {
+                    return;
+                }
+                let mut scope = ScopeObservation {
+                    region: span,
+                    replacement: span,
+                    candidates: Vec::new(),
+                };
+                for (name, (slot, _)) in fields {
+                    if !add_candidate(state, &mut scope, name, || {
+                        Target::Binder(binding_site(&body, *slot))
+                    }) {
+                        return;
+                    }
+                }
+                state.scope = Some(scope);
+            });
+        }
     }
 
     pub(super) fn observe_missing_record_field(&self, span: Option<Span>) {
@@ -528,15 +613,19 @@ impl<'a> Typer<'a> {
     pub(super) fn observe_application(
         &self,
         name: &NameForm,
-        target: impl FnOnce() -> Option<Target>,
+        target: impl FnOnce(&mut State) -> Option<Target>,
     ) {
         let Some(query) = self.authoring() else {
             return;
         };
         if query.kind() == AuthoringQueryKind::Navigation {
-            if let Some(target) = target() {
-                query.record_use(name.span, || target);
-            }
+            query.with_state(|state| {
+                if state.charge(1, size_of::<(Span, Target)>()) {
+                    if let Some(target) = target(state) {
+                        state.uses.push((name.span, target));
+                    }
+                }
+            });
         }
     }
 
@@ -573,7 +662,7 @@ impl<'a> Typer<'a> {
             return;
         }
         query.with_state(|state| {
-            if !state.ambiguous.is_empty() || state.governing_layer.is_none() {
+            if !state.ambiguous.is_empty() || state.profile.is_none() {
                 return;
             }
             if state
@@ -630,6 +719,18 @@ impl<'a> Typer<'a> {
         if !matches!(expression, ExprNode::Call { .. }) {
             for &index in self.local_names.values() {
                 let local = &self.locals[index];
+                if !state.charge(1, 0) {
+                    return;
+                }
+                if local.kind == LocalKind::Parameter
+                    && (state
+                        .readable_parameters
+                        .get(&local.location)
+                        .is_some_and(|readable| !readable.contains(&local.slot))
+                        || local.name.starts_with(' '))
+                {
+                    continue;
+                }
                 if !add_candidate(state, scope, &local.name, || authoring_binder(local)) {
                     return;
                 }
@@ -710,13 +811,13 @@ impl<'a> Typer<'a> {
         state: &mut State,
         scope: &mut ScopeObservation,
     ) {
-        let mut names = BTreeSet::new();
+        let mut names = BTreeMap::new();
         if let Some(members) = self.scope.index.enum_members.get(prefix) {
             for name in members.keys() {
-                if !state.charge(1, size_of::<&str>()) {
+                if !state.charge(1, size_of::<(&str, Option<&NodeKey>)>()) {
                     return;
                 }
-                names.insert(name.as_str());
+                names.insert(name.as_str(), None);
             }
         }
         for ty in self.source_scope().named_types(prefix) {
@@ -725,20 +826,41 @@ impl<'a> Typer<'a> {
                     super::super::sum_case::UnionRef::declared(self.scope.types(), node.clone())
                 {
                     for name in union.member_names() {
-                        if !state.charge(1, size_of::<&str>()) {
+                        if !state.charge(1, size_of::<(&str, Option<&NodeKey>)>()) {
                             return;
                         }
-                        names.insert(name);
+                        names.insert(name, None);
                     }
                 }
             }
         }
-        if let Some(import) = self.imported(prefix) {
-            for (name, _) in import.view.exports() {
-                if !state.charge(1, size_of::<&str>()) {
+        let (alias, suffix) = prefix
+            .split_once("::")
+            .map_or((prefix, None), |(alias, path)| (alias, Some(path)));
+        if let Some(import) = self.imported(alias) {
+            for (name, node) in import.view.exports() {
+                if !state.charge(1, 0) {
                     return;
                 }
-                names.insert(name);
+                let name = match suffix {
+                    Some(suffix) => {
+                        let Some(name) = name
+                            .strip_prefix(suffix)
+                            .and_then(|name| name.strip_prefix("::"))
+                        else {
+                            continue;
+                        };
+                        name
+                    }
+                    None => name,
+                };
+                if name.contains("::") {
+                    continue;
+                }
+                if !state.charge(1, size_of::<(&str, Option<&NodeKey>)>()) {
+                    return;
+                }
+                names.insert(name, Some(node));
             }
         }
         let arity = match expression {
@@ -748,7 +870,7 @@ impl<'a> Typer<'a> {
         if arity.is_some() && !state.admits(LayerForm::ValueConstruct) {
             return;
         }
-        for member in names {
+        for (member, exported) in names {
             if !state.charge(
                 1,
                 prefix.len().saturating_add(member.len()).saturating_add(2),
@@ -756,7 +878,13 @@ impl<'a> Typer<'a> {
                 return;
             }
             let spelling = format!("{prefix}::{member}");
-            let winner = resolve_target(self, &spelling, location, || Ok(()));
+            if arity.is_some() && Application::is_intrinsic(&spelling) {
+                continue;
+            }
+            let winner =
+                resolve_with_import(self, &spelling, location, Some(exported.is_some()), || {
+                    Ok(())
+                });
             let target = match winner {
                 Ok(ResolvedTarget::UnionMember(union))
                     if union.admit_shape(arity, location).is_ok() =>
@@ -764,9 +892,16 @@ impl<'a> Typer<'a> {
                     Some(union.authoring_target())
                 }
                 Ok(ResolvedTarget::Value(())) => match arity {
-                    Some(arity) => Application::resolve(self, &spelling, arity, None, location)
-                        .ok()
-                        .and_then(|application| application.authoring_target(self, &spelling)),
+                    Some(arity) => Application::resolve_with_import(
+                        self,
+                        &spelling,
+                        arity,
+                        None,
+                        location,
+                        Some(exported),
+                    )
+                    .ok()
+                    .and_then(|application| application.authoring_target(self, &spelling, state)),
                     None => {
                         let mut members = self.scope.enum_members_named(&spelling);
                         match (members.next(), members.next()) {

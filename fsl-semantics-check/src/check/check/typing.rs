@@ -2805,6 +2805,7 @@ impl<'a> Typer<'a> {
                 .and_then(|hyper| hyper.executions.get(&execution.name))
                 .and_then(|fields| fields.get(field))
             {
+                self.observe_execution_field(execution, *slot, *member_span, &location);
                 return Ok(Step::Typed(node(
                     NodeKind::Local(*slot),
                     value_type.clone(),
@@ -2819,11 +2820,18 @@ impl<'a> Typer<'a> {
                 .and_then(|hyper| hyper.finite_traces.get(&execution.name))
                 .and_then(|fields| fields.get(field))
             {
+                self.observe_finite_field(execution, field, *member_span, &location);
                 return Ok(Step::Typed(node(
                     NodeKind::Local(*slot),
                     value_type.clone(),
                     &location,
                 )));
+            }
+            if self.scope.authoring.is_some() && self.hyper.as_ref().is_some_and(|hyper|
+                hyper.finite_traces.contains_key(&execution.name)
+                    || hyper.executions.contains_key(&execution.name))
+            {
+                self.observe_missing_record_field(*member_span);
             }
         }
         if let ExprNode::Deref(reference) = operand.node() {
@@ -3032,10 +3040,10 @@ impl<'a> Typer<'a> {
                     ResolvedTarget::Value(application) => Callee::Value(application),
                 };
                 if self.scope.authoring.is_some() {
-                    self.observe_application(name, || match &application {
+                    self.observe_application(name, |state| match &application {
                         Callee::Union(member) => Some(member.authoring_target()),
                         Callee::Value(application) => {
-                            application.authoring_target(self, &name.name)
+                            application.authoring_target(self, &name.name, state)
                         }
                     });
                 }

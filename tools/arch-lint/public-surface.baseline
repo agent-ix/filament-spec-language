@@ -13126,3 +13126,9 @@ baseline	fsl-semantics-check	field	check::authoring::CheckedCompletion::resolved
 baseline	fsl-semantics-check	field	check::authoring::CheckedCompletion::spelling
 baseline	fsl-semantics-check	field	check::authoring::CompletionAnswer::candidates
 baseline	fsl-semantics-check	field	check::authoring::CompletionAnswer::replacement
+# QSL-4854 named ruling 98363c94 retains FR-302 identity/reuse after retiring syntax queries.
+# fsl-cst/tests/it/cst_identity.rs and tests/it/complete_cst.rs drive the original identities and reuse map.
+baseline	fsl-cst	reexport	NodeIdentity
+baseline	fsl-cst	reexport	NodeIndex
+baseline	fsl-cst	struct	cst::NodeIdentity
+baseline	fsl-cst	struct	cst::NodeIndex

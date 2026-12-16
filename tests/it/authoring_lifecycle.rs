@@ -6,8 +6,8 @@ use filament_spec_language::complete::{
     self, AuthoringDeclarationIdentity, AuthoringDocument, CheckedCompletion, CheckedSourceSpan,
     CompletionAnswer, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
     DocumentRequest, DocumentResult, DocumentRevision, DocumentSnapshot, FormatResponse,
-    NavigationAnswer, PositionAnswer, PositionBinding, PositionProfile, PositionResult,
-    ResolvedDeclarationType, SourceEdit,
+    HyperBindingSlot, NavigationAnswer, PositionAnswer, PositionBinding, PositionProfile,
+    PositionResult, ResolvedDeclarationType, SourceEdit,
 };
 use fsl_cst::SyntaxLimits;
 use fsl_foundation::{
@@ -32,6 +32,8 @@ const SECOND: &str = "filament.model.complete/v1";
 const TEMPORAL: &str = "filament.temporal.complete/v1";
 const STATE_CORE: &str = "filament.state.core/v1";
 const STATE_QUERIES: &str = "filament.state.queries/v1";
+const EVENT: &str = "filament.temporal.event-position.false-extension/v1";
+const PROTOCOL: &str = "filament.protocol.finite-global/v1";
 const HOST_PACKAGE: &str = "host/document";
 fn identity() -> SourceIdentity {
     SourceIdentity::new("host", "host:document")
@@ -400,10 +402,14 @@ fn one_host_lifecycle_drives_the_registered_authoring_boundary() {
 
     checked_scope_and_stale_receipts(&catalog);
     imported_checked_queries(&catalog);
+    a_multi_unit_import_keeps_its_declaring_source();
     qualified_completion_checks_each_member_and_owner(&catalog);
     aliases_and_enum_cases_keep_their_declaration_identity(&catalog);
     profile_governs_checked_queries(&catalog);
     derived_profile_governs_its_body(&catalog);
+    reference_type_completion_uses_the_object_namespace();
+    dedicated_checked_binders();
+    hyper_behaviour_and_execution_binders();
     record_selector_keeps_its_checked_owner(&catalog);
     checked_model_members_share_the_declaring_identity();
     imported_relationship_has_no_admitted_source_token();
@@ -820,6 +826,600 @@ fn imported_checked_queries(_catalog: &ProfileCatalog) {
     }
 }
 
+fn a_multi_unit_import_keeps_its_declaring_source() {
+    const LIBRARY: &str = "test/multi-authoring";
+    let primary = SuppliedLibrary {
+        identity: LIBRARY.into(),
+        source: SourceIdentity::new("library", "a-primary"),
+        path: "primary.native".into(),
+        bytes: text("function different using p(x: Boolean): Boolean pure { x }").into_bytes(),
+    };
+    let declaration =
+        text("// second source λ\r\nfunction choose using p(x: Boolean): Boolean pure { x }");
+    let secondary = SuppliedLibrary {
+        identity: LIBRARY.into(),
+        source: SourceIdentity::new("library", "b-secondary"),
+        path: "secondary.native".into(),
+        bytes: declaration.as_bytes().to_vec(),
+    };
+    let dependencies = DependencyInput::new([primary.clone()])
+        .unwrap()
+        .with_library_units(LIBRARY, vec![primary, secondary.clone()])
+        .unwrap();
+    let source = text("import \"test/multi-authoring\" as lib;\nfunction probe using p(x: Boolean): Boolean pure { lib::choose(x) }");
+    let owner = open(&source);
+    let request = position_inputs_with_dependencies(
+        &owner,
+        StageLimits::default(),
+        &Cancel::new(),
+        &dependencies,
+    );
+    let usage = span_in(&source, "lib::choose(x)", "lib::choose");
+    let (_, answer) = current_position(
+        &owner,
+        complete::navigate_document(&position(&request, usage.start)),
+    );
+    let NavigationAnswer::Bound {
+        definition,
+        references,
+        ..
+    } = answer
+    else {
+        panic!("the second unit export owns its definition: {answer:?}");
+    };
+    assert_eq!(definition.source.identity(), &secondary.source);
+    assert_eq!(definition.source.path(), secondary.path);
+    assert_source_span(
+        &definition,
+        &declaration,
+        span_in(&declaration, "function choose", "choose"),
+    );
+    let [reference] = references.as_slice() else {
+        panic!("exact requesting use: {references:?}");
+    };
+    assert_source_span(reference, &source, usage);
+}
+
+fn reference_type_completion_uses_the_object_namespace() {
+    use filament_exact::ValueType;
+
+    let source = text("type Scalar = Boolean; object Pivot { population pivots; } object Spare { population spares; }\nfunction probe using m(pivot: Reference<Pivot>): Boolean pure { let referenceCopy: Reference<Pivot> = pivot in true }");
+    let owner = open(&source);
+    let query = position_inputs(&owner, StageLimits::default(), &Cancel::new());
+    let use_span = span_in(&source, "Reference<Pivot>", "Pivot");
+    let (binding, answer) = current_position(
+        &owner,
+        complete::complete_document(&position(&query, use_span.start)),
+    );
+    assert_eq!(binding.profile, scoped(SECOND, SECOND));
+    assert_eq!(answer.replacement, use_span);
+    let [pivot, spare] = answer.candidates.as_slice() else {
+        panic!("only the object namespace is in scope: {answer:?}");
+    };
+    assert_eq!((&*pivot.spelling, &*spare.spelling), ("Pivot", "Spare"));
+    for row in [pivot, spare] {
+        assert_eq!(row.owner, row.declaration);
+        assert!(matches!(
+            row.resolved_type,
+            ResolvedDeclarationType::AdmittedValue(ValueType::Reference(_))
+        ));
+    }
+    let mut changed = source.clone();
+    changed.replace_range(
+        answer.replacement.start..answer.replacement.end,
+        &spare.spelling,
+    );
+    assert!(changed.contains("Reference<Spare>"));
+    let (_, navigation) = current_position(
+        &owner,
+        complete::navigate_document(&position(&query, use_span.start)),
+    );
+    let NavigationAnswer::Bound {
+        declaration,
+        definition,
+        references,
+    } = navigation
+    else {
+        panic!("the object use is bound: {navigation:?}");
+    };
+    assert_eq!(declaration, pivot.declaration);
+    assert_source_span(
+        &definition,
+        &source,
+        span_in(&source, "object Pivot", "Pivot"),
+    );
+    let [formal, local] = references.as_slice() else {
+        panic!("exact inner tokens of the formal type and local annotation: {references:?}");
+    };
+    assert_source_span(formal, &source, use_span);
+    let annotation = span_in(&source, "referenceCopy: Reference<Pivot>", "Pivot");
+    assert_source_span(local, &source, annotation);
+    let (_, local_answer) = current_position(
+        &owner,
+        complete::complete_document(&position(&query, annotation.start)),
+    );
+    assert_eq!(local_answer.replacement, annotation);
+    assert_eq!(local_answer.candidates, answer.candidates);
+}
+
+fn dedicated_checked_binders() {
+    let temporal = text(&format!("profile t=\"{EVENT}\"; temporal Watch using t over (signal: Boolean) clock \"events\" on origin {{ capture spare: Boolean = true; holds(signal and signal) }}"));
+    dedicated_boolean_binders(
+        &temporal,
+        EVENT,
+        "signal: Boolean",
+        "signal and signal",
+        ["signal", "spare"],
+    );
+    dedicated_refusal_and_revision(&temporal, "signal and signal", "signal", EVENT);
+    let shadowed = temporal.replace(
+        "signal and signal",
+        "if signal then (let signal: Boolean = spare in signal) else signal",
+    );
+    let owner = open(&shadowed);
+    let query = position_inputs(&owner, StageLimits::default(), &Cancel::new());
+    let local_use = span_in(&shadowed, "in signal", "signal");
+    let (_, rows) = current_completion(
+        &owner,
+        complete::complete_document(&position(&query, local_use.start)),
+    );
+    let [local, unused] = rows.as_slice() else {
+        panic!("the captured spare and the shadowing local: {rows:?}");
+    };
+    assert_eq!((&*local.spelling, &*unused.spelling), ("signal", "spare"));
+    assert!(matches!(
+        local.declaration,
+        AuthoringDeclarationIdentity::Checked(_)
+    ));
+    let (binding, answer) = current_position(
+        &owner,
+        complete::navigate_document(&position(&query, local_use.start)),
+    );
+    assert_eq!(binding.profile, scoped(EVENT, EVENT));
+    let NavigationAnswer::Bound {
+        declaration,
+        definition,
+        references,
+    } = answer
+    else {
+        panic!("the nested local keeps its own occurrence: {answer:?}");
+    };
+    assert_eq!(declaration, local.declaration);
+    assert_source_span(
+        &definition,
+        &shadowed,
+        span_in(&shadowed, "let signal:", "signal"),
+    );
+    let [reference] = references.as_slice() else {
+        panic!("only the nested reference: {references:?}");
+    };
+    assert_source_span(reference, &shadowed, local_use);
+    let (_, outer) = current_position(
+        &owner,
+        complete::navigate_document(&position(
+            &query,
+            span_in(&shadowed, "if signal", "signal").start,
+        )),
+    );
+    let NavigationAnswer::Bound {
+        declaration: outer,
+        definition,
+        references,
+    } = outer
+    else {
+        panic!("the formal remains bound outside the nested local: {outer:?}");
+    };
+    assert_ne!(outer, declaration);
+    assert_source_span(
+        &definition,
+        &shadowed,
+        span_in(&shadowed, "over (signal", "signal"),
+    );
+    let [condition, otherwise] = references.as_slice() else {
+        panic!("exactly the outer references: {references:?}");
+    };
+    assert_source_span(
+        condition,
+        &shadowed,
+        span_in(&shadowed, "if signal", "signal"),
+    );
+    assert_source_span(
+        otherwise,
+        &shadowed,
+        span_in(&shadowed, "else signal", "signal"),
+    );
+
+    let protocol = text(&format!("profile pp=\"{PROTOCOL}\"; object Actor {{ population actors; }} protocol Pipe using pp over (input: Boolean) on origin {{ role R on Actor; run sequence Main {{ }} finish End as (outcome: Boolean) {{ input and input }}; }}"));
+    dedicated_boolean_binders(
+        &protocol,
+        PROTOCOL,
+        "input: Boolean",
+        "input and input",
+        ["input", "outcome"],
+    );
+    dedicated_refusal_and_revision(&protocol, "input and input", "input", PROTOCOL);
+
+    let hyper = text(&format!("profile t=\"{EVENT}\"; record Frame {{ signal: Boolean; spare: Boolean; }} hyper Pair using t over traces in Frame bounded 2 forall trace a exists trace b {{ a.signal and a.signal }}"));
+    let owner = open(&hyper);
+    let query = position_inputs(&owner, StageLimits::default(), &Cancel::new());
+    let use_span = span_in(&hyper, "a.signal and a.signal", "a");
+    let (binding, answer) = current_position(
+        &owner,
+        complete::complete_document(&position(&query, use_span.start)),
+    );
+    assert_eq!(binding.profile, scoped(EVENT, EVENT));
+    let [a, b] = answer.candidates.as_slice() else {
+        panic!("two actual trace binders: {answer:?}");
+    };
+    let AuthoringDeclarationIdentity::HyperBinding {
+        owner: claim,
+        binding: HyperBindingSlot::Trace(0),
+    } = &a.declaration
+    else {
+        panic!("first admitted quantifier identity: {a:?}");
+    };
+    assert_eq!(
+        b.declaration,
+        AuthoringDeclarationIdentity::HyperBinding {
+            owner: claim.clone(),
+            binding: HyperBindingSlot::Trace(1)
+        }
+    );
+    assert_eq!((&*a.spelling, &*b.spelling), ("a", "b"));
+    assert_eq!(
+        a.owner,
+        AuthoringDeclarationIdentity::Checked(claim.clone())
+    );
+    assert_eq!(b.owner, a.owner);
+    assert_eq!(a.resolved_type, b.resolved_type);
+    assert!(matches!(
+        a.resolved_type,
+        ResolvedDeclarationType::AdmittedValue(filament_exact::ValueType::Composite(_))
+    ));
+    let (_, nav) = current_position(
+        &owner,
+        complete::navigate_document(&position(&query, use_span.start)),
+    );
+    let trace_start = hyper.find("trace a").unwrap() + "trace ".len();
+    assert_two_binder_references(
+        nav,
+        &hyper,
+        Span {
+            start: trace_start,
+            end: trace_start + 1,
+        },
+        "a.signal and a.signal",
+        "a",
+        &a.declaration,
+    );
+    let member = span_in(&hyper, "a.signal and a.signal", "signal");
+    let (_, fields) = current_completion(
+        &owner,
+        complete::complete_document(&position(&query, member.start)),
+    );
+    let [signal, spare] = fields.as_slice() else {
+        panic!("exact finite record fields: {fields:?}");
+    };
+    assert_eq!((&*signal.spelling, &*spare.spelling), ("signal", "spare"));
+    assert_eq!(signal.owner, spare.owner);
+    let boolean =
+        ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap());
+    assert_eq!(signal.resolved_type, boolean);
+    assert_eq!(spare.resolved_type, boolean);
+    let (_, field_navigation) = current_position(
+        &owner,
+        complete::navigate_document(&position(&query, member.start)),
+    );
+    assert_two_binder_references(
+        field_navigation,
+        &hyper,
+        span_in(&hyper, "signal: Boolean; spare", "signal"),
+        "a.signal and a.signal",
+        "signal",
+        &signal.declaration,
+    );
+    dedicated_refusal_and_revision(&hyper, "a.signal and a.signal", "signal", EVENT);
+}
+
+fn dedicated_refusal_and_revision(source: &str, expression: &str, spelling: &str, profile: &str) {
+    let mut owner = open(source);
+    let cancel = Cancel::new();
+    let catalog = ProfileCatalog::new([PROFILE, SECOND, profile]).unwrap();
+    let position_at = span_in(source, expression, spelling);
+    let query = position_inputs(&owner, StageLimits::default(), &cancel);
+    let request_at = position(&query, position_at.start);
+    let navigation = complete::navigate_document(&request_at);
+    let completion = complete::complete_document(&request_at);
+    let (binding, _) = current_completion(&owner, complete::complete_document(&request_at));
+    assert_eq!(binding.profile, scoped(profile, profile));
+    let revision_request = request(&owner, PROFILE, &catalog, StageLimits::default(), &cancel);
+    let revision = edit(
+        &mut owner,
+        &revision_request,
+        expression,
+        &expression.replacen(spelling, "missingName", 1),
+        &catalog,
+    );
+    stale_position(
+        owner.receive_position(navigation),
+        &binding,
+        &revision.revision,
+    );
+    stale_position(
+        owner.receive_position(completion),
+        &binding,
+        &revision.revision,
+    );
+
+    let original_cancel = Cancel::new();
+    let changed = position_inputs(&owner, StageLimits::default(), &original_cancel);
+    let changed = position(&changed, position_at.start);
+    let (binding, answer) = current_position(&owner, complete::navigate_document(&changed));
+    assert_eq!(binding.profile, scoped(profile, profile));
+    assert!(matches!(answer, NavigationAnswer::Unbound));
+    let (_, failure) = current_position_failure(&owner, complete::complete_document(&changed));
+    assert!(matches!(failure, DocumentFailure::Compiler(_)));
+    original_cancel.cancel(CancelCause::Requested);
+    let (_, failure) = current_position_failure(&owner, complete::navigate_document(&changed));
+    let DocumentFailure::Compiler(failure) = failure else {
+        panic!("original cancellation: {failure:?}");
+    };
+    assert!(matches!(
+        failure.as_ref(),
+        StageFailure::Cancelled(CancelCause::Requested)
+    ));
+}
+
+fn dedicated_boolean_binders(
+    source: &str,
+    profile: &str,
+    definition: &str,
+    expression: &str,
+    names: [&str; 2],
+) {
+    let owner = open(source);
+    let query = position_inputs(&owner, StageLimits::default(), &Cancel::new());
+    let usage = span_in(source, expression, names[0]);
+    let (binding, rows) = current_completion(
+        &owner,
+        complete::complete_document(&position(&query, usage.start)),
+    );
+    assert_eq!(binding.profile, scoped(profile, profile));
+    let [used, spare] = rows.as_slice() else {
+        panic!("exact dedicated scope: {rows:?}");
+    };
+    assert_eq!([used.spelling.as_str(), spare.spelling.as_str()], names);
+    let ty = ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap());
+    assert_eq!(used.resolved_type, ty);
+    assert_eq!(spare.resolved_type, ty);
+    assert_eq!(used.owner, spare.owner);
+    assert!(matches!(
+        used.owner,
+        AuthoringDeclarationIdentity::Checked(_)
+    ));
+    for offset in [usage.start, span_in(source, definition, names[0]).start] {
+        let (nav_binding, nav) = current_position(
+            &owner,
+            complete::navigate_document(&position(&query, offset)),
+        );
+        assert_eq!(nav_binding.profile, scoped(profile, profile));
+        assert_two_binder_references(
+            nav,
+            source,
+            span_in(source, definition, names[0]),
+            expression,
+            names[0],
+            &used.declaration,
+        );
+    }
+}
+
+fn hyper_behaviour_and_execution_binders() {
+    const INFINITE: &str = "filament.temporal.infinite-trace/v1";
+    let models = fsl_model_intake::package_input([include_bytes!(
+        "../../examples/config-version/model.semantic-ir.json"
+    )
+    .as_slice()])
+    .unwrap();
+    let cancel = Cancel::new();
+    let dependencies = DependencyInput::default();
+    let behaviour = text(&format!(
+        "profile t=\"{INFINITE}\"; model V = \"example/config-version\";
+         hyper Equal using t over behaviours (chosen: V::ConfigVersion, spare: V::ConfigVersion)
+           forall trace primaryTrace of V forall trace spareTrace of V
+           {{ always holds(chosen.versionNumber @ primaryTrace = chosen.versionNumber @ primaryTrace) }}"
+    ));
+    let owner = open(&behaviour);
+    let query = position_inputs_with_models(
+        &owner,
+        StageLimits::default(),
+        &cancel,
+        &dependencies,
+        &models,
+    );
+    let expression = "chosen.versionNumber @ primaryTrace = chosen.versionNumber @ primaryTrace";
+    for (spelling, definition, names, slot) in [
+        (
+            "chosen",
+            "chosen: V::",
+            ["chosen", "spare"],
+            HyperBindingSlot::Parameter(0),
+        ),
+        (
+            "primaryTrace",
+            "primaryTrace of V",
+            ["primaryTrace", "spareTrace"],
+            HyperBindingSlot::Trace(0),
+        ),
+    ] {
+        let offset = span_in(&behaviour, expression, spelling).start;
+        let (binding, rows) = current_completion(
+            &owner,
+            complete::complete_document(&position(&query, offset)),
+        );
+        assert_eq!(binding.profile, scoped(INFINITE, INFINITE));
+        let [used, unused] = rows.as_slice() else {
+            panic!("two checked role declarations: {rows:?}");
+        };
+        assert_eq!([used.spelling.as_str(), unused.spelling.as_str()], names);
+        let AuthoringDeclarationIdentity::HyperBinding {
+            owner: claim,
+            binding,
+        } = &used.declaration
+        else {
+            panic!("role has an authored claim identity: {used:?}");
+        };
+        assert_eq!(*binding, slot);
+        assert_eq!(
+            used.owner,
+            AuthoringDeclarationIdentity::Checked(claim.clone())
+        );
+        assert_eq!(unused.owner, used.owner);
+        assert_eq!(used.resolved_type, unused.resolved_type);
+        let definition = span_in(&behaviour, definition, spelling);
+        for position_at in [offset, definition.start] {
+            let (_, nav) = current_position(
+                &owner,
+                complete::navigate_document(&position(&query, position_at)),
+            );
+            assert_two_binder_references(
+                nav,
+                &behaviour,
+                definition,
+                expression,
+                spelling,
+                &used.declaration,
+            );
+        }
+    }
+
+    let relation = text(
+        "model V = \"example/config-version\";
+         relation Compare using m over
+            (left: V::ConfigVersion::attemptUpdate, right: V::ConfigVersion::attemptUpdate)
+            { left.result and left.result }",
+    );
+    let owner = open(&relation);
+    let query = position_inputs_with_models(
+        &owner,
+        StageLimits::default(),
+        &cancel,
+        &dependencies,
+        &models,
+    );
+    let expression = "left.result and left.result";
+    let role = span_in(&relation, expression, "left");
+    let (binding, rows) = current_completion(
+        &owner,
+        complete::complete_document(&position(&query, role.start)),
+    );
+    assert_eq!(binding.profile, scoped(SECOND, SECOND));
+    let [left, right] = rows.as_slice() else {
+        panic!("two checked execution roles: {rows:?}");
+    };
+    assert_eq!((&*left.spelling, &*right.spelling), ("left", "right"));
+    let AuthoringDeclarationIdentity::HyperBinding {
+        owner: claim,
+        binding: HyperBindingSlot::Execution(0),
+    } = &left.declaration
+    else {
+        panic!("an execution's own declaration belongs to its checked relation: {left:?}");
+    };
+    assert_eq!(
+        right.declaration,
+        AuthoringDeclarationIdentity::HyperBinding {
+            owner: claim.clone(),
+            binding: HyperBindingSlot::Execution(1)
+        }
+    );
+    assert_eq!(left.owner, right.owner);
+    assert_eq!(
+        left.owner,
+        AuthoringDeclarationIdentity::Checked(claim.clone())
+    );
+    assert_eq!(left.resolved_type, right.resolved_type);
+    let definition = span_in(&relation, "left: V::", "left");
+    for offset in [role.start, definition.start] {
+        let (_, nav) = current_position(
+            &owner,
+            complete::navigate_document(&position(&query, offset)),
+        );
+        assert_two_binder_references(
+            nav,
+            &relation,
+            definition,
+            expression,
+            "left",
+            &left.declaration,
+        );
+    }
+    let member = span_in(&relation, expression, "result");
+    let (_, fields) = current_completion(
+        &owner,
+        complete::complete_document(&position(&query, member.start)),
+    );
+    let [result, receiver] = fields.as_slice() else {
+        panic!("the admitted execution projects result and receiver: {fields:?}");
+    };
+    assert_eq!((&*result.spelling, &*receiver.spelling), ("result", "self"));
+    assert_eq!(result.owner, left.owner);
+    assert_eq!(receiver.owner, left.owner);
+    assert!(matches!(
+        result.declaration,
+        AuthoringDeclarationIdentity::Checked(_)
+    ));
+    assert_eq!(
+        result.resolved_type,
+        ResolvedDeclarationType::SemanticType(builtin_boolean_type_key(HOST_PACKAGE).unwrap())
+    );
+    let (_, failure) = current_position_failure(
+        &owner,
+        complete::navigate_document(&position(&query, member.start)),
+    );
+    // The selected model supplies the result type but no authored result name.
+    assert!(matches!(failure, DocumentFailure::NoCheckedView { .. }));
+}
+
+fn assert_two_binder_references(
+    answer: NavigationAnswer,
+    source: &str,
+    token: Span,
+    expression: &str,
+    spelling: &str,
+    expected: &AuthoringDeclarationIdentity,
+) {
+    let NavigationAnswer::Bound {
+        declaration,
+        definition,
+        references,
+    } = answer
+    else {
+        panic!("the checked binder is bound: {answer:?}");
+    };
+    assert_eq!(&declaration, expected);
+    assert_source_span(&definition, source, token);
+    let base = source.find(expression).unwrap();
+    let spans: Vec<_> = expression
+        .match_indices(spelling)
+        .filter(|(at, _)| {
+            (*at == 0 || !expression.as_bytes()[at - 1].is_ascii_alphanumeric())
+                && !expression
+                    .as_bytes()
+                    .get(at + spelling.len())
+                    .is_some_and(u8::is_ascii_alphanumeric)
+        })
+        .map(|(at, _)| Span {
+            start: base + at,
+            end: base + at + spelling.len(),
+        })
+        .collect();
+    assert_eq!(spans.len(), 2);
+    assert_eq!(references.len(), spans.len());
+    for (reference, span) in references.iter().zip(spans) {
+        assert_source_span(reference, source, span);
+    }
+}
+
 fn qualified_completion_checks_each_member_and_owner(_catalog: &ProfileCatalog) {
     const LIBRARY: &str = "test/overlapping-members";
     let library = text("record Payload { ok: Boolean; }\nfunction both using p(x: Boolean, n: Integer): Boolean pure { x }\nfunction inspect using p(x: Boolean, n: Integer): Boolean pure { x }\nfunction ineligible using p(x: Payload, n: Integer): Boolean pure { x.ok }");
@@ -1122,6 +1722,30 @@ fn derived_profile_governs_its_body(_catalog: &ProfileCatalog) {
     let source = format!("language \"ix:native\" edition \"1-draft\"; profile p=\"{PROFILE}\"; profile t=\"{TEMPORAL}\"; record Data {{ ready: Boolean; }}\nobject Pivot {{ population pivots; }}\nfunction read using p(r: Data): Boolean pure {{ r.ready }}\ninvariant Derive using t on Pivot at current {{ read(Data {{ ready: true }}) }}");
     let owner = open(&source);
     let cancel = Cancel::new();
+    let scalar = format!(
+        "language \"ix:native\" edition \"1-draft\";
+         profile p=\"{PROFILE}\"; profile m=\"{SECOND}\"; profile t=\"{TEMPORAL}\";
+         object Pivot {{ population pivots; }}
+         function keep using p(valueFlag: Boolean): Boolean pure {{ valueFlag }}
+         invariant Caller using t on Pivot at current {{ keep(true) }}"
+    );
+    let scalar_owner = open(&scalar);
+    let scalar_inputs = position_inputs(&scalar_owner, StageLimits::default(), &cancel);
+    let scalar_position = span_in(&scalar, "{ valueFlag }", "valueFlag").start;
+    let (binding, rows) = current_completion(
+        &scalar_owner,
+        complete::complete_document(&position(&scalar_inputs, scalar_position)),
+    );
+    assert_eq!(binding.profile, scoped(PROFILE, PROFILE));
+    let [formal] = rows.as_slice() else {
+        panic!("exact scalar helper scope: {rows:?}");
+    };
+    assert_eq!(formal.spelling, "valueFlag");
+    let (nav_binding, _) = current_position(
+        &scalar_owner,
+        complete::navigate_document(&position(&scalar_inputs, scalar_position)),
+    );
+    assert_eq!(nav_binding.profile, scoped(PROFILE, PROFILE));
     let query = position_inputs(&owner, StageLimits::default(), &cancel);
     let body = span_in(&source, "{ r.ready }", "r").start;
     let signature = span_in(&source, "r: Data", "Data").start;

@@ -2484,6 +2484,29 @@ impl<'a> Lowering<'a> {
             .collect();
         if let Some(query) = &self.scope.authoring {
             query.with_state(|state| {
+                for (body, (node, site, role)) in std::mem::take(&mut state.owner_sites) {
+                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                        return;
+                    }
+                    let node = match node {
+                        NodeRef::Admitted(key) => key,
+                        NodeRef::Pending(handle) => {
+                            let Some(key) = self.settled_placeholders.get(&handle) else { continue; };
+                            key.clone()
+                        }
+                    };
+                    if let Some(origin) = self.occurrences.first_origin(&node, role, |at| at == &site) {
+                        state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node, origin));
+                    }
+                }
+                for (body, index) in std::mem::take(&mut state.owner_records) {
+                    if !state.charge(1, core::mem::size_of::<(Origin, filament_semantic_value::provenance::OccurrenceKey)>()) {
+                        return;
+                    }
+                    let Some(record) = self.use_captures.records.get(index) else { continue; };
+                    let (Some(node), Some(origin)) = (record.node.admitted(), record.origin.clone()) else { continue; };
+                    state.owners.insert(body, filament_semantic_value::provenance::OccurrenceKey::new(node.clone(), origin));
+                }
                 for (binder, key) in &self.binders {
                     if !state.charge(
                         1,
@@ -2796,6 +2819,57 @@ impl<'a> Lowering<'a> {
             .record(frame, OccurrenceRole::Generated, location.clone());
         self.frame_origins.insert(key, origin.clone());
         Ok(origin)
+    }
+
+    fn authoring_bound_parameter(&self, declaration: BinderSite, site: &Location, node: &NodeKey) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            use filament_semantic_value::provenance::OccurrenceKey;
+            if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey)>()) {
+                return;
+            }
+            if let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) {
+                state.binders.insert(declaration, OccurrenceKey::new(node.clone(), origin));
+            }
+        });
+    }
+
+    fn authoring_owner_site(&self, body: &Location, site: &Location, node: &NodeRef, role: OccurrenceRole) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            if state.charge(1, core::mem::size_of::<(Origin, NodeRef, Location, OccurrenceRole)>()) {
+                state.owner_sites.insert(body.origin.clone(), (node.clone(), site.clone(), role));
+            }
+        });
+    }
+
+    fn authoring_formal(&self, site: &Location, slot: usize, node: &NodeKey, owner: usize) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            use filament_semantic_value::provenance::OccurrenceKey;
+            if !state.charge(1, core::mem::size_of::<(BinderSite, OccurrenceKey, Origin, usize)>()) {
+                return;
+            }
+            let Some(origin) = self.occurrences.first_origin(node, OccurrenceRole::Expression, |at| at == site) else { return; };
+            state.binders.insert(super::authoring::binding_site(site, slot), OccurrenceKey::new(node.clone(), origin));
+            state.owner_records.insert(site.origin.clone(), owner);
+        });
+    }
+
+    fn authoring_body(&self, body: &Location, owner: usize, formals: impl Iterator<Item = BinderSite>) {
+        let Some(query) = &self.scope.authoring else { return; };
+        query.with_state(|state| {
+            if !state.charge(1, core::mem::size_of::<(Origin, usize)>()) {
+                return;
+            }
+            state.owner_records.insert(body.origin.clone(), owner);
+            for (slot, declaration) in formals.enumerate() {
+                if !state.charge(1, core::mem::size_of::<(BinderSite, BinderSite)>()) {
+                    return;
+                }
+                state.binder_aliases.insert(super::authoring::binding_site(body, slot), declaration);
+            }
+        });
     }
 
     /// Record `key` as the parameter node of the binder at `site`: a

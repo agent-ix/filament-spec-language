@@ -171,6 +171,27 @@ fn check_conditions_into(
     cx: &mut CheckContext<'_, Scope>,
     refused: &mut Vec<SemanticCheckRefusal>,
 ) -> Result<(TypedConditions, u64), SemanticCheckRefusal> {
+    if let Some(query) = input.scope.authoring.as_ref().filter(|query|
+        input.unit.is_none_or(|owner| owner == query.source().reference())
+    ) {
+        let mut slot = 0;
+        let mut definition = |parameter: &fsl_forms::ParameterForm, site| {
+            if query.admit_source_work() {
+                let at = temporal_location(clause, site);
+                query.definition_with(parameter.name.span, || {
+                    crate::check::authoring::Target::Binder(crate::check::authoring::binding_site(&at, slot))
+                });
+            }
+            slot += 1;
+        };
+        definition(&form.over, TemporalSite::Over);
+        if let ActivationForm::Each { parameter, .. } = &form.activation {
+            definition(parameter, TemporalSite::Trigger);
+        }
+        for (index, capture) in form.captures.iter().enumerate() {
+            definition(&capture.parameter, TemporalSite::Capture(index));
+        }
+    }
     let mut nodes = input.nodes_used;
     let mut conditions = TypedConditions::default();
     let named = crate::check::check::NamedScope::of(input.models, input.scope, input.unit);
@@ -600,6 +621,8 @@ fn type_condition(
             ClauseKind::Invariant,
         )
         .with_cancel(input.cancel)
+        .with_source_owner(input.unit.cloned())
+        .with_authoring_spans(Some(&condition.spans))
         .with_context(cx.reborrow(input.scope))
         // FR-391: a `holds` atom and a guard are population positions.
         .with_named_populations(named.clone())

@@ -30,7 +30,7 @@ Scope: FR-003-AC-7, FR-003-AC-8, FR-003-AC-17.
    cancellation entry. Cancel the same handle before formatting and use a
    stop probe to cancel during formatting.
 
-Tag the test `#[trace("FR-003-AC-7", "FR-003-AC-8", "TC-404")]`.
+Tag the CST ownership and formatting controls `#[trace("FR-003-AC-7", "FR-003-AC-8", "TC-404")]`. For step 5, use `fsl-cst/src/format.rs::formatting_uses_the_original_cancellation_handle` with `#[trace("FR-003-AC-17", "TC-404")]`.
 
 ## Expected Results
 

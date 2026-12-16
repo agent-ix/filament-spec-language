@@ -769,6 +769,16 @@ impl Lowering<'_> {
     ) -> Result<Binder, SemanticCheckRefusal> {
         let semantic_type = self.binder_type(binder.value_type(), None, location)?;
         let parameter = self.parameter(binder.name(), level, semantic_type.clone(), location)?;
+        if self.scope.authoring.is_some() {
+            if let Some(protocol) = &self.active_protocol {
+                let declaration = protocol_location(protocol, ProtocolSite::Declaration);
+                self.authoring_bound_parameter(
+                    crate::check::authoring::binding_site(&declaration, slot),
+                    location,
+                    &parameter,
+                );
+            }
+        }
         // The checked key `parameter` just appended names the protocol node
         // that introduced this binder.
         if let Some(keys) = self
@@ -1123,6 +1133,14 @@ impl Lowering<'_> {
                 ],
             ),
         )?;
+        if self.scope.authoring.is_some() {
+            self.authoring_owner_site(location, location, &clause, OccurrenceRole::Declaration);
+            if let Some(expressions) = self.protocol_expression_binders.get(name) {
+                for expression in expressions {
+                    self.authoring_owner_site(expression.location(), location, &clause, OccurrenceRole::Declaration);
+                }
+            }
+        }
         self.protocol_members.insert(
             name.to_owned(),
             ProtocolMembers {
@@ -1303,6 +1321,9 @@ impl Lowering<'_> {
                     bindings,
                 ),
             )?;
+            if self.scope.authoring.is_some() {
+                self.authoring_owner_site(&location, &location, &key.clone().into(), OccurrenceRole::Declaration);
+            }
             roles.push((role.name().to_owned(), key));
         }
         Ok(roles)
@@ -1342,6 +1363,13 @@ impl Lowering<'_> {
             semantic_type.clone(),
             location,
         )?;
+        if self.scope.authoring.is_some() {
+            self.authoring_bound_parameter(
+                crate::check::authoring::binding_site(location, readable.len()),
+                location,
+                &parameter,
+            );
+        }
         let mut members = vec![
             member(
                 "population",
@@ -1559,6 +1587,7 @@ impl Lowering<'_> {
                 &binder_levels,
                 &mut binder_parameters,
                 &location,
+                (name, readable),
             )?;
             registration.push(TupleMember::Group(GroupTerm::new(vec![
                 member("binder", LeafTerm::reference_node(binder)),
@@ -1579,6 +1608,10 @@ impl Lowering<'_> {
             &mut binder_parameters,
             &location,
         )?;
+        self.authoring_compensation_body(
+            checked.guard().root().location(), &location, name, readable,
+            (&trigger_scope.0, &trigger_scope.1), &binder_levels,
+        );
         let guard = self.expression(
             checked.guard().root(),
             &mut Binders::new(
@@ -1619,6 +1652,7 @@ impl Lowering<'_> {
                 &binder_levels,
                 &mut binder_parameters,
                 &location,
+                (name, readable),
             )?;
             activation.push(TupleMember::Group(GroupTerm::new(vec![
                 member("binder", LeafTerm::reference_node(binder)),
@@ -1673,6 +1707,10 @@ impl Lowering<'_> {
             &mut binder_parameters,
             &location,
         )?;
+        self.authoring_compensation_body(
+            checked.retry().relation().root().location(), &location, name, readable,
+            (&retry_scope.0, &retry_scope.1), &binder_levels,
+        );
         let relation = self.expression(
             checked.retry().relation().root(),
             &mut Binders::new(
@@ -1718,6 +1756,10 @@ impl Lowering<'_> {
             &mut binder_parameters,
             &location,
         )?;
+        self.authoring_compensation_body(
+            recover.predicate().root().location(), &location, name, readable,
+            (&recovery_scope.0, &recovery_scope.1), &binder_levels,
+        );
         let predicate = self.expression(
             recover.predicate().root(),
             &mut Binders::new(
@@ -1752,6 +1794,31 @@ impl Lowering<'_> {
                 checked.temporal_profile().ok_or_else(unchecked)?,
             ),
         )?;
+        if let Some(query) = &self.scope.authoring {
+            let owner = NodeRef::from(key.clone());
+            self.authoring_owner_site(&location, &location, &owner, OccurrenceRole::Declaration);
+            let roots = [checked.guard().root(), checked.retry().relation().root(), recover.predicate().root()];
+            let captures = checked.registration_captures().iter().chain(checked.activation_captures().iter())
+                .filter_map(|index| protocol.checked.obligations.captures().get(*index))
+                .map(|capture| capture.initializer().root());
+            for root in roots.into_iter().chain(captures) {
+                if !query.admit_source_work() { break; }
+                self.authoring_owner_site(root.location(), &location, &owner, OccurrenceRole::Declaration);
+            }
+            for token in [&source.forward.name, &source.trigger.name, &source.retry.earlier.name,
+                &source.retry.later.name, &source.recover.binder.name]
+                .into_iter().chain(source.registration_captures.iter().chain(&source.activation_captures)
+                    .map(|capture| &capture.parameter.name))
+            {
+                if !query.admit_source_work() { break; }
+                let Some(level) = binder_levels.get(&token.name) else { continue; };
+                let Some((parameter, _)) = binder_parameters.get(&token.name) else { continue; };
+                let Some(parameter) = parameter.admitted() else { continue; };
+                let site = crate::check::authoring::binding_site(&location, *level);
+                self.authoring_bound_parameter(site.clone(), &location, parameter);
+                query.definition_with(token.span, || crate::check::authoring::Target::Binder(site));
+            }
+        }
         Ok(key)
     }
 
@@ -1765,17 +1832,55 @@ impl Lowering<'_> {
         levels: &BTreeMap<String, usize>,
         parameters: &mut BTreeMap<String, (NodeRef, NodeRef)>,
         location: &Location,
+        (protocol, roots): (&str, &[Binder]),
     ) -> Result<(LeafTerm, NodeRef), SemanticCheckRefusal> {
         let unchecked = || fault(location, KeyFault::UncheckedProtocolFact);
         let (names, mut scope) = self.compensation_scope(entries, levels, parameters, location)?;
         let binder = scope.pop().ok_or_else(unchecked)?;
         let (_, readable) = names.split_last().ok_or_else(unchecked)?;
         let slot_names = checked_slot_names(capture.slot_names(), readable, location)?;
+        self.authoring_compensation_body(
+            capture.initializer().root().location(), location, protocol, roots,
+            (readable, &scope), levels,
+        );
         let initializer = self.expression(
             capture.initializer().root(),
             &mut Binders::new(slot_names, &scope),
         )?;
         Ok((initializer, binder.parameter))
+    }
+
+    fn authoring_compensation_body(
+        &self,
+        body: &Location,
+        owner: &Location,
+        protocol: &str,
+        roots: &[Binder],
+        (names, scope): (&[String], &[Binder]),
+        levels: &BTreeMap<String, usize>,
+    ) {
+        use crate::check::authoring::binding_site;
+        let Some(query) = &self.scope.authoring else { return; };
+        let declaration = protocol_location(protocol, ProtocolSite::Declaration);
+        query.with_state(|state| {
+            for (name, binder) in names.iter().zip(scope) {
+                if !state.charge(1, core::mem::size_of::<(super::BinderSite, super::BinderSite)>()) {
+                    return;
+                }
+                let mut outer = None;
+                for root in roots {
+                    if !state.charge(1, 0) { return; }
+                    if root.parameter == binder.parameter {
+                        outer = Some(binding_site(&declaration, root.slot));
+                        break;
+                    }
+                }
+                let canonical = outer.or_else(|| levels.get(name).map(|level| binding_site(owner, *level)));
+                if let Some(canonical) = canonical {
+                    state.binder_aliases.insert(binding_site(body, binder.slot), canonical);
+                }
+            }
+        });
     }
 
     fn compensation_scope(
@@ -1969,6 +2074,11 @@ impl Lowering<'_> {
                     channel_members,
                 ),
             )?;
+            if let CheckedOrdering::Fifo(fifo) = channel.ordering() {
+                if self.scope.authoring.is_some() {
+                    self.authoring_owner_site(fifo.key().root().location(), &location, &key.clone().into(), OccurrenceRole::Declaration);
+                }
+            }
             channels.push(key.clone());
             named.push((channel.name().to_owned(), key.clone()));
             queues.push(self.queue_node(operations, channel, key, boolean.clone(), &location)?);
@@ -1999,6 +2109,10 @@ impl Lowering<'_> {
                 let key = fifo.key();
                 let parameter =
                     self.parameter(binder, readable.len(), carries.clone(), location)?;
+                if self.scope.authoring.is_some() {
+                    let site = super::super::authoring::binding_site(key.root().location(), 0);
+                    self.authoring_bound_parameter(site, location, &parameter);
+                }
                 let slot_names = [binder.to_owned()];
                 let mut binders = Binders::new(
                     &slot_names,

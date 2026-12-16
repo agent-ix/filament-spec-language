@@ -1002,6 +1002,21 @@ pub(crate) struct SourceScope<'a> {
 }
 
 impl<'a> SourceScope<'a> {
+    pub(crate) fn observe_source_reference_type(
+        &self,
+        name: &fsl_forms::NameForm,
+        object: Option<&EffectiveId>,
+    ) {
+        if let Some(query) = self.scope.authoring.as_ref() {
+            if self.domain_owner.is_none()
+                && self.source.or(self.scope.primary_source.as_ref())
+                    == Some(query.source().reference())
+            {
+                query.reference_type(name, object, &self.scope.model_spellings, self.source);
+            }
+        }
+    }
+
     fn domain_qualifier(&self, name: &str) -> Option<&'a DeclarationKey> {
         self.domain_owner.filter(|_| name.contains("::"))
     }

@@ -1152,6 +1152,10 @@ impl IeeeIntrinsic {
 }
 
 impl<'a> Application<'a> {
+    pub(crate) fn is_intrinsic(name: &str) -> bool {
+        IeeeIntrinsic::named(name).is_some()
+    }
+
     /// Resolve a call of `name` with `arity` arguments: a declared function
     /// callable by name, else a tuple constructor; refuses an arity
     /// mismatch, a name naming neither, and a name that is not callable.
@@ -1161,6 +1165,17 @@ impl<'a> Application<'a> {
         arity: usize,
         hint: Option<&ValueType>,
         location: &CheckLocation,
+    ) -> Result<Self, SemanticCheckRefusal> {
+        Self::resolve_with_import(typer, name, arity, hint, location, None)
+    }
+
+    pub(crate) fn resolve_with_import(
+        typer: &Typer<'a>,
+        name: &str,
+        arity: usize,
+        hint: Option<&ValueType>,
+        location: &CheckLocation,
+        exported: Option<Option<&NodeKey>>,
     ) -> Result<Self, SemanticCheckRefusal> {
         if let Some(intrinsic) = IeeeIntrinsic::named(name) {
             // A supplied library never replaces an intrinsic: one that
@@ -1201,7 +1216,7 @@ impl<'a> Application<'a> {
         }
         if let Some((qualifier, member)) = name.split_once("::") {
             if let Some(import) = typer.imported(qualifier) {
-                return Self::imported(import, member, arity, location);
+                return Self::imported(import, member, arity, location, exported);
             }
         }
         if let Some((function, signature)) = typer.signatures().callable(name) {
@@ -1284,13 +1299,16 @@ impl<'a> Application<'a> {
         member: &str,
         arity: usize,
         location: &CheckLocation,
+        exported: Option<Option<&NodeKey>>,
     ) -> Result<Self, SemanticCheckRefusal> {
-        let callee = ImportedNames::of(&import.view)
-            .resolve(member)
-            .map_err(|cause| SemanticCheckRefusal {
+        let callee = match exported {
+            Some(node) => node.cloned().ok_or_else(|| CheckCause::MissingName(member.to_owned())),
+            None => ImportedNames::of(&import.view).resolve(member),
+        }
+        .map_err(|cause| SemanticCheckRefusal {
                 location: location.clone(),
                 cause: Box::new(cause),
-            })?;
+        })?;
         let ineligible =
             || SemanticCheckRefusal::ill_typed(location, IllTypedCause::OperatorIneligible);
         let (function, signature) = import
@@ -1339,6 +1357,7 @@ impl<'a> Application<'a> {
         &self,
         typer: &Typer<'_>,
         spelling: &str,
+        state: &mut super::authoring::State,
     ) -> Option<super::authoring::Target> {
         use super::authoring::Target;
         match self {
@@ -1347,7 +1366,7 @@ impl<'a> Application<'a> {
                 let (qualifier, _) = spelling.split_once("::")?;
                 let import = typer.imported(qualifier)?;
                 Some(Target::Imported(
-                    import.graph.source().clone(),
+                    state.copy_source_label(import.graph.source())?,
                     callee.clone(),
                 ))
             }

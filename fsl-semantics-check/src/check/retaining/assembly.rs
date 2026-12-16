@@ -335,6 +335,7 @@ pub(in crate::check) fn assemble(
         lowered.lowered_relations,
         run,
         &mut budget.contract_meter,
+        authoring.as_ref(),
     )?;
     if let Some(authoring) = authoring {
         authoring.settle(&graph);
@@ -689,6 +690,7 @@ fn finish(
     lowered_relations: Vec<lowering::LoweredStepRelation>,
     run: &CheckRun<'_>,
     meter: &mut Meter,
+    authoring: Option<&super::AuthoringObservation>,
 ) -> Result<(), Vec<SemanticCheckRefusal>> {
     graph.check_clock_declaration_table()?;
     // FR-304: the unit's `abstraction` declarations check to the one
@@ -755,7 +757,7 @@ fn finish(
     }
     graph.step_relation_lowerings = lowered_relations;
     let lowered_relations = graph.step_relation_lowerings.clone();
-    finish_step_relations(graph, checked_relations, lowered_relations)?;
+    finish_step_relations(graph, checked_relations, lowered_relations, authoring)?;
     // FSpec FR-746 admits no empty checked graph. A type alias is a
     // name for another node and does not itself populate the wire graph,
     // so refuse it here at S3 rather than letting E4 report an empty

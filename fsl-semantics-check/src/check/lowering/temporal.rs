@@ -552,6 +552,23 @@ impl Lowering<'_> {
         )?;
         let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, &claim)?;
         self.capture_owner(claim_record, use_roots, Some(formula_capture), &claim)?;
+        if self.scope.authoring.is_some() {
+            let declaration = |slot| match (slot, clause.trigger().is_some()) {
+                (0, _) => at(TemporalSite::Over),
+                (1, true) => at(TemporalSite::Trigger),
+                (slot, has_trigger) => at(TemporalSite::Capture(slot - 1 - usize::from(has_trigger))),
+            };
+            for (slot, node) in parameters.iter().enumerate() {
+                self.authoring_formal(&declaration(slot), slot, node, claim_record);
+            }
+            for body in input.conditions.all() {
+                self.authoring_body(
+                    body.body.root().location(),
+                    claim_record,
+                    (0..parameters.len()).map(|slot| super::super::authoring::binding_site(&declaration(slot), slot)),
+                );
+            }
+        }
         Ok(LoweredTemporalClause {
             key,
             over,

@@ -13,7 +13,7 @@ mod checking;
 use authoring::{CompilerInputs, Snapshot};
 use fsl_replay::spine::PreparedPositionInputs;
 pub use fsl_semantics::check::{
-    AuthoringDeclarationIdentity, CheckedCompletion, CompletionAnswer, PositionProfile,
+    AuthoringDeclarationIdentity, CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile,
     ResolvedDeclarationType,
 };
 

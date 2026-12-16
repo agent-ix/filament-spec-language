@@ -52,6 +52,9 @@ pub(crate) trait TypeNames {
     /// Keep a genuine unbound decision at the original type token.
     fn observe_missing_type(&self, _name: &NameForm) {}
 
+    /// Observe the object namespace at the inner token of an authored reference type.
+    fn observe_object_type(&self, _name: &NameForm, _object: Option<&EffectiveId>) {}
+
     /// The object type named `name`, by its effective identity.
     fn object_type_named(&self, name: &str) -> Option<EffectiveId>;
 
@@ -117,6 +120,10 @@ impl TypeNames for SourceScope<'_> {
         SourceScope::object_type_named(self, name)
     }
 
+    fn observe_object_type(&self, name: &NameForm, object: Option<&EffectiveId>) {
+        self.observe_source_reference_type(name, object);
+    }
+
     fn unit_value(&self, id: UnitId) -> Option<filament_semantic_value::quantity::QuantityUnit> {
         self.scope.types().units().get(id).cloned()
     }
@@ -163,6 +170,10 @@ impl TypeNames for CaptureTypeNames<'_> {
 
     fn object_type_named(&self, name: &str) -> Option<EffectiveId> {
         self.names.object_type_named(name)
+    }
+
+    fn observe_object_type(&self, name: &NameForm, object: Option<&EffectiveId>) {
+        self.names.observe_source_reference_type(name, object);
     }
 
     fn unit_named(&self, name: &str) -> Option<UnitId> {
@@ -664,8 +675,9 @@ fn resolve_builtin<'f>(
             let TypeFormHead::Name(name) = &target.head else {
                 return Err(malformed(form));
             };
-            names
-                .object_type_named(&name.name)
+            let object = names.object_type_named(&name.name);
+            names.observe_object_type(name, object.as_ref());
+            object
                 .map(ValueType::Reference)
                 .ok_or_else(|| {
                     let cause = if name.is_qualified() {
