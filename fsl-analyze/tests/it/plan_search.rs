@@ -6325,3 +6325,105 @@ fn compact_policy_readers_keep_the_original_identity_refusal() {
         }
     }
 }
+
+/// A clock-free native transition may occur at different dense times. Those
+/// actual stamps must distinguish policy histories with the same native states.
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-19")]
+fn native_policy_timestamps_keep_distinct_times_and_original_stops() {
+    use fsl_eval::automaton::{
+        append_policy_stamp, append_policy_state, copy_policy_stamps, copy_policy_trace,
+        retain_policy_trace, PolicyStateError,
+    };
+    use fsl_eval::simulation::TransitionSystem as _;
+    let world = native_plan_world_with_profile(
+        POLICY_DIAMOND_MODEL,
+        "dimension Time; unit ms : Time = rational(1,1); time M dense unit ms; type Lengths = Int[1,1]; synthesis Reach using t grammar M::Counter domain Lengths satisfies { true };",
+        "filament.temporal.complete/v1",
+        &[],
+        &[("c", json!({"number":{"integer":"0"}}))],
+    );
+    let system = world_system(&world);
+    let initial = system.try_initial().unwrap().remove(0);
+    let post = system.successors(&initial).unwrap().successors.remove(0).1;
+    system.share_evaluation_meter(UNLIMITED);
+    let mut states = Vec::new();
+    for state in [&initial, &post] {
+        append_policy_state(&system, &mut states, state, &mut system.evaluation_meter()).unwrap();
+    }
+    let mut traces = Vec::new();
+    let mut index = Vec::new();
+    let mut ids = Vec::new();
+    for delay in [1, 2, 1] {
+        let mut stamps = Vec::new();
+        for increment in [0, delay] {
+            append_policy_stamp(
+                &system,
+                &mut stamps,
+                &integer(increment),
+                &mut system.evaluation_meter(),
+            )
+            .unwrap();
+        }
+        let prefix = copy_policy_trace(&system, &states, &mut system.evaluation_meter()).unwrap();
+        let id = retain_policy_trace(
+            &system,
+            0,
+            prefix,
+            stamps,
+            &mut traces,
+            &mut index,
+            &mut system.evaluation_meter(),
+        )
+        .unwrap();
+        assert_eq!(
+            copy_policy_stamps(&system, 0, &id, &index, &mut system.evaluation_meter()).unwrap(),
+            [integer(0), integer(delay)],
+        );
+        ids.push(id);
+    }
+    assert_ne!(ids[0], ids[1], "different original times cannot merge");
+    assert_eq!(
+        ids[0], ids[2],
+        "identical original histories retain their stable identity"
+    );
+    assert_eq!(traces.len(), 2);
+    for (limits, counter) in [
+        (
+            ScalarLimits {
+                work_units: 0,
+                ..UNLIMITED
+            },
+            "work_units",
+        ),
+        (
+            ScalarLimits {
+                result_units: 0,
+                ..UNLIMITED
+            },
+            "result_units",
+        ),
+    ] {
+        system.share_evaluation_meter(limits);
+        let result = append_policy_stamp(
+            &system,
+            &mut Vec::new(),
+            &integer(1),
+            &mut system.evaluation_meter(),
+        );
+        assert!(
+            matches!(result, Err(PolicyStateError::Accounting(original)) if original.limit_kind.as_str() == counter)
+        );
+    }
+    for cause in [CancelCause::Requested, CancelCause::Deadline] {
+        system.share_evaluation_meter(UNLIMITED);
+        let cancel = Cancel::new();
+        system.cancel_plan_with(&cancel);
+        cancel.cancel(cause);
+        assert!(matches!(
+            append_policy_stamp(&system, &mut Vec::new(), &integer(1), &mut system.evaluation_meter()),
+            Err(PolicyStateError::Cancelled(actual)) if actual == cause,
+        ));
+        assert_eq!(preparation_totals(&system), (0, 0));
+    }
+}

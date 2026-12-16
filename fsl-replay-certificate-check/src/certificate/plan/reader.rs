@@ -197,11 +197,12 @@ impl<'a> CheckedPlanReader<'a> {
         let admitted = match clause.profile() {
             TemporalProfile::Timed => {
                 matches!(time_source.map(CheckedTimeSourceRef::source), Some(filament_checked::model::temporal::TimeSourceKind::Tick { .. }))
+                    && clause.clock() == "model-time"
                     && crate::certificate::automaton::plan_word::admits(clause, true)
             }
             TemporalProfile::InfiniteTrace => !positive || clause.clock() == "model-steps",
             TemporalProfile::EventPositionFalseExtension => {
-                crate::certificate::automaton::plan_word::admits(clause, false)
+                clause.clock() == "model-steps" && crate::certificate::automaton::plan_word::admits(clause, false)
             }
             _ => !positive,
         };
@@ -1677,12 +1678,14 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     count = count.checked_add(u64::from(pair[0] != pair[1])).ok_or(PolicyStateError::Invalid)?;
                     counts.push(count);
                 }
-                plan_word::read(&prepared, instances, states, PlanClock::Ticks { counts: &counts, period }, closed, &mut meter)
-            } else if crate::certificate::automaton::plan_event_window(node.clause()).is_some() {
+                drop(meter);
+                plan_word::read(self.system, &prepared, instances, states, PlanClock::Ticks { counts: &counts, period }, closed)
+            } else if node.clause().profile() == TemporalProfile::EventPositionFalseExtension
+                && crate::certificate::automaton::plan_event_window(node.clause()).is_some() {
                 super::event_window::read(&prepared, instances, states, closed, &mut self.system.evaluation_meter())
             } else if node.clause().profile() == TemporalProfile::EventPositionFalseExtension {
                 use crate::certificate::automaton::plan_word::{self, PlanClock};
-                plan_word::read(&prepared, instances, states, PlanClock::Positions, closed, &mut self.system.evaluation_meter())
+                plan_word::read(self.system, &prepared, instances, states, PlanClock::Positions, closed)
             } else {
                 read_prepared_plan_clause::<RuleStop>(&prepared, instances, states, closed, &mut self.system.evaluation_meter())
             };

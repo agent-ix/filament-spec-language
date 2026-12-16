@@ -6,9 +6,13 @@ use filament_checked::model::temporal::{
 };
 use filament_exact::{Charge, ChargePoint, Meter, NonZeroInteger, Rational};
 use filament_semantic_value::bound::TemporalUpper;
-use fsl_eval::automaton::{grow_policy_storage, Atom, PolicyStateError};
+use fsl_eval::automaton::{
+    fund_plan_matrix, grow_policy_storage, policy_number, Atom, PolicyStateError,
+};
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
+use fsl_eval::simulation::model::{
+    ClauseLetters, ModelSimState, ModelSystem, PreparedClauseLetters,
+};
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, TemporalRefusal,
     UndefinedCause, UndefinedEvaluation,
@@ -66,10 +70,23 @@ impl Bounds {
     }
 }
 
-fn tick_endpoint(value: &Rational, period: &Rational, ceil: bool) -> Result<i128, RuleStop> {
-    let ratio = value
-        .div(period)
-        .ok_or_else(|| invariant("positive-tick-period"))?;
+fn tick_endpoint(
+    system: &ModelSystem<'_>,
+    value: &Rational,
+    period: &Rational,
+    ceil: bool,
+) -> Result<i128, RuleStop> {
+    let ratio = policy_number(system, |mut budget| {
+        value.div_with_funding(period, &mut budget)
+    })?
+    .ok_or_else(|| invariant("positive-tick-period"))?;
+    fund_plan_matrix(system, |budget, _| {
+        budget.integer(ratio.numerator())?;
+        budget.integer(ratio.denominator())?;
+        let limbs = ratio.numerator().magnitude_bits().div_ceil(32).max(1);
+        budget.work(limbs.saturating_mul(ratio.denominator().magnitude_bits().div_ceil(32).max(1)))
+    })?
+    .map_err(|_| PolicyStateError::Invalid)?;
     let denominator = NonZeroInteger::try_from(ratio.denominator())
         .map_err(|_| invariant("valid-tick-window-ratio"))?;
     let (whole, remainder) = ratio.numerator().div_mod_floor(denominator);
@@ -77,7 +94,11 @@ fn tick_endpoint(value: &Rational, period: &Rational, ceil: bool) -> Result<i128
     Ok(i128::from(whole) + i128::from(ceil && !remainder.is_zero()))
 }
 
-fn window(interval: Option<&CheckedInterval>, clock: PlanClock<'_>) -> Result<Bounds, RuleStop> {
+fn window(
+    system: &ModelSystem<'_>,
+    interval: Option<&CheckedInterval>,
+    clock: PlanClock<'_>,
+) -> Result<Bounds, RuleStop> {
     match (interval, clock) {
         (None, _) => Ok(Bounds::default()),
         (Some(CheckedInterval::Steps(steps)), PlanClock::Positions) => Ok(Bounds {
@@ -90,21 +111,15 @@ fn window(interval: Option<&CheckedInterval>, clock: PlanClock<'_>) -> Result<Bo
         (Some(CheckedInterval::Timed(timed)), PlanClock::Ticks { period, .. }) => {
             // Only multiples of the period occur. Round both exact endpoints
             // inward, excluding an integral endpoint when it is open.
-            let lower = tick_endpoint(timed.lower(), period, timed.lower_closed())?
+            let lower = tick_endpoint(system, timed.lower(), period, timed.lower_closed())?
                 + i128::from(!timed.lower_closed());
             let upper = timed
                 .upper()
                 .map(|upper| {
-                    tick_endpoint(upper, period, !timed.upper_closed())
+                    tick_endpoint(system, upper, period, !timed.upper_closed())
                         .map(|end| end - i128::from(!timed.upper_closed()))
                 })
                 .transpose()?;
-            if upper.is_some_and(|end| end < lower) {
-                return Ok(Bounds {
-                    lower: 1,
-                    upper: Some(0),
-                });
-            }
             Ok(Bounds {
                 lower: u64::try_from(lower).map_err(|_| TemporalRefusal::TraceTooLong)?,
                 upper: upper
@@ -118,14 +133,10 @@ fn window(interval: Option<&CheckedInterval>, clock: PlanClock<'_>) -> Result<Bo
 }
 
 pub(crate) fn admits(clause: &CheckedTemporalClause, timed: bool) -> bool {
-    let profile = clause.profile();
-    let clock_matches = match (profile, timed) {
-        (TemporalProfile::Timed, true) => clause.clock() == "model-time",
-        (TemporalProfile::EventPositionFalseExtension, false) => clause.clock() == "model-steps",
-        _ => false,
-    };
-    clock_matches
-        && clause.fairness().is_empty()
+    matches!(
+        (clause.profile(), timed),
+        (TemporalProfile::Timed, true) | (TemporalProfile::EventPositionFalseExtension, false)
+    ) && clause.fairness().is_empty()
         && clause.formula().nodes().iter().all(|node| match node {
             FormulaNode::Aggregate => false,
             FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
@@ -200,30 +211,31 @@ fn visit(meter: &mut Meter) -> Result<(), RuleStop> {
 
 impl PlanFormula {
     fn prepare(
+        system: &ModelSystem<'_>,
         clause: &CheckedTemporalClause,
         clock: PlanClock<'_>,
         last: i128,
-        meter: &mut Meter,
     ) -> Result<Self, RuleStop> {
         let nodes = clause.formula().nodes();
         let mut bounds = Vec::new();
-        grow_policy_storage(&mut bounds, nodes.len(), meter)?;
+        grow_policy_storage(&mut bounds, nodes.len(), &mut system.evaluation_meter())?;
         for node in nodes {
-            visit(meter)?;
+            visit(&mut system.evaluation_meter())?;
             let reading = match node {
                 FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
-                    window(interval.as_ref(), clock)?
+                    window(system, interval.as_ref(), clock)?
                 }
                 _ => Bounds::default(),
             };
             bounds.push(reading);
         }
         let lowered = lower_plan(clause.formula(), clock.counted(), |index, _| Ok(index))?;
+        let mut meter = system.evaluation_meter();
         let mut stable: Vec<i128> = Vec::new();
-        grow_policy_storage(&mut stable, lowered.ir.len(), meter)?;
+        grow_policy_storage(&mut stable, lowered.ir.len(), &mut meter)?;
         let mut earliest = 0_i128;
         for index in 0..lowered.ir.len() {
-            visit(meter)?;
+            visit(&mut meter)?;
             let node = lowered.ir.node(AutomatonNodeId::at(index))?;
             let shift = match node {
                 Node::Past { window, .. } => bounds[window].endpoint() + 1,
@@ -415,12 +427,12 @@ fn undefined(position: i128, cause: UndefinedCause) -> Result<TemporalOutcome, R
 }
 
 pub(crate) fn read(
+    system: &ModelSystem<'_>,
     prepared: &PreparedClauseLetters<'_, '_>,
     instances: &[ModelInstance],
     states: &[ModelSimState],
     clock: PlanClock<'_>,
     closed: bool,
-    meter: &mut Meter,
 ) -> Result<TemporalOutcome, RuleStop> {
     let Some(final_state) = states.last() else {
         return Err(TemporalRefusal::EmptyTrace.into());
@@ -436,7 +448,9 @@ pub(crate) fn read(
         .into());
     }
     let last = states.len() as i128 - 1;
-    let formula = PlanFormula::prepare(clause, clock, last, meter)?;
+    let formula = PlanFormula::prepare(system, clause, clock, last)?;
+    let mut meter = system.evaluation_meter();
+    let meter = &mut *meter;
     let mut undecided = None;
     for instance in instances {
         let letters = prepared.reader();
