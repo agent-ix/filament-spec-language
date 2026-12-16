@@ -70,7 +70,7 @@ impl ProbabilityWork<'_, '_> {
     pub fn compile(self) {
         match self.0 {
             ProbabilityTask::Certificate { request, reply } => {
-                *reply = Some(request.compile());
+                *reply = Some((*request).compile());
             }
             ProbabilityTask::Kernel {
                 subject,
@@ -78,7 +78,7 @@ impl ProbabilityWork<'_, '_> {
                 reply,
             } => {
                 *reply = Some(
-                    fsl_replay_spine::spine::check::<UseEmissionBudget>(subject, options)
+                    fsl_replay_spine::spine::check::<UseEmissionBudget>(subject, *options)
                         .map(|stage| stage.into_value()),
                 );
             }
@@ -88,10 +88,13 @@ impl ProbabilityWork<'_, '_> {
 
 const NO_TEMPORAL_SELECTIONS: &[fsl_package_base::TemporalClockSelection] = &[];
 
+type SourceStepCheck<'a, I, T, V, E> =
+    fn(SourcePhase<I, SourceResult<T>>) -> Result<ControlFlow<V, SourceRequest<'a, T>>, E>;
+
 /// Drive the checker with the exact request and limits it admitted.
 fn run_source<'a, I, T: AsRef<Compilation>, V, E>(
     input: I,
-    check: fn(SourcePhase<I, SourceResult<T>>) -> Result<ControlFlow<V, SourceRequest<'a, T>>, E>,
+    check: SourceStepCheck<'a, I, T, V, E>,
 ) -> Result<V, E> {
     let mut phase = SourcePhase::Input(input);
     loop {
@@ -183,19 +186,52 @@ pub fn replay_model_subject<P: FamilyPayload + Borrow<TemporalCounterexample>>(
     )
 }
 
+/// Borrowed source acquisition and protocol trace evidence.
+pub struct ProtocolReplayEvidence<'p, 's, 'e, P: FamilyPayload> {
+    /// Original model package inputs.
+    pub packages: &'p ModelPackageInput,
+    /// Original protocol subject.
+    pub subject: &'s ProtocolTraceSubject,
+    /// Original typed witness envelope.
+    pub envelope: &'e WitnessEnvelope<P>,
+}
+
+/// The model target and its original protocol repeat occurrence.
+pub struct ProtocolModelSubjectSelection<'o> {
+    /// Original owned model-subject target.
+    pub target: ModelSubjectTarget,
+    /// Original protocol repeat occurrence.
+    pub protocol_occurrence: &'o OccurrenceKey,
+}
+
+/// Borrowed source acquisition and graph replay evidence.
+pub struct GraphSourceReplayEvidence<'p, 's, 'v, 'i> {
+    /// Original model package inputs.
+    pub packages: &'p ModelPackageInput,
+    /// Original model subject.
+    pub subject: &'s ModelTraceSubject,
+    /// Original admitted source package provision.
+    pub provision: &'v PackageProvision,
+    /// Original expected native graph instance, when present.
+    pub expected: Option<&'i fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+}
+
 /// Replay a protocol trace with the selected clocks.
 pub fn replay_protocol_trace_with_temporal_selections<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
+    evidence: ProtocolReplayEvidence<'_, '_, '_, P>,
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let ProtocolReplayEvidence {
+        packages,
+        subject,
+        envelope,
+    } = evidence;
     run_source(
         (
             wire,
@@ -217,14 +253,17 @@ pub fn replay_protocol_trace_from_model_subject<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
+    evidence: ProtocolReplayEvidence<'_, '_, '_, P>,
     target: ModelSubjectTarget,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
     reference_budget: Option<ReferenceBudget>,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let ProtocolReplayEvidence {
+        packages,
+        subject,
+        envelope,
+    } = evidence;
     run_source(
         (
             wire,
@@ -246,16 +285,22 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
     P: FamilyPayload + Borrow<TemporalCounterexample<ProtocolTransition>>,
 >(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    target: ModelSubjectTarget,
-    protocol_occurrence: &OccurrenceKey,
-    subject: &ProtocolTraceSubject,
-    envelope: &WitnessEnvelope<P>,
+    evidence: ProtocolReplayEvidence<'_, '_, '_, P>,
+    selection: ProtocolModelSubjectSelection<'_>,
     reference_budget: Option<ReferenceBudget>,
     temporal_selections: &[fsl_package_base::TemporalClockSelection],
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ModelTraceReplayResult, ReplayRefusal> {
+    let ProtocolReplayEvidence {
+        packages,
+        subject,
+        envelope,
+    } = evidence;
+    let ProtocolModelSubjectSelection {
+        target,
+        protocol_occurrence,
+    } = selection;
     run_source(
         (
             wire,
@@ -275,14 +320,17 @@ pub fn replay_protocol_model_subject_with_temporal_selections<
 /// Replay a graph witness without additional temporal selections.
 pub fn replay_model_graph(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
-    provision: &PackageProvision,
-    expected: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
+    evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let GraphSourceReplayEvidence {
+        packages,
+        subject,
+        provision,
+        expected,
+    } = evidence;
     run_source(
         (
             wire,
@@ -304,15 +352,18 @@ pub fn replay_model_graph(
 /// Replay a graph witness with the selected clocks.
 pub fn replay_model_graph_with_temporal_selections(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
+    evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-    provision: &PackageProvision,
-    expected: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let GraphSourceReplayEvidence {
+        packages,
+        subject,
+        provision,
+        expected,
+    } = evidence;
     run_source(
         (
             wire,
@@ -334,17 +385,20 @@ pub fn replay_model_graph_with_temporal_selections(
 /// Replay a graph witness under the original cancellation handle.
 pub fn replay_model_graph_with_cancel_and_temporal_selections(
     wire: ReplayRequestWire,
-    packages: &ModelPackageInput,
-    subject: &ModelTraceSubject,
+    evidence: GraphSourceReplayEvidence<'_, '_, '_, '_>,
     temporal_clock_selections: &[fsl_package_base::TemporalClockSelection],
-    provision: &PackageProvision,
-    expected: Option<&fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
     expected_over: Option<Option<&filament_exact::ObjectReference>>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
     cancel: &Cancel,
 ) -> Result<ReplayResult, ReplayRefusal> {
+    let GraphSourceReplayEvidence {
+        packages,
+        subject,
+        provision,
+        expected,
+    } = evidence;
     run_source(
         (
             wire,
@@ -378,12 +432,14 @@ pub fn check_closed_form(
     )
 }
 
+type ProbabilityStepCheck<'a, I, E> =
+    fn(
+        SourcePhase<I, probability::CompiledProbability<'a>>,
+    ) -> Result<ControlFlow<CertificateCheck, probability::ProbabilityPreparation<'a>>, E>;
+
 fn run_probability<'a, I, E: From<ProbabilitySourceError>>(
     input: I,
-    check: fn(
-        SourcePhase<I, probability::CompiledProbability<'a>>,
-    )
-        -> Result<ControlFlow<CertificateCheck, probability::ProbabilityPreparation<'a>>, E>,
+    check: ProbabilityStepCheck<'a, I, E>,
 ) -> Result<CertificateCheck, E> {
     let mut phase = SourcePhase::Input(input);
     loop {

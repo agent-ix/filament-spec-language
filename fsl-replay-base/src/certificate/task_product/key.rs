@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native scheduler-control and refusal data shared by independent key writers.
 
-pub(crate) use crate::proof_result::certificate_refusals::TaskProductKeyRefusal;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{AllowancePhase, CriticalityMode};
 

@@ -272,11 +272,13 @@ fn genuine_source_and_package_raw_absence_counts_distinct_registrations_without_
                     &subject.model.simulation.input,
                     "Pay",
                     &bytes,
-                    None,
-                    &subject.capacities,
-                    &Default::default(),
-                    Some(&execution),
-                    None,
+                    fsl_analyze::protocol_analysis::recording::RecordingDecisionSelection {
+                        population: None,
+                        capacities: &subject.capacities,
+                        compensation_limits: &Default::default(),
+                        execution_instance: Some(&execution),
+                        workflow_bindings: None,
+                    },
                     &finish,
                     cancel,
                 )

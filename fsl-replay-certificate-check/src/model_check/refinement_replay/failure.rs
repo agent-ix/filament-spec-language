@@ -268,7 +268,7 @@ mod tests {
             limit: ModelCheckLimit::MaxStates,
             value: 1,
         };
-        assert!(matches!(replay(Found::Stopped(stop.clone())), Stopped(actual) if actual == stop));
+        assert!(matches!(replay(Found::Stopped(stop)), Stopped(actual) if actual == stop));
         let result = settle_failure(
             &recorded,
             &CounterexampleKind::Deadlock,

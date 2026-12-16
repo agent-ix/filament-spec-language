@@ -713,10 +713,12 @@ fn graph_reconstruction_keeps_subject_limits_on_source_and_package_routes() {
                 _ => {}
             }
             let result = data.check(
-                &selected,
-                Some(instance),
-                world.claim("ReachesTwo").occurrence().unwrap(),
-                None,
+                fsl_replay::GraphReplaySelection {
+                    selected: &selected,
+                    instance: Some(instance),
+                    claim: world.claim("ReachesTwo").occurrence().unwrap(),
+                    reading: None,
+                },
                 no_samples(),
                 &cancel,
                 &mut owner,

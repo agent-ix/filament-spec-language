@@ -218,9 +218,7 @@ fn frame_preparation_transfer_has_the_existing_execution_signature() {
             replay_target: wire
                 .replay_target
                 .members
-                .clone()
-                .try_into()
-                .expect("the fixture selects a frame operation"),
+                .clone(),
             profile_selections: Some(vec![]),
             run_limits: Some(ScalarLimits {
                 integer_bits: u64::MAX,

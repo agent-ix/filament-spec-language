@@ -12,7 +12,6 @@ use filament_semantic_value::catalog::{
 };
 use filament_semantic_value::incomplete::IncompleteCoded;
 use filament_semantic_value::location::ExpressionOwner as Origin;
-use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::refusal::ModelRefusalCause;
 use ix_trace_rs::trace;
 use std::collections::BTreeMap;
@@ -197,6 +196,11 @@ fn resolver_incomplete_and_refusal_outcomes_keep_their_typed_payloads() {
 const FIXTURE: &str = include_str!("../../../../tests/fixtures/spine-run.native");
 
 pub(crate) use super::fixtures::*;
+
+/// A distinct fixture population.
+fn population(seed: u8) -> filament_exact::PopulationId {
+    filament_exact::PopulationId::new(crate::spine::fixture_ids::node(seed))
+}
 
 fn call(function: &str, arguments: Vec<CallArgument>) -> Call {
     Call {
@@ -619,7 +623,7 @@ fn typed_model_values_bind_without_integer_coercion() {
         crate::spine::fixture_ids::effective(2),
         filament_exact::ObjectId::new("g1").unwrap(),
     );
-    let population = crate::spine::fixture_ids::population(3);
+    let population = population(3);
     let bound = bind_arguments(
         &[
             (
@@ -858,7 +862,7 @@ fn tc_792_population_and_foreign_model_admission_keep_typed_causes() {
     };
 
     let types = TypeEnvironment::new([], []).unwrap();
-    let unknown = Value::Population(crate::spine::fixture_ids::population(9));
+    let unknown = Value::Population(population(9));
     let unregistered = admit_model_arguments(
         &[],
         &types,
@@ -1631,7 +1635,7 @@ fn convert_outcome_preserves_funded_incomplete_fields() {
         evaluation(FamilyOutcome::FamilyEvaluated(FamilyResult::Incomplete(
             Box::new(ProjectedIncomplete),
         ))),
-        compiled.package.checker_record(),
+        compiled.checked.package().checker_record(),
         &[],
     )
     .expect("funded projection maps to a semantic family incomplete");

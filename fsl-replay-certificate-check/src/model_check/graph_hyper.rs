@@ -525,9 +525,6 @@ impl ClosedReplay<'_, '_> {
             }
             if successors.is_empty() {
                 let verdict = judge_closed_tuple(&self.inputs, &[&trace]);
-                if let Some(cause) = self.inputs.cancel.tripped() {
-                    return Err(ReplayRefusal::Cancelled(cause));
-                }
                 match verdict {
                     ClosedVerdict::Holds if trap => return Ok(disagreement(Category::Success)),
                     ClosedVerdict::Violated { .. } if !trap => {
@@ -545,12 +542,17 @@ impl ClosedReplay<'_, '_> {
                             fsl_eval::temporal::TemporalRefusal::NativeConstruction(outcome),
                         ))
                     }
-                    ClosedVerdict::Incomplete { limit, .. } => {
+                    ClosedVerdict::Incomplete {
+                        limit, cancelled, ..
+                    } => {
+                        if let Some(cause) = cancelled {
+                            return Err(ReplayRefusal::Cancelled(cause));
+                        }
                         return graph_halt_result(
                             HyperProductHalt::Meter(limit),
                             self.max_candidates,
                             self.inputs.meter,
-                        )
+                        );
                     }
                     ClosedVerdict::FamilyIncomplete(cause) => {
                         return Err(ReplayRefusal::FamilyIncomplete(cause))

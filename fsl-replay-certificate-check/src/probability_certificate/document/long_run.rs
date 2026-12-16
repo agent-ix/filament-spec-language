@@ -2182,7 +2182,7 @@ fn check_graph(
     }
     poll(cx.cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             policy: Vec::new(),
@@ -2195,7 +2195,7 @@ fn check_graph(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        },
+        }),
     ))
 }
 
@@ -2853,7 +2853,7 @@ fn check_mdp(
     }
     poll(cx.cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             bound: None,
             certificate: ExactProbabilityCertificate {
@@ -2866,7 +2866,7 @@ fn check_mdp(
                 Bound::AtLeast(_) => ProbabilityBoundSide::AtLeast,
                 Bound::AtMost(_) => ProbabilityBoundSide::AtMost,
             },
-        },
+        }),
     ))
 }
 

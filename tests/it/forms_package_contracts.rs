@@ -425,13 +425,13 @@ fn ten_thousand_conformance_edges_complete_on_a_small_stack() {
 }
 
 fn relationship() -> RelationshipRecord {
-    RelationshipRecord {
-        key: key("Source/links"),
-        declared_at: Some(DeclaredSlot {
+    RelationshipRecord::test_support(
+        key("Source/links"),
+        Some(DeclaredSlot {
             owner: key("Source"),
             index: 0,
         }),
-        source: RelationshipEnd {
+        RelationshipEnd {
             type_identity: key("Source"),
             role: Some("owners".to_owned()),
             multiplicity: Some(Multiplicity {
@@ -441,13 +441,14 @@ fn relationship() -> RelationshipRecord {
                 unique: false,
             }),
         },
-        target: RelationshipEnd {
+        RelationshipEnd {
             type_identity: key("Target"),
             role: None,
             multiplicity: None,
         },
-        direction: RelationshipDirection::SourceToTarget,
-    }
+        RelationshipDirection::SourceToTarget,
+        false,
+    )
 }
 
 #[trace("FR-085-AC-1", "FR-085-AC-2", "TC-230", "TC-231")]

@@ -391,7 +391,7 @@ fn odd_input_refuses() {
         case.write("empty.json", b""),
     ] {
         let outcome = plain(&path);
-        outcome.expect("export", "refusal", 20);
+        outcome.expect("execute", "refusal", 20);
         assert_eq!(
             outcome.document["diagnostics"].as_array().map(Vec::len),
             Some(1),

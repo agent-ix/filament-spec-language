@@ -553,14 +553,27 @@ fn supplied_stop(result: Result<ReplayResult, ReplayRefusal>) -> SuppliedStop {
 #[test]
 fn a_handle_cancelled_at_the_first_conversion_poll_stops_it_with_its_original_cause() {
     let unit = unit();
+    // A zero conversion grant stops at the first conversion event,
+    // independently of how often request admission polls beforehand.
+    let (observe, polls) = cancelling_at(u64::MAX, CancelCause::Requested);
+    let denied = replay_with_cancel(
+        unit.with("seq", vec![booleans(2)], only_h(0)),
+        ReplayLimits::default(),
+        &observe,
+    );
+    let first = pre_call(&denied);
+    assert_eq!(first.context.phase, SuppliedPhase::Conversion);
+    assert_eq!(first.context.event, Some(SuppliedEvent::WitnessPreflight));
+    let first_conversion_poll = polls.load(Ordering::Relaxed);
+
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let (cancel, polls) = cancelling_at(1, cause);
+        let (cancel, polls) = cancelling_at(first_conversion_poll, cause);
         let stop = supplied_stop(replay_with_cancel(
             unit.request("seq", vec![booleans(2)]),
             ReplayLimits::default(),
             &cancel,
         ));
-        assert_eq!(polls.load(Ordering::Relaxed), 1);
+        assert_eq!(polls.load(Ordering::Relaxed), first_conversion_poll);
         assert_eq!(stop.cause, SuppliedCause::Cancelled(cause));
         assert!(stop.limit().is_none());
         assert_eq!(stop.context.phase, SuppliedPhase::Conversion);
@@ -750,7 +763,14 @@ fn supplied_decimal_membership_and_stops_leave_evaluation_unentered() {
         Some(SuppliedEvent::WitnessMaterialization)
     );
 
-    let denied = run(unit.with("money", vec![decimal(150)], only_a(0)));
+    // The zero admission grant identifies the first membership poll for
+    // this request, including all earlier admission and conversion polls.
+    let (observe, polls) = cancelling_at(u64::MAX, CancelCause::Requested);
+    let denied = replay_with_cancel(
+        unit.with("money", vec![decimal(150)], only_a(0)),
+        ReplayLimits::default(),
+        &observe,
+    );
     let stop = pre_call(&denied);
     assert_eq!(stop.context.phase, SuppliedPhase::Admission);
     assert_eq!(stop.context.parameter, Some(0));
@@ -760,18 +780,20 @@ fn supplied_decimal_membership_and_stops_leave_evaluation_unentered() {
         Some(SuppliedLimitKind::AdmissionWorkUnits)
     );
 
-    let conversion_polls = 2;
+    assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
+    let first_admission_poll = polls.load(Ordering::Relaxed);
     for cause in [CancelCause::Requested, CancelCause::Deadline] {
-        let (cancel, polls) = cancelling_at(conversion_polls + 1, cause);
+        let (cancel, polls) = cancelling_at(first_admission_poll, cause);
         let stop = supplied_stop(replay_with_cancel(
             unit.request("money", vec![decimal(150)]),
             ReplayLimits::default(),
             &cancel,
         ));
-        assert_eq!(polls.load(Ordering::Relaxed), conversion_polls + 1);
+        assert_eq!(polls.load(Ordering::Relaxed), first_admission_poll);
         assert_eq!(stop.cause, SuppliedCause::Cancelled(cause));
         assert_eq!(stop.context.phase, SuppliedPhase::Admission);
         assert_eq!(stop.context.parameter, Some(0));
+        assert_eq!(stop.context.event, Some(SuppliedEvent::ValueVisit));
         assert_eq!(stop.context.consumed, 0);
         assert!(stop.limit().is_none());
     }

@@ -49,7 +49,6 @@ use filament_checked::model::task::{
     Arrival, CheckedScheduleClaim, CheckedTaskSet, CheckedTaskSets, ScheduleClaim,
     SchedulingPolicy, Wcet,
 };
-use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
@@ -9265,11 +9264,7 @@ fn write_time_source(
         },
         text_type.clone(),
         rational_type.clone(),
-        &source.model,
-    )
-    .ok_or(fsl_package_base::EmitRefusal::TimedModelWriterInvariant(
-        "checked tick source has no operation anchor",
-    ))?;
+    )?;
     let source_region = SourceRegion::new(
         unit_source.clone(),
         source.span.start as u64,
@@ -11677,7 +11672,7 @@ fn selected_clock_selections(
             source.clone(),
             declaration_span.start,
             declaration_span.end,
-            trace.cloned(),
+            trace.map(Box::<str>::from),
         );
         if selected.insert(key, selection).is_some() {
             return Err(

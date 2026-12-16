@@ -5,7 +5,6 @@
 //! `ix://filament/native/Clock`, with the guards and resets written as the
 //! unit's own state clauses.
 
-use filament_checked::model::state_graph::StatePredicate;
 use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedTimedModel as TimedModel;

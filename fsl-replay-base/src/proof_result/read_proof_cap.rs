@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use ix_trace_rs::implements;
 
-use super::{Certification, ProofBasis, TerminalRecord, TerminalValue};
+use super::{Certification, ProofBasis, TerminalValue};
 
 #[cfg(any(test, feature = "test-support"))]
 pub mod tests;

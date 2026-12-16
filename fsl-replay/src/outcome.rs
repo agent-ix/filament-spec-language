@@ -25,6 +25,7 @@ pub use fsl_replay_base::outcome::counterexample::{
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
     read_protocol_step, read_protocol_step_owned, read_protocol_step_owned_with_budget,
+    ProtocolStepReadContext,
     read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
     read_temporal_counterexample_in, replay_model_trace_document, state_key_wire,
     task_product_transition_wire, task_source_transition_wire, task_temporal_wire,

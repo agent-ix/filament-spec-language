@@ -191,7 +191,7 @@ pub mod statistical;
 #[path = "../../tests/support/replay_packages.rs"]
 mod replay_packages;
 #[cfg(test)]
-#[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
+#[path = "../../fsl-replay-certificate-check/src/request/stage_limit_fixture.rs"]
 mod request_fixture;
 #[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]

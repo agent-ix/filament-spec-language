@@ -15,8 +15,8 @@ use ix_trace_rs::trace;
 
 mod collection_elements;
 
-/// Authenticated reference admission retains the native physical error
-/// after resolving the actual declared owner and Clock template.
+// Authenticated reference admission retains the native physical error
+// after resolving the actual declared owner and Clock template.
 
 /// The value form `text` spells, read as the admission reads it.
 fn snapshot(text: &str) -> SnapshotValue {

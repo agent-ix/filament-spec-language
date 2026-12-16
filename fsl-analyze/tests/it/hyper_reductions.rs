@@ -234,7 +234,9 @@ fn a_state_constraint_reduces_and_holds_reduced() {
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&secure.extra.clause)
+            claim: secure
+                .extra
+                .clause
                 .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -656,7 +658,7 @@ fn a_finite_orbit_walk_stops_at_the_actual_transition_allowance() {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
-            evaluator_clause: &evaluator_clause,
+            evaluator_clause: evaluator_clause,
             subjects: vec![world.subject()],
             letters: &seams,
             matcher: &seams,
@@ -703,7 +705,7 @@ fn finite_with_limits(
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
-            evaluator_clause: &evaluator_clause,
+            evaluator_clause: evaluator_clause,
             subjects: (0..world.extra.clause.identity().aliases().len())
                 .map(|_| world.subject())
                 .collect(),
@@ -1180,7 +1182,7 @@ fn a_finite_joint_walk_retains_inflight_cancellation_as_a_typed_stop() {
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
             clause: &world.extra.clause,
-            evaluator_clause: &evaluator_clause,
+            evaluator_clause: evaluator_clause,
             subjects: vec![world.subject()],
             letters: &seams,
             matcher: &matcher,

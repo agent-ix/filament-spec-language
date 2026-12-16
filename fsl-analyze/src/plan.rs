@@ -1090,7 +1090,7 @@ fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex,
     use crate::analyze::document::{AnalyzeDocumentError, PackageRunError};
     use fsl_eval::simulation::model::PendingPackageForm;
     let (category, result) = match failure {
-        PackageRunError::Document(original) => match *original {
+        PackageRunError::Document(original) => match original {
         AnalyzeDocumentError::Refused(refusal) =>
             (refusal.document_for(fsl_replay::Operation::Analyze).category(), PlanResult::AnalyzeRefused(*refusal)),
         AnalyzeDocumentError::ReferenceOutput(error) => (
@@ -1417,6 +1417,9 @@ fn types_consume_value_bits(
 #[implements("FR-224-AC-9")]
 fn analyze_refusal_cause(refusal: &crate::analyze::AnalyzeRefusal) -> Option<&'static str> {
     Some(match refusal {
+        crate::analyze::AnalyzeRefusal::HybridProcessPreparation(original) => {
+            original.catalog().1.unwrap_or("invalid-value")
+        }
         crate::analyze::AnalyzeRefusal::HyperTerminalRetention(_)
         | crate::analyze::AnalyzeRefusal::ProtocolSelection { .. }
         | crate::analyze::AnalyzeRefusal::TaskReplay(_)

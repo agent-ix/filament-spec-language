@@ -258,8 +258,7 @@ fn preparation_keeps_original_work_storage_identity_and_cancel_stops() {
         let cancel = Cancel::new();
         let mut meter = Meter::new(limits()).with_cancel(cancel.clone());
         let mut owner = caller(&mut meter);
-        let mut identity = IdentityLimits::default();
-        identity.input_bytes = 1;
+        let identity = IdentityLimits { input_bytes: 1 };
         let mut encoder = source
             .state_key_encoder(identity, &mut owner, &cancel)
             .unwrap();

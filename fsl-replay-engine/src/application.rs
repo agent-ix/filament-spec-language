@@ -371,8 +371,7 @@ impl CheckedClosureHandle {
             return Err(NominalDeclarationRefusal::Inconsistent);
         };
         let declaration_form = nominal_declaration_form(*form, composite.shape())?;
-        let reachable = reachable_composites(graph, &selection.signature)
-            .map_err(|()| NominalDeclarationRefusal::Inconsistent)?;
+        let reachable = reachable_composites(graph, &selection.signature)?;
         if !reachable.contains(key) {
             return Err(NominalDeclarationRefusal::Unknown);
         }
@@ -538,10 +537,11 @@ test_support_public!(pub(crate),
 /// Collect the composite declaration keys reachable through one admitted
 /// signature and its nested record, tuple and union members. Any broken link
 /// in the checked owner's own descriptor makes the result inconsistent.
+#[implements("FR-485-AC-13", "FR-485-AC-14")]
 fn reachable_composites(
     graph: &fsl_semantics::check::SourceCheckedGraph,
     signature: &Signature,
-) -> Result<BTreeSet<NodeKey>, ()> {
+) -> Result<BTreeSet<NodeKey>, NominalDeclarationRefusal> {
     let mut pending = signature
         .parameters()
         .iter()
@@ -565,7 +565,7 @@ fn reachable_composites(
                     .find(|type_node| {
                         matches!(type_node, filament_checked::model::type_node::CheckedTypeNode::Composite { declaration, .. } if declaration == key)
                     })
-                    .ok_or(())?;
+                    .ok_or(NominalDeclarationRefusal::Inconsistent)?;
                 let filament_checked::model::type_node::CheckedTypeNode::Composite {
                     node,
                     declaration,
@@ -573,18 +573,22 @@ fn reachable_composites(
                     ..
                 } = checked
                 else {
-                    return Err(());
+                    return Err(NominalDeclarationRefusal::Inconsistent);
                 };
                 if declaration != key
                     || graph.semantic_graph().node(node.clone()).is_none_or(|node| {
                         node.node_tag() != fsl_semantics::check::NodeTag::CompositeType
                     })
                 {
-                    return Err(());
+                    return Err(NominalDeclarationRefusal::Inconsistent);
                 }
-                let composite = graph.scope().types().composite(key.clone()).ok_or(())?;
+                let composite = graph
+                    .scope()
+                    .types()
+                    .composite(key.clone())
+                    .ok_or(NominalDeclarationRefusal::Inconsistent)?;
                 if nominal_declaration_form(*form, composite.shape()).is_err() {
-                    return Err(());
+                    return Err(NominalDeclarationRefusal::Inconsistent);
                 }
                 match composite.shape() {
                     CompositeShape::Record(fields) => {
@@ -597,7 +601,7 @@ fn reachable_composites(
                                 binding.declaration() != node
                                     || binding.identifier() != member.identifier()
                             }) {
-                                return Err(());
+                                return Err(NominalDeclarationRefusal::Inconsistent);
                             }
                             pending.extend(member.positions().iter().cloned());
                         }
@@ -631,6 +635,7 @@ fn reachable_composites(
 );
 
 test_support_public!(pub(crate),
+/// Resolve the nominal form shared by the declaration and its checked composite shape.
 fn nominal_declaration_form(
     form: filament_checked::model::type_node::CompositeForm,
     shape: &CompositeShape,
@@ -679,9 +684,9 @@ fn body_holds_call_at(root: CheckedNode<'_>, site: &Location) -> bool {
     false
 }
 
+test_support_public!(pub(crate),
 /// Whether a checked node's FR-322 semantic form is the function application.
 #[ix_trace_rs::string_edge]
-test_support_public!(pub(crate),
 fn is_call_form(form: &str) -> bool {
     form == "call"
 }
@@ -1018,13 +1023,16 @@ impl CheckedClosureHandle {
 
 #[cfg(feature = "test-support")]
 impl CheckedClosureHandle {
+    /// Borrow the original checked package retained by this fixture handle.
     pub fn fixture_package(&self) -> &Arc<CheckedPackage> { &self.package }
 }
 #[cfg(feature = "test-support")]
 impl CallableSelection {
+    /// Replace this fixture selection\'s callable key.
     pub fn replace_fixture_key(&mut self, key: NodeKey) { self.key = key; }
 }
 #[cfg(feature = "test-support")]
 impl NestedCallOccurrence {
+    /// Borrow the call node key retained by this fixture occurrence.
     pub fn fixture_node(&self) -> &NodeKey { &self.call_node }
 }

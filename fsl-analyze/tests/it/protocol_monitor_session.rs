@@ -544,7 +544,7 @@ fn assert_duplicate_stream([first, second]: [&str; 2], expected: [(usize, [usize
                         let pair: [usize; 2] =
                             row.witness.as_slice().try_into().expect("witness pair");
                         updates.push((id, pair, wire_changed));
-                        subscriber.insert(id, row);
+                        subscriber.insert(id, *row);
                     }
                 }
             }

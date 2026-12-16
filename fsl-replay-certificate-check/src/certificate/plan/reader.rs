@@ -182,35 +182,6 @@ impl<'a> CheckedPlanReader<'a> {
             && node.clause().profile() == TemporalProfile::InfiniteTrace
     }
 
-    /// The rules of `synthesis` over `system`, evaluating under `limits`.
-    ///
-    /// # Errors
-    /// [`PlanReaderError`] when the declaration is not a plan synthesis,
-    /// the model has an operation its plan value does not list, or a policy's
-    /// subject gives one key two types.
-    #[implements(
-        "FR-1012-AC-14",
-        "FSpec-FR-803-AC-1",
-        "FSpec-FR-803-AC-2",
-        "FSpec-FR-803-AC-3",
-        "FSpec-FR-803-AC-5",
-        "FSpec-FR-803-AC-8",
-        "FSpec-FR-802-AC-3",
-        "FSpec-FR-808-AC-1",
-        "FSpec-FR-808-AC-2",
-        "FSpec-FR-808-AC-3"
-    )]
-    #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
-    pub(crate) fn new(
-        package: &'a CheckedPackage,
-        synthesis: &'a CheckedSynthesis,
-        system: &'a ModelSystem<'a>,
-        policies: Vec<&'a TemporalClauseNode>,
-        limits: ScalarLimits,
-    ) -> Result<Self, PlanReaderError> {
-        Self::build(package, synthesis, system, policies, limits, true)
-    }
-
     /// The rules of `synthesis` over `system` without restarting its active
     /// evaluation meter. Used when checking a certificate from the same search.
     pub(crate) fn with_shared_meter(

@@ -14,7 +14,7 @@ pub(super) fn refusal<'input>(
     let Some(input) = input else { return Ok(None) };
     let mut original = reference_budget
         .lock()
-        .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+        .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
     let mut context = fsl_package::input_preparation::InputPreparation::new(
         Some(&mut original),
         cancel,
@@ -68,7 +68,7 @@ pub(super) fn selection<'input>(
     let Some(input) = input else { return Ok(None) };
     let mut original = reference_budget
         .lock()
-        .map_err(|_| PackageRunError::Document(Box::new(AnalyzeDocumentError::Fault)))?;
+        .map_err(|_| PackageRunError::from(AnalyzeDocumentError::Fault))?;
     input
         .prepare_task_selection(declaration, ordinal, &mut original, cancel)
         .map_err(|failure| input_refusal(PendingPackageForm::Preparation(Box::new(failure))))

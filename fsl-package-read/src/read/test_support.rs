@@ -44,6 +44,7 @@ pub enum FixtureSupportError {
     SourceIdentity(fsl_foundation::source::provenance::InvalidProvenance),
 }
 
+/// Write the published proposal files into a temporary fixture directory.
 pub fn fspec_directory() -> Result<tempfile::TempDir, FixtureSupportError> {
     let directory = tempfile::tempdir().map_err(FixtureSupportError::Io)?;
     for (path, bytes) in filament_specification::published_files("proposals/") {
@@ -107,6 +108,7 @@ pub fn admitted_fixture_bytes(
     .admitted)
 }
 
+/// Admit the optionally patched fixture and return its graph nodes and source map.
 pub fn admitted_fixture_graph(
     fixture: &str,
     patch: Option<&Value>,
@@ -114,6 +116,7 @@ pub fn admitted_fixture_graph(
     read_fixture_graph(fixture, patch)
 }
 
+/// Read the optionally patched fixture with its selected evidence and project its graph.
 pub fn read_fixture_graph(
     fixture: &str,
     patch: Option<&Value>,
@@ -325,7 +328,7 @@ fn published_fixtures() -> Result<Vec<(String, Value)>, FixtureSupportError> {
                 .to_owned();
             Ok((
                 relative,
-                serde_json::from_slice(&bytes).map_err(FixtureSupportError::Json)?,
+                serde_json::from_slice(bytes).map_err(FixtureSupportError::Json)?,
             ))
         })
         .collect()

@@ -33,9 +33,11 @@ fn check_checkpoint(checkpoint: FinalCheckpoint, expected: ConformanceRecoveryOu
                 authority: "test".into(),
                 identity: "recording".into(),
             },
-            &Default::default(),
-            Some(&selected),
-            None,
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: Some(&selected),
+                workflow_bindings: None,
+            },
             budget,
             cancel,
             NativeJoinLocus {
@@ -137,9 +139,11 @@ fn check_evidence_refusal(mutate: impl Fn(&mut Value), pointer: &str) {
                 authority: "test".into(),
                 identity: "recording".into(),
             },
-            &Default::default(),
-            Some(&selected),
-            None,
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: Some(&selected),
+                workflow_bindings: None,
+            },
             budget,
             cancel,
             NativeJoinLocus {
@@ -259,9 +263,11 @@ fn genuine_source_and_package_retry_joins_the_actual_first_attempt() {
                 authority: "test".into(),
                 identity: "recording".into(),
             },
-            &Default::default(),
-            Some(&selected),
-            None,
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: Some(&selected),
+                workflow_bindings: None,
+            },
             budget,
             cancel,
             NativeJoinLocus {
@@ -326,9 +332,11 @@ fn genuine_source_and_package_incremental_retains_original_full_horizon() {
                     authority: "test".into(),
                     identity: "recording".into(),
                 },
-                &Default::default(),
-                Some(&selected),
-                None,
+                fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                    compensation_limits: &Default::default(),
+                    execution_instance: Some(&selected),
+                    workflow_bindings: None,
+                },
                 budget,
                 cancel,
                 NativeJoinLocus {
@@ -412,9 +420,11 @@ fn assess_declared_checkpoint(
             authority: "test".into(),
             identity: "recording".into(),
         },
-        &Default::default(),
-        Some(&selected),
-        None,
+        fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+            compensation_limits: &Default::default(),
+            execution_instance: Some(&selected),
+            workflow_bindings: None,
+        },
         budget,
         cancel,
         NativeJoinLocus {
@@ -820,9 +830,11 @@ fn genuine_source_and_package_incremental_preserves_permuted_original_indices() 
                     authority: "test".into(),
                     identity: "permuted-recording".into(),
                 },
-                &Default::default(),
-                Some(&selected),
-                None,
+                fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                    compensation_limits: &Default::default(),
+                    execution_instance: Some(&selected),
+                    workflow_bindings: None,
+                },
                 budget,
                 cancel,
                 NativeJoinLocus {
@@ -1045,11 +1057,13 @@ finish Done as (d: Boolean) { d };
                     &subject.model.simulation.input,
                     "Count",
                     &serde_json::to_vec(&recording).unwrap(),
-                    None,
-                    &subject.capacities,
-                    &Default::default(),
-                    Some(&execution),
-                    None,
+                    fsl_analyze::protocol_analysis::recording::RecordingDecisionSelection {
+                        population: None,
+                        capacities: &subject.capacities,
+                        compensation_limits: &Default::default(),
+                        execution_instance: Some(&execution),
+                        workflow_bindings: None,
+                    },
                     finish,
                     cancel,
                 )

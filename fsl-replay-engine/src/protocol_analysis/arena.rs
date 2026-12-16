@@ -216,7 +216,6 @@ impl Seen {
     ///
     /// # Panics
     /// `step` must name an existing role, as every step classified by the arena does.
-    #[must_use]
     #[implements("FR-571-AC-4")]
     pub fn extended(
         &self,
@@ -273,7 +272,6 @@ impl Seen {
     /// # Errors
     /// Preserves the originating owner's work/storage denial or the native
     /// identity-copy failure before the corresponding copied storage is used.
-    #[must_use]
     #[implements("FR-571-AC-4")]
     pub fn observations(
         &self,

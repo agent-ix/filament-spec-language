@@ -54,7 +54,7 @@ use fsl_replay_certificate_check::request::ReplayRequest;
 #[cfg(test)]
 use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use fsl_replay_base::result::{
-    EvaluatedValue, HybridReplayRecord, HybridReplayResult, HybridReplaySettlement, InputArmResult,
+    EvaluatedValue, HybridReplayRecord, HybridReplaySettlement, InputArmResult,
     ObservedTemporalResult, ReplayResult, ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
 use fsl_replay_base::shared_wire::LocatedReason;
@@ -83,8 +83,6 @@ pub(crate) mod composite_site;
 pub(crate) mod operator_parity;
 pub(crate) mod parity_identity;
 pub(crate) use fsl_replay_certificate_check::execute::recompile;
-#[cfg(test)]
-pub(crate) use recompile::{spine_run_count, run_spine_with_temporal_selections_and_execution_points, SpineUnit};
 pub(crate) use fsl_replay_certificate_check::execute::recompile::{
     recompile, request_limits, Declaring, Recompiled,
 };
@@ -98,7 +96,6 @@ pub use parity_identity::{
 };
 pub use refusal::ReplayRefusal;
 pub(crate) use refusal::causes::{
-    ClauseIdentityMismatch, FrameIdentityMismatch, MalformedOperationReason,
     ObjectEnvironmentFailure, PackageReadRefusal, ParityBoundRefusal, ScalarIdentityMismatch,
     Unresolved,
 };
@@ -1431,7 +1428,7 @@ fn replay_function(
     {
         return Err(ReplayRefusal::UnusedObjectEnvironment);
     }
-    let model = argument::reference_model(&compiled, package);
+    let model = argument::reference_model(compiled, package);
     replay_selected_function(
         request,
         &call,
@@ -1806,6 +1803,7 @@ fn hybrid_counterexample_wire(
 /// FR-750's hybrid replay refusal mapping for checked-package faults.
 fn hybrid_runtime_refusal(refusal: HybridReplayRefusal) -> ReplayRefusal {
     match refusal {
+        HybridReplayRefusal::Cancelled(source) => ReplayRefusal::Cancelled(source),
         HybridReplayRefusal::Trace(trace) => ReplayRefusal::HybridTrace(trace),
         HybridReplayRefusal::UnknownModel(_) => {
             ReplayRefusal::Fault(InternalFault::new("replay", "hybrid-claim-model"))

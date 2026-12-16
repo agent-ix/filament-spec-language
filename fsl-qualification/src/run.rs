@@ -174,14 +174,30 @@ pub enum CaseStage {
 /// Why a case could not be run to an outcome: the failure of running it as
 /// such, not an outcome of its operation, which is never an error whatever
 /// its category.
-#[derive(Debug, thiserror::Error)]
-#[error("running the case failed at stage {stage:?}")]
+#[derive(Debug)]
 pub struct CaseError {
     /// The stage that failed.
     pub stage: CaseStage,
     /// Why a record was no item, when that is what failed.
-    #[source]
-    pub cause: Option<OutcomeItemError>,
+    pub cause: Option<Box<OutcomeItemError>>,
+}
+
+impl core::fmt::Display for CaseError {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        write!(
+            formatter,
+            "running the case failed at stage {:?}",
+            self.stage
+        )
+    }
+}
+
+impl core::error::Error for CaseError {
+    fn source(&self) -> Option<&(dyn core::error::Error + 'static)> {
+        self.cause
+            .as_deref()
+            .map(|cause| cause as &(dyn core::error::Error + 'static))
+    }
 }
 
 impl CaseError {
@@ -190,10 +206,10 @@ impl CaseError {
     }
 
     /// A record that is no outcome item (FR-286).
-    const fn item(cause: OutcomeItemError) -> Self {
+    fn item(cause: OutcomeItemError) -> Self {
         Self {
             stage: CaseStage::Document,
-            cause: Some(cause),
+            cause: Some(Box::new(cause)),
         }
     }
 }
@@ -925,5 +941,94 @@ fn plugin_record(settlement: PluginSettlement) -> TerminalRecord {
             TerminalRecord::incomplete(index, backend, IncompleteCause::Cancelled { source })
         }
         PluginSettlement::Failed(failure) => TerminalRecord::tool_failed(index, backend, failure),
+    }
+}
+
+#[cfg(test)]
+mod case_error_source_tests {
+    use super::{CaseError, CaseStage};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::{CauseCodecError, OutcomeItemError};
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-87")]
+    fn case_error_retains_original_output_denials_and_concrete_source() {
+        type Deny = fn(&mut OutputAdmission) -> Result<(), OutputAdmissionFailure>;
+        type Project = fn(OutputAdmissionFailure) -> CauseCodecError;
+        let cases: [(Deny, Project, OutputAdmissionFailure, &str); 2] = [
+            (
+                |owner| owner.admit_work(5),
+                CauseCodecError::OutputAdmission,
+                OutputAdmissionFailure::Work {
+                    limit: 11,
+                    consumed: 7,
+                    requested: 5,
+                },
+                "CaseError { stage: Document, cause: Some(CauseProjection(OutputAdmission(Work { limit: 11, consumed: 7, requested: 5 }))) }",
+            ),
+            (
+                |owner| owner.admit_output_bytes(6),
+                CauseCodecError::IncompleteProjectionAdmission,
+                OutputAdmissionFailure::OutputBytes {
+                    limit: 9,
+                    consumed: 4,
+                    requested: 6,
+                },
+                "CaseError { stage: Document, cause: Some(CauseProjection(IncompleteProjectionAdmission(OutputBytes { limit: 9, consumed: 4, requested: 6 }))) }",
+            ),
+        ];
+        for (deny, project, expected, debug) in cases {
+            let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+                work_units: 11,
+                output_bytes: 9,
+            });
+            owner.admit_work(7).expect("initial work is admitted");
+            owner
+                .admit_output_bytes(4)
+                .expect("initial output is admitted");
+            let failure = deny(&mut owner).expect_err("the next request exceeds its bound");
+            assert_eq!(failure, expected);
+
+            // Use the same production conversion as the document/prove routes.
+            // This completed-denial host wrapper may allocate; no zero-allocation
+            // assertion is made about it.
+            let error = CaseError::item(OutcomeItemError::CauseProjection(project(failure)));
+            assert_eq!(error.stage, CaseStage::Document);
+            let original = core::error::Error::source(&error)
+                .expect("the original item projection is the immediate source")
+                .downcast_ref::<OutcomeItemError>()
+                .expect("the source retains its concrete item-error identity");
+            let OutcomeItemError::CauseProjection(projection) = original else {
+                panic!("the original projection error is retained");
+            };
+            let actual = match projection {
+                CauseCodecError::OutputAdmission(failure)
+                | CauseCodecError::IncompleteProjectionAdmission(failure) => failure,
+                other => panic!("the original admission denial is retained: {other:?}"),
+            };
+            assert_eq!(*actual, expected);
+            assert_eq!((owner.work_units(), owner.output_bytes()), (7, 4));
+            assert_eq!((owner.work_limit(), owner.output_limit()), (11, 9));
+            assert_eq!(
+                error.to_string(),
+                "running the case failed at stage Document"
+            );
+            assert_eq!(format!("{error:?}"), debug);
+        }
+    }
+
+    #[test]
+    #[trace("FR-565-AC-2")]
+    fn case_error_without_item_cause_retains_read_stage_and_no_source() {
+        let error = CaseError::at(CaseStage::Read);
+        assert_eq!(error.stage, CaseStage::Read);
+        assert!(error.cause.is_none());
+        assert!(core::error::Error::source(&error).is_none());
+        assert_eq!(error.to_string(), "running the case failed at stage Read");
+        assert_eq!(
+            format!("{error:?}"),
+            "CaseError { stage: Read, cause: None }"
+        );
     }
 }

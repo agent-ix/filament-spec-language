@@ -21,7 +21,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
@@ -30,6 +30,7 @@ use fsl_foundation::ident::PopulationName;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex, WorkflowInstanceKey};
 use fsl_package::CheckedPackage;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{
     settle::TerminalRecordCrossCheck, CrossCheckRefusal, CrossCheckRun, InconclusiveCause,
     OutcomeAxes, SmtCrossCheckTool, TerminalRecord, TerminalValue,
@@ -710,8 +711,8 @@ struct SnapshotRead {
     #[serde(rename = "model")]
     _model: SnapshotModel,
     anchor: SnapshotAnchor,
-    #[serde(default)]
-    populations: Vec<SnapshotPopulation>,
+    #[serde(default, rename = "populations")]
+    _populations: Vec<SnapshotPopulation>,
 }
 
 impl SnapshotRead {
@@ -734,8 +735,10 @@ struct SnapshotAnchor {
 
 #[derive(Deserialize)]
 struct SnapshotPopulation {
-    population: PopulationKey,
-    complete: bool,
+    #[serde(rename = "population")]
+    _population: PopulationKey,
+    #[serde(rename = "complete")]
+    _complete: bool,
     #[serde(default, rename = "objects")]
     _objects: Vec<SnapshotObject>,
 }
@@ -1719,10 +1722,7 @@ fn resolve_probabilistic_selection(
     claim: &OccurrenceKey,
     kind: Capability,
 ) -> Result<Option<super::ProbabilisticItem>, ResolvedItem> {
-    let input = match decoded_probabilistic_input(index, name, selection) {
-        Ok(input) => input,
-        Err(refused) => return Err(refused),
-    };
+    let input = decoded_probabilistic_input(index, name, selection)?;
     if input.is_some() && kind != Capability::ProbabilisticSatisfaction {
         return Err(invalid_value(index, name, "probabilistic"));
     }
@@ -2299,8 +2299,7 @@ pub fn resolve_items(
     limits: &AnalyzeLimits,
 ) -> Vec<ResolvedItem> {
     resolve_items_with_protocol_ordinals(
-        package,
-        subject,
+        ItemResolutionSubject { package, subject },
         selections,
         registry,
         units,
@@ -2310,13 +2309,20 @@ pub fn resolve_items(
     )
 }
 
+/// The checked package and original default subject used to resolve request items.
+pub struct ItemResolutionSubject<'package, 'subject> {
+    /// The original checked package whose claims are selected.
+    pub package: &'package CheckedPackage,
+    /// The caller's original default subject selection.
+    pub subject: &'subject SubjectSelection,
+}
+
 /// Resolve items while retaining physical protocol control ordinals from the
 /// emitted package used by a source-fallback route.
 #[implements("FR-940-AC-54", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
 #[implements("FSpec-FR-521-AC-2")]
 pub fn resolve_items_with_protocol_ordinals(
-    package: &CheckedPackage,
-    subject: &SubjectSelection,
+    resolution: ItemResolutionSubject<'_, '_>,
     selections: Option<&[ItemSelection]>,
     registry: &Registry,
     units: &[RawSourceRef],
@@ -2324,6 +2330,7 @@ pub fn resolve_items_with_protocol_ordinals(
     limits: &AnalyzeLimits,
     protocol_ordinals: &BTreeMap<filament_exact::NodeKey, Option<u64>>,
 ) -> Vec<ResolvedItem> {
+    let ItemResolutionSubject { package, subject } = resolution;
     match selections {
         Some(selections) => {
             let mut compositions = composition_item::Context {
@@ -2358,8 +2365,7 @@ pub fn resolve_items_with_protocol_ordinals(
                     for occurrence in occurrences {
                         let index = RequestIndex::new(resolved.len());
                         resolved.push(resolve_one_at_occurrence_with_protocol_ordinals(
-                            package,
-                            subject,
+                            ItemResolutionSubject { package, subject },
                             index,
                             selection,
                             registry,
@@ -2377,8 +2383,7 @@ pub fn resolve_items_with_protocol_ordinals(
                         premises.push((index, selected.premises));
                     }
                     None => resolved.push(resolve_one_at_occurrence_with_protocol_ordinals(
-                        package,
-                        subject,
+                        ItemResolutionSubject { package, subject },
                         index,
                         selection,
                         registry,
@@ -5738,7 +5743,7 @@ fn with_settlement<'a, R>(
                         item_diagnostics: outcome.item_diagnostics,
                         protocol_conformance: outcome.protocol_conformance,
                         precomputed_outcomes: outcome.precomputed_outcomes,
-                        graphs: outcome.graphs,
+                        graphs: outcome.graphs.into(),
                     },
                     settled,
                     &echoes,
@@ -6399,7 +6404,7 @@ fn negotiated_routes(
 }
 
 /// What the engines settled for a run's negotiated items.
-struct SettledParts {
+struct SettledParts<'a> {
     output_admission: fsl_foundation::budget::OutputAdmission,
     recording_settlements: Vec<super::RecordingSettlement>,
     shared_recording_outputs: BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
@@ -6412,7 +6417,23 @@ struct SettledParts {
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     precomputed_outcomes:
         BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
-    graphs: super::DocumentGraphs,
+    graphs: SettlementGraphs<'a>,
+}
+
+struct SettlementGraphs<'a> {
+    own: Result<std::borrow::Cow<'a, WireGraph>, super::GraphUnavailable>,
+    dependencies: BTreeMap<String, Result<WireGraph, super::GraphUnavailable>>,
+    unavailable_nodes: BTreeMap<Option<String>, BTreeMap<NodeKey, super::GraphUnavailable>>,
+}
+
+impl From<super::DocumentGraphs> for SettlementGraphs<'_> {
+    fn from(graphs: super::DocumentGraphs) -> Self {
+        Self {
+            own: graphs.own.map(std::borrow::Cow::Owned),
+            dependencies: graphs.dependencies,
+            unavailable_nodes: graphs.unavailable_nodes,
+        }
+    }
 }
 
 /// Whether an item's conformance members, shared recording rows first, publish
@@ -6446,7 +6467,7 @@ fn replay_was_published(
 #[implements("FR-237-AC-16")]
 #[implements("FR-621-AC-11")]
 fn write_run(
-    mut outcome: SettledParts,
+    mut outcome: SettledParts<'_>,
     settled: BTreeMap<RequestIndex, SettledItem>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
@@ -6608,9 +6629,11 @@ fn write_run(
         .max_by_key(|stage| super::stage_rank(*stage))
         .unwrap_or(fsl_replay::OutcomeStage::S4);
     let base = super::analyze_document_routed_with_precomputed(
-        &mut records,
-        &outcome.counterexamples,
-        routes,
+        super::RoutedRecordViews {
+            records: &mut records,
+            counterexamples: &outcome.counterexamples,
+            routes,
+        },
         &mut outcome.precomputed_outcomes,
         BTreeMap::new(),
         &outcome.shared_recording_outputs,
@@ -7108,7 +7131,7 @@ fn refuse_clock_claim_items(
 #[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_item(
     item: &mut Value,
-    graphs: &super::DocumentGraphs,
+    graphs: &SettlementGraphs<'_>,
     echo: Option<&Echo>,
 ) -> Result<(), AnalyzeDocumentError> {
     let dependency = echo.and_then(|echo| echo.dependency.as_deref());
@@ -7126,10 +7149,10 @@ fn hold_item(
         Some(identity) => graphs
             .dependencies
             .get(identity)
-            .unwrap_or(&Err(super::GraphUnavailable::NotEmitted)),
-        None => &graphs.own,
+            .unwrap_or(&Err(super::GraphUnavailable::NotEmitted))
+            .as_ref(),
+        None => graphs.own.as_deref(),
     }
-    .as_ref()
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
     if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
         held_identity::ensure_available(item, unavailable)?;

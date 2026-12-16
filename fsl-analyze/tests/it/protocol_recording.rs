@@ -458,9 +458,11 @@ fn incremental_workflow_selection_keeps_original_indices_and_awaits_future_obser
                 authority: "test".to_owned(),
                 identity: "incremental-recording".to_owned(),
             },
-            &Default::default(),
-            None,
-            Some(bindings),
+            fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                compensation_limits: &Default::default(),
+                execution_instance: None,
+                workflow_bindings: Some(bindings),
+            },
             &budget,
             &cancel,
             filament_contract_model::NativeJoinLocus {

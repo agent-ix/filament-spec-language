@@ -8,7 +8,7 @@ use std::{collections::BTreeSet, sync::Arc};
 #[cfg(test)]
 use filament_eval::{Admission, BodyFactory, CallFailure, Evaluation, SessionLimits, Signature};
 #[cfg(test)]
-use filament_exact::{Meter, NodeKey, Presence, Value, ValueType};
+use filament_exact::{Meter, NodeKey, Presence, Value};
 #[cfg(test)]
 use filament_semantic_value::{declaration::CompositeShape, object_closure::ObjectClosure};
 #[cfg(test)]
@@ -25,7 +25,7 @@ mod tests {
     use crate::bounds::ReplayLimits;
     use crate::limits::spine_limits::StageLimits;
     use crate::spine::{DependencyInput, SuppliedLibrary};
-    use crate::{acquire_checked_closure, acquire_checked_closure_with_integer_division};
+    use crate::acquire_checked_closure;
     use filament_eval::{Body, BodyFailure, ChildRequest, FamilyOutcome, Resume, Transition};
     use filament_exact::{
         Cancel, CancelCause, Integer, LimitKind, Outcome, ScalarLimits, ValueType,
@@ -33,7 +33,6 @@ mod tests {
     use filament_semantic_value::call::InputRefusal;
     use filament_semantic_value::location::ExpressionLocation as Location;
     use fsl_foundation::SourceIdentity;
-    use fsl_semantics::model::intake::ModelPackageInput;
     use ix_trace_rs::trace;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -182,7 +181,7 @@ mod tests {
             format!("{:?}", acquired.context()),
             format!("{:?}", expected.context())
         );
-        let own = wire(&acquired.handle().fixture_package(), "f");
+        let own = wire(acquired.handle().fixture_package(), "f");
         let (bytes, context, handle) = acquired.into_parts();
         drop((bytes, context, text, input));
         let selection = handle
@@ -233,7 +232,7 @@ mod tests {
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "d"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "d"))
             .expect("recursive function");
         let limits = SessionLimits {
             live_occurrences: 8,
@@ -272,10 +271,10 @@ mod tests {
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
         let f = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "f"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
             .expect("recursive FSL function");
         let g = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "g"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "g"))
             .expect("host root function");
         let begun = Arc::new(AtomicUsize::new(0));
         let mut registry = handle.registry();
@@ -338,7 +337,7 @@ mod tests {
             ReplayLimits::default(),
         )
         .expect("library");
-        let lib_wire = wire(&lib_acquired.handle().fixture_package(), "imported");
+        let lib_wire = wire(lib_acquired.handle().fixture_package(), "imported");
         let dependencies = DependencyInput::new([library]).expect("dependency input");
         let acquired = acquire(
             &format!("{HEADER}import \"test/lib\" as l;\n{FUNCTIONS}"),
@@ -370,7 +369,7 @@ mod tests {
             handle
                 .lookup_callable(
                     lib_acquired.handle().package_name(),
-                    &wire(&handle.fixture_package(), "f")
+                    &wire(handle.fixture_package(), "f")
                 )
                 .err(),
             Some(CallableLookupRefusal::Foreign(
@@ -404,7 +403,7 @@ mod tests {
         let text = format!("{HEADER}{FUNCTIONS}");
         let first = acquire(&text, &DependencyInput::default());
         let second = acquire(&text, &DependencyInput::default());
-        let own = wire(&first.handle().fixture_package(), "f");
+        let own = wire(first.handle().fixture_package(), "f");
         let selection = first
             .handle()
             .lookup_callable(first.handle().package_name(), &own)
@@ -542,7 +541,7 @@ mod tests {
             .handle()
             .lookup_callable(
                 acquired.handle().package_name(),
-                &wire(&acquired.handle().fixture_package(), "f"),
+                &wire(acquired.handle().fixture_package(), "f"),
             )
             .expect("selection");
         let mut registry = acquired.handle().registry();
@@ -568,7 +567,7 @@ mod tests {
         let acquired = acquire(&source, &DependencyInput::default());
         let handle = acquired.handle();
         let own = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "f"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
             .expect("own selection");
         let enum_key = acquired
             .context()
@@ -645,10 +644,10 @@ mod tests {
         let acquired = acquire(&format!("{HEADER}{FUNCTIONS}"), &DependencyInput::default());
         let handle = acquired.handle();
         let f = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "f"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
             .expect("f");
         let g = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "g"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "g"))
             .expect("g");
         let begun = Arc::new(AtomicUsize::new(0));
         let mut registry = handle.registry();
@@ -695,7 +694,7 @@ mod tests {
         );
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "f"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
             .expect("f");
         let own_location = handle
             .fixture_package()
@@ -844,7 +843,7 @@ mod tests {
         let acquired = acquire(&format!("{HEADER}{FUNCTIONS}"), &DependencyInput::default());
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "f"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "f"))
             .expect("f");
         let begun = Arc::new(AtomicUsize::new(0));
         let started = Arc::new(AtomicUsize::new(0));
@@ -981,7 +980,7 @@ mod tests {
         .expect("model function compiles");
         let handle = acquired.handle();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "h"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "h"))
             .expect("h");
         let mut registry = handle.registry();
         let begun = Arc::new(AtomicUsize::new(0));
@@ -1200,7 +1199,7 @@ mod tests {
         let acquired = acquire(&site_source(), &site_dependencies());
         let handle = acquired.handle();
         let own = handle.package_name();
-        let package = Arc::clone(&handle.fixture_package());
+        let package = Arc::clone(handle.fixture_package());
         let f = select(handle, own, &package, "f");
         let twice = select(handle, own, &package, "twice");
         let k = select(handle, own, &package, "k");
@@ -1263,7 +1262,7 @@ mod tests {
         assert_eq!(sorted(&sites), oracle(dependency, &outer));
         let own_functions: Vec<_> = ["f", "g", "twice", "k"]
             .iter()
-            .map(|name| select(handle, handle.package_name(), &handle.fixture_package(), name))
+            .map(|name| select(handle, handle.package_name(), handle.fixture_package(), name))
             .collect();
         for (_, site) in &sites {
             assert_eq!(site.owner_package_name(), &dependency_id);
@@ -1273,7 +1272,7 @@ mod tests {
                 filament_semantic_value::location::ExpressionOwner::Body { function, index: 1 } if function == "outer"
             ));
             for own in &own_functions {
-                assert!(!oracle(&handle.fixture_package(), own).contains(site.location()));
+                assert!(!oracle(handle.fixture_package(), own).contains(site.location()));
             }
             let result = denied_nested_call(handle, &outer, &leaf, site.location());
             assert!(matches!(
@@ -1291,7 +1290,7 @@ mod tests {
         let acquired = acquire(&site_source(), &site_dependencies());
         let handle = acquired.handle();
         let own = handle.package_name();
-        let package = Arc::clone(&handle.fixture_package());
+        let package = Arc::clone(handle.fixture_package());
         let (dependency_id, dependency) = package
             .dependencies()
             .iter()
@@ -1306,7 +1305,7 @@ mod tests {
         let outer_call = &issued(handle, dependency, &outer)[0].0;
 
         let second = acquire(&site_source(), &site_dependencies());
-        let other = select(second.handle(), own, &second.handle().fixture_package(), "g");
+        let other = select(second.handle(), own, second.handle().fixture_package(), "g");
 
         let begun = Arc::new(AtomicUsize::new(0));
         let mut registry = handle.registry();
@@ -1368,7 +1367,7 @@ mod tests {
     fn call_site_is_stable_across_registration_and_begin() {
         let acquired = acquire(&site_source(), &site_dependencies());
         let handle = acquired.handle();
-        let package = Arc::clone(&handle.fixture_package());
+        let package = Arc::clone(handle.fixture_package());
         let own = handle.package_name();
         let g = select(handle, own, &package, "g");
         let f = select(handle, own, &package, "f");
@@ -1490,7 +1489,7 @@ mod tests {
         let handle = acquired.handle();
         let graph = handle.fixture_package().checker_record();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "consume"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "consume"))
             .expect("the function selection is checked");
         let composite_id = |name: &str| {
             let node = graph
@@ -1695,7 +1694,7 @@ mod tests {
         let handle = acquired.handle();
         let graph = handle.fixture_package().checker_record();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "consume"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "consume"))
             .expect("the function selection is checked");
         let composite_id = |name: &str| {
             graph
@@ -1834,7 +1833,7 @@ mod tests {
             Err(ClosureOwnerRefusal::OwnUnit)
         );
         let own = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "own_fn"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "own_fn"))
             .expect("own callable");
         assert_eq!(
             handle.selection_owner_package_bytes(&own),
@@ -1844,7 +1843,7 @@ mod tests {
             .handle()
             .lookup_callable(
                 other.handle().package_name(),
-                &wire(&other.handle().fixture_package(), "own_fn"),
+                &wire(other.handle().fixture_package(), "own_fn"),
             )
             .expect("other acquisition callable");
         assert_eq!(
@@ -1872,7 +1871,7 @@ mod tests {
         let acquired = acquire(&source, &dependencies);
         let handle = acquired.handle();
         let own_selection = handle
-            .lookup_callable(handle.package_name(), &wire(&handle.fixture_package(), "own_fn"))
+            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "own_fn"))
             .expect("own callable");
         let own_id = handle
             .fixture_package()
@@ -1921,7 +1920,7 @@ mod tests {
         assert_eq!(imported_view.package_name(), &dependency_record);
         assert_ne!(imported_view.package_name(), handle.package_name());
 
-        let function_node = wire(&handle.fixture_package(), "own_fn");
+        let function_node = wire(handle.fixture_package(), "own_fn");
         assert_eq!(
             handle.nominal_declaration(&own_selection, &function_node),
             Err(NominalDeclarationRefusal::WrongKind)

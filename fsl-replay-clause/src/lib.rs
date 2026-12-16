@@ -18,13 +18,10 @@ mod call_location_fixture;
 #[path = "../../tests/support/replay_packages.rs"]
 mod replay_packages;
 #[cfg(test)]
-#[path = "../../fsl-replay-certificate-check/src/request/fixture.rs"]
-mod request_fixture;
-#[cfg(test)]
 #[path = "../../fsl-replay-spine/src/spine/composition_fixture.rs"]
 mod composition_fixture;
 #[cfg(test)]
-#[path = "../../fsl-replay-spine/src/spine/call/fixtures.rs"]
+#[path = "../../fsl-replay-spine/src/spine/call/bounded_record_fixtures.rs"]
 mod call_fixtures;
 #[cfg(test)]
 #[path = "../../tests/support/replay_config_version.rs"]
@@ -44,7 +41,7 @@ mod frame_fixture;
 #[path = "../../tests/support/replay_clause_compile.rs"]
 mod clause_compile_fixture;
 #[cfg(test)]
-#[path = "../../tests/support/replay_history_fixture.rs"]
+#[path = "../../tests/support/replay_history_clause_fixture.rs"]
 mod history_fixture;
 #[cfg(any(test, feature = "test-support"))]
 mod temporal_fixture;

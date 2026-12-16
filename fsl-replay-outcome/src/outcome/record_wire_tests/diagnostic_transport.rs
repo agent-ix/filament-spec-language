@@ -113,7 +113,7 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
         }
         let stream =
             fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
-                warnings: Vec::new().into(),
+                warnings: Vec::new(),
                 cause: cause_record,
                 usage: before,
             })

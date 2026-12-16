@@ -19,8 +19,7 @@ use fsl_replay_base::proof_result::{
     Certification, InconclusiveCause, ProofBasis, TerminalValue,
 };
 use crate::scalar::{
-    CompositeEvidence, CompositeIdentity, EqualityOutcome, FalsifiedParity, NativeCause,
-    NativeParityObservation, OperandRefusal, Refinement, VerifiedShadow,
+    CompositeIdentity, EqualityOutcome, NativeParityObservation, OperandRefusal,
 };
 use fsl_package_base::ObligationIdentity;
 

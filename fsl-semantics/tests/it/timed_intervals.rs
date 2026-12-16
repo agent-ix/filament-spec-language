@@ -12,7 +12,7 @@
 use filament_checked::model::temporal::CheckedInterval;
 use filament_checked::model::temporal::TemporalProfile;
 use filament_checked::model::temporal::TimedPropertyForm;
-use filament_checked::model::temporal::{ModelTimeBinding, TimeSourceKind};
+use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::bound::{InvalidTimedInterval, TimedInterval};
 use filament_semantic_value::checking::CheckMode;

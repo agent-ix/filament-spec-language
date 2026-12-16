@@ -1441,10 +1441,12 @@ fn a_tp3_clause_is_monitored_only_under_a_stated_subject_kind() {
         let instances = item
             .instances_for(
                 fsl_package::provide_package,
-                &model_subject,
-                &system,
-                &[],
-                &cancel,
+                fsl_replay::ModelCheckInstanceContext {
+                    subject: &model_subject,
+                    system: &system,
+                    temporal_clock_selections: &[],
+                    cancel: &cancel,
+                },
                 kind,
                 64,
             )

@@ -9,11 +9,13 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::model::function::CheckedFunctions;
 use filament_checked::node::{Arithmetic, Connective, NodeKind};
 use filament_checked::CheckedNode;
 use filament_exact::{ArithmeticOperator, OrderingOperator, Rational, Value, ValueType};
 use filament_semantic_value::declaration::EqualityOperator;
 use fsl_replay::{ExpansionGap, TermLocus};
+#[cfg(test)]
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{ArithmeticOp, CheckedFunctionRef, CompareOp, HybridTerm, LogicOp};
 
@@ -99,12 +101,12 @@ pub(super) enum Entered<'a> {
 
 /// The root after lexical substitution and nonrecursive call entry.
 pub(super) enum Head<'a> {
-    Node(Cursor<'a>, Instruction<'a>),
+    Node(Instruction<'a>),
     Recursive(Vec<Cursor<'a>>),
 }
 
 pub(super) struct Source<'a> {
-    graph: &'a SourceCheckedGraph,
+    functions: Option<&'a CheckedFunctions>,
     bindings: Vec<Binding<'a>>,
     guards: Vec<Guard<'a>>,
     locations: Vec<Location>,
@@ -193,7 +195,7 @@ impl<'a> Source<'a> {
                     Entered::Body(body) => cursor = body,
                     Entered::Recursive { arguments, .. } => return Ok(Head::Recursive(arguments)),
                 },
-                instruction => return Ok(Head::Node(cursor, instruction)),
+                instruction => return Ok(Head::Node(instruction)),
             }
         }
     }
@@ -204,9 +206,14 @@ impl<'a> Source<'a> {
             ..at
         }
     }
+    #[cfg(test)]
     pub(super) fn new(graph: &'a SourceCheckedGraph) -> Self {
+        Self::with_functions(Some(graph.checked().functions()))
+    }
+
+    pub(super) fn with_functions(functions: Option<&'a CheckedFunctions>) -> Self {
         Self {
-            graph,
+            functions,
             bindings: Vec::new(),
             guards: Vec::new(),
             locations: vec![Location {
@@ -483,17 +490,15 @@ impl<'a> Source<'a> {
         mut body: Cursor<'a>,
     ) -> Result<Cursor<'a>, Stop> {
         if let Origin::Body(function, _) = cursor.origin {
-            let state = self
-                .graph
-                .checked()
-                .functions()
+            let functions = self
+                .functions
+                .ok_or(ExpansionGap::UnreachableFunction(function))?;
+            let state = functions
                 .function_state(function.get())
                 .ok_or(ExpansionGap::UnreachableFunction(function))?;
             if slot
                 >= state.slots().max(
-                    self.graph
-                        .checked()
-                        .functions()
+                    functions
                         .callable(state.name())
                         .map_or(0, |signature| signature.parameters().len()),
                 )
@@ -513,7 +518,10 @@ impl<'a> Source<'a> {
     }
 
     fn callees(&self, function: usize, resources: &Resources<'_>) -> Result<Vec<usize>, Stop> {
-        let Some(state) = self.graph.checked().functions().function_state(function) else {
+        let Some(state) = self
+            .functions
+            .and_then(|functions| functions.function_state(function))
+        else {
             return Ok(Vec::new());
         };
         let mut walk = Callees {
@@ -560,16 +568,13 @@ impl<'a> Source<'a> {
         arguments: Vec<Cursor<'a>>,
         resources: &Resources<'_>,
     ) -> Result<Entered<'a>, Stop> {
-        let state = self
-            .graph
-            .checked()
-            .functions()
+        let functions = self
+            .functions
+            .ok_or(ExpansionGap::UnreachableFunction(function))?;
+        let state = functions
             .function_state(function.get())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
-        let signature = self
-            .graph
-            .checked()
-            .functions()
+        let signature = functions
             .callable(state.name())
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         if signature.parameters().len() != arguments.len() {
@@ -627,10 +632,8 @@ impl<'a> Source<'a> {
         arguments: &[Cursor<'a>],
     ) -> Result<Cursor<'a>, Stop> {
         let state = self
-            .graph
-            .checked()
-            .functions()
-            .function_state(function.get())
+            .functions
+            .and_then(|functions| functions.function_state(function.get()))
             .ok_or(ExpansionGap::UnreachableFunction(function))?;
         let mut environment = None;
         for (slot, argument) in arguments.iter().enumerate() {

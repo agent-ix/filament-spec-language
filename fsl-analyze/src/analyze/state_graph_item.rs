@@ -263,6 +263,10 @@ fn run_with_accounting(
         }
         Ok(())
     });
+    #[expect(
+        clippy::result_large_err,
+        reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+    )]
     let settled = match (|| {
         let max_depth = request
             .max_depth
@@ -343,7 +347,10 @@ fn run_with_accounting(
             return match refusal {
                 fsl_replay::ModelCheckSettlementError::NativeConstruction(stop) => {
                     Ok(EngineReport::Refused(match allocation {
-                        Some(record) => Refusal::NativeGraphAllocation { original, record },
+                        Some(record) => Refusal::NativeGraphAllocation {
+                            _original: original,
+                            record,
+                        },
                         None => Refusal::NativeGraphConstruction { original, stop },
                     }))
                 }
@@ -355,7 +362,7 @@ fn run_with_accounting(
         }
         Err(StateGraphPipelineRefusal::ReplayAllocation { original, record }) => {
             return Ok(EngineReport::Refused(Refusal::NativeGraphAllocation {
-                original,
+                _original: original,
                 record,
             }));
         }

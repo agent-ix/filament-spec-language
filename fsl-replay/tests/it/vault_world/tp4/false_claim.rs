@@ -60,7 +60,7 @@ fn r42_a_refutation_template_built_onto_a_false_bounded_query_is_rejected() {
     // Commands 0 to 17 are the initial flag, three history transitions of four
     // commands, four reflexivity steps and the final assumption; 18 splits it
     // and 19 is the closing resolution.
-    let at = fsl_replay::CertificateLocus::ProofStep {
+    let _at = fsl_replay::CertificateLocus::ProofStep {
         part: fsl_replay::QueryPart::Unrolling,
         index: 19,
     };

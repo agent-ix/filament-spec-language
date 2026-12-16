@@ -254,7 +254,7 @@ fn an_undefined_evaluation_counterexample_reads_back_and_refuses_each_mutation()
     at.time_interval = Some(ExactInterval::point(
         Rational::new(15_i64.into(), 2_i64.into()).unwrap(),
     ));
-    let package = UndefinedPackage {
+    let package = UndefinedPackage::Source {
         graph: &unit.graph,
         claim: index,
         wire: &wire,

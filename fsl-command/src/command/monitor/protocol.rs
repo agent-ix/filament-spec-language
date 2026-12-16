@@ -471,7 +471,7 @@ fn stream(
                             index,
                             name,
                             settled,
-                            ("row", serde_json::to_value(&row).unwrap_or(Value::Null)),
+                            ("row", serde_json::to_value(row.as_ref()).unwrap_or(Value::Null)),
                         ),
                         ProtocolEvent::Limit { limit } => {
                             event(index, name, true, ("limit", limit_value(&limit)))

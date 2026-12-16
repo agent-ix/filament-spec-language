@@ -876,13 +876,6 @@ fn work_is_charged_per_visit_and_exhaustion_returns_no_truth_value() {
     );
 }
 
-fn undefined_at(index: u64, cause: Undefined) -> TemporalOutcome {
-    TemporalOutcome::Undefined(fsl_eval::temporal::UndefinedEvaluation {
-        at: TemporalPosition::new(index),
-        cause: UndefinedCause::Kernel(cause),
-    })
-}
-
 /// FR-327-AC-5: `always[0,2] holds(2 / (2 - c.level) >= 1)` `on origin`
 /// returns `Undefined` at position 2 with division by zero, category
 /// violation; `eventually[0,1] holds(2 / (2 - c.level) = 2)` reads positions
@@ -1873,12 +1866,6 @@ fn run_refusing(
     let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED);
     let result = evaluate(&fixture.clause, trace, &mut letters, &mut meter);
     (result, letters.reads)
-}
-
-fn refused_at(index: u64) -> Result<TemporalOutcome, TemporalRefusal> {
-    Err(TemporalRefusal::ConditionRefused {
-        at: TemporalPosition::new(index),
-    })
 }
 
 /// FR-327-AC-6, the bounded profile: `always[0,2] holds(c.level <= 1)` `on

@@ -6,7 +6,6 @@ mod fixture;
 use filament_exact::Cancel;
 use fixture::{ordinary, original_budget, LOCUS};
 use ix_trace_rs::trace;
-use serde_json::Value;
 
 #[test]
 #[trace("FR-621-AC-33", "FR-621-AC-35")]

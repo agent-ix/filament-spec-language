@@ -37,9 +37,9 @@ fn exercise<'model, S: Scenario<'model>>(case: u8, scenario: &mut S) {
     let ProbForm::LongRunFraction { predicate, .. } = &claim.form() else {
         panic!("native delay fraction");
     };
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let instance = system
-        .claim_bindings(&claim.over().unwrap().1)
+        .claim_bindings(claim.over().unwrap().1)
         .unwrap()
         .into_instances()
         .pop()

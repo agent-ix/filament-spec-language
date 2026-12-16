@@ -12,6 +12,7 @@ use super::context::{
 };
 use filament_canonical::{Node, NodeRef};
 use filament_checked::model::protocol::ProtocolNodeId;
+#[cfg(test)]
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
 use filament_semantic_value::fairness::PropertyForm;
@@ -342,11 +343,6 @@ fn safety_shape_with_property_form(
 
 pub(crate) fn is_safety_translated(clause: &CheckedTemporalClause) -> bool {
     safety_shape(clause).is_some()
-}
-
-pub(crate) fn is_safety_translated_from_source(node: &CheckedTemporalClauseNode) -> bool {
-    let clause = node.clause();
-    safety_shape_with_property_form(clause, node.clause().property_form()).is_some()
 }
 
 #[derive(Clone, Debug)]

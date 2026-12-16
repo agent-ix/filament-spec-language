@@ -30,9 +30,12 @@ use fsl_replay_base::model_check::state_graph::{
     WitnessSource,
 };
 use fsl_replay_base::model_check::state_graph_certificate::StateGraphCertificate;
+#[cfg(test)]
 use fsl_replay_base::proof_result::verdict_label::{Execution, ResultLabel, Truth};
+#[cfg(test)]
+use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_base::proof_result::{
-    Certification, InconclusiveCause, ProofBasis, SettlementBasis, TerminalValue,
+    Certification, InconclusiveCause, ProofBasis, SettlementBasis,
 };
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
@@ -415,10 +418,12 @@ pub fn settle_state_graph(
                 ))
             })?;
             request.replay?.check(
-                subject,
-                Some(instance),
-                occurrence,
-                None,
+                fsl_replay_engine::graph_settlement_replay::GraphReplaySelection {
+                    selected: subject,
+                    instance: Some(instance),
+                    claim: occurrence,
+                    reading: None,
+                },
                 method.limits,
                 request.cancel,
                 owner,

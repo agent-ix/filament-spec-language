@@ -193,9 +193,11 @@ pub fn read_native_protocol_step_owned<M: MemoryModel>(
     let step = fsl_replay_base::outcome::counterexample::read_protocol_step_owned_with_budget(
         value,
         pointer,
-        original.1,
-        &mut ProducerNativeProtocolPrefixModelBudget(&scope),
-        &actual_cancel,
+        fsl_replay_base::outcome::counterexample::ProtocolStepReadContext {
+            identity: original.1,
+            budget: &mut ProducerNativeProtocolPrefixModelBudget(&scope),
+            cancel: &actual_cancel,
+        },
         &mut |units| scope.work(units),
         &mut |parts, token| scope.joined_pointer(parts, token),
         &mut || scope.poll(),

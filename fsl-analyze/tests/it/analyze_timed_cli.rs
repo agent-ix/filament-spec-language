@@ -559,6 +559,151 @@ fn direct_package_milliseconds(unit: String) -> String {
     )
 }
 
+#[trace("FR-626-AC-3")]
+#[test]
+fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {
+    let reach = "possible Reaches using v over (c: M::Call) { c.phase = 1 }\n";
+    let mut mismatched = Vec::new();
+    for (result, exit, unit, max_states) in [
+        ("proved", 0, rpc_unit(4, reach), None),
+        ("refuted", 10, rpc_unit_with(3, "> 3", ">", reach), None),
+        ("incomplete", 22, rpc_unit(4, reach), Some(2)),
+    ] {
+        let ws = Workspace::new(&format!("timed-derived-handoff-{result}"));
+        let unit = direct_package_milliseconds(unit);
+        let identity = crate::timed_world::PACKAGE;
+        let mut selected =
+            json!({"claim": identity, "temporal": {"item_kind": "time-lock-freedom"}});
+        if let Some(max_states) = max_states {
+            selected["temporal"]["limits"] = json!({"max_states": max_states});
+        }
+        let source_path = request_over(
+            &ws,
+            &unit,
+            &crate::zone_search::rpc_document(),
+            &[rpc_snapshot()],
+            json!({"items": [selected, {"claim": "Reaches"}]}),
+        );
+        let source = analyze(&source_path);
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+                .expect("source request JSON");
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove the authored unit");
+        let handoff_sources = format!("{}/sources", crate::analyze_cli_support::HANDOFF);
+        std::fs::remove_dir_all(ws.path(&handoff_sources)).expect("remove the handoff sources");
+        let package = analyze(
+            &ws.write(
+                "package-analyze.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        let source_document = source.document();
+        let package_document = package.document();
+        assert_eq!(source.exit, exit, "{source_document}");
+        let item = source.item(0);
+        assert_eq!(label(&item), result, "{item}");
+        assert_eq!(item["request_index"], 0, "{item}");
+        assert_eq!(
+            item["request"]["claim"]["node"]["package"], identity,
+            "{item}"
+        );
+        assert_eq!(
+            item["request"]["temporal"]["item_kind"], "time-lock-freedom",
+            "{item}"
+        );
+        match result {
+            "proved" => assert_eq!(item["record"]["certification"], "certified", "{item}"),
+            "refuted" => {
+                assert_eq!(item["counterexample"]["kind"], "time-lock", "{item}");
+                assert_eq!(item["replay"]["reproduced"], true, "{item}");
+            }
+            _ => {
+                assert_eq!(item["record"]["cause"]["kind"], "limit-reached", "{item}");
+                assert!(item["counterexample"].is_null(), "{item}");
+                assert!(item["certificate"].is_null(), "{item}");
+            }
+        }
+        assert_eq!(label(&source.item(1)), "proved", "{source_document}");
+        assert_eq!(label(&package.item(1)), "proved", "{package_document}");
+        if package.exit != source.exit || package_document["items"] != source_document["items"] {
+            mismatched.push(json!({"case": result, "source_exit": source.exit,
+                "package_exit": package.exit, "source": source_document["items"],
+                "package": package_document["items"]}));
+        }
+    }
+    assert!(
+        mismatched.is_empty(),
+        "unequal source and package cases: {}",
+        json!(mismatched)
+    );
+}
+
+#[trace("FR-232-AC-1")]
+#[test]
+fn a_solo_package_time_lock_item_keeps_its_selected_model_and_clock_bound() {
+    let unit = direct_package_milliseconds(rpc_unit(4, "terminal Done using v on M any;\n"));
+    let selected = json!({"claim": crate::timed_world::PACKAGE,
+        "temporal": {"item_kind": "time-lock-freedom", "limits": {"max_clocks": 1}}});
+    let mut two_clocks: Value = serde_json::from_slice(&rpc_snapshot()).expect("snapshot");
+    let objects = two_clocks["populations"][0]["objects"]
+        .as_array_mut()
+        .expect("Call objects");
+    let mut second = objects[0].clone();
+    second["key"] = json!("d");
+    objects.push(second);
+    for (name, snapshot, exit) in [
+        ("one-clock", rpc_snapshot(), 0),
+        (
+            "two-clocks",
+            serde_json::to_vec(&two_clocks).expect("two clocks"),
+            22,
+        ),
+    ] {
+        let ws = Workspace::new(&format!("solo-package-time-lock-{name}"));
+        let source_path = request_over(
+            &ws,
+            &unit,
+            &crate::zone_search::rpc_document(),
+            &[snapshot],
+            json!({"items": [selected.clone()]}),
+        );
+        let source = analyze(&source_path);
+        let request: Value =
+            serde_json::from_slice(&std::fs::read(&source_path).expect("source request"))
+                .expect("source request JSON");
+        let (members, _) = package_selection(&ws, &request["request"]);
+        std::fs::remove_file(ws.path("program.fsl")).expect("remove the authored unit");
+        std::fs::remove_dir_all(
+            ws.path(&format!("{}/sources", crate::analyze_cli_support::HANDOFF)),
+        )
+        .expect("remove the handoff sources");
+        let package = analyze(
+            &ws.write(
+                "package-analyze.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+        );
+        let item = source.item(0);
+        assert_eq!(source.exit, exit, "{}", source.document());
+        assert_eq!(item["record"]["backend"], "en-6", "{item}");
+        if exit == 0 {
+            assert_eq!(label(&item), "proved", "{item}");
+            assert_eq!(item["record"]["certification"], "certified", "{item}");
+        } else {
+            assert_eq!(label(&item), "incomplete", "{item}");
+            assert_eq!(item["record"]["cause"]["limit"], "max_clocks", "{item}");
+            assert_eq!(item["record"]["cause"]["value"], 1, "{item}");
+        }
+        assert_eq!(package.exit, source.exit, "{}", package.document());
+        assert_eq!(package.document()["items"], json!([item]));
+    }
+}
+
 /// FR-940-AC-39: selecting the same timed package by its handoff directory
 /// settles the state-graph claim the source route settles, with the same
 /// certified result.

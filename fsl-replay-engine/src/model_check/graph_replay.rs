@@ -16,32 +16,46 @@ use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use std::ops::ControlFlow;
 
-/// Validate the graph envelope before the producer recompiles the request.
-#[implements("FR-170-AC-4")]
-fn prepare_model_graph<'a>(
-    wire: ReplayRequestWire,
+/// Original model owners and graph evidence borrowed for preflight.
+struct GraphReplayEvidence<'a> {
     packages: &'a ModelPackageInput,
     subject: &'a ModelTraceSubject,
     temporal_clock_selections: &'a [fsl_package_base::TemporalClockSelection],
     provision: &'a PackageProvision,
     expected: Option<&'a fsl_replay_base::model_check::state_graph::StateGraphInstanceOutcome>,
     expected_over: Option<Option<&'a filament_exact::ObjectReference>>,
+}
+
+/// Validate the graph envelope before the producer recompiles the request.
+#[implements("FR-170-AC-4")]
+fn prepare_model_graph<'a>(
+    wire: ReplayRequestWire,
+    evidence: GraphReplayEvidence<'a>,
     reference_budget: Option<fsl_eval::simulation::model::ReferenceBudget>,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
     replay_limits: ReplayLimits,
     cancel: &'a Cancel,
 ) -> Result<SourceRequest<'a, GraphInput<'a>>, ReplayRefusal> {
-    let subject = graph_replay::preflight_graph(
-        wire,
+    let GraphReplayEvidence {
         packages,
+        subject,
+        temporal_clock_selections,
+        provision,
+        expected,
+        expected_over,
+    } = evidence;
+    let subject = graph_replay::preflight_graph(
+        fsl_replay_certificate_check::model_check::replay::ReplayRequestInput { wire, packages },
         subject,
         provision,
         expected,
         expected_over,
-        reference_budget,
-        identity,
-        replay_limits,
-        cancel,
+        fsl_replay_certificate_check::model_check::graph_replay::GraphReplayControls {
+            reference_budget,
+            identity,
+            replay_limits,
+            cancel,
+        },
     )?;
     Ok(SourceRequest {
         packages,
@@ -109,12 +123,14 @@ pub fn replay_model_graph_with_cancel_and_temporal_selections<'a>(
             cancel,
         )) => prepare_model_graph(
             wire,
-            packages,
-            subject,
-            selections,
-            provision,
-            expected,
-            expected_over,
+            GraphReplayEvidence {
+                packages,
+                subject,
+                temporal_clock_selections: selections,
+                provision,
+                expected,
+                expected_over,
+            },
             reference_budget,
             identity,
             limits,

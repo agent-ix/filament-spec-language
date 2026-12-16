@@ -9,7 +9,7 @@ use crate::model::observation::{
     model_views_for_test, ModelSelections, RawObject, RawPopulation, RawTypeIdentity, References,
     SelectedObject, SnapshotValue,
 };
-use filament_exact::{Value, ValueType};
+use filament_exact::ValueType;
 use ix_trace_rs::trace;
 
 #[cfg(not(feature = "allocation-counter-tests"))]

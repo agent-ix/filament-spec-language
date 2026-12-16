@@ -305,9 +305,11 @@ fn recording_payload_publication_preserves_original_rows_and_actual_recovery_sum
                 system,
                 &serde_json::to_vec(&recording).unwrap(),
                 &recording_identity,
-                &Default::default(),
-                Some(&selected),
-                None,
+                fsl_analyze::protocol_analysis::recording::RecordingPackageSelection {
+                    compensation_limits: &Default::default(),
+                    execution_instance: Some(&selected),
+                    workflow_bindings: None,
+                },
                 budget,
                 cancel,
                 NativeJoinLocus {

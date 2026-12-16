@@ -208,7 +208,7 @@ pub(crate) fn refuted_record(
     let mut record = TerminalRecord::failed(request_index, backend);
     record.write_settlement(
         Authority(()),
-        SettlementWrite::Verdict(TerminalValue::Refuted, replay, None, None, None),
+        SettlementWrite::Verdict(TerminalValue::Refuted, replay.map(Box::new), None, None, None),
     );
     record
 }

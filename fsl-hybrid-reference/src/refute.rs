@@ -8,11 +8,11 @@
 
 use filament_exact::{Integer, Rational};
 use fsl_replay::{
-    check_hybrid_certificate, exact_replay, read_hybrid_certificate, ExactCheck, ExactInterval,
-    ExactReplay, HybridAnswer, HybridBox, HybridCertificateAcceptance, HybridCertificateExpect,
-    HybridCertificateOutcome, HybridCertificateRule, HybridCounterexample, HybridReplayMeter,
-    HybridTrace, HybridTri, HybridVerdict, SolverCoverage, SolverMethod, SolverOutcome,
-    SolverResult, TraceBefore, TraceJump, TraceState,
+    check_hybrid_certificate_for, exact_replay_for, read_hybrid_certificate, ExactCheck,
+    ExactInterval, ExactReplay, HybridAnswer, HybridBox, HybridCertificateAcceptance,
+    HybridCertificateExpect, HybridCertificateOutcome, HybridCertificateRule, HybridCounterexample,
+    HybridReplayMeter, HybridTrace, HybridTri, HybridVerdict, SolverCoverage, SolverMethod,
+    SolverOutcome, SolverResult, TraceBefore, TraceJump, TraceState,
 };
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::implements;
@@ -232,7 +232,7 @@ impl Run<'_, '_> {
             Err(stop) => return Err(stop),
         };
         let coverage = Self::coverage(&pipe, cap);
-        let value = wire::flowpipe(self.req.model, &pipe.steps);
+        let value = wire::flowpipe(self.req.input.model(), &pipe.steps);
         Ok(self.probe(&value, &coverage)? == Some(fsl_replay::HybridProbeOutcome::ClaimRejected))
     }
 
@@ -319,8 +319,8 @@ impl Run<'_, '_> {
     }
 
     fn classify(&self, trace: &HybridTrace) -> Class {
-        let mut meter = HybridReplayMeter::new(WORK_UNITS);
-        match exact_replay(self.req.graph, self.req.claim, trace, &mut meter) {
+        let mut meter = HybridReplayMeter::new(WORK_UNITS).with_cancel(self.cancel);
+        match exact_replay_for(self.req.input, trace, &mut meter) {
             Ok(ExactReplay::Reproduced(found)) => Class::Reproduced(found),
             Ok(ExactReplay::NotReproduced {
                 check: ExactCheck::Claim,
@@ -555,7 +555,7 @@ impl Run<'_, '_> {
                     from: None,
                 });
             }
-            let value = wire::witness(self.req.model, &dwells);
+            let value = wire::witness(self.req.input.model(), &dwells);
             let bare = trace_of(mode, point, jumps.clone(), None);
             match self.check_witness(&bare, &value) {
                 Some(HybridCertificateOutcome::Accepted(HybridCertificateAcceptance::Witness(
@@ -635,20 +635,13 @@ impl Run<'_, '_> {
         value: &Value,
     ) -> Option<HybridCertificateOutcome> {
         let certificate = read_hybrid_certificate(
-            self.req.model,
+            self.req.input.model(),
             HybridCertificateExpect::Witness(trace),
             value,
         )
         .ok()?;
-        let mut meter = HybridReplayMeter::new(WORK_UNITS);
-        check_hybrid_certificate(
-            self.req.graph,
-            self.req.claim,
-            &certificate,
-            None,
-            Some(trace),
-            &mut meter,
-        )
-        .ok()
+        let mut meter = HybridReplayMeter::new(WORK_UNITS).with_cancel(self.cancel);
+        check_hybrid_certificate_for(self.req.input, &certificate, None, Some(trace), &mut meter)
+            .ok()
     }
 }

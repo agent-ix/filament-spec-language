@@ -182,7 +182,7 @@ fn a_source_constraint_is_typed_and_selectable_by_name() {
         .checked()
         .state_clause("Wide")
         .expect("Wide remains checked");
-    let low_key = fsl_foundation::node_wire::node_key_to_json(&low.identity())
+    let low_key = fsl_foundation::node_wire::node_key_to_json(low.identity())
         .expect("the checked Low identity has a wire node key");
     assert_eq!(low_key["package"], "package");
     assert_eq!(low_key["path"][0], "state");

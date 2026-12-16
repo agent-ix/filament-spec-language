@@ -158,7 +158,7 @@ fn an_event_position_universal_clause_is_refuted_by_closed_traces() {
             .iter()
             .all(|step| matches!(step, HyperStep::Model(_))));
     }
-    let replayed = world.replay(&counterexample).expect("the replay reads it");
+    let replayed = world.replay(counterexample).expect("the replay reads it");
     assert!(
         matches!(
             replayed.observation(),
@@ -292,7 +292,7 @@ fn an_event_position_projection_aligned_clause_reaches_a_verdict() {
             "a closed trace holds no stutter step and no loop"
         );
     }
-    let replayed = leaky.replay(&counterexample).expect("the replay reads it");
+    let replayed = leaky.replay(counterexample).expect("the replay reads it");
     assert!(
         matches!(
             replayed.observation(),

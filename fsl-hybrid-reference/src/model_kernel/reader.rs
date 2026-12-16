@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned model reads from original checked declarations.
 
+use filament_checked::model::function::CheckedFunctions;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_replay::{
     HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
@@ -18,7 +19,7 @@ use super::source::{Cursor, Head, Instruction, Source};
 use super::structure;
 
 pub(crate) struct Reader<'g, 'r> {
-    graph: &'g SourceCheckedGraph,
+    functions: Option<&'g CheckedFunctions>,
     pub(super) source: Source<'g>,
     pub(super) model: &'g CheckedHybridModel,
     pub(super) resources: Resources<'r>,
@@ -44,9 +45,25 @@ impl<'g, 'r> Reader<'g, 'r> {
         cancel: &'r Cancel,
         deadline: Option<Instant>,
     ) -> Result<Self, Stop> {
+        Self::with_functions(
+            Some(graph.checked().functions()),
+            model,
+            meter,
+            cancel,
+            deadline,
+        )
+    }
+
+    pub(crate) fn with_functions(
+        functions: Option<&'g CheckedFunctions>,
+        model: &'g CheckedHybridModel,
+        meter: &'r mut HybridReplayMeter,
+        cancel: &'r Cancel,
+        deadline: Option<Instant>,
+    ) -> Result<Self, Stop> {
         let mut reader = Self {
-            graph,
-            source: Source::new(graph),
+            functions,
+            source: Source::with_functions(functions),
             model,
             resources: Resources {
                 meter,
@@ -120,13 +137,12 @@ impl<'g, 'r> Reader<'g, 'r> {
         coverage: &fsl_replay::HybridProofCoverage,
     ) -> Result<fsl_replay::HybridProbeOutcome, Stop> {
         super::probe::flowpipe(
-            self.graph,
+            self.model,
+            self.functions,
             claim,
             certificate,
             coverage,
-            self.resources.meter,
-            self.resources.cancel,
-            self.resources.deadline,
+            &mut self.resources,
         )
     }
 
@@ -283,17 +299,6 @@ impl<'g, 'r> Reader<'g, 'r> {
             && invariant_def.is_yes())
     }
 
-    #[implements("FSpec-FR-652-AC-15")]
-    pub(crate) fn invariant(
-        &mut self,
-        mode: usize,
-        bx: &HybridBox,
-    ) -> Result<(HybridTri, bool), Stop> {
-        let cursor = self.source.root(&self.model.modes[mode].invariant);
-        let (truth, definition) = self.reading(cursor, bx)?;
-        Ok((truth, definition.is_yes()))
-    }
-
     pub(crate) fn contract_invariant(
         &mut self,
         mode: usize,
@@ -327,7 +332,7 @@ impl<'g, 'r> Reader<'g, 'r> {
     fn condition_strict(&mut self, root: Cursor<'g>, bx: &HybridBox) -> Result<bool, Stop> {
         let mut pending = vec![root];
         while let Some(cursor) = pending.pop() {
-            let Head::Node(_, instruction) = self.source.head(cursor, &self.resources)? else {
+            let Head::Node(instruction) = self.source.head(cursor, &self.resources)? else {
                 return Ok(false);
             };
             match &instruction {
@@ -388,7 +393,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         self.resources.unit()?;
         let mut pending = vec![root];
         while let Some(cursor) = pending.pop() {
-            let Head::Node(_, instruction) = self.source.head(cursor, &self.resources)? else {
+            let Head::Node(instruction) = self.source.head(cursor, &self.resources)? else {
                 return Ok(false);
             };
             match instruction {
@@ -620,8 +625,8 @@ impl<'g, 'r> Reader<'g, 'r> {
                 continue;
             }
             let mut fixed = true;
-            for index in 0..self.variables() {
-                let rate_cursor = self.source.root(&mode.rates[index]);
+            for (index, rate) in mode.rates.iter().enumerate().take(self.variables()) {
+                let rate_cursor = self.source.root(rate);
                 if features.variables.contains(&index)
                     && !structure::literal_zero(&mut self.source, rate_cursor, &self.resources)?
                 {
@@ -732,70 +737,4 @@ impl<'g, 'r> Reader<'g, 'r> {
         super::flow::guard_instants(&mut self.source, guard, solution, &self.resources)
     }
 
-    pub(crate) fn boundary_face(
-        &mut self,
-        mode: usize,
-        variable: usize,
-        upper: bool,
-        bx: &HybridBox,
-    ) -> Result<bool, Stop> {
-        let scratch = self.source.scratch();
-        let result = self.boundary_face_inner(mode, variable, upper, bx);
-        self.source.release(scratch);
-        result
-    }
-
-    #[implements("FSpec-FR-652-AC-7")]
-    fn boundary_face_inner(
-        &mut self,
-        mode: usize,
-        variable: usize,
-        upper: bool,
-        bx: &HybridBox,
-    ) -> Result<bool, Stop> {
-        let mode = &self.model.modes[mode];
-        let invariant = self.source.root(&mode.invariant);
-        for conjunct in structure::conjuncts(&mut self.source, invariant, &self.resources)? {
-            let Some((index, bound, op)) =
-                structure::bound(&mut self.source, conjunct, &self.resources)?
-            else {
-                continue;
-            };
-            let direction = if upper {
-                matches!(op, CompareOp::Le | CompareOp::Lt | CompareOp::Eq)
-            } else {
-                matches!(op, CompareOp::Ge | CompareOp::Gt | CompareOp::Eq)
-            };
-            if index != variable || !direction {
-                continue;
-            }
-            let features = structure::features(&mut self.source, bound, &self.resources)?;
-            if !features.plain() {
-                continue;
-            }
-            let mut moving = false;
-            for index in 0..bx.len() {
-                let rate = self.source.root(&mode.rates[index]);
-                if features.variables.contains(&index)
-                    && !structure::literal_zero(&mut self.source, rate, &self.resources)?
-                {
-                    moving = true;
-                    break;
-                }
-            }
-            if moving {
-                continue;
-            }
-            let bound = self.num(bound, bx)?;
-            let covered = if upper {
-                matches!((&bx[variable].upper, &bound.upper), (Some(face), Some(limit)) if face >= limit)
-            } else {
-                matches!((&bx[variable].lower, &bound.lower), (Some(face), Some(limit)) if face <= limit)
-            };
-            if covered {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
 }

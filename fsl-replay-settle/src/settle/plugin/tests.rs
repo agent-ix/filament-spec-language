@@ -16,7 +16,7 @@ use fsl_route::ProviderParty;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use crate::composition_fixture::{compose_in_mode, ComposeModes};
+use crate::composition_fixture::{compose, compose_in_mode, ComposeModes};
 use crate::settle::plugin_counterexample_record;
 use crate::settle::plugin_replay::{
     PluginReplayContext, PluginReplayInvocation, PluginReplayRefusal,
@@ -911,19 +911,28 @@ fn fixture_of(
 ) -> Fixture {
     let identity = SourceIdentity::new("agent-ix", "test:plugin");
     let limits = CallerLimits::default();
-    let function_modes = BTreeMap::new();
-    let composed = compose_in_mode(
-        identity,
-        "unit.native",
-        source.as_bytes(),
-        packages,
-        dependencies,
-        limits.spine,
-        ComposeModes {
-            check_mode,
-            function_modes: &function_modes,
-        },
-    )
+    let composed = match check_mode {
+        None => compose(
+            identity,
+            "unit.native",
+            source.as_bytes(),
+            packages,
+            dependencies,
+            limits.spine,
+        ),
+        Some(mode) => compose_in_mode(
+            identity,
+            "unit.native",
+            source.as_bytes(),
+            packages,
+            dependencies,
+            limits.spine,
+            ComposeModes {
+                check_mode: Some(mode),
+                function_modes: &BTreeMap::new(),
+            },
+        ),
+    }
     .unwrap_or_else(|failure| panic!("compose: {failure:?}"));
     Fixture {
         checked: composed.checked,

@@ -5133,7 +5133,7 @@ fn check_optimum_document(
         return Err(ProbabilityDocumentError::Malformed);
     };
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
@@ -5147,7 +5147,7 @@ fn check_optimum_document(
                 values: rows_of(&reset_values),
             },
             document: Some(bytes.into()),
-        },
+        }),
     ))
 }
 
@@ -5534,7 +5534,7 @@ fn check_in_role(
         return Err(ProbabilityDocumentError::Malformed);
     };
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
@@ -5548,7 +5548,7 @@ fn check_in_role(
                 values: rows_of(&numerator),
             },
             document: Some(bytes.into()),
-        },
+        }),
     ))
 }
 
@@ -5769,7 +5769,7 @@ fn check_timed_windows_mode(
         ));
     };
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: Some(CheckedInitialValues {
                 values: coverage,
                 bindings,
@@ -5781,7 +5781,7 @@ fn check_timed_windows_mode(
             side,
             certificate: ExactProbabilityCertificate { values: Vec::new() },
             document: Some(bytes.into()),
-        },
+        }),
     ))
 }
 

@@ -4,7 +4,6 @@
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::{BackendId, RequestIndex};
-use fsl_package::CheckedPackage;
 use fsl_replay_base::proof_result::transfer_context::{TransferContextInput, TransferOwner};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_certificate_check::hybrid::{CertificateRecord, HybridSettlement, HybridVerdict};
@@ -15,6 +14,15 @@ use fsl_replay_certificate_check::hybrid_replay::{
 use crate::settling::{refuted_record, retain_transfer_context, settled_record, SettledEvidence};
 use crate::TerminalRecord;
 use ix_trace_rs::implements;
+
+/// The original checked source owner or strictly admitted package selection.
+#[derive(Clone, Copy)]
+pub enum HybridTerminalSubject<'a> {
+    /// Source selection retains its original graph for transfer custody.
+    Source(&'a fsl_package::CheckedPackage),
+    /// Package selection retains the native call-free hybrid admission.
+    Package(&'a fsl_package::SelectedHybrid),
+}
 
 /// The original request or checked result which could not be sealed.
 #[derive(Debug)]
@@ -55,7 +63,7 @@ pub enum HybridTerminalRefusal {
 pub fn settle_hybrid_answer(
     index: RequestIndex,
     backend: BackendId,
-    package: &CheckedPackage,
+    subject: HybridTerminalSubject<'_>,
     occurrence: &OccurrenceKey,
     verdict: HybridVerdict,
     certificate: Option<&HybridCertificate>,
@@ -70,24 +78,33 @@ pub fn settle_hybrid_answer(
     ),
     HybridTerminalRefusal,
 > {
-    let graph = package.checker_record();
-    let Some(position) = graph
-        .hybrid_claim_sites()
-        .iter()
-        .position(|site| &site.identity == occurrence.node() && &site.claim == occurrence.origin())
-    else {
-        return Err(HybridTerminalRefusal::ForeignClaim(verdict));
-    };
-    let Some(claim) = graph.hybrid_claims().get(position) else {
-        return Err(HybridTerminalRefusal::ForeignClaim(verdict));
+    let input = match subject {
+        HybridTerminalSubject::Source(package) => {
+            let graph = package.checker_record();
+            let Some(position) = graph.hybrid_claim_sites().iter().position(|site| {
+                &site.identity == occurrence.node() && &site.claim == occurrence.origin()
+            }) else {
+                return Err(HybridTerminalRefusal::ForeignClaim(verdict));
+            };
+            let Some(claim) = graph.hybrid_claims().get(position) else {
+                return Err(HybridTerminalRefusal::ForeignClaim(verdict));
+            };
+            fsl_replay_certificate_check::hybrid_replay::HybridInput::source(graph, claim)
+                .map_err(HybridTerminalRefusal::Native)?
+        }
+        HybridTerminalSubject::Package(selected) => {
+            if selected.occurrence() != occurrence {
+                return Err(HybridTerminalRefusal::ForeignClaim(verdict));
+            }
+            fsl_replay_certificate_check::hybrid_replay::HybridInput::package(selected)
+        }
     };
     let settled = match verdict {
         HybridVerdict::Solved(result) => {
-            result.settle_certified(graph, claim, certificate, meter, output)
+            result.settle_certified_for(input, certificate, meter, output)
         }
-        HybridVerdict::Refuted(candidate) => HybridSettlement::from_provider_certified(
-            graph,
-            claim,
+        HybridVerdict::Refuted(candidate) => HybridSettlement::from_provider_certified_for(
+            input,
             *candidate,
             certificate,
             meter,
@@ -125,23 +142,26 @@ pub fn settle_hybrid_answer(
         return Err(HybridTerminalRefusal::Retention(settled, failure));
     }
     let (value, counterexample, certificate) = settled.into_observations();
-    let context = decisive.then(|| {
-        std::sync::Arc::new(TransferContextInput {
-            owner: TransferOwner::Source(package.shared_graph()),
-            claim: occurrence.clone(),
-            kind: filament_checked::model::capability::Capability::TemporalSatisfaction,
-            contract: None,
-            contract_query: None,
-            initial: Vec::new(),
-            universe_selectors: Vec::new(),
-            universes: Vec::new(),
-            documents: Vec::new(),
-            abstract_initial: None,
-            stutter_closure: false,
-            label: fsl_replay_base::outcome::label::ItemLabel::of(&value),
-            certification: value.certification(),
-        })
-    });
+    let context = match (decisive, subject) {
+        (true, HybridTerminalSubject::Source(package)) => Some({
+            std::sync::Arc::new(TransferContextInput {
+                owner: TransferOwner::Source(package.shared_graph()),
+                claim: occurrence.clone(),
+                kind: filament_checked::model::capability::Capability::TemporalSatisfaction,
+                contract: None,
+                contract_query: None,
+                initial: Vec::new(),
+                universe_selectors: Vec::new(),
+                universes: Vec::new(),
+                documents: Vec::new(),
+                abstract_initial: None,
+                stutter_closure: false,
+                label: fsl_replay_base::outcome::label::ItemLabel::of(&value),
+                certification: value.certification(),
+            })
+        }),
+        _ => None,
+    };
     let record = if matches!(value.native_value(), TerminalValue::Refuted) {
         refuted_record(index, backend, None)
     } else {

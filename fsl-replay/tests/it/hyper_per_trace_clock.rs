@@ -3,7 +3,7 @@
 //! event-position clock row per trace.
 
 use filament_contract_model::ClockConfiguration;
-use fsl_package::{emit, TemporalClockSelection};
+use fsl_package::emit;
 use ix_trace_rs::trace;
 
 use crate::vault_world::World;

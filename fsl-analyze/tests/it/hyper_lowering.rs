@@ -36,7 +36,7 @@ fn atom(world: &World, index: usize) -> FormulaNodeId {
         .nodes()
         .iter()
         .enumerate()
-        .filter(|(_, node)| matches!(node, FormulaNode::Holds { .. }))
+        .filter(|(_, node)| matches!(node, FormulaNode::Holds))
         .nth(index)
         .expect("the atom exists")
         .0;

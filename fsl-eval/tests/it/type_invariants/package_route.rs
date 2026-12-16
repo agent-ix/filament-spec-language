@@ -60,7 +60,7 @@ fn with_bare<R>(documents: &Documents, check: impl FnOnce(&BarePackage<'_>) -> R
     )
     .expect("the package emits and reads back");
     let rows = fsl_package::identity_rows(
-        &read.emission(),
+        read.emission(),
         read.admitted(),
         &mut V2ReadLimits::fixture().native_join_budget(),
     )
@@ -532,7 +532,7 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
                 Some(&mut ledger),
             );
             if let Err(BareStateObjectFailure::Native(failure)) = &result {
-                if let fsl_package::NativeJoinFailure::Rows(error) = failure.native() {
+                if let fsl_package::NativeJoinCause::Rows(error) = failure.native() {
                     assert_eq!(error.denied(), ledger.first_unpaid());
                     assert_eq!(error.configured_bound(), Some(work));
                 }
@@ -553,7 +553,7 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
         assert!(build(high).is_ok(), "the exact native allowance admits");
         match build(high - 1) {
             Err(BareStateObjectFailure::Native(failure)) => {
-                let fsl_package::NativeJoinFailure::Rows(error) = failure.native() else {
+                let fsl_package::NativeJoinCause::Rows(error) = failure.native() else {
                     panic!("the state-object row charge owns the denial: {failure:?}")
                 };
                 assert_eq!(error.locus().unwrap().form, "state-object-type-environment");
@@ -584,7 +584,7 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
         ) else {
             panic!("the spent caller allowance cannot be granted afresh")
         };
-        let fsl_package::NativeJoinFailure::Rows(error) = failure.native() else {
+        let fsl_package::NativeJoinCause::Rows(error) = failure.native() else {
             panic!("the state charge retains its original denial: {failure:?}")
         };
         assert_eq!(error.denied(), original.first_unpaid());
@@ -601,8 +601,12 @@ fn the_state_object_types_pay_the_invocations_native_ledger() {
 #[trace("FR-1044-AC-16", "FR-1051-AC-43")]
 #[test]
 fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
-    use filament_contract_model::{NativeJoinChargeKind, NativeJoinLocus, NativeJoinLocusSource};
+    use filament_contract_model::{
+        CheckedTraversalBudgetError, NativeJoinCharge, NativeJoinChargeKind,
+        NativeJoinDeniedCharge, NativeJoinLocus, NativeJoinLocusSource,
+    };
     use fsl_eval::simulation::model::PendingPackageForm;
+    use fsl_package::input_preparation::InputPreparationStop;
 
     let documents = with_snapshot(&package_fixture(|_| {}), &[]);
     with_bare(&documents, |bare| {
@@ -629,10 +633,7 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
             ordinary.state_clauses().len()
         );
         let first = ledger.consumed();
-        assert!(
-            first.work > 0,
-            "actual type-environment construction charges work"
-        );
+        assert!(first.work > 0, "actual input construction charges work");
         build(&mut ledger, &live).unwrap();
         assert!(
             ledger.consumed().work > first.work,
@@ -650,47 +651,60 @@ fn ordinary_package_reconstruction_keeps_cancel_and_cumulative_native_ledger() {
                 },
             )
             .unwrap();
-        let first_denial = match build(&mut exhausted, &live) {
-            Err(PendingPackageForm::World(failure)) => match *failure {
-                fsl_package::BareSelectionFailure::NativeJoin(error) => error,
-                other => panic!("the first unpaid environment charge remains native: {other:?}"),
-            },
-            other => panic!("the first unpaid environment charge remains native: {other:?}"),
+        let graph = NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "model-input-graph",
         };
-        match first_denial.native() {
-            fsl_package::NativeJoinFailure::Rows(error) => {
-                assert_eq!(error.denied(), exhausted.first_unpaid());
-                assert_eq!(error.configured_bound(), Some(7));
-                assert_eq!(error.locus().unwrap().form, "bare-world-type-environment");
-            }
-            other => panic!("the owning world read retains its first unpaid charge: {other:?}"),
-        }
-        assert_eq!(exhausted.consumed().work, 7);
+        let preparation_stop = |result| {
+            let Err(PendingPackageForm::Preparation(failure)) = result else {
+                panic!("the original graph preparation stop is retained: {result:?}");
+            };
+            failure.stop().expect("an original typed stop")
+        };
+        let first_denial = preparation_stop(build(&mut exhausted, &live));
+        let denied = NativeJoinDeniedCharge {
+            kind: NativeJoinChargeKind::Work,
+            amount: 1,
+        };
+        let paid = NativeJoinCharge {
+            work: 7,
+            storage: 0,
+        };
+        assert_eq!(
+            first_denial,
+            InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+                denied,
+                bound: 7,
+                paid,
+                locus: graph,
+            })
+        );
+        assert_eq!(exhausted.first_unpaid(), Some(denied));
+        assert_eq!(exhausted.consumed(), paid);
 
         let cancelled = Cancel::new();
         cancelled.cancel(CancelCause::Deadline);
-        match build(&mut exhausted, &cancelled) {
-            Err(PendingPackageForm::World(failure)) => {
-                let fsl_package::BareSelectionFailure::NativeJoin(error) = *failure else {
-                    panic!("the unpaid ledger charge precedes cancellation: {failure:?}")
-                };
-                assert_eq!(error, first_denial);
-            }
-            other => panic!("the unpaid ledger charge precedes cancellation: {other:?}"),
-        }
+        assert_eq!(
+            preparation_stop(build(&mut exhausted, &cancelled)),
+            first_denial
+        );
         assert_eq!(
             cancelled.tripped(),
             None,
             "the first denial returns before the next native cancellation poll"
         );
         let mut original = NativeJoinBudget::new(1 << 40, u64::MAX);
-        match build(&mut original, &cancelled) {
-            Err(PendingPackageForm::Operations(error)) => assert_eq!(
-                error.errors()[0].cause.catalog_code().code(),
-                fsl_foundation::diagnostic::Code::StageLimitExceeded.as_str(),
-            ),
-            other => panic!("the original cancellation stops the type declaration: {other:?}"),
-        }
+        assert_eq!(
+            preparation_stop(build(&mut original, &cancelled)),
+            InputPreparationStop::Native(CheckedTraversalBudgetError::Cancelled {
+                cause: CancelCause::Deadline,
+                paid: NativeJoinCharge {
+                    work: 0,
+                    storage: 0
+                },
+                locus: graph,
+            })
+        );
         assert_eq!(cancelled.tripped(), Some(CancelCause::Deadline));
     });
 }

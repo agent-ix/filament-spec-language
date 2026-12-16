@@ -130,7 +130,6 @@ fn evaluate(
     }) = &evaluation.verdict
     {
         if let Some(atom) = evaluation.undefined_atom {
-            let atom = atom;
             named_atom = Some(atom);
             requested.push(atom);
         }

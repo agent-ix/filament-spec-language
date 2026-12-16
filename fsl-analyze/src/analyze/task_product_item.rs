@@ -386,7 +386,7 @@ pub(super) fn prepared_item_selected<'a>(
                     }
                 };
                 let timed = match fsl_eval::simulation::model::TimedSystem::in_package(
-                    &system, &model, &package,
+                    &system, model, package,
                 ) {
                     Ok(timed) => timed,
                     Err(refusal) => {
@@ -446,7 +446,7 @@ pub(super) fn prepared_item_selected<'a>(
                         &product,
                         certificate_simulation,
                         TaskProofClaim {
-                            model: &model,
+                            model,
                             checked_claim,
                             claim: &claim,
                         },
@@ -562,7 +562,7 @@ pub(super) fn prepared_item_selected<'a>(
                         ) {
                             if let Some(certificate) = &proof.native_certificate {
                                 let identity = fsl_replay::certificate_identity_wire(
-                                    &claim, &model,
+                                    &claim, model,
                                 )
                                 .map_err(|_| {
                                     fsl_replay::ReferenceOutputError::ZoneWire(
@@ -659,7 +659,7 @@ fn task_counterexample(
                 product.state_key(state).ok()?,
             );
             Some(ModelStep {
-                transition: step.transition.clone().into(),
+                transition: step.transition.clone(),
                 post_state,
                 delay: Some(step.delay.clone()),
             })
@@ -688,6 +688,10 @@ fn task_counterexample(
 /// Read the candidate bytes and replay with the original invocation policies.
 #[implements("FR-237-AC-10", "FR-237-AC-12", "FR-237-AC-16")]
 #[implements("FR-289-AC-3")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn readmit_task_counterexample(
     index: RequestIndex,
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
@@ -776,6 +780,10 @@ const DEFAULT_MAX_WORK: u64 = 100_000;
 
 /// The denial's native payload moves to the held item; it is never replayed.
 #[implements("FR-237-AC-16")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn readmission_result<T>(
     result: Result<Option<T>, Refusal>,
 ) -> Result<(Option<T>, Option<Box<filament_exact::Incomplete>>), Refusal> {
@@ -794,6 +802,10 @@ fn readmission_result<T>(
 /// Construct the same report for an entered replay and a pre-entry search stop.
 #[implements("FR-237-AC-16")]
 #[implements("FR-289-AC-3")]
+#[expect(
+    clippy::result_large_err,
+    reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
+)]
 fn readmitted_report(
     index: RequestIndex,
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
@@ -896,7 +908,7 @@ fn task_search_evidence(
             let depth = u64::try_from(index + 1).ok()?;
             // The path ends at the open node, which is not expanded.
             let next = add(states.get(index + 1)?, depth, index + 1 < total)?;
-            let transition: TaskProductTransition = step.transition.clone().into();
+            let transition: TaskProductTransition = step.transition.clone();
             let transition = fsl_replay::task_product_transition_wire(&transition).ok()?;
             let edge = json!({"node": previous, "transition": transition, "target": next});
             // Frontier paths share prefixes; each edge is written once.

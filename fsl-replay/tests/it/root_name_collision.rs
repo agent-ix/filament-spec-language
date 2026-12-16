@@ -273,8 +273,10 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         stutter_closure: false,
     };
     replay_model_graph_from_package(
-        wire,
-        &fsl_semantics::model::intake::ModelPackageInput::new(),
+        fsl_replay::ReplayRequestInput {
+            wire,
+            packages: &fsl_semantics::model::intake::ModelPackageInput::new(),
+        },
         HandoffSupply {
             dependencies,
             identities: &root.identity_bytes,
@@ -284,12 +286,14 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         &subject,
         None,
         None,
-        None,
-        filament_semantic_value::identity_limits::IdentityLimits {
-            input_bytes: 1 << 20,
+        fsl_replay::GraphReplayControls {
+            reference_budget: None,
+            identity: filament_semantic_value::identity_limits::IdentityLimits {
+                input_bytes: 1 << 20,
+            },
+            replay_limits: ReplayLimits::default(),
+            cancel: &filament_exact::Cancel::new(),
         },
-        ReplayLimits::default(),
-        &filament_exact::Cancel::new(),
     )
     .expect_err("the claim names no claim of the package")
 }

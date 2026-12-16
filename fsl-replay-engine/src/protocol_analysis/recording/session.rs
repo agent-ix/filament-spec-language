@@ -80,7 +80,7 @@ pub enum SessionEvent {
     /// by duplicate observation index (the second witness).
     Row {
         /// The FR-895 row.
-        row: RecordingObligation,
+        row: Box<RecordingObligation>,
         /// Whether the row is final: `violated`, or any row of a closed stream.
         settled: bool,
         /// Whether the serialized FR-644 row also changed.
@@ -594,7 +594,7 @@ impl<'s, 'a> ProtocolSession<'s, 'a> {
                 let moved =
                     before.is_some_and(|before| before.publication_key != row.publication_key);
                 (wire_changed || moved).then(|| SessionEvent::Row {
-                    row: row.clone(),
+                    row: Box::new(row.clone()),
                     settled: closed || row.verdict == RecordingVerdict::Violated,
                     wire_changed,
                 })

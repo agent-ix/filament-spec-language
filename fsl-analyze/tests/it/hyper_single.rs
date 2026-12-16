@@ -85,7 +85,9 @@ fn settle_at_depth(
                         .expect("native checked owner")
                 })
                 .collect(),
-            claim: (&world.extra.clause)
+            claim: world
+                .extra
+                .clause
                 .occurrence()
                 .expect("authored claim occurrence")
                 .clone(),
@@ -717,7 +719,7 @@ impl<'w> Oracle<'w> {
         };
         let evaluator_clause = &self.world.extra.clause;
         let outcome = evaluate_tuple(
-            &evaluator_clause,
+            evaluator_clause,
             &[component],
             &mut letters,
             &mut Meter::new(UNLIMITED),
@@ -2127,7 +2129,9 @@ fn a_two_parameter_clause_settles_each_instance_pair() {
                             .expect("native checked owner")
                         })
                         .collect(),
-                    claim: (&world.extra.clause)
+                    claim: world
+                        .extra
+                        .clause
                         .occurrence()
                         .expect("authored claim occurrence")
                         .clone(),

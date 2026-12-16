@@ -125,11 +125,13 @@ pub(crate) use model::{
 };
 pub use model::{
     clock_field_member_type, collection_kind, model_root_key, source_object_owner_chain,
-    AdmittedModel, DeclaringForm, ForeignView, ModelClause, SelectedModelEnumDeclaration,
-    SelectedModelEnumMember, SelectedModelUnion, SelectedModelUnionCase, SelectedModelUnionPayload,
-    SelectedOperationMember, SourceClockEntry, SourceClockMembers,
+    AdmittedModel, DeclaringForm, ForeignView, ModelClause, SelectedModelUnion,
+    SelectedModelUnionCase, SelectedModelUnionPayload, SourceClockEntry, SourceClockMembers,
 };
-pub(crate) use model::{model_node_content, population_node_content};
+pub(crate) use model::{
+    model_node_content, population_node_content, SelectedModelEnumDeclaration,
+    SelectedModelEnumMember, SelectedOperationMember,
+};
 pub(crate) use protocol::{
     compensation_origin, declaration_origin, protocol_location, AdmittedProtocolMembers,
     AttemptNodes, CompensationNodes, ProtocolInput,

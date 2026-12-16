@@ -3450,11 +3450,6 @@ impl<'a> Typer<'a> {
         self
     }
 
-    /// The source unit this pass checks, `None` for the primary unit.
-    pub(crate) fn source_owner(&self) -> Option<&RawSourceRef> {
-        self.source_owner.as_ref()
-    }
-
     #[must_use]
     pub(crate) fn with_domain_owner(mut self, owner: Option<&'a DeclarationKey>) -> Self {
         self.domain_owner = owner;

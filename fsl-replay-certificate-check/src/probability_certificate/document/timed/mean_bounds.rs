@@ -186,7 +186,7 @@ pub(super) fn check(
     }
     poll(cancel)?;
     Ok(ExactProbabilityCertificateCheck::Accepted(
-        ExactProbabilityAcceptance {
+        Box::new(ExactProbabilityAcceptance {
             initial_values: None,
             value: value.clone(),
             side: ProbabilityBoundSide::AtLeast,
@@ -196,6 +196,6 @@ pub(super) fn check(
             document: Some(bytes.into()),
             bound: Some(super::super::SubsystemBoundKind::Lower.into()),
             policy: Vec::new(),
-        },
+        }),
     ))
 }

@@ -40,7 +40,7 @@ use filament_exact::{CancelCause, Integer, NodeKey, ObjectReference, Rational};
 use filament_semantic_value::catalog::{CatalogCode, Category};
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::value_path::RuntimeValuePath;
-use fsl_eval::simulation::{Permutation, SymmetryClass};
+use fsl_eval::simulation::Permutation;
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::budget::DiagnosticReadContext;
 use fsl_foundation::diagnostic::Code;
@@ -1052,6 +1052,7 @@ impl SharedCertificateLocus {
     }
 
     #[cfg(feature = "test-support")]
+    /// Return the native retained size used by the diagnostic owner fixture.
     pub fn fixture_retained_bytes() -> usize {
         Self::retained_bytes()
     }
@@ -2082,6 +2083,71 @@ impl<A, D> TerminalStorage<A, D> {
             },
             value,
         )
+    }
+
+    /// Convert the original diagnostic field without a refusal path, moving all
+    /// verdict and evidence fields unchanged under the same settlement authority.
+    /// The converter is called once, including when the original field is absent.
+    /// This transfer allocates nothing itself and supplies no diagnostic completion
+    /// or provenance authority; the converter retains its own admission policy.
+    #[implements("FR-226-AC-6", "FR-226-AC-16", "FR-1030-AC-13")]
+    pub fn map_load_buffering_diagnostics<E>(
+        self,
+        convert: impl FnOnce(Option<D>) -> Option<E>,
+    ) -> TerminalStorage<A, E> {
+        let Self {
+            authority,
+            request_index,
+            backend,
+            value,
+            cross_check,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            replay,
+            protocol_analysis_key,
+            protocol_analysis_root,
+            transfer_context,
+            diagnostic,
+            recording_diagnostic,
+            recording_document_diagnostics,
+            exact_certificate,
+            exact_certificate_document,
+            exact_counterpart_document,
+            disposition_detail,
+            disposed,
+            diagnostic_detail,
+            backend_transition,
+            backend_verdict,
+            backend_basis,
+        } = self;
+        let load_buffering_diagnostics = convert(load_buffering_diagnostics);
+        TerminalStorage {
+            authority,
+            request_index,
+            backend,
+            value,
+            cross_check,
+            warnings,
+            load_buffering_diagnostics,
+            verdict_cancellation,
+            replay,
+            protocol_analysis_key,
+            protocol_analysis_root,
+            transfer_context,
+            diagnostic,
+            recording_diagnostic,
+            recording_document_diagnostics,
+            exact_certificate,
+            exact_certificate_document,
+            exact_counterpart_document,
+            disposition_detail,
+            disposed,
+            diagnostic_detail,
+            backend_transition,
+            backend_verdict,
+            backend_basis,
+        }
     }
 
     /// Convert the independently owned diagnostic field while moving all verdict
@@ -3274,6 +3340,7 @@ impl<A> TerminalStorage<A> {
         self.warnings.copy_bytes().saturating_add(cross_check_bytes)
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Retain the warnings established by the model-check settlement.
     #[implements("FR-226-AC-6")]
@@ -3283,6 +3350,7 @@ impl<A> TerminalStorage<A> {
     }
     );
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Forward the original admitted load-buffering warning source.
     #[implements("FR-226-AC-6", "FSpec-FR-331-AC-87")]
@@ -3298,6 +3366,7 @@ impl<A> TerminalStorage<A> {
         self.warnings.retained_len()
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Move the admitted stream into this native settlement without cloning pairs.
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
@@ -3316,6 +3385,7 @@ impl<A> TerminalStorage<A> {
         self.verdict_cancellation
     }
 
+    #[cfg(any(test, feature = "test-support"))]
     test_support_public!(pub(crate),
     /// Preserve actual native phase authority independently of stream status.
     #[implements("FR-226-AC-13")]
@@ -3969,9 +4039,11 @@ pub enum EnvelopeSourceRefusal {
 
 #[cfg(any(test, feature = "test-support"))]
 #[path = "proof_result/tests.rs"]
+/// Shared terminal-record fixtures and their unit controls.
 pub mod tests;
 
 #[cfg(any(test, feature = "test-support"))]
+/// Original diagnostic-stream transport fixtures and controls.
 pub mod diagnostic_transport_tests;
 
 // Fixtures the tests above this module's rank share with the tests here.

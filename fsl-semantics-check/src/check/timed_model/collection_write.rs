@@ -11,17 +11,15 @@ use std::collections::BTreeSet;
 use std::rc::Rc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{CollectionKind, EffectiveId, Rational};
-use filament_walk::drop_children;
+use filament_exact::{CollectionKind, EffectiveId};
 use fsl_forms::{BinderQuery, ExprId, ExprNode};
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
 use fsl_foundation::Span;
-use ix_trace_rs::implements;
 
 use super::{self_path, Clocks, Located, RecordWrite, ResetCut};
 use crate::check::refusal::TemporalCause;
 use filament_checked::model::timed::{
-    CheckedClockCollectionWrite, CheckedClockWritten, ClockId,
+    CheckedClockCollectionWrite, CheckedClockWritten,
 };
 
 /// Whether `written` is a function of the pre-state: every collection it

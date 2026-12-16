@@ -87,7 +87,6 @@ pub mod retention;
 pub(crate) use fsl_replay_base::certificate::zone_certificate::vocabulary;
 mod wire;
 pub(crate) use crate::limits::CertificateCheckLimits;
-pub(crate) use crate::reference_codec::{ZoneCertificateReferenceError, ZoneCertificateWireError};
 pub use wire::ZoneCertificateWire;
 mod product;
 mod state_graph;
@@ -144,12 +143,10 @@ use ix_trace_rs::implements;
 use super::closure::CertificateRejection;
 use super::simulation::{
     evaluation_meter_counter, evaluation_of_undetermined, failed_step_of, position_matches,
-    CertifiedPosition,
 };
 use super::subject::{own_clause, CheckedSubject};
 use super::zone::{LuBounds, Zone, ZoneError};
 use super::{CertificateLocus, CertificateMember, CertificateRule};
-use crate::refinement::read::vocabulary::RefinementRead;
 use crate::refinement::{
     check_initial, check_step, open_systems, CandidateStep, ConcreteStep, RefinementPosition,
     StepVerdict, SubjectRefusal, Taken,
@@ -246,7 +243,7 @@ pub fn read_stored_certificate<O: Clone + ZoneObligation>(
                     node.zone.bounds().iter().cloned(),
                 )?,
                 locked: node.locked,
-                product: node.product.clone(),
+                product: node.product,
             })
         })
         .collect::<Result<Vec<_>, ZoneError>>()?;
@@ -258,7 +255,7 @@ pub fn read_stored_certificate<O: Clone + ZoneObligation>(
         edges: certificate.edges.clone(),
         initials: certificate.initials.clone(),
         components: certificate.components.clone(),
-        non_zeno: certificate.non_zeno.clone(),
+        non_zeno: certificate.non_zeno,
         divergence: certificate.divergence.clone(),
         admitted: certificate.admitted.clone(),
         state_graph: certificate.state_graph.clone(),
@@ -309,7 +306,7 @@ pub enum CertifiedItem<'a> {
         refinement: fsl_semantics::source::SourceRefinement<'a>,
         /// The emitted abstract package and its source identity, or the
         /// producer's typed emission refusal.
-        abstract_package: Result<AbstractPackageProvision, EmitRefusal>,
+        abstract_package: Result<Box<AbstractPackageProvision>, EmitRefusal>,
         /// The abstract model's initial states.
         abstract_initial: &'a [DocumentRef],
     },
@@ -1134,6 +1131,32 @@ fn auxiliary_source<'c, 'a, O>(
     Ok(auxiliary)
 }
 
+#[implements("FR-1051-AC-43")]
+fn certificate_timed_subject<'s, 'a>(
+    system: &'s ModelSystem<'a>,
+    request: &ZoneCertificateRequest<'a>,
+    free_delay: bool,
+) -> Result<TimedSystem<'s, 'a>, TimedSubjectRefusal> {
+    if free_delay {
+        return TimedSystem::free_delay(system, request.max_clocks);
+    }
+    if matches!(request.item, CertifiedItem::TimeLockFreedom) {
+        let read = fsl_eval::simulation::model::selected_model_identities(
+            system.input().model_selections,
+            &request.subject.binding.universes,
+        );
+        if let [model] = read.as_slice() {
+            return TimedSystem::in_package_with_max_clocks(
+                system,
+                request.model,
+                &model.identity,
+                request.max_clocks,
+            );
+        }
+    }
+    TimedSystem::with_max_clocks(system, request.model, request.max_clocks)
+}
+
 #[implements("FR-125-AC-7")]
 #[implements("FR-245-AC-1", "FR-1051-AC-4")]
 #[implements("FR-245-AC-16")]
@@ -1327,12 +1350,8 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
     if free_delay && refined.is_none() {
         return Err(ZoneCertificateRefusal::UnsupportedItem);
     }
-    let timed = if free_delay {
-        TimedSystem::free_delay(concrete, request.max_clocks)
-    } else {
-        TimedSystem::with_max_clocks(concrete, request.model, request.max_clocks)
-    }
-    .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
+    let timed = certificate_timed_subject(concrete, &request, free_delay)
+        .map_err(|refusal| ZoneCertificateRefusal::TimedSubject(Box::new(refusal)))?;
     // The independently admitted checker owns one work allowance for
     // every shape cursor and mask, including the vacuity probe.
     let shapes = filament_exact::WorkScope::new(concrete.meter_limits());

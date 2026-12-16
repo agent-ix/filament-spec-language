@@ -13,7 +13,6 @@ use fsl_replay::{
 };
 use crate::input_replay_fixture::request_with_value;
 use ix_trace_rs::trace;
-use serde_json::json;
 
 mod function_observation;
 

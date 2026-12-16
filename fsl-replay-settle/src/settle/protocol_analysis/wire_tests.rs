@@ -461,7 +461,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
         });
-        let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+        let owner = OutputAdmission::new(OutputAdmissionLimits {
             work_units: 0,
             output_bytes: 0,
         });
@@ -503,7 +503,7 @@ fn capped_protocol_settlement_preserves_effective_certification_and_source() {
         basis: ProofBasis::Checks { success_checks: 1 },
         certification: Certification::Certified,
     });
-    let mut owner = OutputAdmission::new(OutputAdmissionLimits {
+    let _owner = OutputAdmission::new(OutputAdmissionLimits {
         work_units: 0,
         output_bytes: 0,
     });

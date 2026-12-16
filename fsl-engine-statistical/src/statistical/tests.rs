@@ -18,12 +18,12 @@ use fsl_eval::temporal::UndefinedCause;
 use fsl_replay_base::limits::statistical_limits::{
     StatisticalLimit, StatisticalLimits, TimedSampling,
 };
-use fsl_replay_base::model_check::bound::verdict::{BoundComparison, Decision, UndecidedCause};
+use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
 use fsl_replay_base::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
 use fsl_replay_base::statistical::claim::{
-    ClaimForm, Coverage, MeasureValue, StatisticalMethod, VerdictBound,
+    ClaimForm, Coverage, MeasureValue, StatisticalMethod,
 };
 use fsl_replay_base::statistical::verdict::{
     StatisticalConfidence, StatisticalVerdict, TestResult, WitnessValue,

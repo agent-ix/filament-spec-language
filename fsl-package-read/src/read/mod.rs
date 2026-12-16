@@ -31,7 +31,7 @@ use fsl_semantics::library::{ImportView, LibraryName, LibraryPackage};
 use fsl_semantics::model::intake::ModelPackageInput;
 
 pub(crate) use fsl_package_base::V2ReadLimits;
-pub(crate) use fsl_package_base::{SourceMapDefect, UnsupportedWire, V2ReadRefusal};
+pub(crate) use fsl_package_base::{SourceMapDefect, V2ReadRefusal};
 
 use filament_exact::{Origin, Role};
 use fsl_package_base::EmitRefusal;
@@ -43,10 +43,10 @@ mod schedulability_root;
 mod task_product_input;
 pub use task_product_input::{TaskInputRefusal, TaskProductInputs};
 mod state_graph_root;
-#[cfg(feature = "test-support")]
-pub(crate) mod test_support;
+#[cfg(any(test, feature = "test-support"))]
+pub(crate) use crate::source_read::tests as test_support;
 #[cfg(test)]
-pub mod tests;
+pub(crate) mod tests;
 mod timed_model;
 
 /// Packages admitted by prior I2 reads, keyed by their declared library name.
@@ -461,11 +461,13 @@ thread_local! {
     static WIRE_GRAPH_BUILD_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
+/// Reset the current thread's count of constructed wire graphs.
 #[cfg(any(test, feature = "test-support"))]
 pub fn reset_wire_graph_build_count() {
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(0));
 }
 
+/// Return the current thread's count of constructed wire graphs.
 #[cfg(any(test, feature = "test-support"))]
 pub fn wire_graph_build_count() -> usize {
     WIRE_GRAPH_BUILD_COUNT.with(std::cell::Cell::get)

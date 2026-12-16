@@ -121,10 +121,12 @@ fn model_reconstruction_binds_subject_settings_and_native_identity_on_both_route
                 _ => {}
             }
             let result = data.model(
-                &request,
-                &method,
-                &fsl_replay::SettlementClockSelection::RetainedNative,
-                None,
+                fsl_replay::ModelTraceReplaySelection {
+                    selected: &request,
+                    identity: method.identity,
+                    clocks: &fsl_replay::SettlementClockSelection::RetainedNative,
+                    reading: None,
+                },
                 &payload,
                 false,
                 &mut owner,

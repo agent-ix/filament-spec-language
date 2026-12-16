@@ -1,6 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyzer facade for protocol recording services.
 
+#![expect(
+    clippy::result_large_err,
+    reason = "FR-895-AC-57 requires allocation-free latched refusals from fsl_engine_protocol::protocol_analysis::recording: actual RecordingRefusal/PrefixRefusal are 272/288 bytes; historical candidate minima with retained pointer/position/output are 160/176, native PrefixBudget 96. Different large-error origins require separate justification."
+)]
+
 pub use fsl_engine_protocol::protocol_analysis::recording::*;
 
 use super::recording_workflow_bindings::RecordingWorkflowBindings;
@@ -12,7 +17,7 @@ use fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensa
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
-type AssessedPrefixes = (
+pub(super) type AssessedPrefixes = (
     Arc<RecordingAssessment>,
     Option<Vec<Arc<RecordingAssessment>>>,
 );
@@ -119,9 +124,11 @@ pub fn recording_assessment_package_cancellable(
         input,
         selected_protocol,
         bytes,
-        selected_execution_instance,
-        selected_workflow_bindings,
-        compensation_limits,
+        producer::RecordingPackageSelection {
+            execution_instance: selected_execution_instance,
+            workflow_bindings: selected_workflow_bindings,
+            compensation_limits,
+        },
         cancel,
         monitor_requirement,
     )
@@ -322,6 +329,21 @@ pub fn assess_selected_recording_against_decision(
     )
 }
 
+/// The original request selections used to assess a funded raw recording decision.
+#[cfg(feature = "test-support")]
+pub struct RecordingDecisionSelection<'population, 'capacities, 'limits, 'execution, 'bindings> {
+    /// Activated roles supplied by the caller, when selected.
+    pub population: Option<&'population [ActivatedRolePopulation]>,
+    /// Original capacity bindings.
+    pub capacities: &'capacities [fsl_eval::model_subject::CapacityBinding],
+    /// Caller-owned compensation limits.
+    pub compensation_limits: &'limits RecordingCompensationLimits,
+    /// Original selected execution instance, when present.
+    pub execution_instance: Option<&'execution fsl_foundation::WorkflowInstanceKey>,
+    /// Original workflow bindings, when present.
+    pub workflow_bindings: Option<&'bindings RecordingWorkflowBindings>,
+}
+
 /// Inspect the original raw recording decision through its funded caller.
 ///
 /// # Errors
@@ -332,24 +354,23 @@ pub fn recording_assessment_decision(
     original: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     selected_protocol: &str,
     bytes: &[u8],
-    population: Option<
-        &[fsl_engine_protocol::protocol_analysis::recording_request::ActivatedRolePopulation],
-    >,
-    capacities: &[fsl_eval::model_subject::CapacityBinding],
-    compensation_limits: &fsl_engine_protocol::protocol_analysis::recording_request::RecordingCompensationLimits,
-    selected_execution_instance: Option<&fsl_foundation::WorkflowInstanceKey>,
-    selected_workflow_bindings: Option<
-        &super::recording_workflow_bindings::RecordingWorkflowBindings,
-    >,
+    selection: RecordingDecisionSelection<'_, '_, '_, '_, '_>,
     expected: &filament_exact::NodeKey,
     cancel: &filament_exact::Cancel,
 ) -> Result<(RecordingAssessment, bool, bool), RecordingRefusal> {
+    let RecordingDecisionSelection {
+        population,
+        capacities,
+        compensation_limits,
+        execution_instance: selected_execution_instance,
+        workflow_bindings: selected_workflow_bindings,
+    } = selection;
     let (assessment, matches) = assess_selected_recording_against_decision(
         original,
         selected_protocol,
         bytes,
         RecordingSelection {
-            monitor_requirement: monitor_requirement,
+            monitor_requirement,
             population,
             capacities,
             compensation_limits,

@@ -212,6 +212,7 @@ fn walk_binary(root_file: &Path) -> Result<Walked, String> {
     walk_from(root_file, root_dir, true)
 }
 
+#[implements("NFR-145-AC-1")]
 fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Walked, String> {
     let mut seen = BTreeSet::new();
     let mut lines = 0_usize;
@@ -232,7 +233,7 @@ fn walk_from(root_file: &Path, root_dir: &Path, collect_top: bool) -> Result<Wal
         let parsed = syn::parse_file(&source)
             .map_err(|error| format!("source-parse: {error} ({})", file.display()))?;
         let mut declared = Vec::new();
-        collect_mods(&parsed.items, &child_dir, &mut Vec::new(), &mut declared);
+        collect_mods(&parsed.items, &mut Vec::new(), &mut declared);
         sources.push(source);
         paths.push(file.clone());
         for module in declared {
@@ -333,12 +334,8 @@ struct Declared {
     depth: usize,
 }
 
-fn collect_mods(
-    items: &[syn::Item],
-    dir: &Path,
-    inline: &mut Vec<Inline>,
-    out: &mut Vec<Declared>,
-) {
+#[implements("NFR-145-AC-1")]
+fn collect_mods(items: &[syn::Item], inline: &mut Vec<Inline>, out: &mut Vec<Declared>) {
     for item in items {
         let syn::Item::Mod(module) = item else {
             continue;
@@ -349,7 +346,7 @@ fn collect_mods(
                     Some(path) => Inline::Path(path),
                     None => Inline::Name(module.ident.to_string()),
                 });
-                collect_mods(nested, dir, inline, out);
+                collect_mods(nested, inline, out);
                 inline.pop();
             }
             None => out.push(Declared {
@@ -512,7 +509,10 @@ mod tests {
         "// filler\n".repeat(count)
     }
 
-    fn workspace(members: &[(&str, &[(&str, String)], &str)]) -> tempfile::TempDir {
+    type WorkspaceMember<'name, 'files, 'path, 'manifest> =
+        (&'name str, &'files [(&'path str, String)], &'manifest str);
+
+    fn workspace(members: &[WorkspaceMember<'_, '_, '_, '_>]) -> tempfile::TempDir {
         let dir = tempfile::tempdir().expect("workspace");
         let names: Vec<String> = members
             .iter()
@@ -545,7 +545,7 @@ mod tests {
     #[test]
     #[trace("NFR-145-AC-1")]
     fn a_binary_over_the_limit_fails_with_its_name_and_size() {
-        let big = format!("mod a;\nmod b;\n");
+        let big = "mod a;\nmod b;\n".to_string();
         let dir = workspace(&[(
             "sample",
             &[

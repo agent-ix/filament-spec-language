@@ -269,7 +269,7 @@ fn bind_instance(
         .iter()
         .zip(&instance.instance)
         .map(|(parameter, (name, key))| {
-            if name != &parameter.name() {
+            if name != parameter.name() {
                 return Err(ProductClosureRefusal::Input("HP-5-instance"));
             }
             admitted_for(parameter)?
@@ -707,7 +707,7 @@ fn settle_closed(
                             )
                         }
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
-                            return Err(refusal.into())
+                            return Err(refusal)
                         }
                         Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
                         _ => row_failed(),
@@ -729,13 +729,13 @@ fn settle_closed(
                         }
                         Ok(true) => row_failed(),
                         Err(refusal @ ProductClosureRefusal::NativeConstruction(_)) => {
-                            return Err(refusal.into())
+                            return Err(refusal)
                         }
                         Err(_) => row_stopped_run(IncompleteCause::ResourceExhausted, None),
                     }
                 }
                 // `settle_existential` diverts only the two closed outcomes here.
-                _ => return Err(ProductClosureRefusal::Input("HP-5-closed-outcome").into()),
+                _ => return Err(ProductClosureRefusal::Input("HP-5-closed-outcome")),
             }
         }
     };

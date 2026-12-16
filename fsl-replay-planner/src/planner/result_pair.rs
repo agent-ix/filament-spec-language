@@ -791,18 +791,15 @@ fn valid_node_key(value: &Value) -> bool {
 
 #[implements("FR-530-AC-18")]
 fn valid_utf8_hex_identity(identity: &str) -> bool {
-    let mut pairs = identity.as_bytes().chunks_exact(2);
-    if identity.is_empty() || !pairs.remainder().is_empty() {
+    let (pairs, remainder) = identity.as_bytes().as_chunks::<2>();
+    if identity.is_empty() || !remainder.is_empty() {
         return false;
     }
     let mut decoded = Vec::new();
     if decoded.try_reserve_exact(pairs.len()).is_err() {
         return false;
     }
-    for pair in &mut pairs {
-        let &[high_byte, low_byte] = pair else {
-            return false;
-        };
+    for &[high_byte, low_byte] in pairs {
         let (Some(high), Some(low)) = (hex_nibble(high_byte), hex_nibble(low_byte)) else {
             return false;
         };

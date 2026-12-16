@@ -14,7 +14,6 @@
 use filament_checked::node::{CheckedLiteral, Connective, NodeKind};
 use fsl_replay_spine::spine::call_requirements::CallRequirementsExt as _;
 use fsl_replay_spine::spine::clause_request::ClauseRunSourceExt as _;
-use fsl_replay_spine::spine::native_failure::NativeConstructionFailureExt as _;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 

@@ -76,7 +76,7 @@ fn native_ready_with_bound<'model, S: Scenario<'model>>(
 ) {
     let (request, claim, _) = scenario.fixture(usize::from(stop.unwrap_or(0)));
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -308,7 +308,7 @@ fn native_undefined_policy_from<'model, S: Scenario<'model>>(
 ) -> UndefinedPath {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let initial = timed
         .initial()
         .expect("the fixture initial domain constructs")
@@ -581,7 +581,7 @@ fn native_automatic_given_path<'model, S: Scenario<'model>>(
 ) -> UndefinedPath {
     let (request, claim, _) = scenario.fixture(index);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,
@@ -662,7 +662,7 @@ fn automatic_given_distribution_keeps_distinct_complete_physical_chains<
 ) {
     let (request, claim, _) = scenario.fixture(0);
     let system = ModelSystem::new(request).expect("the system admits");
-    let timed = TimedSystem::for_subject(&system, &claim.subject()).unwrap();
+    let timed = TimedSystem::for_subject(&system, claim.subject()).unwrap();
     let cancel = Cancel::new();
     let mut builder = configured(
         &system,

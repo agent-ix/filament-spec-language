@@ -191,10 +191,8 @@ pub(super) fn parent_order_violation_document(child_version: i64) -> fsl_replay:
         report.disposition.category(),
         filament_semantic_value::catalog::Category::Violation
     );
-    let document =
-        OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &report)])
-            .expect("a violation settles as an outcome item");
-    document
+    OutcomeDocument::from_clause_runs(Some(OutcomeStage::S6a), [("ParentOrder", &report)])
+        .expect("a violation settles as an outcome item")
 }
 
 #[trace("TC-1274", "FR-491-AC-1")]

@@ -270,14 +270,6 @@ fn rejected(
     }
 }
 
-fn settle_tampered(
-    world: &World,
-    name: &str,
-    tamper: impl Fn(&mut ProbabilisticCounterexample) + 'static,
-) -> fsl_analyze::analyze::AnalyzeRecord {
-    settle_tampered_with_owner(world, name, tamper).0
-}
-
 fn settle_tampered_with_owner(
     world: &World,
     name: &str,

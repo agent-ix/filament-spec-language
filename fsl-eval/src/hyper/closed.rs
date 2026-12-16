@@ -10,12 +10,13 @@
 //! stutter-extended and no execution is read as a lasso.
 
 use std::collections::BTreeSet;
+use std::sync::{Arc, Weak};
 
 use filament_checked::model::hyper::CheckedHyperClause;
 use filament_checked::model::temporal::{
     CheckedFormula, CheckedInterval, FormulaNode, FormulaNodeId,
 };
-use filament_exact::{Cancel, Meter, ScalarLimits};
+use filament_exact::{Cancel, CancelCause, Meter, ScalarLimits};
 use filament_semantic_value::bound::TemporalUpper;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
@@ -25,8 +26,8 @@ use crate::hyper::seam::{
     HyperLetters, MatchPart, MatchReading, ParameterBinding, StepLabel, StepMatch,
 };
 use crate::temporal::{
-    evaluate_closed_tuple, read_closed_atom, AtomReading, ComponentPosition, LetterStop,
-    TemporalOutcome, TemporalPosition, TupleLetters,
+    evaluate_closed_tuple, AtomReading, ComponentPosition, LetterStop, TemporalOutcome,
+    TemporalPosition, TupleLetters, UndefinedCause,
 };
 
 use crate::simulation::model::{guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem};
@@ -518,6 +519,8 @@ pub enum ClosedVerdict {
         position: u64,
         /// The counter that ran out.
         limit: filament_exact::LimitKind,
+        /// Original caller cancellation seen by this body's meter, if any.
+        cancelled: Option<CancelCause>,
     },
     /// A semantic family result was incomplete independently of the meter.
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
@@ -554,13 +557,14 @@ struct ClosedStates<'a> {
     letters: &'a dyn HyperLetters,
     instance: &'a [ParameterBinding],
     executions: &'a [&'a ClosedExecution],
+    first_undefined: Option<(TemporalPosition, FormulaNodeId)>,
 }
 
 impl TupleLetters for ClosedStates<'_> {
     fn atom(
         &mut self,
         atom: FormulaNodeId,
-        _joint: TemporalPosition,
+        joint: TemporalPosition,
         components: &[ComponentPosition],
         meter: &mut Meter,
     ) -> Result<AtomReading, LetterStop> {
@@ -575,15 +579,30 @@ impl TupleLetters for ClosedStates<'_> {
                 })?;
             states.push(state);
         }
-        self.letters
-            .atom(atom, self.instance, &states, meter)
-            .map_err(LetterStop::from)
+        let reading = self.letters.atom(atom, self.instance, &states, meter)?;
+        match &reading {
+            // The temporal evaluator tracks insufficient data separately
+            // from an atom that evaluates with no value.
+            AtomReading::Undefined(UndefinedCause::InsufficientData(_))
+            | AtomReading::True
+            | AtomReading::False => {}
+            AtomReading::Undefined(_) => {
+                self.first_undefined.get_or_insert((joint, atom));
+            }
+        }
+        Ok(reading)
     }
 
+    #[implements("FR-173-AC-6", "FR-940-AC-17")]
     fn components_read(&self, atom: FormulaNodeId) -> Option<Vec<usize>> {
         self.clause
             .condition(atom)
             .map(|condition| condition.components().values().copied().collect())
+            .or_else(|| {
+                self.letters
+                    .package_atom_components(atom)
+                    .map(|components| components.to_vec())
+            })
     }
 }
 
@@ -781,6 +800,7 @@ fn earlier_body_atom(
 /// The verdict of the clause's body over `executions`, read over the
 /// executions as given: an undefined atom is the first in position and then
 /// clause-node order.
+#[implements("FR-173-AC-7", "FR-255-AC-1")]
 fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution]) -> ClosedVerdict {
     let clause = inputs.clause;
     let evaluator_clause = clause;
@@ -793,50 +813,37 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         letters: inputs.letters,
         instance: inputs.instance,
         executions,
+        first_undefined: None,
     };
-    let mut meter = Meter::new(inputs.meter).with_cancel(inputs.cancel.clone());
+    let cancel = body_cancellation(inputs.cancel);
+    let mut meter = Meter::new(inputs.meter).with_cancel((*cancel).clone());
     match evaluate_closed_tuple(evaluator_clause, &lens, &mut letters, &mut meter) {
         Ok(TemporalOutcome::Holds) => ClosedVerdict::Holds,
         Ok(TemporalOutcome::Violated { at }) => ClosedVerdict::Violated { at: at.index() },
         Ok(TemporalOutcome::Undefined(found)) => {
-            // The first undefined atom at that position, in clause-node order.
-            let index = found.at.index();
-            for node in 0..evaluator_clause.formula().nodes().len() {
-                let atom = FormulaNodeId::from_arena_index(node);
-                let Some(reads) = clause
-                    .condition(FormulaNodeId::from_arena_index(node))
-                    .map(|condition| condition.components())
-                else {
-                    continue;
-                };
-                match read_closed_atom(
-                    evaluator_clause,
-                    &lens,
-                    &mut letters,
-                    atom,
-                    index,
-                    &mut meter,
-                ) {
-                    Ok(AtomReading::Undefined(cause)) => {
-                        let components: BTreeSet<usize> = reads.values().copied().collect();
-                        return ClosedVerdict::Undefined(Box::new(ClosedUndefined {
-                            position: index,
-                            locus: ClosedLocus::Atom(atom),
-                            components: components.into_iter().collect(),
-                            transition: None,
-                            state: None,
-                            cause,
-                        }));
-                    }
-                    Ok(AtomReading::True | AtomReading::False) => {}
-                    Err(_) => break,
-                }
-            }
-            closed_fault("an-undefined-closed-atom-is-found")
+            // Closed bodies activate at the origin. Their evaluator reads
+            // positions, then atoms, in order and retains the first no-value
+            // reading. Keep its original locus without charging it again.
+            let Some((_, atom)) = letters.first_undefined.filter(|(at, _)| *at == found.at) else {
+                return closed_fault("an-undefined-closed-atom-is-found");
+            };
+            let Some(reads) = letters.components_read(atom) else {
+                return closed_fault("an-undefined-closed-atom-has-component-reads");
+            };
+            let components: BTreeSet<_> = reads.into_iter().collect();
+            ClosedVerdict::Undefined(Box::new(ClosedUndefined {
+                position: found.at.index(),
+                locus: ClosedLocus::Atom(atom),
+                components: components.into_iter().collect(),
+                transition: None,
+                state: None,
+                cause: found.cause,
+            }))
         }
         Ok(TemporalOutcome::Incomplete(incomplete)) => ClosedVerdict::Incomplete {
             position: 0,
             limit: incomplete.limit_kind,
+            cancelled: cancel.tripped(),
         },
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => ClosedVerdict::FamilyIncomplete(cause),
         Ok(TemporalOutcome::FamilyIncompleteShared(cause)) => {
@@ -853,6 +860,24 @@ fn judge_closed_body(inputs: &ClosedInputs<'_>, executions: &[&ClosedExecution])
         }
         Err(_) => closed_fault("the-evaluator-reads-the-closed-tuple"),
     }
+}
+
+/// Forward the caller's cancellation and remember only a denial observed
+/// by this body's meter. A poll elsewhere on the original shared handle
+/// cannot turn the body's already returned limit into cancellation.
+#[implements("FR-255-AC-1")]
+fn body_cancellation(caller: &Cancel) -> Arc<Cancel> {
+    let caller = caller.clone();
+    Arc::new_cyclic(|local: &Weak<Cancel>| {
+        let local = local.clone();
+        Cancel::observing(move || {
+            if caller.poll() {
+                if let (Some(cause), Some(local)) = (caller.tripped(), local.upgrade()) {
+                    local.cancel(cause);
+                }
+            }
+        })
+    })
 }
 
 /// The index tuples of lists of `lens` members, in lexicographic order, the
@@ -967,7 +992,10 @@ pub fn search_partner(
     let mut undecided: Option<ClosedVerdict> = None;
     for picked in Tuples::over(lens) {
         if inputs.cancel.poll() {
-            return PartnerSearch::Cancelled;
+            return match undecided {
+                Some(stopped @ ClosedVerdict::Incomplete { .. }) => PartnerSearch::Stopped(stopped),
+                _ => PartnerSearch::Cancelled,
+            };
         }
         let mut tuple: Vec<&ClosedExecution> = universal.to_vec();
         for (list, index) in existentials.iter().zip(&picked) {

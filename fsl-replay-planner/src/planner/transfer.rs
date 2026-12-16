@@ -240,6 +240,14 @@ pub enum TransferSettlementRefusal {
     Universe(#[from] fsl_replay_base::proof_result::subject_universes::AmbiguousUniversePopulation),
 }
 
+/// The declaration identities requested for one transfer settlement.
+pub struct TransferClauseSelection<'refinement, 'clause> {
+    /// The refinement declaration's node key in the checked package.
+    pub refinement: &'refinement NodeKey,
+    /// The abstract temporal clause's occurrence, including its origin.
+    pub clause: &'clause OccurrenceKey,
+}
+
 /// Settle a transfer from its owning checked declarations and original
 /// terminal records. Premise keys select and spell slots; they confer no
 /// in-process proof or stutter-closure authority.
@@ -282,14 +290,14 @@ pub enum TransferSettlementRefusal {
 )]
 pub fn settle_transfer(
     package: &CheckedPackage,
-    refinement: &NodeKey,
-    clause: &OccurrenceKey,
+    selection: TransferClauseSelection<'_, '_>,
     premises: [TransferPremise<'_>; 2],
     subjects: &AdmittedTransferSubjects<'_, '_>,
     budget: Budget,
     policy: CertificationPolicy,
     read: Option<&fsl_package::AdmittedPackageRead<'_>>,
 ) -> Result<SettledTransfer, TransferSettlementRefusal> {
+    let TransferClauseSelection { refinement, clause } = selection;
     let graph = package.checker_record();
     if !std::sync::Arc::ptr_eq(&package.shared_graph(), &subjects.package.shared_graph())
         || refinement != &subjects.refinement

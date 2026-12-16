@@ -201,7 +201,6 @@ pub(crate) fn replay_frame(
                 "checked-frame-source-is-in-package-reference",
             ))
         })?;
-    let packages = packages;
     // FR-106 reads the invocation and its snapshots only from the byte
     // provision, by their identity labels.
     let documents = request.byte_provision().snapshots();

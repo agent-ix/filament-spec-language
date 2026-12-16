@@ -39,13 +39,13 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
 ) -> Result<AssessedRootDraft, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
     use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
     use filament_contract_model::NativeJoinChargeKind as K;
-    let mut charge = |kind, amount| {
+    let charge = |kind, amount| {
         crate::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
         )
     };
     charge(K::Work, 1)?;
-    let mut text = |value: &str| {
+    let text = |value: &str| {
         charge(K::Work, value.len() as u128)?;
         charge(K::Storage, value.len() as u128)?;
         let mut copy = String::new();
