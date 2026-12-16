@@ -286,10 +286,10 @@ pub(super) fn run_subject_observing(
         first_undefined: undefined,
         atom_values,
         refused,
+        usage,
         mut meter,
     } = native;
     *first_undefined = undefined;
-    let usage = ClauseRunUsage::from_meter(&meter, Default::default());
     // FR-327 "Refused condition": a stop at a refused condition reports the
     // refusal's own record, at stage `evaluate`.
     if let (Some(evaluation), Err(fsl_eval::temporal::TemporalRefusal::ConditionRefused { at })) =

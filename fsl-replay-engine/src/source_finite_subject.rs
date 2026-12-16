@@ -850,6 +850,8 @@ pub struct SourceSubjectRun<'a> {
     pub atom_values: BTreeMap<(usize, u64), Option<bool>>,
     /// The original refused condition evaluation, when present.
     pub refused: Option<filament_eval::Evaluation>,
+    /// The original usage snapshot taken before diagnostic work.
+    pub usage: crate::clause_usage::ClauseRunUsage,
     /// The original meter before any report or diagnostic work.
     pub meter: Meter,
 }
@@ -944,15 +946,18 @@ pub fn run_source_subject<'a>(
         &mut letters,
         &mut meter,
     );
+    let first_undefined = letters.first_undefined.take();
+    let usage = crate::clause_usage::ClauseRunUsage::from_meter(&meter, Default::default());
 
     Ok(SourceSubjectRun {
         node,
         result,
         inactive,
         undefined_atom: letters.undefined_atom,
-        first_undefined: letters.first_undefined.take(),
+        first_undefined,
         atom_values: letters.atom_values,
         refused: letters.refused.take(),
+        usage,
         meter,
     })
 }
