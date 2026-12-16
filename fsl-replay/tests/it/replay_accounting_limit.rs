@@ -2,6 +2,7 @@
 //! Replay accounting and recompile-limit behavior for TC-921.
 
 use filament_semantic_value::catalog::Category;
+use filament_exact::ScalarLimits;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::settle::replay_result_function_json;
