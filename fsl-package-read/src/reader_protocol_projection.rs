@@ -1882,6 +1882,9 @@ impl<'wire> WireIndex<'wire> {
 
     #[implements("FR-226-AC-13")]
     fn types(&self) -> TypeReader<'_> {
+        let native = self
+            .native
+            .map(|native| native as &dyn preparation::native_type::NativeTypeProvision);
         TypeReader {
             admitted: self.admitted,
             identities: &self.identities,
@@ -1889,11 +1892,9 @@ impl<'wire> WireIndex<'wire> {
             graph: &self.graph,
             projections: &self.projections,
             source_object_ids: self.source_object_ids,
-            process_model: self.process_model,
+            process_model: self.process_model.zip(native),
             preparation: None,
-            native_preparation: self
-                .native
-                .map(|native| native as &dyn preparation::native_type::NativeTypeProvision),
+            native_preparation: native,
         }
     }
 
@@ -5878,7 +5879,10 @@ pub(crate) struct TypeReader<'a> {
     pub(crate) graph: &'a WireGraph,
     pub(crate) projections: &'a ExactProjections,
     pub(crate) source_object_ids: Option<&'a BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
-    pub(crate) process_model: Option<&'a StateModel>,
+    /// Model identity lookup has its original input loan even when the
+    /// explicit projection caller owns the general primitive operations.
+    pub(crate) process_model:
+        Option<(&'a StateModel, &'a dyn preparation::native_type::NativeTypeProvision)>,
     pub(crate) preparation: Option<&'a dyn preparation::caller::ReaderProvision>,
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
 }
@@ -5911,10 +5915,9 @@ impl<'projection> TypeReader<'projection> {
         &self,
         id: &CheckedNodeId,
     ) -> Result<Option<filament_exact::EffectiveId>, TypeError> {
-        let Some(model) = self.process_model else {
+        let Some((model, native)) = self.process_model else {
             return Ok(None);
         };
-        let native = self.native_preparation.ok_or(TypeError::Preparation)?;
         if native.kind(self.admitted, id)? != Some(CheckedNodeKind::Model(ModelForm::Process)) {
             return Ok(None);
         }

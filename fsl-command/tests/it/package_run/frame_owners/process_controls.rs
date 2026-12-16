@@ -23,6 +23,7 @@ const MAXIMUM: u64 = 3;
 enum FlowCase {
     AttemptOnly,
     ContractsPass,
+    ReceiverReference,
     ContractViolation,
     FrameViolation,
     WrongContext,
@@ -62,6 +63,7 @@ fn install_flow(model: &mut Value, case: Option<FlowCase>) {
         // One metered Boolean connective per clause. A bare literal does
         // not demonstrate that the caller actually evaluated the clause.
         Some(FlowCase::ContractsPass) => (&["not false", "not false"], &["not false", "not false"]),
+        Some(FlowCase::ReceiverReference) => (&["not (self = self)"], &[]),
         Some(FlowCase::ContractViolation) => (&["not false", "not true"], &["not true", "not false"]),
         _ => (&[], &[]),
     };
@@ -344,6 +346,7 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
         (FlowCase::FrameViolation, 10),
         (FlowCase::WrongContext, 20),
         (FlowCase::MissingReceiver, 20),
+        (FlowCase::ReceiverReference, 10),
     ] {
         let directory = tempfile::tempdir().unwrap();
         let dir = directory.path();
@@ -370,6 +373,12 @@ fn populated_process_frames_return_the_same_complete_result_and_exit() {
             }
             FlowCase::ContractsPass => {
                 assert_eq!(package.1["usage"]["evaluation_admissions"], 4, "{package:?}");
+            }
+            FlowCase::ReceiverReference => {
+                let contract = &disposition["operation_contract"];
+                assert_eq!(contract["operation"]["node"], format!("{OWNER}/go"));
+                assert_eq!(contract["position"], 0);
+                assert_eq!(contract["member"], "Operation.pre[0]");
             }
             FlowCase::ContractViolation => {
                 let contract = &disposition["operation_contract"];

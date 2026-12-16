@@ -71,7 +71,7 @@ impl BarePackage<'_> {
             graph: prepared.graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(source_objects),
-            process_model: Some(prepared.model),
+            process_model: Some((prepared.model, prepared.native)),
             preparation: None,
             native_preparation: Some(prepared.native),
         }
