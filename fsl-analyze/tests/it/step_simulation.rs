@@ -164,6 +164,65 @@ fn genuine_native_rows_without_hypotheses_keep_the_certified_aggregate_control()
 }
 
 #[test]
+#[trace("FR-289-AC-3", "FR-146-AC-8", "FR-1051-AC-43", "FR-1051-AC-44")]
+fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row() {
+    let world = World::with(
+        Variant { concrete_value: 1, ..Variant::CAS },
+        &format!("{}\n{PEEK}", cas_refines_counter()),
+    );
+    with_request(&world, |request| {
+        let concrete = world.concrete_system(crate::refinement_fixture::UNLIMITED);
+        let abstract_ = world.abstract_system(crate::refinement_fixture::UNLIMITED);
+        let states = concrete.initial_states().expect("the original native initial domain");
+        let fsl_replay::StepVerdict::Fails(failure) = fsl_replay::refinement::check_initial(
+            &world.refinement(), &concrete, &abstract_, 0, states[0].state(),
+        ) else { panic!("the original concrete one cannot map to abstract zero") };
+        assert_eq!(*failure, fsl_replay::RefinementFailure::InitialNotAbstract { initial: 0 });
+        let payload = fsl_replay::TemporalCounterexample {
+            initial_state: 0,
+            prefix: Vec::new(),
+            over_binding: None,
+            fairness: Vec::new(),
+            kind: fsl_replay::CounterexampleKind::Formula,
+            lasso: None,
+            blocked: Vec::new(),
+            refinement: Some(*failure),
+            final_delay: None,
+            closure_stutters: Vec::new(),
+        };
+        let mut output = owner();
+        let (records, labels) = rows(request, &mut output);
+        assert_eq!(labels[0], ItemLabel::Refuted, "the Initial row comes from its actual native issuer");
+        let hypotheses = hypotheses(request, &mut output);
+        let settled = settle_step_simulations(
+            StepSimulationItem {
+                request: &crate::refinement_proofs::smt_request(request),
+                backend: BackendId::new("contract-checker"),
+                records,
+                certificate: None,
+                hypotheses,
+                certificate_limits: CertificateCheckLimits::default(),
+                replay_initial: Some(fsl_replay::InitialRefinementReplay {
+                    record: 0, query: fsl_replay::QueryPart::Base, initial: 0, payload: &payload,
+                }),
+                source_read: None,
+                output_owner: output,
+            },
+            &Cancel::new(),
+        ).expect("the original selected Initial query independently reproduces");
+        assert_eq!(settled.records().len(), 8);
+        assert!(settled.records().iter().all(|record|
+            !matches!(record.value().native_value(), TerminalValue::Refuted)));
+        assert!(matches!(settled.records()[0].value().native_value(),
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::InductionNotClosed { depth: 1 })));
+        assert!(matches!(settled.safety().value.native_value(), TerminalValue::Refuted));
+        assert_eq!(settled.safety().basis, fsl_replay::SettlementBasis::DecisiveCounterexample);
+        let aggregate = settled.into_safety();
+        assert!(matches!(aggregate.value().native_value(), TerminalValue::Refuted));
+    });
+}
+
+#[test]
 #[trace("FR-289-AC-3", "FR-146-AC-3", "FR-146-AC-8")]
 fn actual_query_identity_rejects_empty_truncated_extra_and_different_outcome_permutations() {
     let world = World::new(&format!("{}\n{PEEK}", cas_refines_counter()));
