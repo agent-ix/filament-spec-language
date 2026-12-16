@@ -697,7 +697,7 @@ fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
                     HybridAnswer {
                         verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
                             method: fsl_replay::SolverMethod::InductiveEnclosure,
-                            outcome: fsl_replay::SolverOutcome::Unknown,
+                            outcome: fsl_replay::SolverOutcome::Unknown(None),
                             coverage: fsl_replay::SolverCoverage::Inductive,
                         }),
                         certificate: None,
