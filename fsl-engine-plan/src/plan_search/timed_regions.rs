@@ -281,14 +281,17 @@ impl PlanZones<'_, '_> {
     }
 }
 
+#[implements("FR-1011-AC-2")]
 fn limb_work(bits: u64) -> u64 {
     bits.div_ceil(32).max(1)
 }
 
+#[implements("FR-1011-AC-2")]
 fn limb_bytes(bits: u64) -> Option<usize> {
     usize::try_from(bits.div_ceil(32)).ok()?.checked_mul(4)
 }
 
+#[implements("FR-1011-AC-2")]
 fn integer_failure(original: IntegerReserveError) -> PolicyStateError {
     match original {
         IntegerReserveError::Denied => PolicyStateError::Invalid,

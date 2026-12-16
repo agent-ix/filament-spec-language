@@ -256,6 +256,7 @@ fn supports(
     Ok(result)
 }
 
+#[implements("FSpec-FR-809-AC-2", "FR-1012-AC-18")]
 fn next_combination(
     owner: &mut PlanZones<'_, '_>,
     choices: &mut [(&[usize], usize)],

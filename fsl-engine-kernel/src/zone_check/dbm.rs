@@ -20,10 +20,12 @@ const DIGIT_BYTES: usize = 8;
 #[cfg(not(target_pointer_width = "64"))]
 const DIGIT_BYTES: usize = 4;
 
+#[implements("FR-1011-AC-2")]
 fn digit_count(bits: u64) -> u64 {
     bits.div_ceil((DIGIT_BYTES * 8) as u64)
 }
 
+#[implements("FR-1011-AC-2")]
 fn digit_storage(digits: u64) -> Option<usize> {
     if digits <= 1 {
         Some(0)
@@ -523,6 +525,7 @@ impl Dbm {
     ///
     /// # Errors
     /// A clock index is out of range or the caller denies a scalar operation.
+    #[implements("FR-1011-AC-2", "FR-238-AC-2", "FR-238-AC-3")]
     pub fn constrain_admitted<E>(
         &mut self,
         i: usize,
@@ -558,6 +561,7 @@ impl Dbm {
         })
     }
 
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
     fn constrain_in_range<E>(
         &mut self,
         i: usize,
@@ -603,6 +607,7 @@ impl Dbm {
         self.effect_in_range(i, j, b, |a, b| Ok(a.sum(b)))
     }
 
+    #[implements("FR-238-AC-2", "FR-238-AC-3")]
     fn effect_in_range<E>(
         &self,
         i: usize,
@@ -947,6 +952,7 @@ impl Dbm {
     ///
     /// # Errors
     /// The original caller's refusal to admit a finite coordinate.
+    #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     pub fn double_admitted<E>(
         &mut self,
         mut admit: impl FnMut(u64, u64, Option<usize>) -> Result<(), E>,

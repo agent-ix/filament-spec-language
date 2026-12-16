@@ -12,6 +12,7 @@ use fsl_foundation::budget::Budget;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::BarePackage;
 use fsl_semantics::check::CheckedSynthesis;
+use ix_trace_rs::implements;
 
 use crate::plan_certificate_transport::PlanCertificateTransport;
 
@@ -175,6 +176,7 @@ pub struct SourcePlanSelection<'a> {
 impl<'a> SourcePlanSelection<'a> {
     /// Lend declarations to the independent checker, which verifies ownership
     /// before copying anything from the request.
+    #[implements("FR-1011-AC-2", "FR-1051-AC-4")]
     pub fn new(
         package: &'a CheckedPackage,
         declaration: &'a CheckedSynthesis,

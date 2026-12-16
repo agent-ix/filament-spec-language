@@ -338,6 +338,7 @@ fn source_policy_work(meter: &mut filament_exact::Meter) -> Result<(), PlanExecu
     })
 }
 
+#[implements("FR-1011-AC-2")]
 fn policy_selection_stop(original: fsl_eval::automaton::PolicyStateError) -> PlanExecutionError {
     PlanExecutionError::Search(PlanAdapterError::Search(PlanSearchError::RuleStopped(
         Box::new(RuleStop::NativePolicy(original)),
