@@ -187,6 +187,7 @@ pub mod observation {
     pub use fsl_semantics_model::model::observation::{
         admit_current_snapshot, admit_current_snapshot_with_provenance,
         admit_current_snapshot_with_views, admit_frame_invocation, admit_object_environment,
+        admit_prepared_frame_invocation,
         admit_observations, admit_protocol_reference_seeds, admit_record_sample,
         admit_trace_snapshot, admit_value_invariant_selection, admit_value_invariants_snapshot,
         admitted_population_document, allocation_failed_record, check_function_source_observation,
