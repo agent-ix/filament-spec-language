@@ -652,7 +652,7 @@ fn claimless_package_analyze_simulation_retains_the_hybrid_refusal() {
     ).unwrap_err();
     assert!(matches!(failure.cause, RunCause::AnalyzeNotYetImplemented {
         member: "package", ref detail, ..
-    } if detail == ": the hybrid form has no package form yet"), "{failure}");
+    } if detail.starts_with(": the package's hybrid form has no package form in the model-check input yet")), "{failure}");
 }
 
 #[test]
@@ -666,8 +666,7 @@ fn callable_hybrid_with_an_unknown_request_kind_keeps_the_command_error() {
     items[0]["kind"] = json!("unknown-hybrid-kind");
     let (source, package) = from_source_and_package(
         "hybrid-unknown-kind", &unit, items, json!({}), || {
-            vec![hybrid_engine(&json!({"backend": "hybrid-fixture", "dynamics": ["hybrid"],
-                "advertises": [{"kind": "temporal-satisfaction", "mode": "unbounded"}]})).unwrap()]
+            vec![answering("hybrid-fixture", |_| panic!("the invalid kind cannot dispatch")).0]
         },
     );
     assert_eq!(source.exit, package.exit);
@@ -783,9 +782,14 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     ws.write("library.fsl", b"language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         function Ready using v(): Boolean pure { true }\n");
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"))
+        .replace("hybrid Braking", "profile value = \"filament.value.complete/v1\";\n\
+            import \"transport-lib\" as transport;\n\
+            function UsesLibrary using value(): Boolean pure { transport::Ready() }\n\
+            hybrid Braking");
     let path = request(
         &ws,
-        &braking(&claim("Bounded", "always holds(h.v < 30)")),
+        &unit,
         named("Bounded", BACKEND),
         json!({"libraries": [{"identity": "transport-lib", "source": {"file": "library.fsl",
             "authority": "test", "identity": "transport-lib", "document": "TransportLibrary",
