@@ -194,6 +194,42 @@ impl Zone<Integer> {
         })
     }
 
+    /// Append one free nonnegative timestamp to the checker-owned canonical
+    /// matrix, preserving the independently derived old constraints.
+    #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-18", "FR-1012-AC-19")]
+    pub(crate) fn append_timestamp_with_budget(
+        &self,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, fsl_eval::simulation::model::ModelKeyError> {
+        use fsl_eval::simulation::model::ModelKeyError;
+        let dim = self.dim.checked_add(1).ok_or(ModelKeyError::SizeOverflow)?;
+        let count = dim.checked_mul(dim).ok_or(ModelKeyError::SizeOverflow)?;
+        let scope = crate::product_action::key_scope::ModelKeyScope::new(identity, budget, cancel);
+        scope.work(count)?;
+        let mut cells = scope.vector(count)?;
+        for left in 0..self.dim {
+            for right in 0..self.dim {
+                cells.push(match self.cell(left, right) {
+                    Some(value) => Some(Self::copy_bound(value, &scope)?),
+                    None => None,
+                });
+            }
+            cells.push(match self.cell(left, 0) {
+                Some(value) => Some(Self::copy_bound(value, &scope)?),
+                None => None,
+            });
+        }
+        cells.resize(count - 1, None);
+        cells.push(Some(Integer::one()));
+        let mut extended = Self { dim, cells };
+        if self.is_empty() {
+            extended.make_empty();
+        }
+        Ok(extended)
+    }
+
     #[implements("FR-204-AC-45", "FSpec-FR-725-AC-16")]
     pub(crate) fn universe_with_budget(
         dim: usize,

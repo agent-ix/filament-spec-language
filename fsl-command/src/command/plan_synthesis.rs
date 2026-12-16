@@ -830,7 +830,10 @@ fn source_failure(
 #[implements("FR-262-AC-14", "FR-286-AC-43")]
 #[implements("FR-259-AC-7")]
 fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
-    use fsl_eval::{automaton::PolicyStateError, simulation::model::ModelKeyError};
+    use fsl_eval::{
+        automaton::{AutomatonError, PolicyStateError},
+        simulation::model::{ClauseOutcome, ModelKeyError, TimedStop},
+    };
     let error = match error {
         PlanSearchError::RuleStopped(stop) if matches!(
             stop.as_ref(),
@@ -868,6 +871,32 @@ fn plan_failure(error: PlanSearchError<RuleStop>) -> RunCause {
             };
             return RunCause::PlanEncoding(original);
         }
+        PlanSearchError::RuleStopped(stop) if matches!(
+            stop.as_ref(),
+            RuleStop::NativeTimed(TimedStop::PredicateReadingRefused(_))
+        ) => {
+            let RuleStop::NativeTimed(TimedStop::PredicateReadingRefused(original)) = *stop else {
+                unreachable!("the preceding guard retains this native timed reading");
+            };
+            return match &*original {
+                ClauseOutcome::Allocation { .. } => RunCause::NativeConstructionShared(original),
+                _ => RunCause::PlanTimedPredicate(original),
+            };
+        }
+        PlanSearchError::RuleStopped(stop) if matches!(
+            stop.as_ref(),
+            RuleStop::NativePolicy(
+                PolicyStateError::UnsupportedGoalComparison |
+                PolicyStateError::Automaton(AutomatonError::PastOverFuture |
+                    AutomatonError::RepeatedPunctualInterval | AutomatonError::ClockLimit { .. })
+            )
+        ) => return RunCause::SynthesisRequest {
+            last_stage: Some(fsl_replay::OutcomeStage::S5),
+            path: NATIVE_RUN_POINTER.to_owned(),
+            code: Code::UnsupportedConstruct,
+            cause: "not-yet-implemented",
+            reason: format!("{stop:?}"),
+        },
         PlanSearchError::NativeEvaluation(outcome) => match *outcome {
             fsl_eval::simulation::model::ClauseOutcome::Allocation {
                 requested,

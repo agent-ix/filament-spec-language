@@ -508,16 +508,6 @@ impl<'a> CheckedPlanReader<'a> {
                 filament_checked::model::temporal::TimeSourceKind::Dense
             )
         }) {
-            if facts.probability().is_some()
-                && (goal_reads_time || policies
-                    .iter()
-                    .any(|policy| policy.clause().profile() == TemporalProfile::Timed))
-            {
-                return Err(PlanReaderError::UnsupportedForm {
-                    form: "weighted dense plan timing under a timed goal or policy".to_owned(),
-                    location: goal.location().clone(),
-                });
-            }
             if let Some(body) = synthesis.objective() {
                 let root = body.root();
                 let reads_continuous_time = plan_nodes::reads_field(root, shape.plan(), "elapsed")
@@ -668,11 +658,6 @@ impl<'a> CheckedPlanReader<'a, fsl_package_read::BareSynthesis> {
         let dense = time_source.is_some_and(|source| {
             matches!(source.source(), filament_checked::model::temporal::TimeSourceKind::Dense)
         });
-        if dense && has_probability && (goal_reads_time || policies.iter()
-            .any(|policy| policy.clause().profile() == TemporalProfile::Timed))
-        {
-            return Err(unsupported("weighted dense plan timing under a timed goal or policy"));
-        }
         if dense && objective.is_some_and(|node| {
             plan_nodes::reads_field(node, shape.plan(), "elapsed")
                 || plan_nodes::reads_field(node, shape.step(), "delay")
@@ -739,11 +724,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         &self,
     ) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
         let timed = self.timed.as_ref()?;
-        if self.has_probability
-            || (!self.minimizes_elapsed() && !self.goal_reads_time && !self
+        if !self.has_probability && !self.minimizes_elapsed() && !self.goal_reads_time && !self
                 .policies
                 .iter()
-                .any(|node| node.clause().profile() == TemporalProfile::Timed))
+                .any(|node| node.clause().profile() == TemporalProfile::Timed)
         {
             return None;
         }
@@ -789,6 +773,15 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         )>,
         RuleStop,
     > {
+        self.timed_negations_on(states.iter(), max_states)
+    }
+
+    #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+    fn timed_negations_on<'state>(
+        &mut self,
+        states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
+        max_states: u64,
+    ) -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, RuleStop> {
         use fsl_eval::simulation::model::timed_plan_negation_words;
 
         if self.policy_instances.is_none() {
@@ -813,7 +806,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                         let read = timed_plan_negation_words::<RuleStop>(
                             &letters,
                             instance,
-                            states,
+                            states.clone(),
                             max_states,
                             &mut self.system.evaluation_meter(),
                         )?;
@@ -829,6 +822,78 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         })();
         self.policy_instances = Some(instances);
         result
+    }
+
+    /// The original timed policy negations for every positive native history.
+    #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+    pub(crate) fn weighted_negations(
+        &mut self,
+        histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
+        max_states: u64,
+    ) -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, RuleStop> {
+        let mut words = Vec::new();
+        let mut checked = Vec::new();
+        for history in histories.iter().flatten() {
+            let same = std::sync::Arc::as_ptr(history);
+            if checked.contains(&same) {
+                continue;
+            }
+            self.policy_capacity(&mut checked, 1)?;
+            checked.push(same);
+            let read = self.timed_negations_on(history.states.iter().map(std::sync::Arc::as_ref), max_states)?;
+            self.policy_capacity(&mut words, read.len())?;
+            words.extend(read);
+        }
+        Ok(words)
+    }
+
+    /// Validate a scheduled weighted plan with the original concrete truth
+    /// driver on each actual native history and its own divergent idle tail.
+    #[implements("FR-1012-AC-16", "FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+    pub(crate) fn weighted_policy_accepts(
+        &mut self,
+        policy: usize,
+        histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
+        steps: &[PlanStep],
+    ) -> Result<bool, RuleStop> {
+        use fsl_eval::automaton::{fund_plan_matrix, grow_policy_storage, plan_stamps};
+        let mut stamps = plan_stamps(self.system, steps.iter().map(PlanStep::delay))
+            .map_err(|original| self.policy_stop(original))?;
+        let mut checked = Vec::new();
+        for history in histories.iter().flatten() {
+            let identity = std::sync::Arc::as_ptr(history);
+            if checked.contains(&identity) {
+                continue;
+            }
+            self.policy_capacity(&mut checked, 1)?;
+            checked.push(identity);
+            let timed = self.dense_timed_system()
+                .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
+            if !history.tail_diverges(timed, &stamps).map_err(RuleStop::from)? {
+                return Ok(false);
+            }
+            let mut states = Vec::new();
+            grow_policy_storage(&mut states, history.states.len(), &mut self.system.evaluation_meter())
+                .map_err(|original| self.policy_stop(original))?;
+            for state in &history.states {
+                let actual = fund_plan_matrix(self.system, |budget, cancel| {
+                    self.system.clone_state_with_budget(state, self.system.identity_limits(), budget, cancel)
+                }).map_err(|original| self.policy_stop(original))?
+                    .map_err(|original| self.policy_stop(PolicyStateError::NativeKey(original)))?;
+                states.push(actual);
+            }
+            let period = Rational::from_integer(Integer::one());
+            if !self.history_reading(policy, &states, &mut stamps, true, Some(period))? {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    /// Whether this actual selected policy reads the physical model clock.
+    #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+    pub(crate) fn timed_policy(&self, policy: usize) -> bool {
+        self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -2120,6 +2185,32 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
 
     fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
         CheckedPlanReader::timed_goal_bounds(self)
+    }
+
+    #[implements("FR-1012-AC-19")]
+    fn timed_policy_bounds(&self) -> impl Iterator<Item = &Rational> {
+        self.policies.iter().flat_map(|policy| {
+            fsl_eval::automaton::plan_clause_clock_bounds(policy.clause())
+        })
+    }
+
+    fn timed_policy(&self, index: usize) -> bool {
+        CheckedPlanReader::timed_policy(self, index)
+    }
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+    fn weighted_policy_accepts(
+        &mut self,
+        policy: usize,
+        histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
+        steps: &[PlanStep],
+    ) -> Result<bool, RuleStop> {
+        CheckedPlanReader::weighted_policy_accepts(self, policy, histories, steps)
+    }
+
+    #[implements("FR-1012-AC-18", "FSpec-FR-809-AC-2")]
+    fn weighted_negations(&mut self, histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario], max_states: u64)
+        -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, RuleStop> {
+        CheckedPlanReader::weighted_negations(self, histories, max_states)
     }
 
     fn timed_negations(

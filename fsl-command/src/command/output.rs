@@ -331,6 +331,10 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
                 os_code: error.raw_os_error(),
             },
         ),
+        RunCause::PlanTimedPredicate(_) => (
+            types::Stage::Native(fsl_foundation::Phase::Evaluate),
+            error.cause.plan_timed_predicate_details().map_or(types::Details::Empty {}, types::Details::Object),
+        ),
         RunCause::PlanEncoding(original) => (
             types::Stage::Native(fsl_foundation::Phase::Evaluate),
             match original {
@@ -816,7 +820,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
     let mut failure = types::Failure {
         format: types::Format::RunResult,
         stage,
-        code: error.cause.plan_transition_catalog()
+        code: error.cause.plan_timed_predicate_catalog().or_else(|| error.cause.plan_transition_catalog())
             .map_or_else(|| error.cause.code().as_str(), |original| original.code()),
         cause: match &error.cause {
             _ if let Some(owner) = owner_diagnostic => owner.cause(),
@@ -827,6 +831,8 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
             }
             RunCause::Native(diagnostic) => super::native_header_selection_cause(diagnostic.code),
             RunCause::AnalyzePackage { cause, .. } => cause.as_deref(),
+            RunCause::PlanTimedPredicate(_) => error.cause
+                .plan_timed_predicate_catalog().map(|original| original.cause()),
             RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => error.cause
                 .plan_transition_catalog().map(|original| original.cause()),
             RunCause::PlanEncoding(original) => Some(match original {

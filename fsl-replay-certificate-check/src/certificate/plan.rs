@@ -5,6 +5,7 @@ mod algorithm;
 mod checker;
 mod distribution;
 mod timed_regions;
+mod weighted_timed;
 pub(crate) mod reader;
 mod types;
 

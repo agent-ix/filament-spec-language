@@ -118,6 +118,31 @@ pub(crate) fn copy_policy_integer(
     })
 }
 
+/// Read an integral matrix coordinate in the caller's physical time unit.
+///
+/// # Errors
+/// The original scalar work or storage refusal.
+#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+pub fn plan_clock_ratio(
+    system: &ModelSystem<'_>,
+    coordinate: &Integer,
+    scale: &Integer,
+) -> Result<Rational, PolicyStateError> {
+    use filament_exact::{IntegerReserveError, RationalReserveError};
+    let result = fund_plan_matrix(system, |admission, _| {
+        admission.integer(coordinate).map_err(|_| IntegerReserveError::Denied)?;
+        admission.integer(scale).map_err(|_| IntegerReserveError::Denied)?;
+        Rational::new_reserved(coordinate, scale, admission)
+    })?;
+    result.map_err(|failure| match failure {
+        RationalReserveError::Reserve(IntegerReserveError::Allocation { requested }) => {
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation { requested })
+        }
+        RationalReserveError::Reserve(IntegerReserveError::Denied)
+        | RationalReserveError::ZeroDenominator(_) => PolicyStateError::Invalid,
+    })
+}
+
 /// Subtract exact time magnitudes on the original plan evaluation session.
 ///
 /// # Errors
@@ -739,10 +764,11 @@ impl ModelKeyBudget for SystemAdmission<'_, '_> {
 ///
 /// # Errors
 /// Original work, storage or scalar admission failure.
-pub fn plan_clock_grid<'a>(
+#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+pub fn plan_clock_grid<'policy, 'goal>(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
-    words: &[(super::TimedClaim, Vec<super::Letter>)],
-    extra: impl IntoIterator<Item = &'a Rational>,
+    policy: impl IntoIterator<Item = &'policy Rational>,
+    extra: impl IntoIterator<Item = &'goal Rational>,
 ) -> Result<(Integer, usize), PolicyStateError> {
     let system = timed.system();
     let mut scale = Integer::one();
@@ -798,10 +824,8 @@ pub fn plan_clock_grid<'a>(
             include(assignment.value(), false)?;
         }
     }
-    for (word, _) in words {
-        for bound in word.all_constants() {
-            include(&bound, true)?;
-        }
+    for bound in policy {
+        include(bound, true)?;
     }
     for bound in extra {
         include(bound, false)?;
@@ -811,4 +835,24 @@ pub fn plan_clock_grid<'a>(
         .and_then(|value| usize::try_from(value).ok())
         .unwrap_or(usize::MAX);
     Ok((scale, expiry))
+}
+
+/// Original interval endpoints suffice for the common grid. Each block
+/// compares their difference as well, which has a denominator dividing
+/// their common denominator and is no larger than the upper endpoint.
+/// Metadata can be read before any original atom, capture or guard.
+#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+pub fn plan_clause_clock_bounds(
+    clause: &filament_checked::model::temporal::CheckedTemporalClause,
+) -> impl Iterator<Item = &Rational> {
+    use filament_checked::model::temporal::{CheckedInterval, FormulaNode, TemporalProfile};
+
+    clause.formula().nodes().iter()
+        .filter(move |_| clause.profile() == TemporalProfile::Timed)
+        .filter_map(|node| match node {
+            FormulaNode::Unary { interval: Some(CheckedInterval::Timed(interval)), .. }
+            | FormulaNode::Binary { interval: Some(CheckedInterval::Timed(interval)), .. } => Some(interval),
+            _ => None,
+        })
+        .flat_map(|interval| std::iter::once(interval.lower()).chain(interval.upper()))
 }

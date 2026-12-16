@@ -12,7 +12,7 @@ use fsl_eval::automaton::{
     policy_timed_initial, AutomatonError, Letter, PolicyStateError, TimedClaim,
 };
 use fsl_eval::simulation::model::{
-    native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedState, TimedSystem,
+    native_plan_regions, ModelSimState, ModelSystem, PlanRegionFailure, TimedSystem,
 };
 use fsl_replay_base::plan_certificate_transport::TimedCertificateCell;
 use ix_trace_rs::implements;
@@ -32,7 +32,7 @@ impl PlanZones<'_, '_> {
         Ok(bounds)
     }
 
-    fn universe(&mut self) -> Result<Dbm, PlanRegionFailure> {
+    pub(super) fn universe(&mut self) -> Result<Dbm, PlanRegionFailure> {
         let dim = self.cut.checked_add(1).ok_or_else(capacity)?;
         let storage = self.matrix_storage(dim)?;
         Dbm::admitted_universe(dim, storage).ok_or_else(capacity)
@@ -67,7 +67,7 @@ impl PlanZones<'_, '_> {
     }
 
     #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
-    fn retain_cell(&mut self, zone: &Dbm, rejects: bool) -> Result<TimedCertificateCell, PlanRegionFailure> {
+    pub(super) fn retain_cell(&mut self, zone: &Dbm, rejects: bool) -> Result<TimedCertificateCell, PlanRegionFailure> {
         let dim = zone.dim();
         let mut cell = Vec::new();
         self.reserve(&mut cell, dim.checked_mul(dim).ok_or_else(capacity)?)?;
@@ -81,6 +81,28 @@ impl PlanZones<'_, '_> {
             }
         }
         Ok((cell, rejects))
+    }
+
+    #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
+    pub(super) fn extend_timestamps(&mut self, parent: &Dbm) -> Result<Dbm, PlanRegionFailure> {
+        let new = parent.dim().checked_add(1).ok_or_else(capacity)?;
+        if self.cut.checked_add(1) != Some(new) {
+            return Err(broken());
+        }
+        let storage = self.matrix_storage(new)?;
+        parent.append_admitted_timestamp(storage, |bound| self.copy_bound(bound))?
+            .ok_or_else(capacity)
+    }
+
+    #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
+    pub(super) fn membership_bound(&self, zone: &Dbm, left: usize, right: usize)
+        -> Result<Option<(Rational, bool)>, PlanRegionFailure> {
+        match self.copy_bound(zone.bound(left, right).map_err(shape)?)? {
+            Bound::Finite { value, strict } => Ok(Some((
+                fsl_eval::automaton::plan_clock_ratio(self.system, &Integer::from_big(value), self.scale)?, strict,
+            ))),
+            Bound::Infinite => Ok(None),
+        }
     }
 
     /// Solve the whole retained path, fixing one exact difference at a time.
@@ -225,31 +247,6 @@ impl JointClockZone for PlanZones<'_, '_> {
     }
 }
 
-pub(super) fn visit_regions<'a>(
-    owner: &mut PlanZones<'_, '_>,
-    timed: &TimedSystem<'_, '_>,
-    initial: &TimedState,
-    states: &[ModelSimState],
-    invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
-    words: &mut [(TimedClaim, Vec<Letter>)],
-    expiry: usize,
-    goals: &[(bool, Rational)],
-    mut emit: impl FnMut(&mut PlanZones<'_, '_>, Dbm, bool) -> Result<(), PlanRegionFailure>,
-) -> Result<(), PlanRegionFailure> {
-    let cut = owner.cut;
-    let root = owner.universe()?;
-    native_plan_regions(
-        timed,
-        initial,
-        states,
-        invocations,
-        owner,
-        root,
-        |owner, zone| partition_goal_comparisons(owner, zone, cut, goals, |owner, cell| {
-            read_clocked_word(owner, cell, cut, expiry, words, &mut emit)
-        }),
-    )
-}
 
 fn capacity() -> PlanRegionFailure {
     PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Capacity {
@@ -269,17 +266,24 @@ fn broken() -> PlanRegionFailure {
     .into()
 }
 
+/// Native model cells at one cut, before any policy reads a state or capture.
+pub(super) struct Regions {
+    scale: Integer,
+    cut: usize,
+    expiry: usize,
+    phases: Vec<Dbm>,
+}
+
 #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
-pub(super) fn schedules<'a>(
+pub(super) fn native_regions<'a>(
     system: &ModelSystem<'_>,
     cancel: &Cancel,
     timed: &TimedSystem<'_, '_>,
     states: &[ModelSimState],
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
-    words: &mut [(TimedClaim, Vec<Letter>)],
-    minimize_elapsed: bool,
     goals: &[(bool, Rational)],
-) -> Result<(Vec<(Vec<Rational>, Rational, bool)>, Vec<TimedCertificateCell>), PlanRegionFailure> {
+    policy: impl IntoIterator<Item = &'a Rational>,
+) -> Result<Option<Regions>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
     })?;
@@ -299,27 +303,38 @@ pub(super) fn schedules<'a>(
         }
     }
     let Some(initial) = matched else {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(None);
     };
-    let (scale, expiry) = plan_clock_grid(timed, words, goals.iter().map(|(_, bound)| bound))?;
+    let (scale, expiry) = plan_clock_grid(timed, policy, goals.iter().map(|(_, bound)| bound))?;
+    let cut = invocations.len();
+    let mut owner = PlanZones { system, cancel, scale: &scale, cut };
+    let mut phases = Vec::new();
+    let root = owner.universe()?;
+    native_plan_regions(
+        timed, &initial, None, states.iter(), invocations, &mut owner, root,
+        |owner, zone, _| partition_goal_comparisons(owner, zone, cut, goals, |owner, cell| {
+            owner.reserve(&mut phases, 1)?;
+            phases.push(cell);
+            Ok(())
+        }),
+    )?;
+    Ok((!phases.is_empty()).then_some(Regions { scale, cut, expiry, phases }))
+}
+
+#[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+pub(super) fn schedules(
+    system: &ModelSystem<'_>,
+    cancel: &Cancel,
+    regions: Regions,
+    words: &mut [(TimedClaim, Vec<Letter>)],
+    minimize_elapsed: bool,
+) -> Result<(Vec<(Vec<Rational>, Rational, bool)>, Vec<TimedCertificateCell>), PlanRegionFailure> {
+    let Regions { scale, cut, expiry, phases } = regions;
+    let mut owner = PlanZones { system, cancel, scale: &scale, cut };
     let mut retained = Vec::new();
     let mut cells = Vec::new();
-    let mut owner = PlanZones {
-        system,
-        cancel,
-        scale: &scale,
-        cut: invocations.len(),
-    };
-    visit_regions(
-        &mut owner,
-        timed,
-        &initial,
-        states,
-        invocations,
-        words,
-        expiry,
-        goals,
-        |owner, zone, rejects| {
+    for zone in phases {
+        read_clocked_word(&mut owner, zone, cut, expiry, words, |owner, zone, rejects| {
             owner.reserve(&mut cells, 1)?;
             cells.push(owner.retain_cell(&zone, rejects)?);
             if !rejects {
@@ -328,7 +343,7 @@ pub(super) fn schedules<'a>(
                 retained.push(witness);
             }
             Ok(())
-        },
-    )?;
+        })?;
+    }
     Ok((retained, cells))
 }

@@ -42,6 +42,75 @@ pub trait JointClockZone {
     ) -> Result<Option<Self::Zone>, Self::Stop>;
 }
 
+/// Split a common timestamp domain by the membership of each original
+/// native branch. Each input says which branch owns a convex part. Several
+/// parts can name the same branch. The emitted active set is their union.
+/// A branch absent at one delay remains available in the other cells.
+///
+/// # Errors
+/// Original matrix funding and cancellation.
+#[ix_trace_rs::implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1012-AC-19")]
+pub fn partition_native_histories<Z: JointClockZone>(
+    owner: &mut Z,
+    domain: Z::Zone,
+    parts: impl IntoIterator<Item = (usize, Z::Zone)>,
+    dim: usize,
+    mut bound: impl FnMut(&mut Z, &Z::Zone, usize, usize) -> Result<Option<(Rational, bool)>, Z::Stop>,
+    mut emit: impl FnMut(&mut Z, Z::Zone, Vec<usize>) -> Result<(), Z::Stop>,
+) -> Result<(), Z::Stop> {
+    let mut cells = Vec::new();
+    owner.reserve(&mut cells, 1)?;
+    cells.push((domain, Vec::new()));
+    for (branch, part) in parts {
+        let mut refined = Vec::new();
+        for (zone, mut enabled) in cells {
+            owner.visit()?;
+            if enabled.contains(&branch) {
+                owner.reserve(&mut refined, 1)?;
+                refined.push((zone, enabled));
+                continue;
+            }
+            let mut inside = Some(zone);
+            for left in 0..dim {
+                for right in 0..dim {
+                    let Some(cell) = inside.take() else {
+                        break;
+                    };
+                    if left == right {
+                        inside = Some(cell);
+                        continue;
+                    }
+                    let Some((boundary, strict)) = bound(owner, &part, left, right)? else {
+                        inside = Some(cell);
+                        continue;
+                    };
+                    let op = if strict { ClockOp::Less } else { ClockOp::LessOrEqual };
+                    let (matching, outside) = split(owner, &cell, left, right, op, &boundary)?;
+                    for excluded in outside {
+                        let mut retained = Vec::new();
+                        owner.reserve(&mut retained, enabled.len())?;
+                        retained.extend_from_slice(&enabled);
+                        owner.reserve(&mut refined, 1)?;
+                        refined.push((excluded, retained));
+                    }
+                    inside = matching;
+                }
+            }
+            if let Some(inside) = inside {
+                owner.reserve(&mut enabled, 1)?;
+                enabled.push(branch);
+                owner.reserve(&mut refined, 1)?;
+                refined.push((inside, enabled));
+            }
+        }
+        cells = refined;
+    }
+    for (zone, enabled) in cells {
+        emit(owner, zone, enabled)?;
+    }
+    Ok(())
+}
+
 /// Restrict a cell by one original clock comparison.
 ///
 /// # Errors

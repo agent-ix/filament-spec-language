@@ -398,6 +398,7 @@ pub use timed::admission::{
 };
 pub use timed::{
     advance_native_plan_frontier, native_plan_regions, PlanRegionFailure,
+    weighted_plan_regions, NativeWeightedPlanHistory, NativeWeightedPlanScenario,
     advance_timed, sample_timed, sample_timed_from, sample_timed_race, step_rewards, AtOrigin,
     BehaviourLetters, BehaviourReading, ClockPlace, ClockValuation, DelayInterval, DelaySet,
     DelaySpan, GuardedStep, GuardedSteps, MoveRefusal, ScheduledWindow, TaskArrivalKind,
@@ -925,7 +926,7 @@ impl ModelFinding {
     #[implements("FR-187-AC-8", "FR-921-AC-29")]
     pub fn retained_refused_evaluation(&self) -> Option<std::sync::Arc<ClauseOutcome>> {
         let outcome = match self {
-            Self::ContractUndetermined { evaluation, .. } => &evaluation.owner[evaluation.index].1,
+            Self::ContractUndetermined { evaluation, .. } => evaluation.shared(),
             Self::ProtocolExpressionUndetermined { evaluation, .. } => evaluation,
             _ => return None,
         };
@@ -1174,17 +1175,36 @@ fn clause_outcomes_equal(
 /// retains a small handle into the same table.
 #[derive(Clone, Debug)]
 pub struct SharedClauseOutcome {
-    owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
-    index: usize,
+    owner: ClauseOutcomeOwner,
+}
+
+#[derive(Clone, Debug)]
+enum ClauseOutcomeOwner {
+    Conjunction {
+        entries: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
+        index: usize,
+    },
+    Reading(std::sync::Arc<ClauseOutcome>),
 }
 
 impl SharedClauseOutcome {
     /// Retain an already shared outcome as one named conjunction entry.
     #[implements("FR-187-AC-8", "FR-921-AC-29")]
     pub fn from_shared(clause: String, outcome: std::sync::Arc<ClauseOutcome>) -> Self {
-        Self {
-            owner: std::sync::Arc::new(vec![(clause, outcome)]),
-            index: 0,
+        Self::from_owner(std::sync::Arc::new(vec![(clause, outcome)]), 0)
+    }
+
+    /// Keep an already shared native timed reading without a new table.
+    #[implements("FR-090-AC-27", "FR-1012-AC-19")]
+    pub fn from_reading(original: std::sync::Arc<ClauseOutcome>) -> Self {
+        Self { owner: ClauseOutcomeOwner::Reading(original) }
+    }
+
+    #[implements("FR-090-AC-27", "FR-1012-AC-19")]
+    fn shared(&self) -> &std::sync::Arc<ClauseOutcome> {
+        match &self.owner {
+            ClauseOutcomeOwner::Conjunction { entries, index } => &entries[*index].1,
+            ClauseOutcomeOwner::Reading(outcome) => outcome,
         }
     }
 
@@ -1192,7 +1212,7 @@ impl SharedClauseOutcome {
         owner: std::sync::Arc<Vec<(String, std::sync::Arc<ClauseOutcome>)>>,
         index: usize,
     ) -> Self {
-        Self { owner, index }
+        Self { owner: ClauseOutcomeOwner::Conjunction { entries: owner, index } }
     }
     #[cfg(test)]
     pub(crate) fn single(clause: String, outcome: ClauseOutcome) -> Self {
@@ -1204,7 +1224,7 @@ impl std::ops::Deref for SharedClauseOutcome {
     type Target = ClauseOutcome;
 
     fn deref(&self) -> &Self::Target {
-        self.owner[self.index].1.as_ref()
+        self.shared().as_ref()
     }
 }
 

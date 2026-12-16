@@ -130,109 +130,120 @@ pub(crate) fn actions_at(
     state: &ModelSimState,
     cancel: &filament_exact::Cancel,
 ) -> Result<Vec<Action>, AdvanceError> {
-    use fsl_eval::simulation::model::{
-        NativeCandidateControl as Control, NativeCandidateEvent as Event,
-    };
     let operations = system
         .operations()
         .into_iter()
         .map(|(declaring, name, _)| (declaring, name.to_owned()))
         .collect::<Vec<_>>();
+    actions_at_with_guards(system, state, &operations, None, cancel)
+}
+
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+#[implements("FR-262-AC-14", "FR-090-AC-27")]
+pub(crate) fn actions_at_with_guards(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    operations: &[(filament_exact::EffectiveId, String)],
+    guards: Option<&[(filament_exact::EffectiveId, String, String)]>,
+    cancel: &filament_exact::Cancel,
+) -> Result<Vec<Action>, AdvanceError> {
+    use fsl_eval::simulation::model::{
+        NativeCandidateControl as Control, NativeCandidateEvent as Event,
+    };
     let mut actions: Vec<Action> = Vec::new();
     let mut undecided = None;
     let mut encoding_failure = None;
     let mut denied = None;
     let mut family_incomplete = None;
     let mut native_failure = None;
-    system
-        .visit_plan_candidates(state, &operations, Some(cancel), &mut |event| match event {
-            Event::Begin(_) | Event::Disabled(_) => Control::Continue,
-            Event::Completed {
-                transition,
-                receiver,
-                arguments,
-                state,
-                ..
-            } => match derive_action(system, transition, receiver, arguments, state) {
-                Ok(action) => {
-                    group_action(&mut actions, action);
-                    Control::Continue
+    let mut visit = |event: Event<'_>| match event {
+        Event::Begin(_) | Event::Disabled(_) => Control::Continue,
+        Event::Completed {
+            transition,
+            receiver,
+            arguments,
+            state,
+            ..
+        } => match derive_action(system, transition, receiver, arguments, state) {
+            Ok(action) => {
+                group_action(&mut actions, action);
+                Control::Continue
+            }
+            Err(ActionDerivationError) => {
+                denied = Some(ExpansionStop {
+                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    limit: None,
+                    allocation_requested: None,
+                });
+                Control::Stop
+            }
+        },
+        Event::Undetermined {
+            transition,
+            clause,
+            outcome,
+        } => match &*outcome {
+            ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
+                let state_key = system.state_key(state, system.identity_limits());
+                match state_key {
+                    Ok((key, _)) => undecided = Some((key, Some(clause.to_owned()))),
+                    Err(original) => encoding_failure = Some(original),
                 }
-                Err(ActionDerivationError) => {
-                    denied = Some(ExpansionStop {
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
-                        allocation_requested: None,
-                    });
-                    Control::Stop
-                }
-            },
-            Event::Undetermined {
-                transition,
-                clause,
-                outcome,
-            } => match &*outcome {
-                ClauseOutcome::KernelUndefined(_) | ClauseOutcome::FamilyUndefined(_) => {
-                    let state_key = system.state_key(state, system.identity_limits());
-                    match state_key {
-                        Ok((key, _)) => undecided = Some((key, Some(clause.to_owned()))),
-                        Err(original) => encoding_failure = Some(original),
+                let _ = transition;
+                Control::Stop
+            }
+            ClauseOutcome::Incomplete(incomplete) => {
+                denied = Some(ExpansionStop {
+                    cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+                    limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
+                    allocation_requested: None,
+                });
+                Control::Stop
+            }
+            ClauseOutcome::Allocation { .. } => {
+                native_failure = Some(outcome);
+                Control::Stop
+            }
+            ClauseOutcome::FamilyIncomplete(_) => {
+                family_incomplete = match RetainedPlanSemanticIncomplete::new(outcome) {
+                    Ok(retained) => Some(AdvanceError::RetainedFamilyIncomplete(retained)),
+                    Err(unexpected) => {
+                        native_failure = Some(unexpected);
+                        None
                     }
-                    let _ = transition;
-                    Control::Stop
-                }
-                ClauseOutcome::Incomplete(incomplete) => {
-                    denied = Some(ExpansionStop {
-                        cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
-                        limit: Some(ExpansionLimit::EvaluationMeter(incomplete.limit_kind)),
-                        allocation_requested: None,
-                    });
-                    Control::Stop
-                }
-                ClauseOutcome::Allocation { .. } => {
-                    native_failure = Some(outcome);
-                    Control::Stop
-                }
-                ClauseOutcome::FamilyIncomplete(_) => {
-                    family_incomplete = match RetainedPlanSemanticIncomplete::new(outcome) {
-                        Ok(retained) => Some(AdvanceError::RetainedFamilyIncomplete(retained)),
-                        Err(unexpected) => {
-                            native_failure = Some(unexpected);
-                            None
-                        }
-                    };
-                    Control::Stop
-                }
-                ClauseOutcome::KernelRefused(_)
-                | ClauseOutcome::FamilyRefused(_)
-                | ClauseOutcome::NotBoolean
-                | ClauseOutcome::Stopped(_) => {
-                    denied = Some(ExpansionStop {
-                        cause: CatalogCode::new(
-                            "runtime_invariant",
-                            "established-invariant-broken",
-                        ),
-                        limit: None,
-                        allocation_requested: None,
-                    });
-                    Control::Stop
-                }
-            },
-        })
-        .map_err(|original| match original {
-            fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
-                AdvanceError::Expansion(original)
+                };
+                Control::Stop
             }
-            fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
-                AdvanceError::Invocation(original)
+            ClauseOutcome::KernelRefused(_)
+            | ClauseOutcome::FamilyRefused(_)
+            | ClauseOutcome::NotBoolean
+            | ClauseOutcome::Stopped(_) => {
+                denied = Some(ExpansionStop {
+                    cause: CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+                    limit: None,
+                    allocation_requested: None,
+                });
+                Control::Stop
             }
-            fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
-                AdvanceError::Preparation(original)
-            }
-        })?;
+        },
+    };
+    let native = match guards {
+        Some(guards) => {
+            system.visit_timed_plan_candidates(state, operations, guards, Some(cancel), &mut visit)
+        }
+        None => system.visit_plan_candidates(state, operations, Some(cancel), &mut visit),
+    };
+    native.map_err(|original| match original {
+        fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
+            AdvanceError::Expansion(original)
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
+            AdvanceError::Invocation(original)
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Preparation(original) => {
+            AdvanceError::Preparation(original)
+        }
+    })?;
     if let Some(original) = encoding_failure {
         return Err(AdvanceError::StateKey(original));
     }

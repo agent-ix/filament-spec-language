@@ -82,6 +82,28 @@ pub trait PlanOperations<R> {
     fn timed_goal_bounds(&self, _rules: &R) -> Result<Vec<(bool, Rational)>, Self::Stop> {
         Ok(Vec::new())
     }
+    /// Original interval constants, without any native predicate reading.
+    fn timed_policy_bounds<'s>(&self, _rules: &'s R) -> impl Iterator<Item = &'s Rational> {
+        std::iter::empty()
+    }
+    /// Whether the selected policy reads the physical model clock.
+    fn timed_policy(&self, _rules: &R, _policy: usize) -> bool { false }
+    /// Read this clause on the actual weighted histories and recorded delays.
+    fn weighted_policy_accepts(
+        &self,
+        _rules: &mut R,
+        _policy: usize,
+        _histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
+        _steps: &[Self::Step],
+    ) -> Result<bool, Self::Stop> {
+        Ok(false)
+    }
+    /// Read original timed negations on every actual weighted history.
+    fn weighted_negations(&self, _rules: &mut R,
+        _histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario], _max_states: u64,
+    ) -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, Self::Stop> {
+        Ok(Vec::new())
+    }
     /// Read original letters for the timed negations in this plan word.
     fn timed_negations(
         &self,
@@ -127,7 +149,11 @@ pub trait PlanOperations<R> {
     fn timed_region_stop(
         &self,
         original: PlanRegionFailure,
-    ) -> PlanStopCause<Self::Stop, Self::Retained>;
+    ) -> PlanStopCause<Self::Stop, Self::Retained> {
+        self.stop_cause(self.timed_read_stop(original))
+    }
+    /// Move the original native region stop into this owner's evaluator stop.
+    fn timed_read_stop(&self, original: PlanRegionFailure) -> Self::Stop;
     /// Read an exact objective bound and its attainment.
     fn objective_bound(
         &self,

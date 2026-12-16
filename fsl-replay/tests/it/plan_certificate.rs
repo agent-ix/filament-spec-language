@@ -234,6 +234,7 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
                 scenarios: Vec::new(),
                 monitors: Vec::new(),
                 timed_cells: Vec::new(),
+                weighted_clock_cell: None,
                 parent: None,
                 value: None,
                 successors: Vec::new(),

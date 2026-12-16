@@ -54,6 +54,14 @@ pub(super) fn native_failure(failure: PlanSearchError) -> PlanStopCause {
 #[implements("FR-1012-AC-19")]
 pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
     match stop {
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
+            fsl_eval::automaton::AutomatonError::StateLimit { limit },
+        )) => limit_reached(PlanLimit::MaxCheckWork, limit),
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
+            fsl_eval::automaton::AutomatonError::Work { limit_kind, limit },
+        )) => PlanStopCause::LimitReached {
+            limit: limit_kind.as_str(), value: limit, setting: format!("accounting.{}", limit_kind.as_str()),
+        },
         RuleStop::NativePolicy(original) => native_failure(PlanSearchError::NativePolicy(original)),
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::MaxClocks { max_clocks }) => {
             let limit = fsl_replay_base::result::terminal_data::ModelCheckLimit::MaxClocks;
@@ -62,6 +70,11 @@ pub(super) fn stop_cause(stop: RuleStop) -> PlanStopCause {
                 value: max_clocks,
                 setting: limit.setting().to_owned(),
             }
+        }
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(original))
+            if matches!(&*original, ClauseOutcome::FamilyIncomplete(_)) =>
+        {
+            PlanStopCause::RetainedFamilySemanticIncomplete(SharedClauseOutcome::from_reading(original))
         }
         RuleStop::NativeTimed(original) => native_failure(PlanSearchError::NativeTimed(original)),
         RuleStop::NativeCopy(original) => native_failure(PlanSearchError::NativeCopy(original)),
@@ -187,6 +200,7 @@ pub(super) struct Entry {
     pub(super) monitors: Vec<Vec<u8>>,
     pub(super) parent: Option<(usize, PlanStep)>,
     pub(super) timed_cells: Vec<crate::plan_certificate_transport::TimedCertificateCell>,
+    pub(super) weighted_clock_cell: Option<crate::plan_certificate_transport::TimedCertificateCell>,
     pub(super) value: Option<Rational>,
     pub(super) successors: Vec<(PlanStep, usize)>,
 }
@@ -257,6 +271,7 @@ impl Certificate {
                         .collect(),
                     monitors: entry.monitors,
                     timed_cells: entry.timed_cells,
+                    weighted_clock_cell: entry.weighted_clock_cell,
                     parent: entry
                         .parent
                         .map(|(parent, step)| (parent, PlanStep::from_certificate_step(step))),
@@ -354,6 +369,7 @@ pub fn check_plan_certificate(
 
 /// Resolve the plan and all its claimed policy occurrences under this checker's
 /// own checked subject before deriving any certificate entries.
+#[implements("FR-1012-AC-13", "FR-1012-AC-18", "FR-1051-AC-4")]
 fn check_package_plan<'a>(
     request: PlanCertificateCheckRequest<'a>,
     owner: &'a fsl_eval::simulation::model::PackageModelInput<'a>,
@@ -427,6 +443,23 @@ fn check_package_plan<'a>(
             declaration, &mut system.evaluation_meter(),
         ).map_err(pending)?;
         resolved.push((OwnClause::Package { clause: Box::new(clause), node: identity }, parameter));
+    }
+    for (policy, _) in &resolved {
+        if let Some(population) = system.unlisted_population_overlapping(&policy.clause().over().1) {
+            use fsl_semantics::model::observation::{AdmissionFailure, AdmissionRecord};
+            let identity = fsl_eval::simulation::model::declaration_identity_text(&population.key)
+                .ok_or_else(|| pending(PendingPackageForm::InvalidBinding))?;
+            return Err(pending(PendingPackageForm::Model(AdmissionFailure::Refused(Box::new(
+                AdmissionRecord {
+                    catalog: filament_semantic_value::catalog::CatalogCode::new(
+                        "incomplete_population", "missing-required-artifact",
+                    ),
+                    fields: std::collections::BTreeMap::from([("population", identity)]),
+                    path: Vec::new(),
+                    kernel: None,
+                },
+            )))));
+        }
     }
     let mut policy_sources = Vec::new();
     fsl_eval::automaton::grow_policy_storage(&mut policy_sources, policies.len(), &mut system.evaluation_meter())
@@ -801,6 +834,7 @@ mod tests {
             scenarios: vec![],
             monitors: vec![],
             timed_cells: vec![],
+            weighted_clock_cell: None,
             parent,
             value: None,
             successors: vec![],

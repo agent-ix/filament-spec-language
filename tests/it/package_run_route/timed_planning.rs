@@ -376,3 +376,468 @@ fn a_two_instance_capture_keeps_the_original_default_work_denial() {
     assert_eq!(outcome["replay"]["outcome"], "reproduced", "{result}");
     assert_eq!(outcome["certification"], "uncertified", "{result}");
 }
+
+/// The second operation must use the same timestamp after both positive
+/// draws of the first operation. Distinct allowed stamps prove infeasibility.
+#[test]
+#[trace(
+    "FR-1012-AC-18",
+    "FR-1012-AC-19",
+    "FR-1012-AC-20",
+    "FSpec-FR-809-AC-1",
+    "FSpec-FR-809-AC-2"
+)]
+fn a_weighted_dense_plan_preserves_the_common_delay_of_every_positive_draw() {
+    let model = r#"language "ix:native" edition "1-draft";
+        domain "test/plan-time";
+        object Machine {
+            done: Boolean;
+            mark: Int[0,1];
+            ready: Boolean;
+            x: Clock;
+            operation flip(ok: Boolean) modifies self.ready, self.mark {
+                pre Unflipped { not self.ready };
+                post Chosen { self.ready and ((ok and self.mark = 0) or (not ok and self.mark = 1)) };
+            }
+            operation go() modifies self.done {
+                post Complete { self.done };
+            }
+        }
+        population machines: Machine;
+    "#;
+    for (other, exit, status) in [(2, 0, "optimal"), (3, 10, "infeasible")] {
+        let (directory, mut unit, models, mut synthesis) =
+            timed_plan_request(model, "eventually[2 s,3 s] holds(c.done)", "on origin", 1);
+        unit = unit.replace("Int[1,1]", "Int[2,2]").replace(
+            "satisfies { true }",
+            "minimize Reach.elapsed satisfies { Reach.final.done }",
+        );
+        unit = unit.replacen(
+            "profile v",
+            "profile ops_profile = \"filament.model.complete/v1\"; profile v",
+            1,
+        );
+        unit.push_str(&format!(
+            "\nrandom M::Machine::flip(ok) ~ {{ true: 1, false: 1 }};\n\
+             pre Synchronized using ops_profile on M::Machine::go {{ self.ready and not self.done and \
+               ((self.mark = 0 and self.x = 2 s) or (self.mark = 1 and self.x = {other} s)) }}",
+        ));
+        let snapshot_path = directory.path().join("initial.json");
+        let mut snapshot: Value =
+            serde_json::from_slice(&std::fs::read(&snapshot_path).unwrap()).unwrap();
+        snapshot["populations"][0]["objects"][0]["fields"]["ready"] = json!({"boolean":false});
+        std::fs::write(snapshot_path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+        synthesis["accounting"] = json!({"work_units":100_000_000_u64});
+        std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+        let source_result = run(
+            directory.path(),
+            json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis
+            }),
+        );
+        compile(directory.path(), &unit, json!({"models":models}));
+        assert!(!directory.path().join("unit.native").exists());
+        let package_result = run(
+            directory.path(),
+            json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
+            }),
+        );
+        assert_eq!(source_result.0, exit, "{}", source_result.1);
+        assert_eq!(package_result.0, exit, "{}", package_result.1);
+        assert_eq!(
+            without_package_name(source_result.1.clone()),
+            without_package_name(package_result.1),
+        );
+        let outcome = &source_result.1["synthesis"];
+        assert_eq!(outcome["status"], status, "{outcome}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+        if exit == 0 {
+            assert_eq!(
+                outcome["plan"]["steps"][0]["operation"], "flip",
+                "{outcome}"
+            );
+            assert_eq!(outcome["plan"]["steps"][1]["operation"], "go", "{outcome}");
+            assert_eq!(outcome["objective"]["value"]["numerator"], "2", "{outcome}");
+            assert_eq!(outcome["replay"]["outcome"], "reproduced", "{outcome}");
+        } else {
+            assert!(outcome["plan"].is_null(), "{outcome}");
+        }
+    }
+}
+
+/// The checker reads its own admitted clause and rejects a substitute claim.
+#[test]
+#[trace(
+    "FR-1012-AC-15",
+    "FR-1012-AC-18",
+    "FR-1012-AC-20",
+    "FR-1051-AC-4",
+    "FR-1051-AC-16"
+)]
+fn an_independent_package_plan_check_binds_its_actual_declaration_and_policy_occurrence() {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    use filament_exact::{Cancel, Origin, Role};
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_eval::simulation::model::{
+        plan_ledger::PlanLedger, ExpansionLimits, ModelSimulationRequest, PackageModelInput,
+        PendingClauseForm, PendingPackageForm, PopulationUniverse, SubjectRunLimits,
+    };
+    use fsl_foundation::budget::Budget;
+    use fsl_foundation::intake_limits::IntakeLimits;
+    use fsl_package::{
+        BarePackage, BareSupply, EmitLimits, ReadEqualityRows, ReadIdentityRows, V2ReadLimits,
+    };
+    use fsl_replay::plan_certificate_transport::{
+        CertificateKind, CertificateObjective, PlanCertificateCheckConfig, PlanCertificateTransport,
+    };
+    use fsl_replay::{
+        check_plan_certificate, checked_subject, PlanCertificateCheckFailure,
+        PlanCertificateCheckRequest, PlanCertificateCheckStop, PlanCertificateOutcome,
+        PlanCertificateRule, PlanCertificateSelection,
+    };
+    use fsl_semantics::model::accounting::ModelNormalizationLimits;
+    use fsl_semantics::model::observation::{document_reference, ObservationLimits};
+
+    let (directory, _, models, _) = timed_plan_request(GO_MODEL, "holds(c.done)", "on origin", 1);
+    let unit = r#"language "ix:native" edition "1-draft";
+        profile v = "filament.value.complete/v1";
+        profile t = "filament.temporal.infinite-trace/v1";
+        model M = "test/plan-time";
+        type Lengths = Int[0,0];
+        temporal Reject using t over (c: M::Machine) clock "model-steps" on origin {
+            always[0,0] holds(c.done)
+        }
+        temporal Admit using t over (c: M::Machine) clock "model-steps" on origin {
+            always[0,0] holds(not c.done)
+        }
+        synthesis Reach using v grammar M::Machine domain Lengths satisfies { true };
+    "#;
+    compile(directory.path(), unit, json!({"models":models}));
+    assert!(!directory.path().join("unit.native").exists());
+    let read = |file| std::fs::read(directory.path().join(file)).unwrap();
+    let model = read("model.json");
+    let packages = fsl_model_intake::package_input([model.as_slice()]).unwrap();
+    let evidence = fsl_package::checked_package_evidence(&packages, &BTreeMap::new()).unwrap();
+    let limits = V2ReadLimits::fixture();
+    let mut native_join = limits.native_join_budget();
+    let document = fsl_package::admit_checked_package_with_evidence(
+        &read("handoff/checked-package.json"),
+        &evidence,
+        limits,
+        &mut native_join,
+    )
+    .unwrap();
+    let document = &document;
+    let identities =
+        ReadIdentityRows::read(&read("handoff/identities.json"), document, &mut native_join)
+            .unwrap();
+    let equality = ReadEqualityRows::read(&read("handoff/equality.json"), document).unwrap();
+    let bare = BarePackage::new(document)
+        .with_supply(
+            BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut native_join,
+        )
+        .unwrap();
+    let other_binding = BarePackage::new(document);
+    let cancel = Cancel::new();
+    let normalization = ModelNormalizationLimits::default();
+    let owner = PackageModelInput::of_with_native_budget(
+        &bare,
+        &packages,
+        normalization,
+        &cancel,
+        Some(&mut native_join),
+    )
+    .unwrap()
+    .with_reference_budget(Arc::new(Mutex::new(native_join)), IdentityLimits::default());
+    let declaration = &document
+        .claim_names()
+        .unwrap()
+        .iter()
+        .find(|row| row.name.as_ref() == "Reach")
+        .unwrap()
+        .declaration;
+    let clauses = document.temporal_clause_names().unwrap();
+    let occurrence = |name| {
+        let row = clauses
+            .iter()
+            .find(|row| row.name.as_ref() == name)
+            .unwrap();
+        let key = owner.prepare_node_key(&bare, &row.declaration).unwrap();
+        (
+            &row.declaration,
+            OccurrenceKey::new(key, Origin::new(Role::new("claim"), row.occurrence)),
+        )
+    };
+    let reject = occurrence("Reject");
+    let admit = occurrence("Admit");
+    let snapshot = read("initial.json");
+    let start = document_reference(&snapshot).unwrap();
+    let snapshots = BTreeMap::from([(start.clone(), snapshot)]);
+    let scalar = filament_exact::ScalarLimits {
+        integer_bits: 1 << 20,
+        decimal_digits: 1 << 20,
+        scale_expansion: 1 << 20,
+        text_input_bytes: 1 << 20,
+        text_scalars: 1 << 20,
+        normalized_scalars: 1 << 20,
+        unit_edges: 1 << 20,
+        value_occurrences: 1 << 20,
+        work_units: 10_000_000,
+        result_units: 1 << 30,
+        projection_bytes: 1 << 30,
+    };
+    let request = ModelSimulationRequest {
+        input: owner.input(),
+        packages: &packages,
+        snapshots: &snapshots,
+        initial: vec![start],
+        universes: vec![PopulationUniverse {
+            population: filament_checked::key::DeclarationKey {
+                package: "test/plan-time".to_owned(),
+                node: "ix://test/plan-time/machines".to_owned(),
+            },
+            keys: vec!["a".to_owned()],
+        }],
+        limits: SubjectRunLimits {
+            normalization,
+            observation: ObservationLimits::default(),
+            expansion: ExpansionLimits {
+                max_candidates: 1_000_000,
+            },
+            meter: scalar,
+            emit: EmitLimits::fixture(),
+        },
+    };
+    let subject = checked_subject(&request, Vec::new()).unwrap();
+    let check = |package, declaration, policies| {
+        let ledger = PlanLedger::from_original_meter(
+            filament_exact::Meter::new(scalar).with_cancel(cancel.clone()),
+        );
+        let transport = PlanCertificateTransport {
+            kind: CertificateKind::Closure,
+            objective: CertificateObjective::General,
+            merges: false,
+            config: PlanCertificateCheckConfig {
+                min_length: 0,
+                max_length: 0,
+                max_state_key_bytes: 1 << 20,
+                max_check_work: 1 << 20,
+            },
+            entries: Vec::new(),
+        };
+        check_plan_certificate(PlanCertificateCheckRequest {
+            subject: &subject,
+            selection: &PlanCertificateSelection::Package {
+                package,
+                declaration,
+                policies,
+            },
+            ledger,
+            transport,
+            budget: Budget::from_settings(&IntakeLimits::default(), scalar, &cancel),
+            cancel: &cancel,
+            plan_value: None,
+        })
+    };
+    assert_eq!(
+        check(&bare, declaration, std::slice::from_ref(&reject)).unwrap(),
+        PlanCertificateOutcome::Accepted,
+    );
+    assert_eq!(
+        check(&bare, declaration, std::slice::from_ref(&admit)).unwrap(),
+        PlanCertificateOutcome::Rejected {
+            rule: PlanCertificateRule::Initial,
+            entry: 0
+        },
+    );
+    let wrong_binding = [(admit.0, reject.1.clone())];
+    for (package, policies) in [
+        (&other_binding, std::slice::from_ref(&reject)),
+        (&bare, wrong_binding.as_slice()),
+    ] {
+        let original = check(package, declaration, policies).unwrap_err();
+        assert!(
+            matches!(&original,
+                PlanCertificateCheckStop::NativeFailure(original) if matches!(original.as_ref(),
+                    PlanCertificateCheckFailure::PackageInput(original) if matches!(original.as_ref(), PendingPackageForm::InvalidBinding)
+                )
+            ),
+            "the original binding refusal is required"
+        );
+    }
+    let wrong_claim = (
+        reject.0,
+        OccurrenceKey::new(
+            reject.1.node().clone(),
+            Origin::new(Role::new("claim"), u64::MAX),
+        ),
+    );
+    let wrong_occurrence =
+        check(&bare, declaration, std::slice::from_ref(&wrong_claim)).unwrap_err();
+    assert!(
+        matches!(wrong_occurrence, PlanCertificateCheckStop::NativeFailure(original)
+        if matches!(original.as_ref(), PlanCertificateCheckFailure::PackagePolicy(original)
+            if matches!(original.as_ref(), PendingClauseForm::Use(fsl_package::BareClauseFormRefusal::Use(
+                fsl_package::occurrence_source::UseSourceRefusal::Source(
+                    fsl_package::occurrence_source::OccurrenceSourceRefusal::UnknownOccurrence
+                )
+            )))))
+    );
+    let mut missing = declaration.clone();
+    missing.ordinal = u64::MAX;
+    let wrong_declaration = check(&bare, &missing, &[]).unwrap_err();
+    assert!(
+        matches!(wrong_declaration, PlanCertificateCheckStop::NativeFailure(original)
+        if matches!(original.as_ref(), PlanCertificateCheckFailure::PackageInput(original)
+            if matches!(original.as_ref(), PendingPackageForm::Preparation(_))))
+    );
+    let wrong_kind = check(&bare, reject.0, &[]).unwrap_err();
+    assert!(
+        matches!(wrong_kind, PlanCertificateCheckStop::NativeFailure(original)
+        if matches!(original.as_ref(), PlanCertificateCheckFailure::PackageInput(original)
+            if matches!(original.as_ref(), PendingPackageForm::PlanProjection(_))))
+    );
+
+    cancel.cancel(filament_exact::CancelCause::Requested);
+    let cancelled = check(&bare, declaration, std::slice::from_ref(&reject)).unwrap_err();
+    assert!(
+        matches!(cancelled, PlanCertificateCheckStop::NativeFailure(original)
+        if matches!(original.as_ref(), PlanCertificateCheckFailure::PackageInput(original)
+            if matches!(original.as_ref(), PendingPackageForm::Preparation(original)
+                if original.catalog() == (fsl_foundation::Code::Cancelled, Some("requested")))))
+    );
+}
+
+/// Resolve the requested policy against the selected plan model before reading
+/// any plan word. Retain the strict package reader's own malformed-row error.
+#[test]
+#[trace("FR-1012-AC-13", "FR-1012-AC-15", "FR-1012-AC-20")]
+fn a_package_plan_preserves_the_original_policy_selection_and_malformed_row_refusals() {
+    let (directory, unit, mut models, mut synthesis) = timed_plan_request(
+        GO_MODEL,
+        "eventually[2 s,2 s] holds(c.done)",
+        "on origin",
+        1,
+    );
+    let other_model = GO_MODEL.replace("test/plan-time", "test/foreign-plan-time");
+    std::fs::write(
+        directory.path().join("foreign.json"),
+        crate::support::plan_model::compile(&other_model),
+    )
+    .unwrap();
+    models.as_array_mut().unwrap().push(json!({
+        "format":"semantic-ir/2.0.0", "source":source("foreign.json"),
+    }));
+    let unit = unit
+        + r#"
+        model Other = "test/foreign-plan-time";
+        time Other dense unit s;
+        temporal Foreign using t over (c: Other::Machine) clock "model-time" on origin {
+            eventually[2 s,2 s] holds(c.done)
+        }
+    "#;
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    let cases = [
+        ("Missing", "missing_declaration", "missing-name"),
+        ("Foreign", "ill_typed", "type-mismatch"),
+    ];
+    let mut source_refusals = Vec::new();
+    for (policy, _, _) in cases {
+        synthesis["policy"] = json!([policy]);
+        source_refusals.push(run(
+            directory.path(),
+            json!({
+                "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
+            }),
+        ));
+    }
+    compile(directory.path(), &unit, json!({"models":models}));
+    assert!(!directory.path().join("unit.native").exists());
+    for ((policy, code, cause), from_source) in cases.into_iter().zip(source_refusals) {
+        synthesis["policy"] = json!([policy]);
+        let from_package = run(
+            directory.path(),
+            json!({
+                "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis,
+            }),
+        );
+        for (exit, original) in [from_source, from_package] {
+            assert_eq!(exit, 20, "{original}");
+            assert_eq!(original["code"], code, "{original}");
+            assert_eq!(original["cause"], cause, "{original}");
+            super::names(&original, "/request/synthesis/policy/0");
+            assert!(original.get("synthesis").is_none(), "{original}");
+        }
+    }
+    let mut package: Value = serde_json::from_slice(
+        &std::fs::read(directory.path().join("handoff/checked-package.json")).unwrap(),
+    )
+    .unwrap();
+    package
+        .as_object_mut()
+        .unwrap()
+        .remove("temporal_clause_names")
+        .unwrap();
+    std::fs::write(directory.path().join("bad-names.json"), package.to_string()).unwrap();
+    synthesis["policy"] = json!(["Policy"]);
+    let (exit, original) = run(
+        directory.path(),
+        json!({
+            "models":models, "package":{"file":"bad-names.json"}, "synthesis":synthesis,
+        }),
+    );
+    assert_eq!(exit, 20, "{original}");
+    assert_eq!(original["stage"], "request", "{original}");
+    assert_eq!(original["code"], "invalid_package", "{original}");
+    assert_eq!(original["cause"], "invalid-value", "{original}");
+    super::names(&original, "/request/package/temporal_clause_names");
+    assert!(original.get("synthesis").is_none(), "{original}");
+}
+
+/// An impossible native clock guard leaves no word on which to read the
+/// policy's undefined arithmetic. Both closures must retain that distinction.
+#[test]
+#[trace("FR-1012-AC-18", "FR-1012-AC-19", "FR-1012-AC-20")]
+fn an_empty_native_delay_region_does_not_read_a_timed_policy_atom() {
+    let model = GO_MODEL
+        .replace("mark: Int[0,1];", "mark: Int[0,1]; x: Clock;")
+        .replace("pre Enabled { not self.done };", "");
+    let (directory, unit, models, synthesis) =
+        timed_plan_request(&model, "holds(6 mod c.mark = 0)", "on origin", 1);
+    let unit = unit
+        + r#"
+        profile ops_profile = "filament.model.complete/v1";
+        pre Unreachable using ops_profile on M::Machine::go {
+            not self.done and self.x < 1 s and self.x > 2 s
+        }
+    "#;
+    std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
+    let from_source = run(
+        directory.path(),
+        json!({
+            "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis
+        }),
+    );
+    compile(directory.path(), &unit, json!({"models":models}));
+    assert!(!directory.path().join("unit.native").exists());
+    let from_package = run(
+        directory.path(),
+        json!({
+            "models":models, "package":{"directory":"handoff"}, "synthesis":synthesis
+        }),
+    );
+    for (exit, result) in [from_source, from_package] {
+        let outcome = &result["synthesis"];
+        assert_eq!(exit, 10, "{result}");
+        assert_eq!(outcome["status"], "infeasible", "{outcome}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{outcome}");
+    }
+}

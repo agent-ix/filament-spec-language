@@ -90,11 +90,12 @@ impl<R: PlanRules> PlanOperations<R> for NativePlanOperations {
     fn minimizes_elapsed(&self, rules: &R) -> bool {
         rules.minimizes_elapsed()
     }
-    fn timed_region_stop(
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    fn timed_read_stop(
         &self,
         original: fsl_eval::simulation::model::PlanRegionFailure,
-    ) -> PlanStopCause<Self::Stop, Self::Retained> {
-        self.stop_cause(original.into())
+    ) -> Self::Stop {
+        original.into()
     }
     fn objective_bound(
         &self,

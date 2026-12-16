@@ -8,15 +8,28 @@ use ix_trace_rs::implements;
 
 use super::{GuardedStep, ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem};
 use crate::automaton::joint_clock::{restrict_clock, JointClockZone};
-use crate::automaton::{subtract_policy_times, AutomatonError, PolicyStateError};
+use crate::automaton::{
+    copy_policy_delay, subtract_policy_times, AutomatonError, PolicyStateError,
+};
 
 #[derive(Clone, Copy)]
 enum Offset {
-    Initial(usize),
-    Reset { part: usize, offset: usize },
+    Root(usize),
+    Reset {
+        stage: usize,
+        alternative: usize,
+        index: usize,
+    },
 }
 
 type Reset = (usize, Offset);
+type ClockLineage = Vec<(usize, Rational)>;
+type ParentLineage<'a> = (usize, &'a [(usize, Rational)]);
+type OffsetSources<'a> = (
+    &'a TimedState,
+    Option<ParentLineage<'a>>,
+    &'a [Vec<GuardedStep>],
+);
 
 /// An original stop while constructing or reading a native plan region.
 #[derive(Debug, thiserror::Error)]
@@ -38,50 +51,87 @@ impl From<TimedStop> for PlanRegionFailure {
     }
 }
 
-/// Apply the original dense native delay and move relation to one discrete
-/// word. The matrix coordinates are its absolute timestamps, starting at 0.
-/// All convex native guard parts are retained, including parts admitting an
-/// earlier operation at several distinct delays. Clock values are aliases
-/// of those timestamps, with the actual native carries and reset offsets.
+/// Apply the original dense native delay and move relation to a discrete
+/// suffix. Matrix coordinates are the common absolute timestamps. With no
+/// parent, clock offsets come from the original initial timed state at
+/// position zero. An empty suffix lends these initial aliases to `emit`.
+///
+/// A parent consists of its current timestamp position and the clock aliases
+/// previously retained for the same timed system and original prefix cell.
+/// For a single invocation, pass its actual pre/post states and one native
+/// invocation. Every nonempty guard alternative is emitted separately,
+/// including when several share a zone or a discrete post-state.
+///
+/// The callback may copy a cell's post lineage by calling its last argument
+/// with the same owner. Each physical place in the retained lineage holds the
+/// timestamp position of its last reset and the exact value at that reset.
+/// Callers that only need a zone can leave its lineage borrowed.
 ///
 /// # Errors
 ///
 /// Original model, scalar, matrix or local-storage refusal.
-pub fn native_plan_regions<'a, Z>(
+#[allow(clippy::too_many_arguments, clippy::type_complexity)]
+#[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-809-AC-1")]
+pub fn native_plan_regions<'a, 'state, Z>(
     timed: &TimedSystem<'_, '_>,
     initial: &TimedState,
-    states: &[ModelSimState],
+    parent: Option<ParentLineage<'_>>,
+    mut states: impl ExactSizeIterator<Item = &'state ModelSimState>,
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     owner: &mut Z,
     zone: Z::Zone,
-    mut emit: impl FnMut(&mut Z, Z::Zone) -> Result<(), Z::Stop>,
+    mut emit: impl FnMut(
+        &mut Z,
+        Z::Zone,
+        &dyn Fn(&mut Z) -> Result<ClockLineage, Z::Stop>,
+    ) -> Result<(), Z::Stop>,
 ) -> Result<(), Z::Stop>
 where
     Z: JointClockZone,
     Z::Stop: From<TimedStop> + From<PolicyStateError>,
 {
-    if timed.tick_period().is_some() || states.len().checked_sub(1) != Some(invocations.len()) {
-        return Err(AutomatonError::Invariant {
-            invariant: "native-dense-word-retains-all-original-invocations-and-states",
-        }
-        .into());
+    let malformed = || AutomatonError::Invariant {
+        invariant: "native-dense-word-retains-all-original-invocations-and-states",
+    };
+    let (start, clocks) = match parent {
+        Some((start, clocks)) => (start, clocks.len()),
+        None => (0, initial.clocks().values().len()),
+    };
+    if timed.tick_period().is_some()
+        || states.len().checked_sub(1) != Some(invocations.len())
+        || start.checked_add(invocations.len()).is_none()
+        || clocks != timed.places().len()
+    {
+        return Err(malformed().into());
     }
     let mut stages = Vec::new();
     owner.reserve(&mut stages, invocations.len())?;
     let mut roots = Vec::new();
-    owner.reserve(&mut roots, initial.clocks().values().len())?;
-    roots.extend((0..initial.clocks().values().len()).map(|index| (0, Offset::Initial(index))));
+    owner.reserve(&mut roots, clocks)?;
+    match parent {
+        Some((_, lineage)) => {
+            for (index, &(since, _)) in lineage.iter().enumerate() {
+                owner.visit()?;
+                if since > start {
+                    return Err(malformed().into());
+                }
+                roots.push((since, Offset::Root(index)));
+            }
+        }
+        None => roots.extend((0..clocks).map(|index| (0, Offset::Root(index)))),
+    }
     let mut cells = Vec::new();
     owner.reserve(&mut cells, 1)?;
     cells.push((zone, roots));
     let zero = Rational::from_integer(Integer::zero());
-    for (index, (call, receiver, arguments)) in invocations.enumerate() {
+    let mut previous = states.next().ok_or_else(malformed)?;
+    for (index, ((call, receiver, arguments), post)) in invocations.zip(states).enumerate() {
         if cells.is_empty() {
             return Ok(());
         }
         owner.visit()?;
-        let before = &states[index];
-        let post = &states[index + 1];
+        let before = previous;
+        previous = post;
         let moves = timed.guarded_steps_for_candidate(before, call, receiver, arguments, post)?;
         if moves.is_empty() {
             return Ok(());
@@ -90,8 +140,9 @@ where
         let urgent = timed.is_urgent(before)?;
         let following = timed.invariants(post)?;
         stages.push(moves);
+        let sources = (initial, parent, stages.as_slice());
         let mut next = Vec::new();
-        let position = index + 1;
+        let position = start + index + 1;
         for (zone, resets) in cells {
             owner.visit()?;
             let comparison = if urgent {
@@ -99,12 +150,20 @@ where
             } else {
                 ClockOp::GreaterOrEqual
             };
-            let Some(domain) = restrict_clock(owner, &zone, position, index, comparison, &zero)?
+            let Some(domain) =
+                restrict_clock(owner, &zone, position, position - 1, comparison, &zero)?
             else {
                 continue;
             };
-            let Some(domain) =
-                restrict_native(timed, owner, domain, position, &resets, &invariants, initial, &stages)?
+            let Some(domain) = restrict_native(
+                timed,
+                owner,
+                domain,
+                position,
+                &resets,
+                &invariants,
+                sources,
+            )?
             else {
                 continue;
             };
@@ -112,13 +171,14 @@ where
                 for part in step.parts() {
                     let domain = owner.copy_zone(&domain)?;
                     let Some(before) =
-                        restrict_native(timed, owner, domain, position, &resets, part, initial, &stages)?
+                        restrict_native(timed, owner, domain, position, &resets, part, sources)?
                     else {
                         continue;
                     };
-                    let post = reset(owner, &resets, step, position, alternative)?;
-                    let Some(after) =
-                        restrict_native(timed, owner, before, position, &post, &following, initial, &stages)?
+                    let post = reset(owner, &resets, step, position, index, alternative)?;
+                    let Some(after) = restrict_native(
+                        timed, owner, before, position, &post, &following, sources,
+                    )?
                     else {
                         continue;
                     };
@@ -129,8 +189,11 @@ where
         }
         cells = next;
     }
-    for (zone, _) in cells {
-        emit(owner, zone)?;
+    let sources = (initial, parent, stages.as_slice());
+    for (zone, lineage) in cells {
+        emit(owner, zone, &|owner| {
+            copy_lineage(timed, owner, &lineage, sources)
+        })?;
     }
     Ok(())
 }
@@ -203,6 +266,54 @@ fn clocks_equal(
     Ok(true)
 }
 
+fn offset_value<'a>(
+    offset: Offset,
+    sources: OffsetSources<'a>,
+) -> Result<&'a Rational, AutomatonError> {
+    let (initial, parent, stages) = sources;
+    let value = match offset {
+        Offset::Root(index) => match parent {
+            Some((_, lineage)) => lineage.get(index).map(|(_, value)| value),
+            None => initial.clocks().values().get(index),
+        },
+        Offset::Reset {
+            stage,
+            alternative,
+            index,
+        } => stages
+            .get(stage)
+            .and_then(|moves| moves.get(alternative))
+            .and_then(|step| step.resets().get(index))
+            .map(|(_, value)| value),
+    };
+    value.ok_or(AutomatonError::Invariant {
+        invariant: "original-timed-constraint-retains-its-clock-offset",
+    })
+}
+
+fn copy_lineage<Z>(
+    timed: &TimedSystem<'_, '_>,
+    owner: &mut Z,
+    aliases: &[Reset],
+    sources: OffsetSources<'_>,
+) -> Result<ClockLineage, Z::Stop>
+where
+    Z: JointClockZone,
+    Z::Stop: From<PolicyStateError>,
+{
+    owner.visit()?;
+    let mut retained = Vec::new();
+    owner.reserve(&mut retained, aliases.len())?;
+    for &(since, offset) in aliases {
+        owner.visit()?;
+        let system = timed.system();
+        let value = offset_value(offset, sources)?;
+        let copy = copy_policy_delay(system, value, &mut system.evaluation_meter())?;
+        retained.push((since, copy));
+    }
+    Ok(retained)
+}
+
 fn restrict_native<Z>(
     timed: &TimedSystem<'_, '_>,
     owner: &mut Z,
@@ -210,8 +321,7 @@ fn restrict_native<Z>(
     position: usize,
     resets: &[Reset],
     constraints: &[PlaceConstraint],
-    initial: &TimedState,
-    stages: &[Vec<GuardedStep>],
+    sources: OffsetSources<'_>,
 ) -> Result<Option<Z::Zone>, Z::Stop>
 where
     Z: JointClockZone,
@@ -224,16 +334,11 @@ where
             .ok_or(AutomatonError::Invariant {
                 invariant: "original-timed-constraint-has-a-live-clock",
             })?;
-        let offset = match offset {
-            Offset::Initial(index) => initial.clocks().values().get(index),
-            Offset::Reset { part, offset } => stages.get(since - 1)
-                .and_then(|moves| moves.get(part))
-                .and_then(|move_| move_.resets().get(offset))
-                .map(|(_, value)| value),
-        }.ok_or(AutomatonError::Invariant {
-            invariant: "original-timed-constraint-retains-its-clock-offset",
-        })?;
-        let bound = subtract_policy_times(timed.system(), constraint.bound(), offset)?;
+        let bound = subtract_policy_times(
+            timed.system(),
+            constraint.bound(),
+            offset_value(offset, sources)?,
+        )?;
         let Some(next) = restrict_clock(owner, &zone, position, since, constraint.op(), &bound)?
         else {
             return Ok(None);
@@ -248,7 +353,8 @@ fn reset<Z: JointClockZone>(
     before: &[Reset],
     move_: &GuardedStep,
     position: usize,
-    part: usize,
+    stage: usize,
+    alternative: usize,
 ) -> Result<Vec<Reset>, Z::Stop> {
     let mut after = Vec::new();
     owner.reserve(&mut after, before.len())?;
@@ -260,9 +366,16 @@ fn reset<Z: JointClockZone>(
         owner.visit()?;
         *after.get_mut(to).ok_or_else(bad)? = *before.get(from).ok_or_else(bad)?;
     }
-    for (offset, (index, _)) in move_.resets().iter().enumerate() {
+    for (index, (place, _)) in move_.resets().iter().enumerate() {
         owner.visit()?;
-        *after.get_mut(*index).ok_or_else(bad)? = (position, Offset::Reset { part, offset });
+        *after.get_mut(*place).ok_or_else(bad)? = (
+            position,
+            Offset::Reset {
+                stage,
+                alternative,
+                index,
+            },
+        );
     }
     Ok(after)
 }

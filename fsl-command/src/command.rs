@@ -881,6 +881,9 @@ pub enum RunCause {
     /// The original operation identity refusal after transition construction.
     #[error(transparent)]
     PlanTransitionIdentity(filament_semantic_value::semantic_node::IdentityRefusal),
+    /// An original native clock predicate stopped without a Boolean reading.
+    #[error("native timed predicate reading failed: {0:?}")]
+    PlanTimedPredicate(std::sync::Arc<fsl_eval::simulation::model::ClauseOutcome>),
     /// A native plan buffer's requested layout is not representable.
     #[error("resource_exhausted/reservation-size-overflow: {requested} bytes")]
     PlanStorageCapacity {
@@ -1524,6 +1527,36 @@ impl From<ir::Diagnostic> for RunCause {
 }
 
 impl RunCause {
+    #[implements("FR-1012-AC-19")]
+    fn plan_timed_predicate_catalog(&self) -> Option<filament_semantic_value::catalog::CatalogCode> {
+        use filament_semantic_value::catalog::CatalogCode;
+        use fsl_eval::simulation::model::ClauseOutcome;
+        let Self::PlanTimedPredicate(original) = self else {
+            return None;
+        };
+        Some(match original.as_ref() {
+            ClauseOutcome::KernelRefused(refusal) => refusal.code().zip(refusal.cause())
+                .map_or(CatalogCode::new("runtime_invariant", "established-invariant-broken"), |(code, cause)| CatalogCode::new(code, cause)),
+            ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
+            _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+        })
+    }
+
+    #[implements("FR-1012-AC-19")]
+    fn plan_timed_predicate_details(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
+        use fsl_eval::simulation::model::ClauseOutcome;
+        let Self::PlanTimedPredicate(original) = self else {
+            return None;
+        };
+        let ClauseOutcome::KernelRefused(refusal) = original.as_ref() else {
+            return None;
+        };
+        let record = fsl_foundation::diagnostic::kernel_refusal_record(refusal, None)?;
+        Some(record.fields().iter().map(|(name, value)| {
+            ((*name).to_owned(), serde_json::Value::String(value.clone()))
+        }).collect())
+    }
+
     #[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
     fn plan_transition_catalog(&self) -> Option<filament_semantic_value::catalog::CatalogCode> {
         use fsl_foundation::budget::{identity_code, transition_code};
@@ -1595,6 +1628,9 @@ impl RunCause {
     #[implements("FR-259-AC-7")]
     pub fn code(&self) -> Code {
         match self {
+            Self::PlanTimedPredicate(_) => self.plan_timed_predicate_catalog()
+                .and_then(|code| Code::from_code(code.code()))
+                .unwrap_or(Code::RuntimeInvariant),
             Self::PlanTransition(_) | Self::PlanTransitionIdentity(_) => self
                 .plan_transition_catalog()
                 .and_then(|code| Code::from_code(code.code()))
@@ -2175,6 +2211,13 @@ impl RunError {
 
         let operation = self.operation;
         match &self.cause {
+            RunCause::PlanTimedPredicate(_) => {
+                let code = self.cause.plan_timed_predicate_catalog().expect("typed timed predicate");
+                OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
+                    OutcomeDiagnostic::new(Some(code.cause()), code.code(), None, self.outcome_message())
+                        .with_details(self.cause.plan_timed_predicate_details()),
+                ])
+            }
             RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => {
                 let code = self.cause.plan_transition_catalog().expect("typed transition refusal");
                 let details = self.cause.plan_transition_details().expect("typed fields fit native wire");

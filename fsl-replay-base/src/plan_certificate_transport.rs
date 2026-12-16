@@ -105,6 +105,8 @@ pub struct PlanCertificateEntry {
     pub monitors: Vec<Vec<u8>>,
     /// Exact timed cells claimed for this prefix's completed-goal check.
     pub timed_cells: Vec<TimedCertificateCell>,
+    /// A native complete-support cell reached at this weighted timed prefix.
+    pub weighted_clock_cell: Option<TimedCertificateCell>,
     /// Earlier parent entry and the transition into this entry.
     pub parent: Option<(usize, CertificateStep)>,
     /// Potential value, or completed-goal objective value.

@@ -97,10 +97,11 @@ where
 ///
 /// The original letter or use failure, undefined position, native allowance,
 /// or timed translation refusal.
-pub fn timed_plan_negation_words<E>(
+#[implements("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+pub fn timed_plan_negation_words<'state, E>(
     prepared: &PreparedClauseLetters<'_, '_>,
     instance: &ModelInstance,
-    states: &[ModelSimState],
+    states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
     max_states: u64,
     meter: &mut Meter,
 ) -> Result<Vec<(TimedClaim, Vec<Letter>)>, E>
@@ -117,7 +118,7 @@ where
     let mut environments: Vec<(Vec<Vec<u8>>, Vec<Value>)> = Vec::new();
     let mut activations = Vec::new();
     grow_policy_storage(&mut activations, states.len(), meter)?;
-    for (index, state) in states.iter().enumerate() {
+    for (index, state) in states.clone().enumerate() {
         let position = TemporalPosition::new(index as u64);
         let active = match clause.activation() {
             Activation::Origin => index == 0,
@@ -171,7 +172,7 @@ where
         };
         let mut word = Vec::new();
         grow_policy_storage(&mut word, states.len(), meter)?;
-        for (index, state) in states.iter().enumerate() {
+        for (index, state) in states.clone().enumerate() {
             let position = TemporalPosition::new(index as u64);
             let mut letter = Letter::default();
             for (at, &atom) in negation.atoms().iter().enumerate() {

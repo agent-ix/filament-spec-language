@@ -92,6 +92,30 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     > {
         rules.timed_negations(states, max_states)
     }
+
+    #[implements("FR-1012-AC-19")]
+    fn timed_policy_bounds<'s>(&self, rules: &'s CheckedPlanReader<'a, T>) -> impl Iterator<Item = &'s Rational> {
+        rules.timed_policy_bounds()
+    }
+    fn timed_policy(&self, rules: &CheckedPlanReader<'a, T>, index: usize) -> bool {
+        rules.timed_policy(index)
+    }
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+    fn weighted_policy_accepts(
+        &self,
+        rules: &mut CheckedPlanReader<'a, T>,
+        policy: usize,
+        histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario],
+        steps: &[PlanStep],
+    ) -> Result<bool, RuleStop> {
+        rules.weighted_policy_accepts(policy, histories, steps)
+    }
+    #[implements("FR-1012-AC-19", "FSpec-FR-809-AC-2")]
+    fn weighted_negations(&self, rules: &mut CheckedPlanReader<'a, T>,
+        histories: &[fsl_eval::simulation::model::NativeWeightedPlanScenario], max_states: u64,
+    ) -> Result<Vec<(fsl_eval::automaton::TimedClaim, Vec<fsl_eval::automaton::Letter>)>, RuleStop> {
+        rules.weighted_negations(histories, max_states)
+    }
     fn native_values<'s>(&self, step: &'s PlanStep) -> Option<(&'s ObjectReference, &'s [Value])> {
         step.native_values()
     }
@@ -110,11 +134,12 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     ) -> Result<Rational, RuleStop> {
         rules.objective_at_elapsed(&native_view(prefix), elapsed)
     }
-    fn timed_region_stop(
+    #[implements("FR-1012-AC-18", "FR-1012-AC-19")]
+    fn timed_read_stop(
         &self,
         original: fsl_eval::simulation::model::PlanRegionFailure,
-    ) -> PlanStopCause<Self::Stop, Self::Retained> {
-        stop_cause(original.into())
+    ) -> Self::Stop {
+        original.into()
     }
     fn objective_bound(
         &self,
@@ -338,6 +363,17 @@ pub(crate) fn stop_cause(
         RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
             PlanStopCause::MeterIncomplete(original)
         }
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
+            fsl_eval::automaton::AutomatonError::StateLimit { limit },
+        )) => {
+            let setting = fsl_engine_plan::plan_search::PlanLimit::MaxStates;
+            PlanStopCause::LimitReached { limit: setting.member(), value: limit, setting: setting.setting().to_owned() }
+        }
+        RuleStop::NativePolicy(fsl_eval::automaton::PolicyStateError::Automaton(
+            fsl_eval::automaton::AutomatonError::Work { limit_kind, limit },
+        )) => PlanStopCause::LimitReached {
+            limit: limit_kind.as_str(), value: limit, setting: format!("accounting.{}", limit_kind.as_str()),
+        },
         RuleStop::NativePolicy(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativePolicy(original))),
         )),
@@ -352,6 +388,14 @@ pub(crate) fn stop_cause(
         RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateAccounting(
             original,
         )) => PlanStopCause::MeterIncomplete(original),
+        RuleStop::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateReadingRefused(original))
+            if matches!(&*original, fsl_eval::simulation::model::ClauseOutcome::FamilyIncomplete(_)) =>
+        {
+            match RetainedPlanSemanticIncomplete::new(SharedClauseOutcome::from_reading(original)) {
+                Ok(source) => PlanStopCause::RetainedFamilySemanticIncomplete(source),
+                Err(_) => unreachable!("typed matching preceded retention"),
+            }
+        }
         RuleStop::NativeTimed(original) => PlanStopCause::NativeFailure(Box::new(
             PlanSearchError::RuleStopped(Box::new(RuleStop::NativeTimed(original))),
         )),

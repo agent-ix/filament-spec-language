@@ -279,6 +279,41 @@ impl Dbm {
         }))
     }
 
+    /// Extend this canonical matrix by a fresh nonnegative timestamp. The
+    /// old difference constraints are kept and the new upper constraints
+    /// implied by that clock's nonnegativity are copied from the zero column.
+    ///
+    /// # Errors
+    /// The original scalar-copy denial. None means the supplied storage
+    /// cannot hold the extended matrix.
+    #[implements("FSpec-FR-809-AC-1", "FR-1012-AC-19")]
+    pub fn append_admitted_timestamp<E>(
+        &self,
+        mut storage: Vec<Bound>,
+        mut copy: impl FnMut(&Bound) -> Result<Bound, E>,
+    ) -> Result<Option<Self>, E> {
+        let Some(dim) = self.dim.checked_add(1) else {
+            return Ok(None);
+        };
+        if dim.checked_mul(dim).is_none_or(|count| count > storage.capacity()) {
+            return Ok(None);
+        }
+        storage.clear();
+        for left in 0..self.dim {
+            for right in 0..self.dim {
+                storage.push(copy(self.at(left, right))?);
+            }
+            storage.push(copy(self.at(left, 0))?);
+        }
+        storage.extend(std::iter::repeat_n(Bound::Infinite, self.dim));
+        storage.push(Bound::zero_le());
+        let mut extended = Self { dim, bounds: storage };
+        if self.is_empty() {
+            extended.set_empty();
+        }
+        Ok(Some(extended))
+    }
+
     /// Close a nonempty canonical cell without changing its numerical bounds.
     /// Empty strict cells have no closure edge. The caller reserves the whole
     /// destination matrix, then `admit` checks each scalar before copying it.

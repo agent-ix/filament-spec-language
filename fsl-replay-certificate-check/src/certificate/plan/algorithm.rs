@@ -17,6 +17,9 @@ use super::types::{
     Direction, MonitorStep, ObjectiveEvaluation, ObjectiveKind, PlanLengths, PlanLimit, PlanRules,
     PlanScenario, PlanSearchLimits, PlanStep, PlanView, RuleStop, StepTotal,
 };
+use super::weighted_timed;
+
+type CheckedWeightedCell = (weighted_timed::Cell, Vec<PlanScenario>);
 
 fn zero() -> Rational {
     Rational::from_integer(filament_exact::Integer::from(0_i64))
@@ -142,6 +145,9 @@ pub(crate) fn check<R: PlanRules>(
     else {
         return reject(CertificateRule::Initial, 0);
     };
+    if rules.has_empty_policy_instance().map_err(stop_cause)? {
+        return reject(CertificateRule::Initial, 0);
+    }
     let Some(start_admissible) = invariants_hold(system, &start)? else {
         return reject(CertificateRule::Initial, 0);
     };
@@ -187,8 +193,54 @@ pub(crate) fn check<R: PlanRules>(
     {
         return reject(CertificateRule::Initial, 0);
     }
+    let mut weighted =
+        if let Some(timed) = rules.dense_timed_system().filter(|_| rules.probabilistic()) {
+            let goals = rules.timed_goal_bounds().map_err(stop_cause)?;
+            let (timing, cell) = weighted_timed::Timing::initial(
+                timed,
+                cancel,
+                &start,
+                goals,
+                rules.timed_policy_bounds(),
+            )
+            .map_err(|original| stop_cause(original.into()))?;
+            let Some(claimed) = &first.weighted_clock_cell else {
+                return reject(CertificateRule::Initial, 0);
+            };
+            if !timing
+                .agrees(timed, cancel, &cell, claimed)
+                .map_err(|original| stop_cause(original.into()))?
+            {
+                return reject(CertificateRule::Initial, 0);
+            }
+            let mut cells = Vec::new();
+            fsl_eval::automaton::grow_policy_storage(
+                &mut cells,
+                entries.len(),
+                &mut system.evaluation_meter(),
+            )
+            .map_err(|original| stop_cause(original.into()))?;
+            cells.resize_with(entries.len(), || None);
+            cells[0] = Some((
+                cell,
+                vec![super::distribution::initial(
+                    start.clone(),
+                    monitors.clone(),
+                )],
+            ));
+            Some((timing, cells))
+        } else {
+            None
+        };
     for (index, entry) in entries.iter().enumerate() {
         meter.charge()?;
+        let clock_cell_matches = match &weighted {
+            Some((_, cells)) => cells[index].is_some() && entry.weighted_clock_cell.is_some(),
+            None => entry.weighted_clock_cell.is_none(),
+        };
+        if !clock_cell_matches {
+            return reject(CertificateRule::Closure, index);
+        }
         // The entry's stored state is the state its key names, and (past
         // entry 0) its parent record names an earlier entry that records
         // the step into it.
@@ -222,19 +274,24 @@ pub(crate) fn check<R: PlanRules>(
             continue;
         }
         if rules.probabilistic() {
-            if !check_probabilistic_successors(ProbabilisticSuccessorContext {
-                system,
-                rules,
-                entry,
-                index,
-                entries,
-                states: &states,
-                steps: &steps,
-                certificate,
-                meter: &mut meter,
-                limits,
-                cancel,
-            })? {
+            if !check_probabilistic_successors(
+                ProbabilisticSuccessorContext {
+                    system,
+                    rules,
+                    entry,
+                    index,
+                    entries,
+                    states: &states,
+                    steps: &steps,
+                    certificate,
+                    meter: &mut meter,
+                    limits,
+                    cancel,
+                },
+                weighted
+                    .as_mut()
+                    .map(|(timing, cells)| (&*timing, cells.as_mut_slice())),
+            )? {
                 return reject(CertificateRule::Closure, index);
             }
             continue;
@@ -277,11 +334,22 @@ pub(crate) fn check<R: PlanRules>(
                 &mut meter,
                 limits,
                 cancel,
-            )? else {
+                weighted
+                    .as_ref()
+                    .and_then(|(timing, cells)| cells[index].as_ref().map(|cell| (timing, cell))),
+            )?
+            else {
                 return reject(CertificateRule::Closure, index);
             };
             value
-        } else if goal_holds(rules, &states, &steps, &entry.monitors, &entry.scenarios)? {
+        } else if goal_holds(
+            rules,
+            &states,
+            &steps,
+            &entry.monitors,
+            &entry.scenarios,
+            false,
+        )? {
             objective_value(
                 rules,
                 certificate.objective,
@@ -672,7 +740,9 @@ struct ProbabilisticSuccessorContext<'a, 's, 'c, R> {
 #[implements("FR-259-AC-7")]
 fn check_probabilistic_successors<R: PlanRules>(
     context: ProbabilisticSuccessorContext<'_, '_, '_, R>,
+    mut weighted: Option<(&weighted_timed::Timing, &mut [Option<CheckedWeightedCell>])>,
 ) -> Result<bool, PlanStopCause> {
+    use fsl_eval::automaton::grow_policy_storage;
     let ProbabilisticSuccessorContext {
         system,
         rules,
@@ -686,8 +756,316 @@ fn check_probabilistic_successors<R: PlanRules>(
         limits,
         cancel,
     } = context;
-    let actions = match super::distribution::common_actions(system, &entry.scenarios, cancel) {
-        Ok(actions) => actions,
+    let storage_stop =
+        |original: fsl_eval::automaton::PolicyStateError| stop_cause(original.into());
+    let region_stop =
+        |original: fsl_eval::simulation::model::PlanRegionFailure| stop_cause(original.into());
+    let mut action_sets = Vec::new();
+    if let Some((_, cells)) = &weighted {
+        let Some((cell, _)) = &cells[index] else {
+            return Ok(false);
+        };
+        let guards = rules.native_timed_guards();
+        let Some(operations) = rules.native_operations() else {
+            return Ok(false);
+        };
+        for history in cell.support.iter().flatten() {
+            let Some(state) = history.states.last() else {
+                return Ok(false);
+            };
+            meter.charge()?;
+            let Some(actions) = checked_distribution(
+                system,
+                super::distribution::actions_at_with_guards(
+                    system,
+                    state,
+                    &operations,
+                    guards.as_deref(),
+                    cancel,
+                ),
+            )?
+            else {
+                return Ok(false);
+            };
+            grow_policy_storage(&mut action_sets, 1, &mut system.evaluation_meter())
+                .map_err(storage_stop)?;
+            action_sets.push(actions);
+        }
+    } else {
+        let Some(actions) = checked_distribution(
+            system,
+            super::distribution::common_actions(system, &entry.scenarios, cancel),
+        )?
+        else {
+            return Ok(false);
+        };
+        grow_policy_storage(&mut action_sets, 1, &mut system.evaluation_meter())
+            .map_err(storage_stop)?;
+        action_sets.push(actions);
+    }
+    let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
+        let Some(total) = step_total(rules, states, steps)? else {
+            return Ok(false);
+        };
+        Some(total)
+    } else {
+        None
+    };
+    let mut seen = Vec::new();
+    grow_policy_storage(
+        &mut seen,
+        entry.successors.len(),
+        &mut system.evaluation_meter(),
+    )
+    .map_err(storage_stop)?;
+    seen.resize(entry.successors.len(), false);
+    let Some(actions) = action_sets.first() else {
+        return Ok(entry.successors.is_empty());
+    };
+    for action in actions {
+        meter.charge()?;
+        let Some(draw) = action.draws.first() else {
+            continue;
+        };
+        let candidate = PlanStep::from_action(action, draw, system).map_err(stop_cause)?;
+        let mut variants = Vec::new();
+        if let Some((timing, cells)) = &weighted {
+            let mut scheduled = Vec::new();
+            grow_policy_storage(
+                &mut scheduled,
+                action_sets.len(),
+                &mut system.evaluation_meter(),
+            )
+            .map_err(storage_stop)?;
+            for candidates in &action_sets {
+                let Some(found) = candidates
+                    .iter()
+                    .find(|other| other.identity == action.identity)
+                else {
+                    break;
+                };
+                scheduled.push(found);
+            }
+            if scheduled.len() != action_sets.len() {
+                continue;
+            }
+            let Some(timed) = rules.dense_timed_system() else {
+                return Ok(false);
+            };
+            let Some((current, previous)) = &cells[index] else {
+                return Ok(false);
+            };
+            let Some(position) = steps.len().checked_add(1) else {
+                return Ok(false);
+            };
+            let original = timing
+                .advance(timed, cancel, current, position, &scheduled)
+                .map_err(region_stop)?;
+            grow_policy_storage(
+                &mut variants,
+                original.len(),
+                &mut system.evaluation_meter(),
+            )
+            .map_err(storage_stop)?;
+            for cell in original {
+                let scenarios = weighted_timed::project_support(system, previous, &cell.support)
+                    .map_err(region_stop)?;
+                variants.push((scenarios, Some(cell)));
+            }
+        } else {
+            let Some(Some(scenarios)) = checked_distribution(
+                system,
+                super::distribution::advance_scenarios(
+                    system,
+                    &entry.scenarios,
+                    &action.identity,
+                    cancel,
+                ),
+            )?
+            else {
+                return Ok(false);
+            };
+            grow_policy_storage(&mut variants, 1, &mut system.evaluation_meter())
+                .map_err(storage_stop)?;
+            variants.push((scenarios, None));
+        }
+        for (mut scenarios, cell) in variants {
+            let representative = scenarios
+                .first()
+                .and_then(|scenario| scenario.outcomes.first())
+                .map(|outcome| outcome.state.clone())
+                .ok_or_else(|| PlanStopCause::LimitReached {
+                    limit: "max_state_key_bytes",
+                    value: limits.get(PlanLimit::MaxStateKeyBytes),
+                    setting: "plan_search.max_state_key_bytes".to_owned(),
+                })?;
+            let prefix = PlanView {
+                states,
+                steps,
+                scenarios: &entry.scenarios,
+                probability: None,
+            };
+            let step = if cell.is_some() {
+                candidate.clone()
+            } else {
+                let Some(step) = rules
+                    .prepare_step(&prefix, &candidate, &representative)
+                    .map_err(stop_cause)?
+                else {
+                    continue;
+                };
+                step
+            };
+            let mut admissible = true;
+            for scenario in &mut scenarios {
+                for outcome in &mut scenario.outcomes {
+                    match invariants_hold(system, &outcome.state)? {
+                        Some(true) => {}
+                        Some(false) => {
+                            admissible = false;
+                            break;
+                        }
+                        None => return Ok(false),
+                    }
+                    let mut next = rules.policy_states().map_err(stop_cause)?;
+                    for (policy, monitor) in outcome.monitors.iter().enumerate() {
+                        let elapsed = rules.policy_elapsed(policy, &step).map_err(stop_cause)?;
+                        match rules
+                            .policy_advance(policy, monitor, elapsed.as_ref(), &outcome.state)
+                            .map_err(stop_cause)?
+                        {
+                            MonitorStep::Continue(state) => next.push(state),
+                            MonitorStep::Reject => {
+                                admissible = false;
+                                break;
+                            }
+                        }
+                    }
+                    if !admissible {
+                        break;
+                    }
+                    outcome.monitors = next;
+                }
+                if !admissible {
+                    break;
+                }
+            }
+            if !admissible {
+                continue;
+            }
+            let mut extended_states = states.to_vec();
+            extended_states.push(representative);
+            let mut extended_steps = steps.to_vec();
+            extended_steps.push(step.clone());
+            let (cost, accumulated) = if let Some(total) = &prefix_total {
+                let view = PlanView {
+                    states: &extended_states,
+                    steps: &extended_steps,
+                    scenarios: &scenarios,
+                    probability: None,
+                };
+                let Some(cost) = rules
+                    .step_cost_typed(&view, extended_steps.len() - 1)
+                    .map_err(stop_cause)?
+                else {
+                    continue;
+                };
+                let Some(next) = rules
+                    .extend_step_sum(&view, total, &cost)
+                    .map_err(stop_cause)?
+                else {
+                    continue;
+                };
+                (cost.value, Some(next.value))
+            } else {
+                (zero(), None)
+            };
+            let state_key = distribution_key(system, &scenarios, limits)?;
+            let mut found = None;
+            for (record, (recorded, target)) in entry.successors.iter().enumerate() {
+                if seen[record] || *recorded != step {
+                    continue;
+                }
+                let Some(successor) = entries.get(*target) else {
+                    return Ok(false);
+                };
+                if successor.key.state != state_key {
+                    continue;
+                }
+                if let Some((timing, _)) = &weighted {
+                    let Some(timed) = rules.dense_timed_system() else {
+                        return Ok(false);
+                    };
+                    let Some((cell, claimed)) =
+                        cell.as_ref().zip(successor.weighted_clock_cell.as_ref())
+                    else {
+                        continue;
+                    };
+                    if !timing
+                        .agrees(timed, cancel, cell, claimed)
+                        .map_err(region_stop)?
+                    {
+                        continue;
+                    }
+                }
+                found = Some((record, *target, successor));
+                break;
+            }
+            let Some((record, target, successor)) = found else {
+                return Ok(false);
+            };
+            let next_monitors = scenarios
+                .first()
+                .and_then(|scenario| scenario.outcomes.first())
+                .map(|outcome| outcome.monitors.as_slice())
+                .unwrap_or_default();
+            let names_node = successor.key.state == state_key
+                && rules
+                    .compare_policy_states(&successor.key.monitors, next_monitors)
+                    .map_err(stop_cause)?
+                    == std::cmp::Ordering::Equal
+                && successor.key.depth == entry.key.depth + 1
+                && successor.key.accumulated == entry.key.accumulated.as_ref().and(accumulated)
+                && (certificate.merges
+                    || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
+            if !names_node {
+                return Ok(false);
+            }
+            if certificate.kind == CertificateKind::Potential {
+                let holds = match (&entry.value, &successor.value) {
+                    (_, None) => true,
+                    (None, Some(_)) => false,
+                    (Some(pi), Some(rest)) => rules
+                        .add_objective_values(&cost, rest)
+                        .map_err(stop_cause)?
+                        .is_some_and(|through| *pi <= through),
+                };
+                if !holds {
+                    return Ok(false);
+                }
+            }
+            seen[record] = true;
+            if let Some((_, cells)) = &mut weighted {
+                if cells[target].is_some() {
+                    return Ok(false);
+                }
+                let Some(cell) = cell else {
+                    return Ok(false);
+                };
+                cells[target] = Some((cell, scenarios));
+            }
+        }
+    }
+    Ok(seen.into_iter().all(|matched| matched))
+}
+
+#[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+fn checked_distribution<T>(
+    system: &ModelSystem<'_>,
+    result: Result<T, super::distribution::AdvanceError>,
+) -> Result<Option<T>, PlanStopCause> {
+    match result {
+        Ok(result) => Ok(Some(result)),
         Err(super::distribution::AdvanceError::Expansion(stop)) => {
             return Err(match expansion_stop(stop, system) {
                 Stop::Cause(cause) => cause,
@@ -698,7 +1076,9 @@ fn check_probabilistic_successors<R: PlanRules>(
             return Err(stop_cause(original.into()));
         }
         Err(super::distribution::AdvanceError::Preparation(original)) => {
-            return Err(native_failure(PlanSearchError::PackageInput(Box::new(original))));
+            return Err(native_failure(PlanSearchError::PackageInput(Box::new(
+                original,
+            ))));
         }
         Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
             return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(
@@ -714,203 +1094,14 @@ fn check_probabilistic_successors<R: PlanRules>(
             if let Some(clause) = clause {
                 return Err(PlanStopCause::ContractUndefined { clause, state });
             }
-            return Ok(false);
+            return Ok(None);
         }
         Err(super::distribution::AdvanceError::StateKey(original)) => {
             return Err(native_failure(PlanSearchError::Temporal(
                 fsl_eval::temporal::TemporalRefusal::Encoding(original),
             )));
         }
-    };
-    let prefix_total = if certificate.objective == ObjectiveKind::StepSum {
-        let Some(total) = step_total(rules, states, steps)? else {
-            return Ok(false);
-        };
-        Some(total)
-    } else {
-        None
-    };
-    let mut records = 0_usize;
-    for action in actions {
-        meter.charge()?;
-        let Some(draw) = action.draws.first() else {
-            continue;
-        };
-        let candidate = match PlanStep::from_action(&action, draw, system) {
-            Ok(step) => step,
-            Err(stop) => return Err(stop_cause(stop)),
-        };
-        let mut scenarios = match super::distribution::advance_scenarios(
-            system,
-            &entry.scenarios,
-            &action.identity,
-            cancel,
-        ) {
-            Ok(Some(scenarios)) => scenarios,
-            Ok(None) => return Ok(false),
-            Err(super::distribution::AdvanceError::Expansion(stop)) => {
-                return Err(match expansion_stop(stop, system) {
-                    Stop::Cause(cause) => cause,
-                    Stop::Error(error) => native_failure(error),
-                });
-            }
-            Err(super::distribution::AdvanceError::Invocation(original)) => {
-                return Err(stop_cause(original.into()));
-            }
-            Err(super::distribution::AdvanceError::Preparation(original)) => {
-                return Err(native_failure(PlanSearchError::PackageInput(Box::new(original))));
-            }
-            Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
-                return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(
-                    original,
-                )));
-            }
-            Err(super::distribution::AdvanceError::RetainedFamilyIncomplete(source)) => {
-                return Err(PlanStopCause::RetainedFamilySemanticIncomplete(
-                    source.into_source(),
-                ));
-            }
-            Err(super::distribution::AdvanceError::Undecided { state, clause }) => {
-                if let Some(clause) = clause {
-                    return Err(PlanStopCause::ContractUndefined { clause, state });
-                }
-                return Ok(false);
-            }
-            Err(super::distribution::AdvanceError::StateKey(original)) => {
-                return Err(native_failure(PlanSearchError::Temporal(
-                    fsl_eval::temporal::TemporalRefusal::Encoding(original),
-                )));
-            }
-        };
-        let representative = scenarios
-            .first()
-            .and_then(|scenario| scenario.outcomes.first())
-            .map(|outcome| outcome.state.clone())
-            .ok_or_else(|| PlanStopCause::LimitReached {
-                limit: "max_state_key_bytes",
-                value: limits.get(PlanLimit::MaxStateKeyBytes),
-                setting: "plan_search.max_state_key_bytes".to_owned(),
-            })?;
-        let prefix = PlanView {
-            states,
-            steps,
-            scenarios: &entry.scenarios,
-            probability: None,
-        };
-        let Some(step) = rules
-            .prepare_step(&prefix, &candidate, &representative)
-            .map_err(stop_cause)?
-        else {
-            continue;
-        };
-        let mut admissible = true;
-        for scenario in &mut scenarios {
-            for outcome in &mut scenario.outcomes {
-                match invariants_hold(system, &outcome.state)? {
-                    Some(true) => {}
-                    Some(false) => {
-                        admissible = false;
-                        break;
-                    }
-                    None => return Ok(false),
-                }
-                let mut next = rules.policy_states().map_err(stop_cause)?;
-                for (policy, monitor) in outcome.monitors.iter().enumerate() {
-                    let elapsed = rules.policy_elapsed(policy, &step).map_err(stop_cause)?;
-                    match rules
-                        .policy_advance(policy, monitor, elapsed.as_ref(), &outcome.state)
-                        .map_err(stop_cause)?
-                    {
-                        MonitorStep::Continue(state) => next.push(state),
-                        MonitorStep::Reject => {
-                            admissible = false;
-                            break;
-                        }
-                    }
-                }
-                if !admissible {
-                    break;
-                }
-                outcome.monitors = next;
-            }
-            if !admissible {
-                break;
-            }
-        }
-        if !admissible {
-            continue;
-        }
-        let mut extended_states = states.to_vec();
-        extended_states.push(representative);
-        let mut extended_steps = steps.to_vec();
-        extended_steps.push(step.clone());
-        let (cost, accumulated) = if let Some(total) = &prefix_total {
-            let view = PlanView {
-                states: &extended_states,
-                steps: &extended_steps,
-                scenarios: &scenarios,
-                probability: None,
-            };
-            let Some(cost) = rules
-                .step_cost_typed(&view, extended_steps.len() - 1)
-                .map_err(stop_cause)?
-            else {
-                continue;
-            };
-            let Some(next) = rules
-                .extend_step_sum(&view, total, &cost)
-                .map_err(stop_cause)?
-            else {
-                continue;
-            };
-            (cost.value, Some(next.value))
-        } else {
-            (zero(), None)
-        };
-        records += 1;
-        let Some((_, target)) = entry
-            .successors
-            .iter()
-            .find(|(recorded, _)| *recorded == step)
-        else {
-            return Ok(false);
-        };
-        let Some(successor) = entries.get(*target) else {
-            return Ok(false);
-        };
-        let state_key = distribution_key(system, &scenarios, limits)?;
-        let next_monitors = scenarios
-            .first()
-            .and_then(|scenario| scenario.outcomes.first())
-            .map(|outcome| outcome.monitors.as_slice())
-            .unwrap_or_default();
-        let names_node = successor.key.state == state_key
-            && rules
-                .compare_policy_states(&successor.key.monitors, next_monitors)
-                .map_err(stop_cause)?
-                == std::cmp::Ordering::Equal
-            && successor.key.depth == entry.key.depth + 1
-            && successor.key.accumulated == entry.key.accumulated.as_ref().and(accumulated)
-            && (certificate.merges
-                || successor.parent.as_ref().map(|(parent, _)| *parent) == Some(index));
-        if !names_node {
-            return Ok(false);
-        }
-        if certificate.kind == CertificateKind::Potential {
-            let holds = match (&entry.value, &successor.value) {
-                (_, None) => true,
-                (None, Some(_)) => false,
-                (Some(pi), Some(rest)) => rules
-                    .add_objective_values(&cost, rest)
-                    .map_err(stop_cause)?
-                    .is_some_and(|through| *pi <= through),
-            };
-            if !holds {
-                return Ok(false);
-            }
-        }
     }
-    Ok(records == entry.successors.len())
 }
 
 /// Whether every state clause and invariant holds at `state`; `None` when
@@ -1031,6 +1222,7 @@ fn goal_holds<R: PlanRules>(
     steps: &[PlanStep],
     monitors: &[Vec<u8>],
     scenarios: &[PlanScenario],
+    checked_timed: bool,
 ) -> Result<bool, PlanStopCause> {
     let view = PlanView {
         states,
@@ -1048,6 +1240,9 @@ fn goal_holds<R: PlanRules>(
         for scenario in scenarios {
             for outcome in &scenario.outcomes {
                 for (policy, monitor) in outcome.monitors.iter().enumerate() {
+                    if checked_timed && rules.timed_policy(policy) {
+                        continue;
+                    }
                     if !rules
                         .policy_accepts(policy, monitor, &view, &outcome.state)
                         .map_err(stop_cause)?
@@ -1081,12 +1276,22 @@ fn timed_value<R: PlanRules>(
     meter: &mut CheckMeter<'_>,
     limits: PlanSearchLimits,
     cancel: &Cancel,
+    weighted: Option<(&weighted_timed::Timing, &CheckedWeightedCell)>,
 ) -> Result<Option<Option<Rational>>, PlanStopCause> {
     use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
+    let translate =
+        |original: fsl_eval::simulation::model::PlanRegionFailure| stop_cause(original.into());
+    let actual;
+    let (states, scenarios) = if let Some((_, (cell, scenarios))) = weighted {
+        actual = weighted_timed::representative_states(system, cell).map_err(translate)?;
+        (actual.as_slice(), scenarios.as_slice())
+    } else {
+        (states, entry.scenarios.as_slice())
+    };
     let view = PlanView {
         states,
         steps,
-        scenarios: &entry.scenarios,
+        scenarios,
         probability: None,
     };
     let bounds = rules.timed_goal_bounds().map_err(stop_cause)?;
@@ -1101,30 +1306,56 @@ fn timed_value<R: PlanRules>(
             .into(),
         )
     };
-    let mut calls = Vec::new();
-    grow_policy_storage(&mut calls, steps.len(), &mut system.evaluation_meter())
-        .map_err(|original| stop_cause(original.into()))?;
-    for step in steps {
-        let (receiver, arguments) = step.native_values().ok_or_else(bad)?;
-        calls.push((step.invocation(), receiver, arguments));
-    }
-    let mut words = rules
-        .timed_negations(states, limits.get(PlanLimit::MaxCheckWork))
-        .map_err(stop_cause)?;
-    let timed = rules.dense_timed_system().ok_or_else(bad)?;
     let minimizes_elapsed = rules.minimizes_elapsed();
-    let Some(schedules) = super::timed_regions::schedules(
-        system,
-        cancel,
-        timed,
-        states,
-        calls.into_iter(),
-        &mut words,
-        minimizes_elapsed,
-        &bounds,
-        &entry.timed_cells,
-    )
-    .map_err(|original| stop_cause(original.into()))? else {
+    let maximum = limits.get(PlanLimit::MaxCheckWork);
+    let schedules = if let Some((timing, (cell, _))) = weighted {
+        let mut words = rules
+            .weighted_negations(&cell.support, maximum)
+            .map_err(stop_cause)?;
+        timing
+            .schedules(
+                system,
+                cancel,
+                cell,
+                &mut words,
+                minimizes_elapsed,
+                &entry.timed_cells,
+            )
+            .map_err(translate)?
+    } else {
+        let mut calls = Vec::new();
+        grow_policy_storage(&mut calls, steps.len(), &mut system.evaluation_meter())
+            .map_err(|original| stop_cause(original.into()))?;
+        for step in steps {
+            let (receiver, arguments) = step.native_values().ok_or_else(bad)?;
+            calls.push((step.invocation(), receiver, arguments));
+        }
+        let timed = rules.dense_timed_system().ok_or_else(bad)?;
+        let Some(regions) = super::timed_regions::native_regions(
+            system,
+            cancel,
+            timed,
+            states,
+            calls.into_iter(),
+            &bounds,
+            rules.timed_policy_bounds(),
+        )
+        .map_err(translate)?
+        else {
+            return Ok(entry.timed_cells.is_empty().then_some(None));
+        };
+        let mut words = rules.timed_negations(states, maximum).map_err(stop_cause)?;
+        super::timed_regions::schedules(
+            system,
+            cancel,
+            regions,
+            &mut words,
+            minimizes_elapsed,
+            &entry.timed_cells,
+        )
+        .map_err(translate)?
+    };
+    let Some(schedules) = schedules else {
         return Ok(None);
     };
     let mut best = None;
@@ -1140,20 +1371,58 @@ fn timed_value<R: PlanRules>(
                 .zip(delays)
                 .map(|(step, delay)| step.with_delay(delay)),
         );
-        if !goal_holds(rules, states, &scheduled, &entry.monitors, &entry.scenarios)? {
+        if let Some((_, (cell, _))) = weighted {
+            if (0..rules.policy_count()).any(|policy| rules.timed_policy(policy)) {
+                let timed = rules.dense_timed_system().ok_or_else(bad)?;
+                let stamps =
+                    fsl_eval::automaton::plan_stamps(system, scheduled.iter().map(PlanStep::delay))
+                        .map_err(|original| stop_cause(original.into()))?;
+                let mut diverges = true;
+                for history in cell.support.iter().flatten() {
+                    if !history.tail_diverges(timed, &stamps).map_err(translate)? {
+                        diverges = false;
+                        break;
+                    }
+                }
+                if !diverges {
+                    continue;
+                }
+            }
+            for policy in 0..rules.policy_count() {
+                if rules.timed_policy(policy)
+                    && !rules
+                        .weighted_policy_accepts(policy, &cell.support, &scheduled)
+                        .map_err(stop_cause)?
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        if !goal_holds(
+            rules,
+            states,
+            &scheduled,
+            &entry.monitors,
+            scenarios,
+            weighted.is_some(),
+        )? {
             continue;
         }
-        let Some(value) = objective_value(rules, kind, states, &scheduled, &entry.scenarios)?
-        else {
+        let Some(value) = objective_value(rules, kind, states, &scheduled, scenarios)? else {
             continue;
         };
         let value = if minimizes_elapsed {
-            rules.objective_at_elapsed(&PlanView {
-                states,
-                steps: &scheduled,
-                scenarios: &entry.scenarios,
-                probability: None,
-            }, &elapsed).map_err(stop_cause)?
+            rules
+                .objective_at_elapsed(
+                    &PlanView {
+                        states,
+                        steps: &scheduled,
+                        scenarios,
+                        probability: None,
+                    },
+                    &elapsed,
+                )
+                .map_err(stop_cause)?
         } else {
             value
         };

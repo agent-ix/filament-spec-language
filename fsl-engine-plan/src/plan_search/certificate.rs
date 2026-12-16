@@ -141,6 +141,7 @@ pub struct Entry<S> {
     scenarios: Vec<super::PlanScenario>,
     monitors: Vec<Vec<u8>>,
     timed_cells: Vec<fsl_replay_base::plan_certificate_transport::TimedCertificateCell>,
+    weighted_clock_cell: Option<fsl_replay_base::plan_certificate_transport::TimedCertificateCell>,
     /// The entry that admitted this node and the step, for re-reading the
     /// node's representative prefix.
     parent: Option<(usize, S)>,
@@ -290,6 +291,7 @@ pub(crate) fn transport<R, O: PlanOperations<R>>(
                     .collect(),
                 monitors: entry.monitors,
                 timed_cells: entry.timed_cells,
+                weighted_clock_cell: entry.weighted_clock_cell,
                 parent: entry
                     .parent
                     .map(|(parent, transition)| (parent, step(transition))),
@@ -362,6 +364,7 @@ pub(crate) fn write<R, O: PlanOperations<R>>(
                     .copy_policy_states(search.rules, &node.key.monitors)
                     .map_err(|stop| search.ops.stop_cause(stop))?,
                 timed_cells: std::mem::take(&mut node.timed_cells),
+                weighted_clock_cell: node.weighted_evidence.take(),
                 parent: node
                     .parent
                     .as_ref()
