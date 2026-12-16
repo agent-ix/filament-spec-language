@@ -1315,12 +1315,10 @@ fn a_forall_clause_over_a_package_equals_the_source_report() {
     }
 }
 
-/// FR-1039-AC-18: a clause that reads the `reaches` operation, which the
-/// package carries no projection of, refuses typed and names the operation;
-/// the source route runs it.
+/// FR-1039-AC-18: package `reaches` preserves the source verdict and witness.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-18")]
-fn a_state_clause_reading_reaches_over_a_package_refuses_typed() {
+fn a_state_clause_reading_reaches_over_a_package_equals_the_source_report() {
     let directory = tempfile::tempdir().unwrap();
     let models = compile_graph(directory.path());
     let (from_source, from_package) = from_source_then_package(
@@ -1329,13 +1327,9 @@ fn a_state_clause_reading_reaches_over_a_package_refuses_typed() {
         json!({"clause": graph_clause("Forward", "a")}),
     );
     assert_eq!(from_source.0, 0, "{from_source:?}");
-    assert_eq!(from_package.0, 21, "{from_package:?}");
-    assert_eq!(
-        from_package.1["code"], "unknown_required_feature",
-        "{from_package:?}"
-    );
-    let message = from_package.1["message"].as_str().unwrap();
-    assert!(message.contains("filament.op.model.reaches"), "{message}");
+    assert_eq!(from_source.1["disposition"]["truth"], true);
+    assert_eq!(from_source.1["witness"]["deciding_element"]["object_identity"], "c");
+    assert_eq!(from_package, from_source);
 }
 /// FR-1039-AC-14: a `{file}` selection builds no model world and refuses.
 #[test]

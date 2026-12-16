@@ -119,7 +119,7 @@ profile v = "filament.model.complete/v1";
 model M = "test/workflows";
 predicate Good using v(q: Int[0,2]): Boolean { q >= 0 }
 function Connected using v(x: Integer, t: Text[0,4; nfc]): Boolean pure {
- x >= 0 and size(t) >= 0
+ x = 0 and size(t) >= 0
 }
 verify Release using v {
  check ready_step claim Good method model_based_test domain M::Node bound 4;
@@ -133,13 +133,20 @@ verify Release using v {
     let document = emitted_plan(root);
     let identity = document["nodes"][1]["claim"]["node"].clone();
     std::fs::remove_file(root.join("program.native")).unwrap();
-    let direct = run(
-        root,
-        true,
-        json!({"model_based_test":{"clause":identity,"seed":7,"max_cases":20,"max_value_bits":7}}),
-        &BTreeMap::new(),
-    );
-    assert_eq!(direct.0, 21);
+    let direct_request = json!({"model_based_test":{
+        "clause":identity,"seed":7,"max_cases":20,"max_value_bits":7}});
+    let control = run(root, true, direct_request.clone(), &BTreeMap::new());
+    assert_eq!(control.0, 10, "{control:?}");
+    assert!(control.1.get("model_based_test").is_some());
+    // Admit the handoff without the witness needed by Connected's equality.
+    let path = root.join("handoff/equality.json");
+    let mut equality: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(equality["applications"].as_array().unwrap().len(), 1);
+    equality["applications"] = json!([]);
+    equality["facts"] = json!([]);
+    std::fs::write(path, serde_json::to_vec(&equality).unwrap()).unwrap();
+    let direct = run(root, true, direct_request, &BTreeMap::new());
+    assert_eq!(direct.0, 21, "{direct:?}");
     assert_eq!(direct.1["code"], "unknown_required_feature");
     assert_eq!(direct.1["cause"], "unsupported-feature");
     let plan = run(
@@ -149,7 +156,7 @@ verify Release using v {
         "plan":"Release","seed":7,"max_value_bits":7}})),
         &BTreeMap::new(),
     );
-    assert_eq!(plan.0, 21);
+    assert_eq!(plan.0, 21, "{plan:?}");
     let dispositions = &plan.1["verification_plan"]["dispositions"];
     assert_eq!(dispositions["ready_step"]["status"], "tested");
     assert_eq!(dispositions["unsupported_step"]["status"], "unsupported");

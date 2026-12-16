@@ -18,7 +18,8 @@ Verify that a package-only `native-run/1` request runs from the package's
 own records, never discovers or compiles source, and refuses a package that
 cannot run with the code and locus stated. Explicit caller-selected rendering
 sources use the existing source-file intake and do not supply execution
-semantics. Scope: FR-1039-AC-1 to AC-13, FR-100-AC-23 and FR-026-AC-8.
+semantics. This case covers FR-1039-AC-1 through AC-13, FR-1039-AC-18,
+FR-100-AC-23 and FR-026-AC-8.
 
 ## Test Procedure
 
@@ -93,6 +94,14 @@ semantics. Scope: FR-1039-AC-1 to AC-13, FR-100-AC-23 and FR-026-AC-8.
     and `refinement_internals` conflicts independent of one another; also send
     malformed `libraries` and `refinement_internals` carriers as the existing
     request-shape controls.
+13. Use model `example/graph` with `Node.rank: Int[0,9]`, relationship `next`
+    to `Node` with multiplicity `[0,1]`, and population `nodes`. Supply the
+    complete current snapshot at handler `validate` with nodes `a`, `b`, and
+    `c` of ranks 0, 1, and 2 respectively and `next` edges `a -> b` and
+    `b -> c`. Under `filament.model.complete/v1`, run the `Forward` invariant
+    on `a`. Its body is `exists(n in M::nodes : n.rank = 2 and
+    reaches(self, n, next))`, where `M` selects `example/graph`. Remove the
+    program source and repeat over the compiled handoff.
 
 The carrier and resource cases for steps 8 and 9 are:
 
@@ -184,3 +193,5 @@ underscore spellings are unchanged; no `details.diagnostic` wrapper is added.
   the package-member refusal still wins over FR-100-AC-25's no-call message.
   `libraries` absent and `libraries: []` do not trigger this refusal.
   Malformed member carriers retain their existing request-shape refusals.
+- Step 13: both routes return exit 0 and the same decisive-witness report.
+  The `reaches` clause is true and its deciding object is `c`.
