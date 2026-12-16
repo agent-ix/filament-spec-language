@@ -803,6 +803,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         });
         let exchange_at = tracked.exchange_at.load(Ordering::SeqCst);
         let frame_bytes = tracked.frame_bytes.load(Ordering::SeqCst);
+        token.lock().unwrap().take();
         (result, exchange_at, frame_bytes)
     };
     let (healthy, exchange_at, frame_bytes) = run(1 << 40, None);

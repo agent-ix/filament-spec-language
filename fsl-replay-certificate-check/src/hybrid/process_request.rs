@@ -375,6 +375,7 @@ impl HybridProcessRequest {
     /// Compose and validate the existing FR-331 frame for one admitted
     /// package item through the original native allowance.
     #[doc(hidden)]
+    #[allow(clippy::too_many_arguments, reason = "The frame binds the exact package, selection, and caller resource owners.")]
     pub fn compose_selected(
         package: &[u8],
         context: &HybridProcessPackageContext,
@@ -416,6 +417,7 @@ impl HybridProcessRequest {
         }
         let bytes = validation.decode(&request.package)?;
         let admitted = validation.admit(&bytes, context)?;
+        check_request_header(&request)?;
         let [item] = request.items.as_slice() else {
             return Err(HybridProcessRequestRefusal::ClaimMismatch);
         };
@@ -565,6 +567,7 @@ impl HybridProcessRequest {
             read_deep_value(&package_bytes)
                 .map_err(|_| HybridProcessRequestRefusal::PackageRefused)?,
         );
+        check_request_header(&wire)?;
         let mut selected = Vec::with_capacity(wire.items.len());
         let mut admitted_items = Vec::with_capacity(wire.items.len());
         for (position, item) in wire.items.iter().enumerate() {
@@ -633,14 +636,17 @@ fn read_frame(
         .remove("request")
         .and_then(|request| serde_json::from_value(request).ok())
         .ok_or(HybridProcessRequestRefusal::MalformedRequest)?;
-    if manifest.is_empty()
-        || request.items.is_empty()
-        || request.deadline_ms == 0
-        || request.deadline_ms > MAX_SAFE_COUNT
-    {
+    if manifest.is_empty() {
         return Err(HybridProcessRequestRefusal::MalformedRequest);
     }
     Ok((request, manifest))
+}
+
+fn check_request_header(request: &ProcessRequestWire) -> Result<(), HybridProcessRequestRefusal> {
+    if request.items.is_empty() || request.deadline_ms == 0 || request.deadline_ms > MAX_SAFE_COUNT {
+        return Err(HybridProcessRequestRefusal::MalformedRequest);
+    }
+    Ok(())
 }
 
 fn decode_wire_package(text: &str) -> Result<Vec<u8>, HybridProcessRequestRefusal> {
