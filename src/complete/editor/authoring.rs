@@ -8,22 +8,28 @@ use fsl_cst::{CompleteDiagnostic, ParsedSource, SyntaxLimits};
 use fsl_foundation::{
     diagnostic::StageFailure, selection::ProfileCatalog, Phase, Setting, SettingLimits, Source,
 };
-use fsl_replay::spine::{DependencyInput, StateClauseExecutionPoints};
+use fsl_replay::spine::{DependencyInput, PreparedPositionInputs, StateClauseExecutionPoints};
 use fsl_replay::{CallerLimits, CompileRequest};
 use fsl_replay_base::limits::{AccountingLimits, CallerLimitsExt};
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 
 use super::{
-    AuthoringDocument, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentRequest,
-    DocumentResult, DocumentRevision, DocumentSnapshot, FormatResponse,
+    AuthoringDocument, DocumentAnswer, DocumentBinding, DocumentFailure, DocumentPositionRequest,
+    DocumentRequest, DocumentResult, DocumentRevision, DocumentSnapshot, FormatResponse,
+    PositionAnswer, PositionResult,
 };
 use crate::complete::{CompleteParser, SourceEdit};
 
 pub(super) struct Snapshot {
     pub source: Source,
     pub revision: DocumentRevision,
-    pub parsed: Result<ParsedSource, Box<CompleteDiagnostic>>,
+    parsed: SnapshotParse,
+}
+
+enum SnapshotParse {
+    Ordinary(Result<ParsedSource, Box<CompleteDiagnostic>>),
+    Prepared(Arc<PreparedPositionInputs>),
 }
 
 pub(super) struct CompilerInputs {
@@ -43,7 +49,21 @@ impl AuthoringDocument {
     /// Parsing failures remain with the snapshot for a bound request to report.
     #[implements("FSpec-FR-302-AC-1", "FSpec-FR-303-AC-3")]
     pub fn open(parser: Arc<CompleteParser>, source: Source, limits: SyntaxLimits) -> Self {
-        let parsed = parser.context.parse_source(source.clone(), limits);
+        let parsed = parse_snapshot(&parser, source.clone(), limits);
+        Self::with_snapshot(parser, source, SnapshotParse::Ordinary(parsed))
+    }
+
+    /// Open the exact command-prepared source and retain its original CST.
+    #[implements("FSpec-FR-302-AC-1", "FSpec-FR-303-AC-3")]
+    pub fn open_prepared(parser: Arc<CompleteParser>, inputs: Arc<PreparedPositionInputs>) -> Self {
+        Self::with_snapshot(
+            parser,
+            inputs.source().clone(),
+            SnapshotParse::Prepared(inputs),
+        )
+    }
+
+    fn with_snapshot(parser: Arc<CompleteParser>, source: Source, parsed: SnapshotParse) -> Self {
         Self {
             parser,
             current: Arc::new(Snapshot {
@@ -137,6 +157,50 @@ impl AuthoringDocument {
         }
     }
 
+    /// Seal a position in this exact source revision with its prepared inputs.
+    #[implements("FSpec-FR-303-AC-3", "FSpec-FR-303-AC-4", "FSpec-FR-303-AC-5")]
+    pub fn position_request(
+        &self,
+        inputs: Arc<PreparedPositionInputs>,
+        byte_offset: usize,
+    ) -> DocumentPositionRequest {
+        let source = &self.current.source;
+        let prepared = inputs.source();
+        let admission = (prepared.identity() != source.identity()
+            || prepared.path() != source.path()
+            || prepared.text() != source.text())
+        .then(|| {
+            fsl_cst::diagnostic::error_without_region(
+                source,
+                fsl_cst::CompleteCode::InvalidSourceMap,
+                fsl_cst::CompleteCause::Host(fsl_cst::HostCause::RequestRevision),
+                Phase::SourceMap,
+                "prepared position inputs do not name this source snapshot",
+            )
+        });
+        DocumentPositionRequest {
+            snapshot: Arc::clone(&self.current),
+            inputs,
+            byte_offset,
+            admission,
+        }
+    }
+
+    /// Publish an answer only when its private originating revision is current.
+    #[implements("FSpec-FR-303-AC-3", "FR-001-AC-12")]
+    pub fn receive_position<T>(&self, answer: PositionAnswer<T>) -> PositionResult<T> {
+        if answer.binding.revision != self.current.revision {
+            return PositionResult::Stale {
+                requested: answer.binding,
+                current: self.current.revision.clone(),
+            };
+        }
+        PositionResult::Current {
+            requested: answer.binding,
+            outcome: answer.outcome,
+        }
+    }
+
     /// Apply intentionally authored raw edits against a retained request's origin.
     /// The request need not have been processed or received.
     /// Computed format batches are accepted only by `apply_format`.
@@ -209,11 +273,20 @@ impl AuthoringDocument {
         catalog: &ProfileCatalog,
         limits: SyntaxLimits,
     ) -> Result<DocumentBinding, DocumentFailure> {
-        let parsed = self
-            .current
-            .parsed
-            .as_ref()
-            .map_err(|error| DocumentFailure::Cst(error.clone()))?;
+        let fallback;
+        let parsed = match &self.current.parsed {
+            SnapshotParse::Ordinary(parsed) => parsed
+                .as_ref()
+                .map_err(|error| DocumentFailure::Cst(error.clone()))?,
+            SnapshotParse::Prepared(inputs) => match inputs.syntax() {
+                Some(parsed) => parsed,
+                None => {
+                    fallback = parse_snapshot(&self.parser, self.current.source.clone(), limits)
+                        .map_err(DocumentFailure::Cst)?;
+                    &fallback
+                }
+            },
+        };
         super::validate_binding(parsed, expected, catalog).map_err(DocumentFailure::Cst)?;
         let parsed = crate::complete::apply_edits_with_catalog(
             &self.parser,
@@ -236,10 +309,25 @@ impl AuthoringDocument {
         self.current = Arc::new(Snapshot {
             source: parsed.source().clone(),
             revision,
-            parsed: Ok(parsed),
+            parsed: SnapshotParse::Ordinary(Ok(parsed)),
         });
         Ok(binding)
     }
+}
+
+fn parse_snapshot(
+    parser: &CompleteParser,
+    source: Source,
+    limits: SyntaxLimits,
+) -> Result<ParsedSource, Box<CompleteDiagnostic>> {
+    #[cfg(test)]
+    OWNER_PARSER_RUNS.with(|runs| runs.set(runs.get() + 1));
+    parser.context.parse_source(source, limits)
+}
+
+#[cfg(test)]
+thread_local! {
+    static OWNER_PARSER_RUNS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
 #[implements("FSpec-FR-303-AC-2")]
@@ -265,6 +353,8 @@ pub(super) fn parse(
     request: &DocumentRequest,
     source: &Source,
 ) -> Result<ParsedSource, DocumentFailure> {
+    #[cfg(test)]
+    OWNER_PARSER_RUNS.with(|runs| runs.set(runs.get() + 1));
     let result = request.parser.context.parse_with_cancel(
         source.identity().clone(),
         source.path(),
@@ -327,6 +417,70 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use fsl_replay::{CompileUnit, ReplayLimits, StageLimits};
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FSpec-TC-223", "FSpec-FR-303-AC-4")]
+    fn a_fresh_prepared_owner_performs_no_root_parse_and_checks_once() {
+        use fsl_command::command::{prepare_check_position, CheckExtensionInput, CheckInputs};
+        use std::collections::BTreeMap;
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("unsaved.native");
+        let extension = directory.path().join("retention.json");
+        let definition = serde_json::json!({
+            "grammar_schema": {"productions": [
+                {"keyword": "retention", "clauses": ["subject", "days"]}
+            ]},
+            "typed_node_schema": {"nodes": [
+                {"keyword": "retention", "node_kind": "retention", "clauses": [
+                    {"name": "subject", "type": "Text"},
+                    {"name": "days", "type": "Int[1, 3650]"}
+                ]}
+            ]}
+        });
+        let overlays =
+            BTreeMap::from([(extension.clone(), serde_json::to_vec(&definition).unwrap())]);
+        let inputs = CheckInputs {
+            extensions: vec![CheckExtensionInput {
+                authority: "agent-ix".into(),
+                identity: "ext.retention".into(),
+                file: extension,
+                depends_on: Vec::new(),
+                capabilities: Vec::new(),
+            }],
+            ..CheckInputs::default()
+        };
+        let source = "language \"ix:native\" edition \"1-draft\";\n\
+            profile p = \"filament.value.complete/v1\";\n\
+            profile r = \"ext.retention\";\n\
+            retention Audit { subject: \"audit\", days: 30 }\n\
+            function f using p(x: Boolean): Boolean pure { x }";
+        let cancel = Cancel::new();
+        fsl_replay::spine::POSITION_UNIT_FINISHES.with(|finishes| finishes.set(0));
+        let prepared = Arc::new(
+            prepare_check_position(&path, &inputs, source.as_bytes(), &overlays, &cancel).unwrap(),
+        );
+        assert!(prepared.syntax().unwrap().is_admissible());
+        assert_eq!(fsl_replay::spine::POSITION_UNIT_FINISHES.with(std::cell::Cell::get), 0);
+        OWNER_PARSER_RUNS.with(|runs| runs.set(0));
+        let owner = AuthoringDocument::open_prepared(
+            Arc::new(CompleteParser::new()),
+            Arc::clone(&prepared),
+        );
+        let request = owner.position_request(prepared, source.rfind('x').unwrap());
+        assert!(matches!(
+            owner.receive_position(super::super::navigate_document(&request)),
+            PositionResult::Current {
+                outcome: Ok(super::super::NavigationAnswer::Bound { .. }),
+                ..
+            }
+        ));
+        assert_eq!(OWNER_PARSER_RUNS.with(std::cell::Cell::get), 0);
+        assert_eq!(
+            fsl_replay::spine::POSITION_UNIT_FINISHES.with(std::cell::Cell::get),
+            1
+        );
+    }
 
     fn request(value: u8) -> (AuthoringDocument, DocumentRequest) {
         let text = format!("language \"ix:native\" edition \"1-draft\";profile p=\"filament.value.complete/v1\";function f using p():Integer pure{{{value}}}");

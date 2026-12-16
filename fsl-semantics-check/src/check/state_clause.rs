@@ -39,12 +39,12 @@ use super::lowering::{AdmittedModel, LoweredClause};
 use super::references::{body_objects, ModelReferences};
 use super::refusal::{CheckCause, KeyFault, SemanticCheckRefusal};
 use super::Scope;
+use crate::check::observations_of;
 use crate::family::{
     classify_domains, classify_extent, CheckContext, CheckOutcome, ClaimExtent, ClassifyFailure,
     FamilyContract, Requirements,
 };
 use crate::model::domain_package::DomainPackageRecord;
-use crate::check::observations_of;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::dispatch::DispatchTable;
@@ -586,12 +586,13 @@ pub(crate) fn population_of(
             )
         })
         .collect();
-    fsl_semantics_model::model::state::population_candidates(&tables, object, types)
-        .map(|candidate| {
-        candidate.map(|(member, ordinal, maximum)| {
-            filament_checked::construct::population_domain(member, ordinal, maximum)
-        })
-    })
+    fsl_semantics_model::model::state::population_candidates(&tables, object, types).map(
+        |candidate| {
+            candidate.map(|(member, ordinal, maximum)| {
+                filament_checked::construct::population_domain(member, ordinal, maximum)
+            })
+        },
+    )
 }
 
 /// Every population whose member type overlaps `object` by subtyping, in
@@ -741,6 +742,7 @@ impl FamilyContract for ProtocolClauseFamily {
             declarations,
             &mut cx.reborrow(declarations.scope),
             Some(named),
+            Some(&form.spans.body),
         )
         .map(Staged::new)
         .map_err(StageFailure::Refused)
@@ -795,7 +797,7 @@ pub(crate) fn check_clause(
     input: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, Scope>,
 ) -> Result<TypedStateClause, SemanticCheckRefusal> {
-    check_clause_in(form, input, cx, None)
+    check_clause_in(form, input, cx, None, None)
 }
 
 /// [`check_clause`] in a population position (FR-391) that names exactly
@@ -807,7 +809,7 @@ pub(crate) fn check_clause_named(
     cx: &mut CheckContext<'_, Scope>,
     named: super::check::NamedScope,
 ) -> Result<TypedStateClause, SemanticCheckRefusal> {
-    check_clause_in(form, input, cx, Some(named))
+    check_clause_in(form, input, cx, Some(named), None)
 }
 
 /// [`check_clause`] in a population position (FR-391) when `named` is
@@ -818,8 +820,9 @@ fn check_clause_in(
     input: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, Scope>,
     named: Option<super::check::NamedScope>,
+    authoring_spans: Option<&fsl_forms::ExpressionSpans>,
 ) -> Result<TypedStateClause, SemanticCheckRefusal> {
-    check_clause_typed(form, input, cx, named).map_err(|refusal| {
+    check_clause_typed(form, input, cx, named, authoring_spans).map_err(|refusal| {
         // FR-056-AC-43: a clause naming a parameter of its operation that has
         // no checked type reaches an untyped member, not a missing name.
         let CheckCause::MissingName(name) = refusal.cause.as_ref() else {
@@ -864,6 +867,7 @@ fn check_clause_typed(
     input: &ClauseDeclarations<'_>,
     cx: &mut CheckContext<'_, Scope>,
     named: Option<super::check::NamedScope>,
+    authoring_spans: Option<&fsl_forms::ExpressionSpans>,
 ) -> Result<TypedStateClause, SemanticCheckRefusal> {
     let location = input.location;
     let mut nodes = input.nodes_used;
@@ -879,6 +883,7 @@ fn check_clause_typed(
     .with_domain_owner(form.domain_owner)
     .with_cancel(input.cancel)
     .with_complete_value(form.complete_value)
+    .with_authoring_spans(authoring_spans)
     .with_context(cx.reborrow(input.scope));
     if let Some(named) = named.clone() {
         typer = typer.with_named_populations(named);

@@ -274,6 +274,14 @@ compile lifecycle's E4 entry; no layer below that entry supplies one, and
 fixtures state explicit values. The bound is a `u64` allowance, used as given,
 from zero through `u64::MAX`.
 
+For each checked authoring navigation or completion request (FR-003), the
+request's existing `OutputAdmission` uses the effective `emit.output_bytes`
+bound as its cumulative native materialization ceiling. The authoring
+operation charges reservations and initialization for its output, including
+intermediate facts retained to construct it, before performing the work.
+Those charges measure native output storage. The E4 emitter continues to
+count the canonical package bytes of its own emission.
+
 The independent `emit.use_location_work_units` and
 `emit.use_location_storage` settings bound construction of FR-531's
 consuming-use metadata and FR-621 graph-only identity indexes for one
@@ -732,6 +740,16 @@ into `OutputAdmissionLimits.work_units`. Each request's output owner starts
 its own cumulative work count at zero. A charge to that count leaves the
 evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 
+For a checked authoring request, checker observation and output projection
+share one output owner for work and native materialization. Use the effective
+`accounting.work_units` and `emit.output_bytes` supplied by the retained
+request, including zero. The original cancellation handle applies through
+projection. An output denial carries the original `OutputAdmissionFailure`
+and the zero-width query position in the request's admitted source, with no
+partial answer. It keeps the denial's bound, consumed and requested amounts,
+and names the setting and attempted cumulative count through the existing
+catalog projection.
+
 ## Behavior
 
 1. **The outcome names the setting.** When a stage or operation refuses a charge because
@@ -745,6 +763,7 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
    | Carrying type | Code | Settings |
    | --- | --- | --- |
    | `OutputAdmissionLimits.work_units` for output preparation and retention | `stage_limit_exceeded`/`work-budget-exceeded` | `accounting.work_units` |
+   | `OutputAdmissionLimits.output_bytes` for native authoring output materialization | `stage_limit_exceeded`/`output-bytes-exceeded` | `emit.output_bytes` |
    | `ModelNormalizationLimitsV1`, `PopulationAdmissionLimitsV1` (caller budgets) | `resource_exhausted`/`insufficient-next-charge` for a denied charge, a walk ceiling (`model.ancestor_steps`, `model.family_steps`, `admission.ancestor_steps`) being a denied one-edge charge (FR-082-AC-3, FR-083, FSpec FR-150-AC-11), wherever the ceiling is read, observation admission's re-run walks included | `model.*`, `admission.*` |
    | the format, intake and library resolution budgets | `resource_exhausted`/`input-bytes-exceeded`, `resource_exhausted`/`intake-limit-exceeded`, `resource_exhausted`/`insufficient-next-charge` | `format.output_bytes`, `intake.input_bytes`, `library.*` |
    | a stage's or reader's own limits type | `stage_limit_exceeded` | `s1.*`, `s3.*`, `environment.*`, `i2.*`, `replay.input_bytes`, `observation.*`, `dependency.*`, `identity.input_bytes`, `inspect.max_view_entries`, `render.output_bytes`, `emit.output_bytes`, `monitor.preparation_work_units`, `monitor.preparation_storage` |
@@ -1010,6 +1029,7 @@ evaluation meter unchanged. Behavior 1 governs a denial by the output owner.
 | FR-255-AC-69 | Given an admitted model with a population whose first member type must be checked for overlap, finite replay claim binding under `accounting.work_units=1` charges the population visit and refuses the first member inspection, naming `accounting.work_units`, bound 1 and attempted count 2. | Test |
 | FR-255-AC-70 | With one universe of at least three keys and `accounting.work_units=3`, finite replay model admission charges the universe and the first two keys. It refuses the third key before copying it, naming `accounting.work_units`, bound 3 and attempted count 4. | Test |
 | FR-255-AC-71 | An `analyze` request with a caller's `model_check.spill_memory_ceiling_bytes` applies it to every FR-126 exact state-key search. With a one-byte ceiling, the protocol `global-conformance` deadlock-freedom search in TC-721 step 15 and the temporal search in TC-3245 each stop as `incomplete` naming `spill_memory_bytes`, the setting and value 1. A value-validity item alongside a search runs unchanged without the option. With no search item, the request refuses before dispatch at stage `request`, exit 20, with `invalid-request` naming the setting. | Test (TC-721, TC-3245) |
+| FR-255-AC-72 | For checked navigation and completion on a document without imports, a control request with the default limits succeeds. A separate request with `accounting.work_units=0` stops at the first positive output work charge, and one with `emit.output_bytes=0` stops at the first positive native materialization charge. Each current answer carries the original typed output denial, bound and consumed count 0, the positive requested amount, and the exact request point. The catalog names the corresponding setting and attempted count. A stale receipt exposes no denial or applicable payload. | Test (TC-720) |
 
 ## Status
 

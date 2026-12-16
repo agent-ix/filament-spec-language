@@ -10,8 +10,10 @@ use crate::{
     CompleteCause, CompleteCode, CompleteDiagnostic, CstElement, CstToken, ParsedSource,
     Production, TokenClass, TokenKind,
 };
+use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::source::MAX_SOURCE_BYTES;
 use fsl_foundation::{Phase, Setting, SettingLimits, Span};
+use ix_trace_rs::implements;
 
 /// The default output-byte ceiling: 1 MiB, replaceable by the caller.
 pub const OUTPUT_BYTE_CEILING: usize = MAX_SOURCE_BYTES;
@@ -78,6 +80,13 @@ pub enum FormatRefusal {
     /// diagnostic, or a token span that is not a UTF-8 slice of the source
     /// (`runtime_invariant`).
     BrokenInvariant(Box<CompleteDiagnostic>),
+    /// The original caller's cancellation stopped formatting before publication.
+    Cancelled {
+        /// The cause recorded by the caller's handle.
+        cause: CancelCause,
+        /// The format-stage diagnostic for the stopped request.
+        diagnostic: Box<CompleteDiagnostic>,
+    },
 }
 
 impl FormatRefusal {
@@ -87,7 +96,8 @@ impl FormatRefusal {
             Self::RecoveringCst(diagnostic)
             | Self::DiagnosedSource(diagnostic)
             | Self::OutputBudgetExhausted(diagnostic)
-            | Self::BrokenInvariant(diagnostic) => diagnostic,
+            | Self::BrokenInvariant(diagnostic)
+            | Self::Cancelled { diagnostic, .. } => diagnostic,
         }
     }
 
@@ -102,7 +112,8 @@ impl FormatRefusal {
             Self::RecoveringCst(diagnostic)
             | Self::DiagnosedSource(diagnostic)
             | Self::OutputBudgetExhausted(diagnostic)
-            | Self::BrokenInvariant(diagnostic) => diagnostic,
+            | Self::BrokenInvariant(diagnostic)
+            | Self::Cancelled { diagnostic, .. } => diagnostic,
         }
     }
 }
@@ -139,47 +150,63 @@ pub fn format_with_limits(
     parsed: &ParsedSource,
     limits: FormatLimits,
 ) -> Result<String, FormatRefusal> {
+    format_with_limits_and_cancel(parsed, limits, &Cancel::new())
+}
+
+/// Format under the caller's typed limits and original cancellation handle.
+#[implements("FR-003-AC-17")]
+pub fn format_with_limits_and_cancel(
+    parsed: &ParsedSource,
+    limits: FormatLimits,
+    cancel: &Cancel,
+) -> Result<String, FormatRefusal> {
+    poll_format(parsed, cancel)?;
     admit(parsed)?;
     let mut output = Output {
         parsed,
         text: String::new(),
         limit: limits.output_bytes,
+        cancel,
     };
     // A `bound` declaration (FR-380) ends in `]`, which no other rule ends a
     // line at, so its end offset is taken from the CST.
-    let bound_ends: std::collections::BTreeSet<usize> = parsed
-        .cst()
-        .nodes()
-        .iter()
-        .filter(|node| node.production() == Production::PopulationBound)
-        .map(|node| node.span().end)
-        .collect();
+    let mut bound_ends = std::collections::BTreeSet::new();
     // A population bound's `[` is none of FR-003's unspaced brackets (type
     // bounds, indexes, collection values, intervals), so it keeps the space.
-    let bound_brackets: std::collections::BTreeSet<usize> = parsed
-        .cst()
-        .nodes()
-        .iter()
-        .filter(|node| node.production() == Production::PopulationBound)
-        .flat_map(|node| node.children().iter())
-        .filter_map(|child| match *child {
-            CstElement::Token(index) => parsed.cst().tokens().get(index),
-            CstElement::Node(_) => None,
-        })
-        .filter(|token| token.spelling() == b"[")
-        .map(|token| token.span().start)
-        .collect();
-    let tokens: Vec<_> = parsed
-        .cst()
-        .tokens()
-        .iter()
-        .filter(|token| token.class() != TokenClass::Whitespace)
-        .collect();
-    let generic_angles = generic_angles(&tokens);
+    let mut bound_brackets = std::collections::BTreeSet::new();
+    for node in parsed.cst().nodes() {
+        poll_format(parsed, cancel)?;
+        if node.production() != Production::PopulationBound {
+            continue;
+        }
+        bound_ends.insert(node.span().end);
+        for child in node.children() {
+            poll_format(parsed, cancel)?;
+            if let CstElement::Token(index) = child {
+                if let Some(token) = parsed
+                    .cst()
+                    .tokens()
+                    .get(*index)
+                    .filter(|token| token.spelling() == b"[")
+                {
+                    bound_brackets.insert(token.span().start);
+                }
+            }
+        }
+    }
+    let mut tokens = Vec::new();
+    for token in parsed.cst().tokens() {
+        poll_format(parsed, cancel)?;
+        if token.class() != TokenClass::Whitespace {
+            tokens.push(token);
+        }
+    }
+    let generic_angles = generic_angles(&tokens, || poll_format(parsed, cancel))?;
     let mut indent = 0_usize;
     let mut previous: Option<&CstToken> = None;
     let mut square_depth = 0_usize;
     for (index, token) in tokens.iter().copied().enumerate() {
+        poll_format(parsed, cancel)?;
         let span = token.span();
         let text = output.token_text(token)?;
         if token.class() == TokenClass::Comment {
@@ -256,7 +283,25 @@ pub fn format_with_limits(
         let end = parsed.source().text().len();
         output.push("\n", Span { start: end, end })?;
     }
+    poll_format(parsed, cancel)?;
     Ok(output.text)
+}
+
+fn poll_format(parsed: &ParsedSource, cancel: &Cancel) -> Result<(), FormatRefusal> {
+    let _ = cancel.poll();
+    if let Some(cause) = cancel.cause() {
+        return Err(FormatRefusal::Cancelled {
+            cause,
+            diagnostic: crate::diagnostic::error_without_region(
+                parsed.source(),
+                CompleteCode::Cancelled,
+                CompleteCause::CallerCancelled,
+                Phase::Format,
+                "formatting was cancelled",
+            ),
+        });
+    }
+    Ok(())
 }
 
 /// Admit only an unrecovered, diagnostic-free parse (FR-003 Behavior).
@@ -412,10 +457,14 @@ fn is_call_parenthesis(previous: &CstToken) -> bool {
     )
 }
 
-fn generic_angles(tokens: &[&CstToken]) -> Vec<bool> {
+fn generic_angles(
+    tokens: &[&CstToken],
+    mut poll: impl FnMut() -> Result<(), FormatRefusal>,
+) -> Result<Vec<bool>, FormatRefusal> {
     let mut generic = vec![false; tokens.len()];
     let mut depth = 0_usize;
     for (index, token) in tokens.iter().enumerate() {
+        poll()?;
         match token.spelling() {
             b"<" if depth > 0
                 || index > 0
@@ -449,7 +498,7 @@ fn generic_angles(tokens: &[&CstToken]) -> Vec<bool> {
             _ => {}
         }
     }
-    generic
+    Ok(generic)
 }
 
 /// The output under construction and its inclusive byte ceiling.
@@ -457,6 +506,7 @@ struct Output<'a> {
     parsed: &'a ParsedSource,
     text: String,
     limit: usize,
+    cancel: &'a Cancel,
 }
 
 impl<'a> Output<'a> {
@@ -478,6 +528,7 @@ impl<'a> Output<'a> {
     }
 
     fn push(&mut self, value: &str, span: Span) -> Result<(), FormatRefusal> {
+        poll_format(self.parsed, self.cancel)?;
         if self
             .text
             .len()
@@ -542,6 +593,48 @@ mod tests {
             crate::SyntaxLimits::default(),
         )
         .expect("the source reads")
+    }
+
+    #[test]
+    #[trace("TC-404", "FR-003-AC-17")]
+    fn formatting_uses_the_original_cancellation_handle() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        use std::sync::{Arc, OnceLock};
+
+        let parsed = parse("language \"ix:native\" edition \"1-draft\"; profile v=\"filament.value.complete/v1\"; function f using v(): Boolean pure { true }");
+        assert!(parsed.is_admissible());
+        let limits = FormatLimits::default();
+        let live = Cancel::new();
+        assert_eq!(
+            format_with_limits(&parsed, limits),
+            format_with_limits_and_cancel(&parsed, limits, &live)
+        );
+        live.cancel(CancelCause::Requested);
+        assert!(matches!(
+            format_with_limits_and_cancel(&parsed, limits, &live),
+            Err(FormatRefusal::Cancelled { cause: CancelCause::Requested, diagnostic })
+              if diagnostic.code == CompleteCode::Cancelled
+        ));
+
+        let slot = Arc::new(OnceLock::<Cancel>::new());
+        let owner = Arc::downgrade(&slot);
+        let polls = AtomicUsize::new(0);
+        let cancel = Cancel::observing(move || {
+            if polls.fetch_add(1, Ordering::Relaxed) == 10 {
+                owner
+                    .upgrade()
+                    .unwrap()
+                    .get()
+                    .unwrap()
+                    .cancel(CancelCause::Deadline);
+            }
+        });
+        slot.set(cancel.clone()).unwrap();
+        assert!(matches!(
+            format_with_limits_and_cancel(&parsed, limits, &cancel),
+            Err(FormatRefusal::Cancelled { cause: CancelCause::Deadline, diagnostic })
+              if diagnostic.code == CompleteCode::Cancelled
+        ));
     }
 
     fn significant(parsed: &ParsedSource) -> Vec<(TokenClass, Vec<u8>)> {
