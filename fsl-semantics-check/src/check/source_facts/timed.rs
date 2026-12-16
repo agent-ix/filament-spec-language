@@ -34,21 +34,28 @@ pub enum TimedSite {
     /// A form read from source, located by byte span.
     Source(Span),
     /// A clock constraint and the authored literals selecting its slots.
-    SourceWithSelectors {
-        /// The constraint's source span.
-        span: Span,
-        /// The selectors' original source spans, in path order.
-        selectors: Vec<Span>,
-    },
+    SourceWithSelectors(Box<SelectedClockSource>),
     /// A form read from an admitted package, located by its checked node.
     PackageOrigin(NodeKey),
 }
 
+/// The authored spans of a constraint and its literal clock selectors.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SelectedClockSource {
+    span: Span,
+    selectors: Vec<Span>,
+}
+
 impl TimedSite {
+    pub(crate) fn source_with_selectors(span: Span, selectors: Vec<Span>) -> Self {
+        Self::SourceWithSelectors(Box::new(SelectedClockSource { span, selectors }))
+    }
+
     /// The source location when the form originated in source.
     pub const fn source_span(&self) -> Option<Span> {
         match self {
-            Self::Source(span) | Self::SourceWithSelectors { span, .. } => Some(*span),
+            Self::Source(span) => Some(*span),
+            Self::SourceWithSelectors(source) => Some(source.span),
             Self::PackageOrigin(_) => None,
         }
     }
@@ -56,7 +63,7 @@ impl TimedSite {
     /// The authored source location of each positional selector.
     pub(crate) fn selector_spans(&self) -> &[Span] {
         match self {
-            Self::SourceWithSelectors { selectors, .. } => selectors,
+            Self::SourceWithSelectors(source) => &source.selectors,
             _ => &[],
         }
     }

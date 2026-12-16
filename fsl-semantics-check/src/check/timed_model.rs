@@ -2547,7 +2547,7 @@ fn clock_atom(
             binding: None,
             op,
             bound,
-            site: TimedSite::SourceWithSelectors { span, selectors },
+            site: TimedSite::source_with_selectors(span, selectors),
             parameter: None,
         };
         let negative = clock_op_negated(op)
@@ -4079,10 +4079,10 @@ fn time_invariant(
                     (
                         clock,
                         proved_read_slots(&form.guard, &slots).map_err(timed)?,
-                        TimedSite::SourceWithSelectors {
-                            span: bound.span,
-                            selectors: slots.iter().map(|slot| slot.span).collect(),
-                        },
+                        TimedSite::source_with_selectors(
+                            bound.span,
+                            slots.iter().map(|slot| slot.span).collect(),
+                        ),
                     )
                 } else {
                     let clock = clocks
