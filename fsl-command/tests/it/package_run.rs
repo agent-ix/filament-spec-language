@@ -1947,6 +1947,13 @@ fn add_config_version_contract(
                     .iter_mut()
                     .find(|operation| operation["name"] == "attemptUpdate")
                 {
+                    let query = ensures.contains(&"self.probe()").then(|| {
+                        let mut query = operation.clone();
+                        query["identity"] = json!(format!("{owner}/probe"));
+                        query["name"] = json!("probe");
+                        query["frame"] = json!({"modifies": [], "creates": [], "deletes": []});
+                        query
+                    });
                     let mut clauses = Vec::new();
                     for (list, texts) in [("pre", requires), ("post", ensures)] {
                         let mut references = Vec::new();
@@ -1962,6 +1969,7 @@ fn add_config_version_contract(
                         }
                         operation[list] = json!(references);
                     }
+                    operations.extend(query);
                     row.insert("clauses".into(), json!(clauses));
                     return true;
                 }
@@ -1981,7 +1989,7 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
         ("self.versionNumber > 5", "false", json!({}), 10, "violation"),
         ("self.versionNumber < 5", "self.versionNumber = pre(self.versionNumber)", json!({}), 10, "violation"),
         ("self.versionNumber < 5", "pre(self.versionNumber) < self.versionNumber", json!({}), 0, "success"),
-        ("true", "q(self.versionNumber - 3) = 0", json!({}), 10, "undefined"),
+        ("true", "self.probe()", json!({}), 10, "undefined"),
         ("true", "convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1", json!({"integer_bits": 0}), 22, "incomplete"),
     ] {
         let directory = tempfile::tempdir().unwrap();
@@ -1989,12 +1997,19 @@ fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() 
             let mut document = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
             assert!(add_config_version_contract(&mut document, &[requires], &[ensures]));
             std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
-            use std::io::Write as _;
-            let mut program = std::fs::OpenOptions::new()
-                .append(true)
-                .open(path.with_file_name("program.fsl"))
+            if category == "undefined" {
+                use std::io::Write as _;
+                let mut program = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(path.with_file_name("program.fsl"))
+                    .unwrap();
+                writeln!(
+                    program,
+                    "body CheckProbe using v on Config::ConfigVersion::probe() {{ true }}\n\
+                     pre RejectProbe using v on Config::ConfigVersion::probe {{ false }}"
+                )
                 .unwrap();
-            writeln!(program, "function q using v(x: Integer): Integer pure {{ 6 mod x }}").unwrap();
+            }
         });
         let clause = json!({"selection": {"frame": {
             "operation": "Config::ConfigVersion::attemptUpdate", "invocation": "call"}},
@@ -2148,8 +2163,8 @@ fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
         record Point { x: Int[0, 9]; note: Boolean?; }\n\
-        record Result { point: Point; path: Sequence<Point>[0, 3]; }\n\
-        function start using v(): Result pure { Result { point: Point { x: 1, note: true }, path: sequence[Point { x: 2 }] } }\n";
+        record Result { point: Point; points: Sequence<Point>[0, 3]; }\n\
+        function start using v(): Result pure { Result { point: Point { x: 1, note: true }, points: sequence[Point { x: 2 }] } }\n";
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     let (exit, mut source_answer) = run(
         directory.path(),
@@ -2171,7 +2186,7 @@ fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
     let answer = &package_answer["outcome"]["value"];
     let fields = answer["fields"].as_array().expect("record fields");
     let point = &fields.iter().find(|field| field["name"] == "point").unwrap()["value"];
-    let path = &fields.iter().find(|field| field["name"] == "path").unwrap()["value"];
+    let path = &fields.iter().find(|field| field["name"] == "points").unwrap()["value"];
     assert_eq!(point["type"], "record", "{answer}");
     assert_eq!(path["type"], "sequence", "{answer}");
     assert_eq!(

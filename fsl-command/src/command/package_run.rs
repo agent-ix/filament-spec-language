@@ -349,7 +349,12 @@ pub(super) fn prepare(
             "source_package is only selected with package export",
         ));
     }
-    if request.clause.is_some() && package.file.is_some() {
+    if package.file.is_some()
+        && request
+            .clause
+            .as_ref()
+            .is_some_and(|clause| clause.selection.frame.is_none())
+    {
         return Err(RunCause::RequiresDirectory {
             member: "clause".to_owned(),
         });
@@ -469,11 +474,6 @@ fn prepare_clause(
             "clause",
             "tl_lowering, call and clause are mutually exclusive",
         ));
-    }
-    if package.file.is_some() && clause.selection.frame.is_none() {
-        return Err(RunCause::RequiresDirectory {
-            member: "clause".to_owned(),
-        });
     }
     let not_read = |member: &str| {
         invalid(
