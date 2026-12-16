@@ -358,6 +358,7 @@ impl<E: std::fmt::Debug> PlanSearchError<E> {
 struct KeyStorageDisplay<'a>(&'a filament_exact::IdentityCopyError<std::convert::Infallible>);
 
 impl std::fmt::Display for KeyStorageDisplay<'_> {
+    #[implements("FR-1012-AC-19")]
     fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         use filament_exact::IdentityCopyError;
 
