@@ -7654,17 +7654,12 @@ pub fn emit_timed_models(
             if CheckedNodeTag::from_wire(&node.node_tag) != Some(CheckedNodeTag::TimedModel) {
                 return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
             }
-            // Equal declarations share one node (FR-322), so each model
-            // writes its copy; a repeat is accepted only when it equals the
-            // node already held.
             match timed.entry(node.node_id.clone()) {
                 std::collections::btree_map::Entry::Vacant(slot) => {
                     slot.insert(node);
                 }
                 std::collections::btree_map::Entry::Occupied(held) => {
-                    if *held.get() != node {
-                        return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
-                    }
+                    timed_model::check_repeated_node(held.get(), &node)?;
                 }
             }
         }
@@ -9570,6 +9565,7 @@ fn write_time_source(
     for node in timed_model::write_nodes(&model).map_err(|error| {
         fsl_package_base::EmitRefusal::TimedModelWriterInvariant(error.invariant())
     })? {
+        // The first timed pass already wrote and checked the declared roots.
         // A clock place is S3's node, emitted with the graph.
         let key = admitted_key(keys, &node.node_id)?;
         if existing_node_ids.contains(&key) {
