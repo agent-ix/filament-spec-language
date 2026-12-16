@@ -1496,7 +1496,7 @@ fn prepare_recording_counterexample<M: fsl_eval::simulation::protocol::MemoryMod
 /// Preserve the original post-raw lifecycle refusal and its original document
 /// association using only storage admitted before the native prefix.
 #[implements("FR-990-AC-20", "FR-895-AC-57", "FR-895-AC-58")]
-fn recording_evidence_terminal<A>(
+fn recording_evidence_terminal<A: std::fmt::Debug>(
     index: fsl_foundation::RequestIndex,
     refusal: &super::recording::RecordingRefusal,
     mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
@@ -1554,7 +1554,7 @@ fn recording_evidence_terminal<A>(
 /// The original typed error remains on the immutable assessment; it is never
 /// cloned, replaced by a manufactured ReferenceOutputError, or string-parsed.
 #[implements("FR-990-AC-20", "FR-895-AC-57")]
-fn recording_native_stop_terminal<A>(
+fn recording_native_stop_terminal<A: std::fmt::Debug>(
     index: fsl_foundation::RequestIndex,
     failure: &fsl_replay::NativeProtocolPrefixRefusal,
     mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
@@ -1729,7 +1729,7 @@ fn recording_native_stop_terminal<A>(
 /// Settle an original post-admission owner refusal without cloning its source
 /// or creating an owned detail map after the original admission denied.
 #[implements("FR-990-AC-20", "FR-895-AC-57", "FR-895-AC-58")]
-fn recording_owner_refusal_terminal<A>(
+fn recording_owner_refusal_terminal<A: std::fmt::Debug>(
     index: fsl_foundation::RequestIndex,
     refusal: &super::recording::RecordingRefusal,
     mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
@@ -1781,7 +1781,7 @@ fn recording_owner_refusal_terminal<A>(
 }
 
 #[implements("FSpec-FR-737-AC-10", "FSpec-FR-737-AC-12", "FR-990-AC-20")]
-fn recording_incomplete_input_with_diagnostic<A>(
+fn recording_incomplete_input_with_diagnostic<A: std::fmt::Debug>(
     index: fsl_foundation::RequestIndex,
     mut prepared: fsl_replay::outcome::RecordingDiagnosticStorage,
 ) -> fsl_replay_base::proof_result::TerminalStorage<A> {
