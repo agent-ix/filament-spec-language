@@ -9,7 +9,6 @@
 
 use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_engine_kernel::engine_kernel::document_selection::DocumentSelection;
 use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
@@ -33,6 +32,7 @@ use fsl_replay_base::outcome::counterexample::ProtocolWire;
 use fsl_replay_base::shared_wire::{
     join_pointer, protocol_send_record_wire, protocol_transition_wire, StateLocus, WireDefectKind,
 };
+pub use fsl_replay_engine::protocol_analysis::recording_input::RequiredClause;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -147,7 +147,8 @@ use cancellation_probe::{visit, Event};
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub mod package_selection_probe {
-    use super::{OccurrenceKey, RequiredClause};
+    use super::RequiredClause;
+    use filament_semantic_value::provenance::OccurrenceKey;
     use std::cell::RefCell;
 
     thread_local! {
@@ -668,26 +669,12 @@ struct Formula<'c, 'a> {
     max_candidates: u64,
 }
 
-/// One required clause from the selected intake, evaluated by the shared
-/// temporal engine with that intake's admitted expression letters.
-pub enum RequiredClause<'a> {
-    /// A clause retained by the original checked-source intake.
-    Source(&'a CheckedTemporalClauseNode),
-    /// A clause and its consuming occurrence read from admitted package facts.
-    Package {
-        /// The admitted temporal clause evaluated by the shared engine.
-        clause: Box<filament_checked::model::temporal::CheckedTemporalClause>,
-        /// The package occurrence whose expression letters this clause consumes.
-        occurrence: OccurrenceKey,
-    },
-}
-
-impl RequiredClause<'_> {
-    fn clause(&self) -> &filament_checked::model::temporal::CheckedTemporalClause {
-        match self {
-            Self::Source(node) => node.clause(),
-            Self::Package { clause, .. } => clause,
-        }
+fn required_clause<'a>(
+    node: &'a RequiredClause<'_>,
+) -> &'a filament_checked::model::temporal::CheckedTemporalClause {
+    match node {
+        RequiredClause::Source(node) => node.clause(),
+        RequiredClause::Package { clause, .. } => clause,
     }
 }
 
@@ -743,7 +730,7 @@ fn read_clause<A: FiniteReplayEvaluator, M: MemoryModel>(
         }
     }
     .map_err(ReplayFault::letters)?;
-    let evaluator_clause = node.clause();
+    let evaluator_clause = required_clause(node);
     let evaluated = A::evaluate(system, payload, evaluator_clause, &letters, ledger)
         .map_err(ReplayFault::policy)?;
     poll(ledger)?;
@@ -767,7 +754,7 @@ fn fairness_of<M: MemoryModel, S>(
     system: &ProtocolSystem<'_, M>,
     node: &RequiredClause<'_>,
 ) -> Result<Vec<ProtocolFairness>, ReplayFault<S>> {
-    let evaluator_clause = node.clause();
+    let evaluator_clause = required_clause(node);
     let protocol_fairness = evaluator_clause.protocol_fairness();
     system
         .fairness_set_with_targets(evaluator_clause.fairness(), protocol_fairness)
@@ -1446,31 +1433,18 @@ impl<'a> PackageFiniteReplay<'a, '_> {
         }
     }
 
-    #[implements("FR-941-AC-4", "FR-941-AC-7", "FR-850-AC-2", "FR-850-AC-17")]
     fn required<S>(
         input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
         form: &fsl_package::protocol_view::ProtocolExecutionView<'a>,
     ) -> Result<Vec<RequiredClause<'a>>, ReplayFault<S>> {
-        use super::required_clause::{package_required_clauses, RequiredRefusal, RequirementOrder};
-        let required = package_required_clauses(input, form, RequirementOrder::Canonical)
-            .map_err(|refusal| match refusal {
-                RequiredRefusal::Broken => ReplayFault::Broken,
-                RequiredRefusal::Unavailable(error) => ReplayFault::RequirementProvenance(error),
-                RequiredRefusal::AmbiguousOwner => ReplayFault::AmbiguousRequirementOwner,
-                RequiredRefusal::Native(error) => ReplayFault::RequirementPreparation(error),
-                RequiredRefusal::Form(form) => ReplayFault::PackageClause(form),
-            })?;
-        let mut clauses = Vec::new();
-        clauses.try_reserve_exact(required.len()).map_err(|_| {
-            ReplayFault::RequirementPreparation(super::recording::recording_value_allocation(
-                required.len().saturating_mul(core::mem::size_of::<RequiredClause<'_>>()),
-            ))
-        })?;
-        clauses.extend(required.into_iter().map(|required| RequiredClause::Package {
-            clause: required.clause,
-            occurrence: required.occurrence,
-        }));
-        Ok(clauses)
+        use super::recording_input::{package_replay_required_clauses, RequiredRefusal};
+        package_replay_required_clauses(input, form).map_err(|refusal| match refusal {
+            RequiredRefusal::Broken => ReplayFault::Broken,
+            RequiredRefusal::Unavailable(error) => ReplayFault::RequirementProvenance(error),
+            RequiredRefusal::AmbiguousOwner => ReplayFault::AmbiguousRequirementOwner,
+            RequiredRefusal::Native(error) => ReplayFault::RequirementPreparation(error),
+            RequiredRefusal::Form(form) => ReplayFault::PackageClause(form),
+        })
     }
 }
 

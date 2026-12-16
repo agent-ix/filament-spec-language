@@ -109,6 +109,21 @@ pub(in crate::check) fn check(
         .iter()
         .map(|function| (function.name.clone(), function.kind()))
         .collect();
+    if let Some(query) = &environment.scope.authoring {
+        query.with_state(|state| {
+            for (index, (_, kind)) in function_kinds.iter().enumerate() {
+                if !state.charge(1, 0) {
+                    break;
+                }
+                if *kind == fsl_forms::DeclarationKind::Predicate {
+                    if !state.charge(0, std::mem::size_of::<usize>()) {
+                        break;
+                    }
+                    state.predicates.insert(index);
+                }
+            }
+        });
+    }
     // FR-447: the bodies a hybrid term's calls are validated against,
     // kept before the function loop consumes the declarations.
     let hybrid_bodies: Vec<fsl_forms::Expression> =
@@ -382,6 +397,9 @@ fn seal_unions(
     }
     if let Err(refusal) = environment.scope.seal_unions(&nodes) {
         return Err(vec![refusal]);
+    }
+    if let Some(query) = &environment.scope.authoring {
+        query.seal_unions(&nodes);
     }
     Ok(())
 }

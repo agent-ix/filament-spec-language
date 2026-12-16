@@ -518,14 +518,40 @@ pub fn settle_hybrid_candidates(
 /// What settling a provider's result produced: the terminal value and, when
 /// FR-450's exact replay reproduced the reported trace, the item's
 /// counterexample (one `counterexamples` entry).
+///
+/// ```compile_fail,E0616
+/// use fsl_replay_certificate_check::hybrid::HybridSettlement;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn replace(mut result: HybridSettlement) { result.value = TerminalValue::Refuted; }
+/// ```
+///
+/// ```compile_fail,E0451
+/// use fsl_replay_certificate_check::hybrid::HybridSettlement;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied() -> HybridSettlement {
+///     HybridSettlement { value: TerminalValue::Refuted, counterexample: None, certificate: None }
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_certificate_check::hybrid::HybridSettlement;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe(result: &HybridSettlement) -> &TerminalValue { result.value() }
+/// ```
 #[derive(Debug)]
 pub struct HybridSettlement {
     /// The terminal value.
-    pub value: TerminalValue,
+    pub(crate) value: TerminalValue,
     /// The reproduced trace; `Some` exactly when `value` is `Refuted`.
-    pub counterexample: Option<HybridCounterexample>,
+    pub(crate) counterexample: Option<HybridCounterexample>,
     /// The provider's certificate and what the core did with it (FR-621).
-    pub certificate: Option<CertificateRecord>,
+    pub(crate) certificate: Option<CertificateRecord>,
 }
 
 /// The FR-621 `certificate.checker` spelling of FR-751's hybrid certificate
@@ -636,6 +662,64 @@ fn work_stop(meter: &HybridReplayMeter) -> TerminalValue {
 }
 
 impl HybridSettlement {
+    /// The unchanged native settlement observation.
+    #[implements("FR-289-AC-3")]
+    pub fn value(&self) -> &TerminalValue {
+        &self.value
+    }
+
+    /// The counterexample established by the native replay or witness check.
+    #[implements("FR-289-AC-3")]
+    pub fn counterexample(&self) -> Option<&HybridCounterexample> {
+        self.counterexample.as_ref()
+    }
+
+    /// The original provider certificate and native check outcome.
+    #[implements("FR-289-AC-3")]
+    pub fn certificate(&self) -> Option<&CertificateRecord> {
+        self.certificate.as_ref()
+    }
+
+    /// Give up the closed result as observations. These parts cannot mint a
+    /// terminal record; native issuance accepts only the original request.
+    #[implements("FR-289-AC-3")]
+    pub fn into_observations(
+        self,
+    ) -> (
+        TerminalValue,
+        Option<HybridCounterexample>,
+        Option<CertificateRecord>,
+    ) {
+        (self.value, self.counterexample, self.certificate)
+    }
+
+    /// Apply the existing registered-provider trust phase before retention.
+    /// A shared uncertified proof returns the SAME result unchanged.
+    #[implements("FR-290-AC-22")]
+    pub fn for_provider_party(mut self, party: fsl_route::ProviderParty) -> Result<Self, Self> {
+        if party == fsl_route::ProviderParty::ThirdParty {
+            if matches!(&self.value, TerminalValue::Shared(_))
+                && matches!(
+                    self.value.native_value(),
+                    TerminalValue::Proved {
+                        certification: Certification::Uncertified,
+                        ..
+                    }
+                )
+            {
+                return Err(self);
+            }
+            if let TerminalValue::Proved {
+                certification: certification @ Certification::Uncertified,
+                ..
+            } = &mut self.value
+            {
+                *certification = Certification::Trusted;
+            }
+        }
+        Ok(self)
+    }
+
     fn without_counterexample(value: TerminalValue) -> Self {
         Self {
             value,
@@ -1122,6 +1206,71 @@ mod tests {
     use super::*;
     use filament_exact::Integer;
     use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-290-AC-18", "FR-290-AC-22")]
+    fn registered_party_preserves_native_hybrid_trust_and_original_shared_phase() {
+        use fsl_route::ProviderParty::{FirstParty, ThirdParty};
+        let proof = |certification| TerminalValue::Proved {
+            basis: ProofBasis::InductiveSolver {
+                method: SolverMethod::InductiveEnclosure,
+            },
+            certification,
+        };
+        let result = |value| HybridSettlement::without_counterexample(value);
+        let first = result(proof(Certification::Uncertified))
+            .for_provider_party(FirstParty)
+            .unwrap();
+        assert_eq!(
+            first.value().certification(),
+            Some(Certification::Uncertified)
+        );
+        let third = result(proof(Certification::Uncertified))
+            .for_provider_party(ThirdParty)
+            .unwrap();
+        assert_eq!(third.value().certification(), Some(Certification::Trusted));
+        assert!(matches!(
+            third.value(),
+            TerminalValue::Proved {
+                certification: Certification::Trusted,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            }
+        ));
+        let certified = result(proof(Certification::Certified))
+            .for_provider_party(ThirdParty)
+            .unwrap();
+        assert_eq!(
+            certified.value().certification(),
+            Some(Certification::Certified)
+        );
+        assert!(matches!(
+            result(TerminalValue::Refuted)
+                .for_provider_party(ThirdParty)
+                .unwrap()
+                .value(),
+            TerminalValue::Refuted
+        ));
+        let original = std::sync::Arc::new(proof(Certification::Uncertified));
+        let returned = result(TerminalValue::Shared(std::sync::Arc::clone(&original)))
+            .for_provider_party(ThirdParty)
+            .expect_err("the original phase precedes shared retention");
+        let TerminalValue::Shared(source) = returned.value() else {
+            panic!("original source retained")
+        };
+        assert!(std::sync::Arc::ptr_eq(source, &original));
+        assert_eq!(source.certification(), Some(Certification::Uncertified));
+        assert!(matches!(
+            source.native_value(),
+            TerminalValue::Proved {
+                certification: Certification::Uncertified,
+                basis: ProofBasis::InductiveSolver {
+                    method: SolverMethod::InductiveEnclosure
+                }
+            }
+        ));
+    }
 
     fn horizon(seconds: u64) -> SolverHorizon {
         SolverHorizon::new(Rational::from_integer(Integer::from(seconds))).expect("non-negative")

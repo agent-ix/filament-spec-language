@@ -380,7 +380,8 @@ pub(crate) fn lower_atom<'a>(
     slots: &AtomSlots,
     (parameters, traces): (&[&str], &[&str]),
     first_trace: &dyn Fn(&str) -> Option<usize>,
-    (expression, locate): (&Expression, Locate<'_>),
+    (expression, spans, locate): (&Expression, &'a ExpressionSpans, Locate<'_>),
+    authoring: Option<(&super::super::AuthoringObservation, &Location)>,
 ) -> Result<AtomCondition, Refused> {
     let refused = |refusal: SemanticCheckRefusal| Refused {
         span: locate(&refusal.location),
@@ -410,6 +411,9 @@ pub(crate) fn lower_atom<'a>(
                     .copied()
             });
         if let Some(trace) = chosen {
+            if let Some((query, claim)) = authoring {
+                query.hyper_parameter_use(claim, &name.name, name.span);
+            }
             let spelled = atom_slot_name(&name.name, trace);
             name.segments = vec![spelled.clone()].into();
             name.name = spelled;
@@ -432,7 +436,8 @@ pub(crate) fn lower_atom<'a>(
         },
         location,
     )
-    .map_err(refused)?;
+    .map_err(refused)?
+    .with_authoring_spans(Some(spans));
     let body = typer
         .infer(&respelled, Some(&ValueType::Boolean), location)
         .map_err(refused)?;

@@ -285,11 +285,12 @@ fn replay(root: &DependencyArtifact, dependencies: &[DependencyArtifact]) -> Rep
         },
         &subject,
         None,
+        None,
         fsl_replay::GraphReplayControls {
             reference_budget: None,
             identity: filament_semantic_value::identity_limits::IdentityLimits {
-            input_bytes: 1 << 20,
-        },
+                input_bytes: 1 << 20,
+            },
             replay_limits: ReplayLimits::default(),
             cancel: &filament_exact::Cancel::new(),
         },

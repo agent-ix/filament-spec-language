@@ -1152,6 +1152,10 @@ impl IeeeIntrinsic {
 }
 
 impl<'a> Application<'a> {
+    pub(crate) fn is_intrinsic(name: &str) -> bool {
+        IeeeIntrinsic::named(name).is_some()
+    }
+
     /// Resolve a call of `name` with `arity` arguments: a declared function
     /// callable by name, else a tuple constructor; refuses an arity
     /// mismatch, a name naming neither, and a name that is not callable.
@@ -1161,6 +1165,17 @@ impl<'a> Application<'a> {
         arity: usize,
         hint: Option<&ValueType>,
         location: &CheckLocation,
+    ) -> Result<Self, SemanticCheckRefusal> {
+        Self::resolve_with_import(typer, name, arity, hint, location, None)
+    }
+
+    pub(crate) fn resolve_with_import(
+        typer: &Typer<'a>,
+        name: &str,
+        arity: usize,
+        hint: Option<&ValueType>,
+        location: &CheckLocation,
+        exported: Option<Option<&NodeKey>>,
     ) -> Result<Self, SemanticCheckRefusal> {
         if let Some(intrinsic) = IeeeIntrinsic::named(name) {
             // A supplied library never replaces an intrinsic: one that
@@ -1201,7 +1216,7 @@ impl<'a> Application<'a> {
         }
         if let Some((qualifier, member)) = name.split_once("::") {
             if let Some(import) = typer.imported(qualifier) {
-                return Self::imported(import, member, arity, location);
+                return Self::imported(import, member, arity, location, exported);
             }
         }
         if let Some((function, signature)) = typer.signatures().callable(name) {
@@ -1284,13 +1299,16 @@ impl<'a> Application<'a> {
         member: &str,
         arity: usize,
         location: &CheckLocation,
+        exported: Option<Option<&NodeKey>>,
     ) -> Result<Self, SemanticCheckRefusal> {
-        let callee = ImportedNames::of(&import.view)
-            .resolve(member)
-            .map_err(|cause| SemanticCheckRefusal {
+        let callee = match exported {
+            Some(node) => node.cloned().ok_or_else(|| CheckCause::MissingName(member.to_owned())),
+            None => ImportedNames::of(&import.view).resolve(member),
+        }
+        .map_err(|cause| SemanticCheckRefusal {
                 location: location.clone(),
                 cause: Box::new(cause),
-            })?;
+        })?;
         let ineligible =
             || SemanticCheckRefusal::ill_typed(location, IllTypedCause::OperatorIneligible);
         let (function, signature) = import
@@ -1332,6 +1350,28 @@ impl<'a> Application<'a> {
                 target: callee.clone(),
             }),
             Self::Tuple { .. } | Self::Ieee { .. } => None,
+        }
+    }
+
+    pub(crate) fn authoring_target(
+        &self,
+        typer: &Typer<'_>,
+        spelling: &str,
+        state: &mut super::authoring::State,
+    ) -> Option<super::authoring::Target> {
+        use super::authoring::Target;
+        match self {
+            Self::Function { function, .. } => Some(Target::Function(*function)),
+            Self::Imported { callee, .. } => {
+                let (qualifier, _) = spelling.split_once("::")?;
+                let import = typer.imported(qualifier)?;
+                Some(Target::Imported(
+                    state.copy_source_label(import.graph.source())?,
+                    callee.clone(),
+                ))
+            }
+            Self::Tuple { declaration, .. } => Some(Target::Declaration(declaration.clone())),
+            Self::Ieee { .. } => None,
         }
     }
 
@@ -1618,6 +1658,7 @@ pub(crate) fn check_declaration_body(
     .with_source_owner(input.source_owner.clone())
     .with_cancel(input.cancel)
     .with_complete_value(input.complete_value)
+    .with_authoring_spans(form.spans().map(|spans| &spans.body))
     .with_context(cx.reborrow(input.scope))
     .with_model_family(input.derived_model_family);
     if let Some(model_scope) = &input.model_scope {
@@ -1657,6 +1698,7 @@ pub(crate) fn check_declaration_body(
             .with_source_owner(input.source_owner.clone())
             .with_cancel(input.cancel)
             .with_complete_value(input.complete_value)
+            .with_authoring_spans(form.spans().and_then(|spans| spans.measure.as_ref()))
             .with_context(cx.reborrow(input.scope));
             bind_parameters(&mut measure_typer, parameters, input.measure_location)?;
             let measure = measure_typer.infer(measure, None, input.measure_location)?;
@@ -2472,7 +2514,7 @@ pub(super) mod fixtures {
         cases
     }
     use super::*;
-    use crate::family::{CheckContext, DiagnosticSink, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{CheckContext, DiagnosticSink, FamilyContractStageLimits, ScopeStack};
     use filament_exact::Meter;
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;
 
@@ -2675,7 +2717,9 @@ pub(crate) mod checking_tests {
         empty_scope, fill_key, limits, measure_resolved, root_location,
     };
     use super::*;
-    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{
+        CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
+    };
     use filament_exact::Meter;
     use ix_trace_rs::trace;
 
@@ -4237,7 +4281,9 @@ mod locus_tests {
     use super::*;
     use crate::check::refusal::{CheckingLimitKind, StageLimitCause};
     use crate::check::PackageDeclarations;
-    use crate::family::{CheckContext, DiagnosticSink, FamilyContract, ScopeStack, FamilyContractStageLimits};
+    use crate::family::{
+        CheckContext, DiagnosticSink, FamilyContract, FamilyContractStageLimits, ScopeStack,
+    };
     use filament_exact::{Meter, ScalarLimits};
     use filament_semantic_value::catalog::{CatalogCode, CatalogCoded};
     use filament_semantic_value::location::ExpressionOwner as CheckOrigin;

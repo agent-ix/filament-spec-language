@@ -6,7 +6,6 @@ use filament_contract_model::CheckedNodeId;
 use fsl_package_read::protocol_view::ViewRefusal;
 
 use crate::proof_result::protocol_causes::{InconclusiveCause, UnsupportedCause};
-use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::result::terminal_data::ModelCheckLimit;
 
 /// Why premises (a) and (b) were not built from a package.
@@ -57,13 +56,4 @@ pub enum AnalysisOutcome<A, C> {
     Unsupported(UnsupportedCause),
     /// A run limit stopped the run: `resource-incomplete`.
     Failed(RunLimit),
-}
-
-/// A result: its key, stored as a structured value, and its outcome.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub struct ProtocolAnalysisResult<A, C> {
-    /// The key the result is a function of.
-    pub key: ProtocolAnalysisKey,
-    /// The settlement.
-    pub outcome: AnalysisOutcome<A, C>,
 }

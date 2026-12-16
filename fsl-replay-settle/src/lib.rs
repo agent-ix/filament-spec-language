@@ -21,6 +21,161 @@ pub mod settle;
 mod settling;
 pub use settling::hybrid_plugin_proof_record;
 /// A terminal record whose privileged writes belong to settlement.
+///
+/// Callback-based relabeling cannot change a native record's standing,
+/// including when test support is enabled.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn relabel(record: TerminalRecord) {
+///     let _ = record.map_value(|_| TerminalValue::Refuted);
+/// }
+/// ```
+///
+/// Raw fixture values cannot mint the native owner, including with test support.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn change_backend(mut record: TerminalRecord) { record.set_fixture_backend(None); }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use fsl_foundation::RequestIndex;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn raw() { let _ = TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Refuted); }
+/// ```
+///
+/// A raw protocol value and absent key/root cannot construct native standing.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn raw_protocol() {
+///     let _ = TerminalRecord::of_protocol_analysis(
+///         RequestIndex::new(0), BackendId::new("protocol-analysis"),
+///         TerminalValue::Refuted, None, None,
+///     );
+/// }
+/// ```
+///
+/// Consuming parts expose observations without a public value-restoring writer.
+///
+/// ```compile_fail,E0624
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn replace(record: TerminalRecord) {
+///     let (parts, _) = record.into_parts();
+///     let _ = parts.with_value(TerminalValue::Refuted);
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::TerminalValue;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe_parts(record: TerminalRecord) -> TerminalValue {
+///     let (_parts, observed) = record.into_parts();
+///     observed
+/// }
+/// ```
+///
+/// A backend name alone cannot issue a declaration mismatch or component refutation.
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn mismatch() { let _ = TerminalRecord::refuted_by_interface_mismatch(RequestIndex::new(0), BackendId::new("caller")); }
+/// ```
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn component() { let _ = TerminalRecord::refuted_by_component(RequestIndex::new(0), BackendId::new("caller")); }
+/// ```
+///
+/// Raw observations have a different, non-promotable owner.
+///
+/// ```compile_fail,E0308
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::RecordingObservationStorage;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn promote(record: &mut TerminalRecord, prepared: RecordingObservationStorage) {
+///     let _: TerminalRecord = record.clone_recording_observation(prepared).unwrap();
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::RecordingObservationStorage;
+/// use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal;
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observe(record: &mut TerminalRecord, prepared: RecordingObservationStorage)
+///     -> Result<fsl_replay_base::proof_result::TerminalRecord, NativeProtocolPrefixRefusal> {
+///     record.clone_recording_observation(prepared)
+/// }
+/// ```
+///
+/// Direct and shared raw refutations are refused by the provider's
+/// nonrefuting transport; genuine nonrefuting values retain their backend.
+///
+/// ```
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::proof_result::{Certification, ProofBasis, TerminalRecordRefusal, TerminalValue};
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn nonrefuting_contract() {
+///     for value in [TerminalValue::Refuted, TerminalValue::Shared(std::sync::Arc::new(TerminalValue::Refuted))] {
+///         assert!(matches!(TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("provider"), value),
+///             Err(TerminalRecordRefusal::RefutedWithoutCounterexample)));
+///     }
+///     let record = TerminalRecord::from_nonrefuting_value(RequestIndex::new(0), BackendId::new("provider"),
+///         TerminalValue::Proved { basis: ProofBasis::Exhaustive, certification: Certification::Uncertified }).unwrap();
+///     assert_eq!(record.backend().map(BackendId::as_str), Some("provider"));
+/// }
+/// nonrefuting_contract();
+/// ```
+///
+/// ```compile_fail,E0599
+/// use fsl_replay_settle::TerminalRecord;
+/// use fsl_replay_base::result::ReplayResult;
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn supplied(replay: ReplayResult) {
+///     let _ = TerminalRecord::new(RequestIndex::new(0), BackendId::new("caller"), replay);
+/// }
+/// ```
+///
+/// ```
+/// use fsl_replay_base::proof_result::{TerminalRecord, TerminalValue};
+/// use fsl_foundation::{BackendId, RequestIndex};
+/// use ix_trace_rs::trace;
+/// #[trace("FR-289-AC-3")]
+/// fn observation() {
+///     let _ = TerminalRecord::decoded_observation(RequestIndex::new(0), BackendId::new("reader"), TerminalValue::Refuted);
+/// }
+/// ```
 pub type TerminalRecord<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorage<settling::Authority, D>;
 /// Non-value fields preserving the settlement authority.
 pub type TerminalRecordParts<D = fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream> = fsl_replay_base::proof_result::TerminalStorageParts<settling::Authority, D>;
@@ -44,3 +199,20 @@ mod composition_fixture;
 #[cfg(test)]
 #[path = "../../tests/support/replay_config_version.rs"]
 mod config_version_fixture;
+
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/counter.rs"]
+mod counter;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/letters.rs"]
+mod letters;
+#[cfg(test)]
+#[path = "../../fsl-analyze/tests/support/world.rs"]
+mod shared_world;
+
+#[cfg(test)]
+#[path = "../../tests/support/refinement_cas.rs"]
+mod refinement_fixture;
+#[cfg(test)]
+#[path = "../../tests/support/refinement_smt_proofs.rs"]
+mod refinement_proofs;

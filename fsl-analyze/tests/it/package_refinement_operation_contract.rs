@@ -675,7 +675,6 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     );
     assert_eq!(claim.origin().ordinal(), 0, "the initial occurrence");
     let native_request = fsl_analyze::contract_check::ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(compiled.checked()),
         input: None,
         claim: fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
@@ -746,7 +745,6 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         abstract_initial: &explicit_initial,
     };
     let mixed = || fsl_analyze::contract_check::ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(compiled.checked()),
         input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
             &explicit,
@@ -1338,7 +1336,6 @@ fn package_initial_contract<'a>(
     };
     let package_outcome = fsl_analyze::contract_check::check_contract(
         fsl_analyze::contract_check::ContractRequest {
-            subject_builder: fsl_replay::checked_subject,
             package: None,
             input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
                 &package_data,

@@ -108,19 +108,20 @@ mod subject;
 pub use crate::outcome::front_end_values::ParseReport;
 pub use fsl_replay_base::spine::protocol_structure::vocabulary::StructureError;
 #[cfg(feature = "test-support")]
+pub(crate) use lifecycle::check_for_continuation;
+#[cfg(feature = "test-support")]
 pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
-    admit_parsed_unit_list, check, check_units, check_with_profile_catalog, core_vocabulary,
-    extension_forms, package, package_with_temporal_selections, parse, parse_selecting_extensions,
-    parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
-    parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
-    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
-    FrontEndFailurePayload, ObligationState, ParseRequest, ParsedUnitSource, PendingObligation,
-    ProfileCatalogInput, ProfileCheckFailure, ProtocolCheckSite, TypeDeclaration, TypeReport,
-    TypeRequirement, UnitCheckOptions,
+    admit_parsed_unit_list, check, check_units, check_with_profile_catalog,
+    core_vocabulary, extension_forms, package, package_with_temporal_selections, parse,
+    parse_selecting_extensions, parse_selecting_extensions_context,
+    parse_with_context, parse_with_extensions, parse_with_extensions_context, preflight_unit_list,
+    refusal_or_fault, select, select_units, AdmittedModels, AdmittedUnitList, CheckSubject,
+    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, ObligationState,
+    ParseRequest, ParsedUnitSource, PendingObligation, PositionCheckOptions, PreparedPositionInputs,
+    ProfileCatalogInput, ProfileCheckFailure,
+    ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
 };
-#[cfg(feature = "test-support")]
-pub(crate) use lifecycle::check_for_continuation;
 pub use subject::{
     BuildProvenance, ComponentKind, DeclarationProfileComponent, DependencyComponent,
     DependencyReferenceComponent, ModelComponent, ProfileComponent, RoleComponent, RoleKind,
@@ -236,9 +237,7 @@ mod composition_fixture;
 #[cfg(test)]
 mod source_owner_tests;
 #[cfg(test)]
-pub(crate) use composition_fixture::{
-    compose, compose_in_mode, ComposeModes, ComposedUnit,
-};
+pub(crate) use composition_fixture::{compose, compose_in_mode, ComposeModes, ComposedUnit};
 
 pub mod bind;
 pub use bind::{

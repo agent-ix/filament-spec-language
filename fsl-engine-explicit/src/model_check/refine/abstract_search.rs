@@ -5,7 +5,7 @@ use super::{
     check_protocol_step_with_transition_limit, check_step_for_model, widen, ConcreteStep, End,
     ModelCheckLimit, ModelSimState, Run, StepResult, StepVerdict,
 };
-use fsl_engine_kernel::model_check::refinement_kernel::ClosureSearch;
+use fsl_replay_engine::contract_execution::refinement_kernel::ClosureSearch;
 use ix_trace_rs::implements;
 
 impl Run<'_, '_> {

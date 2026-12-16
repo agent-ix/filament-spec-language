@@ -3,15 +3,15 @@
 //! the clause's dynamic constructs and step names from the linked package,
 //! then supplies them with the subject to the producer's step view.
 
-use fsl_engine_kernel::model_check::refinement_kernel::step_view_over;
-pub use fsl_engine_kernel::model_check::refinement_kernel::{
-    ConcreteRefinementRun, ProtocolRefinementGraph, ProtocolRefinementView, RefinementEdge,
-    RefinementLabel, RefinementPathError,
-};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
 use fsl_replay_base::refinement::vocabulary::{
     ProtocolStepView, StepViewRefusal, UnsteppedConstruct,
+};
+use fsl_replay_engine::contract_execution::refinement_kernel::step_view_over;
+pub use fsl_replay_engine::contract_execution::refinement_kernel::{
+    ConcreteRefinementRun, ProtocolRefinementGraph, ProtocolRefinementView, RefinementEdge,
+    RefinementLabel, RefinementPathError,
 };
 use ix_trace_rs::implements;
 
@@ -46,7 +46,7 @@ pub fn protocol_refinement_view<'a>(
     visible_channels: &[filament_contract_model::CheckedNodeId],
     max_states: usize,
 ) -> Result<ProtocolRefinementView<'a>, StepViewRefusal> {
-    fsl_engine_kernel::model_check::refinement_kernel::refinement_view_over(
+    fsl_replay_engine::contract_execution::refinement_kernel::refinement_view_over(
         unstepped,
         names,
         subject,

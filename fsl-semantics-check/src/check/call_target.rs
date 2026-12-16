@@ -71,6 +71,17 @@ pub(crate) fn resolve_target<'a, V>(
     location: &Location,
     existing: impl FnOnce() -> Result<V, SemanticCheckRefusal>,
 ) -> Result<ResolvedTarget<'a, V>, SemanticCheckRefusal> {
+    resolve_with_import(typer, name, location, None, existing)
+}
+
+/// Use a verified export entry already visited by an authoring scope walk.
+pub(crate) fn resolve_with_import<'a, V>(
+    typer: &Typer<'a>,
+    name: &str,
+    location: &Location,
+    exported: Option<bool>,
+    existing: impl FnOnce() -> Result<V, SemanticCheckRefusal>,
+) -> Result<ResolvedTarget<'a, V>, SemanticCheckRefusal> {
     let Some((qualifier, member)) = name.rsplit_once("::") else {
         return existing().map(ResolvedTarget::Value);
     };
@@ -87,10 +98,9 @@ pub(crate) fn resolve_target<'a, V>(
     };
     let import = name.split_once("::").and_then(|(alias, imported)| {
         let import = typer.imported(alias)?;
-        ImportedNames::of(&import.view)
-            .resolve(imported)
-            .ok()
-            .map(|_| alias.to_owned())
+        exported
+            .unwrap_or_else(|| ImportedNames::of(&import.view).resolve(imported).is_ok())
+            .then(|| alias.to_owned())
     });
     let candidates = declared.len() + enums.len() + usize::from(import.is_some());
     // A name only enums share is refused as it always was; every other

@@ -117,9 +117,9 @@ pub(super) fn recheck_hybrid(item: &Item<'_>, record: &CandidateRecord) -> Reche
         &mut meter,
         &mut output_owner,
     ) {
-        Ok(settled) => match settled.value {
+        Ok(settled) => match settled.value() {
             TerminalValue::Refuted => {
-                let validated = settled.certificate.is_some_and(|record| {
+                let validated = settled.certificate().is_some_and(|record| {
                     record.outcome == fsl_replay::CertificateStatus::Accepted
                 });
                 if validated {

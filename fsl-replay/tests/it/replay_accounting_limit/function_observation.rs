@@ -4,8 +4,10 @@
 use super::{request, ReplayLimits, ReplayRefusal, ReplayRequestWire};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_replay::{
-    EvaluatedValue, InputSettlement, InvocationIdentityCause, ReplayJob, ReplayRequestRefusal,
-    ReplayResult, ReplayRoute, ReplaySource, Witness, WitnessSettlement,
+    call_site, CallSiteUnit, DependencyInput, EvaluatedValue, Identifier, InputSettlement,
+    InvocationIdentityCause, QualifiedName, ReplayJob, ReplayPackage, ReplayRequestRefusal,
+    ReplayResult, ReplayRoute, ReplaySource, RequestClocks, RequestTargetWire, SourceIdentity,
+    Witness, WitnessSettlement,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -159,21 +161,21 @@ fn nullary_fixture() -> ReplayRequestWire {
     let mut wire = fixture();
     let (authority, identity, bytes) = &mut wire.byte_provision[0];
     *bytes = SOURCE.as_bytes().to_vec();
-    let name = super::QualifiedName::new(vec![super::Identifier::new("p").unwrap()]).unwrap();
-    let site = super::call_site(
+    let name = QualifiedName::new(vec![Identifier::new("p").unwrap()]).unwrap();
+    let site = call_site(
         &fsl_cst::ParserContext::new(),
-        super::SourceIdentity::new(authority.as_str(), identity.as_str()),
-        super::CallSiteUnit::new("fixture", "unit.native", bytes),
+        SourceIdentity::new(authority.as_str(), identity.as_str()),
+        CallSiteUnit::new("fixture", "unit.native", bytes),
         &fsl_semantics::model::intake::ModelPackageInput::new(),
-        &super::DependencyInput::default(),
-        &super::RequestClocks::default(),
+        &DependencyInput::default(),
+        &RequestClocks::default(),
         &name,
     )
     .unwrap();
     assert!(site.site.parameters.is_empty());
     wire.package =
-        super::ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
-    wire.replay_target = super::RequestTargetWire::function(name, site.site.declaration.clone());
+        ReplayPackage::read(&site.package, ReplayLimits::default().input_bytes).unwrap();
+    wire.replay_target = RequestTargetWire::function(name, site.site.declaration.clone());
     wire.obligation_identity = site.site.obligation_identity().clone();
     wire.source = ReplaySource::Input(Vec::new());
     wire

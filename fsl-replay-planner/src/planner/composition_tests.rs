@@ -725,7 +725,10 @@ fn a_cyclic_round_refutation_wins_and_keeps_the_lowest_slot_counterexample() {
     assert_eq!(result.value, PlannerValue::Refuted);
     let wire = result.to_wire().expect("planner result");
     assert_eq!(wire["basis"], "decisive-counterexample");
-    assert_eq!(wire["counterexamples"]["counterexample"]["trace_position"], 21);
+    assert_eq!(
+        wire["counterexamples"]["counterexample"]["trace_position"],
+        21
+    );
     let group = &wire["discharge"]["iterations"][0];
     assert_eq!(group["rounds"].as_array().unwrap().len(), 1);
     assert_eq!(group["rounds"][0]["results"][0]["slot"], 0);
@@ -1524,13 +1527,18 @@ fn in_process(
 }
 
 fn proved_under(index: usize, certification: Certification) -> TerminalRecord {
-    TerminalRecord::from_value(
-        RequestIndex::new(index),
-        TerminalValue::Proved {
-            basis: ProofBasis::Checks { success_checks: 1 },
-            certification,
-        },
-    )
+    match certification {
+        Certification::Certified => TerminalRecord::proved(
+            RequestIndex::new(index),
+            fsl_foundation::BackendId::new("fixture"),
+            1,
+        ),
+        other => TerminalRecord::proved_by_provider(
+            RequestIndex::new(index),
+            fsl_foundation::BackendId::new("fixture"),
+            other,
+        ),
+    }
 }
 
 #[trace("TC-3240", "FR-1052-AC-12")]

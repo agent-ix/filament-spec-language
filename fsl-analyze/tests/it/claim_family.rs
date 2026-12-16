@@ -370,7 +370,6 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
     let world = claims_world();
     let (_, code) = relation_claims(&world.package);
     let request = select_contract(&world.package, &code).map(|selected| ContractRequest {
-        subject_builder: fsl_replay::checked_subject,
         package: Some(&world.package),
         input: None,
         claim: selected,
@@ -391,6 +390,7 @@ fn the_operation_contract_arm_runs_a_relations_code_claim() {
                 &world.package,
                 &code,
                 request,
+                &[],
             )],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,

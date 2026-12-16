@@ -1461,7 +1461,7 @@ fn a_two_model_hyper_counterexample_replays_through_the_engine() {
         &mut output_admission,
     )
     .expect("the replayed counterexample settles");
-    assert!(matches!(record.value, TerminalValue::Refuted));
+    assert!(matches!(record.value(), TerminalValue::Refuted));
 }
 
 /// [`refinement_request`] with every item's `abstract_subject` removed, so

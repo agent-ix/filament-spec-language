@@ -963,9 +963,9 @@ mod tp4 {
         BackendId, CertificateCheckLimits, CertificateLocus, CertificateRequest, CertificateRule,
         ClosureCertificate, ComponentCertificate, CrossCheck, CrossCheckRefusal, CrossCheckRun,
         CrossCheckVerdict, InconclusiveCause, ModelCheckLimits, OutcomeItem, ProofBasis,
-        ProofFormat, RecordedWarning, RefutedQuery, ReplayResult, RequestIndex, SmtProofBasis,
+        ProofFormat, RecordedWarning, RefutedQuery, RequestIndex, SmtProofBasis,
         SmtProofCertificate, SmtProofOutcome, TemporalCertificateCheck, TerminalRecord,
-        TerminalValue, WitnessArmResult,
+        TerminalValue,
     };
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -1321,10 +1321,10 @@ mod tp4 {
     }
 
     /// FR-290-AC-16: the SMT settlement of an accepted bounded certificate,
-    /// the same proof without it, a reproduced counterexample and an
+    /// the same proof without it, an independently replayed input counterexample and an
     /// inconclusive cvc5 run, each beside every cross-check verdict and
     /// beside none, serializes as the cross-check table states and reads back.
-    #[trace("TC-774", "FR-290-AC-16")]
+    #[trace("TC-774", "FR-290-AC-16", "FR-289-AC-3")]
     #[test]
     fn an_smt_result_settles_beside_its_cross_check_by_the_table() {
         let world = tp2_world();
@@ -1366,16 +1366,21 @@ mod tp4 {
         };
         let uncertified = || proved(None);
         let refuted = || {
-            TerminalRecord::new(
+            const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
+                profile v = \"filament.value.complete/v1\";\n\
+                function p using v(x: Int[0, 9]): Boolean pure { x < 5 }\n";
+            let mut wire = crate::input_replay_fixture::request_with_value(
+                SOURCE,
+                "p",
+                fsl_replay::WitnessValue::Integer(7),
+            );
+            wire.backend = "cvc5".to_owned();
+            crate::input_replay_fixture::settle_plugin_request(
+                wire,
                 index,
                 BackendId::new("cvc5"),
-                ReplayResult::Witness(WitnessArmResult::settle_range_violation(
-                    None,
-                    Vec::new(),
-                    fsl_replay::spine::default_accounting(0),
-                )),
+                fsl_replay::ReplayLimits::default(),
             )
-            .expect("a reproduced counterexample refutes")
         };
         let undecided = || {
             TerminalRecord::inconclusive(

@@ -467,11 +467,11 @@ fn exact_probability_manifest_and_statistical_refusal_settlement_are_exact() {
     ] {
         let settled = settle_statistical_refusal(refusal).expect("request refusal settles");
         assert!(matches!(
-            settled.value,
+            settled.value(),
             TerminalValue::Unsupported(UnavailabilityCause::StatisticalRequest(actual))
-                if actual == cause
+                if actual == &cause
         ));
-        assert_eq!(settled.diagnostic, None);
+        assert_eq!(settled.diagnostic(), None);
     }
 }
 

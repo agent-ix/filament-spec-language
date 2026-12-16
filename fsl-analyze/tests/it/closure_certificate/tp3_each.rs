@@ -259,7 +259,7 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
         &Cancel::new(),
     );
     assert!(matches!(
-        settled.record().value,
+        settled.record().value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -309,7 +309,7 @@ fn an_unguarded_on_each_tp3_proof_carries_monitor_keys_the_core_accepts() {
         &Cancel::new(),
     );
     assert!(matches!(
-        settled.record().value,
+        settled.record().value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -476,12 +476,12 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
         &Cancel::new(),
     );
     assert!(matches!(
-        record.record().value,
+        record.record().value(),
         TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value,
             required: None,
-        }) if value == below
+        }) if *value == below
     ));
     let outcome = record
         .into_source()
@@ -510,7 +510,7 @@ fn an_on_each_tp3_check_stops_or_rejects_an_undefined_atom_with_typed_results() 
     assert!(polls.load(Ordering::Relaxed) >= 1, "the check polled");
     assert_eq!(cancel.cause(), Some(CancelCause::Requested));
     assert!(matches!(
-        cancelled_record.record().value,
+        cancelled_record.record().value(),
         TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested
         })

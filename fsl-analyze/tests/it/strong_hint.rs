@@ -189,10 +189,10 @@ fn a_weak_refutation_names_the_strong_each_that_would_exclude_it() {
     );
     assert_eq!(StrongFairnessHint::CODE, "fairness.strong-would-exclude");
 
-    assert!(matches!(&record.value, TerminalValue::Refuted));
-    assert_eq!(record.label, ResultLabel::Refuted);
-    assert_eq!(record.counterexample.as_deref(), Some(&counterexample));
-    assert_eq!(record.hints, replayed.hints());
+    assert!(matches!(record.value(), TerminalValue::Refuted));
+    assert_eq!(record.label(), ResultLabel::Refuted);
+    assert_eq!(record.counterexample(), Some(&counterexample));
+    assert_eq!(record.hints(), replayed.hints());
 }
 
 /// FR-133 "Behavior": an operation enabled at a loop state and taken by no
@@ -315,12 +315,12 @@ fn the_weak_each_mutex_refutation_names_acq_one_at_loop_position_zero() {
     );
     let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, settlement_outcome, is_one);
-    assert!(matches!(&record.value, TerminalValue::Refuted));
+    assert!(matches!(record.value(), TerminalValue::Refuted));
     assert_eq!(
-        record.counterexample.as_deref(),
+        record.counterexample(),
         Some(counterexample.as_ref())
     );
-    assert_eq!(record.hints, hints);
+    assert_eq!(record.hints(), hints);
     assert_eq!(hints.len(), 1, "{hints:?}");
     let hint = &hints[0];
     assert_eq!(hint.suggested.kind(), FairnessKind::Strong);
@@ -370,12 +370,12 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
     assert_eq!(fixture.values(counterexample, "c"), [0, 2, 0]);
     let hints = hints_of(&fixture, counterexample);
     let record = crate::strong_fairness::settle_en1(&fixture, settlement_outcome, is_one);
-    assert!(matches!(&record.value, TerminalValue::Refuted));
+    assert!(matches!(record.value(), TerminalValue::Refuted));
     assert_eq!(
-        record.counterexample.as_deref(),
+        record.counterexample(),
         Some(counterexample.as_ref())
     );
-    assert_eq!(record.hints, hints);
+    assert_eq!(record.hints(), hints);
     assert_eq!(hints.len(), 1, "{hints:?}");
     let hint = &hints[0];
     assert_eq!(hint.suggested.kind(), FairnessKind::Strong);
@@ -517,8 +517,8 @@ fn the_strong_whole_mutex_refutation_carries_the_same_hint() {
         },
         is_one,
     );
-    assert!(record.hints.is_empty(), "{:?}", record.hints);
-    assert!(record.counterexample.is_none());
+    assert!(record.hints().is_empty(), "{:?}", record.hints());
+    assert!(record.counterexample().is_none());
 }
 
 /// The hints come in the model's operation order: by the declaring type's
