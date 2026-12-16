@@ -145,31 +145,44 @@ mod tests {
     #[test]
     #[trace("FR-350-AC-43", "FSpec-FR-310-AC-5")]
     fn qualification_dispatches_original_recording_attachment() {
-        const ROOT: &str = "proposals/conformance-corpus-v1/drafts/recording/prepared/inputs/V1-PROT-022-recovered/source";
-        let files = [
-            (InputKind::Input, "analyze.json"),
-            (InputKind::Model, "model.json"),
-            (InputKind::Source, "program.fsl"),
-            (InputKind::Input, "recording.json"),
-            (InputKind::Population, "snapshot-0.json"),
-            (InputKind::Bytes, "attachment.json"),
-        ]
-        .map(|(kind, name)| super::super::InputFile {
-            kind,
-            path: name.into(),
-        });
+        macro_rules! fixture {
+            ($file:literal) => {
+                include_bytes!(concat!(
+                    "../../../../fsl-command/src/command/analyze/persisted/fixtures/source/",
+                    $file
+                ))
+                .as_slice()
+            };
+        }
         let graph = br#"{"edges":[{"from":{"kind":"run","name":"r"},"provenance":"test","relation":"evaluates","scope":"claim","to":{"kind":"run","name":"r"}}],"format":"evidence-attachment/1","nodes":[{"kind":"run","name":"r"}]}"#;
+        let files = [
+            (InputKind::Input, "analyze.json", fixture!("analyze.json")),
+            (InputKind::Model, "model.json", fixture!("model.json")),
+            (InputKind::Source, "program.fsl", fixture!("program.fsl")),
+            (
+                InputKind::Input,
+                "recording.json",
+                fixture!("recording.json"),
+            ),
+            (
+                InputKind::Population,
+                "snapshot-0.json",
+                fixture!("snapshot-0.json"),
+            ),
+            (InputKind::Bytes, "attachment.json", graph.as_slice()),
+        ]
+        .map(|(kind, name, bytes)| {
+            (
+                super::super::InputFile {
+                    kind,
+                    path: name.into(),
+                },
+                bytes,
+            )
+        });
         let listed = files
             .iter()
-            .map(|file| {
-                let bytes = if file.kind == InputKind::Bytes {
-                    graph.as_slice()
-                } else {
-                    filament_specification::published_file(&format!("{ROOT}/{}", file.path))
-                        .expect("published recording provision")
-                };
-                (file, bytes.to_vec())
-            })
+            .map(|(file, bytes)| (file, bytes.to_vec()))
             .collect();
         let inputs = Inputs {
             files: listed,

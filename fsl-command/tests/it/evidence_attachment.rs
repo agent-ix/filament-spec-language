@@ -30,7 +30,6 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const FIXTURES: &str = "proposals/conformance-corpus-v1/drafts/recording/prepared/inputs";
 const ITEM: usize = 0;
 const NATIVE_BOUND: u64 = 1_000_000_000;
 
@@ -53,27 +52,47 @@ impl Negotiate for NativeOnly {
 }
 
 fn recording<R>(
-    fixture: &str,
+    alternate: bool,
     invocation: Option<&str>,
     cancel: &Cancel,
     visit: impl FnOnce(&AnalyzeReadContext<'_>, &RunResult) -> R,
 ) -> R {
     let directory = tempfile::tempdir().unwrap();
-    for file in [
-        "analyze.json",
-        "model.json",
-        "program.fsl",
-        "recording.json",
-        "snapshot-0.json",
+    macro_rules! fixture {
+        ($file:literal) => {
+            (
+                $file,
+                include_bytes!(concat!(
+                    "../../src/command/analyze/persisted/fixtures/source/",
+                    $file
+                ))
+                .as_slice(),
+            )
+        };
+    }
+    for (file, bytes) in [
+        fixture!("analyze.json"),
+        fixture!("model.json"),
+        fixture!("program.fsl"),
+        fixture!("recording.json"),
+        fixture!("snapshot-0.json"),
     ] {
-        let path = format!("{FIXTURES}/V1-PROT-022-{fixture}/source/{file}");
-        let bytes = filament_specification::published_file(&path)
-            .unwrap_or_else(|| panic!("missing {path}"));
         let output = directory.path().join(file);
-        if let Some(invocation) = invocation.filter(|_| file == "analyze.json") {
+        if file == "analyze.json" {
             let mut request: Value = serde_json::from_slice(bytes).unwrap();
-            request["request"]["invocation"]["identity"] = json!(invocation);
+            if let Some(invocation) = invocation {
+                request["request"]["invocation"]["identity"] = json!(invocation);
+            }
+            if alternate {
+                request["request"]["documents"][1]["identity"]["identity"] =
+                    json!("recording-other");
+                request["request"]["items"][0]["recording"]["identity"] = json!("recording-other");
+            }
             fs::write(output, encode(&request).unwrap()).unwrap();
+        } else if file == "recording.json" && alternate {
+            let mut original_recording: Value = serde_json::from_slice(bytes).unwrap();
+            original_recording["identity"]["identity"] = json!("recording-other");
+            fs::write(output, encode(&original_recording).unwrap()).unwrap();
         } else {
             fs::write(output, bytes).unwrap();
         }
@@ -99,7 +118,17 @@ fn recording<R>(
             let result = compute.execute().expect("genuine recording completed");
             assert_eq!(
                 result.value.as_value()["items"][0]["instance_recovery"][0]["outcome"],
-                fixture
+                "recovered",
+                "original recording disposition: {}",
+                result.value.as_value()["items"][0]["record"],
+            );
+            assert_eq!(
+                result.value.as_value()["items"][0]["recording"]["identity"],
+                if alternate {
+                    "recording-other"
+                } else {
+                    "recording"
+                }
             );
             visit(&context, &result)
         },
@@ -198,7 +227,7 @@ fn binding_refusal(error: EvidenceAttachmentError, expected: AttachmentBindingCa
 #[test]
 #[trace("FSpec-FR-310-AC-1", "FSpec-FR-310-AC-4", "FR-621-AC-45")]
 fn attaches_original_recording_and_keeps_identity_kinds() {
-    recording("recovered", None, &Cancel::new(), |context, result| {
+    recording(false, None, &Cancel::new(), |context, result| {
         let original_bytes = result.value.to_bytes().unwrap();
         let binding = bind(context, result);
         let selection = context.selection();
@@ -281,47 +310,42 @@ fn attaches_original_recording_and_keeps_identity_kinds() {
 )]
 fn genuine_originals_refuse_crossing_and_preserve_graph_precedence() {
     recording(
-        "recovered",
+        false,
         Some("first-run"),
         &Cancel::new(),
         |first, original| {
-            recording(
-                "unrecovered",
-                Some("second-run"),
-                &Cancel::new(),
-                |second, other| {
-                    let a = bind(first, original);
-                    let b = bind(second, other);
-                    let mut graph = original_graph(&a);
-                    let other_graph = original_graph(&b);
-                    for node in other_graph["nodes"].as_array().unwrap() {
-                        let nodes = graph["nodes"].as_array_mut().unwrap();
-                        if !nodes.contains(node) {
-                            nodes.push(node.clone());
-                        }
+            recording(true, Some("second-run"), &Cancel::new(), |second, other| {
+                let a = bind(first, original);
+                let b = bind(second, other);
+                let mut graph = original_graph(&a);
+                let other_graph = original_graph(&b);
+                for node in other_graph["nodes"].as_array().unwrap() {
+                    let nodes = graph["nodes"].as_array_mut().unwrap();
+                    if !nodes.contains(node) {
+                        nodes.push(node.clone());
                     }
-                    graph["edges"]
-                        .as_array_mut()
-                        .unwrap()
-                        .extend(other_graph["edges"].as_array().unwrap().iter().cloned());
-                    let originals = [a, b];
-                    assert!(attach(&graph, &originals).is_ok());
-                    graph["edges"][3]["to"]["name"] = json!(originals[1].run());
-                    binding_refusal(
-                        attach(&graph, &originals).unwrap_err(),
-                        AttachmentBindingCause::UnboundRelation,
-                        "/edges/3/to",
-                    );
-                    graph["edges"][4]["relation"] = json!("unknown");
-                    let duplicate = graph["nodes"][0].clone();
-                    graph["nodes"].as_array_mut().unwrap().push(duplicate);
-                    graph_refusal(
-                        attach(&graph, &originals).unwrap_err(),
-                        EvidenceAttachmentCause::UnsupportedRelation,
-                        "/edges/4/relation",
-                    );
-                },
-            );
+                }
+                graph["edges"]
+                    .as_array_mut()
+                    .unwrap()
+                    .extend(other_graph["edges"].as_array().unwrap().iter().cloned());
+                let originals = [a, b];
+                assert!(attach(&graph, &originals).is_ok());
+                graph["edges"][3]["to"]["name"] = json!(originals[1].run());
+                binding_refusal(
+                    attach(&graph, &originals).unwrap_err(),
+                    AttachmentBindingCause::UnboundRelation,
+                    "/edges/3/to",
+                );
+                graph["edges"][4]["relation"] = json!("unknown");
+                let duplicate = graph["nodes"][0].clone();
+                graph["nodes"].as_array_mut().unwrap().push(duplicate);
+                graph_refusal(
+                    attach(&graph, &originals).unwrap_err(),
+                    EvidenceAttachmentCause::UnsupportedRelation,
+                    "/edges/4/relation",
+                );
+            });
         },
     );
 }
@@ -329,8 +353,8 @@ fn genuine_originals_refuse_crossing_and_preserve_graph_precedence() {
 #[test]
 #[trace("FR-621-AC-44")]
 fn refuses_foreign_result_and_conflicting_logical_run() {
-    recording("recovered", None, &Cancel::new(), |first, original| {
-        recording("unrecovered", None, &Cancel::new(), |second, other| {
+    recording(false, None, &Cancel::new(), |first, original| {
+        recording(true, None, &Cancel::new(), |second, other| {
             assert!(
                 matches!(first.recording_attachment(other, RequestIndex::new(ITEM)), Err(RecordingAttachmentError::WrongSession { item }) if item.get() == ITEM)
             );
@@ -365,7 +389,7 @@ fn refuses_foreign_result_and_conflicting_logical_run() {
     "FR-621-AC-46"
 )]
 fn refuses_kind_unknown_duplicate_and_unbound_identity() {
-    recording("recovered", None, &Cancel::new(), |context, result| {
+    recording(false, None, &Cancel::new(), |context, result| {
         let original = bind(context, result);
         let base = original_graph(&original);
         let owners = [original];
@@ -424,7 +448,7 @@ fn refuses_kind_unknown_duplicate_and_unbound_identity() {
 #[test]
 #[trace("FSpec-FR-310-AC-3", "FSpec-FR-310-AC-4")]
 fn cycle_leaves_unaffected_claim_and_no_decision_visible() {
-    recording("recovered", None, &Cancel::new(), |context, result| {
+    recording(false, None, &Cancel::new(), |context, result| {
         let original = bind(context, result);
         let mut graph = original_graph(&original);
         let base = graph["nodes"].as_array().unwrap().clone();
@@ -555,7 +579,7 @@ fn recording_binding_preserves_projection_deadline() {
             }
         }
     });
-    recording("recovered", None, &cancel, |context, result| {
+    recording(false, None, &cancel, |context, result| {
         *state.lock().unwrap() = Some((5, cancel.clone()));
         let binding = context.recording_attachment(result, RequestIndex::new(ITEM));
         assert!(matches!(
