@@ -532,27 +532,39 @@ outcomes. They do not read producer search state or process-global state:
 - `fsl_eval::value::collections::sum_exact` — sums supplied values under the checked value type and supplied meter, returning the existing typed collection outcome.
 - `fsl_eval::value::expression::evaluate_plan_node` — evaluates the supplied checked package node, scope and frame under the supplied meter; it creates a fresh evaluator over checked package data and reads no producer search state or global state.
 
-The following functions in `fsl_eval::automaton::policy_native` retain
-values or histories with the invoking plan ledger:
+The invoking reader's own copies, storage and scalar operations use its
+original ledger. A refused charge retains the original denial.
 
-- `append_policy_state`, `copy_policy_delay`, `copy_policy_integer`,
-  `copy_policy_trace`,
-  `fund_plan_matrix`, `grow_policy_storage`, `policy_number`, and
-  `retain_policy_trace` admit the caller's actual copies, scalar operations
-  and allocations. A refused charge retains the original denial.
-- `plan_clock_bound`, `plan_clock_scale`, `plan_clock_ratio`, and
-  `policy_tick_duration` borrow checked time data and convert the invoking
-  reader's original time coordinates exactly.
-- `policy_states_equal`, `policy_timed_initial`, and
-  `retain_complete_plan_actions` read the invoking reader's model states
-  and native invocation distributions. The checker rebuilds
-  these inputs from its own subject.
+- `fsl_eval::automaton::policy_native::append_policy_state` — appends the supplied state under the original storage allowance.
+- `fsl_eval::automaton::policy_native::copy_policy_delay` — copies an original exact delay under that allowance.
+- `fsl_eval::automaton::policy_native::copy_policy_integer` — copies an original integer under that allowance.
+- `fsl_eval::automaton::policy_native::copy_policy_trace` — copies the invoking reader's original trace prefix.
+- `fsl_eval::automaton::policy_native::fund_plan_matrix` — lends the original native ledger for primitive matrix operations.
+- `fsl_eval::automaton::policy_native::grow_policy_storage` — admits the original requested storage before growth.
+- `fsl_eval::automaton::policy_native::policy_number` — borrows the original scalar admission for an exact numeric operation.
+- `fsl_eval::automaton::policy_native::retain_policy_trace` — retains that reader's original trace on its current ledger.
 
-The `fsl_eval::value::expression::evaluate::plan_classification` functions
-`is_field`, `plan_reads_field`, `reads_field` and `step_sum_node` inspect checked syntax
-and borrow original nodes. The checker derives affine coefficients, cuts,
-endpoint admissibility and zone partitions from its own terms. It checks
-weighted closure and certificates using checker-owned zone operations.
+Four operations borrow the original checked time data and convert exact
+coordinates. Three read original model state and invocation data. The
+checker obtains all inputs from its own subject.
+
+- `fsl_eval::automaton::policy_native::plan_clock_bound` — expresses an exact time comparison in the active coordinate system.
+- `fsl_eval::automaton::policy_native::plan_clock_scale` — reads the exact coordinate scale from original clock bounds.
+- `fsl_eval::automaton::policy_native::plan_clock_ratio` — expresses an original integer coordinate on its exact scale.
+- `fsl_eval::automaton::policy_native::policy_tick_duration` — reads the admitted operation's original tick duration.
+- `fsl_eval::automaton::policy_native::policy_states_equal` — compares original admitted model states.
+- `fsl_eval::automaton::policy_native::policy_timed_initial` — reads original native initial states and clocks.
+- `fsl_eval::automaton::policy_native::retain_complete_plan_actions` — retains the original native invocation distributions.
+
+Four operations inspect checked syntax and borrow original nodes. The
+checker derives affine coefficients, cuts, endpoint admissibility and zone
+partitions from its own terms. It checks weighted closure and certificates
+using checker-owned zone operations.
+
+- `fsl_eval::value::expression::evaluate::plan_classification::is_field` — reads a checked field selection from one supplied node.
+- `fsl_eval::value::expression::evaluate::plan_classification::plan_reads_field` — locates field reads in the supplied checked plan expression.
+- `fsl_eval::value::expression::evaluate::plan_classification::reads_field` — locates field reads in the supplied original subtree.
+- `fsl_eval::value::expression::evaluate::plan_classification::step_sum_node` — borrows the supplied checked step-sum operand.
 
 #### Moved model StateKey type (B-14)
 
