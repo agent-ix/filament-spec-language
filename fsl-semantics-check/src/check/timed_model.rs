@@ -1131,9 +1131,7 @@ impl Clocks<'_> {
     /// Whether this path ends at the collection immediately enclosing a clock.
     #[implements("FSpec-FR-772-AC-5")]
     fn names_slot_domain(&self, form: &ExpressionForm, id: ExprId, context: &EffectiveId) -> bool {
-        let Some(path) = selection_path(form, id)
-            .map(|(path, _)| path)
-            .or_else(|| self_path(form, id))
+        let Some(path) = slot_domain_path(form, id).or_else(|| self_path(form, id))
         else {
             return false;
         };
@@ -1678,6 +1676,28 @@ fn element_path(
 /// compare.
 const OPEN_SLOT: ClockCollectionShape =
     filament_checked::construct::clock_collection_shape(false, false, 0, None, false);
+
+/// Find the declared clock collection without evaluating its selectors.
+fn slot_domain_path(form: &ExpressionForm, mut at: ExprId) -> Option<Vec<ClockPlaceStep>> {
+    let mut path = Vec::new();
+    loop {
+        match form.expression.get(at)?.node() {
+            ExprNode::Field { operand, field, .. } => {
+                path.push(ClockPlaceStep::Field(field.clone()));
+                at = *operand;
+            }
+            ExprNode::Index { operand, .. } => {
+                path.push(ClockPlaceStep::Slot(OPEN_SLOT));
+                at = *operand;
+            }
+            ExprNode::SelfRef if !path.is_empty() => {
+                path.reverse();
+                return Some(path);
+            }
+            _ => return None,
+        }
+    }
+}
 
 /// The place path of `self.f[i].g[j]…` at `id` with each literal selector a
 /// slot step, and the slot each names: at least one, every index an integer
@@ -3782,14 +3802,15 @@ fn unchecked_selector(
             };
         }
     };
-    // `size(self.ts[0].ys)` reads the size of the collection a literal
-    // selector selects: a data read, which records the presence the
-    // selector proves (FR-230 "Selection").
+    // A clock collection size reads an authenticated collection and leaves
+    // its outer selectors to the ordinary index typing and presence proof.
     for node in form.expression.iter() {
         let ExprNode::Size { operand, .. } = node.node() else {
             continue;
         };
-        if place_key(form, *operand).is_none() {
+        if place_key(form, *operand).is_none()
+            && !clocks.names_slot_domain(form, *operand, context)
+        {
             continue;
         }
         permit_path(*operand);

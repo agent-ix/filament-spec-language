@@ -349,8 +349,9 @@ fn clock_size_selected_inner_lower_bound_without_maximum() {
             .initial_with_budget(IdentityLimits::default(), budget, cancel)
             .unwrap()
             .remove(0);
-        let _ = exact_size_step(&timed, &state, 1, budget, cancel);
         let key = model_key(system, state.discrete(), budget, cancel);
+        let mut supplied: Json = serde_json::from_slice(&key).unwrap();
+        assert_timer_key(&nested_key_fields(&mut supplied)[0], 1, 1);
         let restored = system
             .restore_state_key_with_budget(&key, IdentityLimits::default(), budget, cancel)
             .unwrap();
