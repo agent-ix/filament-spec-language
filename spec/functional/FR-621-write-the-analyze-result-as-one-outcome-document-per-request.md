@@ -626,7 +626,7 @@ The Counter fixture is FR-620's.
 | FR-621-AC-43 | Serializing a `WeakAccessFailure` with site `SB::reader`, no transition and shape text `{"reads":["x","y"]}` writes `{"site":"SB::reader","shape":{"reads":["x","y"]}}`. The shape is a JSON object and the writer omits the absent transition. | Test |
 | FR-621-AC-44 | A genuine source-backed native recording binding names the original admitted six-part tuple. Another session's result refuses, even with identical canonical bytes. Conflicting canonical outputs for the same logical invocation item refuse with both original positions. | Test |
 | FR-621-AC-45 | Original projection funding and cancellation apply before encoding, hashing and owning names. The first denial preserves the originating counter and locus or cancellation cause. A successful artifact identity equals the SHA-256 of the original canonical outcome. | Test |
-| FR-621-AC-46 | A graph name without a supplied admitted original and a relation without a same-original association report the distinct local causes and exact pointers. FSpec FR-310 graph violations take precedence over these local custody faults. | Test |
+| FR-621-AC-46 | A graph name without a supplied admitted original and a relation without a same-original association report the distinct local causes and exact pointers. FSpec FR-310 graph violations take precedence over these local custody faults. A graph stop retains the original document identity, and ownership of a dynamic member pointer requires the originating graph allowance. | Test |
 
 ## Dependencies
 

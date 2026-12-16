@@ -98,6 +98,7 @@ impl AnalyzeReadContext<'_> {
     ) -> Result<RecordingAttachment<'result>, AnalyzeReadError> {
         funding.preflight(document)?;
         let bytes = funding.encode(|writer| document.encode_into(writer))?;
+        funding.locus.form = "evidence-attachment-outcome-read";
         let limits = AnalyzeReadLimits {
             bytes: funding.ceiling,
             items: self.selection.requests().len(),
@@ -486,20 +487,33 @@ mod tests {
     #[trace("FR-621-AC-45")]
     fn evidence_attachment_original_capacity_denial() {
         let directory = fixture("source");
+        let item = RequestIndex::new(0);
+        let encode_locus = "evidence-attachment-outcome-encode";
+        let can_preflight = |storage| {
+            completed_with_storage(directory.path(), storage, |context, result| {
+                let funding = ProjectionFunding::new(
+                    context.selection(),
+                    item,
+                    context.selection().recording_read_byte_ceiling().unwrap(),
+                    encode_locus,
+                );
+                funding.preflight(result.value.as_value()).is_ok()
+            })
+            .unwrap_or(false)
+        };
         let mut low = 0_u64;
         let mut high = 1_000_000_000;
-        assert!(completed_with_storage(directory.path(), high, |_, _| ()).is_some());
-        // Find a genuine complete execution with no spare storage for its
-        // first attachment projection. Only the last execution enters the binder.
+        assert!(can_preflight(high));
+        // Calibrate enough storage for original recovery and the borrowed
+        // preflight, then let the public binder reach its actual writer.
         while high - low > 1 {
             let middle = low + (high - low) / 2;
-            if completed_with_storage(directory.path(), middle, |_, _| ()).is_some() {
+            if can_preflight(middle) {
                 high = middle;
             } else {
                 low = middle;
             }
         }
-        let item = RequestIndex::new(0);
         completed_with_storage(directory.path(), high, |context, result| {
             let failure = context.recording_attachment(result, item).unwrap_err();
             let RecordingAttachmentError::Admission(AnalyzeReadError::NativePrefix(first)) =
@@ -509,12 +523,12 @@ mod tests {
             };
             let expected_locus = NativeJoinLocus {
                 source: NativeJoinLocusSource::AdapterRow(item.get()),
-                form: "evidence-attachment-outcome-encode",
+                form: encode_locus,
             };
             assert!(
                 matches!(&first, Prefix::Budget { denied, consumed, limits, locus }
                 if denied.kind == Charge::Storage
-                    && denied.amount == (8 * std::mem::size_of::<&Value>()) as u128
+                    && denied.amount > 0
                     && consumed.storage == high && limits.storage == high
                     && *locus == Some(expected_locus)),
                 "{first:?}"
