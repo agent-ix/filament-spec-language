@@ -686,6 +686,25 @@ pub enum ClockSizeShape {
     Absent,
 }
 
+impl ClockSizeShape {
+    /// Read a checked positional outer selector from this original shape.
+    /// A missing or out-of-range element has the ordinary index outcome.
+    ///
+    /// # Errors
+    /// The selector has no element in the held positional collection.
+    #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]
+    pub fn position(&self, index: &filament_exact::Integer) -> Result<&Self, filament_exact::Undefined> {
+        let Self::Positions(positions) = self else {
+            return Err(filament_exact::Undefined::NoElement);
+        };
+        index
+            .to_u64()
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| positions.get(index))
+            .ok_or(filament_exact::Undefined::NoElement)
+    }
+}
+
 /// Original immutable root policy: one entry/header and one outgoing reference.
 /// Payload entries already belong to the moved constructor input.
 #[implements("FR-226-AC-13")]

@@ -1198,16 +1198,16 @@ fn dynamic_size_world(
     bounded: bool,
 ) -> Result<World, Vec<fsl_semantics::check::SemanticCheckRefusal>> {
     let condition = if bounded {
-        "self.phase < size(self.ts) and "
+        "size(self.ts) >= 1 and self.phase < size(self.ts) and "
     } else {
-        ""
+        "size(self.ts) >= 1 and "
     };
     try_world_of_mode(
         nested_document(),
         "",
         &only(
             &["work"],
-            &format!("pre ReadSlot using v on M::Call::work {{ {condition}size(self.ts[self.phase].ys) = 1 }}"),
+            &format!("pre ReadSlot using v on M::Call::work {{ {condition}size(self.ts[self.phase].ys) = 1 and self.ts[0].x <= 1 ms }}"),
         ),
         json!([{"key": "c", "type": ident("Call"), "fields": initial_fields(json!({
             "phase": {"integer": phase.to_string()}, "t": timer(0, None),
@@ -1220,35 +1220,54 @@ fn dynamic_size_world(
 #[test]
 #[trace("FR-230-AC-67", "FSpec-FR-772-AC-4")]
 fn clock_size_reaches_an_absent_dynamic_outer_selection_on_both_routes() {
-    use fsl_eval::temporal::UndefinedCause;
+    use fsl_semantics::check::{CheckCause, Obligation};
 
-    for world in [
-        dynamic_size_world(0, vec![], false),
-        dynamic_size_world(1, vec![timer(0, Some(1))], false),
-    ] {
-        let world = world.expect("Kernel retains a partial dynamic read for runtime");
+    for (phase, records) in [(0, vec![]), (1, vec![timer(0, Some(1))])] {
+        let Err(refusals) = dynamic_size_world(phase, records.clone(), false) else {
+            panic!("an unproved outer index must still refuse during checking");
+        };
+        assert!(refusals.iter().any(|refusal| {
+            matches!(
+                refusal.cause.as_ref(),
+                CheckCause::Unproved(Obligation::Presence)
+            )
+        }));
+        let world = dynamic_size_world(phase, records, true).expect("the guarded index checks");
         with_routes(&world, true, |system, budget, cancel| {
             let timed = checked_subject(system);
             let state = timed
                 .initial_with_budget(IdentityLimits::default(), budget, cancel)
                 .unwrap()
                 .remove(0);
-            let result = timed
+            let observations = timed
+                .place_presences_with_budget(
+                    state.discrete().state(),
+                    IdentityLimits::default(),
+                    budget,
+                    cancel,
+                )
+                .unwrap();
+            let [observed] = observations.clock_size_observations() else {
+                panic!("the checked predicate selected exactly one held shape");
+            };
+            assert_eq!(observed.owner.object().as_str(), "c");
+            let Value::Integer(index) = field_of(&state, "c", "phase") else {
+                panic!("the checked selector uses its original data field");
+            };
+            assert!(matches!(
+                observed.shape.position(index),
+                Err(filament_exact::Undefined::NoElement)
+            ));
+            assert!(timed
                 .guarded_steps_with_budget(
                     state.discrete(),
                     IdentityLimits::default(),
                     budget,
                     cancel,
                 )
-                .unwrap();
-            let Err(TimedStop::Undecided(reading)) = result else {
-                panic!("the evaluated selector has no element: {result:?}");
-            };
-            assert_eq!(
-                reading.cause,
-                Some(UndefinedCause::Kernel(filament_exact::Undefined::NoElement))
-            );
-            assert_eq!(reading.object.as_ref().unwrap().object().as_str(), "c");
+                .unwrap()
+                .unwrap()
+                .is_empty());
         });
     }
 }

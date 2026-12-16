@@ -169,10 +169,9 @@ fn select_shape<'a>(
     for selector in selectors {
         super::charge_visit(meter)?;
         let selected = match (shape, selector) {
-            (ClockSizeShape::Positions(positions), Value::Integer(index)) => index
-                .to_u64()
-                .and_then(|index| usize::try_from(index).ok())
-                .and_then(|index| positions.get(index)),
+            (ClockSizeShape::Positions(_), Value::Integer(index)) => {
+                Some(shape.position(index).map_err(Stop::Undefined)?)
+            }
             (ClockSizeShape::Entries(entries), selector) => {
                 let mut selected = None;
                 for (held, value) in entries {
