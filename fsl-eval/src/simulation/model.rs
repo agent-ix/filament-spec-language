@@ -59,8 +59,8 @@ mod relation_input;
 pub use input::{
     BodyReads, MeterFactory, ModelCheckInput, ModelEvaluator, ModelTerminal,
     ModelTerminalDeclaration, PackageModelInput, PackageRewards, PendingClauseForm,
-    PendingPackageForm, ProbabilityPredicateInput, ProtocolDefinition, ProtocolNodeReadError,
-    ReferenceBudget, StateClauseEntry, TaskProductSelection, TerminalWhen,
+    PendingPackageForm, PreparedTimedSource, ProbabilityPredicateInput, ProtocolDefinition,
+    ProtocolNodeReadError, ReferenceBudget, StateClauseEntry, TaskProductSelection, TerminalWhen,
 };
 pub use relation_input::{ModelRelationDescriptor, ModelRelationTuple};
 #[cfg(feature = "engine-probe")]
