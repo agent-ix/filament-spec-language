@@ -421,11 +421,11 @@ fn concrete_constraint_and_partial_order_refutations_keep_the_unreduced_witness(
         );
         let record = world.settle_clause(0, atoms(), outcome, &mut output_owner);
         assert!(matches!(
-            record.value.native_value(),
+            record.value().native_value(),
             TerminalValue::Refuted
         ));
-        assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-        assert_eq!(record.counterexample.as_deref(), Some(expected));
+        assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+        assert_eq!(record.counterexample(), Some(expected));
     }
 }
 
@@ -1515,10 +1515,10 @@ fn a_reduction_the_system_does_not_offer_settles_unsupported() {
         };
         let record = settle(&world, outcome);
         assert!(
-            matches!(record.value, TerminalValue::Unsupported(UnavailabilityCause::UnsupportedReduction { reduction: actual }) if actual == reduction)
+            matches!(record.value(), TerminalValue::Unsupported(UnavailabilityCause::UnsupportedReduction { reduction: actual }) if *actual == reduction)
         );
-        assert_eq!(record.label, ResultLabel::Unsupported);
-        assert_eq!(record.value.category(), Category::Unsupported);
+        assert_eq!(record.label(), ResultLabel::Unsupported);
+        assert_eq!(record.value().category(), Category::Unsupported);
     }
 }
 
@@ -1664,7 +1664,7 @@ fn reduced_outcomes_settle_through_the_one_map() {
         symmetry(&[&["a", "b", "c"]]),
     );
     let record = settle(&world, outcome);
-    assert!(matches!(&record.value, TerminalValue::Proved {
+    assert!(matches!(record.value(), TerminalValue::Proved {
         basis: ProofBasis::Reduced { reductions: actual },
         certification: Certification::Uncertified,
     } if actual == &vec![AppliedReduction::Symmetry {
@@ -1672,9 +1672,9 @@ fn reduced_outcomes_settle_through_the_one_map() {
         orbit: keys(&["a", "b", "c"]),
         stabiliser: vec![class(&counters(), &["b", "c"])],
     }]));
-    assert_eq!(record.label, ResultLabel::Proved);
-    assert_eq!(record.basis, SettlementBasis::ClosedScope);
-    assert_eq!(record.value.category(), Category::Success);
+    assert_eq!(record.label(), ResultLabel::Proved);
+    assert_eq!(record.basis(), SettlementBasis::ClosedScope);
+    assert_eq!(record.value().category(), Category::Success);
 
     let refused = run(
         &bounded,
@@ -1684,29 +1684,29 @@ fn reduced_outcomes_settle_through_the_one_map() {
     );
     let record = settle(&bounded, refused);
     assert!(matches!(
-        record.value,
+        record.value(),
         TerminalValue::Inconclusive(InconclusiveCause::ReductionNotPreserving {
             reduction: ReductionKind::PartialOrder,
             form: PropertyForm::BoundedMltl,
         })
     ));
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
 
     let broken = cycle(true, &[[1, 0, 0]], &[]);
     let outcome = run(&broken, None, Vec::new(), symmetry(&[&["a", "b", "c"]]));
     let record = settle(&broken, outcome);
     assert!(
-        matches!(&record.value, TerminalValue::Inconclusive(InconclusiveCause::SymmetryBroken {
+        matches!(record.value(), TerminalValue::Inconclusive(InconclusiveCause::SymmetryBroken {
         population, cause: SymmetryBrokenCause::InitialStatesNotClosed { initial: 0, generator },
     }) if population == &counters() && generator == &swap("a", "b"))
     );
-    assert_eq!(record.value.category(), Category::Inconclusive);
+    assert_eq!(record.value().category(), Category::Inconclusive);
 
     let counted = count(&[]);
     let outcome = run(&counted, None, Vec::new(), constraint("Low"));
     assert!(matches!(
-        settle(&counted, outcome).value,
+        settle(&counted, outcome).value(),
         TerminalValue::Inconclusive(InconclusiveCause::ConstraintReached {
             boundary_states: 12
         })
@@ -1728,13 +1728,13 @@ fn a_constraint_only_proof_is_exhaustive_and_constraint_reached_wins_over_the_ho
         .model_check
         .expect("the analyze record has its model result");
     assert!(matches!(
-        wide.value,
+        wide.value(),
         TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified
         }
     ));
-    assert_eq!(wide.method, "explicit-state (constraint: Wide)");
+    assert_eq!(wide.method(), "explicit-state (constraint: Wide)");
 
     let low = world.analyze_clause(1, vec![atom(|v| Some(v <= 2))], constraint("Low"), Some(2));
     let low = low
@@ -1742,15 +1742,15 @@ fn a_constraint_only_proof_is_exhaustive_and_constraint_reached_wins_over_the_ho
         .expect("the analyze record has its model result");
     assert!(
         matches!(
-            low.value,
+            low.value(),
             TerminalValue::Inconclusive(InconclusiveCause::ConstraintReached {
                 boundary_states: 3
             })
         ),
         "the boundary states at depth two take precedence over the horizon"
     );
-    assert_eq!(low.method, "explicit-state (constraint: Low)");
-    assert_eq!(low.exploration.expect("EN-1 reports exploration").depth, 2);
+    assert_eq!(low.method(), "explicit-state (constraint: Low)");
+    assert_eq!(low.exploration().expect("EN-1 reports exploration").depth, 2);
 }
 
 /// FR-160-AC-3's symmetry row: §7.1 under symmetry only with `max_depth` 1
@@ -1768,7 +1768,7 @@ fn a_symmetry_run_to_its_horizon_settles_bound_reached() {
         )
         .expect("checked");
     assert!(matches!(
-        settle(&world, outcome).value,
+        settle(&world, outcome).value(),
         TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 1 })
     ));
 }
@@ -1819,14 +1819,14 @@ fn an_undefined_evaluation_on_a_reduced_run_refutes_with_a_concrete_prefix() {
     }
     let record = world.settle_clause(0, undefined(), reduced, &mut output_owner);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(record.label, ResultLabel::Refuted);
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-    assert_eq!(record.method, "explicit-state");
+    assert_eq!(record.label(), ResultLabel::Refuted);
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+    assert_eq!(record.method(), "explicit-state");
     let settled_witness = record
-        .counterexample
+        .into_counterexample()
         .expect("refutation retains replayed witness");
     assert_eq!(settled_witness.as_ref(), violation(&unreduced));
 }

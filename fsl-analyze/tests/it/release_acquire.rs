@@ -713,7 +713,7 @@ fn fences_and_channels_pass_a_message_under_ra() {
     assert!(forbids(&case, &ra_main()));
     let outcome = case.claim(&ra_main(), None);
     let record = case.settle(&ra_main(), outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     assert!(!forbids(
         &unit(&message_passing("relaxed", "relaxed", "relaxed"), &MP),
         &ra_main()
@@ -738,9 +738,9 @@ fn fences_and_channels_pass_a_message_under_ra() {
     assert!(forbids(&over_channel, &ra_both()));
     let outcome = over_channel.claim(&ra_both(), None);
     let record = over_channel.settle(&ra_both(), outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     assert_eq!(
-        record.memory_bound,
+        record.memory_bound(),
         Some(StatedMemoryBound {
             bound: MemoryBound {
                 member: MemoryBoundMember::MaxMessages,
@@ -786,7 +786,7 @@ fn seq_cst_store_buffering_prunes_the_old_message_choice() {
         "{outcome:?}"
     );
     let record = case.settle(&ra_both(), outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
 
     let reads_at = |system: &ProtocolSystem<'_, Ra>| {
         let at_fork = forked(system);
@@ -823,7 +823,7 @@ fn seq_cst_iriw_is_forbidden_and_release_acquire_iriw_is_not() {
     assert!(forbids(&sc, &ra_main()));
     let outcome = sc.claim(&ra_main(), None);
     let record = sc.settle(&ra_main(), outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     let weak = unit(&iriw("release", "acquire"), &IRIW);
     assert!(!forbids(&weak, &ra_main()));
 
@@ -842,7 +842,7 @@ fn seq_cst_iriw_is_forbidden_and_release_acquire_iriw_is_not() {
         "{outcome:?}"
     );
     let record = fenced.settle(&ra_both(), outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
 }
 
 /// The looping protocol of FR-223-AC-3: two threads each repeat a
@@ -1339,7 +1339,7 @@ fn a_store_that_collection_brings_under_the_bound_is_not_cut() {
     };
     assert_eq!(stats.bound_limited, 0, "{stats:?}");
     let record = case.settle(&ra_main(), outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
 }
 
 /// FR-227-AC-2 (TC-672): `SB`'s `ra` counterexample names `Lx`'s message by
@@ -1394,7 +1394,7 @@ fn an_ra_counterexample_replays_by_its_message_depths() {
         None,
         &mut output_owner,
     );
-    assert_eq!(record.label, ResultLabel::Refuted, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Refuted, "{record:?}");
     let replayed = case
         .replay(&ra, counterexample.as_ref().clone())
         .expect("replays");
@@ -1496,9 +1496,9 @@ fn a_proved_ra_run_states_its_message_bound() {
     let case = Case::new(&sb_unit(&fenced_sb("seq_cst", "seq_cst")));
     let outcome = case.claim(&ra_both(), None);
     let record = case.settle(&ra_both(), outcome, false, None, &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     assert_eq!(
-        record.memory_bound,
+        record.memory_bound(),
         Some(StatedMemoryBound {
             bound: MemoryBound {
                 member: MemoryBoundMember::MaxMessages,
@@ -1551,9 +1551,9 @@ fn a_looping_ra_store_and_load_reuses_collected_message_keys() {
     );
     let record =
         case.settle_with_messages(&selection, outcome, false, None, Some(1), &mut output_owner);
-    assert_eq!(record.label, ResultLabel::Proved, "{record:?}");
+    assert_eq!(record.label(), ResultLabel::Proved, "{record:?}");
     assert_eq!(
-        record.memory_bound,
+        record.memory_bound(),
         Some(StatedMemoryBound {
             bound: MemoryBound {
                 member: MemoryBoundMember::MaxMessages,
