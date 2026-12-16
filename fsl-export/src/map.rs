@@ -1239,6 +1239,11 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
+        let population_carrier = serde_json::from_str(include_str!(
+            "../../tests/fixtures/guard-families-base-bound-carrier-patch.json"
+        ))
+        .unwrap();
+        fsl_package::test_support::apply_json_patch(&mut wire, &population_carrier).unwrap();
         let patch: Value = serde_json::from_str(include_str!(
             "../../tests/fixtures/guard-families-selected-subject-patch.json"
         ))
