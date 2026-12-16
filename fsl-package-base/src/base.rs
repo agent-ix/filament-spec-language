@@ -380,12 +380,12 @@ pub enum EmitRefusal {
     #[error("typed timed models do not match the admitted package's timed-node set")]
     TimedModelNodeSetMismatch,
     /// Two declarations would publish the same timed root key.
-    #[error("timed root key is shared by `{first}` and `{second}`")]
+    #[error("timed root key is shared by {first:?} and {second:?}")]
     DuplicateTimedRoot {
         /// The model binding or declaration already using the key.
-        first: String,
+        first: Box<CheckedNodeId>,
         /// The timed model binding whose root repeats the key.
-        second: String,
+        second: Box<CheckedNodeId>,
     },
     /// A checked probabilistic claim has no emitted node or `claim`
     /// occurrence to write its FR-322 row from (FR-498): lowering keys every

@@ -142,18 +142,8 @@ pub(super) fn duplicate_root(
     first: &CheckedSemanticNodeV2,
     second: &CheckedSemanticNodeV2,
 ) -> EmitRefusal {
-    fn binding(node: &CheckedSemanticNodeV2) -> String {
-        let binding = root_binding(node).unwrap_or(&node.node_id);
-        let path = binding
-            .path
-            .iter()
-            .filter_map(|segment| match segment {
-                CheckedNodePathSegment::Name(name) => Some(name.as_ref()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("::");
-        format!("{}/{}", binding.package, path)
+    fn binding(node: &CheckedSemanticNodeV2) -> Box<CheckedNodeId> {
+        Box::new(root_binding(node).unwrap_or(&node.node_id).clone())
     }
 
     EmitRefusal::DuplicateTimedRoot {

@@ -109,21 +109,18 @@ fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
 #[test]
 fn public_timed_writer_refuses_a_repeated_root_key() {
     let (base, mut typed, _) = admitted_timed_root_fixture();
+    let original = typed[0].model.clone();
     let mut conflicting = typed[0].clone();
-    conflicting
-        .model
-        .path
-        .push(filament_contract_model::CheckedNodePathSegment::Name(
-            "Other".into(),
-        ));
+    conflicting.model.ordinal += 1;
+    let different_ordinal = conflicting.model.clone();
     typed.push(conflicting);
     let refusal = crate::emit::emit_timed_models(&base, &typed, crate::EmitLimits::fixture())
         .expect_err("both checked bindings request the same timed root key");
     let fsl_package_base::EmitRefusal::DuplicateTimedRoot { first, second } = refusal else {
         panic!("a repeated root key must refuse with both bindings: {refusal:?}");
     };
-    assert!(first.ends_with("ConfigVersion"), "{first}");
-    assert_eq!(second, format!("{first}::Other"));
+    assert_eq!(*first, original);
+    assert_eq!(*second, different_ordinal);
 }
 
 #[trace("FR-850-AC-18")]
