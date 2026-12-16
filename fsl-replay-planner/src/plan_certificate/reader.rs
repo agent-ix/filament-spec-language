@@ -479,7 +479,7 @@ impl<'a> CheckedPlanReader<'a> {
                     || plan_nodes::reads_field(root, shape.step(), "delay");
                 if reads_continuous_time
                     && !(direction == Direction::Minimize
-                        && plan_nodes::is_field(root, shape.plan(), "elapsed"))
+                        && plan_nodes::elapsed_objective_increases(root, shape.plan()))
                 {
                     return Err(PlanReaderError::UnsupportedForm {
                         form: "continuous-delay objective without an independent extremum proof"
@@ -637,7 +637,9 @@ impl<'a> CheckedPlanReader<'a, fsl_package::BareSynthesis> {
         if dense && objective.is_some_and(|node| {
             plan_nodes::reads_field(node, shape.plan(), "elapsed")
                 || plan_nodes::reads_field(node, shape.step(), "delay")
-        }) && !(direction == Direction::Minimize && objective_is_elapsed) {
+        }) && !(direction == Direction::Minimize && objective.is_some_and(|node| {
+            plan_nodes::elapsed_objective_increases(node, shape.plan())
+        })) {
             return Err(unsupported("continuous-delay objective without an independent extremum proof"));
         }
         let timed = time_source.map(|source| {
@@ -822,72 +824,41 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
     #[implements("FR-262-AC-14", "FR-1012-AC-19")]
-    fn timed_state_of_prefix(
+    fn timed_frontier_of_prefix(
         &self,
         prefix: &PlanView<'_>,
-    ) -> Result<Option<fsl_eval::simulation::model::TimedState>, RuleStop> {
-        let Some(timed) = self.timed.as_ref() else {
-            return Ok(None);
+    ) -> Result<Vec<fsl_eval::simulation::model::TimedState>, RuleStop> {
+        use fsl_eval::simulation::model::advance_native_plan_frontier;
+        let Some((timed, first)) = self.timed.as_ref().zip(prefix.states.first()) else {
+            return Ok(Vec::new());
         };
-        let Some(first) = prefix.states.first() else {
-            return Ok(None);
-        };
+        if prefix.steps.len().checked_add(1) != Some(prefix.states.len()) {
+            return Ok(Vec::new());
+        }
         let initial = fsl_eval::automaton::policy_timed_initial(timed)
             .map_err(|error| self.policy_stop(error))?
             .map_err(|original| RuleStop::NativeConstruction(Box::new(original)))?;
-        let mut selected = None;
+        let mut frontier = Vec::new();
         for state in initial {
             if self.same_state(state.discrete(), first)? {
-                selected = Some(state);
+                fsl_eval::automaton::grow_policy_storage(
+                    &mut frontier, 1, &mut self.system.evaluation_meter(),
+                ).map_err(|stop| self.policy_stop(stop))?;
+                frontier.push(state);
+            }
+        }
+        for (step, post) in prefix.steps.iter().zip(&prefix.states[1..]) {
+            if frontier.is_empty() {
                 break;
             }
-        }
-        let Some(mut current) = selected else {
-            return Ok(None);
-        };
-        for (index, step) in prefix.steps.iter().enumerate() {
-            let Some(next_index) = index.checked_add(1) else {
-                return Ok(None);
+            let Some((receiver, arguments)) = step.native_values() else {
+                return Ok(Vec::new());
             };
-            let Some(next_state) = prefix.states.get(next_index) else {
-                return Ok(None);
-            };
-            let Some(reached) =
-                self.timed_replay_step(timed, &current, step, next_state, step.delay())?
-            else {
-                return Ok(None);
-            };
-            current = reached;
+            frontier = advance_native_plan_frontier(
+                timed, &frontier, step.invocation(), receiver, arguments, post, step.delay(),
+            ).map_err(RuleStop::from)?;
         }
-        Ok(Some(current))
-    }
-
-    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
-    fn timed_replay_step(
-        &self,
-        timed: &fsl_eval::simulation::model::TimedSystem<'_, '_>,
-        current: &fsl_eval::simulation::model::TimedState,
-        step: &PlanStep,
-        post: &ModelSimState,
-        delay: &Rational,
-    ) -> Result<Option<fsl_eval::simulation::model::TimedState>, RuleStop> {
-        let Some((receiver, arguments)) = step.native_values() else {
-            return Ok(None);
-        };
-        let Some(delayed) = timed.delay(current, delay).map_err(RuleStop::NativeTimed)? else {
-            return Ok(None);
-        };
-        let candidates = timed
-            .steps_for_candidate(&delayed, step.invocation(), receiver, arguments, post)
-            .map_err(RuleStop::NativeTimed)?;
-        for (candidate, reached) in candidates {
-            if self.same_state(candidate.post(), post)?
-                && self.same_state(reached.discrete(), post)?
-            {
-                return Ok(Some(reached));
-            }
-        }
-        Ok(None)
+        Ok(frontier)
     }
 
     #[implements("FSpec-FR-808-AC-2", "FSpec-FR-808-AC-3")]
@@ -980,13 +951,14 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 "timed-policy-has-original-native-time-source",
             ))
         })?;
-        let state = self.timed_state_of_prefix(plan)?.ok_or_else(|| {
+        let frontier = self.timed_frontier_of_prefix(plan)?;
+        let state = frontier.first().ok_or_else(|| {
             RuleStop::Fault(filament_semantic_value::catalog::InternalFault::new(
                 "plan-policy",
                 "completed-plan-retains-native-timed-path",
             ))
         })?;
-        let divergent = fsl_eval::automaton::policy_plan_tail_diverges(timed, &state)
+        let divergent = fsl_eval::automaton::policy_plan_tail_diverges(timed, state)
             .map_err(|error| self.policy_stop(error))?
             .map_err(RuleStop::NativeTimed)?;
         if !divergent {
@@ -1006,7 +978,7 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
 
     /// The plan value of `view`, its steps numbered from `first`.
     fn plan_value(&mut self, view: &PlanView<'_>, first: usize) -> Option<Value> {
-        let built = self.build_plan(view, first);
+        let built = self.build_plan(view, first, None);
         if built.is_none() {
             self.fault
                 .get_or_insert_with(|| "a plan value could not be built".to_owned());
@@ -1073,7 +1045,12 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         "FSpec-FR-809-AC-2"
     )]
     #[implements("FR-1036-AC-2", "FSpec-FR-322-AC-467")]
-    fn build_plan(&self, view: &PlanView<'_>, first: usize) -> Option<Value> {
+    fn build_plan(
+        &self,
+        view: &PlanView<'_>,
+        first: usize,
+        elapsed_endpoint: Option<Rational>,
+    ) -> Option<Value> {
         let shape = self.plan.shape();
         let states = view
             .states
@@ -1106,7 +1083,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             FieldValue::Present(steps),
         ];
         if let Some(time_source) = self.time_source {
-            let elapsed = self.elapsed(view)?;
+            let elapsed = match elapsed_endpoint {
+                Some(endpoint) => endpoint,
+                None => self.elapsed(view)?,
+            };
             fields.push(FieldValue::Present(Value::Quantity(
                 filament_exact::Quantity::new(
                     elapsed,
@@ -2140,7 +2120,34 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     }
 
     fn minimizes_elapsed(&self) -> bool {
-        self.objective_is_elapsed && self.direction == Direction::Minimize
+        self.direction == Direction::Minimize
+            && self.synthesis.objective_node().is_some_and(|node| {
+                plan_nodes::elapsed_objective_increases(node, self.plan.shape().plan())
+            })
+    }
+
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
+    fn objective_at_elapsed(
+        &mut self,
+        plan: &PlanView<'_>,
+        endpoint: &Rational,
+    ) -> Result<Rational, RuleStop> {
+        self.poll_cancellation()?;
+        let elapsed = fsl_eval::automaton::copy_policy_delay(
+            self.system, endpoint, &mut self.system.evaluation_meter(),
+        ).map_err(|stop| self.policy_stop(stop))?;
+        if let Some((original, input)) = self.synthesis.objective_node().zip(
+            self.build_plan(plan, 0, Some(elapsed)),
+        ) {
+            if let Evaluated::Value(Value::Quantity(value)) = self.evaluate_node(original, input)? {
+                return fsl_eval::automaton::copy_policy_delay(
+                    self.system, value.magnitude(), &mut self.system.evaluation_meter(),
+                ).map_err(|stop| self.policy_stop(stop));
+            }
+        }
+        Err(fsl_eval::automaton::AutomatonError::Invariant {
+            invariant: "admitted-elapsed-affine-objective-has-an-exact-endpoint",
+        }.into())
     }
 
     fn timed_negations(
@@ -2250,13 +2257,23 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 if self.dense_timed_system().is_some() {
                     return Ok(Some(step.clone()));
                 }
-                let current = self.timed_state_of_prefix(prefix)?;
-                let Some(current) = current else {
+                let frontier = self.timed_frontier_of_prefix(prefix)?;
+                if frontier.is_empty() {
                     self.fault
                         .get_or_insert_with(|| "a timed plan prefix cannot be replayed".to_owned());
                     return Err(RuleStop::Cancelled(filament_exact::CancelCause::Requested));
-                };
-                self.dense_delay(&current, step, post)?
+                }
+                let mut best = None;
+                for current in &frontier {
+                    if let Some(candidate) = self.dense_delay(current, step, post)? {
+                        if best.as_ref().is_none_or(|kept: &(Rational, Rational, bool)| {
+                            candidate.0 < kept.0
+                        }) {
+                            best = Some(candidate);
+                        }
+                    }
+                }
+                best
             }
         };
         Ok(timed.map(|(delay, infimum, attained)| {
@@ -2275,13 +2292,13 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         let Some(timed) = self.timed.as_ref() else {
             return Ok((step.delay() == delay).then(|| step.clone()));
         };
-        let Some(current) = self.timed_state_of_prefix(prefix)? else {
+        let frontier = self.timed_frontier_of_prefix(prefix)?;
+        let Some((receiver, arguments)) = step.native_values() else {
             return Ok(None);
         };
-        if self
-            .timed_replay_step(timed, &current, step, post, delay)?
-            .is_none()
-        {
+        if fsl_eval::simulation::model::advance_native_plan_frontier(
+            timed, &frontier, step.invocation(), receiver, arguments, post, delay,
+        ).map_err(RuleStop::from)?.is_empty() {
             return Ok(None);
         }
         let exact = fsl_eval::automaton::copy_policy_delay(

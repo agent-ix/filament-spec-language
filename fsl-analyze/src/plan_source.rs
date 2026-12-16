@@ -101,6 +101,15 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> PlanOperations<CheckedPlanReader<'a,
     fn minimizes_elapsed(&self, rules: &CheckedPlanReader<'a, T>) -> bool {
         rules.minimizes_elapsed()
     }
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
+    fn objective_at_elapsed(
+        &self,
+        rules: &mut CheckedPlanReader<'a, T>,
+        prefix: PlanPrefix<'_, PlanStep>,
+        elapsed: &Rational,
+    ) -> Result<Rational, RuleStop> {
+        rules.objective_at_elapsed(&native_view(prefix), elapsed)
+    }
     fn timed_region_stop(
         &self,
         original: fsl_eval::simulation::model::PlanRegionFailure,

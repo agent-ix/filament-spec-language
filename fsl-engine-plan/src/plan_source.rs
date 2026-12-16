@@ -112,6 +112,17 @@ pub trait PlanOperations<R> {
     fn minimizes_elapsed(&self, _rules: &R) -> bool {
         false
     }
+    /// Read the original monotone objective at an independently derived
+    /// elapsed endpoint. The reported plan still uses its attained delays.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
+    fn objective_at_elapsed(
+        &self,
+        _rules: &mut R,
+        _plan: PlanPrefix<'_, Self::Step>,
+        elapsed: &Rational,
+    ) -> Result<Rational, Self::Stop> {
+        Ok(elapsed.clone())
+    }
     /// Preserve a dense-region refusal in the caller's original stop union.
     fn timed_region_stop(
         &self,

@@ -34,6 +34,7 @@ pub use timed_window::{
 };
 
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
+pub(crate) use policy_native::{copy_policy_integer, policy_number};
 
 pub use policy_native::{
     append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_stamps,

@@ -4,6 +4,7 @@
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Integer, ObjectReference, Rational, Value};
 use filament_semantic_value::model_transition::ModelTransition;
+use ix_trace_rs::implements;
 
 use super::{GuardedStep, ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem};
 use crate::automaton::joint_clock::{restrict_clock, JointClockZone};
@@ -132,6 +133,74 @@ where
         emit(owner, zone)?;
     }
     Ok(())
+}
+
+/// Advance all native clock valuations at the recorded delay. A valid
+/// invocation can retain several reset assignments for the same discrete
+/// post-state. The next operation may distinguish them.
+#[implements("FR-755-AC-4", "FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+pub fn advance_native_plan_frontier(
+    timed: &TimedSystem<'_, '_>,
+    current: &[TimedState],
+    invocation: &ModelTransition,
+    receiver: &ObjectReference,
+    arguments: &[Value],
+    post: &ModelSimState,
+    delay: &Rational,
+) -> Result<Vec<TimedState>, PlanRegionFailure> {
+    use crate::automaton::{fund_plan_matrix, grow_policy_storage, policy_states_equal};
+
+    let system = timed.system();
+    let mut retained: Vec<TimedState> = Vec::new();
+    for valuation in current {
+        fund_plan_matrix(system, |admission, _| admission.work(1))?
+            .map_err(|_| PolicyStateError::Invalid)?;
+        let Some(delayed) = timed.delay(valuation, delay)? else {
+            continue;
+        };
+        for (step, reached) in timed.steps_for_candidate(
+            &delayed, invocation, receiver, arguments, post,
+        )? {
+            if !policy_states_equal(
+                system, step.post(), post, &mut system.evaluation_meter(),
+            )? || !policy_states_equal(
+                system, reached.discrete(), post, &mut system.evaluation_meter(),
+            )? {
+                continue;
+            }
+            let mut duplicate = false;
+            for existing in &retained {
+                if clocks_equal(system, existing, &reached)? {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if !duplicate {
+                grow_policy_storage(&mut retained, 1, &mut system.evaluation_meter())?;
+                retained.push(reached);
+            }
+        }
+    }
+    Ok(retained)
+}
+
+#[implements("FR-1012-AC-18", "FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+fn clocks_equal(
+    system: &super::ModelSystem<'_>,
+    left: &TimedState,
+    right: &TimedState,
+) -> Result<bool, PolicyStateError> {
+    use crate::automaton::policy_number;
+    let (left, right) = (left.clocks().values(), right.clocks().values());
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.iter().zip(right) {
+        if !policy_number(system, |mut fund| left.same_with_funding(right, &mut fund))? {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }
 
 fn restrict_native<Z>(

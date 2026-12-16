@@ -79,7 +79,7 @@ mod guarded_memo;
 mod initial_nested;
 mod layout;
 mod plan_regions;
-pub use plan_regions::{native_plan_regions, PlanRegionFailure};
+pub use plan_regions::{advance_native_plan_frontier, native_plan_regions, PlanRegionFailure};
 use layout::Layout;
 mod local_admission;
 use super::key_budget::{reserve, KeyPolicy};

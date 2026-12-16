@@ -473,6 +473,15 @@ pub trait PlanRules {
     fn minimizes_elapsed(&self) -> bool {
         false
     }
+    /// Read the authored objective at the exact endpoint of an elapsed cell.
+    #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-3")]
+    fn objective_at_elapsed(
+        &mut self,
+        _plan: &PlanView<'_>,
+        elapsed: &Rational,
+    ) -> Result<Rational, RuleStop> {
+        Ok(elapsed.clone())
+    }
 
     /// Build the original timed negations for a discrete plan word.
     ///

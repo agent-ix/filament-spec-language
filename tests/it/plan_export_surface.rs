@@ -2418,7 +2418,7 @@ fn timed_plans_carry_exact_delays() {
 #[test]
 #[trace("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
 fn timed_objectives_admit_only_supported_continuous_extrema() {
-    for objective in ["minimize Reach.elapsed * 2", "maximize Reach.elapsed"] {
+    for objective in ["minimize Reach.elapsed * Reach.elapsed", "maximize Reach.elapsed"] {
         let (exit, value) = fixture(
             "timed-go",
             &|unit| unit.replace("minimize Reach.elapsed", objective),
@@ -2442,6 +2442,37 @@ fn timed_objectives_admit_only_supported_continuous_extrema() {
     assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
     names(&outcome["objective"]["value"], "\"numerator\":\"60\"");
     names(&outcome["objective"]["value"], "\"unit\":\"min\"");
+}
+
+/// The independently proved bound evaluates the authored affine objective
+/// at the exact lower endpoint, while replay reports the attained witness.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-802-AC-5", "FSpec-FR-808-AC-3")]
+fn a_dense_affine_objective_keeps_its_own_proved_bound() {
+    for (guard, status, value, delay) in [
+        ("x >= 2", "optimal", "4", "2"),
+        ("x > 2", "feasible", "5", "5"),
+    ] {
+        let (exit, document) = fixture(
+            "timed-go",
+            &|unit| {
+                unit.replace("x >= 2", guard)
+                    .replace("minimize Reach.elapsed", "minimize Reach.elapsed * 2")
+            },
+            json!({}),
+        );
+        let outcome = &document["synthesis"];
+        assert_eq!(exit, 0, "{document}");
+        assert_eq!(outcome["status"], status, "{document}");
+        assert_eq!(outcome["certificate"]["outcome"], "accepted", "{document}");
+        assert_eq!(outcome["replay"]["outcome"], "reproduced", "{document}");
+        assert_eq!(outcome["objective"]["value"]["numerator"], value, "{document}");
+        assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], delay, "{document}");
+        if status == "feasible" {
+            assert_eq!(outcome["bound"]["value"]["numerator"], "4", "{document}");
+            assert_eq!(outcome["bound"]["attained"], false, "{document}");
+        }
+    }
 }
 
 /// The tick period advances timed policy positions even when the native
@@ -2536,7 +2567,7 @@ fn a_dense_goal_comparison_changes_the_elapsed_minimum() {
         &|unit| {
             unit.replace(
                 "satisfies { Reach.final.done }",
-                "satisfies { Reach.final.done and Reach.elapsed >= 3 s }",
+                "satisfies { Reach.final.done and Reach.elapsed * 2 + 1 s >= 7 s }",
             )
         },
         json!({}),

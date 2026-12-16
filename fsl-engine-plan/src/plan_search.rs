@@ -426,7 +426,7 @@ pub(crate) struct Node<K, S> {
 struct TimedWitness<K, S> {
     steps: Vec<S>,
     keys: Vec<(K, Option<u64>)>,
-    elapsed: Rational,
+    objective_bound: Rational,
     attained: bool,
 }
 
@@ -1711,6 +1711,20 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let Some(value) = self.completed_value(value) else {
                 continue;
             };
+            let objective_bound = if minimizes_elapsed {
+                self.ops.objective_at_elapsed(
+                    self.rules,
+                    PlanPrefix {
+                        states: &states,
+                        steps: &retained,
+                        scenarios: &scenarios,
+                        probability: None,
+                    },
+                    &elapsed,
+                ).map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?
+            } else {
+                elapsed
+            };
             let mut keys = Vec::new();
             grow_policy_storage(
                 &mut keys,
@@ -1728,8 +1742,8 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let node = &self.nodes[index];
             let keep = match (&node.goal, &node.timed_witness) {
                 (Some(goal), Some(witness)) => {
-                    if minimizes_elapsed && elapsed != witness.elapsed {
-                        elapsed < witness.elapsed
+                    if minimizes_elapsed && objective_bound != witness.objective_bound {
+                        objective_bound < witness.objective_bound
                     } else if minimizes_elapsed && attained != witness.attained {
                         attained
                     } else if &value != goal {
@@ -1745,7 +1759,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 self.nodes[index].timed_witness = Some(TimedWitness {
                     steps: retained,
                     keys,
-                    elapsed,
+                    objective_bound,
                     attained,
                 });
             }
@@ -1807,12 +1821,12 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                 let (left, right) = (&self.nodes[*left], &self.nodes[*right]);
                 if let (Some(left), Some(right)) = (&left.timed_witness, &right.timed_witness) {
                     if minimizes_elapsed {
-                        let elapsed = left
-                            .elapsed
-                            .cmp(&right.elapsed)
+                        let bound = left
+                            .objective_bound
+                            .cmp(&right.objective_bound)
                             .then_with(|| right.attained.cmp(&left.attained));
-                        if !elapsed.is_eq() {
-                            return elapsed;
+                        if !bound.is_eq() {
+                            return bound;
                         }
                     }
                 }
@@ -1984,7 +1998,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let node = &self.nodes[index];
             if self.ops.minimizes_elapsed(self.rules) {
                 if let Some(witness) = &node.timed_witness {
-                    return Some(witness.elapsed.clone());
+                    return Some(witness.objective_bound.clone());
                 }
             }
             node.goal.clone()
@@ -2071,7 +2085,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             self.nodes[best]
                 .timed_witness
                 .as_ref()
-                .map(|witness| (witness.elapsed.clone(), witness.attained))
+                .map(|witness| (witness.objective_bound.clone(), witness.attained))
         } else {
             self.ops.objective_bound(self.rules, plan.view())
         };

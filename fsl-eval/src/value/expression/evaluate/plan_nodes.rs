@@ -7,7 +7,8 @@ use filament_semantic_value::location::ExpressionLocation;
 
 use super::node_source::NodeSource;
 pub use super::plan_classification::{
-    is_field, is_step_sum, plan_time_boundaries, reads_field, step_sum_node,
+    elapsed_objective_increases, is_field, is_step_sum, plan_time_boundaries, reads_field,
+    step_sum_node,
 };
 pub use super::reader_source::{ReaderChildren, ReaderNode};
 

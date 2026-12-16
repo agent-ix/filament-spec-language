@@ -44,6 +44,42 @@ pub fn copy_policy_delay(
     })
 }
 
+/// Apply existing Exact numeric work and storage events to the current
+/// policy's scalar allowance, preserving the first native refusal.
+#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+pub(crate) fn policy_number<T>(
+    system: &ModelSystem<'_>,
+    calculate: impl FnOnce(&mut dyn FnMut(
+        filament_exact::ValueFundingRequest,
+    ) -> Result<(), PolicyStateError>) -> Result<T, filament_exact::ValueFundingError<PolicyStateError>>,
+) -> Result<T, PolicyStateError> {
+    let mut meter = system.evaluation_meter();
+    let cancel = cancellation(system, &meter);
+    let budget = Budget::new(&mut meter);
+    calculate(&mut |event| stamp_funding(&budget, &cancel, event))
+        .map_err(stamp_native_failure)
+}
+
+/// Copy an exact integer factor into its rational representation.
+#[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+pub(crate) fn copy_policy_integer(
+    system: &ModelSystem<'_>,
+    value: &Integer,
+) -> Result<Rational, PolicyStateError> {
+    let copied = fund_plan_matrix(system, |admission, _| {
+        admission.integer(value)?;
+        value.add_reserved(&Integer::zero(), admission)
+    })?;
+    copied.map(Rational::from_integer).map_err(|original| match original {
+        filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid,
+        filament_exact::IntegerReserveError::Allocation { requested } => {
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
+                requested,
+            })
+        }
+    })
+}
+
 /// Subtract exact time magnitudes on the original plan evaluation session.
 ///
 /// # Errors

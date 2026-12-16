@@ -1137,7 +1137,16 @@ fn timed_value<R: PlanRules>(
         else {
             continue;
         };
-        let value = if minimizes_elapsed { elapsed } else { value };
+        let value = if minimizes_elapsed {
+            rules.objective_at_elapsed(&PlanView {
+                states,
+                steps: &scheduled,
+                scenarios: &entry.scenarios,
+                probability: None,
+            }, &elapsed).map_err(stop_cause)?
+        } else {
+            value
+        };
         let replace = best
             .as_ref()
             .is_none_or(|previous| match rules.direction() {

@@ -185,7 +185,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     kind: ObjectiveKind,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
     use super::distribution;
-    let cancel = filament_exact::Cancel::new();
+    let cancel = system.plan_cancel_handle().unwrap_or_default();
     let Some(start) = system
         .try_initial()
         .map_err(|stop| native_failure::<R, O>(system, ops, stop))?
