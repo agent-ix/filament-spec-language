@@ -3,6 +3,7 @@
 use crate::hybrid::*;
 use crate::hybrid_replay::*;
 use crate::proof_result::*;
+use fsl_replay_base::proof_result::TerminalRecord;
 use crate::proof_result::solver_basis::{ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome, SolverStop};
 use crate::proof_result::bound_dimension::BoundDimension;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
@@ -709,11 +710,12 @@ fn no_initial_state_is_inconclusive_for_in_process_and_plugin_results() {
         )
         .expect("the no-initial-state result requires no replay");
     assert!(matches!(
-        settlement.value,
+        settlement.value(),
         TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)
     ));
-    assert!(settlement.counterexample.is_none());
-    let mut record = TerminalRecord::from_value(RequestIndex::new(0), settlement.value);
+    assert!(settlement.counterexample().is_none());
+    let (observed, _, _) = settlement.into_observations();
+    let mut record = TerminalRecord::from_value(RequestIndex::new(0), observed);
     let in_process = serde_json::to_value(OutcomeItem::from_terminal(&mut record))
         .expect("the in-process result serializes");
     assert_eq!(in_process["result"], "inconclusive");

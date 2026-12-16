@@ -3619,7 +3619,8 @@ pub(crate) fn recording_output(
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
 ) -> ProtocolConformanceOutput {
     project_recording_output(
-        &assessment,
+        assessment.obligations(),
+        assessment.closure(),
         recording_identity,
         recording_output_plain,
         recording_output_plain,
@@ -3689,7 +3690,8 @@ pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryM
             as u128,
     )?;
     let output = project_recording_output(
-        assessment,
+        assessment.obligations(),
+        assessment.closure(),
         recording_identity,
         |value| {
             fsl_replay::project_native_protocol_output(system, original, cancel, value, locus)
@@ -3718,7 +3720,8 @@ pub(crate) fn recording_output_funded<M: fsl_eval::simulation::protocol::MemoryM
 )]
 #[implements("FR-621-AC-42")]
 fn project_recording_output(
-    assessment: &super::recording::RecordingAssessment,
+    observations: &[super::recording::RecordingObligation],
+    closure: &super::recording::RecordingClosure,
     recording_identity: &fsl_semantics::model::observation::DocumentRef,
     identity: impl FnMut(
         &super::recording::RecordingObligationId,
@@ -3735,18 +3738,17 @@ fn project_recording_output(
         u128,
     ) -> Result<(), super::recording::RecordingRefusal>,
 ) -> Result<RecordingConformanceOutput, super::recording::RecordingRefusal> {
-    let obligations =
-        project_recording_obligations(&assessment.obligations(), identity, witness, cause, admit)?;
-    let mut premises = recording_output_vec(assessment.closure().premises.len(), admit)?;
-    for original in &assessment.closure().premises {
+    let obligations = project_recording_obligations(observations, identity, witness, cause, admit)?;
+    let mut premises = recording_output_vec(closure.premises.len(), admit)?;
+    for original in &closure.premises {
         premises.push(premise(original)?);
     }
     Ok(RecordingConformanceOutput {
         obligations,
         closure: fsl_replay::ConformanceClosureOutput {
-            state: recording_output_text(&assessment.closure().state, admit)?,
+            state: recording_output_text(&closure.state, admit)?,
             premises,
-            producer: recording_output_text(assessment.closure().producer, admit)?,
+            producer: recording_output_text(closure.producer, admit)?,
         },
         global: None,
         instance_recovery: None,
@@ -4022,61 +4024,58 @@ mod tests {
     #[trace("FR-990-AC-1", "FR-990-AC-15")]
     #[test]
     fn recording_assessment_maps_to_the_shared_conformance_output() {
-        let output = recording_output(
-            super::super::recording::RecordingAssessment::from_test_parts(
-                vec![super::super::recording::RecordingObligation {
-                    publication_key: super::super::obligation_order::PublicationKey::new(
-                        super::super::obligation_order::Subject::Enabledness(
-                            super::super::obligation_order::NodeSubject {
-                                anchor: filament_exact::NodeKey::new(
-                                    "fixture",
-                                    vec![filament_exact::PathSegment::Text("Ship".to_owned())],
-                                    0,
-                                )
-                                .expect("fixture identity"),
-                                member: None,
-                            },
-                        ),
-                        super::super::obligation_order::Occurrence::Observed(3),
-                    ),
-                    obligation: super::super::recording::RecordingObligationId {
-                        kind: "compensation".to_owned(),
-                        node: Some("Flow::Main::Ship".to_owned()),
-                        instance: Some(
-                            fsl_foundation::WorkflowInstanceKey::try_new(
-                                "fixture-runtime".to_owned(),
-                                vec![0, 255, 128],
+        let output = project_recording_output(
+            &[super::super::recording::RecordingObligation {
+                publication_key: super::super::obligation_order::PublicationKey::new(
+                    super::super::obligation_order::Subject::Enabledness(
+                        super::super::obligation_order::NodeSubject {
+                            anchor: filament_exact::NodeKey::new(
+                                "fixture",
+                                vec![filament_exact::PathSegment::Text("Ship".to_owned())],
+                                0,
                             )
-                            .expect("authored workflow key"),
-                        ),
-                        role_instance: None,
-                    },
-                    verdict: super::super::recording::RecordingVerdict::Pending,
-                    cause: None,
-                    witness: vec![3],
-                    attempt_outcomes: Some(Vec::new()),
-                    violations: Vec::new(),
-                    awaiting: vec!["commit".to_owned()],
-                }],
-                super::super::recording::RecordingClosure {
-                    state: "open".to_owned(),
-                    premises: Vec::new(),
-                    producer: "recording",
+                            .expect("fixture identity"),
+                            member: None,
+                        },
+                    ),
+                    super::super::obligation_order::Occurrence::Observed(3),
+                ),
+                obligation: super::super::recording::RecordingObligationId {
+                    kind: "compensation".to_owned(),
+                    node: Some("Flow::Main::Ship".to_owned()),
+                    instance: Some(
+                        fsl_foundation::WorkflowInstanceKey::try_new(
+                            "fixture-runtime".to_owned(),
+                            vec![0, 255, 128],
+                        )
+                        .expect("authored workflow key"),
+                    ),
+                    role_instance: None,
                 },
-                Vec::new(),
-                super::super::recording::RecordingGlobalResult {
-                    label: "refuted".to_owned(),
-                    basis: "violation".to_owned(),
-                    complete: false,
-                    cause: Some("violation".to_owned()),
-                },
-                Some(3),
-            ),
+                verdict: super::super::recording::RecordingVerdict::Pending,
+                cause: None,
+                witness: vec![3],
+                attempt_outcomes: Some(Vec::new()),
+                violations: Vec::new(),
+                awaiting: vec!["commit".to_owned()],
+            }],
+            &super::super::recording::RecordingClosure {
+                state: "open".to_owned(),
+                premises: Vec::new(),
+                producer: "recording",
+            },
             &fsl_semantics::model::observation::DocumentRef {
                 authority: "test".to_owned(),
                 identity: "recording".to_owned(),
             },
-        );
+            recording_output_plain,
+            recording_output_plain,
+            recording_output_plain,
+            recording_output_plain,
+            &mut |_, _| Ok(()),
+        )
+        .expect("the original plain recording projection serializes")
+        .into_ordinary();
 
         assert_eq!(output.obligations[0].verdict, "pending");
         assert_eq!(output.obligations[0].obligation["kind"], "compensation");
