@@ -180,7 +180,9 @@ pub fn monitor_requirement(
     } = run;
     let verdict = match route {
         RequirementRoute::Source { package, samples } => {
-            source_requirement(package, name, subject, &samples, closed, cancel, accounting)?
+            fsl_replay_engine::protocol_analysis::recording::requirements::source_requirement(
+                package, name, subject, &samples, closed, cancel, accounting,
+            )?
         }
         RequirementRoute::Package {
             owner,
@@ -208,85 +210,6 @@ fn cancelled(cause: filament_exact::CancelCause) -> RecordingRefusal {
     RecordingRefusal::native_prefix_failure(fsl_replay::NativeProtocolPrefixRefusal::Cancelled(
         cause,
     ))
-}
-
-#[implements("FR-895-AC-67")]
-#[implements("FR-895-AC-72", "FR-895-AC-73")]
-fn source_requirement(
-    package: &fsl_package::CheckedPackage,
-    clause_name: &str,
-    subject: filament_exact::ValueType,
-    samples: &[filament_exact::Value],
-    closed: bool,
-    cancel: &filament_exact::Cancel,
-    accounting: filament_exact::ScalarLimits,
-) -> Result<RequirementVerdict, RecordingRefusal> {
-    let packages = fsl_semantics::model::intake::ModelPackageInput::new();
-    let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
-    let sources = [];
-    let request = fsl_monitor::monitor::MonitorRequest {
-        clauses: vec![fsl_monitor::monitor::MonitorClause {
-            name: clause_name.to_owned(),
-            over: None,
-        }],
-        trace: fsl_monitor::monitor::MonitorTrace::Samples { subject, samples },
-        snapshots: &snapshots,
-        packages: &packages,
-        sources: &sources,
-        temporal_selections: &[],
-    };
-    let limits = fsl_monitor::monitor::MonitorLimits {
-        clause: fsl_replay::spine::CarriedClauseLimits {
-            observation: fsl_semantics::model::observation::ObservationLimits::default(),
-            model: fsl_semantics::model::accounting::ModelNormalizationLimits::default(),
-            accounting,
-            max_window_values: fsl_monitor::monitor::DEFAULT_MAX_WINDOW_VALUES,
-            covered_positions: fsl_eval::temporal::DEFAULT_COVERED_POSITIONS,
-        },
-        retained_positions: fsl_monitor::monitor::DEFAULT_RETAINED_POSITIONS,
-        retained_identities: fsl_monitor::monitor::DEFAULT_RETAINED_IDENTITIES,
-    };
-    let outcome = fsl_monitor::monitor::monitor(package, &request, &limits, cancel)
-        .map_err(|failure| monitor_failure(clause_name, failure))?
-        .into_value();
-    let Some(record) = outcome.records.first() else {
-        return Err(RecordingRefusal::fault(
-            "requirement-evaluation",
-            format!("requirement `{clause_name}` produced no record"),
-        ));
-    };
-    temporal_verdict(clause_name, &record.report().disposition, closed, cancel)
-}
-
-#[implements("FR-283-AC-13", "FR-895-AC-68")]
-fn monitor_failure(
-    name: &str,
-    failure: fsl_foundation::diagnostic::StageFailure<fsl_monitor::monitor::MonitorRefusal>,
-) -> RecordingRefusal {
-    use fsl_foundation::diagnostic::StageFailure;
-    use fsl_monitor::monitor::MonitorRefusal;
-    use fsl_semantics::model::observation::AdmissionFailure;
-
-    if let StageFailure::Cancelled(cause) = &failure {
-        return cancelled(*cause);
-    }
-    // The samples reader rejects an unsupported sample profile before it
-    // evaluates a condition. Only its input diagnostic belongs to the recording.
-    if let StageFailure::Refused(MonitorRefusal::ClauseRefused { clause, failure }) = &failure {
-        if let AdmissionFailure::Refused(record) = failure.as_ref() {
-            if record.catalog.code() == "invalid_runtime_input" {
-                return RecordingRefusal::new(
-                    record.catalog.cause(),
-                    format!("requirement `{clause}` refused the recording samples"),
-                    None,
-                );
-            }
-        }
-    }
-    RecordingRefusal::fault(
-        "requirement-evaluation",
-        format!("requirement `{name}` could not be evaluated"),
-    )
 }
 
 #[implements("FR-645-AC-3")]
@@ -385,53 +308,13 @@ fn temporal_verdict(
     closed: bool,
     cancel: &filament_exact::Cancel,
 ) -> Result<RequirementVerdict, RecordingRefusal> {
-    use fsl_replay::spine::{ClauseDisposition, TemporalUndefinedCause, TemporalVerdict as V};
+    use fsl_replay::spine::ClauseDisposition;
     let ClauseDisposition::Temporal(verdict) = disposition else {
         return Err(trace_refusal(name, disposition));
     };
-    // A tripped handle surfaces through the meter as a limit; it is the stop.
-    if let Some(cause) = cancel.cause() {
-        if !matches!(verdict, V::Holds | V::Violated { .. } | V::Inactive) {
-            return Err(cancelled(cause));
-        }
-    }
-    match verdict {
-        V::Holds => Ok(Some((RecordingVerdict::Satisfied, None))),
-        V::Undefined {
-            cause: TemporalUndefinedCause::InsufficientData { .. },
-            ..
-        } => Ok(None),
-        V::Violated { .. } | V::Undefined { .. } | V::SharedWindowUndefined(_) => Ok(Some((
-            RecordingVerdict::Violated,
-            Some(RecordingCause::Unexpected),
-        ))),
-        V::Inactive if closed => Ok(Some((RecordingVerdict::Satisfied, None))),
-        V::Inactive => Ok(Some((RecordingVerdict::Pending, None))),
-        V::Pending
-        | V::PendingWindow { .. }
-        | V::PendingNextEvent { .. }
-        | V::Indeterminate { .. }
-        | V::MissingFairnessPremise { .. } => Ok(None),
-        V::Cancelled(cause) => Err(cancelled(*cause)),
-        V::Incomplete(_)
-        | V::ActivationIncomplete { .. }
-        | V::WindowLimitReached { .. }
-        | V::ProgressLimitReached(_)
-        | V::ExpansionLimitReached(_) => Err(RecordingRefusal::limit(
-            "requirement-evaluation",
-            format!("requirement `{name}` stopped at an evaluation limit: {verdict:?}"),
-        )),
-        V::FamilyIncomplete(_)
-        | V::SharedFamilyIncomplete(_)
-        | V::SharedWindowFamilyIncomplete(_) => Err(RecordingRefusal::fault(
-            "requirement-evaluation",
-            undecided_requirement_detail(name),
-        )),
-    }
-}
-
-fn undecided_requirement_detail(name: &str) -> String {
-    format!("requirement `{name}` could not be decided")
+    fsl_replay_engine::protocol_analysis::recording::requirements::temporal_verdict(
+        name, verdict, closed, cancel,
+    )
 }
 
 #[implements("FR-895-AC-56", "FR-895-AC-57")]
@@ -663,33 +546,6 @@ mod tests {
     use fsl_replay::NativeProtocolPrefixRefusal;
     use ix_trace_rs::trace;
     use std::sync::{Arc, Mutex};
-
-    #[trace("FR-895-AC-67")]
-    #[test]
-    fn monitor_failure_detail_omits_debug_variant_payload() {
-        let failure = fsl_foundation::diagnostic::StageFailure::Refused(
-            fsl_monitor::monitor::MonitorRefusal::UnknownClause {
-                name: "Safety".to_owned(),
-            },
-        );
-        let refusal = super::monitor_failure("Safety", failure);
-        let detail = refusal.to_string();
-        assert!(
-            detail.contains("requirement `Safety` could not be evaluated"),
-            "{detail}"
-        );
-        assert!(!detail.contains("UnknownClause"), "{detail}");
-        assert!(!detail.contains('{') && !detail.contains('}'), "{detail}");
-    }
-
-    #[trace("FR-895-AC-67")]
-    #[test]
-    fn undecided_requirement_detail_has_no_temporal_variant_or_braces() {
-        let detail = super::undecided_requirement_detail("Safety");
-        assert_eq!(detail, "requirement `Safety` could not be decided");
-        assert!(!detail.contains("FamilyIncomplete"), "{detail}");
-        assert!(!detail.contains('{') && !detail.contains('}'), "{detail}");
-    }
 
     fn with_original(
         work: u64,
