@@ -127,7 +127,7 @@ pub fn settle_hybrid_answer(
         settled.value().native_value(),
         TerminalValue::Proved { .. } | TerminalValue::Refuted
     );
-    let admitted = if decisive {
+    let admitted = if decisive && matches!(subject, HybridTerminalSubject::Source(_)) {
         output.admit_work(1).and_then(|()| {
             output.admit_output_materialization(
                 std::mem::size_of::<TransferContextInput>()
