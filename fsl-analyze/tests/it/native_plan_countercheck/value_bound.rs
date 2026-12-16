@@ -348,6 +348,65 @@ fn finite_generated_roots_consume_no_value_bound() {
 }
 
 #[test]
+#[trace("FR-753-AC-5", "FR-752-AC-12", "FSpec-FR-824-AC-7")]
+fn generated_bounded_quantity_keeps_its_domain_with_or_without_an_integer_sibling() {
+    let source = PROGRAM.replacen(
+        "temporal Reaches",
+        r#"dimension Length;
+unit metre : Length = rational(1, 1);
+object Gauge {
+    amount: Quantity<metre>[1 metre, 1 metre];
+    population gauges;
+    operation inspect();
+}
+pre OnlyUnitAmount using v on Gauge::inspect { self.amount = 1 metre }
+temporal Reaches"#,
+        1,
+    );
+    for with_integer in [false, true] {
+        let mut model = widget_model();
+        let widget = widget(&mut model);
+        widget["operations"] = json!([]);
+        if !with_integer {
+            widget["fields"][0]["typeRef"] = json!("ix://filament/native/Boolean");
+        }
+        let documents = ModelDocuments::new(serde_json::to_vec(&model).unwrap());
+        let package = checked(&source, &documents.packages);
+        let mut inputs = plan_inputs(&documents, Vec::new(), &package, &source);
+        inputs
+            .bindings
+            .get_mut("tested")
+            .unwrap()
+            .universes
+            .push(PopulationUniverse {
+                population: crate::prob_world::source_population(&package, "gauges"),
+                keys: vec!["gauge".into()],
+            });
+        inputs.max_value_bits = with_integer.then_some(1);
+        paired(&package, &mut inputs, with_integer, |record| {
+            assert!(
+                inspect_applied(record),
+                "the generated quantity must satisfy its guard"
+            );
+            if with_integer {
+                assert_three_values(record, &[0, 0]);
+                let integer_owner = fsl_semantics::model::key::model_node_key(
+                    MODEL_ID,
+                    "model",
+                    "object_type",
+                    WIDGET,
+                )
+                .expect("the selected Widget has a structural model identity");
+                assert_eq!(record.provenance.size_bounded[0].node, integer_owner);
+            } else {
+                assert!(record.provenance.size_bounded.is_empty());
+                assert_eq!(record.max_value_bits, None);
+            }
+        });
+    }
+}
+
+#[test]
 #[trace("FSpec-FR-824-AC-7")]
 fn only_the_unbounded_string_consumes_a_value_bound() {
     use filament_exact::{
