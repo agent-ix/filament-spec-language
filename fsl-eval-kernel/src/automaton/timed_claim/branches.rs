@@ -4,7 +4,7 @@
 use super::{
     copy_guard, free_slot, has_slot, joins, lower_fail, lower_ok, meets, open, past_value_funded,
     region, upper_fail, upper_ok, Atom, AutomatonError, Branch, Config, Funding, Letter, Node,
-    PastCase, PastExpr, PlaceConstraint, Region, Shape, TimedClaim, TimedClaimError, Window,
+    PastCase, PastExpr, Region, Shape, TimedClaim, TimedClaimError, Window,
 };
 
 impl TimedClaim {
