@@ -7,10 +7,10 @@ use filament_checked::model::timed::ClockPlaceStep;
 use filament_exact::{NodeKey, Value, ValueType};
 use fsl_semantics::model::object_environment::ClockCollectionStep;
 use ix_trace_rs::implements;
+use std::borrow::Cow;
 
 enum Path<'a> {
-    Field(&'a str),
-    Source(&'a NodeKey),
+    Source(Cow<'a, NodeKey>),
     Reader(&'a [ClockCollectionStep]),
 }
 
@@ -38,7 +38,7 @@ fn clock_size<'a, N: NodeSource<'a>>(node: N) -> Option<ClockSize<'a, N>> {
             let path = if let Some((projection, position)) = node.reader_point() {
                 Path::Reader(projection.clock_size_path(position)?)
             } else {
-                Path::Source(place)
+                Path::Source(Cow::Borrowed(place))
             };
             Some(ClockSize {
                 owner: operand.at(*reference),
@@ -59,7 +59,7 @@ fn clock_size<'a, N: NodeSource<'a>>(node: N) -> Option<ClockSize<'a, N>> {
                 owner: operand.at(*owner),
                 operand,
                 slots: &[],
-                path: Path::Field(field.name()),
+                path: Path::Source(Cow::Owned(field.declaration())),
             })
         }
         _ => None,
@@ -108,13 +108,6 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
         let objects = self.objects_for(size.operand)?;
         let types = self.world.types();
         let count = match size.path {
-            Path::Field(field) => objects.clock_collection_size(
-                types,
-                owner,
-                [ClockCollectionStep::Field(field), ClockCollectionStep::Slot],
-                selectors,
-                crate::value::compare_map_keys,
-            ),
             Path::Reader(path) => objects.clock_collection_size(
                 types,
                 owner,
@@ -123,25 +116,29 @@ impl<'a, N: NodeSource<'a>> Machine<'a, '_, N> {
                 crate::value::compare_map_keys,
             ),
             Path::Source(key) => {
-                let place = self
-                    .world
-                    .graph()
-                    .and_then(|graph| {
-                        graph.timed_models().iter().find_map(|model| {
-                            model
-                                .place_nodes()
-                                .iter()
-                                .zip(model.clocks())
-                                .find_map(|(node, place)| (node == key).then_some(place))
+                let place =
+                    self.world
+                        .graph()
+                        .and_then(|graph| {
+                            graph.timed_models().iter().find_map(|model| {
+                                model.place_nodes().iter().zip(model.clocks()).find_map(
+                                    |(node, place)| (node == key.as_ref()).then_some(place),
+                                )
+                            })
                         })
-                    })
-                    .ok_or_else(|| invariant("clock-size-place-is-checked"))?;
+                        .ok_or_else(|| invariant("clock-size-place-is-checked"))?;
                 let path = place.path().iter().map(|step| match step {
                     ClockPlaceStep::Field(name) => ClockCollectionStep::Field(name.as_str()),
                     ClockPlaceStep::Union(case) => ClockCollectionStep::Union(case.as_str()),
                     ClockPlaceStep::Slot(_) => ClockCollectionStep::Slot,
                 });
-                objects.clock_collection_size(types, owner, path, selectors, crate::value::compare_map_keys)
+                objects.clock_collection_size(
+                    types,
+                    owner,
+                    path,
+                    selectors,
+                    crate::value::compare_map_keys,
+                )
             }
         }
         .ok_or(Stop::Undefined(Undefined::NoElement))?;

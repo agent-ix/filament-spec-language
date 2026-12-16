@@ -4086,10 +4086,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             }
         }
         self.observe_implication(node, None);
-        if self.queue_clock_size(node)? {
-            return Ok(());
-        }
         match node.kind() {
+            NodeKind::Size(_) if self.queue_clock_size(node)? => return Ok(()),
             NodeKind::Coerce(operand, domain)
                 if matches!(node.at(*operand).kind(), NodeKind::IntegerDivision { .. }) =>
             {
