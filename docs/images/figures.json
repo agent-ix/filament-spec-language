@@ -102,7 +102,7 @@
     {
       "id": "pipeline",
       "width": 980, "height": 426,
-      "label": "FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v2 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. A counterexample from an engine is replayed through the same compiler and evaluator to confirm it.",
+      "label": "FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v2 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. For supported replay routes, FSL confirms counterexamples by recompiling their source or re-admitting an admitted checked package, then running the reference evaluator.",
       "items": [
         {"k":"box","at":[0,10,140,50],"role":"code","title":"Markdown fence","subs":["extracted bytes"]},
         {"k":"box","at":[0,116,140,56],"role":"code","title":"source","subs":["bytes + identity"]},
