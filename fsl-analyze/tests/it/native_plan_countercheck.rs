@@ -302,7 +302,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
         }) if step == "tested"
     ));
     assert!(negotiate.calls.borrow().is_empty());
-    inputs.max_value_bits = Some(8);
+    inputs.max_value_bits = Some(2);
     // With no registered engines, only the native tester can run.
     let outcome = execute_plan(
         &package,
@@ -338,7 +338,7 @@ fn emitted_native_plan_executes_and_keeps_dispatch_and_source_order() {
     assert_eq!(record.max_cases, 500);
     assert_eq!(record.seed, 7);
     assert_eq!(record.max_trace_length, 8);
-    assert_eq!(record.max_value_bits, Some(8));
+    assert_eq!(record.max_value_bits, Some(2));
     assert!(record.counts.passing > 0);
     assert_eq!(timely_step.status, PlanStatus::Blocked);
     assert_eq!(timely_step.blocked_by.as_deref(), Some("safe"));
