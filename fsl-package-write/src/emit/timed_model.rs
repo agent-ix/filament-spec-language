@@ -4,8 +4,8 @@
 use super::*;
 use alloc::{format, vec, vec::Vec};
 use filament_contract_model::{
-    CheckedDeclaration, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedSemanticNodeV2, CheckedTerm, TimedModelForm,
+    CheckedDeclaration, CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedOccurrence,
+    CheckedOccurrenceRole, CheckedSemanticNodeV2, CheckedTerm, TimedModelForm,
 };
 use fsl_package_read::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardQuantifier, CheckedResetTarget,
@@ -15,6 +15,7 @@ use fsl_package_read::{
 };
 use ix_trace_rs::implements;
 
+#[implements("FR-850-AC-18")]
 pub(crate) fn from_checked_time_source(
     source: &fsl_semantics::check::ModelTimeSource,
     source_id: CheckedNodeId,
@@ -60,6 +61,16 @@ pub(crate) fn from_checked_time_source(
         period,
         period_type,
     };
+    let qualified_name = root_id
+        .path
+        .iter()
+        .map(|segment| match segment {
+            CheckedNodePathSegment::Name(name) => Ok(Box::<str>::from(name.as_ref())),
+            _ => Err(EmitRefusal::TimedModelWriterInvariant(
+                "a declared timed root must have a name path",
+            )),
+        })
+        .collect::<Result<_, _>>()?;
     let root_metadata = TimedNodeMetadata {
         node_id: root_id.clone(),
         schema_version: "filament.checked-semantic-graph/v2".into(),
@@ -70,15 +81,7 @@ pub(crate) fn from_checked_time_source(
             ordinal: 0,
         }],
         recursion_group: None,
-        declaration: Some(CheckedDeclaration {
-            qualified_name: fsl_semantics::value::node_path::timed_root_name(
-                source.model_node.package(),
-            )
-            .map_err(encoding)?
-            .into_iter()
-            .map(Into::into)
-            .collect(),
-        }),
+        declaration: Some(CheckedDeclaration { qualified_name }),
         owner: Some(owner),
     };
     Ok(TimedModelNodes {
@@ -97,6 +100,56 @@ pub(crate) fn from_checked_time_source(
             integer: None,
         },
     })
+}
+
+pub(super) fn is_root(node: &CheckedSemanticNodeV2) -> bool {
+    node.node_tag.as_ref() == CheckedNodeTag::TimedModel.as_wire()
+        && node.semantic_form.as_ref() == TimedModelForm::Model.as_wire()
+}
+
+pub(super) fn check_repeated_node(
+    first: &CheckedSemanticNodeV2,
+    second: &CheckedSemanticNodeV2,
+) -> Result<(), EmitRefusal> {
+    if is_root(first) || is_root(second) {
+        return Err(duplicate_root(first, second));
+    }
+    // Equal auxiliary declarations share one node (FR-322).
+    if first != second {
+        return Err(EmitRefusal::TimedModelNodeSetMismatch);
+    }
+    Ok(())
+}
+
+fn root_binding(node: &CheckedSemanticNodeV2) -> Option<&CheckedNodeId> {
+    if !is_root(node) {
+        return None;
+    }
+    let CheckedTerm::Aggregate { members, .. } = &node.body else {
+        return None;
+    };
+    let CheckedTerm::Binding { value, .. } = members.first()? else {
+        return None;
+    };
+    let CheckedTerm::Reference { target } = value.as_ref() else {
+        return None;
+    };
+    Some(target)
+}
+
+#[implements("FR-850-AC-18")]
+pub(super) fn duplicate_root(
+    first: &CheckedSemanticNodeV2,
+    second: &CheckedSemanticNodeV2,
+) -> EmitRefusal {
+    fn binding(node: &CheckedSemanticNodeV2) -> Box<CheckedNodeId> {
+        Box::new(root_binding(node).unwrap_or(&node.node_id).clone())
+    }
+
+    EmitRefusal::DuplicateTimedRoot {
+        first: binding(first),
+        second: binding(second),
+    }
 }
 
 pub(crate) fn write_nodes(

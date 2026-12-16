@@ -379,6 +379,14 @@ pub enum EmitRefusal {
     /// already-admitted base package.
     #[error("typed timed models do not match the admitted package's timed-node set")]
     TimedModelNodeSetMismatch,
+    /// Two declarations would publish the same timed root key.
+    #[error("timed root key is shared by {first:?} and {second:?}")]
+    DuplicateTimedRoot {
+        /// The model binding or declaration already using the key.
+        first: Box<CheckedNodeId>,
+        /// The timed model binding whose root repeats the key.
+        second: Box<CheckedNodeId>,
+    },
     /// A checked probabilistic claim has no emitted node or `claim`
     /// occurrence to write its FR-322 row from (FR-498): lowering keys every
     /// claim of an assembled package, so this is a broken invariant.
@@ -1242,6 +1250,7 @@ impl EmitRefusal {
             Self::ClockSelection(_) => Code::InvalidRequest,
             Self::PerTraceClockConfigurations { .. } => Code::UnsupportedConstruct,
             Self::TimedModelNodeSetMismatch
+            | Self::DuplicateTimedRoot { .. }
             | Self::UnkeyedProbabilisticClaim { .. }
             | Self::UnresolvedClaimWorkload { .. }
             | Self::UnresolvedClaimReward { .. }
@@ -1284,6 +1293,7 @@ impl EmitRefusal {
             | Self::Abstraction(_)
             | Self::Cancelled { .. }
             | Self::TimedModelNodeSetMismatch
+            | Self::DuplicateTimedRoot { .. }
             | Self::UnkeyedProbabilisticClaim { .. }
             | Self::UnresolvedClaimWorkload { .. }
             | Self::UnresolvedClaimReward { .. }
