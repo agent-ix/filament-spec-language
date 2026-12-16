@@ -33,7 +33,6 @@ fn consuming_real_source_bare_context_exhaustion_preserves_incomplete_after_owne
             let grant = grant();
             let owner = grant.budget(&request);
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
-            let mut output_calls = 0;
             let (stream, output) = diagnostics.produce_with_output(
                 system,
                 IdentityLimits::default(),
@@ -99,6 +98,7 @@ fn consuming_original_setup_budget_stop_projects_without_retry_or_fresh_owner() 
             grant.retained_bytes = 0;
             let owner = grant.budget(&request);
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
+            let mut output_calls = 0;
             let (stream, output) = diagnostics.produce_with_output(
                 system,
                 IdentityLimits::default(),
