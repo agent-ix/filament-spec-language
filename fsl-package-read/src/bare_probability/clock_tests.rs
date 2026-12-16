@@ -466,6 +466,7 @@ fn the_decoder_requires_its_joined_witness_while_policy_needs_no_witness() {
         assert_eq!(context.keys.key(&policy.node).unwrap(), *claim.node());
     });
 }
+
 #[trace("FR-254-AC-16", "FR-1012-AC-24")]
 #[test]
 fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node() {
@@ -479,9 +480,9 @@ fn ordinary_projection_refuses_a_physical_clock_predicate_at_its_original_node()
             CheckedNodeKind::Expression(ExpressionForm::ClockPredicate),
         );
         let predicate = context.key(source).unwrap();
-        let rejected = bare
-            .project_probability_predicate_node(&claim, &predicate)
-            .unwrap_err();
+        let Err(rejected) = bare.project_probability_predicate_node(&claim, &predicate) else {
+            panic!("ordinary projection must refuse the original physical clock predicate");
+        };
         let BareSelectionFailure::Unsupported(view) = rejected else {
             panic!("clock predicate requires a typed unsupported view: {rejected:?}");
         };
