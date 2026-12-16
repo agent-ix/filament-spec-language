@@ -661,6 +661,131 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
     assert_eq!(package.item(0)["certificate"]["accepted"], true);
 }
 
+#[test]
+#[trace("FR-447-AC-20", "FR-447-AC-21")]
+fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
+    let each = |guard: &str, capture: &str| format!(
+        "temporal Bounded using p over (h: Braking) clock \"model-time\" \
+         on each (q: Braking) when ({guard}) {{ \
+         capture v0: Rational[-100, 100; 1, 1] = {capture}; always holds(h.v <= v0) }}"
+    );
+    let base = braking(&claim("Bounded", "always holds(h.v < 30)"));
+    for (slot, text) in [
+        ("initial", base.replace("mode Moving invariant", "initial { mode Moving when { identity(v) >= 0 }; } mode Moving invariant")),
+        ("invariant", base.replacen("v >= 0", "identity(v) >= 0", 1)),
+        ("rate", base.replace("a' = 0;", "a' = if a >= 1 then 0 else identity(v);")),
+        ("guard", base.replace("when { v = 0 }", "when { v = 0 or identity(v) = 0 }")),
+        ("reset", base.replace("reset { v = 0 }", "reset { v = identity(v) }")),
+        ("activation", braking(&each("identity(q.v) > 0", "q.v"))),
+        ("capture", braking(&each("q.v > 0", "identity(q.v)"))),
+        ("holds", braking(&claim("Bounded", "always holds(h.v < 30 or identity(h.v) = 0)"))),
+    ] {
+        let unit = format!(
+            "{}\nfunction identity using values(x: Rational[-100, 100; 1, 1]): \
+             Rational[-100, 100; 1, 1] pure {{ x }}\n",
+            text.replace("profile p =", "profile values = \"filament.value.complete/v1\";\nprofile p ="),
+        );
+        let seen = Mutex::new(Vec::new());
+        let (source, package) = from_source_and_package(
+            &format!("package-hybrid-call-{slot}"),
+            &unit,
+            named("Bounded", "hybrid-fixture"),
+            json!({}),
+            || {
+                let (engine, log) = answering("hybrid-fixture", |request| {
+                    assert!(request.input.source_graph().is_some());
+                    HybridAnswer {
+                        verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
+                            method: fsl_replay::SolverMethod::InductiveEnclosure,
+                            outcome: fsl_replay::SolverOutcome::Unknown,
+                            coverage: fsl_replay::SolverCoverage::Inductive,
+                        }),
+                        certificate: None,
+                    }
+                });
+                seen.lock().unwrap().push(log);
+                vec![engine]
+            },
+        );
+        let seen = seen.into_inner().unwrap();
+        assert_eq!(seen[0].calls(), 1, "{slot}: {}", source.document());
+        assert_eq!(seen[1].calls(), 0, "{slot}: {}", package.document());
+        let item = package.item(0);
+        assert_eq!(item["record"]["result"], "unsupported", "{slot}: {item}");
+        assert_eq!(find(&item, "form"), Some(&json!("hybrid-call")), "{slot}: {item}");
+    }
+}
+
+#[test]
+#[trace("FR-447-AC-18", "FR-447-AC-21")]
+fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate() {
+    use crate::analyze_cli_support::{package_selection_named, HANDOFF};
+    use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
+    use fsl_package::{input_preparation::InputPreparation, BarePackage, HybridExpressionOccurrence};
+    use fsl_semantics::check::HybridTermHome::{Activation, Capture, ClaimAtom};
+
+    let each = |name: &str, model: &str| format!(
+        "temporal {name} using p over (h: {model}) clock \"model-time\" \
+         on each (q: {model}) when (q.v > 0) {{ \
+         capture v0: Rational[0, 21; 1, 1] = q.v + 1; \
+         capture bare: Rational[0, 20; 1, 1] = q.v; \
+         holds(h.v <= v0) and holds(h.v <= v0) and holds(h.v <= bare) }}\n"
+    );
+    let model = braking("");
+    let other = model.split_once("hybrid Braking").unwrap().1;
+    let unit = format!(
+        "{model}\nhybrid Other{other}{}{}{}",
+        each("First", "Braking"),
+        each("Second", "Braking"),
+        each("Unrelated", "Other"),
+    );
+    let ws = Workspace::new("hybrid-equal-names");
+    let path = request(&ws, &unit, named("Second", "hybrid-fixture"), json!({}));
+    let document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let mut members = document["request"].clone();
+    members["models"] = json!([]);
+    package_selection_named(&ws, &members, "hybrid-unit");
+    let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
+    let bare = BarePackage::new(compiled.admitted());
+    let reader = bare.hybrid_reader();
+    let cancel = filament_exact::Cancel::new();
+    let mut budget = NativeJoinBudget::new(1 << 40, 1 << 24);
+    let mut preparation = InputPreparation::new(
+        Some(&mut budget),
+        &cancel,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "hybrid-claim-selection",
+        },
+    );
+    let first = reader.select("First", &mut preparation).unwrap().unwrap();
+    let second = reader.select("Second", &mut preparation).unwrap().unwrap();
+    let other = reader.select("Unrelated", &mut preparation).unwrap().unwrap();
+    assert_eq!(first.occurrence().node(), second.occurrence().node());
+    assert_ne!(first.occurrence(), second.occurrence());
+    assert_eq!(second.model().model.name.as_str(), "Braking");
+    assert_eq!(other.model().model.name.as_str(), "Other");
+    for home in [Activation { claim: 0 }, Capture { claim: 0, capture: 0 },
+        ClaimAtom { claim: 0, atom: 0 }, ClaimAtom { claim: 0, atom: 1 }] {
+        let first_use = first.expression_location(home, &[]).unwrap();
+        let second_use = second.expression_location(home, &[]).unwrap();
+        let HybridExpressionOccurrence::Recorded(first_ordinal) = first_use.occurrence else {
+            panic!("the first claim carries an authored use: {first_use:?}");
+        };
+        let HybridExpressionOccurrence::Recorded(second_ordinal) = second_use.occurrence else {
+            panic!("the selected claim carries an authored use: {second_use:?}");
+        };
+        assert_eq!(first_use.node, second_use.node);
+        assert_ne!(first_ordinal, second_ordinal);
+        assert_eq!(second.expression_path(&second_use.node, second_ordinal), Some((home, &[][..])));
+        assert_eq!(second.expression_path(&first_use.node, first_ordinal), None);
+    }
+    assert_eq!(
+        second.expression_location(Capture { claim: 0, capture: 1 }, &[]).unwrap().occurrence,
+        HybridExpressionOccurrence::Parameter,
+    );
+}
+
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
 /// `proved`, `bounded-solver`, `uncertified`, naming the fixture.
 #[test]
