@@ -176,17 +176,24 @@ fn public_compile_strictly_reads_derived_state_conjunctions() {
                     .iter()
                     .any(|row| row["name"] == second && row["declaration"] == *declaration);
                 carries_second.then(|| {
-                    clauses
+                    let node = nodes
                         .iter()
-                        .copied()
-                        .find(|node| {
-                            node["node_id"] == *declaration
-                                && node["body"]["operation"]["member"]["clause"] == kind
-                                && node["occurrences"]
-                                    .as_array()
-                                    .is_some_and(|rows| rows.len() == 2)
-                        })
-                        .unwrap_or_else(|| panic!("derived {kind} conjunction node"))
+                        .find(|node| node["node_id"] == *declaration)
+                        .unwrap_or_else(|| {
+                            panic!("claim rows for {first}/{second} name absent node {declaration}")
+                        });
+                    assert_eq!(node["node_tag"], "state", "{kind} node: {node}");
+                    assert_eq!(node["semantic_form"], "state_clause", "{kind} node: {node}");
+                    assert_eq!(
+                        node["body"]["operation"]["member"]["clause"], kind,
+                        "claim rows for {first}/{second} identify {node}"
+                    );
+                    assert_eq!(
+                        node["occurrences"].as_array().map(Vec::len),
+                        Some(2),
+                        "derived {kind} node carries its two exact claim occurrences: {node}"
+                    );
+                    node
                 })
             })
             .unwrap_or_else(|| panic!("derived {kind} node carries {first} and {second}"))
