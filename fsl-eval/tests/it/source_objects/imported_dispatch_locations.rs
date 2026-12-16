@@ -15,6 +15,59 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 #[test]
+#[trace("FR-390-AC-11", "FR-390-AC-41", "FR-940-AC-86")]
+fn different_receivers_select_the_imported_base_and_override() {
+    let mut unit = Unit::new(
+        Twin::Model,
+        "invariant Base using P on M::Order at current { self.size() = 1 }",
+    );
+    assert_ne!(unit.package.checked().package_name(), MODEL);
+    let current = unit.snapshot("current", "current", &POPULATION);
+    with_dispatch(&unit, |bare| {
+        let tables = &bare.package().checked_term_data().unwrap().dispatch_tables;
+        let functions: std::collections::BTreeSet<_> = tables
+            .iter()
+            .flat_map(|table| &table.candidates)
+            .filter(|candidate| candidate.selected_operation.operation.as_ref() == "size")
+            .map(|candidate| &candidate.operation_body)
+            .collect();
+        assert_eq!(functions.len(), 2);
+        assert!(functions
+            .iter()
+            .all(|function| function.package.as_ref() == MODEL));
+
+        for (clause, receiver, expected) in [
+            ("Base", "o1", true),
+            ("Base", "o2", false),
+            ("V5", "o1", false),
+            ("V5", "o2", true),
+        ] {
+            let observations = unit.current(clause, &current, receiver).unwrap();
+            let (source, source_charges) = unit.evaluate(clause, &observations);
+            let name = QualifiedName::unqualified(clause).unwrap();
+            let mut meter = Meter::new(UNLIMITED);
+            meter.enable_charge_capture(256, 256);
+            let result = bare
+                .evaluate_clause(&name, &observations, &mut meter)
+                .expect("the admitted dispatch runs")
+                .evaluation;
+            assert_eq!(holds(&source), expected, "source {clause} for {receiver}");
+            assert_eq!(
+                holds(&result.outcome),
+                expected,
+                "package {clause} for {receiver}"
+            );
+            let package_charges: Vec<_> = meter
+                .admitted_charges()
+                .iter()
+                .map(|charge| format!("{charge:?}"))
+                .collect();
+            assert_eq!(package_charges, source_charges, "{clause} for {receiver}");
+        }
+    });
+}
+
+#[test]
 #[trace("FSpec-FR-322-AC-678", "FR-390-AC-41")]
 fn removing_all_foreign_body_or_guard_rows_names_the_exact_function() {
     let unit = Unit::new(
