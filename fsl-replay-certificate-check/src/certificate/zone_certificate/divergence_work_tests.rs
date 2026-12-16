@@ -70,7 +70,7 @@ fn dense_zeno_charges_late_clock_assignments_to_the_original_work_bound() {
     let remaining = Arc::new(AtomicUsize::new(0));
     let polls = Arc::clone(&remaining);
     let deadline = Cancel::observing(move || {
-        if polls.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
+        if polls.try_update(Ordering::Relaxed, Ordering::Relaxed, |left| {
             left.checked_sub(1)
         }) == Ok(1)
         {
