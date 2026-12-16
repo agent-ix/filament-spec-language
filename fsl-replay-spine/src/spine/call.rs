@@ -267,6 +267,8 @@ pub enum UnsupportedResultReason {
     /// The compiled package records no exact run value type for the
     /// declared result type, so a run from that package cannot return it.
     PackageResultType,
+    /// The result depends on a source record's identity from the handoff.
+    MissingSourceRecordWitness,
 }
 
 impl std::fmt::Display for UnsupportedResultReason {
@@ -276,6 +278,10 @@ impl std::fmt::Display for UnsupportedResultReason {
             Self::PackageResultType => {
                 "has a type the compiled package records no run value type for, \
                  so a run from the compiled package cannot return it"
+            }
+            Self::MissingSourceRecordWitness => {
+                "needs the source-record identity witness (missing-source-record-witness) \
+                 from the compiled package handoff. Select the package directory"
             }
         })
     }

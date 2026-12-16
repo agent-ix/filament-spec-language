@@ -76,6 +76,7 @@ fn identity_input_rows(
 }
 
 test_support_api! {
+#[implements("FR-531-AC-84")]
 fn identity_output_rows(
     emission: &Emission,
     package: &filament_contract_model::CheckedPackageV2,
@@ -317,7 +318,8 @@ fn identity_output_rows(
         model_enum_shapes,
     )
     .with_model_tuples(model_tuples)
-    .with_model_unions(emission.selected_model_union_rows().to_vec()))
+    .with_model_unions(emission.selected_model_union_rows().to_vec())
+    .with_model_aliases(fsl_package_base::internal::emission_model_aliases(emission), budget)?)
 }
 }
 

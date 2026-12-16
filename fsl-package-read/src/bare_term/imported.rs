@@ -235,42 +235,30 @@ impl BarePackage<'_> {
         preparation.work(1)?;
         let (context, name) = self.operation_anchor_ref(anchor).ok_or_else(malformed)?;
         preparation.work(name.len() as u128)?;
-        for row in self.witness()?.1.declaration_rows() {
-            preparation.work(1)?;
-            if row.structural_node != *context {
-                continue;
-            }
-            let SelectedExactIdentity::Object(identity) = &row.exact_identity else {
-                return Err(malformed());
-            };
-            native_row::effective(preparation, LOCUS, identity)?;
-            let owner = model
-                .declaration_key_with_work(identity, &mut |units| preparation.work(units.into()))?
-                .filter(|owner| {
-                    owner.package == row.selected_document.as_ref()
-                        && owner.node == row.original_identity.as_ref()
-                })
-                .ok_or_else(malformed)?;
-            for view in &model.views {
-                preparation.work(view.view.domain_package().records.len() as u128)?;
-            }
-            let operation = model
-                .operation_declaration(owner, name)
-                .ok_or_else(malformed)?;
-            let has_result = kind == OperationClauseKind::Ensures && operation.result.is_some();
-            if operation
-                .parameters
-                .len()
-                .checked_add(1 + usize::from(has_result))
-                != Some(count)
-            {
-                return Err(malformed());
-            }
-            native_row::text(preparation, LOCUS, &operation.key.package)?;
-            native_row::text(preparation, LOCUS, &operation.key.node)?;
-            return Ok((operation.key.clone(), identity.clone(), has_result));
+        let (package, original) = self
+            .model_context_owner(context, preparation)?
+            .ok_or_else(malformed)?;
+        native_row::text(preparation, LOCUS, package)?;
+        native_row::text(preparation, LOCUS, original)?;
+        let owner = DeclarationKey {
+            package: package.to_owned(),
+            node: original.to_owned(),
+        };
+        let identity = model
+            .type_identity_with_work(&owner, &mut |units| preparation.work(units.into()))?
+            .ok_or_else(malformed)?;
+        for view in &model.views {
+            preparation.work(view.view.domain_package().records.len() as u128)?;
         }
-        Err(malformed())
+        let operation = model.operation_declaration(&owner, name).ok_or_else(malformed)?;
+        let has_result = kind == OperationClauseKind::Ensures && operation.result.is_some();
+        if operation.parameters.len().checked_add(1 + usize::from(has_result)) != Some(count) {
+            return Err(malformed());
+        }
+        native_row::effective(preparation, LOCUS, identity)?;
+        native_row::text(preparation, LOCUS, &operation.key.package)?;
+        native_row::text(preparation, LOCUS, &operation.key.node)?;
+        Ok((operation.key.clone(), identity.clone(), has_result))
     }
 
     #[implements("FR-940-AC-85")]

@@ -42,6 +42,7 @@ pub(crate) mod frame_replay;
 mod late_data;
 pub(crate) mod model_trace;
 mod package_authentication;
+mod package_frame;
 mod package_state;
 mod state_clause_derivation;
 pub(crate) mod state_clause_replay;
@@ -60,6 +61,7 @@ pub use model_trace::{run_package_behaviours, PackageBehaviours};
 pub use package_authentication::{
     authenticate_emission, AuthenticationFailure, PackageAuthentication, PackagesStage,
 };
+pub use package_frame::{run_package_frame, PackageFrameFailure, PackageFrameRun};
 pub use package_state::{
     package_function_claim_refusal, package_function_claim_report,
     package_function_claim_snapshot_refusal, run_package_state_clause, PackageStateClauseRequest,
@@ -3356,12 +3358,19 @@ fn run_frame(
                 evaluate_operation_contracts(run, operation_frame, admitted, meter)
             {
                 checked.report.disposition = disposition;
-                checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
             }
+            checked.report.usage = ClauseRunUsage::from_meter(meter, admitted.usage);
         }
     }
+    settle_frame_report(&mut checked.report, checked.admitted.as_ref());
+    checked.report
+}
+
+#[implements("FR-1039-AC-19")]
+fn settle_frame_report(report: &mut ClauseRunReport, admitted: Option<&AdmittedInvocation<'_>>) {
+    report.basis = undecided_basis(&report.disposition);
     if let (ClauseDisposition::FrameViolation(witness), Some(admitted)) =
-        (&checked.report.disposition, checked.admitted.as_ref())
+        (&report.disposition, admitted)
     {
         if let fsl_semantics::model::observation::FrameChange::FieldWrite {
             object, field, ..
@@ -3378,11 +3387,10 @@ fn run_frame(
                     .and_then(|attributes| attributes.get(field))
                     .map(frame_field_value_text)
             };
-            checked.report.frame_field_values =
+            report.frame_field_values =
                 slot(&observations.pre).zip(slot(&observations.post));
         }
     }
-    checked.report
 }
 
 fn frame_field_value_text(value: &filament_exact::FieldValue) -> String {
@@ -3428,9 +3436,7 @@ pub(crate) fn check_frame<'a>(
     operation_frame: &filament_checked::model::operation::CheckedOperationFrame,
     invocation: &DocumentRef,
 ) -> FrameCheck<'a> {
-    use filament_eval::CallFailure;
-    use filament_eval::FamilyOutcome;
-    use fsl_eval::value::{CheckedPackageEvaluation, FrameEvaluation};
+    use fsl_eval::value::CheckedPackageEvaluation;
 
     let graph = run.package.checker_record();
     let frame = operation_frame.frame();
@@ -3469,7 +3475,28 @@ pub(crate) fn check_frame<'a>(
     ];
 
     let mut meter = Meter::new(run.accounting);
-    let disposition = match run.package.evaluate_frame(frame, &admitted, &mut meter) {
+    let disposition = frame_disposition(
+        run.package.evaluate_frame(frame, &admitted, &mut meter),
+        |evaluation| convert_outcome(evaluation, graph, run.sources),
+    );
+    let mut report = run.report(disposition);
+    report.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
+    FrameCheck {
+        report,
+        documents,
+        admitted: Some(admitted),
+        meter: Some(meter),
+    }
+}
+
+fn frame_disposition(
+    evaluation: Result<fsl_eval::value::FrameEvaluation, filament_eval::CallFailure>,
+    convert: impl FnOnce(filament_eval::Evaluation) -> Result<CallOutcome, Box<RunRefusal>>,
+) -> ClauseDisposition {
+    use filament_eval::{CallFailure, FamilyOutcome};
+    use fsl_eval::value::FrameEvaluation;
+
+    match evaluation {
         Ok(FrameEvaluation {
             evaluation,
             witness: Some(witness),
@@ -3502,7 +3529,7 @@ pub(crate) fn check_frame<'a>(
         Ok(FrameEvaluation {
             evaluation,
             witness: None,
-        }) => match convert_outcome(evaluation, graph, run.sources) {
+        }) => match convert(evaluation) {
             Ok(outcome) => ClauseDisposition::Evaluate(outcome),
             Err(refusal) => match *refusal {
                 RunRefusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
@@ -3530,11 +3557,9 @@ pub(crate) fn check_frame<'a>(
             | CallFailure::Supplied(_)
             | CallFailure::UnsupportedHelper(_)),
         ) => ClauseDisposition::ArgumentRefusal(convert_call_failure(storage)),
-        // This meter holds no `Cancel` handle, so no charge is cancelled.
-        Err(CallFailure::Cancelled(_)) => ClauseDisposition::EvaluateFault(InternalFault::new(
-            "call",
-            "cancelled-without-a-handle",
-        )),
+        Err(CallFailure::Cancelled(cause)) => {
+            ClauseDisposition::ArgumentRefusal(Box::new(RunRefusal::Cancelled(cause)))
+        },
         // Only a prepared entry on another backend or a prepare limit
         // returns these, and the checked interpreter returns neither.
         Err(CallFailure::Unsupported(_) | CallFailure::Limit(_)) => {
@@ -3543,14 +3568,6 @@ pub(crate) fn check_frame<'a>(
                 "interpreter-returns-no-prepare-refusal",
             ))
         }
-    };
-    let mut report = run.report(disposition);
-    report.usage = ClauseRunUsage::from_meter(&meter, admitted.usage);
-    FrameCheck {
-        report,
-        documents,
-        admitted: Some(admitted),
-        meter: Some(meter),
     }
 }
 

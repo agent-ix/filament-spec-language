@@ -709,6 +709,7 @@ pub struct EmissionParts {
     source_map: Arc<fsl_foundation::source::provenance::PackageSourceMap>,
     #[cfg(feature = "test-support")]
     pub source_map: Arc<fsl_foundation::source::provenance::PackageSourceMap>,
+    model_aliases: Vec<(String, String)>,
     #[cfg(not(feature = "test-support"))]
     selected_operation_member_rows: Vec<filament_contract_model::SelectedOperationMemberRow>,
     #[cfg(feature = "test-support")]
@@ -854,6 +855,7 @@ impl EmissionParts {
             evidence,
             capability_report,
             source_map,
+            model_aliases: Vec::new(),
             selected_operation_member_rows: Vec::new(),
             selected_tuple_declaration_rows: Vec::new(),
             selected_source_unit_rows: Vec::new(),
@@ -905,6 +907,12 @@ impl EmissionParts {
             self.selected_exact_declaration_rows,
             self.selected_exact_field_rows,
         ) = rows;
+        self
+    }
+
+    /// Attach the root unit's authored model bindings for the identities companion.
+    pub fn with_model_aliases(mut self, rows: Vec<(String, String)>) -> Self {
+        self.model_aliases = rows;
         self
     }
 
@@ -1036,6 +1044,7 @@ pub fn emission(parts: EmissionParts) -> crate::Emission {
         evidence: parts.evidence,
         capability_report: parts.capability_report,
         source_map: parts.source_map,
+        model_aliases: parts.model_aliases,
         selected_operation_member_rows: parts.selected_operation_member_rows,
         selected_tuple_declaration_rows: parts.selected_tuple_declaration_rows,
         selected_source_unit_rows: parts.selected_source_unit_rows,
@@ -1075,6 +1084,7 @@ pub fn into_emission_parts(emission: crate::Emission) -> EmissionParts {
         evidence: emission.evidence,
         capability_report: emission.capability_report,
         source_map: emission.source_map,
+        model_aliases: emission.model_aliases,
         selected_operation_member_rows: emission.selected_operation_member_rows,
         selected_tuple_declaration_rows: emission.selected_tuple_declaration_rows,
         selected_source_unit_rows: emission.selected_source_unit_rows,
@@ -1101,6 +1111,11 @@ pub fn into_emission_parts(emission: crate::Emission) -> EmissionParts {
         temporal_binding_rows: emission.temporal_binding_rows,
         temporal_rows: emission.temporal_rows,
     }
+}
+
+/// The root unit's authored model bindings retained by the final emission.
+pub fn emission_model_aliases(emission: &crate::Emission) -> &[(String, String)] {
+    &emission.model_aliases
 }
 
 /// Replace the evidence payload after monitor-plan rekeying.

@@ -281,6 +281,29 @@ impl<'a> InputPreparation<'a> {
     pub(crate) fn replace_locus(&mut self, locus: NativeJoinLocus) -> NativeJoinLocus {
         std::mem::replace(&mut self.locus, locus)
     }
+
+    /// Run one input read at its own coordinate on this same ledger and Cancel.
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    pub fn at_locus<T>(&mut self, locus: NativeJoinLocus, read: impl FnOnce(&mut Self) -> T) -> T {
+        let previous = self.replace_locus(locus);
+        let result = read(self);
+        self.replace_locus(previous);
+        result
+    }
+
+    /// Copy an effective identity through this caller's native reservation owner.
+    ///
+    /// # Errors
+    /// The original caller stop or the Exact copy's allocation refusal.
+    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    pub fn copy_effective(
+        &mut self,
+        identity: &filament_exact::EffectiveId,
+    ) -> Result<filament_exact::EffectiveId, InputPreparationFailure> {
+        self.value_with_funding(|before| {
+            identity.try_clone_with_funding(&mut |request| before(request))
+        })
+    }
 }
 
 impl CheckedTraversalBudget for InputPreparation<'_> {

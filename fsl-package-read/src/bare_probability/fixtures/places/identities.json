@@ -1,5 +1,6 @@
 {
-  "format": "filament.checked-handoff.identities/7",
+  "format": "filament.checked-handoff.identities/8",
+  "model_aliases": [],
   "declarations": [
     {
       "structural_node": {

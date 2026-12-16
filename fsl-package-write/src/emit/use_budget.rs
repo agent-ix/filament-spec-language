@@ -401,6 +401,7 @@ fn native_locus(locus: SourceUseLocus) -> NativeJoinLocus {
             SourceUseLocus::Record(_) => "use_locations.record",
             SourceUseLocus::SourceMap(_) => "use_locations.source_map",
             SourceUseLocus::OutputRow(_) => "use_locations.output_row",
+            SourceUseLocus::ModelAlias(_) => "identities.model_aliases",
             SourceUseLocus::CanonicalNode(_) => "use_locations.canonical_node",
         },
     }

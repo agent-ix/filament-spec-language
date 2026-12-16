@@ -22,6 +22,8 @@ pub enum SourceUseLocus {
     SourceMap(usize),
     /// A canonical admitted output row copied or rewritten by the emitter.
     OutputRow(usize),
+    /// A root model alias at its original declaration position.
+    ModelAlias(usize),
     /// A node at its original complete canonical graph position.
     CanonicalNode(usize),
 }

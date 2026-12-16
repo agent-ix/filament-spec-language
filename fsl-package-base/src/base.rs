@@ -927,6 +927,7 @@ pub struct Emission {
     pub(crate) capability_report: Vec<CheckedCapability>,
     /// The exact source correspondence emitted with these package bytes.
     pub(crate) source_map: Arc<PackageSourceMap>,
+    pub(crate) model_aliases: Vec<(String, String)>,
     /// FSL's selected model-operation witnesses, keyed by the admitted anchor
     /// identities written in these bytes.
     pub(crate) selected_operation_member_rows:
@@ -1347,6 +1348,7 @@ impl DebugWith for Emission {
             evidence,
             capability_report,
             source_map,
+            model_aliases,
             selected_operation_member_rows,
             selected_tuple_declaration_rows,
             selected_source_unit_rows,
@@ -1380,6 +1382,7 @@ impl DebugWith for Emission {
             .field("evidence", evidence)
             .field("capability_report", capability_report)
             .field("source_map", &With(source_map, table))
+            .field("model_aliases", model_aliases)
             .field(
                 "selected_operation_member_rows",
                 selected_operation_member_rows,

@@ -348,6 +348,29 @@ impl ModelSpellings {
         self.package(unit, alias).map(|package| &package.selection)
     }
 
+    pub(super) fn visit_authored_models<'a, B: super::SourceUseBudget>(
+        &'a self,
+        unit: &RawSourceRef,
+        budget: &mut B,
+        mut visit: impl FnMut(&'a str, &'a str, super::SourceUseLocus, &mut B) -> Result<(), B::Error>,
+    ) -> Result<(), B::Error> {
+        use filament_contract_model::NativeJoinChargeKind::Work;
+        use super::SourceUseLocus::ModelAlias;
+
+        budget.charge(Work, 0, ModelAlias(0))?;
+        for (position, alias) in self.declared_aliases(Some(unit)).iter().enumerate() {
+            let locus = ModelAlias(position);
+            budget.charge(Work, 1, locus)?;
+            if super::source_model::is_source_alias(alias) {
+                continue;
+            }
+            if let Some(model) = self.selection(Some(unit), alias) {
+                visit(alias, &model.identity, locus, budget)?;
+            }
+        }
+        Ok(())
+    }
+
     /// Whether `unit` (the primary unit when `None`) reads its model alias
     /// of `model` as `model`: two units may bind one alias to two packages
     /// (FR-480 "Selections and imports"), so an admitted model on another
