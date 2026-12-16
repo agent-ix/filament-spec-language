@@ -454,15 +454,13 @@ compose Sys rule {rule}{profile_alias} {{
             let bytes: Arc<[u8]> = owner.emission.package().bytes().into();
             let (identities, equality, identity_bytes, equality_bytes) =
                 witnesses(&owner.emission, &package, &mut setup);
-            dependencies.push(DependencyArtifact {
-                identity: owner.identity.to_string(),
+            dependencies.push(DependencyArtifact::from_transport(
+                owner.identity.to_string(),
                 package,
                 bytes,
-                identity_bytes,
-                equality_bytes,
-                identities,
-                equality,
-            });
+                (identity_bytes, identities),
+                (equality_bytes, equality),
+            ));
             owner_emissions.push(owner.emission.clone());
         }
         drop(read);

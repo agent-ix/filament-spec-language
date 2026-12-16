@@ -302,15 +302,13 @@ fn admit_handoff_package_with_reader(
         evidence
             .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
             .map_err(|_| malformed())?;
-        dependencies.push(fsl_package_read::dependency_artifact::DependencyArtifact {
-            identity: artifact.identity.clone(),
+        dependencies.push(fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
+            artifact.identity.clone(),
             package,
-            bytes: std::sync::Arc::clone(&artifact.bytes),
-            identity_bytes: std::sync::Arc::clone(&artifact.identity_bytes),
-            equality_bytes: std::sync::Arc::clone(&artifact.equality_bytes),
-            identities,
-            equality,
-        });
+            std::sync::Arc::clone(&artifact.bytes),
+            (std::sync::Arc::clone(&artifact.identity_bytes), identities),
+            (std::sync::Arc::clone(&artifact.equality_bytes), equality),
+        ));
     }
     let package = read(bytes, &evidence, limits, budget).map_err(admission_refusal)?;
     // An artifact named as the root is refused whether or not a lock
