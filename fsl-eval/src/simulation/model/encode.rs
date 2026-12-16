@@ -530,8 +530,7 @@ impl<'t> Typing<'t> {
         }
     }
 
-    /// Borrow the model system's effective fields rather than constructing
-    /// them again for each object's key.
+    /// Attach the selected shapes and the original member order they use.
     pub(super) fn with_clock_sizes(
         mut self,
         selections: &'t [super::clock_size::SelectedPlace<'t>],
@@ -542,6 +541,8 @@ impl<'t> Typing<'t> {
         self
     }
 
+    /// Borrow the model system's effective fields rather than constructing
+    /// them again for each object's key.
     pub(crate) fn with_state_fields(
         self,
         fields: &'t BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,

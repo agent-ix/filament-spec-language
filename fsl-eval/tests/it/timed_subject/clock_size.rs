@@ -511,6 +511,35 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             assert_eq!(model_key(system, step.post(), budget, cancel), key);
             readings.push((step.transition().clone(), key));
         }
+        let entry = |key| json!({"key": key, "value": clock_shell()});
+        let lexical = |name| json!({"type": "string", "value": name});
+        for entries in [
+            vec![entry(json!({"type": "integer", "value": "1"}))],
+            vec![entry(lexical("north")), entry(lexical("north"))],
+            vec![
+                entry(lexical("east")),
+                entry(lexical("north")),
+                entry(lexical("west")),
+            ],
+        ] {
+            let mut key = base.clone();
+            key_fields(&mut key).push(json!({
+                "name": "keyed", "value": {"type": "map", "entries": entries}
+            }));
+            let result = system.restore_state_key_with_budget(
+                &canonical(&key),
+                IdentityLimits::default(),
+                budget,
+                cancel,
+            );
+            assert!(
+                matches!(
+                    result,
+                    Err(fsl_eval::simulation::model::ModelRestoreError::Malformed(_))
+                ),
+                "invalid map shape must not restore: {result:?}"
+            );
+        }
         readings
     });
 }

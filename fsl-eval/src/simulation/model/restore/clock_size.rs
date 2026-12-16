@@ -261,7 +261,7 @@ impl Restore<'_, '_, '_> {
                 let clocks = self.array(member(raw, "elements")?)?;
                 let length =
                     u64::try_from(clocks.len()).map_err(|_| ModelKeyError::SizeOverflow)?;
-                if length < slot.min() || slot.max().is_some_and(|max| length > max) {
+                if length < (*slot).min() || (*slot).max().is_some_and(|max| length > max) {
                     return Err(bad());
                 }
                 let value = if selected.field.presence_bit() {

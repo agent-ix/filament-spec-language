@@ -3,12 +3,12 @@
 
 use super::key_budget::{admit_reference_components_clone, admit_value_clone, reserve, KeyPolicy};
 use super::walk::stop;
-use super::{DeclarationKey, ModelCheckInput, ModelState, ModelSystem, BROKEN};
+use super::{DeclarationKey, ModelCheckInput, ModelSystem, BROKEN};
 use crate::simulation::ExpansionStop;
 use filament_checked::model::timed::{CheckedClockField, ClockCollectionShape, ClockPlaceStep};
 use filament_exact::{NodeKey, Value};
 use fsl_semantics::model::object_environment::{ClockSizeObservation, ClockSizeShape};
-use fsl_semantics::model::state::StateObject;
+use fsl_semantics::model::state::{ModelState, StateObject};
 use ix_trace_rs::implements;
 
 pub(super) struct SelectedPlace<'a> {

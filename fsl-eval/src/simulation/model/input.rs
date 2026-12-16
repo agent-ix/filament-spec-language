@@ -607,7 +607,7 @@ impl<'a> ModelCheckInput<'a> {
     pub(super) fn clock_size_places(&self) -> impl Iterator<Item = &'a NodeKey> + '_ {
         self.source_package()
             .into_iter()
-            .flat_map(|source| source.checked().semantic_graph().clock_size_places())
+            .flat_map(CheckedPackage::clock_size_places)
             .chain(self.package_clock_size_places)
     }
 

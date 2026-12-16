@@ -67,6 +67,10 @@ impl CatalogCoded for MissingClockSizeShape {
     fn catalog_code(&self) -> CatalogCode {
         CatalogCode::new("invalid_runtime_input", "missing-member")
     }
+
+    fn catalog_fields(&self) -> Option<std::collections::BTreeMap<&'static str, String>> {
+        None
+    }
 }
 
 fn funded_work(meter: &mut Meter, request: ValueFundingRequest) -> Result<(), Halt> {

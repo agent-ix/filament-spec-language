@@ -1682,6 +1682,7 @@ pub struct ModelSystem<'a> {
     /// Each record's slots in declaration order, for its enumerated domain
     /// (FR-120, FR-215).
     pub(crate) record_orders: domain::RecordOrders,
+    clock_size_record_orders: BTreeMap<filament_exact::NodeKey, Vec<String>>,
     tuple_positions: BTreeMap<filament_exact::NodeKey, Vec<Option<usize>>>,
     /// The element-count members of the pure-clock collections (FR-230
     /// "Initial element count"): each object type holding one, the member,
@@ -2722,7 +2723,7 @@ impl<'a> ModelSystem<'a> {
             .with_enum_members(self.input.enum_members)
             .with_tuple_positions(&self.tuple_positions)
             .with_clock_members(&self.clock_counts, &self.clock_bits)
-            .with_clock_sizes(&self.clock_size_places, &self.record_orders)
+            .with_clock_sizes(&self.clock_size_places, &self.clock_size_record_orders)
             .with_names(&self.key_names)
             .with_state_fields(&self.fields)
     }
@@ -3605,7 +3606,13 @@ impl<'a> ModelSystem<'a> {
             });
         }
 
-        let record_orders = domain::record_orders(types, &model.record_orders());
+        let authored_record_orders = model.record_orders();
+        let record_orders = domain::record_orders(types, &authored_record_orders);
+        let clock_size_record_orders = if clock_size_places.iter().any(clock_size::SelectedPlace::needs_snapshot_shape) {
+            authored_record_orders
+        } else {
+            BTreeMap::new()
+        };
         let tuple_positions = model.tuple_data_positions();
         let mut member_bounds = model.member_bounds();
         member_bounds.sort_by(|left, right| left.constraint.cmp(&right.constraint));
@@ -3696,6 +3703,7 @@ impl<'a> ModelSystem<'a> {
             probabilistic,
             member_bounds,
             record_orders,
+            clock_size_record_orders,
             tuple_positions,
             clock_counts: counts,
             nested_counts,
