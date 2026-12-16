@@ -1836,12 +1836,11 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            let unread = if ordinary_item_scope {
-                package.first_unread_item_protocol_refinement_form(refinements, None, budget)
-            } else {
-                package.first_unread_protocol_refinement_form(refinements, None, budget)
-            };
-            unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
+            package
+                .first_unread_protocol_refinement_form(
+                    refinements, None, budget, cancel, ordinary_item_scope,
+                )
+                .map_err(imported::package_form)?
         } else if ordinary_item_scope {
             package.first_unread_item_observation_form(source_objects)
         } else if source_objects {
@@ -1889,14 +1888,11 @@ impl<'p> PackageModelInput<'p> {
                     )),
                 )))
             })?;
-            let unread = if ordinary_item_scope {
-                package.first_unread_item_protocol_refinement_form(refinements, Some(&model), budget)
-            } else {
-                package.first_unread_protocol_refinement_form(refinements, Some(&model), budget)
-            };
-            if let Some((form, node)) =
-                unread.map_err(|original| PendingPackageForm::World(Box::new(original)))?
-            {
+            if let Some((form, node)) = package
+                .first_unread_protocol_refinement_form(
+                    refinements, Some((&model, &world, &timed_keys)), budget, cancel, ordinary_item_scope,
+                )
+                .map_err(imported::package_form)? {
                 return Err(PendingPackageForm::Form {
                     form,
                     node: node.clone(),
@@ -2044,9 +2040,9 @@ impl<'p> PackageModelInput<'p> {
         let probabilistic = source_probabilistic.clone();
         // FR-940: the state clauses by their `claim_names` rows (FSpec
         // FR-322), in source order, as the source route lists them.
-        let state_clauses = package
-            .state_clause_declarations()
-            .map_err(|original| PendingPackageForm::World(Box::new(original)))?
+        let state_clauses = imported::state_clauses(
+            package, &model, &timed_keys, native_budget.as_deref_mut(), cancel,
+        )?
             .into_iter()
             .map(|declaration| StateClauseEntry {
                 name: declaration.name,

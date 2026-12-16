@@ -17,24 +17,25 @@ pub(super) fn diagnostic_failure(failure: InputPreparationFailure) -> WireGraphP
 }
 
 #[implements("FR-940-AC-67", "FR-940-AC-39")]
-fn reserve(
+pub(crate) fn room<T>(
+    values: &mut Vec<T>,
     preparation: &mut InputPreparation<'_>,
-    bytes: usize,
 ) -> Result<(), InputPreparationFailure> {
-    preparation.charge(CheckedTraversalCharge::AllocationReservation {
-        bytes,
-        locus: NativeJoinLocus {
+    room_at(
+        values,
+        preparation,
+        NativeJoinLocus {
             source: NativeJoinLocusSource::Package,
             form: "probability-expression-index",
         },
-    })?;
-    Ok(())
+    )
 }
 
-#[implements("FR-940-AC-67", "FR-940-AC-39")]
-pub(super) fn room<T>(
+#[implements("FR-940-AC-67")]
+pub(crate) fn room_at<T>(
     values: &mut Vec<T>,
     preparation: &mut InputPreparation<'_>,
+    locus: NativeJoinLocus,
 ) -> Result<(), InputPreparationFailure> {
     preparation.work(1)?;
     preparation.storage(1, std::mem::size_of::<T>() as u128)?;
@@ -46,7 +47,7 @@ pub(super) fn room<T>(
             .and_then(|length| length.checked_mul(std::mem::size_of::<T>()))
             .ok_or(WireGraphPreparationError::SizeOverflow)?;
         preparation.work(values.len() as u128)?;
-        reserve(preparation, bytes)?;
+        preparation.charge(CheckedTraversalCharge::AllocationReservation { bytes, locus })?;
         values
             .try_reserve_exact(additional)
             .map_err(WireGraphPreparationError::Allocation)?;
@@ -141,7 +142,7 @@ impl<'ctx, 'input, 'budget> LookupPreparation<'ctx, 'input, 'budget> {
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
-    fn types(&self) -> NativeTypePreparation<'_> {
+    pub(crate) fn types(&self) -> NativeTypePreparation<'_> {
         NativeTypePreparation::borrowed(self, &self.failure)
     }
 }
@@ -478,6 +479,18 @@ impl CheckedTraversalBudget for ReferenceFunding<'_, '_> {
 }
 
 impl NativeTypeProvision for LookupPreparation<'_, '_, '_> {
+    fn work_at(&self, units: usize, locus: NativeJoinLocus) -> Result<(), TypeError> {
+        self.types().work_at(units, locus)
+    }
+    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    fn model_type_identity(
+        &self,
+        model: &fsl_semantics::model::state::StateModel,
+        package: &str,
+        node: &str,
+    ) -> Result<Option<filament_exact::EffectiveId>, TypeError> {
+        self.types().model_type_identity(model, package, node)
+    }
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
     fn node<'p>(
         &self,

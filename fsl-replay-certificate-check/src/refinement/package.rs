@@ -586,6 +586,9 @@ pub fn read_package_refinement<'a>(
 }
 
 #[cfg(test)]
+mod transition_preparation_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use crate::refinement::protocol_system::{

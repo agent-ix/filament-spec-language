@@ -4598,19 +4598,14 @@ fn retain_clause_population_rows(
         CheckedClausePopulationDomains,
     };
     let invariant = || fsl_package_base::EmitRefusal::SourceMapInvariant;
-    let sites: BTreeMap<_, _> = graph
-        .occurrences()
-        .filter(|(_, origin, _)| origin.role().as_str() == "claim")
-        .map(|(key, origin, site)| (site, (key, origin)))
-        .collect();
     let keys: BTreeMap<_, _> = nodes
         .iter()
         .zip(canonical_keys)
         .map(|(node, key)| (&node.node_id, key))
         .collect();
     let mut rows = Vec::new();
-    for (site, census, populations) in graph.clause_populations() {
-        let (key, origin) = sites.get(site).ok_or_else(invariant)?;
+    for (authority, census, populations) in graph.clause_populations() {
+        let (key, origin) = authority.ok_or_else(invariant)?;
         let clause = emitted.get(key).ok_or_else(invariant)?;
         let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
         let mut domains = Vec::new();
@@ -7689,7 +7684,6 @@ pub fn emit_timed_models(
     if !timed.is_empty() {
         return Err(fsl_package_base::EmitRefusal::TimedModelNodeSetMismatch);
     }
-    time_source_lookup::refuse_unsupported_clock_map_selectors(&nodes)?;
 
     let lock = base.lock().clone();
     let mut source_map = base.source_map().to_vec();
@@ -8390,7 +8384,6 @@ fn emit_package_nodes(
             )
             .collect::<Result<Vec<_>, _>>()?;
     let mut nodes = wire_nodes;
-    time_source_lookup::refuse_unsupported_clock_map_selectors(&nodes)?;
     induction::append(
         ids,
         graph,

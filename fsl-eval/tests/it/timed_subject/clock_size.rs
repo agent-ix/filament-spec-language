@@ -811,8 +811,8 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
 }
 
 #[test]
-#[trace("FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
-fn clock_size_restores_actual_bytes_map_keys_on_source() {
+#[trace("FR-230-AC-79", "FSpec-FR-154-AC-48", "FSpec-FR-772-AC-4")]
+fn clock_size_restores_actual_bytes_map_keys_on_source_and_strict_package() {
     let seed = world_over(
         ungranted(
             map_owner_document().to_string().into_bytes(),
@@ -844,23 +844,40 @@ fn clock_size_restores_actual_bytes_map_keys_on_source() {
         "",
         &guards("size(self.keyed)", ""),
     );
-    let mut request = model_request(&world, &["c"], 1_000_000, METER);
-    request.initial.clear();
-    let scope = WorkScope::new(METER);
-    let system = ModelSystem::new_with_work_scope(request, scope.clone(), &cancel).unwrap();
-    let mut budget = CallerBudget::new(&scope);
-    let restored = system
-        .restore_state_key_with_budget(&bytes, IdentityLimits::default(), &mut budget, &cancel)
-        .unwrap();
-    let timed = checked_subject(&system);
-    assert_eq!(timed.live_clocks(&restored), 2);
-    assert_eq!(model_key(&system, &restored, &mut budget, &cancel), bytes);
-    let steps = timed
-        .guarded_steps_with_budget(&restored, IdentityLimits::default(), &mut budget, &cancel)
-        .unwrap()
-        .unwrap();
-    assert_eq!(steps.len(), 1);
-    assert_operation(&steps[0], "reply");
+    with_routes(&world, false, |system, budget, cancel| {
+        let restored = system
+            .restore_state_key_with_budget(&bytes, IdentityLimits::default(), budget, cancel)
+            .expect("the native Bytes map restores");
+        let timed = checked_subject(system);
+        assert_eq!(timed.live_clocks(&restored), 2);
+        assert_eq!(model_key(system, &restored, budget, cancel), bytes);
+        let steps = timed
+            .guarded_steps_with_budget(&restored, IdentityLimits::default(), budget, cancel)
+            .expect("the caller admits the guard")
+            .expect("the guard reads the Bytes map size");
+        let [step] = steps.as_slice() else {
+            panic!("exactly one guard for two Bytes keys: {steps:?}");
+        };
+        assert_operation(step, "reply");
+
+        let mut wrong_key = key.clone();
+        let fields = key_fields(&mut wrong_key);
+        let map = fields.last_mut().expect("keyed map field");
+        map["value"]["entries"][0]["key"] = json!({"type": "string", "value": "0001"});
+        assert!(matches!(
+            system.restore_state_key_with_budget(
+                &canonical(&wrong_key),
+                IdentityLimits::default(),
+                budget,
+                cancel,
+            ),
+            Err(fsl_eval::simulation::model::ModelRestoreError::Malformed(_))
+        ));
+        (
+            step.transition().clone(),
+            model_key(system, step.post(), budget, cancel),
+        )
+    });
 }
 
 #[test]

@@ -496,6 +496,15 @@ impl BarePackage<'_> {
         Ok(identities)
     }
 
+    pub(crate) fn prepared_source_object_ids(
+        &self,
+        native: &NativeTypePreparation<'_>,
+    ) -> Result<BTreeMap<CheckedNodeId, EffectiveId>, crate::BareSelectionFailure> {
+        self.source_units_in(Some(native))
+            .and_then(|units| source_object_ids_in(&units, Some(native)))
+            .map_err(|_| crate::bare_term::fault("source-object-rows-have-declaring-unit-identities"))
+    }
+
     /// The object types of the source units as declarations of a type
     /// environment, keyed under the same source-unit identities as source
     /// evaluation.
@@ -530,6 +539,7 @@ impl BarePackage<'_> {
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
+            process_model: None,
             preparation: None,
             native_preparation: None,
         };
@@ -731,6 +741,7 @@ impl BarePackage<'_> {
             graph,
             projections: self.exact_type_projections(),
             source_object_ids: Some(&object_ids),
+            process_model: None,
             preparation: None,
             native_preparation: native.map(|native| native as &dyn NativeTypeProvision),
         };

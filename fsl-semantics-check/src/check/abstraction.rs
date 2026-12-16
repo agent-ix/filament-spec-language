@@ -25,7 +25,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use filament_exact::{Identifier, NodeKey};
+use filament_exact::{EffectiveId, Identifier, NodeKey};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
@@ -41,6 +41,7 @@ use super::lowering::{
 use super::node_key::{AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry};
 use super::node_key::{ModelOwner, NodeTag};
 use super::SourceCheckedGraph;
+use crate::model::domain_package::DomainPackageRecord;
 use crate::model::key::{object_type_node_key, population_node_key};
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationLookup;
@@ -1120,6 +1121,7 @@ impl SourceCheckedGraph {
     }
 
     /// The model nodes named by a checked operation-contract requirement.
+    #[implements("FR-104-AC-5", "FSpec-FR-208-AC-9")]
     pub fn item_operation_contract_references(
         &self,
         item: &OccurrenceKey,
@@ -1167,15 +1169,7 @@ impl SourceCheckedGraph {
                 .populations
                 .iter()
                 .map(|population| {
-                    let member_type = self
-                        .checked
-                        .object_types()
-                        .iter()
-                        .find_map(|(declaration, known)| {
-                            (known == &population.object())
-                                .then(|| self.checked.object_nodes().get(declaration))
-                                .flatten()
-                        })
+                    let member_type = self.operation_population_member(&population.object())
                         .cloned()
                         .ok_or_else(|| {
                             fault("referenced-population-member-type-has-a-model-node")
@@ -1197,6 +1191,26 @@ impl SourceCheckedGraph {
                 populations,
             })
         })())
+    }
+
+    #[implements("FR-104-AC-5", "FSpec-FR-208-AC-9")]
+    fn operation_population_member(&self, identity: &EffectiveId) -> Option<&NodeKey> {
+        let object = self.checked.object_types().iter().find_map(|(declaration, known)| {
+            (known == identity).then_some(declaration)
+        });
+        let declaration = object.or_else(|| {
+            self.checked.owner_types().iter().find_map(|(declaration, known)| {
+                if known != identity {
+                    return None;
+                }
+                self.selected_model_views().values().any(|view| {
+                    view.domain_package().records.iter().any(|record| {
+                        matches!(record, DomainPackageRecord::Process(process) if &process.key == declaration)
+                    })
+                }).then_some(declaration)
+            })
+        })?;
+        self.checked.object_nodes().get(declaration)
     }
 }
 

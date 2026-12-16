@@ -258,7 +258,10 @@ records. Each source-owned function precondition or postcondition
 Boolean bound type, `invariant` is its invariant-clause flag, `operation` is
 its optional operation anchor, `model_objects` are its referenced object
 types in structural order, and `populations` are its population member types,
-declaration ordinals and authored maxima in record order. A generated
+declaration ordinals and authored maxima in record order. A population whose
+canonical member is a process SHALL name the admitted `model`/`process` node
+for that checked declaration, with the same ordinal, authored maximum and
+extent (FR-104, FSpec FR-208-AC-9). A generated
 `operation-contract` item on a `claim`/`step_relation` or model-refinement
 `refinement` node is not an FR-825 source requirement record: S4 SHALL NOT
 write a `requirement_items` row or `claim`/`operation_contract` record node
