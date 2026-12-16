@@ -391,7 +391,7 @@ impl Case {
             unit_text_with(self.profiles, &self.body).as_bytes(),
             node,
             occurrence,
-            &[],
+            &self.temporal_clock_selections,
         )
     }
 
@@ -720,13 +720,34 @@ impl Case {
         max_messages: Option<u64>,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> ModelCheckRecord<ProtocolTransition> {
-        let item = if deadlock {
-            ModelCheckItem::DeadlockFreedom
+        let (item, clocks) = if deadlock {
+            (
+                ModelCheckItem::DeadlockFreedom,
+                self.temporal_clock_selections.clone(),
+            )
         } else {
-            ModelCheckItem::Clause {
-                clause: self.checked.checked().temporal_clauses()[0].clause(),
-                letters: self.letters,
-            }
+            let node = &self.checked.checked().temporal_clauses()[0];
+            let record = self.checked.checker_record();
+            let facts = record
+                .temporal_clause_facts_of(node)
+                .expect("the fixture clause has source facts");
+            // Package construction also uses the await clocks. Settlement
+            // binds only the clock declared on the selected clause.
+            let clocks = self
+                .temporal_clock_selections
+                .iter()
+                .filter(|row| {
+                    &row.source == record.source() && row.declaration_span == facts.span()
+                })
+                .cloned()
+                .collect();
+            (
+                ModelCheckItem::Clause {
+                    clause: node.clause(),
+                    letters: self.letters,
+                },
+                clocks,
+            )
         };
         settle_protocol_check(
             outcome,
@@ -742,9 +763,7 @@ impl Case {
                     None,
                 )
                 .expect("the protocol item names its package"),
-                clocks: fsl_replay::SettlementClockSelection::Configured(
-                    self.temporal_clock_selections.clone(),
-                ),
+                clocks: fsl_replay::SettlementClockSelection::Configured(clocks),
                 replay: Ok(self.replay_data(false)),
                 cancel: &Cancel::new(),
             },

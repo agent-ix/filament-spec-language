@@ -222,7 +222,7 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
 /// pending load, an acquire fence in every case of a `choice` does, a
 /// `repeat` that may run zero times does not, and a non-atomic load pends
 /// like a relaxed one.
-#[trace("TC-671")]
+#[trace("TC-671", "FR-1051-AC-43")]
 #[test]
 fn the_shapes_follow_every_path_through_a_branch() {
     let output_limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
@@ -291,11 +291,16 @@ fn the_shapes_follow_every_path_through_a_branch() {
         ),
     ];
     for (name, body, expected) in cases {
-        assert_eq!(
-            warnings(&body, Ra, &mut output_admission).len(),
-            expected,
-            "{name}"
-        );
+        let case = Case::with_three_cells(&unit(&body));
+        let selection = selection(Ra);
+        let outcome = case.claim(&selection, None);
+        let source_holds = matches!(&outcome, ModelCheckOutcome::Holds { .. });
+        let settled = case.settle(&selection, outcome, false, None, &mut output_admission);
+        if body.contains("await ") {
+            assert!(source_holds, "{name}: the source proves the bounded claim");
+            assert_eq!(settled.label, ResultLabel::Proved, "{name}");
+        }
+        assert_eq!(settled.warnings.len(), expected, "{name}");
     }
 }
 
