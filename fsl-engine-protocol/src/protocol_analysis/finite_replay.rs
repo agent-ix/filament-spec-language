@@ -1411,7 +1411,7 @@ impl<'a> PackageFiniteReplay<'a, '_> {
                 RequiredRefusal::Unavailable(error) => ReplayFault::RequirementProvenance(error),
                 RequiredRefusal::AmbiguousOwner => ReplayFault::AmbiguousRequirementOwner,
                 RequiredRefusal::Native(error) => ReplayFault::RequirementPreparation(error),
-                RequiredRefusal::Form(form) => ReplayFault::PackageClause(Box::new(form)),
+                RequiredRefusal::Form(form) => ReplayFault::PackageClause(form),
             })?;
         let mut clauses = Vec::new();
         clauses.try_reserve_exact(required.len()).map_err(|_| {

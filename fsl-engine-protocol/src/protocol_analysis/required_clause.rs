@@ -22,7 +22,7 @@ pub(super) enum RequiredRefusal {
     Unavailable(UnavailableProtocolRequirementProvenance),
     AmbiguousOwner,
     Native(NativeProtocolPrefixRefusal),
-    Form(PendingClauseForm),
+    Form(Box<PendingClauseForm>),
 }
 
 pub(super) struct PackageRequirement {
@@ -37,10 +37,6 @@ pub(super) enum RequirementOrder {
 }
 
 /// Read the protocol's exact claims and run forms in the requested order.
-#[expect(
-    clippy::result_large_err,
-    reason = "retain native stops without a post-denial allocation"
-)]
 pub(super) fn package_required_clauses(
     input: &ModelCheckInput<'_>,
     form: &ProtocolExecutionView<'_>,
@@ -161,7 +157,10 @@ pub(super) fn package_required_clauses(
             .map_err(|_| RequiredRefusal::Broken)?;
         let (clause, _) = model
             .temporal_run_clause_with_source(&occurrence, CheckingLimits::default().nodes())
-            .map_err(|error| check().err().unwrap_or(RequiredRefusal::Form(error)))?;
+            .map_err(|error| match check() {
+                Err(stop) => stop,
+                Ok(()) => RequiredRefusal::Form(Box::new(error)),
+            })?;
         check()?;
         requirements.push(PackageRequirement {
             temporal,
