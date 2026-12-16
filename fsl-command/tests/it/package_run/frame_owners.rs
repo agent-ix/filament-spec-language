@@ -9,6 +9,10 @@ use serde_json::{json, Value};
 
 use super::{compile_config_version_with_model, from_source_then_package};
 use crate::config_version_spine::cases::Case;
+use crate::config_version_spine::spine;
+
+#[path = "../../support/config_version_context.rs"]
+mod config_version_context;
 
 fn append_clause(directory: &Path, clause: &str) {
     let mut unit = std::fs::OpenOptions::new()
@@ -46,7 +50,11 @@ fn package_frame_selects_the_state_machine_and_rejects_the_wrong_context() {
     for wrong_context in [false, true] {
         let directory = tempfile::tempdir().unwrap();
         let models = compile_config_version_with_model(directory.path(), Case::Unchanged, |_| {
-            crate::run_binary::add_context_fixture(directory.path(), "program.fsl");
+            config_version_context::add_context_fixture(
+                directory.path(),
+                "program.fsl",
+                spine::PACKAGE_IDENTITY,
+            );
             append_clause(
                 directory.path(),
                 "pre FramePlace using v on Config::OrderLifecycle::place { true }",
