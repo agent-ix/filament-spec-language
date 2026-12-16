@@ -502,6 +502,52 @@ fn graph_denial_moves_caller_sized_document_identity() {
 }
 
 #[test]
+#[trace("FSpec-FR-310-AC-4", "FR-621-AC-46")]
+fn graph_funds_dynamic_refusal_pointer_before_materialization() {
+    use filament_contract_model::NativeJoinChargeKind;
+    let key = "/~".repeat(1024);
+    let pointer_text = format!("/{}", "~1~0".repeat(1024));
+    let mut graph = json!({"edges": [], "format": "evidence-attachment/1", "nodes": []});
+    graph[&key] = json!(0);
+    let bytes = encode(&graph).unwrap();
+    let run = |budget: &mut NativeJoinBudget| {
+        attach_evidence(
+            &bytes,
+            document(),
+            &[],
+            AttachmentBudget {
+                graph: budget,
+                max_input_bytes: 1 << 16,
+                output: &mut OutputAdmission::new(OutputAdmissionLimits {
+                    work_units: 0,
+                    output_bytes: 0,
+                }),
+                cancel: &Cancel::new(),
+            },
+        )
+    };
+    let mut ample = NativeJoinBudget::new(1 << 24, 1 << 24);
+    assert!(
+        matches!(run(&mut ample), Err(EvidenceAttachmentError::Shape {
+        cause: AttachmentShapeCause::UnknownMember, locus: Locus::Artifact { pointer, .. }
+    }) if pointer.as_str() == pointer_text)
+    );
+    let used = ample.consumed().storage;
+    let mut tight = NativeJoinBudget::new(1 << 24, used - 1);
+    assert!(
+        matches!(run(&mut tight), Err(EvidenceAttachmentError::GraphLimit {
+        denial, locus: Locus::Artifact { identity, pointer }
+    }) if denial.kind == NativeJoinChargeKind::Storage && denial.amount == pointer_text.len() as u128
+        && identity == document() && pointer.as_str().is_empty())
+    );
+    assert_eq!(
+        tight.consumed().storage,
+        used - u64::try_from(pointer_text.len()).unwrap()
+    );
+    println!("dynamic pointer storage denial: {:?}", tight.first_unpaid());
+}
+
+#[test]
 #[trace("FSpec-FR-310-AC-3", "FSpec-FR-310-AC-4")]
 fn cycle_leaves_unaffected_claim_and_no_decision_visible() {
     recording(false, None, &Cancel::new(), |context, result| {
