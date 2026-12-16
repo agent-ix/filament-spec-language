@@ -1763,7 +1763,7 @@ impl<'p> BarePackage<'p> {
     }
 
     #[implements("FR-226-AC-13", "FR-940-AC-78")]
-    fn project_state_clause_using<'view>(
+    pub(crate) fn project_state_clause_using<'view>(
         &'view self,
         clause: &NodeKey,
         name: &str,

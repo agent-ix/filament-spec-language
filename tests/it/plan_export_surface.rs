@@ -2457,7 +2457,10 @@ fn positive_length_tick_policies_use_the_original_tick_stamps() {
                     "model M",
                     "profile policy_clock = \"filament.temporal.timed/v1\";\nmodel M",
                     1,
-                );
+                )
+                    .replace("self.work < 2", "self.work < 0")
+                    .replace("Int[0, 5]", "Int[3, 3]")
+                    .replace("Reach.final.work = 2", "Reach.final.work = 0");
                 format!(
                     "{unit}\ntemporal OnSchedule using policy_clock over (c: M::Line) clock \"model-time\" on origin {{\n\
                      always[0 min, 20 min] holds(c.ticks < 3) and eventually[{deadline} min, {deadline} min] holds(c.ticks = 3)\n}}"
@@ -2505,7 +2508,7 @@ fn positive_dense_policy_finds_the_later_native_delay() {
                 );
                 format!(
                     "{unit}\ntemporal OnSchedule using policy_clock over (c: M::Machine) clock \"model-time\" on origin {{\n\
-                     always[0 s, 1 s] holds(not c.done) and eventually[{deadline} s, {deadline} s] holds(c.done)\n}}"
+                     always[0 s, 2 s] holds(not c.done) and eventually[{deadline} s, {deadline} s] holds(c.done)\n}}"
                 )
             },
             json!({"policy":["OnSchedule"]}),
@@ -2521,6 +2524,29 @@ fn positive_dense_policy_finds_the_later_native_delay() {
             assert!(outcome["plan"].is_null());
         }
     }
+}
+
+/// Native delay eligibility starts at two seconds, but the authored goal
+/// is false there. Both plan owners must search the later goal cells.
+#[test]
+#[trace("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
+fn a_dense_goal_comparison_changes_the_elapsed_minimum() {
+    let (exit, value) = fixture(
+        "timed-go",
+        &|unit| {
+            unit.replace(
+                "satisfies { Reach.final.done }",
+                "satisfies { Reach.final.done and Reach.elapsed >= 3 s }",
+            )
+        },
+        json!({}),
+    );
+    let outcome = &value["synthesis"];
+    assert_eq!(exit, 0, "{value}");
+    assert_eq!(outcome["status"], "optimal", "{value}");
+    assert_eq!(outcome["certificate"]["outcome"], "accepted", "{value}");
+    assert_eq!(outcome["replay"]["outcome"], "reproduced", "{value}");
+    assert_eq!(outcome["plan"]["steps"][0]["delay"]["numerator"], "3");
 }
 
 /// FR-1012-AC-5, FSpec FR-809-AC-1/2: probabilistic plans compute exact

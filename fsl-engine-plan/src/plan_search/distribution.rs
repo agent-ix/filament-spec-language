@@ -38,6 +38,7 @@ impl From<filament_exact::IdentityCopyError<std::convert::Infallible>> for Distr
 #[derive(Debug)]
 pub(crate) enum AdvanceError<T> {
     Expansion(ExpansionStop),
+    Invocation(fsl_eval::automaton::PolicyStateError),
     RetainedNativeEvaluation(SharedClauseOutcome),
     RetainedFamilyIncomplete(T),
     Undecided,
@@ -210,7 +211,14 @@ pub(crate) fn actions_at<R, O: PlanOperations<R>>(
                 }
             },
         })
-        .map_err(AdvanceError::Expansion)?;
+        .map_err(|original| match original {
+            fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
+                AdvanceError::Expansion(original)
+            }
+            fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
+                AdvanceError::Invocation(original)
+            }
+        })?;
     if let Some(original) = native_failure {
         return Err(AdvanceError::RetainedNativeEvaluation(original));
     }

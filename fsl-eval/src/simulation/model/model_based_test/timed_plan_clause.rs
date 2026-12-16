@@ -3,7 +3,7 @@
 
 use ix_trace_rs::implements;
 
-use filament_checked::model::temporal::{Activation, CheckedTemporalClauseNode};
+use filament_checked::model::temporal::Activation;
 use filament_exact::{Meter, Value};
 
 use super::plan_clause::ModelTemporalLetters;
@@ -28,7 +28,6 @@ use crate::value::TemporalUseFailure;
 /// the requesting plan owner's existing error union before letters are dropped.
 #[implements("FR-1012-AC-16", "FR-1012-AC-17", "FR-1012-AC-19")]
 pub fn read_timed_plan_clause<E>(
-    node: &CheckedTemporalClauseNode,
     prepared: &PreparedClauseLetters<'_, '_>,
     instances: &[ModelInstance],
     states: &[ModelSimState],
@@ -53,13 +52,12 @@ where
             letters: &mut letters,
             instance,
             states,
-            node,
             capture_values: Vec::new(),
             selected_activation: None,
             plan_stutter: true,
         };
         let outcome = evaluate_timed_clause(
-            node.clause(),
+            prepared.clause(),
             trace,
             &mut temporal_letters,
             meter,
@@ -100,7 +98,6 @@ where
 /// The original letter or use failure, undefined position, native allowance,
 /// or timed translation refusal.
 pub fn timed_plan_negation_words<E>(
-    node: &CheckedTemporalClauseNode,
     prepared: &PreparedClauseLetters<'_, '_>,
     instance: &ModelInstance,
     states: &[ModelSimState],
@@ -114,7 +111,7 @@ where
         + From<PolicyStateError>
         + From<AutomatonError>,
 {
-    let clause = node.clause();
+    let clause = prepared.clause();
     let letters = prepared.reader();
     let each = matches!(clause.activation(), Activation::Each { .. });
     let mut environments: Vec<(Vec<Vec<u8>>, Vec<Value>)> = Vec::new();

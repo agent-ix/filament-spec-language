@@ -372,8 +372,8 @@ fn check_deterministic_successors<R: PlanRules>(
         };
         let mut denied = None;
         let mut refused = false;
-        let visited =
-            system.visit_plan_candidates(&entry.state, operations, Some(cancel), &mut |event| {
+        let guards = rules.native_timed_guards();
+        let mut visitor = |event: Event<'_>| {
                 match event {
                     Event::Begin(_) | Event::Disabled(_) => Control::Continue,
                     Event::Completed {
@@ -466,11 +466,26 @@ fn check_deterministic_successors<R: PlanRules>(
                         }
                     },
                 }
-            });
+        };
+        let visited = match guards {
+            Some(guards) => system.visit_timed_plan_candidates(
+                &entry.state, operations, &guards, Some(cancel), &mut visitor,
+            ),
+            None => system.visit_plan_candidates(
+                &entry.state, operations, Some(cancel), &mut visitor,
+            ),
+        };
         if let Some(stop) = denied {
             return Err(stop);
         }
-        if let Err(stop) = visited {
+        if let Err(original) = visited {
+            use fsl_eval::simulation::model::NativeCandidateError;
+            let stop = match original {
+                NativeCandidateError::Identity(original) => {
+                    return Err(stop_cause(original.into()));
+                }
+                NativeCandidateError::Expansion(original) => original,
+            };
             if let Some(cause) = cancel.cause() {
                 return Err(PlanStopCause::Cancelled(cause));
             }
@@ -670,6 +685,9 @@ fn check_probabilistic_successors<R: PlanRules>(
                 Stop::Error(error) => native_failure(error),
             });
         }
+        Err(super::distribution::AdvanceError::Invocation(original)) => {
+            return Err(stop_cause(original.into()));
+        }
         Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
             return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(
                 original,
@@ -723,6 +741,9 @@ fn check_probabilistic_successors<R: PlanRules>(
                     Stop::Cause(cause) => cause,
                     Stop::Error(error) => native_failure(error),
                 });
+            }
+            Err(super::distribution::AdvanceError::Invocation(original)) => {
+                return Err(stop_cause(original.into()));
             }
             Err(super::distribution::AdvanceError::RetainedNativeEvaluation(original)) => {
                 return Err(native_failure(PlanSearchError::RetainedNativeEvaluation(
@@ -1052,7 +1073,8 @@ fn timed_value<R: PlanRules>(
         scenarios: &entry.scenarios,
         probability: None,
     };
-    if !rules.goal(&view).map_err(stop_cause)? {
+    let bounds = rules.timed_goal_bounds().map_err(stop_cause)?;
+    if bounds.is_empty() && !rules.goal(&view).map_err(stop_cause)? {
         return Ok(None);
     }
     let bad = || {
@@ -1083,6 +1105,7 @@ fn timed_value<R: PlanRules>(
         calls.into_iter(),
         &mut words,
         minimizes_elapsed,
+        &bounds,
     )
     .map_err(|original| stop_cause(original.into()))?;
     let mut best = None;

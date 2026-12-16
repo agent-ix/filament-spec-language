@@ -2066,7 +2066,7 @@ pub(super) fn visit_plan_candidates(
     visitor: &mut dyn for<'event> FnMut(
         super::NativeCandidateEvent<'event>,
     ) -> super::NativeCandidateControl,
-) -> Result<super::NativeCandidateVisit, ExpansionStop> {
+) -> Result<super::NativeCandidateVisit, super::NativeCandidateError> {
     let visitor = std::cell::RefCell::new(visitor);
     let mut walk = walk_of(system, state, None)?;
     walk.cancel = system.evaluation_cancel(cancel);

@@ -653,10 +653,13 @@ pub fn execute_plan_with<T, E>(
     let policies = select_plan_policies(package, synthesis, lengths, policy_names)
         .map_err(PlanRenderFailure::analysis)?;
     check_plan_policy_populations(&system, &policies).map_err(PlanRenderFailure::analysis)?;
+    let selection = fsl_replay::SourcePlanSelection::new(package, synthesis, &policies)
+        .ok_or_else(|| PlanRenderFailure::analysis(PlanModelError::InvalidCheckedPlan(
+            "plan declarations do not bind to the source package",
+        )))?;
     let mut checker = plan_search::CheckedPackagePlanCertificateChecker::new(
         subject,
-        synthesis,
-        policies.clone(),
+        fsl_replay::PlanCertificateSelection::Source(selection),
         crate::plan_source::checker_stop_cause,
         fsl_replay::check_plan_certificate,
     );

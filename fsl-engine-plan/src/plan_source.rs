@@ -39,7 +39,7 @@ pub trait PlanOperations<R> {
     /// Original step retained in prefixes and certificates.
     type Step: Clone + std::fmt::Debug;
     /// Original stopped rule evaluation.
-    type Stop: std::fmt::Debug;
+    type Stop: std::fmt::Debug + From<fsl_eval::automaton::PolicyStateError>;
     /// Validated original semantic-incomplete conjunction handle.
     type Retained: std::fmt::Debug;
     /// Canonical operation and argument order.
@@ -77,6 +77,10 @@ pub trait PlanOperations<R> {
     /// Read the already admitted dense native time source.
     fn dense_timed_system<'s>(&self, _rules: &'s R) -> Option<&'s TimedSystem<'s, 's>> {
         None
+    }
+    /// Exact comparisons that separate the goal's continuous truth cells.
+    fn timed_goal_bounds(&self, _rules: &R) -> Result<Vec<(bool, Rational)>, Self::Stop> {
+        Ok(Vec::new())
     }
     /// Read original letters for the timed negations in this plan word.
     fn timed_negations(

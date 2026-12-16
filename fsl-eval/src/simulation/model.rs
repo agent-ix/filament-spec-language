@@ -363,7 +363,7 @@ mod hyper_letters;
 pub use fsl_eval_kernel::PlaceConstraint;
 pub use hyper_letters::CheckedHyperLetters;
 pub use letters::{
-    ClauseLetters, DecisiveObservation, LettersPreparationError, LettersRefusal,
+    ClauseLetters, ClauseSource, DecisiveObservation, LettersPreparationError, LettersRefusal,
     PreparedClauseLetters,
 };
 pub use probabilistic::{
@@ -1502,6 +1502,23 @@ pub enum NativeCandidateVisit {
     Stopped,
 }
 
+/// The original refusal of either candidate interpretation or invocation identity.
+#[derive(Debug, thiserror::Error)]
+pub enum NativeCandidateError {
+    /// An ordinary expansion refusal keeps its native reason.
+    #[error("native candidate expansion stopped: {0:?}")]
+    Expansion(ExpansionStop),
+    /// The caller's original identity projection or funding stopped.
+    #[error(transparent)]
+    Identity(#[from] crate::automaton::PolicyStateError),
+}
+
+impl From<ExpansionStop> for NativeCandidateError {
+    fn from(original: ExpansionStop) -> Self {
+        Self::Expansion(original)
+    }
+}
+
 /// A probability system's structural admission failure or original scalar
 /// stop while checking the rewards against its run allowance (FR-120).
 #[derive(Debug, thiserror::Error)]
@@ -1968,7 +1985,7 @@ impl ModelSystem<'_> {
         operations: &[(EffectiveId, String)],
         cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
-    ) -> Result<NativeCandidateVisit, ExpansionStop> {
+    ) -> Result<NativeCandidateVisit, NativeCandidateError> {
         self.shared_accounting
             .store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(cancel) = cancel {
@@ -1989,7 +2006,7 @@ impl ModelSystem<'_> {
         timed_guards: &[(EffectiveId, String, String)],
         cancel: Option<&filament_exact::Cancel>,
         visitor: &mut dyn for<'event> FnMut(NativeCandidateEvent<'event>) -> NativeCandidateControl,
-    ) -> Result<NativeCandidateVisit, ExpansionStop> {
+    ) -> Result<NativeCandidateVisit, NativeCandidateError> {
         self.shared_accounting
             .store(true, std::sync::atomic::Ordering::Relaxed);
         if let Some(cancel) = cancel {
@@ -2025,6 +2042,9 @@ impl ModelSystem<'_> {
     /// Diagnostic systems instead retain their diagnostic grant and token.
     #[implements("FR-226-AC-13")]
     pub fn begin_plan_replay(&self, limits: ScalarLimits) {
+        if self.input.package_owner().is_some() {
+            return;
+        }
         if self.diagnostic_budget.is_some() {
             self.share_evaluation_meter(limits);
             return;
@@ -3152,19 +3172,33 @@ impl<'a> ModelSystem<'a> {
         Self::over_model_of(request, model, false, Some(cancel))
     }
 
-    /// [`Self::over_model`], skipping each universe of a population that
-    /// another selected model owns when `skip_other_models` (a hyper clause's
-    /// universes name the populations of every model its aliases range over).
-    /// A universe of no selected model's population is refused either way.
-    #[implements("FR-940-AC-61")]
-    #[implements("FR-226-AC-9")]
-    #[implements("FR-1051-AC-43")]
-    fn over_model_of(
-        mut request: ModelSimulationRequest<'a>,
+    /// Admit the selected original model using the same active plan session
+    /// that funded the package declaration. The checker borrows that session
+    /// while building its own subject and keeps the original stops.
+    ///
+    /// # Errors
+    /// Original setup accounting, cancellation or native model admission.
+    pub fn over_plan_model(
+        request: ModelSimulationRequest<'a>,
         model: &str,
-        skip_other_models: bool,
-        cancel: Option<&filament_exact::Cancel>,
-    ) -> Result<Self, AdmissionFailure> {
+        ledger: &plan_ledger::PlanLedger,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, FiniteReplayAdmissionError> {
+        let selected = Self::select_model(&request, model)?;
+        let selections = fsl_semantics::model::observation::ModelSelections::new(
+            &selected, request.input.source_packages,
+        );
+        let system = Self::over_scoped(
+            request, selections, Some(cancel), None, None, InitialSet::Snapshots, Some(ledger),
+        )?;
+        system.check_rewards_with_cancel(Some(cancel))?;
+        Ok(system)
+    }
+
+    fn select_model(
+        request: &ModelSimulationRequest<'_>,
+        model: &str,
+    ) -> Result<Vec<filament_checked::model::domain_package::DomainPackageRef>, AdmissionFailure> {
         let selected: Vec<_> = request
             .input
             .model_selections
@@ -3179,6 +3213,23 @@ impl<'a> ModelSystem<'a> {
                 &[("model", model.to_owned())],
             ));
         }
+        Ok(selected)
+    }
+
+    /// [`Self::over_model`], skipping each universe of a population that
+    /// another selected model owns when `skip_other_models` (a hyper clause's
+    /// universes name the populations of every model its aliases range over).
+    /// A universe of no selected model's population is refused either way.
+    #[implements("FR-940-AC-61")]
+    #[implements("FR-226-AC-9")]
+    #[implements("FR-1051-AC-43")]
+    fn over_model_of(
+        mut request: ModelSimulationRequest<'a>,
+        model: &str,
+        skip_other_models: bool,
+        cancel: Option<&filament_exact::Cancel>,
+    ) -> Result<Self, AdmissionFailure> {
+        let selected = Self::select_model(&request, model)?;
         let sources = request.input.source_packages;
         request
             .input

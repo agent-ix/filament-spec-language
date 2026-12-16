@@ -6,7 +6,7 @@ use filament_exact::{
 };
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_engine_kernel::zone_check::dbm::{Bound, ConstraintEffect, Dbm, DbmError};
-use fsl_eval::automaton::joint_clock::{read_clocked_word, JointClockZone};
+use fsl_eval::automaton::joint_clock::{partition_goal_comparisons, read_clocked_word, JointClockZone};
 use fsl_eval::automaton::{
     fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_grid, policy_states_equal,
     policy_timed_initial, AutomatonError, Letter, PolicyStateError, TimedClaim,
@@ -212,6 +212,7 @@ pub(super) fn visit_regions<'a>(
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     words: &mut [(TimedClaim, Vec<Letter>)],
     expiry: usize,
+    goals: &[(bool, Rational)],
     mut emit: impl FnMut(&mut PlanZones<'_, '_>, Dbm, bool) -> Result<(), PlanRegionFailure>,
 ) -> Result<(), PlanRegionFailure> {
     let cut = owner.cut;
@@ -223,7 +224,9 @@ pub(super) fn visit_regions<'a>(
         invocations,
         owner,
         root,
-        |owner, zone| read_clocked_word(owner, zone, cut, expiry, words, &mut emit),
+        |owner, zone| partition_goal_comparisons(owner, zone, cut, goals, |owner, cell| {
+            read_clocked_word(owner, cell, cut, expiry, words, &mut emit)
+        }),
     )
 }
 
@@ -253,6 +256,7 @@ pub(super) fn schedules<'a>(
     invocations: impl ExactSizeIterator<Item = (&'a ModelTransition, &'a ObjectReference, &'a [Value])>,
     words: &mut [(TimedClaim, Vec<Letter>)],
     minimize_elapsed: bool,
+    goals: &[(bool, Rational)],
 ) -> Result<Vec<(Vec<Rational>, Rational, bool)>, PlanRegionFailure> {
     let initial = policy_timed_initial(timed)?.map_err(|stop| {
         PlanRegionFailure::from(fsl_eval::simulation::model::TimedStop::Expansion(stop))
@@ -275,7 +279,7 @@ pub(super) fn schedules<'a>(
     let Some(initial) = matched else {
         return Ok(Vec::new());
     };
-    let (scale, expiry) = plan_clock_grid(timed, words, &[])?;
+    let (scale, expiry) = plan_clock_grid(timed, words, goals.iter().map(|(_, bound)| bound))?;
     let mut retained = Vec::new();
     let mut owner = PlanZones {
         system,
@@ -291,6 +295,7 @@ pub(super) fn schedules<'a>(
         invocations,
         words,
         expiry,
+        goals,
         |owner, zone, rejects| {
             if !rejects {
                 let witness = owner.witness(zone, minimize_elapsed)?;

@@ -43,7 +43,6 @@ pub fn read_plan_clause(
 /// The original temporal refusal, including native construction and faults.
 #[implements("FR-1012-AC-15", "FR-1012-AC-19")]
 pub fn read_prepared_plan_clause<E>(
-    node: &CheckedTemporalClauseNode,
     prepared: &crate::simulation::model::PreparedClauseLetters<'_, '_>,
     instances: &[crate::model_subject::ModelInstance],
     states: &[ModelSimState],
@@ -62,15 +61,14 @@ where
             letters: &mut letters,
             instance,
             states,
-            node,
             capture_values: Vec::new(),
             selected_activation: None,
             plan_stutter: false,
         };
         let outcome = if closed {
-            crate::temporal::evaluate_plan_stutter(node.clause(), len, &mut temporal_letters, meter)
+            crate::temporal::evaluate_plan_stutter(prepared.clause(), len, &mut temporal_letters, meter)
         } else {
-            crate::temporal::evaluate_open_prefix(node.clause(), len, &mut temporal_letters, meter)
+            crate::temporal::evaluate_open_prefix(prepared.clause(), len, &mut temporal_letters, meter)
         };
         if let Some(original) = letters.take_use_failure() {
             return Err(E::from(crate::value::TemporalUseFailure::Use(original)));
@@ -125,7 +123,6 @@ pub(super) fn read_clause_with_boundary(
             letters: &mut letters,
             instance: &instance,
             states,
-            node,
             capture_values: Vec::new(),
             selected_activation: None,
             plan_stutter: false,
@@ -187,7 +184,6 @@ pub(super) struct ModelTemporalLetters<'l, 's, 'a> {
     pub(super) letters: &'l mut ClauseLetters<'s, 'a>,
     pub(super) instance: &'l crate::model_subject::ModelInstance,
     pub(super) states: &'l [ModelSimState],
-    pub(super) node: &'l CheckedTemporalClauseNode,
     /// Capture values fixed at each origin or activating position.
     pub(super) capture_values: Vec<(u64, Vec<Value>)>,
     /// The on-each activation whose captures subsequent atoms read.
@@ -234,7 +230,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
         position: crate::temporal::TemporalPosition,
         meter: &mut Meter,
     ) -> Result<crate::temporal::AtomReading, crate::temporal::LetterStop> {
-        let capture_position = match self.node.clause().capture_site() {
+        let capture_position = match self.letters.plan_clause().capture_site() {
             filament_checked::model::temporal::CaptureSite::Origin => 0,
             filament_checked::model::temporal::CaptureSite::Never => position.index(),
             filament_checked::model::temporal::CaptureSite::Activations => {
@@ -247,7 +243,7 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
             meter,
         )? {
             Ok(index) => self.capture_values[index].1.as_slice(),
-            Err(_) if self.node.clause().captures().is_empty() => &[],
+            Err(_) if self.letters.plan_clause().captures().is_empty() => &[],
             Err(_) => {
                 return Err(crate::temporal::LetterStop::Fault(
                     filament_semantic_value::catalog::InternalFault::new(
@@ -306,8 +302,6 @@ impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_> {
     }
 
     fn reads_captures(&self, atom: filament_checked::model::temporal::FormulaNodeId) -> bool {
-        self.node.atom_reads_captures(
-            filament_checked::model::temporal::FormulaNodeId::from_arena_index(atom.index()),
-        )
+        self.letters.plan_atom_reads_captures(atom)
     }
 }

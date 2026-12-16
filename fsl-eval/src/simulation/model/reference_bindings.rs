@@ -36,6 +36,38 @@ pub(super) struct ReferenceLiteralContext<'a> {
     pub(super) initial: &'a [ModelSimState],
 }
 
+/// Retain an original policy literal in the resolver's admitted exact order.
+pub(super) fn retain_policy_literal(
+    literals: &mut Vec<ReferenceLiteralKey>,
+    object_type: &EffectiveId,
+    identity: &[u8],
+    budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
+) -> Result<(), crate::automaton::PolicyStateError> {
+    let mut bytes = Vec::new();
+    budget.copy(&mut bytes, identity)?;
+    let literal = ReferenceLiteralKey {
+        object_type: budget.effective(object_type)?,
+        identity: bytes,
+    };
+    let mut position = 0;
+    while let Some(existing) = literals.get(position) {
+        budget.work(1)?;
+        let mut order = budget.compare_effectives(&existing.object_type, &literal.object_type)?;
+        if order == std::cmp::Ordering::Equal {
+            order = budget.compare_bytes(&existing.identity, &literal.identity)?;
+        }
+        match order {
+            std::cmp::Ordering::Less => position += 1,
+            std::cmp::Ordering::Equal => return Ok(()),
+            std::cmp::Ordering::Greater => break,
+        }
+    }
+    budget.growth(literals, 1)?;
+    budget.work(literals.len() - position)?;
+    literals.insert(position, literal);
+    Ok(())
+}
+
 /// The subject's resolution of one reference literal.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ReferenceBinding {
@@ -532,41 +564,27 @@ impl ReferenceBindings {
     ) -> Result<Self, super::letters::LettersPreparationError> {
         // ModelSystem stores a base admission; per-clause overlays never replace it.
         debug_assert!(self.additional.is_empty());
-        let mut literals: Vec<ReferenceLiteralKey> = Vec::new();
+        let mut literals = Vec::new();
         temporal_roots(clause, &mut || budget.work(1), &mut |root| {
             for (object_type, identity) in literal_refs(graph, root, budget)? {
-                let mut bytes = Vec::new();
-                budget.copy(&mut bytes, identity)?;
-                let literal = ReferenceLiteralKey {
-                    object_type: budget.effective(object_type)?,
-                    identity: bytes,
-                };
-                let mut position = 0;
-                let mut duplicate = false;
-                while let Some(existing) = literals.get(position) {
-                    budget.work(1)?;
-                    let mut order =
-                        budget.compare_effectives(&existing.object_type, &literal.object_type)?;
-                    if order == std::cmp::Ordering::Equal {
-                        order = budget.compare_bytes(&existing.identity, &literal.identity)?;
-                    }
-                    match order {
-                        std::cmp::Ordering::Less => position += 1,
-                        std::cmp::Ordering::Equal => {
-                            duplicate = true;
-                            break;
-                        }
-                        std::cmp::Ordering::Greater => break,
-                    }
-                }
-                if !duplicate {
-                    budget.growth(&mut literals, 1)?;
-                    budget.work(literals.len() - position)?;
-                    literals.insert(position, literal);
-                }
+                retain_policy_literal(&mut literals, object_type, identity, budget)?;
             }
             Ok::<(), crate::automaton::PolicyStateError>(())
         })?;
+        self.with_policy_literals(
+            literals,
+            ReferenceLiteralContext { model, types, populations, universes, initial },
+            budget,
+        )
+    }
+
+    pub(super) fn with_policy_literals(
+        &self,
+        literals: Vec<ReferenceLiteralKey>,
+        context: ReferenceLiteralContext<'_>,
+        budget: &fsl_eval_kernel::policy_budget::Budget<'_, crate::automaton::PolicyStateError>,
+    ) -> Result<Self, super::letters::LettersPreparationError> {
+        debug_assert!(self.additional.is_empty());
         let mut additional = Vec::new();
         for literal in literals {
             budget.work(1)?;
@@ -576,11 +594,11 @@ impl ReferenceBindings {
             let binding = resolve_literal(
                 &literal,
                 &BTreeSet::new(),
-                model,
-                types,
-                populations,
-                universes,
-                initial,
+                context.model,
+                context.types,
+                context.populations,
+                context.universes,
+                context.initial,
                 Some(budget),
             )?;
             budget.growth(&mut additional, 1)?;

@@ -58,7 +58,6 @@ pub fn plan_time_boundaries<'a, N: PlanNode<'a>>(
     root: N,
     plan: &NodeKey,
     step: &NodeKey,
-    unit: &filament_exact::UnitId,
     system: &crate::simulation::model::ModelSystem<'_>,
 ) -> Result<Option<Vec<(bool, filament_exact::Rational)>>, crate::automaton::PolicyStateError> {
     use crate::automaton::{copy_policy_delay, grow_policy_storage};
@@ -101,7 +100,7 @@ pub fn plan_time_boundaries<'a, N: PlanNode<'a>>(
                 let Value::Quantity(quantity) = N::literal(value) else {
                     return Ok(None);
                 };
-                if quantity.unit() != unit {
+                if !matches!(time.value_type(), ValueType::Quantity(unit) if unit == quantity.unit()) {
                     return Ok(None);
                 }
                 let bound = copy_policy_delay(system, quantity.magnitude(), &mut meter)?;

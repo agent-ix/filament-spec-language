@@ -2838,9 +2838,13 @@ impl Intake<'_> {
     }
 
     fn additional_file(&mut self) -> Result<()> {
+        self.admit_additional_file(FileCategory::Program)
+    }
+
+    fn admit_additional_file(&mut self, category: FileCategory) -> Result<()> {
         if self.additional_files == 0 {
             return Err(RunCause::Limit(IntakeLimitKind::SelectedFiles {
-                category: FileCategory::Program,
+                category,
                 requested: 1,
                 remaining: 0,
                 maximum: FILES,

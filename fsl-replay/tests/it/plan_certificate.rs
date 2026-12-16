@@ -19,6 +19,7 @@ use fsl_replay::plan_certificate_transport::{
 use fsl_replay::{
     check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
     PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateSelection, SourcePlanSelection,
 };
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -204,11 +205,13 @@ fn check_initial_only(goal: &str, min_length: u64, max_length: u64, identity_bou
 
     let cancel = Cancel::new();
     let budget = Budget::from_settings(&IntakeLimits::default(), limits, &cancel);
+    let selection = PlanCertificateSelection::Source(
+        SourcePlanSelection::new(&package, synthesis, &[]).expect("bind the original synthesis"),
+    );
     let result = check_plan_certificate(PlanCertificateCheckRequest {
         subject: &subject,
-        synthesis,
+        selection: &selection,
         ledger: system.plan_ledger(),
-        policies: Vec::new(),
         transport: PlanCertificateTransport {
             kind: CertificateKind::Closure,
             objective: CertificateObjective::General,

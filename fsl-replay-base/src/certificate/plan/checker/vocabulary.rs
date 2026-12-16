@@ -3,10 +3,14 @@
 
 use crate::certificate::subject::vocabulary::CheckedSubject;
 use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
-use filament_exact::{Cancel, CancelCause, Rational};
+use filament_contract_model::CheckedNodeId;
+use filament_exact::{Cancel, CancelCause, NodeKey, Rational};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{plan_ledger::PlanLedger, ClauseOutcome, SharedClauseOutcome};
 use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::budget::Budget;
+use fsl_package_base::CheckedPackage;
+use fsl_package_read::BarePackage;
 use fsl_semantics::check::CheckedSynthesis;
 
 use crate::plan_certificate_transport::PlanCertificateTransport;
@@ -127,12 +131,10 @@ pub enum PlanCertificateCheckStop {
 pub struct PlanCertificateCheckRequest<'a> {
     /// Checked package, model documents, universes and run limits for independent admission.
     pub subject: &'a CheckedSubject<'a>,
-    /// The checked synthesis declaration whose certificate is being verified.
-    pub synthesis: &'a CheckedSynthesis,
+    /// The selected original declaration and original policy identities.
+    pub selection: &'a PlanCertificateSelection<'a>,
     /// The active evaluation allowance, including the work spent in search.
     pub ledger: PlanLedger,
-    /// The checked policy clauses, in the request's order.
-    pub policies: Vec<&'a TemporalClauseNode>,
     /// The data-only certificate supplied as evidence to the checker.
     pub transport: PlanCertificateTransport,
     /// Search budget available to certificate re-derivation.
@@ -141,4 +143,66 @@ pub struct PlanCertificateCheckRequest<'a> {
     pub cancel: &'a Cancel,
     /// Reported objective value, or `None` when checking infeasibility.
     pub plan_value: Option<&'a Rational>,
+}
+
+/// Original declaration authority for the independent plan checker.
+/// The checker resolves these identities in its own subject again.
+pub enum PlanCertificateSelection<'a> {
+    /// The source package's admitted declaration and claim occurrences.
+    Source(SourcePlanSelection<'a>),
+    /// The original strict package and selected structural declaration.
+    Package {
+        /// The declaring package associated with the incoming selection.
+        package: &'a BarePackage<'a>,
+        /// The native synthesis request id as it appears in that package.
+        declaration: &'a CheckedNodeId,
+        /// Native declarations and their actual claim occurrences, in order.
+        policies: Vec<(&'a CheckedNodeId, OccurrenceKey)>,
+    },
+}
+
+/// The identities obtained from checked declarations of one source package.
+pub struct SourcePlanSelection<'a> {
+    package: &'a CheckedPackage,
+    declaration: &'a NodeKey,
+    policies: Vec<OccurrenceKey>,
+}
+
+impl<'a> SourcePlanSelection<'a> {
+    /// Bind existing checked declarations to this actual package authority.
+    /// Equal-looking declarations owned by another package do not bind.
+    pub fn new(
+        package: &'a CheckedPackage,
+        synthesis: &CheckedSynthesis,
+        policies: &[&TemporalClauseNode],
+    ) -> Option<Self> {
+        let declaration = package
+            .checker_record()
+            .syntheses()
+            .iter()
+            .zip(package.checker_record().synthesis_claims())
+            .find_map(|(owned, claim)| std::ptr::eq(owned, synthesis).then(|| claim.node()))?;
+        for policy in policies {
+            if !package.checked().temporal_clauses().iter().any(|owned| std::ptr::eq(owned, *policy)) {
+                return None;
+            }
+        }
+        let policies = policies.iter().map(|node| crate::model_check::identity::node_occurrence(node)).collect();
+        Some(Self { package, declaration, policies })
+    }
+
+    /// Source authority of the already bound identities.
+    pub fn package(&self) -> &'a CheckedPackage {
+        self.package
+    }
+
+    /// Identity of the declared synthesis in that authority.
+    pub fn declaration(&self) -> &'a NodeKey {
+        self.declaration
+    }
+
+    /// Actual source claim occurrences in the request's order.
+    pub fn policies(&self) -> &[OccurrenceKey] {
+        &self.policies
+    }
 }

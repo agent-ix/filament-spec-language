@@ -8,6 +8,7 @@ use filament_contract_model::{
 use filament_exact::{EffectiveId, Integer, IntegerInterval, NodeKey, ValueType};
 
 mod plan;
+pub use plan::PlanSynthesisReadFailure;
 use filament_semantic_value::location::ExpressionOwner;
 use ix_trace_rs::implements;
 
@@ -60,9 +61,25 @@ pub struct BareSynthesis {
     owner: std::sync::Arc<()>,
     plan_type: Option<ValueType>,
     grammar: Option<EffectiveId>,
+    grammar_node: Option<NodeKey>,
 }
 
 impl BareSynthesis {
+    /// The original candidate's checked plan record type.
+    pub fn plan_type(&self) -> Option<&ValueType> {
+        self.plan_type.as_ref()
+    }
+
+    /// Effective identity selected by this package declaration's grammar.
+    pub fn grammar(&self) -> Option<&EffectiveId> {
+        self.grammar.as_ref()
+    }
+
+    /// The package's original structural grammar node.
+    pub fn grammar_node(&self) -> Option<&NodeKey> {
+        self.grammar_node.as_ref()
+    }
+
     /// Whether these original projections belong to this exact package owner.
     pub fn belongs_to(&self, package: &BarePackage<'_>) -> bool {
         std::sync::Arc::ptr_eq(&self.owner, package.owner_ref())
@@ -217,6 +234,7 @@ impl BarePackage<'_> {
             owner: self.owner(),
             plan_type: None,
             grammar: None,
+            grammar_node: None,
         })
     }
 }

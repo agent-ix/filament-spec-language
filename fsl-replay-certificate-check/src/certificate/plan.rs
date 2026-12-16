@@ -11,4 +11,5 @@ mod types;
 pub use checker::{
     check_plan_certificate, PlanCertificateCheckFailure, PlanCertificateCheckRequest,
     PlanCertificateCheckStop, PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateSelection, SourcePlanSelection,
 };

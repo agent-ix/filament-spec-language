@@ -4832,7 +4832,6 @@ fn temporal_result(
             letters: &mut letters,
             instance: &instance,
             states: &states,
-            node,
             capture_values: Vec::new(),
             selected_activation: None,
             plan_stutter: false,

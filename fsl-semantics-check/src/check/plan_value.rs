@@ -40,6 +40,9 @@ use crate::value::semantic_node::{NodeOwner, OwnerSelection, OwnerSubject};
 use filament_checked::construct;
 use filament_checked::model::plan::{CheckedPlan, PlanOperation, PlanPopulation};
 
+mod package;
+pub use package::{admit_package_plan, PackagePlanAdmissionFailure};
+
 /// The package component of every node key of the plan value's types.
 pub(crate) const PLAN_PACKAGE: &str = "filament.plan-value";
 

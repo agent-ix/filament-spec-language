@@ -665,10 +665,10 @@ impl ModelKeyBudget for SystemAdmission<'_, '_> {
 ///
 /// # Errors
 /// Original work, storage or scalar admission failure.
-pub fn plan_clock_grid(
+pub fn plan_clock_grid<'a>(
     timed: &crate::simulation::model::TimedSystem<'_, '_>,
     words: &[(super::TimedClaim, Vec<super::Letter>)],
-    extra: &[Rational],
+    extra: impl IntoIterator<Item = &'a Rational>,
 ) -> Result<(Integer, usize), PolicyStateError> {
     let system = timed.system();
     let mut scale = Integer::one();

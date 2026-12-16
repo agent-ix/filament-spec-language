@@ -144,8 +144,10 @@ pub(crate) struct CheckedPlanReader<'a, T: PlanTerms<'a> = CheckedSynthesis> {
     /// transition carries.
     operations: BTreeMap<String, usize>,
     native_operations: std::sync::Arc<[(filament_exact::EffectiveId, String)]>,
+    native_timed_guards: Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>>,
     direction: Direction,
     goal_reads_final_attributes: bool,
+    goal_reads_time: bool,
     objective_reads_final_attributes: bool,
     objective_reads_probability: bool,
     /// The temporal clauses the plan must satisfy, in the request's order
@@ -442,6 +444,23 @@ impl<'a> CheckedPlanReader<'a> {
             ),
             None => None,
         };
+        let native_timed_guards = timed
+            .as_ref()
+            .and_then(fsl_eval::simulation::model::TimedSystem::timed_model)
+            .map(|model| {
+                model
+                    .guards()
+                    .iter()
+                    .map(|guard| {
+                        (
+                            guard.operation().declaring().clone(),
+                            guard.operation().declaration().name().to_owned(),
+                            guard.clause().to_owned(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+                    .into()
+            });
         let types = facts.scope().types();
         let operation_enum = types
             .composite(plan.shape().step().clone())
@@ -467,26 +486,24 @@ impl<'a> CheckedPlanReader<'a> {
             ),
             None => None,
         };
+        let goal = synthesis.satisfies().root();
+        let goal_reads_time = plan_nodes::reads_field(goal, shape.plan(), "elapsed")
+            || plan_nodes::reads_field(goal, shape.step(), "delay");
         if native_time_source.is_some_and(|source| {
             matches!(
                 source.source(),
                 filament_checked::model::temporal::TimeSourceKind::Dense
             )
         }) {
-            if policies
-                .iter()
-                .any(|policy| policy.clause().profile() == TemporalProfile::Timed)
+            if facts.probability().is_some()
+                && (goal_reads_time || policies
+                    .iter()
+                    .any(|policy| policy.clause().profile() == TemporalProfile::Timed))
             {
-                let goal = synthesis.satisfies().root();
-                if plan_nodes::reads_field(goal, shape.plan(), "elapsed")
-                    || plan_nodes::reads_field(goal, shape.step(), "delay")
-                    || facts.probability().is_some()
-                {
-                    return Err(PlanReaderError::UnsupportedForm {
-                        form: "the dense plan has continuous goal or weighted timing constraints outside the admitted region product".to_owned(),
-                        location: goal.location().clone(),
-                    });
-                }
+                return Err(PlanReaderError::UnsupportedForm {
+                    form: "weighted dense plan timing under a timed goal or policy".to_owned(),
+                    location: goal.location().clone(),
+                });
             }
             if let Some(body) = synthesis.objective() {
                 let root = body.root();
@@ -516,8 +533,10 @@ impl<'a> CheckedPlanReader<'a> {
             system,
             operations,
             native_operations,
+            native_timed_guards,
             direction,
             goal_reads_final_attributes,
+            goal_reads_time,
             objective_reads_final_attributes,
             objective_reads_probability,
             policies,
@@ -549,10 +568,10 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
     ) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
         let timed = self.timed.as_ref()?;
         if self.has_probability
-            || !self
+            || (!self.goal_reads_time && !self
                 .policies
                 .iter()
-                .any(|node| node.clause().profile() == TemporalProfile::Timed)
+                .any(|node| node.clause().profile() == TemporalProfile::Timed))
         {
             return None;
         }
@@ -563,6 +582,24 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             )
         })?;
         Some(timed)
+    }
+
+    /// Read the timing comparisons of the plan's admitted Boolean goal.
+    ///
+    /// # Errors
+    /// The originating meter stop or the first unsupported time expression.
+    pub(crate) fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
+        if !self.goal_reads_time {
+            return Ok(Vec::new());
+        }
+        plan_nodes::plan_time_boundaries(
+            self.synthesis.goal_node(),
+            self.plan.shape().plan(),
+            self.plan.shape().step(),
+            self.system,
+        )
+        .map_err(|original| self.policy_stop(original))?
+        .ok_or_else(|| RuleStop::NativePolicy(PolicyStateError::UnsupportedGoalComparison))
     }
 
     /// Read the selected timed clauses' original capture environments.
@@ -602,7 +639,6 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 let result = (|| -> Result<(), RuleStop> {
                     for instance in over {
                         let read = timed_plan_negation_words::<RuleStop>(
-                            node,
                             &letters,
                             instance,
                             states,
@@ -1622,7 +1658,6 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 .map_err(|error| self.policy_stop(error))?
                 .map_err(RuleStop::Temporal)?;
                 let reading = fsl_eval::simulation::model::read_timed_plan_clause::<RuleStop>(
-                    node,
                     &prepared,
                     instances,
                     states,
@@ -1633,7 +1668,6 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 reading
             } else {
                 read_prepared_plan_clause::<RuleStop>(
-                    node,
                     &prepared,
                     instances,
                     states,
@@ -1927,6 +1961,10 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         CheckedPlanReader::dense_timed_system(self)
     }
 
+    fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
+        CheckedPlanReader::timed_goal_bounds(self)
+    }
+
     fn timed_negations(
         &mut self,
         states: &[ModelSimState],
@@ -2048,6 +2086,12 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
 
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
         Some(self.native_operations.clone())
+    }
+
+    fn native_timed_guards(
+        &self,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
+        self.native_timed_guards.clone()
     }
 
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]

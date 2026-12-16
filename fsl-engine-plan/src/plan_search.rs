@@ -1035,10 +1035,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     system.visit_plan_candidates(&state, &operations, Some(cancel), &mut visitor)
                 }
             };
-            visited.map_err(|stop| match cancel.cause() {
-                Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
-                None => expansion_stop(stop, system),
-            })?;
+            visited.map_err(|original| self.candidate_stop(original))?;
             if let Some(stop) = stopped {
                 return Err(stop);
             }
@@ -1238,14 +1235,27 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     }
                 }
             });
-        visited.map_err(|stop| match cancel.cause() {
-            Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
-            None => expansion_stop(stop, system),
-        })?;
+        visited.map_err(|original| self.candidate_stop(original))?;
         if let Some(stop) = stopped {
             return Err(stop);
         }
         Ok(Some(actions))
+    }
+
+    fn candidate_stop(
+        &self,
+        original: fsl_eval::simulation::model::NativeCandidateError,
+    ) -> Stop<O::Stop, O::Retained> {
+        use fsl_eval::simulation::model::NativeCandidateError;
+        match original {
+            NativeCandidateError::Identity(original) => {
+                Stop::Cause(self.ops.stop_cause(original.into()))
+            }
+            NativeCandidateError::Expansion(stop) => match self.request.cancel.cause() {
+                Some(cause) => Stop::Cause(PlanStopCause::Cancelled(cause)),
+                None => expansion_stop(stop, self.system),
+            },
+        }
     }
 
     /// Apply an action to one prior scenario. A draw's probability is shared
@@ -1619,7 +1629,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         use fsl_eval::automaton::{grow_policy_storage, AutomatonError};
         let (states, steps) = self.prefix_of(index);
         let scenarios = self.nodes[index].scenarios.clone();
-        if !self
+        let bounds = self.ops.timed_goal_bounds(self.rules)
+            .map_err(|stop| Stop::Cause(self.ops.stop_cause(stop)))?;
+        if bounds.is_empty() && !self
             .ops
             .goal(
                 self.rules,
@@ -1665,6 +1677,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             calls.into_iter(),
             &mut words,
             minimizes_elapsed,
+            &bounds,
         )
         .map_err(timed_stop)?;
         for (delays, elapsed, attained) in schedules {

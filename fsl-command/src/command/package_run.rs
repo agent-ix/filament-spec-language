@@ -1051,6 +1051,21 @@ pub(super) fn admit_files(
     stage: &fsl_replay::spine::SpineLimits,
     cache: Option<&AdmissionCache>,
 ) -> Result<AdmittedCommandPackage> {
+    admit_files_retaining_intake(directory, request, package, dependent_bytes, files, stage, cache)
+        .map(|(admitted, _)| admitted)
+}
+
+/// Retain the original intake when the selected declaration determines which
+/// later input can be opened. The initial package read keeps the same order.
+pub(super) fn admit_files_retaining_intake<'d>(
+    directory: &'d Path,
+    request: &wire::Request,
+    package: &wire::RunPackageSelection,
+    dependent_bytes: usize,
+    files: &[&str],
+    stage: &fsl_replay::spine::SpineLimits,
+    cache: Option<&AdmissionCache>,
+) -> Result<(AdmittedCommandPackage, super::Intake<'d>)> {
     let cached = cache.and_then(AdmissionCache::get);
     let (core, budget, mut intake) = match cached {
         Some(core) => {
@@ -1102,7 +1117,7 @@ pub(super) fn admit_files(
         .iter()
         .map(|file| intake.file(file, intake.remaining))
         .collect::<Result<Vec<_>>>()?;
-    Ok(AdmittedCommandPackage {
+    Ok((AdmittedCommandPackage {
         dependencies: core.dependencies,
         package: core.package,
         package_bytes: core.package_bytes,
@@ -1118,7 +1133,7 @@ pub(super) fn admit_files(
         selection: core.selection,
         models: core.models,
         sources: core.sources,
-    })
+    }, intake))
 }
 
 /// What one read of the selected package yields, apart from the observation

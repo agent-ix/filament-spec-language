@@ -72,6 +72,12 @@ impl<'a> PlanOperations<CheckedPlanReader<'a>> for NativePlanOperations {
     ) -> Option<&'s fsl_eval::simulation::model::TimedSystem<'s, 's>> {
         rules.dense_timed_system()
     }
+    fn timed_goal_bounds(
+        &self,
+        rules: &CheckedPlanReader<'a>,
+    ) -> Result<Vec<(bool, Rational)>, RuleStop> {
+        rules.timed_goal_bounds()
+    }
     fn timed_negations(
         &self,
         rules: &mut CheckedPlanReader<'a>,
@@ -402,6 +408,9 @@ pub(crate) fn checker_stop_cause(
             Failure::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
                 return PlanStopCause::MeterIncomplete(original);
             }
+            Failure::NativeTimed(fsl_eval::simulation::model::TimedStop::PredicateAccounting(
+                original,
+            )) => return PlanStopCause::MeterIncomplete(original),
             Failure::Temporal(refusal) => {
                 PlanSearchError::RuleStopped(Box::new(RuleStop::Temporal(refusal)))
             }

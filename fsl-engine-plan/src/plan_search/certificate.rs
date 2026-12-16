@@ -2,15 +2,14 @@
 //! FSpec FR-650's `potential` and `closure` certificate writer and the
 //! neutral transport conversion handed to replay's independent checker.
 
-use filament_checked::model::temporal::CheckedTemporalClauseNode as TemporalClauseNode;
 use filament_exact::{Cancel, Rational};
 use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::ModelSimState;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_replay_base::certificate::subject::vocabulary::CheckedSubject;
+use fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateSelection;
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
-use fsl_semantics::check::CheckedSynthesis;
 use ix_trace_rs::implements;
 
 use crate::plan_source::PlanOperations;
@@ -24,8 +23,7 @@ use super::{
 /// caller-selected independent checker. Only accounting is shared with search.
 pub struct CheckedPackagePlanCertificateChecker<'a, E: std::fmt::Debug, T> {
     subject: CheckedSubject<'a>,
-    synthesis: &'a CheckedSynthesis,
-    policies: Vec<&'a TemporalClauseNode>,
+    selection: PlanCertificateSelection<'a>,
     map_stop: fn(
         fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
     ) -> PlanStopCause<E, T>,
@@ -42,8 +40,7 @@ impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
     #[implements("FR-1051-AC-4")]
     pub fn new(
         subject: CheckedSubject<'a>,
-        synthesis: &'a CheckedSynthesis,
-        policies: Vec<&'a TemporalClauseNode>,
+        selection: PlanCertificateSelection<'a>,
         map_stop: fn(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckStop,
         ) -> PlanStopCause<E, T>,
@@ -56,8 +53,7 @@ impl<'a, E: std::fmt::Debug, T> CheckedPackagePlanCertificateChecker<'a, E, T> {
     ) -> Self {
         Self {
             subject,
-            synthesis,
-            policies,
+            selection,
             checker,
             map_stop,
         }
@@ -79,9 +75,8 @@ impl<E: std::fmt::Debug, T> super::PlanCertificateChecker<E, T>
         (self.checker)(
             fsl_replay_base::certificate::plan::checker::vocabulary::PlanCertificateCheckRequest {
                 subject: &self.subject,
-                synthesis: self.synthesis,
+                selection: &self.selection,
                 ledger,
-                policies: self.policies.clone(),
                 transport,
                 budget,
                 cancel,

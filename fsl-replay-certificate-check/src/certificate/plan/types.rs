@@ -500,6 +500,10 @@ pub(crate) trait PlanRules {
     fn dense_timed_system(&self) -> Option<&fsl_eval::simulation::model::TimedSystem<'_, '_>> {
         None
     }
+    /// Re-read the checker's own comparisons over the complete timed word.
+    fn timed_goal_bounds(&self) -> Result<Vec<(bool, Rational)>, RuleStop> {
+        Ok(Vec::new())
+    }
 
     /// Read the checker subject's original negations and captures.
     fn timed_negations(
@@ -549,6 +553,13 @@ pub(crate) trait PlanRules {
     /// The admitted native operation order when this rule uses the gated
     /// source cursor. Other model integrations retain their native interface.
     fn native_operations(&self) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String)]>> {
+        None
+    }
+
+    /// Read the checker's own admitted timed guards to defer to native zones.
+    fn native_timed_guards(
+        &self,
+    ) -> Option<std::sync::Arc<[(filament_exact::EffectiveId, String, String)]>> {
         None
     }
 

@@ -27,9 +27,13 @@ use crate::BareWorld;
 
 /// Original native preparation is retained separately from term selection.
 /// Keeping it inline requires no new allocation after its owner has stopped.
-#[derive(Debug)]
-pub(crate) enum PlanSynthesisReadFailure {
+#[derive(Debug, thiserror::Error)]
+pub enum PlanSynthesisReadFailure {
+    /// Original owner preparation or checked structural identity refusal.
+    #[error(transparent)]
     Input(crate::input_preparation::InputPreparationFailure),
+    /// Original world or native expression projection refusal.
+    #[error("native plan projection refused: {0:?}")]
     Projection(BareProtocolPreparationError),
 }
 
@@ -45,6 +49,65 @@ impl From<crate::bare_slot::BareSelectionFailure> for PlanSynthesisReadFailure {
 }
 
 impl BarePackage<'_> {
+    /// Project a retained state clause for the plan result-domain proof using
+    /// the same reader, checked terms and original caller session.
+    ///
+    /// # Errors
+    /// Original owner, world or preparation refusal.
+    pub fn project_plan_postcondition(
+        &self,
+        clause: &filament_exact::NodeKey,
+        name: &str,
+        world: &BareWorld,
+        graph: &WireGraph,
+        input: &mut InputPreparation<'_>,
+        meter: &mut Meter,
+    ) -> Result<crate::BareStateClause, PlanSynthesisReadFailure> {
+        if !world.belongs_to(self) {
+            return Err(BareProtocolPreparationError::ForeignWorld.into());
+        }
+        let (_, identities) = self.witness()?;
+        let input = RefCell::new(input);
+        let lookup = LookupPreparation::new(&input);
+        let caller = NativeExpressionCaller::new(&input, meter, &lookup);
+        let admission = SlotAdmission(Some(&caller));
+        let mut setup = None;
+        let projected = self.project_state_clause_using(
+            clause,
+            name,
+            graph,
+            &admission,
+            || {
+                BareWalker::new_with_retained_graph(
+                    self.package(),
+                    identities,
+                    self.equality_decisions(),
+                    self.exact_type_projections(),
+                    self.dependency_views(),
+                    graph,
+                    &lookup,
+                ).map_err(|original| {
+                    setup = Some(original);
+                    BareProtocolPreparationError::Identity(
+                        crate::wire_id::WireGraphPreparationError::Denied,
+                    )
+                })
+            },
+            |projection, root, _node| {
+                if projection.has_unrepresented_types_with(world.types(), &caller)? {
+                    return Err(admission.missing_type(self.package().name(), admission.key_copy(root)?)?);
+                }
+                Ok(())
+            },
+        );
+        if let Some(original) = setup.or_else(|| caller.take_native_failure()) {
+            return Err(PlanSynthesisReadFailure::Input(original));
+        }
+        crate::reader_protocol_projection::preparation_finish(
+            &caller, projected.map_err(|original| admission.error(original)),
+        ).map_err(PlanSynthesisReadFailure::Projection)
+    }
+
     /// Read a selected state-model plan declaration using the original world,
     /// native preparation budget and scalar meter. This projects original
     /// expressions; it neither checks source nor constructs source graph nodes.
@@ -53,7 +116,7 @@ impl BarePackage<'_> {
     /// Original selection, world, structural preparation or literal failures.
     #[implements("FR-533-AC-6", "FR-226-AC-9", "FR-940-AC-67")]
     #[ix_trace_rs::string_edge]
-    pub(crate) fn project_plan_synthesis_with(
+    pub fn project_plan_synthesis_with(
         &self,
         declaration: &CheckedNodeId,
         world: &BareWorld,
@@ -115,6 +178,7 @@ impl BarePackage<'_> {
                 }
             }
             let grammar = grammar.ok_or_else(malformed)?;
+            let grammar_node = caller.key(graph, grammar_id)?;
             let candidate_id = admission
                 .group(&node.body, "candidate")?
                 .and_then(reference)
@@ -226,6 +290,7 @@ impl BarePackage<'_> {
                 objective,
                 plan_type: Some(candidate_type),
                 grammar: Some(grammar),
+                grammar_node: Some(grammar_node),
                 owner: self.owner(),
             })
         })();

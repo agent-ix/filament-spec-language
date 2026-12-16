@@ -2665,48 +2665,67 @@ impl StateModel {
         B: fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized,
     {
         use crate::model::observation::ObservationPreparationError as Error;
+        use filament_exact::ValueFundingRequest as Request;
+        self.prepared_fields_with_funding(type_key, |event| match event {
+            Request::Work { units } => budget.work(units),
+            Request::InitializePayload { initialized_bytes } => budget.reserve(initialized_bytes),
+            Request::InitializeInteger { .. } | Request::Reserve { .. } => {
+                unreachable!("a prepared field Arc has only a work and outgoing reference charge")
+            }
+        })
+        .map_err(|_| Error::Denied)?
+        .map_err(Error::Native)
+    }
+
+    /// Lend an already prepared field product through the original owner's
+    /// traversal and outgoing-reference events. The Arc clone initializes
+    /// its retained pointer and does not request an allocator reservation.
+    ///
+    /// # Errors
+    /// The original funding callback stop, or the native cache fault.
+    pub fn prepared_fields_with_funding<E>(
+        &self,
+        type_key: &DeclarationKey,
+        mut before: impl FnMut(filament_exact::ValueFundingRequest) -> Result<(), E>,
+    ) -> Result<Result<Option<Arc<Vec<StateField>>>, AdmissionFailure>, E> {
+        use filament_exact::ValueFundingRequest as Request;
+        let mut work = |units| before(Request::Work { units });
         let mut identity = None;
-        budget.work(1).map_err(|_| Error::Denied)?;
+        work(1)?;
         'views: for view in &self.views {
-            budget.work(1).map_err(|_| Error::Denied)?;
-            budget.work(1).map_err(|_| Error::Denied)?;
+            work(1)?;
+            work(1)?;
             for (key, candidate) in view.view.type_identities() {
-                budget.work(1).map_err(|_| Error::Denied)?;
-                if crate::model::key::declaration_equal_with_work(key, type_key, &mut |units| {
-                    budget.work(units)
-                })
-                .map_err(|_| Error::Denied)?
-                {
+                work(1)?;
+                if crate::model::key::declaration_equal_with_work(key, type_key, &mut work)? {
                     identity = Some(candidate);
                     break 'views;
                 }
             }
         }
         let Some(identity) = identity else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
-        let cache = self.shared_fields.lock().map_err(|_| {
-            Error::Native(AdmissionFailure::Fault(
+        let Ok(cache) = self.shared_fields.lock() else {
+            return Ok(Err(AdmissionFailure::Fault(
                 filament_semantic_value::catalog::InternalFault::new(
                     "state-field-cache",
                     "original-field-cache-is-not-poisoned",
                 ),
-            ))
-        })?;
-        budget.work(1).map_err(|_| Error::Denied)?;
+            )));
+        };
+        work(1)?;
         for (key, fields) in &*cache {
-            budget.work(1).map_err(|_| Error::Denied)?;
-            if Self::reference_identity_equal_with_work(key, identity, &mut |units| {
-                budget.work(units)
-            })
-            .map_err(|_| Error::Denied)?
-            {
-                budget.reserve(8).map_err(|_| Error::Denied)?;
-                budget.work(1).map_err(|_| Error::Denied)?;
-                return Ok(Some(Arc::clone(fields)));
+            work(1)?;
+            if Self::reference_identity_equal_with_work(key, identity, &mut work)? {
+                before(Request::InitializePayload {
+                    initialized_bytes: core::mem::size_of::<Arc<Vec<StateField>>>(),
+                })?;
+                before(Request::Work { units: 1 })?;
+                return Ok(Ok(Some(Arc::clone(fields))));
             }
         }
-        Ok(None)
+        Ok(Ok(None))
     }
 
     /// Copy the actual declaring identity of a field returned by this model's

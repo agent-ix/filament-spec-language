@@ -76,6 +76,7 @@ pub fn replay<R, O: PlanOperations<R>>(
                 ops,
                 &plan.states[index],
                 &operations,
+                ops.native_timed_guards(rules).as_deref(),
                 |candidate| candidate == ops.invocation(step),
                 |ordinal, state| Ok(ordinal == ops.outcome_ordinal(step) && key(state)? == expected),
             )?;
@@ -227,6 +228,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 distribution::AdvanceError::Expansion(stop) => {
                     native_failure::<R, O>(system, ops, stop)
                 }
+                distribution::AdvanceError::Invocation(original) => {
+                    PlanSearchError::rule_stopped(original.into())
+                }
                 distribution::AdvanceError::RetainedNativeEvaluation(original) => {
                     PlanSearchError::RetainedNativeEvaluation(original)
                 }
@@ -251,6 +255,9 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
                 .map_err(|error| match error {
                     distribution::AdvanceError::Expansion(stop) => {
                         native_failure::<R, O>(system, ops, stop)
+                    }
+                    distribution::AdvanceError::Invocation(original) => {
+                        PlanSearchError::rule_stopped(original.into())
                     }
                     distribution::AdvanceError::RetainedNativeEvaluation(original) => {
                         PlanSearchError::RetainedNativeEvaluation(original)
@@ -411,6 +418,7 @@ pub fn substitute<R, O: PlanOperations<R>>(
                 ops,
                 current,
                 &operations,
+                ops.native_timed_guards(rules).as_deref(),
                 |candidate| operation_name(system, candidate) == Some(name.as_str()),
                 |_, _| Ok(true),
             )?
@@ -457,6 +465,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
     ops: &O,
     state: &ModelSimState,
     operations: &[(filament_exact::EffectiveId, String)],
+    timed_guards: Option<&[(filament_exact::EffectiveId, String, String)]>,
     mut invocation: impl FnMut(&ModelTransition) -> bool,
     mut outcome: impl FnMut(Option<u64>, &ModelSimState) -> Result<bool, PlanSearchError<O::Stop>>,
 ) -> Result<Option<(O::Step, ModelSimState)>, PlanSearchError<O::Stop>> {
@@ -465,8 +474,7 @@ fn selected_outcome<R, O: PlanOperations<R>>(
     };
     let mut selected = None;
     let mut failure = None;
-    system
-        .visit_plan_candidates(state, operations, None, &mut |event| match event {
+    let mut visitor = |event: Event<'_>| match event {
             Event::Begin(step) => {
                 if invocation(step) {
                     Control::Continue
@@ -529,8 +537,20 @@ fn selected_outcome<R, O: PlanOperations<R>>(
                     Control::Stop
                 }
             },
-        })
-        .map_err(|stop| native_failure::<R, O>(system, ops, stop))?;
+    };
+    match timed_guards {
+        Some(guards) => system.visit_timed_plan_candidates(
+            state, operations, guards, None, &mut visitor,
+        ),
+        None => system.visit_plan_candidates(state, operations, None, &mut visitor),
+    }.map_err(|original| match original {
+        fsl_eval::simulation::model::NativeCandidateError::Identity(original) => {
+            PlanSearchError::rule_stopped(original.into())
+        }
+        fsl_eval::simulation::model::NativeCandidateError::Expansion(original) => {
+            native_failure::<R, O>(system, ops, original)
+        }
+    })?;
     if let Some(error) = failure {
         return Err(error);
     }

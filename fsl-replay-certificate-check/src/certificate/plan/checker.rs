@@ -19,7 +19,7 @@ use super::types::{
 use fsl_replay_base::certificate::plan::checker::vocabulary;
 pub use vocabulary::{
     PlanCertificateCheckFailure, PlanCertificateCheckRequest, PlanCertificateCheckStop,
-    PlanCertificateOutcome, PlanCertificateRule,
+    PlanCertificateOutcome, PlanCertificateRule, PlanCertificateSelection, SourcePlanSelection,
 };
 
 pub(super) type CertificateRule = PlanCertificateRule;
@@ -277,33 +277,41 @@ pub fn check_plan_certificate(
 ) -> Result<PlanCertificateOutcome, PlanCertificateCheckStop> {
     let PlanCertificateCheckRequest {
         subject,
-        synthesis,
+        selection,
         ledger,
-        policies,
         transport,
         budget,
         cancel,
         plan_value,
     } = request;
     let invalid = |reason: &str| native_failure(PlanSearchError::CheckerInput(reason.to_owned()));
-    let SubjectPackage::Source { package, .. } = subject.package else {
-        return Err(invalid("a checked plan requires its source package"));
+    let (SubjectPackage::Source { package, .. }, PlanCertificateSelection::Source(selection)) =
+        (subject.package, selection)
+    else {
+        return Err(invalid("the plan selection does not match the subject route"));
     };
-    if !package
+    if !std::ptr::eq(package, selection.package()) {
+        return Err(invalid("plan inputs belong to another checked package"));
+    }
+    let synthesis = package
         .checker_record()
         .syntheses()
         .iter()
-        .any(|owned| std::ptr::eq(owned, synthesis))
-        || policies.iter().any(|policy| {
-            !package
+        .zip(package.checker_record().synthesis_claims())
+        .find_map(|(synthesis, claim)| (claim.node() == selection.declaration()).then_some(synthesis))
+        .ok_or_else(|| invalid("the plan declaration is absent from its checked package"))?;
+    let policies = selection
+        .policies()
+        .iter()
+        .map(|claim| {
+            package
                 .checked()
                 .temporal_clauses()
                 .iter()
-                .any(|owned| std::ptr::eq(owned, *policy))
+                .find(|owned| owned.identity() == claim.node() && owned.claim() == claim.origin())
+                .ok_or_else(|| invalid("the policy occurrence is absent from its checked package"))
         })
-    {
-        return Err(invalid("plan inputs belong to another checked package"));
-    }
+        .collect::<Result<Vec<_>, _>>()?;
     let model = synthesis
         .grammar_model()
         .and_then(|alias| package.checked().model_package_identity(alias))

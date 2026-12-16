@@ -744,6 +744,9 @@ fn pending_timed_model(failure: fsl_package_read::BareTimedModelFailure) -> Pend
 /// Why the package route built no model-check input (FR-940).
 #[derive(Debug, thiserror::Error)]
 pub enum PendingPackageForm {
+    /// The original selected package plan term refused projection.
+    #[error(transparent)]
+    PlanProjection(fsl_package_read::bare_synthesis::PlanSynthesisReadFailure),
     /// An imported clause could not join its admitted consuming-use locations.
     #[error(transparent)]
     ImportedUse(Box<fsl_package_read::occurrence_source::UseSourceRefusal>),
@@ -1247,6 +1250,61 @@ impl<'p> PackageModelInput<'p> {
             }
             None => run(None),
         }
+    }
+
+    /// Read a plan from this input's own admitted graph and world on the
+    /// original native invocation and scalar evaluation allowances.
+    pub fn project_plan(
+        &self,
+        declaration: &CheckedNodeId,
+        meter: &mut Meter,
+    ) -> Result<fsl_package_read::BareSynthesis, PendingPackageForm> {
+        self.with_plan_projection("plan-synthesis", |preparation| {
+            self.package.project_plan_synthesis_with(
+                declaration, self.refinement_world(), &self.timed_keys, preparation, meter,
+            )
+        })
+    }
+
+    /// Read an actual selected operation's state postcondition with its
+    /// retained package graph and original native/scalar preparation.
+    pub(super) fn project_plan_postcondition(
+        &self,
+        clause: &StateClauseEntry,
+        meter: &mut Meter,
+    ) -> Result<fsl_package_read::BareStateClause, PendingPackageForm> {
+        self.with_plan_projection("plan-result-postcondition", |preparation| {
+            self.package.project_plan_postcondition(
+                &clause.identity, &clause.name, self.refinement_world(), &self.timed_keys,
+                preparation, meter,
+            )
+        })
+    }
+
+    fn with_plan_projection<T>(
+        &self,
+        form: &'static str,
+        project: impl FnOnce(&mut fsl_package_read::input_preparation::InputPreparation<'_>)
+            -> Result<T, fsl_package_read::bare_synthesis::PlanSynthesisReadFailure>,
+    ) -> Result<T, PendingPackageForm> {
+        use fsl_package_read::input_preparation::{InputPreparation, InputPreparationFailure};
+        let unavailable = || InputPreparationFailure::Codec(
+            fsl_package_base::wire_id::WireGraphPreparationError::Denied,
+        );
+        let (original, _) = self.reference_budget.as_ref().ok_or_else(unavailable)?;
+        let mut budget = original.lock().map_err(|_| unavailable())?;
+        let mut preparation = InputPreparation::new(
+            Some(&mut *budget),
+            &self.preparation_cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form,
+            },
+        );
+        project(&mut preparation).map_err(|original| match original {
+            fsl_package_read::bare_synthesis::PlanSynthesisReadFailure::Input(original) => original.into(),
+            other => PendingPackageForm::PlanProjection(other),
+        })
     }
 
     /// Read a probability form with the retained projection and original context.

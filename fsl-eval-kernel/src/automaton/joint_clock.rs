@@ -103,6 +103,56 @@ fn split<Z: JointClockZone>(
     Ok((kept, outside))
 }
 
+/// Split a full path zone at each original goal comparison. Every enabled
+/// representative then reads those elapsed or step-delay comparisons with
+/// the same truth value as every other point in its cell.
+///
+/// # Errors
+///
+/// The caller's original matrix, storage or work refusal.
+pub fn partition_goal_comparisons<Z: JointClockZone>(
+    owner: &mut Z,
+    zone: Z::Zone,
+    cut: usize,
+    goals: &[(bool, Rational)],
+    mut emit: impl FnMut(&mut Z, Z::Zone) -> Result<(), Z::Stop>,
+) -> Result<(), Z::Stop> {
+    let mut zones = Vec::new();
+    owner.reserve(&mut zones, 1)?;
+    zones.push(zone);
+    for (step, bound) in goals {
+        if *step {
+            for position in 1..=cut {
+                zones = refine_bound(owner, zones, position, position - 1, bound)?;
+            }
+        } else {
+            zones = refine_bound(owner, zones, cut, 0, bound)?;
+        }
+    }
+    for zone in zones {
+        emit(owner, zone)?;
+    }
+    Ok(())
+}
+
+fn refine_bound<Z: JointClockZone>(
+    owner: &mut Z,
+    zones: Vec<Z::Zone>,
+    position: usize,
+    start: usize,
+    bound: &Rational,
+) -> Result<Vec<Z::Zone>, Z::Stop> {
+    let mut result = Vec::new();
+    for zone in zones {
+        owner.visit()?;
+        let (equal, outside) = split(owner, &zone, position, start, ClockOp::Equal, bound)?;
+        owner.reserve(&mut result, outside.len() + usize::from(equal.is_some()))?;
+        result.extend(equal);
+        result.extend(outside);
+    }
+    Ok(result)
+}
+
 /// Partition one correlated region by the guards of every actual outgoing
 /// edge. Each edge carries the reset-origin index for each of its source
 /// configuration's clocks. The emitted indices are into the original slice.

@@ -3639,7 +3639,11 @@ fn native_outcome_collection_names_its_retained_value_limit() {
         let (visit, began, outcomes, consumed) = collect(bound);
         assert_eq!(began, 1);
         if bound < complete_value_occurrences {
-            let stop = visit.expect_err("one fewer value occurrence refuses the full collection");
+            let fsl_eval::simulation::model::NativeCandidateError::Expansion(stop) =
+                visit.expect_err("one fewer value occurrence refuses the full collection")
+            else {
+                panic!("the original collection, rather than its invocation key, must stop");
+            };
             assert_eq!(stop.cause.code(), "resource_exhausted");
             assert_eq!(stop.cause.cause(), "insufficient-next-charge");
             assert_eq!(
@@ -6222,6 +6226,66 @@ fn a_native_candidate_event_names_the_clause_with_no_value() {
         )
         .unwrap();
     assert_eq!(undefined, [("Gap".to_owned(), true)]);
+}
+
+/// The public constructor's original key cap applies to the actual operation
+/// identity before the native candidate gate admits interpreter work.
+#[test]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FR-1012-AC-19")]
+fn native_plan_invocation_keeps_the_operation_identity_refusal() {
+    use filament_semantic_value::identity_limits::IdentityLimits;
+    use filament_semantic_value::model_transition::{TransitionCause, TransitionSite};
+    use fsl_eval::automaton::PolicyStateError;
+    use fsl_eval::simulation::model::{
+        ModelKeyError, NativeCandidateControl, NativeCandidateError,
+    };
+    let operation = "choose".repeat(128);
+    let domain = format!(
+        "language \"ix:native\" edition \"1-draft\"; domain \"test/native-plan\"; \
+         object Counter {{ number: Int[0,1]; operation {operation}() modifies self.number; }} \
+         population counters: Counter;"
+    );
+    let world = finite_argument_world(
+        &domain,
+        "Counter",
+        "counters",
+        "",
+        &[("counters", "Counter", &[("c", json!({"number":{"integer":"0"}}))])],
+    );
+    let uncapped = world_system(&world);
+    let initial = uncapped.try_initial().unwrap().remove(0);
+    let original = uncapped.operations().into_iter().find(|(_, name, _)| *name == operation).unwrap();
+    let required = u64::try_from(original.2.len()).unwrap();
+    let allowed = required - 1;
+    let identity = IdentityLimits { input_bytes: allowed };
+    assert!(uncapped.state_key(&initial, identity).is_ok());
+
+    let mut request = world.subject_populations(&[("counters", &["c"])], UNLIMITED).simulation;
+    request.input = request.input.with_reference_budget(
+        std::sync::Arc::new(std::sync::Mutex::new(fsl_package::NativeJoinBudget::new(
+            u64::MAX, u64::MAX,
+        ))),
+        identity,
+    );
+    let system = ModelSystem::new(request).expect("admit the constructor's original allowance");
+    let mut visits = 0;
+    let refusal = system.visit_plan_candidates(
+        &initial,
+        &native_order(&system, &[operation.as_str()]),
+        None,
+        &mut |_| {
+            visits += 1;
+            NativeCandidateControl::Continue
+        },
+    ).expect_err("the operation text exceeds the selected identity allowance");
+    let NativeCandidateError::Identity(PolicyStateError::NativeKey(ModelKeyError::Transition(
+        original,
+    ))) = refusal else {
+        panic!("expected the native operation identity refusal, got {refusal:?}");
+    };
+    assert_eq!(original.site(), TransitionSite::Operation);
+    assert_eq!(*original.cause(), TransitionCause::InputBytes { bound: allowed, required });
+    assert_eq!(visits, 0);
 }
 
 /// A clock-free native transition may occur at different dense times. Those

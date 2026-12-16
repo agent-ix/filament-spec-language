@@ -83,6 +83,9 @@ pub enum PolicyStateCode {
 /// A policy representation operation stopped before admitting a result.
 #[derive(Debug, thiserror::Error)]
 pub enum PolicyStateError {
+    /// A continuous goal contains a comparison outside the exact clock region.
+    #[error("the goal reads continuous time outside a supported clock comparison")]
+    UnsupportedGoalComparison,
     /// Original scalar denial, with its named point and amount.
     #[error("policy accounting stopped: {0:?}")]
     Accounting(Incomplete),
@@ -140,7 +143,9 @@ impl PolicyStateError {
         match self {
             Self::Accounting(_) => PolicyStateCode::Accounting,
             Self::Cancelled(_) => PolicyStateCode::Cancelled,
-            Self::Invalid | Self::Automaton(_) => PolicyStateCode::Invalid,
+            Self::Invalid | Self::Automaton(_) | Self::UnsupportedGoalComparison => {
+                PolicyStateCode::Invalid
+            }
             Self::Instances(_) => PolicyStateCode::Instances,
             Self::IdentityLimit { .. } => PolicyStateCode::IdentityLimit,
             Self::NativeKey(crate::simulation::model::ModelKeyError::Cancelled(_)) => {

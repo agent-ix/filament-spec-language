@@ -15,6 +15,16 @@ pub struct PlanLedger {
 }
 
 impl PlanLedger {
+    /// Move the request's already consumed scalar session into plan custody.
+    pub fn from_original_meter(meter: Meter) -> Self {
+        Self {
+            limits: *meter.limits(),
+            meter: Arc::new(Mutex::new(meter)),
+            replay_work: None,
+            diagnostic: None,
+        }
+    }
+
     /// Keep one item meter across all finite replay admissions and executions.
     /// Protocol expressions taking a separate scalar view draw work from the
     /// same item and observe the same cancellation.
