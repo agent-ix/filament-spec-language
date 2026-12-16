@@ -341,7 +341,7 @@ impl Lowering<'_> {
     /// `temporal`/`temporal_clause` node, recording its one `claim`
     /// occurrence at its declared name. Returns the clause node's key and its
     /// `Boolean` result type node.
-    #[implements("FR-531-AC-65")]
+    #[implements("FR-531-AC-65", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
     pub(crate) fn hybrid_claim(
         &mut self,
         input: &HybridClaimInput<'_>,
@@ -437,6 +437,9 @@ impl Lowering<'_> {
         )?;
         let claim_record = self.selected_record(key.clone().into(), OccurrenceRole::Claim, &at)?;
         self.capture_owner(claim_record, use_roots, Some(formula_capture), &at)?;
+        // A hybrid model's local state context has an empty population census.
+        self.charge(1, &at)?;
+        self.clause_population_domains(&at, claim_record, true, std::iter::empty())?;
         Ok(LoweredHybridClaim { key, boolean })
     }
 

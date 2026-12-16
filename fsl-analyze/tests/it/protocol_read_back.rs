@@ -11,6 +11,62 @@ use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze_with_unused_temporal, label, request_over, Workspace};
 
+/// The parts-saga example binds a precondition and a postcondition on
+/// different operations. Each bounds group must identify its authored claim.
+#[trace("FSpec-FR-322-AC-676")]
+#[test]
+fn part_flow_untimed_compiles_and_admits_both_protocol_contracts() {
+    use filament_contract_model::{
+        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
+        CheckedPackageV2ReadResult,
+    };
+    use fsl_command::command::{compile, CompileRequest};
+
+    // Use the vendored source and the matching example model from the command
+    // fixtures. The model shared by the broader protocol corpus differs.
+    let source = include_bytes!("../../../tests/corpus/protocol/protocol-compiles.native");
+    let model: &[u8] = include_bytes!(
+        "../../../fsl-command/tests/fixtures/internal-failure-routes/parts-saga/model/parts-saga.semantic-ir.json"
+    );
+    let ws = Workspace::new("part-flow-untimed");
+    ws.write("part-flow-untimed.fsl", source);
+    ws.write("parts-saga.semantic-ir.json", model);
+    let mut request: Value = serde_json::from_slice(include_bytes!(
+        "../../../tests/corpus/protocol/protocol-compiles.request.json"
+    ))
+    .unwrap();
+    request["request"]["program"]["source"]["file"] = json!("part-flow-untimed.fsl");
+    request["request"]["models"][0]["source"]["file"] = json!("parts-saga.semantic-ir.json");
+    let path = ws.write("compile.json", &serde_json::to_vec(&request).unwrap());
+    let compiled = compile(&CompileRequest::new(&path))
+        .unwrap_or_else(|error| panic!("PartFlow compiles: {error}"));
+
+    let bytes = compiled.package_bytes();
+    let wire: Value = serde_json::from_slice(bytes).unwrap();
+    let mut evidence = CheckedPackageEvidence::new();
+    evidence
+        .insert_domain_package_document("example/parts", model)
+        .expect("the genuine parts-saga model is evidence");
+    for feature in wire["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    let read = CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence);
+    let CheckedPackageV2ReadResult::Admitted(package) = read else {
+        panic!("PartFlow strictly admits: {read:?}");
+    };
+    for name in ["MachineFree", "MachineReleased"] {
+        let claim = package
+            .claim_name_for_path(&[name])
+            .expect("authored contract");
+        assert!(
+            package
+                .clause_population_bounds(&claim.declaration, &claim.occurrence)
+                .is_some(),
+            "the exact authored {name} occurrence carries its bounds group"
+        );
+    }
+}
+
 /// A protocol `P` whose `Main` sequence is `run`, with the item `kind` over
 /// `claim`.
 fn request(ws: &Workspace, run: &str, claim: &str, kind: &str) -> std::path::PathBuf {
