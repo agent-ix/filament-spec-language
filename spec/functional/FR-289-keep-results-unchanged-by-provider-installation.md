@@ -91,6 +91,19 @@ Candidate sets (FR-075) and FR-331 terminal records.
   irreversible and does not establish native refutation authority.
 - FSL's terminal record shall hold the value `proved` only together with the
   producing provider's `BackendId`.
+- A native recording publication hook may supply output or stop publication,
+  but shall not supply terminal standing or omit the issuer's mandatory
+  absence, deciding-key, candidate-replay debit and parity checks. The issuer
+  performs each required check once under the original resources, retaining
+  its first error even if a later hook fails. A skipped check runs before
+  native retention and sealing; its publication-continuation Boolean is not
+  evidence. The genuine publication path keeps its existing funded raw-output,
+  check, wire/metadata and retention order.
+- A native stream captures its bound completion at the admitted step before
+  committing that step. Its prefix may retain an established refutation or a
+  nonproof, never a proof without native coverage. A later cancelled summary
+  borrows the already held terminal without another assessment, charge or
+  promotion. Generic session observations grant no such completion.
 - A process provider's counterexample is canonical assignments (ADR-029
   PL-7, "Counterexamples"). Its item settles `refuted`, naming the provider's
   `BackendId`, only when the S6a replay of those assignments reproduces the
