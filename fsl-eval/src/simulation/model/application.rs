@@ -1149,7 +1149,13 @@ impl<'a> ModelSystem<'a> {
         }
         let before = budget.used();
         let mut by_transition = Vec::new();
-        let walk = self.walk_observed(observed)?;
+        let mut walk = self.walk_observed(observed)?;
+        // Protocol attempts with a result constraint must consider every
+        // value in the operation's result domain. The ordinary model walk
+        // retains only its first satisfying result, which can make a free
+        // Boolean result appear to be only `false` and incorrectly block an
+        // attempt whose binder constraint admits `true`.
+        walk.result_policy = super::walk::ResultPolicy::AllResults;
         let applications = self.apply_walk(
             &walk,
             operation,
