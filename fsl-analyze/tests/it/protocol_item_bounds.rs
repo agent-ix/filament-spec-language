@@ -249,10 +249,18 @@ fn native_premise_presence_reaches_structural_keys() {
             )
         };
         assert!(is_expected_cause(record.value()));
+        let fsl_replay::TerminalValue::Inconclusive(
+            fsl_replay::InconclusiveCause::ProtocolAnalysis(cause),
+        ) = record.value()
+        else {
+            panic!("typed protocol inconclusive cause is retained")
+        };
         // This is an observational wire view of the actual settled record,
         // not another native completion or a result-to-terminal conversion.
         let settlement = fsl_replay::spine::ProtocolAnalysisSettlement {
-            value: record.value().clone(),
+            value: fsl_replay::TerminalValue::Inconclusive(
+                fsl_replay::InconclusiveCause::ProtocolAnalysis(cause.clone()),
+            ),
             label: fsl_replay_base::proof_result::verdict_label::ResultLabel::Inconclusive,
             basis: fsl_replay::SettlementBasis::Unsettled,
             execution: fsl_replay_base::proof_result::verdict_label::Execution::Completed,
