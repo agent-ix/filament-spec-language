@@ -449,6 +449,7 @@ pub(crate) fn check<R: PlanRules>(
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
 #[implements("FR-259-AC-7")]
+#[implements("FR-1012-AC-9", "FR-1012-AC-18", "FR-1012-AC-19")]
 fn check_deterministic_successors<R: PlanRules>(
     request: DeterministicSuccessorRequest<'_, '_, '_, R>,
 ) -> Result<Option<CertificateRule>, PlanStopCause> {

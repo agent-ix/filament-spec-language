@@ -1380,6 +1380,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     /// Process a native outcome under its invocation's already granted apply.
     #[implements("FR-1011-AC-2", "FR-1012-AC-1")]
+    #[implements("FR-1012-AC-9", "FR-1012-AC-19")]
     fn admit_candidate(
         &mut self,
         parent: usize,
