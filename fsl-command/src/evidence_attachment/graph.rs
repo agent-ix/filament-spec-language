@@ -14,7 +14,7 @@ use super::{
     UnresolvedReason,
 };
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 enum Kind {
     Source,
     Package,
@@ -265,18 +265,29 @@ fn read_graph<'a>(
     Ok((known, drafts))
 }
 
-fn lookup(
+fn position(
     owner: &Provision<'_>,
     nodes: &[Identity<'_>],
+    ordered: &[usize],
     identity: Identity<'_>,
-) -> Result<Option<usize>, Fault> {
-    for (index, node) in nodes.iter().enumerate() {
+) -> Result<Result<usize, usize>, Fault> {
+    let mut low = 0;
+    let mut high = ordered.len();
+    while low < high {
         owner.charge(Charge::Work, 1)?;
-        if node.kind == identity.kind && owner.compare(node.name, identity.name)?.is_eq() {
-            return Ok(Some(index));
+        let middle = low + (high - low) / 2;
+        let node = nodes[ordered[middle]];
+        let order = match node.kind.cmp(&identity.kind) {
+            std::cmp::Ordering::Equal => owner.compare(node.name, identity.name)?,
+            order => order,
+        };
+        match order {
+            std::cmp::Ordering::Less => low = middle + 1,
+            std::cmp::Ordering::Equal => return Ok(Ok(middle)),
+            std::cmp::Ordering::Greater => high = middle,
         }
     }
-    Ok(None)
+    Ok(Err(low))
 }
 
 #[implements("FSpec-FR-310-AC-2", "FSpec-FR-310-AC-5", "FSpec-FR-310-AC-6")]
@@ -285,33 +296,49 @@ fn check_graph(
     nodes: &[Identity<'_>],
     drafts: &[EdgeDraft<'_>],
 ) -> Result<Vec<Edge>, Fault> {
+    let mut ordered = Vec::new();
+    let mut duplicate = None;
+    owner.reserve(&mut ordered, nodes.len())?;
+    for (index, node) in nodes.iter().copied().enumerate() {
+        match position(owner, nodes, &ordered, node)? {
+            Ok(_) => {
+                duplicate.get_or_insert(index);
+            }
+            Err(at) => {
+                owner.charge(Charge::Work, (ordered.len() - at) as u128 + 1)?;
+                ordered.insert(at, index);
+            }
+        }
+    }
     let mut edges = Vec::new();
     owner.reserve(&mut edges, drafts.len())?;
     // JCS orders edges before nodes, and from before relation before to.
     for (index, edge) in drafts.iter().enumerate() {
         let at = |field| member("edges", index, field);
-        let from = lookup(owner, nodes, edge.from)?
-            .ok_or_else(|| refused(owner, Cause::UnknownIdentity, at("from")))?;
+        let from = position(owner, nodes, &ordered, edge.from)?
+            .map_err(|_| refused(owner, Cause::UnknownIdentity, at("from")))?;
         let relation = Relation::read(edge.relation)
             .ok_or_else(|| refused(owner, Cause::UnsupportedRelation, at("relation")))?;
         if !relation.accepts_source(edge.from.kind) {
             return Err(refused(owner, Cause::KindMismatch, at("from")));
         }
-        let to = lookup(owner, nodes, edge.to)?
-            .ok_or_else(|| refused(owner, Cause::UnknownIdentity, at("to")))?;
+        let to = position(owner, nodes, &ordered, edge.to)?
+            .map_err(|_| refused(owner, Cause::UnknownIdentity, at("to")))?;
         if !relation.accepts_target(edge.from.kind, edge.to.kind) {
             return Err(refused(owner, Cause::KindMismatch, at("to")));
         }
-        edges.push(Edge { from, to, relation });
+        edges.push(Edge {
+            from: ordered[from],
+            to: ordered[to],
+            relation,
+        });
     }
-    for (index, node) in nodes.iter().copied().enumerate() {
-        if lookup(owner, &nodes[..index], node)?.is_some() {
-            return Err(refused(
-                owner,
-                Cause::DuplicateIdentity,
-                member("nodes", index, ""),
-            ));
-        }
+    if let Some(index) = duplicate {
+        return Err(refused(
+            owner,
+            Cause::DuplicateIdentity,
+            member("nodes", index, ""),
+        ));
     }
     Ok(edges)
 }
@@ -428,19 +455,11 @@ fn insert_named(
     list: &mut Vec<usize>,
     id: usize,
 ) -> Result<(), Fault> {
-    let mut low = 0;
-    let mut high = list.len();
-    while low < high {
-        let middle = low + (high - low) / 2;
-        match owner.compare(nodes[list[middle]].name, nodes[id].name)? {
-            std::cmp::Ordering::Less => low = middle + 1,
-            std::cmp::Ordering::Equal => return Ok(()),
-            std::cmp::Ordering::Greater => high = middle,
-        }
+    if let Err(at) = position(owner, nodes, list, nodes[id])? {
+        owner.reserve(list, 1)?;
+        owner.charge(Charge::Work, (list.len() - at) as u128 + 1)?;
+        list.insert(at, id);
     }
-    owner.reserve(list, 1)?;
-    owner.charge(Charge::Work, (list.len() - low) as u128 + 1)?;
-    list.insert(low, id);
     Ok(())
 }
 
