@@ -227,7 +227,7 @@ fn a_twice_protocol_refinement_holds_uncertified() {
             certification: Certification::Uncertified,
         }
     ));
-    assert_eq!(settled.basis, SettlementBasis::ClosedScope);
+    assert_eq!(settled.basis(), SettlementBasis::ClosedScope);
 }
 
 /// FR-255-AC-29: a one-byte retention allowance stops a protocol refinement
@@ -1344,8 +1344,8 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
         &mut output_admission(),
     )
     .expect("the fixture native construction succeeds");
-    assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
-    assert_eq!(settled.basis, SettlementBasis::Unsettled);
+    assert_eq!(settled.label(), fsl_replay::ResultLabel::Inconclusive);
+    assert_eq!(settled.basis(), SettlementBasis::Unsettled);
     assert!(matches!(
         settled.value,
         TerminalValue::Inconclusive(
@@ -1419,7 +1419,7 @@ fn required_weak_whole_fairness_does_not_imply_concrete_strong_each() {
     ));
     // FR-127 V-7: a limit stop settles `resource-incomplete` with basis
     // `unavailable`; only an inconclusive verdict is `unsettled`.
-    assert_eq!(incomplete.basis, SettlementBasis::Unavailable);
+    assert_eq!(incomplete.basis(), SettlementBasis::Unavailable);
 }
 
 /// FR-148-AC-14 (TC-553): a satisfied refinement `ensure` remains a
@@ -1891,8 +1891,8 @@ fn an_undetermined_assumption_predicate_has_a_typed_finite_witness() {
     let settled =
         settle_refinement_safety_with_assumption_replay(safety, &replay, &mut output_admission())
             .expect("the fixture native construction succeeds");
-    assert_eq!(settled.label, fsl_replay::ResultLabel::Inconclusive);
-    assert_eq!(settled.basis, SettlementBasis::Unsettled);
+    assert_eq!(settled.label(), fsl_replay::ResultLabel::Inconclusive);
+    assert_eq!(settled.basis(), SettlementBasis::Unsettled);
     assert!(matches!(
         settled.value,
         TerminalValue::Inconclusive(

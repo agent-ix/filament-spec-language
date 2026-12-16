@@ -1092,8 +1092,8 @@ fn an_accepted_certificate_settles_certified() {
             certification: Certification::Certified
         }
     ));
-    assert_eq!(record.basis, SettlementBasis::ClosedScope);
-    assert_eq!(record.method, "explicit-state");
+    assert_eq!(record.basis(), SettlementBasis::ClosedScope);
+    assert_eq!(record.method(), "explicit-state");
 }
 
 /// FR-144-AC-7 (TC-556 step 5): with the `Taken` for the `commitA` edge from
@@ -1139,7 +1139,7 @@ fn a_rejected_certificate_settles_inconclusive() {
             verdict: None,
         } if *position == from && *actual_edge == u64::try_from(edge).expect("an index")
     ));
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
 }
 
 /// FR-144 Settlement (TC-556): a certificate for another refinement settles

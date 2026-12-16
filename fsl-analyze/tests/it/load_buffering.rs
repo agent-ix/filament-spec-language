@@ -111,14 +111,14 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
     };
     let warned = record(&case, Ra, &mut output_admission);
     assert_native_warnings(
-        &warned.warnings,
+        warned.warnings(),
         &[RecordWarning::LoadBufferingShape {
             load: transition("Both/t/T/Lx"),
             store: transition("Both/t/T/Sy"),
         }],
         &mut output_admission,
     );
-    assert_eq!(warned.warnings[0].code(), "memory.load-buffering-shape");
+    assert_eq!(warned.warnings()[0].code(), "memory.load-buffering-shape");
 
     // The warning is no member of the record's value: the item settles as
     // the engine's outcome says, a closed-scope proof, and
@@ -130,16 +130,16 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         "{outcome:?}"
     );
     let settled = case.settle(&selection, outcome, false, None, &mut output_admission);
-    assert_native_warnings(&settled.warnings, &warned.warnings, &mut output_admission);
-    assert_eq!(settled.label, ResultLabel::Proved);
-    assert_eq!(settled.basis, SettlementBasis::ClosedScope);
+    assert_native_warnings(settled.warnings(), warned.warnings(), &mut output_admission);
+    assert_eq!(settled.label(), ResultLabel::Proved);
+    assert_eq!(settled.basis(), SettlementBasis::ClosedScope);
     assert!(
         matches!(settled.value, TerminalValue::Proved { .. }),
         "{:?}",
-        settled.value
+        settled.value()
     );
-    assert_eq!(settled.counterexample, None);
-    assert!(settled.hints.is_empty());
+    assert_eq!(settled.counterexample(), None);
+    assert!(settled.hints().is_empty());
     let obligation = case.obligation(&selection);
 
     let quiet_case = Case::with_three_cells(&unit(&format!(
@@ -148,8 +148,8 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         store("Sy", "Y")
     )));
     let quiet = record(&quiet_case, Ra, &mut output_admission);
-    assert!(quiet.warnings.is_empty(), "{:?}", quiet.warnings);
-    match (warned.value.native_value(), quiet.value.native_value()) {
+    assert!(quiet.warnings().is_empty(), "{:?}", quiet.warnings());
+    match (warned.value().native_value(), quiet.value().native_value()) {
         (
             TerminalValue::Proved {
                 basis,
@@ -165,14 +165,14 @@ fn a_relaxed_load_then_a_store_to_another_shared_location_warns_under_ra() {
         }
         _ => panic!("the warned and quiet closed-scope proofs must agree"),
     }
-    assert_eq!(warned.label, quiet.label);
-    assert_eq!(warned.basis, quiet.basis);
-    assert_eq!(warned.execution, quiet.execution);
-    assert_eq!(warned.truth, quiet.truth);
-    assert_eq!(warned.depth, quiet.depth);
-    assert_eq!(warned.limits, quiet.limits);
-    assert_eq!(warned.counterexample, quiet.counterexample);
-    assert_eq!(warned.hints, quiet.hints);
+    assert_eq!(warned.label(), quiet.label());
+    assert_eq!(warned.basis(), quiet.basis());
+    assert_eq!(warned.execution(), quiet.execution());
+    assert_eq!(warned.truth(), quiet.truth());
+    assert_eq!(warned.depth(), quiet.depth());
+    assert_eq!(warned.limits(), quiet.limits());
+    assert_eq!(warned.counterexample(), quiet.counterexample());
+    assert_eq!(warned.hints(), quiet.hints());
     assert_eq!(obligation, quiet_case.obligation(&selection));
 
     let fence = |ordering: &str| {
@@ -353,10 +353,10 @@ fn a_pre_check_that_cannot_classify_the_subject_fails_the_item() {
         "NoSuchProtocol",
         &mut output_admission,
     );
-    assert!(matches!(failed.value.native_value(), TerminalValue::Failed));
-    assert_eq!(failed.label, ResultLabel::Failed);
-    assert_eq!(failed.execution, Execution::Failed);
-    assert_eq!(failed.truth, Truth::Unavailable);
+    assert!(matches!(failed.value().native_value(), TerminalValue::Failed));
+    assert_eq!(failed.label(), ResultLabel::Failed);
+    assert_eq!(failed.execution(), Execution::Failed);
+    assert_eq!(failed.truth(), Truth::Unavailable);
 }
 
 /// A `repeat` body runs at most `max` times: with `max 1` the load of the
@@ -399,7 +399,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
     for model in [Ra, Sc, Tso] {
         let settled = record(&case, model, &mut output_admission);
         let expected = settled
-            .warnings
+            .warnings()
             .iter()
             .map(|warning| match warning {
                 RecordWarning::LoadBufferingShape { load, store } => serde_json::json!({
@@ -425,7 +425,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
         )
         .expect("a complete model settlement");
         assert!(
-            matches!((terminal.value(), settled.value.native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
+            matches!((terminal.value(), settled.value().native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
         );
         let wire = OutcomeItem::wire_from_terminal_using(&terminal, &mut output_admission)
             .expect("the terminal outcome writes");
@@ -452,7 +452,7 @@ fn load_buffering_warnings_survive_terminal_conversion_and_the_shared_reader() {
             })
             .expect("an absent cross-check retains the settlement");
         assert!(
-            matches!((with_cross_check.value(), settled.value.native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
+            matches!((with_cross_check.value(), settled.value().native_value()), (TerminalValue::Proved { basis, certification }, TerminalValue::Proved { basis: native_basis, certification: native_certification }) if basis == native_basis && certification == native_certification)
         );
         let combined =
             OutcomeItem::wire_from_terminal_using(&with_cross_check, &mut output_admission)
@@ -791,11 +791,11 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
     let selected = selection(Ra);
     let refuted = record(&case, Ra, &mut output_admission);
     assert!(matches!(
-        refuted.value.native_value(),
+        refuted.value().native_value(),
         TerminalValue::Refuted
     ));
-    assert_eq!(refuted.basis, SettlementBasis::DecisiveCounterexample);
-    assert!(refuted.counterexample.is_some());
+    assert_eq!(refuted.basis(), SettlementBasis::DecisiveCounterexample);
+    assert!(refuted.counterexample().is_some());
 
     let outcome = case.check_bounded(
         &selected,
@@ -816,13 +816,13 @@ fn load_buffering_warnings_survive_cross_check_disagreement() {
         inconclusive.value,
         TerminalValue::Inconclusive(InconclusiveCause::MemoryBoundReached { .. })
     ));
-    assert_eq!(inconclusive.basis, SettlementBasis::Unsettled);
-    assert!(inconclusive.counterexample.is_none());
+    assert_eq!(inconclusive.basis(), SettlementBasis::Unsettled);
+    assert!(inconclusive.counterexample().is_none());
     for (settled, primary) in [
         (refuted, CrossCheckVerdict::Refuted),
         (inconclusive, CrossCheckVerdict::Inconclusive),
     ] {
-        assert!(!settled.warnings.is_empty());
+        assert!(!settled.warnings().is_empty());
         let terminal =
             fsl_replay::model_terminal(settled, RequestIndex::new(9), BackendId::new("en-1"))
                 .unwrap();
@@ -876,7 +876,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
     let shape = format!("{} {}", load("Lx", "X", "relaxed"), store("Sy", "Y"));
     let case = Case::with_three_cells(&unit(&shape));
     let settled = record(&case, Ra, &mut output_admission);
-    let [warning] = &*settled.warnings else {
+    let [warning] = &**settled.warnings() else {
         panic!("one real subject warning");
     };
     let payload = |transition: &ModelTransition| {
@@ -982,7 +982,7 @@ fn load_buffering_warning_payloads_obey_the_envelope_input_bound() {
                 let accepted = read_backend_provider_envelope(&source, limits)
                     .expect("warning-only below or exact bound");
                 assert_eq!(accepted.len(), 1);
-                match (accepted[0].record().value(), held.value.native_value()) {
+                match (accepted[0].record().value(), held.value().native_value()) {
                     (
                         TerminalValue::Proved {
                             basis,
@@ -1694,7 +1694,7 @@ fn assert_scoped_native_incomplete<'scope>(
         .protocol_check
         .as_ref()
         .expect("actual original EN-1 model record")
-        .load_buffering_diagnostics
+        .load_buffering_diagnostics()
         .is_none());
     let native = fsl_analyze::analyze::try_project_native_protocol_record((
         record,
@@ -2167,7 +2167,7 @@ fn assert_work_denial<'scope>(
         .protocol_check
         .as_ref()
         .unwrap()
-        .load_buffering_diagnostics
+        .load_buffering_diagnostics()
         .is_none());
     let original = native
         .0

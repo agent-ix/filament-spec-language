@@ -363,13 +363,13 @@ fn history_failures_settle_as_their_kind_says() {
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::MappingUndetermined)
     ));
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 
     let world = unit.world(&register_history(&format!("{LAST}\n{INV}")));
     let record = settle(&world, run(&world));
     assert!(matches!(record.value, TerminalValue::Refuted));
-    assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
+    assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
     assert!(matches!(
         record.counterexample.map(|payload| payload.kind),
         Some(CounterexampleKind::UndefinedEvaluation(_))

@@ -88,12 +88,12 @@ fn assert_route(
     );
     let record = settle_refinement_safety(outcome, &replay, &mut output)
         .expect("the analyze safety result settles");
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
     assert!(matches!(
         record.value,
         TerminalValue::Inconclusive(InconclusiveCause::MappingUndetermined)
     ));
-    assert!(record.counterexample.is_none());
+    assert!(record.counterexample().is_none());
 
     let (checked, checker_denied) = fail_allocation(|| {
         check_simulation_certificate(&replay.subject, certificate, &limits, &cancel)
