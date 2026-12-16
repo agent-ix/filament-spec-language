@@ -38,6 +38,18 @@ pub enum PackagePlanAdmissionFailure {
     FieldProduct(crate::model::observation::AdmissionFailure),
 }
 
+impl PackagePlanAdmissionFailure {
+    /// The checked plan component whose original admission refused.
+    #[implements("FR-1012-AC-18", "FR-1013-AC-2")]
+    pub fn site(&self) -> &'static str {
+        match self {
+            Self::Malformed(component) => component,
+            Self::Environment(_) => "the plan type environment refused the binding",
+            Self::FieldProduct(_) => "the original model field product is unavailable",
+        }
+    }
+}
+
 enum Stop<E> {
     Funding(ValueFundingError<E>),
     Admission(PackagePlanAdmissionFailure),

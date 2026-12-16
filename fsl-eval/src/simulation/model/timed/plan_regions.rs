@@ -38,7 +38,7 @@ pub enum PlanRegionFailure {
     #[error(transparent)]
     Automaton(#[from] AutomatonError),
     /// The original native relation refused a reading.
-    #[error("native timed relation stopped: {0:?}")]
+    #[error("native timed relation stopped")]
     Native(TimedStop),
     /// Original accounting or storage refusal of the plan session.
     #[error(transparent)]

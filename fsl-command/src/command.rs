@@ -883,7 +883,7 @@ pub enum RunCause {
     #[error(transparent)]
     PlanTransitionIdentity(filament_semantic_value::semantic_node::IdentityRefusal),
     /// An original native plan predicate stopped without a Boolean reading.
-    #[error("native plan predicate reading failed: {0:?}")]
+    #[error("native plan predicate reading failed: {code}", code = cause::plan_predicate_catalog(.0))]
     PlanTimedPredicate(fsl_eval::simulation::model::SharedClauseOutcome),
     /// A native plan buffer's requested layout is not representable.
     #[error("resource_exhausted/reservation-size-overflow: {requested} bytes")]

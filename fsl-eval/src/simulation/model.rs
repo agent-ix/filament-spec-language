@@ -1533,7 +1533,7 @@ pub enum NativeCandidateVisit {
 #[derive(Debug, thiserror::Error)]
 pub enum NativeCandidateError {
     /// An ordinary expansion refusal keeps its native reason.
-    #[error("native candidate expansion stopped: {0:?}")]
+    #[error("native candidate expansion stopped: {cause}", cause = .0.cause)]
     Expansion(ExpansionStop),
     /// The caller's original identity projection or funding stopped.
     #[error(transparent)]

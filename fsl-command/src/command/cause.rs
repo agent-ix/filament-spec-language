@@ -5,24 +5,31 @@ use super::{package_read_limit_details, recording_read_code, RunCause, RunError}
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
 
+#[implements("FR-1012-AC-19")]
+pub(super) fn plan_predicate_catalog(
+    original: &fsl_eval::simulation::model::SharedClauseOutcome,
+) -> filament_semantic_value::catalog::CatalogCode {
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_eval::simulation::model::ClauseOutcome;
+    match &**original {
+        ClauseOutcome::KernelRefused(refusal) => refusal.code().zip(refusal.cause()).map_or(
+            CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+            |(code, cause)| CatalogCode::new(code, cause),
+        ),
+        ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
+        _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
+    }
+}
+
 impl RunCause {
     #[implements("FR-1012-AC-19")]
     pub(super) fn plan_timed_predicate_catalog(
         &self,
     ) -> Option<filament_semantic_value::catalog::CatalogCode> {
-        use filament_semantic_value::catalog::CatalogCode;
-        use fsl_eval::simulation::model::ClauseOutcome;
         let Self::PlanTimedPredicate(original) = self else {
             return None;
         };
-        Some(match &**original {
-            ClauseOutcome::KernelRefused(refusal) => refusal.code().zip(refusal.cause()).map_or(
-                CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-                |(code, cause)| CatalogCode::new(code, cause),
-            ),
-            ClauseOutcome::FamilyRefused(code) | ClauseOutcome::Stopped(code) => *code,
-            _ => CatalogCode::new("runtime_invariant", "established-invariant-broken"),
-        })
+        Some(plan_predicate_catalog(original))
     }
 
     #[implements("FR-1012-AC-19")]

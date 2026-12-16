@@ -33,10 +33,10 @@ pub enum PlanSynthesisReadFailure {
     #[error(transparent)]
     Input(crate::input_preparation::InputPreparationFailure),
     /// Original world or native expression projection refusal.
-    #[error("native plan projection refused: {0:?}")]
+    #[error("native plan projection refused")]
     Projection(BareProtocolPreparationError),
     /// Original S3 shape, world or field-product refusal.
-    #[error("native plan shape refused: {0:?}")]
+    #[error("native plan shape refused: {site}", site = .0.site())]
     Shape(fsl_semantics::check::PackagePlanAdmissionFailure),
 }
 

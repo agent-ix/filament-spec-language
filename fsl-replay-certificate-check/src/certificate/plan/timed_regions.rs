@@ -97,7 +97,7 @@ impl PlanZones<'_, '_> {
                         admission.integer(expected)?;
                         admission.work(expected.magnitude_bits().min(actual.magnitude_bits()).div_ceil(32).max(1))?;
                         Ok::<_, filament_exact::ReservationDenied>(actual == *expected)
-                    })?.map_err(|_| PolicyStateError::Invalid)?;
+                    })?.map_err(PolicyStateError::from)?;
                     if !same {
                         return Ok(false);
                     }
@@ -155,7 +155,7 @@ impl PlanZones<'_, '_> {
             strict,
             |zone| {
                 fund_plan_matrix(self.system, |admission, _| admission.work(cells as u64))?
-                    .map_err(|_| PolicyStateError::Invalid)?;
+                    .map_err(PolicyStateError::from)?;
                 self.copy_zone(zone)
             },
             shape,
@@ -211,7 +211,7 @@ impl PlanZones<'_, '_> {
                         admission.work(1)?;
                         admission.integer(next)
                     })?
-                    .map_err(|_| PolicyStateError::Invalid)
+                    .map_err(PolicyStateError::from)
                 })?;
                 *scale = scale.mul(&two);
                 sum
@@ -243,7 +243,7 @@ impl JointClockZone for PlanZones<'_, '_> {
 
     fn visit(&mut self) -> Result<(), Self::Stop> {
         fund_plan_matrix(self.system, |admission, _| admission.work(1))?
-            .map_err(|_| PolicyStateError::Invalid)?;
+            .map_err(PolicyStateError::from)?;
         Ok(())
     }
 
