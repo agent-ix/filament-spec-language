@@ -901,6 +901,35 @@ impl ModelSystem<'_> {
         reading(evaluation.outcome, evaluation.location.as_ref())
     }
 
+    /// Read an admitted history update with its original receiver and argument
+    /// bindings. `input_slots` selects values from that receiver-first frame.
+    ///
+    /// # Errors
+    /// Returns the same evaluator invariant fault as [`Self::read_history_update`].
+    #[implements("FR-138-AC-3", "FR-138-AC-11")]
+    pub fn read_package_history_update(
+        &self,
+        world: &fsl_package_read::BareWorld,
+        expression: &fsl_package_read::reader_protocol_projection::ReaderProtocolProjection,
+        (pre, post): (&StateObservation, &StateObservation),
+        bindings: &[Value],
+        input_slots: &[usize],
+    ) -> Result<RowReading, ExpansionStop> {
+        let bindings = input_slots
+            .iter()
+            .map(|&slot| bindings.get(slot).cloned().ok_or_else(|| stop(BROKEN)))
+            .collect::<Result<Vec<_>, _>>()?;
+        let evaluation = crate::value::evaluate_bare_history_update(
+            world,
+            expression,
+            (pre.environment(), post.environment()),
+            bindings,
+            &mut Meter::new(self.meter),
+        )
+        .map_err(|_| stop(BROKEN))?;
+        reading(evaluation.outcome, evaluation.location.as_ref())
+    }
+
     /// FR-181's typed canonical bytes of `value`, which key a history value
     /// in a refinement's product (FR-142).
     ///

@@ -53,6 +53,7 @@ use ix_trace_rs::implements;
 use crate::equality_file::{EqualityWitnessRefusal, ReadEqualityRows};
 mod collection;
 mod model;
+mod refinement;
 pub(crate) mod operation;
 mod scalar;
 #[cfg(feature = "test-support")]
@@ -6891,6 +6892,9 @@ pub(crate) fn declared_value_type(
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::IntegerRange)) => {
             integer_range_type_with_reader(index, leaf)?
+        }
+        Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::RationalRange)) => {
+            rational_range_type_with_reader(index, leaf)?
         }
         Some(CheckedNodeKind::BoundedDomain(BoundedDomainForm::TextBounds)) => {
             text_bounds_type(index, leaf)?

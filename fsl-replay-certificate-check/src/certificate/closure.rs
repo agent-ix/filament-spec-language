@@ -154,6 +154,9 @@ pub enum ClosureRefusal {
     /// Original admitted-package clause reconstruction denial.
     #[error(transparent)]
     NativeClause(Box<fsl_eval::simulation::model::PendingClauseForm>),
+    /// The original admitted-package refinement history preparation denial.
+    #[error(transparent)]
+    RefinementPreparation(Box<fsl_package_read::input_preparation::InputPreparationFailure>),
     /// An owned key operation stopped before certificate acceptance.
     #[error(transparent)]
     KeyConstruction(ModelKeyError),

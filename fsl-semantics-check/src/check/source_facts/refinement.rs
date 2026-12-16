@@ -23,6 +23,7 @@ use filament_exact::{
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_foundation::selection::AuthoredProfileSelection;
 use fsl_foundation::Span;
+use ix_trace_rs::implements;
 
 use crate::check::refinement::{
     KeyedClassCatalog, KeyedRefinementRows, RefinementClassCatalog, RefinementFairness,
@@ -100,8 +101,18 @@ pub struct RefinementFacts {
     pub(crate) simulations: Vec<StepSimulationEntry>,
     pub(crate) rows: Vec<RowFacts>,
     pub(crate) steps: Vec<StepFacts>,
+    pub(crate) history_order: Vec<usize>,
     pub(crate) v2_emittable: bool,
     pub(crate) proof_eligible: bool,
+}
+
+/// The canonical order of a refinement's history rows (FR-138).
+#[implements("FR-138-AC-10")]
+pub fn history_row_order_key<'a>(
+    object_type: &'a DeclarationKey,
+    field: &'a str,
+) -> (&'a DeclarationKey, &'a str) {
+    (object_type, field)
 }
 
 impl RefinementFacts {
