@@ -10,7 +10,9 @@ use filament_checked::model::task::ClockOp;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_checked::model::timed::CheckedTimedModel as ProviderTimedModel;
 use filament_checked::model::timed::ClockId;
-use filament_contract_model::{CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, ValueForm};
+use filament_contract_model::{
+    CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, TimedModelForm, ValueForm,
+};
 use filament_exact::{Integer, Rational, ValueType};
 use fsl_semantics::check::{
     package_clause_operation, package_predicate_node, ModelTimeSource, StateModelAssembly,
@@ -395,6 +397,7 @@ impl BarePackage<'_> {
             graph_ids_by_key.insert(key, node.node_id.clone());
         }
         let mut consumed = BTreeSet::new();
+        let mut consumed_source_occurrences = BTreeSet::new();
         let mut selections = BTreeSet::new();
         let mut models = Vec::new();
         let mut sources = Vec::new();
@@ -404,8 +407,34 @@ impl BarePackage<'_> {
                 .map_err(BareTimedModelFailure::Stopped)?;
             let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
             check_timed_model_owner(root, &roots[..index], preparation)?;
+            let shared_region = if tables::has_shared_expressions(
+                &root.source.metadata.occurrences,
+                preparation,
+            )? {
+                let (region, ordinal) = tables::shared_time_source_region(
+                    self.package().source_map(),
+                    &root.metadata,
+                    &root.source.metadata,
+                    preparation,
+                )?;
+                preparation
+                    .storage(1, std::mem::size_of::<(&CheckedNodeId, u64)>() as u128)
+                    .map_err(BareTimedModelFailure::Stopped)?;
+                if !consumed_source_occurrences.insert((&root.source.metadata.node_id, ordinal)) {
+                    return Err(bad());
+                }
+                Some(region)
+            } else {
+                None
+            };
             if let Some(owner) = owner {
-                if owner.consume_if_unavailable(root, keys, &mut consumed, preparation)? {
+                if owner.consume_if_unavailable(
+                    root,
+                    keys,
+                    &mut consumed,
+                    preparation,
+                    shared_region.is_some(),
+                )? {
                     continue;
                 }
             }
@@ -419,7 +448,14 @@ impl BarePackage<'_> {
             if !selections.insert(model.model().to_owned()) {
                 return Err(bad());
             }
-            let source = self.timed_source(root, &model, &model_node, state, operation_table)?;
+            let source = self.timed_source(
+                root,
+                &model,
+                &model_node,
+                state,
+                operation_table,
+                shared_region,
+            )?;
             let (places, place_clocks, joined) = self.timed_places(root, &model, &declarations)?;
             let parameter_ranges =
                 self.timed_parameter_ranges(root, &model, state, operation_table, &state_clauses)?;
@@ -466,7 +502,8 @@ impl BarePackage<'_> {
                 .chain(urgency_nodes)
                 .chain(joined);
             for id in consumed_model_nodes {
-                if !consumed.insert(id) {
+                let shared_source = shared_region.is_some() && id == root.source.metadata.node_id;
+                if !consumed.insert(id) && !shared_source {
                     return Err(bad());
                 }
             }
@@ -500,12 +537,26 @@ impl BarePackage<'_> {
             preparation
                 .work(1)
                 .map_err(BareTimedModelFailure::Stopped)?;
-            if matches!(
-                self.package().node_kind(&node.node_id),
-                Some(CheckedNodeKind::TimedModel(_))
-            ) && !consumed.contains(&node.node_id)
+            if let Some(CheckedNodeKind::TimedModel(form)) = self.package().node_kind(&node.node_id)
             {
-                return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+                if !consumed.contains(&node.node_id) {
+                    return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+                }
+                if form == TimedModelForm::Source
+                    && tables::has_shared_expressions(&node.occurrences, preparation)?
+                {
+                    for occurrence in &node.occurrences {
+                        preparation
+                            .work(1)
+                            .map_err(BareTimedModelFailure::Stopped)?;
+                        if occurrence.role == CheckedOccurrenceRole::Expression
+                            && !consumed_source_occurrences
+                                .contains(&(&node.node_id, occurrence.ordinal))
+                        {
+                            return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
+                        }
+                    }
+                }
             }
         }
         Ok((models, sources))

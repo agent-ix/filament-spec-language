@@ -2,16 +2,129 @@
 //! Original time-source provenance and native clock-place ordering.
 
 use super::*;
-use crate::ClockDeclarations;
+use crate::{
+    input_preparation::{InputPreparation, InputPreparationFailure},
+    ClockDeclarations, TimedNodeMetadata,
+};
+use filament_contract_model::{
+    CheckedNodeOwner, CheckedOccurrence, CheckedSourceMapEntry, CheckedSourceRegion,
+};
 use fsl_semantics::source::TimedModelDraft;
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
+
+#[cfg(test)]
+mod tests;
 
 type TimedPlaceTables = (
     Vec<filament_exact::NodeKey>,
     BTreeMap<CheckedNodeId, ClockId>,
     BTreeSet<CheckedNodeId>,
 );
+
+pub(super) fn has_shared_expressions(
+    occurrences: &[CheckedOccurrence],
+    preparation: &mut InputPreparation<'_>,
+) -> Result<bool, BareTimedModelFailure> {
+    if occurrences.len() < 2 {
+        return Ok(false);
+    }
+    let mut seen = false;
+    for occurrence in occurrences {
+        preparation
+            .work(1)
+            .map_err(BareTimedModelFailure::Stopped)?;
+        if occurrence.role == CheckedOccurrenceRole::Expression {
+            if seen {
+                return Ok(true);
+            }
+            seen = true;
+        }
+    }
+    Ok(false)
+}
+
+// Shared structural sources retain one expression occurrence per authored declaration.
+// The root's own declaration identifies the region to join on its source edge.
+pub(super) fn shared_time_source_region<'a>(
+    source_map: &'a [CheckedSourceMapEntry],
+    root: &TimedNodeMetadata,
+    source: &TimedNodeMetadata,
+    preparation: &mut InputPreparation<'_>,
+) -> Result<(&'a CheckedSourceRegion, u64), BareTimedModelFailure> {
+    let bad = || BareTimedModelFailure::Unread(root.node_id.clone());
+    let Some(CheckedNodeOwner::Source {
+        authority,
+        identity,
+    }) = &root.owner
+    else {
+        return Err(bad());
+    };
+    let mut declaration = None;
+    for row in source_map {
+        preparation
+            .work(1)
+            .map_err(BareTimedModelFailure::Stopped)?;
+        if row.role == CheckedOccurrenceRole::Declaration
+            && row.ordinal == 0
+            && same_source_node(&row.node_id, &root.node_id, preparation)?
+        {
+            let [region] = row.regions.as_slice() else {
+                return Err(bad());
+            };
+            if region.source.authority != *authority
+                || region.source.identity != *identity
+                || declaration.replace(region).is_some()
+            {
+                return Err(bad());
+            }
+        }
+    }
+    let declaration = declaration.ok_or_else(bad)?;
+    let mut selected = None;
+    for row in source_map {
+        preparation
+            .work(1)
+            .map_err(BareTimedModelFailure::Stopped)?;
+        if row.role != CheckedOccurrenceRole::Expression
+            || !same_source_node(&row.node_id, &source.node_id, preparation)?
+        {
+            continue;
+        }
+        for region in &row.regions {
+            preparation
+                .work(1)
+                .map_err(BareTimedModelFailure::Stopped)?;
+            if region == declaration && selected.replace((region, row.ordinal)).is_some() {
+                return Err(bad());
+            }
+        }
+    }
+    let (region, ordinal) = selected.ok_or_else(bad)?;
+    for occurrence in &source.occurrences {
+        preparation
+            .work(1)
+            .map_err(BareTimedModelFailure::Stopped)?;
+        if occurrence.role == CheckedOccurrenceRole::Expression && occurrence.ordinal == ordinal {
+            return Ok((region, ordinal));
+        }
+    }
+    Err(bad())
+}
+
+fn same_source_node(
+    left: &CheckedNodeId,
+    right: &CheckedNodeId,
+    preparation: &mut InputPreparation<'_>,
+) -> Result<bool, BareTimedModelFailure> {
+    fsl_package_base::wire_id::compare_node_ids_native(left, right, preparation)
+        .map(|order| order.is_eq())
+        .map_err(|original| {
+            BareTimedModelFailure::SourceInput(Box::new(
+                InputPreparationFailure::from(original).into(),
+            ))
+        })
+}
 
 impl BarePackage<'_> {
     #[implements("FR-940-AC-6", "FR-940-AC-29")]
@@ -22,6 +135,7 @@ impl BarePackage<'_> {
         model_node: &filament_exact::NodeKey,
         state: &StateModel,
         operation_table: &OperationTable,
+        shared_region: Option<&CheckedSourceRegion>,
     ) -> Result<ModelTimeSource, BareTimedModelFailure> {
         let bad = || BareTimedModelFailure::Unread(root.metadata.node_id.clone());
         let unit_node = self.node_key(&root.source.unit).ok_or_else(bad)?;
@@ -30,19 +144,24 @@ impl BarePackage<'_> {
             .units
             .direct_time_nodes(self.package(), &unit_node, &time_dimension)
             .ok_or_else(bad)?;
-        let mut regions = self
-            .package()
-            .source_map()
-            .iter()
-            .filter(|entry| {
-                entry.node_id == root.source.metadata.node_id
-                    && entry.role == CheckedOccurrenceRole::Expression
-            })
-            .flat_map(|entry| &entry.regions);
-        let region = regions.next().ok_or_else(bad)?;
-        if regions.next().is_some() {
-            return Err(bad());
-        }
+        let region = if let Some(region) = shared_region {
+            region
+        } else {
+            let mut regions = self
+                .package()
+                .source_map()
+                .iter()
+                .filter(|entry| {
+                    entry.node_id == root.source.metadata.node_id
+                        && entry.role == CheckedOccurrenceRole::Expression
+                })
+                .flat_map(|entry| &entry.regions);
+            let region = regions.next().ok_or_else(bad)?;
+            if regions.next().is_some() {
+                return Err(bad());
+            }
+            region
+        };
         let region = crate::read::source_region(region).map_err(|_| bad())?;
         let Some(filament_contract_model::CheckedNodeOwner::Source {
             authority,
