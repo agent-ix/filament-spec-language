@@ -116,7 +116,7 @@ fn channel_connection_model() -> fsl_semantics::model::intake::SelectedModel {
                     role: None,
                     multiplicity: Some(one),
                 },
-                direction: RelationshipDirection::SourceToTarget,
+                RelationshipDirection::SourceToTarget,
                 false,
             )),
         ],
