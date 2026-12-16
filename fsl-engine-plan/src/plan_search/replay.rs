@@ -575,6 +575,7 @@ pub fn substitute<R, O: PlanOperations<R>>(
 /// including the absence rule for a single outcome.
 #[implements("FR-262-AC-14")]
 #[implements("FR-090-AC-27")]
+#[implements("FR-1012-AC-19")]
 fn selected_outcome<R, O: PlanOperations<R>>(
     system: &ModelSystem<'_>,
     ops: &O,
