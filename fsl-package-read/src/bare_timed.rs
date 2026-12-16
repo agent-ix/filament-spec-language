@@ -397,7 +397,7 @@ impl BarePackage<'_> {
             graph_ids_by_key.insert(key, node.node_id.clone());
         }
         let mut consumed = BTreeSet::new();
-        let mut consumed_source_occurrences = BTreeSet::new();
+        let mut consumed_source_occurrences = tables::ConsumedSourceOccurrences::default();
         let mut selections = BTreeSet::new();
         let mut models = Vec::new();
         let mut sources = Vec::new();
@@ -417,10 +417,11 @@ impl BarePackage<'_> {
                     &root.source.metadata,
                     preparation,
                 )?;
-                preparation
-                    .storage(1, std::mem::size_of::<(&CheckedNodeId, u64)>() as u128)
-                    .map_err(BareTimedModelFailure::Stopped)?;
-                if !consumed_source_occurrences.insert((&root.source.metadata.node_id, ordinal)) {
+                if !consumed_source_occurrences.insert(
+                    &root.source.metadata.node_id,
+                    ordinal,
+                    preparation,
+                )? {
                     return Err(bad());
                 }
                 Some(region)
@@ -550,8 +551,11 @@ impl BarePackage<'_> {
                             .work(1)
                             .map_err(BareTimedModelFailure::Stopped)?;
                         if occurrence.role == CheckedOccurrenceRole::Expression
-                            && !consumed_source_occurrences
-                                .contains(&(&node.node_id, occurrence.ordinal))
+                            && !consumed_source_occurrences.contains(
+                                &node.node_id,
+                                occurrence.ordinal,
+                                preparation,
+                            )?
                         {
                             return Err(BareTimedModelFailure::Unread(node.node_id.clone()));
                         }
