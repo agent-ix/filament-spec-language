@@ -591,8 +591,8 @@ fn required_temporal_shared_node_preserves_the_authored_occurrence() {
                 let package =
                     package.expect("an admitted required node keeps its authored occurrence");
                 assert_eq!(
-                    serde_json::to_value(package.obligations).expect("package rows"),
-                    serde_json::to_value(source.obligations).expect("source rows")
+                    serde_json::to_value(package.obligations()).expect("package rows"),
+                    serde_json::to_value(source.obligations()).expect("source rows")
                 );
             }
         });
