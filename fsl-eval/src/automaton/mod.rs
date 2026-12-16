@@ -25,7 +25,8 @@ pub use fsl_eval_kernel::automaton::{
     PastAgeCounter, PastMemory, PastOperator, Polarity, PositionAutomaton, PropertyAutomaton,
     QualifiedBoundedError, QualifiedBoundedMonitor, SafetyAutomaton, SafetyItem, SafetyState,
     SafetyStates, SafetyTranslation, ShiftCounter, StateContext, StateId, SubjectKind, TimedClaim,
-    Transition, TranslationRefusal, Violated, Window, AUTOMATON_STATE_KEY_V1, MAX_ATOMS,
+    TimedClaimError, Transition, TranslationRefusal, Violated, Window, AUTOMATON_STATE_KEY_V1,
+    MAX_ATOMS,
 };
 pub use timed_window::{
     bounded_formula_verdict, bounded_window_verdict, Atoms, Read, Stamp, Undefined, WindowAtomStop,
@@ -35,10 +36,10 @@ pub use timed_window::{
 pub use policy::{PolicyContext, PolicyState, PolicyStateCode, PolicyStateError, StepPolicy};
 pub(crate) use policy_native::subtract_policy_times;
 pub use policy_native::{
-    append_policy_state, copy_policy_delay, copy_policy_integer,
+    append_policy_stamp, append_policy_state, copy_policy_delay, copy_policy_integer, copy_policy_stamps,
     copy_policy_trace, fund_plan_matrix, grow_policy_storage, plan_clock_bound, plan_clock_scale, plan_clock_ratio,
     retain_complete_plan_actions,
-    plan_stamps, policy_states_equal, policy_tick_duration,
+    plan_stamps, policy_plan_quiescence, policy_states_equal, policy_tick_duration, policy_tick_trace,
     policy_number, policy_timed_initial, retain_policy_trace,
     PolicyTraceIndex,
 };

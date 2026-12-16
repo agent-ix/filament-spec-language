@@ -924,6 +924,13 @@ fn plan_rule_failure(stop: Box<RuleStop>) -> RunCause {
     };
 
     match *stop {
+        RuleStop::UnsupportedTimedPolicy { ordinal, form } => RunCause::SynthesisRequest {
+            last_stage: None,
+            path: format!("{NATIVE_RUN_POINTER}/policy/{ordinal}"),
+            code: Code::UnsupportedConstruct,
+            cause: "not-yet-implemented",
+            reason: form.to_string(),
+        },
         RuleStop::NativePolicy(PolicyStateError::NativeKey(ModelKeyError::Transition(original))) => {
             RunCause::PlanTransition(original)
         }

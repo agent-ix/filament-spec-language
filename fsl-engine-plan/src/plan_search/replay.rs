@@ -47,8 +47,21 @@ pub fn replay<R, O: PlanOperations<R>>(
     lengths: PlanLengths,
     kind: ObjectiveKind,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
+    let limit = super::PlanSearchLimits::default().get(super::PlanLimit::MaxStates);
+    replay_with_state_limit(system, ops, rules, plan, lengths, kind, limit)
+}
+
+pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
+    system: &ModelSystem<'_>,
+    ops: &O,
+    rules: &mut R,
+    plan: &ReportedPlan<O::Step>,
+    lengths: PlanLengths,
+    kind: ObjectiveKind,
+    state_limit: u64,
+) -> Result<Rational, PlanSearchError<O::Stop>> {
     if ops.probabilistic(rules) {
-        return replay_probabilistic(system, ops, rules, plan, lengths, kind);
+        return replay_probabilistic(system, ops, rules, plan, lengths, kind, state_limit);
     }
     let Some(start) = system
         .try_initial()
@@ -172,6 +185,18 @@ pub fn replay<R, O: PlanOperations<R>>(
         scenarios: plan.scenarios.clone(),
         steps: validated_steps,
     };
+    if (0..ops.policy_count(rules)).any(|index| ops.is_dense_policy(rules, index)) {
+        let convert = |original| PlanSearchError::rule_stopped(ops.timed_read_stop(original));
+        let cancel = system.plan_cancel_handle().unwrap_or_default();
+        let history = super::dense_policies::history(system, validated.states.iter()).map_err(convert)?;
+        let stamps = fsl_eval::automaton::plan_stamps(system, validated.steps.iter().map(|step| ops.delay(step)))
+            .map_err(|error| convert(error.into()))?;
+        if !super::dense_policies::accepts_at(system, &cancel, ops, rules, &[history], &stamps, state_limit)
+            .map_err(PlanSearchError::rule_stopped)?
+        {
+            return Err(rejected());
+        }
+    }
     check_rules(ops, rules, &validated)?;
     if !u64::try_from(plan.steps.len()).is_ok_and(|length| lengths.contains(length)) {
         return Err(PlanSearchError::ReplayRejected(
@@ -196,6 +221,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
     plan: &ReportedPlan<O::Step>,
     lengths: PlanLengths,
     kind: ObjectiveKind,
+    state_limit: u64,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
     use super::distribution;
     let cancel = system.plan_cancel_handle().unwrap_or_default();
@@ -244,7 +270,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
             &cancel,
             &start,
             goals,
-            delays,
+            delays.chain(ops.dense_policy_bounds(rules)),
         )
         .map_err(translate)?;
         Some((timing, cell, stamps))
@@ -446,6 +472,15 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
         scenarios,
         steps,
     };
+    if (0..ops.policy_count(rules)).any(|index| ops.is_dense_policy(rules, index)) {
+        let (_, cell, stamps) = weighted.as_ref().ok_or_else(rejected)?;
+        let histories = super::dense_policies::weighted_histories(system, &cell.support).map_err(translate)?;
+        if !super::dense_policies::accepts_at(system, &cancel, ops, rules, &histories, stamps, state_limit)
+            .map_err(PlanSearchError::rule_stopped)?
+        {
+            return Err(rejected());
+        }
+    }
     check_rules(ops, rules, &validated)?;
     objective_value(ops, rules, &validated, kind)
 }
@@ -711,6 +746,9 @@ fn check_rules<R, O: PlanOperations<R>>(
         for scenario in &plan.scenarios {
             for outcome in &scenario.outcomes {
                 for policy in 0..ops.policy_count(rules) {
+                    if ops.is_dense_policy(rules, policy) {
+                        continue;
+                    }
                     if !ops
                         .policy_accepts(
                             rules,
@@ -728,6 +766,9 @@ fn check_rules<R, O: PlanOperations<R>>(
         }
     } else {
         for policy in 0..ops.policy_count(rules) {
+            if ops.is_dense_policy(rules, policy) {
+                continue;
+            }
             let mut monitor = match ops
                 .policy_start(rules, policy, first)
                 .map_err(PlanSearchError::rule_stopped)?

@@ -407,7 +407,11 @@ impl From<fsl_eval::model_subject::AtomStop> for RuleStop {
 
 impl From<fsl_eval::automaton::PolicyStateError> for RuleStop {
     fn from(original: fsl_eval::automaton::PolicyStateError) -> Self {
-        Self::NativePolicy(original)
+        match original {
+            fsl_eval::automaton::PolicyStateError::Cancelled(cause) => Self::Cancelled(cause),
+            fsl_eval::automaton::PolicyStateError::NativeCopy(original) => Self::NativeCopy(original),
+            other => Self::NativePolicy(other),
+        }
     }
 }
 
@@ -492,6 +496,38 @@ impl StepTotal {
 /// `Ok(None)` when the evaluation is undefined (FSpec FR-800 "The goal",
 /// FR-802), and [`RuleStop`] when a meter or cancellation stops it.
 pub(crate) trait PlanRules {
+    fn has_fixed_word_policy(&self) -> bool {
+        false
+    }
+
+    fn dense_policy_bounds(&self) -> impl Iterator<Item = &Rational> {
+        std::iter::empty()
+    }
+
+    fn is_dense_policy(&self, _policy: usize) -> bool {
+        false
+    }
+
+    fn dense_policy_quiescent(&self, _states: &[&ModelSimState]) -> Result<bool, RuleStop> {
+        Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
+    }
+
+    fn dense_policy_instances(&mut self, _policy: usize) -> Result<usize, RuleStop> {
+        Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
+    }
+
+    fn dense_policy_bad(
+        &mut self,
+        _owner: &mut super::timed_regions::PlanZones<'_, '_>,
+        _policy: usize,
+        _instance: usize,
+        _states: &[&ModelSimState],
+        _cell: &crate::certificate::zone::Zone<filament_exact::Integer>,
+        _prefix: bool,
+    ) -> Result<Vec<crate::certificate::zone::Zone<filament_exact::Integer>>, RuleStop> {
+        Err(fsl_eval::automaton::PolicyStateError::Invalid.into())
+    }
+
     /// FSpec FR-804's step order key: operation declaration order, then the
     /// arguments in their canonical value order.
     type StepKey: Ord + Clone;

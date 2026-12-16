@@ -6,13 +6,21 @@ use filament_exact::Meter;
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
 use fsl_eval::temporal::{
-    AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedEvaluation,
+    AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedCause,
+    UndefinedEvaluation,
 };
 use fsl_eval::value::TemporalUseFailure;
 use ix_trace_rs::implements;
 
 use super::types::RuleStop;
 use crate::certificate::automaton::plan_event_window;
+
+pub(in crate::certificate) fn undefined_outcome(
+    at: TemporalPosition,
+    cause: UndefinedCause,
+) -> TemporalOutcome {
+    TemporalOutcome::Undefined(UndefinedEvaluation { at, cause })
+}
 
 #[implements("FR-1012-AC-15", "FSpec-FR-803-AC-5")]
 pub(super) fn read(
@@ -47,10 +55,7 @@ pub(super) fn read(
             match fixed {
                 CaptureReading::Fixed => values,
                 CaptureReading::Undefined { cause, .. } => {
-                    unresolved.get_or_insert(TemporalOutcome::Undefined(UndefinedEvaluation {
-                        at: origin,
-                        cause,
-                    }));
+                    unresolved.get_or_insert(undefined_outcome(origin, cause));
                     continue;
                 }
             }
@@ -78,10 +83,7 @@ pub(super) fn read(
                 AtomReading::True if !always && in_window => witness = true,
                 AtomReading::False if always && in_window => witness = true,
                 AtomReading::Undefined(cause) => {
-                    undefined = Some(UndefinedEvaluation {
-                        at: TemporalPosition::new(position),
-                        cause,
-                    });
+                    undefined = Some(undefined_outcome(TemporalPosition::new(position), cause));
                     break;
                 }
                 _ => {}
@@ -91,7 +93,7 @@ pub(super) fn read(
             return Ok(TemporalOutcome::Violated { at: origin });
         }
         if let Some(undefined) = undefined {
-            unresolved.get_or_insert(TemporalOutcome::Undefined(undefined));
+            unresolved.get_or_insert(undefined);
         } else if witness {
             continue;
         } else if !closed && upper >= length {

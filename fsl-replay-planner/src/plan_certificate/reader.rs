@@ -11,6 +11,9 @@
 //! undefined does not reach the goal and ranks no plan (FSpec FR-800, FR-802);
 //! one the meter denies stops the search `incomplete` (FSpec FR-801).
 
+mod dense_words;
+mod timed_admission;
+
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::timed::CheckedTimeSourceRef;
 use filament_semantic_value::declaration::TypeEnvironment;
@@ -133,6 +136,7 @@ pub struct CheckedPlanReader<
     /// Policy instance lists prepared before search. An inner `None` marks a
     /// non-reference `over` binding, not an empty object policy.
     policy_instances: Option<Vec<Option<Vec<ModelInstance>>>>,
+    timed_policies: Option<PreparedTimedPolicies>,
     trace_ids: fsl_eval::automaton::PolicyTraceIndex,
     /// Whether the last objective read produced a NaN, kept separate from an
     /// ordinary undefined objective for FR-802 result accounting.
@@ -140,33 +144,37 @@ pub struct CheckedPlanReader<
     fault: Option<String>,
 }
 
+struct PreparedTimedPolicies {
+    epoch: u64,
+    limits: ScalarLimits,
+    programs: Vec<Option<fsl_eval::automaton::TimedClaim>>,
+}
+
 impl<'a> CheckedPlanReader<'a> {
     /// Admit a step policy for this plan's possible lengths and native clause profile.
     #[ix_trace_rs::string_edge]
-    #[implements("FR-1012-AC-15", "FR-1012-AC-21")]
+    #[implements("FR-1012-AC-15", "FR-1012-AC-21", "FR-1012-AC-22", "FR-1012-AC-23", "FR-1012-AC-24")]
     pub fn admits_policy(
         clause: &filament_checked::model::temporal::CheckedTemporalClause,
         positive: bool,
+        time_source: Option<&CheckedTimeSourceRef>,
     ) -> bool {
         match clause.profile() {
-            TemporalProfile::Timed => false,
+            TemporalProfile::Timed => {
+                clause.clock() == "model-time" && clause.fairness().is_empty() && time_source.is_some()
+            }
             TemporalProfile::InfiniteTrace => !positive || clause.clock() == "model-steps",
             TemporalProfile::EventPositionFalseExtension => {
                 clause.clock() == "model-steps" && {
-                    use filament_checked::model::temporal::{Activation, CheckedInterval, FormulaNode, UnaryTemporal};
+                    use filament_checked::model::temporal::{CheckedInterval, FormulaNode};
                     use filament_semantic_value::bound::TemporalUpper;
-                    let formula = clause.formula();
-                    let Some(FormulaNode::Unary {
-                        operator: UnaryTemporal::Always | UnaryTemporal::Eventually,
-                        interval: Some(CheckedInterval::Steps(window)),
-                        operand,
-                    }) = formula.nodes().get(formula.root().index()) else {
-                        return false;
-                    };
-                    clause.activation() == Activation::Origin
-                        && clause.fairness().is_empty()
-                        && matches!(window.upper(), TemporalUpper::Finite(_))
-                        && matches!(formula.nodes().get(operand.index()), Some(FormulaNode::Holds))
+                    clause.fairness().is_empty() && clause.formula().nodes().iter().all(|node| match node {
+                        FormulaNode::Aggregate => false,
+                        FormulaNode::Unary { interval, .. } | FormulaNode::Binary { interval, .. } => {
+                            matches!(interval, Some(CheckedInterval::Steps(window)) if matches!(window.upper(), TemporalUpper::Finite(_)))
+                        }
+                        _ => true,
+                    })
                 }
             }
             _ => !positive,
@@ -240,12 +248,12 @@ impl<'a> CheckedPlanReader<'a> {
             !matches!(synthesis.domain(), ValueType::Int(domain) if domain.upper().is_zero());
         let positive_policies = policies
             .iter()
-            .all(|node| Self::admits_policy(node.clause(), true));
+            .all(|node| Self::admits_policy(node.clause(), true, facts.time_source()));
         let canonical_policies = positive_policies
             && policies
                 .iter()
                 .all(|node| StepPolicy::new(node.clause()).is_some());
-        if policies.iter().any(|node| !Self::admits_policy(node.clause(), positive_length)) {
+        if policies.iter().any(|node| !Self::admits_policy(node.clause(), positive_length, facts.time_source())) {
             return Err(PlanReaderError::UnsupportedForm {
                 form: "positive-length policy requires a supported clock and plan profile"
                     .to_owned(),
@@ -484,6 +492,7 @@ impl<'a> CheckedPlanReader<'a> {
             policy_cache: Vec::new(),
             policy_letters: Vec::new(),
             policy_instances: None,
+            timed_policies: None,
             trace_ids: Vec::new(),
             last_objective_nan: false,
             fault: None,
@@ -510,10 +519,10 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
         }
         let unsupported = |form: &str| PlanReaderError::PackageUnsupported(form.to_owned());
         let positive_policies = policies.iter().all(|policy| {
-            CheckedPlanReader::admits_policy(policy.clause(), true)
+            CheckedPlanReader::admits_policy(policy.clause(), true, time_source)
         });
         let positive_length = !synthesis.domain().upper().is_zero();
-        if policies.iter().any(|policy| !CheckedPlanReader::admits_policy(policy.clause(), positive_length)) {
+        if policies.iter().any(|policy| !CheckedPlanReader::admits_policy(policy.clause(), positive_length, time_source)) {
             return Err(unsupported("positive-length policy requires a supported clock and plan profile"));
         }
         let canonical_policies = positive_policies
@@ -657,6 +666,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package::BareSynthesis> {
             policy_cache: Vec::new(),
             policy_letters: Vec::new(),
             policy_instances: None,
+            timed_policies: None,
             trace_ids: Vec::new(),
             last_objective_nan: false,
             fault: None,
@@ -1641,9 +1651,19 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         &mut self,
         policy: usize,
         states: &[ModelSimState],
+        stamps: &[Rational],
         closed: bool,
     ) -> Result<bool, RuleStop> {
         use fsl_eval::temporal::TemporalOutcome;
+        if self.is_dense_policy(policy) {
+            return if closed {
+                Err(fsl_eval::automaton::AutomatonError::Invariant {
+                    invariant: "dense-terminal-policy-uses-original-schedule-product",
+                }.into())
+            } else {
+                Ok(true)
+            };
+        }
         if self.policy_instances.is_none() {
             let _ = self.has_empty_policy_instance()?;
         }
@@ -1670,7 +1690,21 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
                     ))
                 })?;
             let prepared = self.prepared_policy_letters(policy, node)?;
-            let outcome = read_prepared_plan_clause::<RuleStop>(&prepared, instances, states, closed, &mut self.system.evaluation_meter());
+            let outcome = if node.clause().profile() == TemporalProfile::Timed {
+                let timed = self.timed.as_ref().ok_or(PolicyStateError::Invalid)?;
+                let period = if closed {
+                    let period = timed.tick_period().ok_or(PolicyStateError::Invalid)?;
+                    Some(fsl_eval::automaton::copy_policy_delay(self.system, period, &mut self.system.evaluation_meter())
+                        .map_err(|error| self.policy_stop(error))?)
+                } else {
+                    None
+                };
+                let trace = fsl_eval::automaton::policy_tick_trace(self.system, stamps, period, &mut self.system.evaluation_meter())
+                    .map_err(|error| self.policy_stop(error))??;
+                fsl_eval::simulation::model::read_prepared_tick_plan_clause::<RuleStop>(&prepared, instances, states, &trace, &mut self.system.evaluation_meter())
+            } else {
+                read_prepared_plan_clause::<RuleStop>(&prepared, instances, states, closed, &mut self.system.evaluation_meter())
+            };
             if let Some(slot) = self.policy_letters.get_mut(policy) {
                 *slot = Some(prepared);
             }
@@ -1703,8 +1737,14 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
         &mut self,
         policy: usize,
         mut prefix: Vec<ModelSimState>,
+        mut stamps: Vec<Rational>,
         state: &ModelSimState,
+        elapsed: &Rational,
     ) -> Result<MonitorStep, RuleStop> {
+        if self.reads_policy_time(policy) {
+            fsl_eval::automaton::append_policy_stamp(self.system, &mut stamps, elapsed, &mut self.system.evaluation_meter())
+                .map_err(|error| self.policy_stop(error))?;
+        }
         let appended = fsl_eval::automaton::append_policy_state(
             self.system,
             &mut prefix,
@@ -1712,19 +1752,33 @@ impl<'a, T: PlanTerms<'a>> CheckedPlanReader<'a, T> {
             &mut self.system.evaluation_meter(),
         );
         appended.map_err(|error| self.policy_stop(error))?;
-        if !self.history_reading(policy, &prefix, false)? {
+        if !self.history_reading(policy, &prefix, &stamps, false)? {
             return Ok(MonitorStep::Reject);
         }
         let retained = fsl_eval::automaton::retain_policy_trace(
             self.system,
             policy,
             prefix,
+            stamps,
             &mut self.traces,
             &mut self.trace_ids,
             &mut self.system.evaluation_meter(),
         );
         retained
             .map(MonitorStep::Continue)
+            .map_err(|error| self.policy_stop(error))
+    }
+
+    fn reads_policy_time(&self, policy: usize) -> bool {
+        !self.is_dense_policy(policy)
+            && self.policies.get(policy).is_some_and(|node| node.clause().profile() == TemporalProfile::Timed)
+    }
+
+    fn policy_stamps(&self, policy: usize, monitor: &[u8]) -> Result<Vec<Rational>, RuleStop> {
+        if !self.reads_policy_time(policy) {
+            return Ok(Vec::new());
+        }
+        fsl_eval::automaton::copy_policy_stamps(self.system, policy, monitor, &self.trace_ids, &mut self.system.evaluation_meter())
             .map_err(|error| self.policy_stop(error))
     }
 
@@ -2200,6 +2254,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     #[implements("FR-1012-AC-11")]
     #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
     fn has_empty_policy_instance(&mut self) -> Result<bool, RuleStop> {
+        self.prepare_timed_policies()?;
         if let Some(instances) = &self.policy_instances {
             return Ok(instances
                 .iter()
@@ -2247,7 +2302,7 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
             }
             self.canonical_policy(policy, None, state, false)
         } else {
-            self.advance(policy, Vec::new(), state)
+            self.advance(policy, Vec::new(), Vec::new(), state, &Rational::from_integer(Integer::zero()))
         }
     }
 
@@ -2296,14 +2351,15 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
         &mut self,
         policy: usize,
         monitor: &[u8],
-        _elapsed: &Rational,
+        elapsed: &Rational,
         state: &ModelSimState,
     ) -> Result<MonitorStep, RuleStop> {
         if self.canonical_policies {
             return self.canonical_policy(policy, Some(monitor), state, false);
         }
         let prefix = self.prefix(monitor)?;
-        self.advance(policy, prefix, state)
+        let stamps = self.policy_stamps(policy, monitor)?;
+        self.advance(policy, prefix, stamps, state, elapsed)
     }
 
     #[implements(
@@ -2335,7 +2391,16 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
                 ),
             ));
         }
-        self.history_reading(policy, &states, true)
+        let stamps = self.policy_stamps(policy, monitor)?;
+        if self.reads_policy_time(policy) {
+            let timed = self.timed.as_ref().ok_or(PolicyStateError::Invalid)?;
+            let original_last = states.last().ok_or(PolicyStateError::Invalid)?;
+            if !fsl_eval::automaton::policy_plan_quiescence(timed, original_last)
+                .map_err(|error| self.policy_stop(error))?.map_err(RuleStop::NativeTimed)? {
+                return Ok(false);
+            }
+        }
+        self.history_reading(policy, &states, &stamps, true)
     }
 
     fn goal(&mut self, plan: &PlanView<'_>) -> Result<bool, RuleStop> {
@@ -2553,7 +2618,11 @@ impl<'a, T: PlanTerms<'a>> PlanRules for CheckedPlanReader<'a, T> {
     #[implements("FR-1011-AC-2", "FSpec-FR-803-AC-3")]
     fn begin_replay(&mut self) {
         self.policy_letters = Vec::new();
+        let before = ModelSystem::plan_evaluation_epoch(self.system);
         self.system.begin_plan_replay(self.limits);
+        if ModelSystem::plan_evaluation_epoch(self.system) != before {
+            self.timed_policies = None;
+        }
     }
 }
 

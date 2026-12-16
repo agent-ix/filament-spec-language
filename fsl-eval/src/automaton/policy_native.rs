@@ -202,29 +202,51 @@ pub fn plan_clock_bound(
     start: usize,
     bound: &Rational,
 ) -> Result<(usize, usize, Integer), PolicyStateError> {
+    let value = fund_plan_matrix(system, |admission, cancel| {
+        let value = scaled_clock_integer(admission, cancel, scale, bound)?;
+        if position <= cut && start <= cut {
+            return Ok::<_, PolicyStateError>(value);
+        }
+        let time = Integer::from(position.saturating_sub(cut) as u64);
+        let origin = Integer::from(start.saturating_sub(cut) as u64);
+        let difference = time.sub_reserved(&origin, admission)
+            .map_err(integer_operation_error)?;
+        let adjustment = difference.mul_reserved(scale, admission)
+            .map_err(integer_operation_error)?;
+        let value = value.sub_reserved(&adjustment, admission)
+            .map_err(integer_operation_error)?;
+        admission.integer(&value)?;
+        Ok(value)
+    })??;
+    Ok((position.min(cut), start.min(cut), value))
+}
+
+fn scaled_clock_integer(
+    admission: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+    scale: &Integer,
+    bound: &Rational,
+) -> Result<Integer, PolicyStateError> {
+    cancel.poll();
+    if let Some(cause) = cancel.tripped() {
+        return Err(PolicyStateError::Cancelled(cause));
+    }
     let Some(denominator) = filament_exact::NonZeroInteger::try_from(bound.denominator()).ok()
     else {
         return Err(PolicyStateError::Invalid);
     };
-    fund_plan_matrix(system, |admission, _| {
-        admission.integer(scale)?;
-        admission.integer(bound.numerator())?;
-        admission.integer(bound.denominator())?;
-        admission.work(1)
-    })??;
-    let (factor, remainder) = scale.div_rem_truncating(denominator);
+    admission.integer(scale)?;
+    admission.integer(bound.numerator())?;
+    admission.integer(bound.denominator())?;
+    let (factor, remainder) = scale.div_mod_floor_reserved(denominator, admission)
+        .map_err(integer_operation_error)?;
     if !remainder.is_zero() {
         return Err(PolicyStateError::Invalid);
     }
-    let tail_position = Integer::from(position.saturating_sub(cut) as u64);
-    let tail_start = Integer::from(start.saturating_sub(cut) as u64);
-    // The dense idle tail advances one native time unit at each position.
-    let value = bound
-        .numerator()
-        .mul(&factor)
-        .sub(&tail_position.sub(&tail_start).mul(scale));
-    fund_plan_matrix(system, |admission, _| admission.integer(&value))??;
-    Ok((position.min(cut), start.min(cut), value))
+    let value = bound.numerator().mul_reserved(&factor, admission)
+        .map_err(integer_operation_error)?;
+    admission.integer(&value)?;
+    Ok(value)
 }
 
 /// Read the original tick operation and exact period on the plan session.
@@ -293,8 +315,8 @@ pub fn append_policy_state(
     Ok(())
 }
 
-/// The original history index, keyed by policy and full native state keys.
-pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>), usize)>;
+/// The original history index, keyed by policy, native state keys and actual stamps.
+pub type PolicyTraceIndex = Vec<((usize, Vec<Vec<u8>>, Vec<Rational>), usize)>;
 
 /// Retain an original history using its complete native state-key sequence.
 /// Index growth, compared bytes, insertion movement and the returned monitor
@@ -308,10 +330,14 @@ pub fn retain_policy_trace(
     system: &ModelSystem<'_>,
     policy: usize,
     prefix: Vec<ModelSimState>,
+    stamps: Vec<Rational>,
     traces: &mut Vec<Vec<ModelSimState>>,
     index: &mut PolicyTraceIndex,
     meter: &mut Meter,
 ) -> Result<Vec<u8>, PolicyStateError> {
+    if !stamps.is_empty() && stamps.len() != prefix.len() {
+        return Err(PolicyStateError::Invalid);
+    }
     let cancel = cancellation(system, meter);
     let budget = Budget::new(meter);
     let mut keys = Vec::new();
@@ -325,7 +351,7 @@ pub fn retain_policy_trace(
     let mut upper = index.len();
     while lower < upper {
         let middle = lower + (upper - lower) / 2;
-        let ((stored_policy, stored_keys), id) = &index[middle];
+        let ((stored_policy, stored_keys, stored_stamps), id) = &index[middle];
         budget.work(1)?;
         let mut order = stored_policy.cmp(&policy);
         if order == std::cmp::Ordering::Equal {
@@ -340,6 +366,20 @@ pub fn retain_policy_trace(
                 order = stored_keys.len().cmp(&keys.len());
             }
         }
+        if order.is_eq() && !(stored_stamps.is_empty() && stamps.is_empty()) {
+            for (left, right) in stored_stamps.iter().zip(&stamps) {
+                budget.work(1)?;
+                order = left.compare_with_funding(right, &mut |event| stamp_funding(&budget, &cancel, event))
+                    .map_err(stamp_native_failure)?;
+                if !order.is_eq() {
+                    break;
+                }
+            }
+            if order.is_eq() {
+                budget.work(1)?;
+                order = stored_stamps.len().cmp(&stamps.len());
+            }
+        }
         match order {
             std::cmp::Ordering::Equal => return monitor_bytes(*id, &budget),
             std::cmp::Ordering::Less => lower = middle + 1,
@@ -351,7 +391,7 @@ pub fn retain_policy_trace(
     budget.growth(traces, 1)?;
     budget.growth(index, 1)?;
     budget.work(index.len() - lower)?;
-    index.insert(lower, ((policy, keys), id));
+    index.insert(lower, ((policy, keys, stamps), id));
     traces.push(prefix);
     Ok(monitor)
 }
@@ -476,7 +516,11 @@ fn stamp_native_failure(
 /// # Errors
 /// Original accounting/cancellation or native capacity/allocation failure.
 #[implements("FR-1011-AC-2", "FR-1012-AC-19")]
-fn append_policy_stamp(
+/// Append an exact timestamp under the original evaluation allowance.
+///
+/// # Errors
+/// The original scalar, storage or cancellation failure.
+pub fn append_policy_stamp(
     system: &ModelSystem<'_>,
     stamps: &mut Vec<Rational>,
     elapsed: &Rational,
@@ -511,6 +555,93 @@ pub fn plan_stamps<'a>(
         append_policy_stamp(system, &mut stamps, delay, &mut meter)?;
     }
     Ok(stamps)
+}
+
+/// Copy the actual timestamps of a retained history using the original allowance.
+///
+/// # Errors
+/// The original session failure or an unknown history identity.
+pub fn copy_policy_stamps(
+    system: &ModelSystem<'_>,
+    policy: usize,
+    monitor: &[u8],
+    index: &PolicyTraceIndex,
+    meter: &mut Meter,
+) -> Result<Vec<Rational>, PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    budget.work(monitor.len())?;
+    let bytes = <[u8; 8]>::try_from(monitor).map_err(|_| PolicyStateError::Invalid)?;
+    let id = usize::try_from(u64::from_le_bytes(bytes))?;
+    for ((stored_policy, _, stamps), stored_id) in index {
+        budget.work(1)?;
+        if *stored_id != id {
+            continue;
+        }
+        if *stored_policy != policy {
+            return Err(PolicyStateError::Invalid);
+        }
+        let mut copied = Vec::new();
+        budget.growth(&mut copied, stamps.len())?;
+        for stamp in stamps {
+            copied.push(native(&budget, |admission| {
+                system.clone_rational_with_budget(stamp, system.identity_limits(), admission, &cancel)
+            })?);
+        }
+        return Ok(copied);
+    }
+    Err(PolicyStateError::Invalid)
+}
+
+/// Build an exact timed prefix or tick-stutter word funded by the original plan.
+///
+/// # Errors
+/// Trace validation or an original scalar, storage or cancellation failure.
+pub fn policy_tick_trace(
+    system: &ModelSystem<'_>,
+    stamps: &[Rational],
+    tail_period: Option<Rational>,
+    meter: &mut Meter,
+) -> Result<Result<crate::temporal::TimedTrace, crate::temporal::TemporalRefusal>, PolicyStateError> {
+    let cancel = cancellation(system, meter);
+    let budget = Budget::new(meter);
+    let mut owned = Vec::new();
+    budget.growth(&mut owned, stamps.len())?;
+    for stamp in stamps {
+        owned.push(native(&budget, |admission| {
+            system.clone_rational_with_budget(stamp, system.identity_limits(), admission, &cancel)
+        })?);
+    }
+    let mut before = |event| stamp_funding(&budget, &cancel, event);
+    let result = match tail_period {
+        Some(period) => {
+            let start = u64::try_from(stamps.len().saturating_sub(1))?;
+            crate::temporal::TimedTrace::lasso_with_funding(owned, start, period, &mut before)
+        }
+        None => crate::temporal::TimedTrace::new_with_funding(owned, &mut before),
+    };
+    result.map_err(stamp_native_failure)
+}
+
+/// Read the original final state's idle admission under the original allowance.
+///
+/// # Errors
+/// Original native predicate or session funding failure.
+pub fn policy_plan_quiescence(
+    timed: &crate::simulation::model::TimedSystem<'_, '_>,
+    state: &ModelSimState,
+) -> Result<Result<bool, crate::simulation::model::TimedStop>, PolicyStateError> {
+    let stopped = std::cell::RefCell::new(None);
+    let mut admission = SystemAdmission::new(timed.system(), &stopped)?;
+    let cancel = {
+        let meter = timed.system().evaluation_meter();
+        cancellation(timed.system(), &meter)
+    };
+    let result = timed.is_quiescent_with_budget(state, timed.system().identity_limits(), &mut admission, &cancel);
+    if let Some(original) = stopped.borrow_mut().take() {
+        return Err(original);
+    }
+    result.map_err(PolicyStateError::NativeKey)
 }
 
 /// Compare complete native state identities on the original plan session.
@@ -612,6 +743,11 @@ impl Reservation for SystemAdmission<'_, '_> {
         }
         self.with_original(|original| original.reserve(bytes))
     }
+
+    #[implements("FR-1012-AC-19")]
+    fn mechanical_work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+        IntegerDecimalBudget::work(self, units)
+    }
 }
 impl IntegerDecimalBudget for SystemAdmission<'_, '_> {
     #[implements("FR-1012-AC-19")]
@@ -651,17 +787,8 @@ pub fn plan_clock_scale<'goal>(
     let system = timed.system();
     let mut scale = Integer::one();
     let mut include = |bound: &Rational| -> Result<(), PolicyStateError> {
-        let denominator = bound.denominator();
-        let common = scale.gcd(denominator);
-        let Ok(divisor) = filament_exact::NonZeroInteger::try_from(&common) else {
-            return Err(PolicyStateError::Invalid);
-        };
-        scale = scale.exact_div(divisor).mul(denominator);
-        fund_plan_matrix(system, |admission, _| {
-            admission.work(1)?;
-            admission.integer(&scale)
-        })?
-        .map_err(PolicyStateError::from)
+        scale = include_clock_denominator(system, &scale, bound.denominator())?;
+        Ok(())
     };
     let mut parts = Vec::new();
     for guard in timed.model().guards() {
@@ -699,4 +826,42 @@ pub fn plan_clock_scale<'goal>(
         include(bound)?;
     }
     Ok(scale)
+}
+fn integer_operation_error(original: filament_exact::IntegerReserveError) -> PolicyStateError {
+    match original {
+        filament_exact::IntegerReserveError::Denied => PolicyStateError::Invalid,
+        filament_exact::IntegerReserveError::Allocation { requested } => {
+            PolicyStateError::NativeCopy(filament_exact::IdentityCopyError::Allocation {
+                requested,
+            })
+        }
+    }
+}
+
+fn include_clock_denominator(
+    system: &ModelSystem<'_>,
+    scale: &Integer,
+    denominator: &Integer,
+) -> Result<Integer, PolicyStateError> {
+    fund_plan_matrix(system, |admission, cancel| {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(PolicyStateError::Cancelled(cause));
+        }
+        admission.integer(scale)?;
+        admission.integer(denominator)?;
+        let gcd = scale
+            .gcd_reserved(denominator, admission)
+            .map_err(integer_operation_error)?;
+        let divisor = filament_exact::NonZeroInteger::try_from(&gcd)
+            .map_err(|_| PolicyStateError::Invalid)?;
+        let reduced = scale
+            .exact_div_reserved(divisor, admission)
+            .map_err(integer_operation_error)?;
+        let common = reduced
+            .mul_reserved(denominator, admission)
+            .map_err(integer_operation_error)?;
+        admission.integer(&common)?;
+        Ok(common)
+    })?
 }
