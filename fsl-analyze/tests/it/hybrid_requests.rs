@@ -1341,14 +1341,13 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
         .find(|(_, occurrences)| occurrences.as_array().is_some_and(|occurrences| occurrences.len() == 2))
         .unwrap_or_else(|| panic!("expected an interned transition with two authored uses: {transitions:?}"))
         .0.clone();
-    let authored_sites: Vec<_> = unit.match_indices(undefined).map(|(start, _)| start as u64).collect();
-    let matching_sites: Vec<_> = wire["source_map"].as_array().unwrap().iter()
-        .filter(|row| row["regions"][0]["start"].as_u64().is_some_and(|start| authored_sites.contains(&start)))
-        .map(|row| (row["node_id"].clone(), row["role"].clone(), row["ordinal"].clone())).collect();
+    let graph = fsl_package_base::wire_id::WireGraph::of_package_value(&wire).unwrap();
+    let transition = graph.key_of_value(&transition).unwrap();
     let rows: Vec<_> = wire["source_map"].as_array_mut().unwrap().iter_mut()
-        .filter(|row| row["node_id"] == transition && row["role"] == "expression").collect();
+        .filter(|row| row["role"] == "expression" && graph.key_of_value(&row["node_id"])
+            .is_ok_and(|key| key == transition)).collect();
     let [first, second] = rows.try_into().unwrap_or_else(|rows: Vec<_>| {
-        panic!("expected two authored transition rows for {transition}: {rows:?}; same regions {matching_sites:?}")
+        panic!("expected two authored transition rows: {rows:?}")
     });
     let region = first["regions"][0].clone();
     assert_ne!(second["regions"][0], region);
