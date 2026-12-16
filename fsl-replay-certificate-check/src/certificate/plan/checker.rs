@@ -1178,7 +1178,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
         };
 
         with_system(
-            "pre CanAdd using v on M::Counter::inc { self.value + 4095 > self.value }\n",
+            "pre CanAdd using v on M::Counter::inc { not (self.value + 4095 = 4095) }\n",
             |system, initial| {
                 let scalar = ScalarLimits {
                     integer_bits: 12,
