@@ -289,6 +289,9 @@ fn actual_settlement_inventory_keeps_all_required_decision_functions() {
         "fsl_replay_settle::model_check::hyper_settle::settle_hyper_check_with",
         "fsl_replay_settle::settle::contract_check::settle_contract_outcome",
         "fsl_replay_settle::model_check::existential_settle::settle_closed",
+        "fsl_replay_settle::settle::protocol_analysis::settle_protocol_projection",
+        "fsl_replay_settle::settle::protocol_analysis::settle_protocol_realizability",
+        "fsl_replay_settle::settle::protocol_analysis::settle_recording_native",
     ] {
         assert!(
             data::FSL.settlement_decisions.contains(&required),
