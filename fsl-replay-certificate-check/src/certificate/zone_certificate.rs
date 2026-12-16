@@ -158,6 +158,8 @@ use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 #[cfg(test)]
 mod byte_pin_tests;
 #[cfg(test)]
+mod divergence_work_tests;
+#[cfg(test)]
 mod join_supply_tests;
 #[cfg(test)]
 mod obligation_tests;
@@ -1570,8 +1572,10 @@ fn check_zone_certificate_with_time_source<O: Clone + Eq + ZoneObligation>(
         refinement_failures: BTreeMap::new(),
         read: Cell::new(0),
         max_edges: limits.max_certificate_edges,
-        work: Cell::new(0),
-        max_work: limits.max_check_work,
+        work: LivenessWork {
+            used: Cell::new(0),
+            limit: limits.max_check_work,
+        },
         max_automaton_states: limits.max_automaton_states,
     };
     match checker.verify(limits, decision) {
@@ -1871,14 +1875,52 @@ struct Checker<'c, 'a, O> {
     /// divergence cycle again at each round of its repetition check.
     read: Cell<u64>,
     max_edges: u64,
-    work: Cell<u64>,
-    max_work: u64,
+    work: LivenessWork,
     max_automaton_states: u64,
 }
 
 struct StateGraphClaim<'a> {
     claim: &'a CheckedStateGraphClaim,
     over: Option<&'a filament_exact::ObjectReference>,
+}
+
+struct LivenessWork {
+    used: Cell<u64>,
+    limit: u64,
+}
+
+impl LivenessWork {
+    fn charge<O>(&self, count: u64, cancel: &Cancel) -> Step<(), O> {
+        poll_checker_cancel(cancel)?;
+        let Some(work) = self
+            .used
+            .get()
+            .checked_add(count)
+            .filter(|&work| work <= self.limit)
+        else {
+            return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::ZoneMaxCheckWork,
+                    value: self.limit,
+                    required: None,
+                },
+            )));
+        };
+        self.used.set(work);
+        Ok(())
+    }
+}
+
+fn poll_checker_cancel<O>(cancel: &Cancel) -> Step<(), O> {
+    if cancel.poll() {
+        let Some(source) = cancel.cause() else {
+            return Err(fault(CheckerFault::CancellationWithoutCause));
+        };
+        return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
+            IncompleteCause::Cancelled { source },
+        )));
+    }
+    Ok(())
 }
 
 impl<O> Checker<'_, '_, O> {
@@ -1998,40 +2040,15 @@ impl<O> Checker<'_, '_, O> {
     }
 
     /// Charge actual liveness certificate work separately from edge reads.
-    #[implements("FR-239-AC-9")]
     fn charge_live_work(&self, count: u64) -> Step<(), O> {
         if self.live.is_none() {
             return Ok(());
         }
-        self.poll()?;
-        let Some(work) = self
-            .work
-            .get()
-            .checked_add(count)
-            .filter(|&work| work <= self.max_work)
-        else {
-            return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::LimitReached {
-                    limit: ModelCheckLimit::ZoneMaxCheckWork,
-                    value: self.max_work,
-                    required: None,
-                },
-            )));
-        };
-        self.work.set(work);
-        Ok(())
+        self.work.charge(count, self.cancel)
     }
 
     fn poll(&self) -> Step<(), O> {
-        if self.cancel.poll() {
-            let Some(source) = self.cancel.cause() else {
-                return Err(fault(CheckerFault::CancellationWithoutCause));
-            };
-            return Err(Halt::Verdict(ZoneCertificateVerdict::Stopped(
-                IncompleteCause::Cancelled { source },
-            )));
-        }
-        Ok(())
+        poll_checker_cancel(self.cancel)
     }
 
     /// `max_certificate_edges` and `max_certificate_bytes`, before any
@@ -4377,8 +4394,15 @@ impl<O> Checker<'_, '_, O> {
     #[implements("FR-245-AC-5")]
     fn divergent(&self) -> Step<Vec<bool>, O> {
         let count = self.certificate.nodes.len();
-        let mut edges: Vec<Vec<usize>> = vec![Vec::new(); count];
-        let mut into: Vec<Vec<usize>> = vec![Vec::new(); count];
+        let mut edges = Vec::with_capacity(count);
+        let mut into = Vec::with_capacity(count);
+        let mut within = Vec::with_capacity(count);
+        for state in &self.states {
+            self.charge_live_work(1)?;
+            edges.push(Vec::new());
+            into.push(Vec::new());
+            within.push(state.is_some());
+        }
         for (index, edge) in self.certificate.edges.iter().enumerate() {
             self.charge_live_work(1)?;
             if self.covers[index].is_some() {
@@ -4389,7 +4413,6 @@ impl<O> Checker<'_, '_, O> {
                 into[edge.to].push(edge.from);
             }
         }
-        let within: Vec<bool> = self.states.iter().map(Option::is_some).collect();
         let found = crate::certificate::scc::ordered_components(
             &edges,
             &into,
@@ -4403,37 +4426,60 @@ impl<O> Checker<'_, '_, O> {
             },
             || fault(CheckerFault::Graph),
         )?;
-        let mut divergent = vec![false; count];
-        for (node, divergent) in divergent.iter_mut().enumerate() {
+        let mut divergent = Vec::with_capacity(count);
+        for (node, &reached) in within.iter().enumerate() {
             self.charge_live_work(1)?;
-            *divergent = self.states[node].is_some() && self.idles(node)?;
+            divergent.push(reached && self.idles(node)?);
         }
         for component in &found {
-            let has_edge = component.len() > 1
-                || component
-                    .first()
-                    .is_some_and(|&node| edges[node].contains(&node));
+            self.charge_live_work(1)?;
+            let mut has_edge = component.len() > 1;
+            if let [node] = component.as_slice() {
+                for &target in &edges[*node] {
+                    self.charge_live_work(1)?;
+                    if target == *node {
+                        has_edge = true;
+                        break;
+                    }
+                }
+            }
             if !has_edge {
                 continue;
             }
             self.poll()?;
-            let members: BTreeSet<usize> = component.iter().copied().collect();
-            let inside: Vec<usize> = members
-                .iter()
-                .flat_map(|&node| self.leaving[node].iter().copied())
-                .filter(|&index| {
-                    self.covers[index].is_some()
+            let mut members = BTreeSet::new();
+            for &member in component {
+                self.charge_live_work(1)?;
+                members.insert(member);
+            }
+            let mut inside = Vec::new();
+            for &member in &members {
+                self.charge_live_work(1)?;
+                for &index in &self.leaving[member] {
+                    self.charge_live_work(1)?;
+                    if self.covers[index].is_some()
                         && members.contains(&self.certificate.edges[index].to)
-                })
-                .collect();
+                    {
+                        inside.push(index);
+                    }
+                }
+            }
             if !self.zeno(&members, &inside)? {
                 for &member in &members {
+                    self.charge_live_work(1)?;
                     divergent[member] = true;
                 }
             }
         }
-        let mut queue: Vec<usize> = (0..count).filter(|&node| divergent[node]).collect();
+        let mut queue = Vec::new();
+        for (node, &marked) in divergent.iter().enumerate() {
+            self.charge_live_work(1)?;
+            if marked {
+                queue.push(node);
+            }
+        }
         while let Some(node) = queue.pop() {
+            self.charge_live_work(1)?;
             for &from in &into[node] {
                 self.charge_live_work(1)?;
                 if !divergent[from] {
@@ -4450,12 +4496,19 @@ impl<O> Checker<'_, '_, O> {
     /// enables no step, whose stutter ticks (FR-231).
     fn idles(&self, node: usize) -> Step<bool, O> {
         let state = self.state(node)?;
-        Ok(match self.timed.tick_period() {
-            Some(_) => self.successors[node].as_ref().is_none_or(|successors| {
-                successors.iter().all(|successor| successor.step.is_none())
-            }),
-            None => self.timed.is_quiescent(state).or_else(undecided)? && self.elapses(state)?,
-        })
+        self.charge_live_work(1)?;
+        if self.timed.tick_period().is_none() {
+            return Ok(self.timed.is_quiescent(state).or_else(undecided)? && self.elapses(state)?);
+        }
+        if let Some(successors) = &self.successors[node] {
+            for successor in successors {
+                self.charge_live_work(1)?;
+                if successor.step.is_some() {
+                    return Ok(false);
+                }
+            }
+        }
+        Ok(true)
     }
 
     /// Whether an edge lets time advance under a tick source: a tick step,
@@ -4478,48 +4531,36 @@ impl<O> Checker<'_, '_, O> {
     fn zeno(&self, members: &BTreeSet<usize>, edges: &[usize]) -> Step<bool, O> {
         if self.timed.tick_period().is_some() {
             for &index in edges {
+                self.charge_live_work(1)?;
                 if self.ticks(index)? {
                     return Ok(false);
                 }
             }
             return Ok(true);
         }
-        let mut urgent = true;
-        let mut bounded: Option<BTreeSet<usize>> = None;
-        for &member in members {
-            let state = self.state(member)?;
-            urgent &= !self.elapses(state)?;
-            let here: BTreeSet<usize> = self
-                .invariants(state)?
-                .iter()
-                .filter(|bound| {
-                    matches!(
-                        bound.op(),
-                        ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
-                    )
-                })
-                .map(PlaceConstraint::place)
-                .collect();
-            bounded = Some(match bounded {
-                None => here,
-                Some(earlier) => earlier.intersection(&here).copied().collect(),
-            });
-        }
-        if urgent {
-            return Ok(true);
-        }
-        let mut reset = BTreeSet::new();
-        for &index in edges {
-            if let Some(step) = &self.covered(index)?.step {
-                reset.extend(step.resets().iter().map(|(place, _)| *place));
-                reset.extend(
-                    step.carries()
-                        .iter()
-                        .filter_map(|(target, source)| (target != source).then_some(*target)),
-                );
-            }
-        }
-        Ok(bounded.is_some_and(|bounded| bounded.iter().any(|place| !reset.contains(place))))
+        dense_zeno(
+            members,
+            edges,
+            |member| {
+                let state = self.state(member)?;
+                Ok((self.elapses(state)?, self.invariants(state)?))
+            },
+            |index| {
+                Ok(self
+                    .covered(index)?
+                    .step
+                    .as_ref()
+                    .into_iter()
+                    .flat_map(|step| {
+                        step.resets().iter().map(|&(place, _)| Some(place)).chain(
+                            step.carries()
+                                .iter()
+                                .map(|&(target, source)| (target != source).then_some(target)),
+                        )
+                    }))
+            },
+            || self.charge_live_work(1),
+        )
     }
 
     fn predicate_values(
@@ -4887,6 +4928,67 @@ impl<O> Checker<'_, '_, O> {
         }
         Ok(true)
     }
+}
+
+/// A dense component is Zeno if every member is urgent, or if a clock has
+/// an upper bound in every member and no internal edge assigns it.
+fn dense_zeno<O, I: IntoIterator<Item = Option<usize>>>(
+    members: &BTreeSet<usize>,
+    edges: &[usize],
+    clocks_at: impl Fn(usize) -> Step<(bool, Vec<PlaceConstraint>), O>,
+    assignments: impl Fn(usize) -> Step<I, O>,
+    work: impl Fn() -> Step<(), O>,
+) -> Step<bool, O> {
+    let mut urgent = true;
+    let mut bounded: Option<BTreeSet<usize>> = None;
+    for &member in members {
+        work()?;
+        let (elapses, constraints) = clocks_at(member)?;
+        urgent &= !elapses;
+        let mut here = BTreeSet::new();
+        for bound in constraints {
+            work()?;
+            if matches!(
+                bound.op(),
+                ClockOp::Less | ClockOp::LessOrEqual | ClockOp::Equal
+            ) {
+                here.insert(bound.place());
+            }
+        }
+        bounded = Some(match bounded {
+            None => here,
+            Some(earlier) => {
+                let mut common = BTreeSet::new();
+                for place in earlier {
+                    work()?;
+                    if here.contains(&place) {
+                        common.insert(place);
+                    }
+                }
+                common
+            }
+        });
+    }
+    if urgent {
+        return Ok(true);
+    }
+    let mut assigned = BTreeSet::new();
+    for &index in edges {
+        work()?;
+        for place in assignments(index)? {
+            work()?;
+            if let Some(place) = place {
+                assigned.insert(place);
+            }
+        }
+    }
+    for place in bounded.into_iter().flatten() {
+        work()?;
+        if !assigned.contains(&place) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 /// `zone` intersected with `other`, cell by cell.

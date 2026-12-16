@@ -501,7 +501,6 @@ fn padding_edges_are_charged_against_the_edge_limit() {
 /// The independent checker exhausts its own work counter on a genuine
 /// liveness product, even with edge and byte capacity. The same work
 /// operation must report a deadline if the original request is cancelled.
-#[trace("FR-239-AC-9", "FR-245-AC-2", "FR-255-AC-49")]
 #[test]
 fn the_liveness_checker_enforces_its_own_work_limit() {
     use std::sync::atomic::{AtomicUsize, Ordering};
