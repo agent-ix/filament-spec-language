@@ -56,8 +56,11 @@ mod host_allocation_tests {
             assert_eq!(refusal.cause(), None);
             assert_eq!(refusal.pointer(), "/package");
             let message = refusal.to_string();
-            assert!(message.contains(stage_name));
-            assert!(message.contains(&format!("{requested} bytes")));
+            let expected_stage_context = format!("{stage_name}: requested {requested} bytes");
+            assert!(
+                message.contains(&expected_stage_context),
+                "expected stage and request context {expected_stage_context:?} in {message:?}"
+            );
             assert_eq!(
                 crate::ReplayRefusal::Package(refusal).pointer(),
                 None,
