@@ -3718,11 +3718,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             || Resolution::Settled(invalid_kind(index, Some(name), "inapplicable-kind"));
         let source = match kind {
             ItemKind::DeadlockFreedom if !model_opts_out(self.package, name)? => None,
-            ItemKind::TimeLockFreedom => match self
-                .input
-                .ok_or(AnalyzeDocumentError::Fault)?
-                .prepared_timed_source(name)
-                .map_err(input_refusal)?
+            ItemKind::TimeLockFreedom => match PackageModelInput::prepared_timed_source(
+                self.input.ok_or(AnalyzeDocumentError::Fault)?,
+                name,
+            )
+            .map_err(input_refusal)?
             {
                 PreparedTimedSource::Available(source) => Some(source),
                 PreparedTimedSource::Untimed => return Ok(inapplicable()),
