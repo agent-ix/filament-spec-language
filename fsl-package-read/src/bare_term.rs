@@ -50,12 +50,15 @@ use crate::reader_protocol_projection::{
 
 #[path = "bare_term_aggregate.rs"]
 mod aggregate;
+mod clause_inventory;
 mod declaration;
 pub(crate) use declaration::{declaration_index, declaration_index_with};
 mod frame;
 
 mod imported;
 pub use imported::{BareImportedOperationClause, ImportedClauseFailure};
+mod process;
+mod transition;
 
 #[path = "bare_term/interval_conversion.rs"]
 mod interval_conversion;
@@ -1539,20 +1542,49 @@ impl BarePackage<'_> {
     pub fn state_clause_declarations(
         &self,
     ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
+        self.read_state_clause_declarations(None)
+    }
+
+    fn read_state_clause_declarations(
+        &self,
+        prepared: Option<(
+            process::PreparedStateClauseTypes<'_>,
+            Vec<clause_inventory::ClauseRow<'_>>,
+        )>,
+    ) -> Result<Vec<BareStateClauseDeclaration>, BareSelectionFailure> {
         use filament_checked::model::observation::Observation;
         use filament_contract_model::{CheckedOperationMember, StateClauseKind};
         let package = self.package();
         let (_supply, identities) = self.witness()?;
-        let source_objects = self
-            .source_object_effective_ids()
-            .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?;
-        let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
-        let nodes: BTreeMap<&CheckedNodeId, &CheckedSemanticNodeV2> = package
-            .resolved_graph()
-            .nodes
-            .iter()
-            .map(|node| (&node.node_id, node))
-            .collect();
+        let (prepared, prepared_rows) = match prepared {
+            Some((types, rows)) => (Some(types), Some(rows)),
+            None => (None, None),
+        };
+        let source_objects = match &prepared {
+            Some(prepared) => std::borrow::Cow::Borrowed(prepared.source_objects),
+            None => std::borrow::Cow::Owned(
+                self.source_object_effective_ids()
+                    .map_err(|_| fault("source-object-rows-have-declaring-unit-identities"))?,
+            ),
+        };
+        let graph = match &prepared {
+            Some(prepared) => std::borrow::Cow::Borrowed(prepared.graph),
+            None => std::borrow::Cow::Owned(
+                wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?,
+            ),
+        };
+        let native = prepared.as_ref().map(|prepared| prepared.native);
+        let nodes = native.is_none().then(|| {
+            package.resolved_graph().nodes.iter()
+                .map(|node| (&node.node_id, node))
+                .collect::<BTreeMap<_, _>>()
+        });
+        let types = prepared.map(|prepared| self.prepared_clause_types(prepared, identities, &source_objects));
+        let read_node = |id: &CheckedNodeId| match (native, &types) {
+            (Some(native), Some(types)) => native.node(package, id)
+                .map_err(|error| self.clause_type_failure(types, id, error)),
+            _ => Ok(nodes.as_ref().and_then(|nodes| nodes.get(id).copied())),
+        };
         let object = |node: &CheckedNodeId| {
             identities
                 .declaration_rows()
@@ -1565,49 +1597,77 @@ impl BarePackage<'_> {
                 })
                 .or_else(|| source_objects.get(node).cloned())
         };
-        let all = package.claim_names().unwrap_or_default();
-        // Each declaration once, at its claim row on its own node: a derived
-        // conjunction's rows name declarations whose own node is elsewhere
-        // (FSpec FR-322 "Rows of one declaration").
-        let mut rows: Vec<&filament_contract_model::ClaimNameRow> = all
-            .iter()
-            .filter(|row| {
-                nodes.get(&row.declaration).is_some_and(|node| {
-                    package.node_kind(&node.node_id)
-                        == Some(CheckedNodeKind::State(StateForm::StateClause))
-                })
-            })
-            .filter(|row| {
+        let rows = if let Some(rows) = prepared_rows {
+            rows
+        } else {
+            let all = package.claim_names().unwrap_or_default();
+            let mut rows = Vec::new();
+            for (at, row) in all.iter().enumerate() {
+                let Some(node) = read_node(&row.declaration)? else {
+                    continue;
+                };
+                if package.node_kind(&node.node_id)
+                    != Some(CheckedNodeKind::State(StateForm::StateClause))
+                {
+                    continue;
+                }
                 let path = row
                     .qualified_name
                     .iter()
                     .map(AsRef::as_ref)
                     .collect::<Vec<&str>>()
                     .join("::");
-                crate::analysis_view::own_claim_row(all, &path).is_some_and(|own| {
+                if crate::analysis_view::own_claim_row(all, &path).is_some_and(|own| {
                     own.declaration == row.declaration && own.occurrence == row.occurrence
-                })
-            })
-            .collect();
-        rows.sort_by(|left, right| {
-            let at = |row: &filament_contract_model::ClaimNameRow| {
-                (
-                    row.declaration_region.source.authority.clone(),
-                    row.declaration_region.source.identity.clone(),
-                    row.declaration_region.start,
-                )
+                }) {
+                    rows.push((at, row));
+                }
+            }
+            rows.sort_by(|(_, left), (_, right)| {
+                let left = &left.declaration_region;
+                let right = &right.declaration_region;
+                (&left.source.authority, &left.source.identity, left.start)
+                    .cmp(&(&right.source.authority, &right.source.identity, right.start))
+            });
+            rows
+        };
+        let mut declarations = if native.is_some() {
+            Vec::new()
+        } else {
+            Vec::with_capacity(rows.len())
+        };
+        for (_, row) in rows {
+            let copy_text = |value: &str| match (native, &types) {
+                (Some(native), Some(types)) => native
+                    .text(value)
+                    .map_err(|error| self.clause_type_failure(types, &row.declaration, error)),
+                _ => Ok(value.to_owned()),
             };
-            at(left).cmp(&at(right))
-        });
-        let mut declarations = Vec::with_capacity(rows.len());
-        for row in rows {
-            let node = nodes
-                .get(&row.declaration)
-                .copied()
+            if let (Some(native), Some(types)) = (native, &types) {
+                let additional = native
+                    .growth(
+                        declarations.len(),
+                        declarations.capacity(),
+                        std::mem::size_of::<BareStateClauseDeclaration>(),
+                    )
+                    .map_err(|error| self.clause_type_failure(types, &row.declaration, error))?;
+                if additional != 0 {
+                    native
+                        .allocation(declarations.try_reserve_exact(additional))
+                        .map_err(|error| self.clause_type_failure(types, &row.declaration, error))?;
+                }
+            }
+            let name = copy_text(&row.name)?;
+            let role = filament_exact::Role::new(copy_text("claim")?);
+            let node = read_node(&row.declaration)?
                 .ok_or_else(|| fault("bare-claim-row-names-a-node"))?;
-            let key = graph
-                .key(&node.node_id)
-                .map_err(|_| fault("bare-package-has-structural-keys"))?;
+            let key = if let (Some(native), Some(types)) = (native, &types) {
+                native.key(&graph, &node.node_id)
+                    .map_err(|error| self.clause_type_failure(types, &node.node_id, error))?
+            } else {
+                graph.key(&node.node_id)
+                    .map_err(|_| fault("bare-package-has-structural-keys"))?
+            };
             let malformed =
                 || BareSelectionFailure::from(SlotSelectionFailure::MalformedNode(key.clone()));
             let CheckedTerm::Application {
@@ -1636,36 +1696,45 @@ impl BarePackage<'_> {
                 return Err(malformed());
             };
             // `self` is typed `Reference<T>`; its type projection names `T`.
-            let context_type = self.protocol_parameter_type_in(receiver, &source_objects)?;
+            let context_type = match &types {
+                Some(types) => self.prepared_clause_receiver(types, receiver)?,
+                None => self.protocol_parameter_type_in(receiver, &source_objects)?,
+            };
             let filament_exact::ValueType::Reference(context) = &context_type else {
                 return Err(malformed());
             };
-            let anchor = nodes.get(anchor).copied().ok_or_else(malformed)?;
+            let context = match (native, &types) {
+                (Some(native), Some(types)) => native
+                    .copy_effective(context)
+                    .map_err(|error| self.clause_type_failure(types, &row.declaration, error))?,
+                _ => context.clone(),
+            };
+            let anchor = read_node(anchor)?.ok_or_else(malformed)?;
             let operation = if package.node_kind(&anchor.node_id)
                 == Some(CheckedNodeKind::State(StateForm::OperationAnchor))
             {
-                let declaring = anchor_member(&anchor.body, "context")
+                let target = anchor_member(&anchor.body, "context")
                     .and_then(crate::protocol_view::reference)
-                    .and_then(object)
                     .ok_or_else(malformed)?;
+                let declaring = match &types {
+                    Some(types) => self.prepared_clause_process(types, target)?,
+                    None => object(target),
+                }.ok_or_else(malformed)?;
                 let operation = anchor_member(&anchor.body, "operation")
                     .and_then(text)
                     .ok_or_else(malformed)?;
                 Some(BareFrameOperation {
                     declaring,
-                    operation: operation.to_owned(),
+                    operation: copy_text(operation)?,
                 })
             } else {
                 None
             };
             declarations.push(BareStateClauseDeclaration {
-                name: row.name.as_ref().to_owned(),
+                name,
                 identity: key,
-                claim: filament_exact::Origin::new(
-                    filament_exact::Role::new("claim"),
-                    row.occurrence.ordinal,
-                ),
-                context: context.clone(),
+                claim: filament_exact::Origin::new(role, row.occurrence.ordinal),
+                context,
                 operation,
                 observation,
                 invariant: matches!(kind, StateClauseKind::Invariant),
@@ -1795,15 +1864,12 @@ impl<'p> BarePackage<'p> {
         graph: &crate::wire_id::WireGraph,
         admission: &SlotAdmission<'_>,
         make_walker: impl FnOnce() -> Result<BareWalker<'view>, BareProtocolPreparationError>,
-        mut validate: impl FnMut(
+        validate: impl FnMut(
             &mut ReaderProtocolProjection,
             &NodeKey,
             &CheckedNodeId,
         ) -> Result<(), SlotFailure>,
     ) -> Result<BareStateClause, SlotFailure> {
-        use filament_checked::model::observation::Observation;
-        use filament_contract_model::StateClauseKind;
-
         let package = self.package();
         let mut found = None;
         for node in &package.resolved_graph().nodes {
@@ -1829,6 +1895,47 @@ impl<'p> BarePackage<'p> {
                 return Err(SlotSelectionFailure::MissingNode(admission.key_copy(clause)?).into());
             }
         };
+        self.project_state_clause_node_using(
+            node, clause, name, graph, admission, None,
+            || {
+                let walker = admission.map_projection_result(make_walker())?.with_populations(self);
+                Ok(move |root: &NodeKey, keys: &[NodeKey], owner| match admission.0 {
+                    Some(caller) => admission.map_projection_result(
+                        walker.project_term_with(root, keys, 0, owner, caller),
+                    ),
+                    None => walker.project_term(root, keys, owner)
+                        .map_err(|original| SlotFailure::Selection(walk_failure(original))),
+                })
+            },
+            validate,
+        )
+    }
+
+    fn project_state_clause_node_using<P>(
+        &self,
+        node: &CheckedSemanticNodeV2,
+        clause: &NodeKey,
+        name: &str,
+        graph: &crate::wire_id::WireGraph,
+        admission: &SlotAdmission<'_>,
+        selected_claim: Option<(&filament_contract_model::CheckedOccurrence, usize)>,
+        prepare_project: impl FnOnce() -> Result<P, SlotFailure>,
+        mut validate: impl FnMut(
+            &mut ReaderProtocolProjection,
+            &NodeKey,
+            &CheckedNodeId,
+        ) -> Result<(), SlotFailure>,
+    ) -> Result<BareStateClause, SlotFailure>
+    where
+        P: FnOnce(
+            &NodeKey,
+            &[NodeKey],
+            filament_semantic_value::location::ExpressionOwner,
+        ) -> Result<ReaderProtocolProjection, SlotFailure>,
+    {
+        use filament_checked::model::observation::Observation;
+        use filament_contract_model::StateClauseKind;
+        let package = self.package();
         let malformed = || -> SlotFailure {
             match admission.key_copy(clause) {
                 Ok(key) => SlotSelectionFailure::MalformedNode(key).into(),
@@ -1878,22 +1985,21 @@ impl<'p> BarePackage<'p> {
             };
             admission.push(&mut keys, key)?;
         }
-        let index = match admission.0 {
-            Some(caller) => caller.declaration_index(
+        let index = match (selected_claim, admission.0) {
+            (Some((_, index)), _) => Some(index),
+            (None, Some(caller)) => caller.declaration_index(
                 package,
                 &node.node_id,
                 filament_contract_model::StateForm::StateClause.as_wire(),
             )?,
-            None => declaration_index(
+            (None, None) => declaration_index(
                 package,
                 &node.node_id,
                 filament_contract_model::StateForm::StateClause.as_wire(),
             ).map_err(|_| fault("original-state-clause-declaration-index-fits"))?,
         }
         .ok_or_else(malformed)?;
-        let walker = admission
-            .map_projection_result(make_walker())?
-            .with_populations(self);
+        let project = prepare_project()?;
         let root = match admission.0 {
             Some(caller) => caller.key(graph, body)?,
             None => graph
@@ -1904,13 +2010,7 @@ impl<'p> BarePackage<'p> {
             clause: admission.text(name)?,
             index,
         };
-        let mut projection = match admission.0 {
-            Some(caller) => admission
-                .map_projection_result(walker.project_term_with(&root, &keys, 0, owner, caller))?,
-            None => walker
-                .project_term(&root, &keys, owner)
-                .map_err(|original| SlotFailure::Selection(walk_failure(original)))?,
-        };
+        let mut projection = project(&root, &keys, owner)?;
         validate(&mut projection, &root, &node.node_id)?;
         projection.bind_state_dispatch(package, &node.node_id, clause, name, admission)?;
         let mut population_bounds = Vec::new();
@@ -1919,8 +2019,13 @@ impl<'p> BarePackage<'p> {
             .map_err(|_| malformed())?
             .is_some();
         if !imported {
-            let mut occurrence = None;
-            for claim in package.claim_names().unwrap_or_default() {
+            let mut occurrence = selected_claim.map(|(occurrence, _)| occurrence);
+            let claims = if selected_claim.is_none() {
+                package.claim_names().unwrap_or_default()
+            } else {
+                &[]
+            };
+            for claim in claims {
                 admission.work(1)?;
                 let same = match admission.0 {
                     Some(caller) => caller.compare_ids(&claim.declaration, &node.node_id)?.is_eq(),

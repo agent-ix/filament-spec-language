@@ -1109,7 +1109,7 @@ pub(crate) struct Lowered {
         BTreeMap<(NodeKey, Location), super::ir::EqualityProducerIdentity>,
     /// Linked dispatch decisions paired with exact lowered call occurrences.
     pub(crate) dispatch_producer_decisions: BTreeMap<(NodeKey, Location), DispatchProducerDecision>,
-    pub(crate) clause_populations: BTreeMap<Location, (bool, Vec<super::ClausePopulationDraft>)>,
+    pub(super) clause_populations: BTreeMap<Location, super::ClausePopulationAuthority>,
 }
 
 impl Lowered {
@@ -1258,7 +1258,7 @@ pub(crate) struct Lowering<'a> {
         BTreeMap<(NodeKey, Location), super::ir::EqualityProducerIdentity>,
     /// Linked producer decisions retained by exact call occurrence.
     dispatch_producer_decisions: BTreeMap<(NodeKey, Location), DispatchProducerDecision>,
-    clause_populations: BTreeMap<Location, (bool, Vec<super::ClausePopulationDraft>)>,
+    clause_populations: BTreeMap<Location, super::ClausePopulationAuthority>,
     dispatch_tables: &'a [DispatchTable],
     /// Attempts and compensation nodes retained for clauses delayed until
     /// their required temporal clause keys are available.

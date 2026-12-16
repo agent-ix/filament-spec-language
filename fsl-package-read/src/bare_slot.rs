@@ -913,6 +913,7 @@ impl<'p> BarePackage<'p> {
             graph: &graph,
             projections: self.exact_type_projections(),
             source_object_ids,
+            process_model: None,
             preparation: None,
             native_preparation: None,
         };
@@ -1214,6 +1215,7 @@ impl<'p> BarePackage<'p> {
             graph,
             projections: self.exact_type_projections(),
             source_object_ids: None,
+            process_model: None,
             preparation: admission.0,
             native_preparation: None,
         };

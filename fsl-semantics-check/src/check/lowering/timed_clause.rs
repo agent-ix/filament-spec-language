@@ -968,10 +968,11 @@ impl Lowering<'_> {
     /// clocks of the timed model whose model node is `model_node`, located
     /// at the model's time declaration `location` (FSpec FR-322
     /// "Timed-model nodes"): exactly `model`, `path` and `resolved_path`,
-    /// each slot step's selector the `Integer` type node, and the place
-    /// self-typed. The places are kept for the `presence_read` and the
-    /// clauses that name them.
+    /// a map slot's selector names its key type and other slots name the
+    /// `Integer` type node. The place is self-typed, and retained for
+    /// `presence_read` and for clauses that name it.
     #[ix_trace_rs::string_edge]
+    #[implements("FR-230-AC-79")]
     pub(crate) fn clock_places(
         &mut self,
         clocks: &[ClockFieldDraft],

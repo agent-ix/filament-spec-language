@@ -17,6 +17,25 @@ use crate::value::OperationClause;
 #[path = "imported/frame_lookup.rs"]
 mod frame_lookup;
 
+#[implements("FR-1039-AC-19", "FR-940-AC-77")]
+pub(super) fn state_clauses(
+    package: &BarePackage<'_>,
+    model: &StateModel,
+    keys: &fsl_package_base::wire_id::WireGraph,
+    budget: Option<&mut NativeJoinBudget>,
+    cancel: &Cancel,
+) -> Result<Vec<fsl_package_read::BareStateClauseDeclaration>, PendingPackageForm> {
+    let mut preparation = InputPreparation::new(
+        budget,
+        cancel,
+        NativeJoinLocus {
+            source: NativeJoinLocusSource::Package,
+            form: "model-state-clause-declarations",
+        },
+    );
+    package.state_clause_declarations_in_model(model, keys, &mut preparation).map_err(package_form)
+}
+
 #[implements("FR-940-AC-85")]
 pub(super) fn prepare(
     package: &BarePackage<'_>,
@@ -39,7 +58,7 @@ pub(super) fn prepare(
         .map_err(package_form)
 }
 
-fn package_form(failure: ImportedClauseFailure) -> PendingPackageForm {
+pub(super) fn package_form(failure: ImportedClauseFailure) -> PendingPackageForm {
     match failure {
         ImportedClauseFailure::Preparation(stop) => stop.into(),
         ImportedClauseFailure::Selection(failure) => PendingPackageForm::World(Box::new(failure)),
@@ -77,7 +96,6 @@ pub struct PackageOperationFrame<'a> {
     frame: filament_exact::NodeKey,
     operation: &'a filament_checked::model::operation::OperationDeclaration,
     owner: &'a filament_checked::key::DeclarationKey,
-    owner_form: filament_contract_model::ModelForm,
 }
 
 impl PackageOperationFrame<'_> {
@@ -93,11 +111,6 @@ impl PackageOperationFrame<'_> {
     /// The original declaration that owns this frame and its imported clauses.
     pub fn owner(&self) -> &filament_checked::key::DeclarationKey {
         self.owner
-    }
-
-    /// The admitted kind of this frame's declaring model node.
-    pub fn owner_form(&self) -> filament_contract_model::ModelForm {
-        self.owner_form
     }
 
     /// Evaluate the resolved frame of the admitted invocation.
@@ -150,7 +163,7 @@ impl PackageModelInput<'_> {
         else {
             return Ok(None);
         };
-        let Some((node, owner_form)) = self
+        let Some(node) = self
             .package
             .operation_frame_node(owner, name, preparation)
             .map_err(package_form)?
@@ -163,7 +176,6 @@ impl PackageModelInput<'_> {
             .map_err(InputPreparationFailure::from)?;
         Ok(Some(PackageOperationFrame {
             owner,
-            owner_form,
             context,
             frame,
             operation,
