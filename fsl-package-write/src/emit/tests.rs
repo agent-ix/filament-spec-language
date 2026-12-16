@@ -2242,7 +2242,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::UnresolvedClaimReward { .. }) => {
                 panic!("emission emits every recorded reward a claim reads")
             }
-            Err(EmitRefusal::TimedModelWriterInvariant(_)) => Seen::TimedModelWriterInvariant,
+            Err(EmitRefusal::TimedModelWriterInvariant(_) | EmitRefusal::DuplicateTimedRoot { .. }) => {
+                Seen::TimedModelWriterInvariant
+            }
             Err(EmitRefusal::MonitorPlanInvariant(_)) => Seen::MonitorPlanInvariant,
             Err(EmitRefusal::RequirementRowCarry(_)) => {
                 panic!(
