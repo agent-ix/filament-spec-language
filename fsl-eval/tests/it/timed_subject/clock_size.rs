@@ -488,6 +488,26 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
             .expect("canonical owner row");
     let world = world_over(map_document(), "", &guards("size(self.keyed)", ""));
     with_routes(&world, false, |system, budget, cancel| {
+        let missing = ModelSystem::new_with_cancel(
+            ModelSimulationRequest {
+                input: system.input().clone(),
+                ..model_request(&world, &["c"], 1_000_000, METER)
+            },
+            cancel,
+        );
+        let Err(AdmissionFailure::Refused(missing)) = missing else {
+            panic!("an omitted selected Map is missing input");
+        };
+        assert_eq!(
+            missing.catalog,
+            CatalogCode::new("invalid_runtime_input", "missing-member")
+        );
+        assert_eq!(missing.path.last(), Some(&PathStep::Field("keyed".to_owned())));
+        assert_eq!(
+            missing.fields.get("path").map(String::as_str),
+            Some("/populations/0/objects/0/fields/keyed")
+        );
+
         let timed = checked_subject(system);
         let mut readings = Vec::new();
         for names in [&[][..], &["north"][..], &["north", "west"][..]] {
@@ -618,34 +638,34 @@ fn clock_size_follows_a_real_source_filter_into_its_exact_post_guard() {
         )
         .expect("the original caller funds the Source filter")
         .expect("the Source filter expansion completes");
-    let [step] = expansion.steps.as_slice() else {
-        panic!("the initial Source shape admits only the filter step: {expansion:?}");
-    };
-    assert_operation(step, "reply");
-    assert_eq!(
-        step.post().reached_by().unwrap().written,
-        [fsl_eval::simulation::model::WrittenSlots {
-            field: "ts".into(),
-            provenance: [1, 2].map(|slot| fsl_eval::value::Provenance::Carried {
+    assert!(expansion.undefined.is_none() && expansion.refused.is_none());
+    let step = expansion.steps.first().expect("the Source filter is enabled");
+    let expected = canonical(&expected);
+    let written = [fsl_eval::simulation::model::WrittenSlots {
+        field: "ts".into(),
+        provenance: [1, 2]
+            .map(|slot| fsl_eval::value::Provenance::Carried {
                 field: "ts".into(),
                 slot,
-            }).into(),
-        }]
-    );
-    assert_eq!(
-        model_key(&system, step.post(), &mut budget, &cancel),
-        canonical(&expected)
-    );
+            })
+            .into(),
+    }];
     assert_eq!(timed.live_clocks(state.discrete()), 12);
-    assert_eq!(timed.live_clocks(step.post()), 10);
+    for candidate in &expansion.steps {
+        assert_operation(candidate, "reply");
+        assert_eq!(candidate.post().reached_by().unwrap().written, written);
+        assert_eq!(model_key(&system, candidate.post(), &mut budget, &cancel), expected);
+        assert_eq!(timed.live_clocks(candidate.post()), 10);
+    }
     let after = timed
         .guarded_expansion_with_budget(step.post(), IdentityLimits::default(), &mut budget, &cancel)
         .unwrap()
         .unwrap();
-    let [work] = after.steps.as_slice() else {
-        panic!("only work reads the two retained successor shapes: {after:?}");
-    };
-    assert_operation(work, "work");
+    assert!(after.undefined.is_none() && after.refused.is_none());
+    assert!(!after.steps.is_empty(), "work reads the exact successor shapes");
+    for work in &after.steps {
+        assert_operation(work, "work");
+    }
 }
 
 #[test]

@@ -129,6 +129,7 @@ fn holders<'a>(
                 policy.work(1)?;
                 if *owner != object.type_identity
                     || matches!(&field.value_type, ValueType::Collection(ty) if ty.element()==&ValueType::Boolean)
+                    || super::super::clock_size::selected_map(&system.clock_size_places, &field.key)
                 {
                     continue;
                 }

@@ -2669,6 +2669,11 @@ impl<'a> ModelSystem<'a> {
         references: &[ObjectReference],
         selectors: Option<&domain::ClockSelectorMaxima>,
     ) -> Result<Option<domain::Domain>, ExpansionStop> {
+        // A map's keys come from typed state input. A frame cannot enumerate
+        // replacements for a clock-bearing map as if it were a bare count.
+        if clock_size::selected_map(&self.clock_size_places, &field.key) {
+            return Ok(None);
+        }
         let infeasible = self.clock_counts.iter().any(|(key, count, min, max)| {
             key == type_key && count.key == field.key && max.is_some_and(|max| max < *min)
         });
@@ -3332,7 +3337,7 @@ impl<'a> ModelSystem<'a> {
         let initial_domain = initial_set == InitialSet::Domain && request.initial.is_empty();
         let mut initial = Vec::new();
         let snapshot_clock_shapes: Vec<_> = clock_size_places.iter()
-            .filter(|selected| selected.needs_snapshot_shape())
+            .filter(|selected| selected.needs_snapshot_shape() || selected.needs_snapshot_map())
             .map(|selected| fsl_semantics::model::observation::ClockSnapshotShape {
                 owner: selected.field.owner(),
                 path: selected.field.path(),
@@ -3597,7 +3602,12 @@ impl<'a> ModelSystem<'a> {
                 std::sync::Arc::make_mut(declared).push(field.clone());
             }
         }
-        let mut initial_stages = clock_count_stages(&counts, types, !nested_counts.is_empty());
+        let mut initial_stages = clock_count_stages(
+            &counts,
+            &clock_size_places,
+            types,
+            !nested_counts.is_empty(),
+        );
         for (type_key, field) in &bits {
             initial_stages.push(InitialStage {
                 type_key: type_key.clone(),
@@ -8017,11 +8027,13 @@ impl BoundedDomain {
 #[implements("FR-230-AC-78")]
 fn clock_count_stages(
     counts: &[ClockCount],
+    size_places: &[clock_size::SelectedPlace<'_>],
     types: &filament_semantic_value::declaration::TypeEnvironment,
     joint: bool,
 ) -> Vec<InitialStage> {
     counts
         .iter()
+        .filter(|(_, field, _, _)| !clock_size::selected_map(size_places, &field.key))
         // A nested subject emits all count choices jointly. Optional clock
         // bits remain independent data in the original initial-state domain.
         .filter(|(_, field, _, _)| !joint || matches!(&field.value_type, ValueType::Collection(ty) if ty.element() == &ValueType::Boolean))

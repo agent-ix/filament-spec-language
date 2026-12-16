@@ -4444,8 +4444,15 @@ fn admit_population_values_with_clock_shapes<'t>(
             // 6.4: a declared field missing (`missing-member`), then an
             // undeclared field present (`unknown-member`), in the order
             // FR-106 lists them -- both before any 6.5 value check.
-            for attribute in declared {
-                let name = attribute.field().name();
+            let selected_maps = clock_shapes.iter().filter_map(|shape| {
+                use filament_checked::model::timed::ClockPlaceStep;
+                let [ClockPlaceStep::Field(name), ClockPlaceStep::Slot(slot)] = shape.path else {
+                    return None;
+                };
+                (slot.is_map() && types.conforms(effective_type.clone(), shape.owner.clone()))
+                    .then_some(name.as_str())
+            });
+            for name in declared.iter().map(|attribute| attribute.field().name()).chain(selected_maps) {
                 if raw_field(&object.fields, name).is_none() {
                     return Err(refuse(
                         admission_record(Code::InvalidRuntimeInput, "missing-member")

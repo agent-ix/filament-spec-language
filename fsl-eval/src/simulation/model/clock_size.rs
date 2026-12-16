@@ -23,6 +23,14 @@ impl SelectedPlace<'_> {
     pub(super) fn needs_snapshot_shape(&self) -> bool {
         matches!(self.field.path(), [ClockPlaceStep::Field(_), ClockPlaceStep::Slot(outer), ClockPlaceStep::Field(_), ClockPlaceStep::Slot(inner)] if !outer.is_map() && !inner.is_map())
     }
+
+    pub(super) fn needs_snapshot_map(&self) -> bool {
+        matches!(self.field.path(), [ClockPlaceStep::Field(_), ClockPlaceStep::Slot(slot)] if slot.is_map())
+    }
+}
+
+pub(super) fn selected_map(places: &[SelectedPlace<'_>], field: &DeclarationKey) -> bool {
+    places.iter().any(|place| place.needs_snapshot_map() && place.field.field() == field)
 }
 
 #[implements("FR-230-AC-67", "FSpec-FR-772-AC-4")]

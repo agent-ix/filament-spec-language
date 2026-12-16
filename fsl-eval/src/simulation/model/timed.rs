@@ -2029,7 +2029,9 @@ impl<'s, 'a> TimedSystem<'s, 'a> {
                 if let Some(policy) = policy {
                     policy.work(1)?;
                 }
-                if max.is_some() {
+                if max.is_some()
+                    || super::clock_size::selected_map(&self.system.clock_size_places, &field.key)
+                {
                     continue;
                 }
                 for (population, objects) in &state.state().populations {
