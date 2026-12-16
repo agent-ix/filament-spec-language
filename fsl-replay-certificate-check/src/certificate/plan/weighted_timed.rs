@@ -55,7 +55,8 @@ impl Timing {
             }
         }
         let initial = matched.ok_or_else(broken)?;
-        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound).chain(policy_bounds))?;
+        let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound)
+            .chain(policy_bounds.into_iter().map(|bound| &*bound)))?;
         let mut owner = PlanZones {
             system,
             cancel,

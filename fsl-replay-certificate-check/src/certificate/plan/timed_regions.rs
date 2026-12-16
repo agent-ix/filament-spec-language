@@ -340,7 +340,8 @@ pub(super) fn native_regions<'a, 'state>(
     let Some(initial) = matched else {
         return Ok(None);
     };
-    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound).chain(policy_bounds))?;
+    let scale = plan_clock_scale(timed, goals.iter().map(|(_, bound)| bound)
+        .chain(policy_bounds.into_iter().map(|bound| &*bound)))?;
     let cut = invocations.len();
     let mut owner = PlanZones {
         system,
