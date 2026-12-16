@@ -137,10 +137,30 @@ impl PackageHybridReader<'_> {
         name: &str,
         preparation: &mut InputPreparation<'_>,
     ) -> Result<Option<SelectedHybrid>, SelectedHybridReadError> {
+        Self::with_preparation(preparation, |native| self.read(name, native))
+    }
+
+    /// Identify a named hybrid claim from its typed model edge. This lets
+    /// request validation settle the item without reading the selected body.
+    pub fn names_hybrid(
+        &self,
+        name: &str,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<bool, SelectedHybridReadError> {
+        Self::with_preparation(preparation, |native| {
+            let Some(row) = self.find_name(name, native)? else { return Ok(false) };
+            self.has_hybrid_model(row, native)
+        })
+    }
+
+    fn with_preparation<T>(
+        preparation: &mut InputPreparation<'_>,
+        read: impl FnOnce(&NativeTypePreparation<'_>) -> Result<T, HybridReadError>,
+    ) -> Result<T, SelectedHybridReadError> {
         let loan = Loan(RefCell::new(preparation));
         let failure = RefCell::new(None);
         let native = NativeTypePreparation::borrowed(&loan, &failure);
-        let outcome = self.read(name, &native);
+        let outcome = read(&native);
         match native.take_failure() {
             Some(original) => Err(original.into()),
             None => outcome.map_err(SelectedHybridReadError::Read),
@@ -178,6 +198,22 @@ impl PackageHybridReader<'_> {
         Ok(selected)
     }
 
+    fn has_hybrid_model(
+        &self,
+        row: &TemporalClauseName,
+        native: &NativeTypePreparation<'_>,
+    ) -> Result<bool, HybridReadError> {
+        let package = self.package;
+        let lookup = |id: &CheckedNodeId| {
+            native.node(package, id).map_err(|_| HybridReadError::Preparation).and_then(shape)
+        };
+        let node = lookup(&row.declaration)?;
+        let (arguments, _) = application(&node.body)?;
+        let over = lookup(target(shape(arguments.first())?)?)?;
+        let kind = native.kind(package, &over.semantic_type).map_err(|_| HybridReadError::Preparation)?;
+        Ok(kind == Some(CheckedNodeKind::Hybrid(HybridForm::Model)))
+    }
+
     fn read(
         &self,
         name: &str,
@@ -192,20 +228,7 @@ impl PackageHybridReader<'_> {
         } else {
             // Use the existing node reader to distinguish ordinary clauses
             // before preparing a structural wire graph for hybrid execution.
-            let lookup = |id: &CheckedNodeId| {
-                native
-                    .node(package, id)
-                    .map_err(|_| HybridReadError::Preparation)
-                    .and_then(shape)
-            };
-            let node = lookup(&row.declaration)?;
-            let (arguments, _) = application(&node.body)?;
-            let over = lookup(target(shape(arguments.first())?)?)?;
-            if native
-                .kind(package, &over.semantic_type)
-                .map_err(|_| HybridReadError::Preparation)?
-                != Some(CheckedNodeKind::Hybrid(HybridForm::Model))
-            {
+            if !self.has_hybrid_model(row, native)? {
                 return Ok(None);
             }
             let wire = native

@@ -1583,12 +1583,12 @@ fn resolve_names<'s>(
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
         let index = RequestIndex::new(named.len());
-        let selected_hybrid = if selection.kind.as_deref()
-            .is_none_or(|label| capability_from_wire(label).is_ok())
-        {
-            hybrid::select(hybrid_reader, budget, cancel, selection)?
-        } else {
+        let unknown_kind = selection.kind.as_deref()
+            .is_some_and(|label| capability_from_wire(label).is_err());
+        let selected_hybrid = if unknown_kind {
             None
+        } else {
+            hybrid::select(hybrid_reader, budget, cancel, selection)?
         };
         if let Some(item) =
             selection.recording_refusal(index, selection_on_each(view, selection)?, |name| {
@@ -1741,6 +1741,9 @@ fn resolve_names<'s>(
                         selection,
                     });
                 }
+            }
+            if unknown_kind && !derived && hybrid::names_hybrid(hybrid_reader, budget, cancel, name)? {
+                return Ok(Named::Settled(invalid_kind(index, Some(name), "unknown-kind")));
             }
             if let Some(selected) = selected_hybrid {
                 if !derived && !composition_kind {

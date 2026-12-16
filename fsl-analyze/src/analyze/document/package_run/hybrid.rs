@@ -8,6 +8,22 @@ use ix_trace_rs::implements;
 use super::*;
 use crate::analyze::{hybrid_item, HybridItem};
 
+pub(super) fn names_hybrid(
+    reader: &PackageHybridReader<'_>,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    cancel: &Cancel,
+    name: &str,
+) -> Result<bool, PackageRunError> {
+    let native = &mut preparation(budget, cancel);
+    match reader.names_hybrid(name, native) {
+        Ok(found) => Ok(found),
+        Err(SelectedHybridReadError::Preparation(original)) => Err(input_refusal(
+            PendingPackageForm::Preparation(Box::new(original)),
+        )),
+        Err(SelectedHybridReadError::Read(_)) => Ok(false),
+    }
+}
+
 #[implements("FR-447-AC-20", "FR-447-AC-21")]
 pub(super) fn select(
     reader: &PackageHybridReader<'_>,
@@ -18,15 +34,7 @@ pub(super) fn select(
     let Some(name) = selection.claim.as_deref() else {
         return Ok(None);
     };
-    let mut preparation = fsl_package::input_preparation::InputPreparation::new(
-        Some(budget),
-        cancel,
-        filament_contract_model::NativeJoinLocus {
-            source: filament_contract_model::NativeJoinLocusSource::Package,
-            form: "hybrid-claim-selection",
-        },
-    );
-    match reader.select(name, &mut preparation) {
+    match reader.select(name, &mut preparation(budget, cancel)) {
         Ok(selected) => Ok(selected.map(|selected| Ok(Box::new(selected)))),
         Err(SelectedHybridReadError::Preparation(original)) => Err(input_refusal(
             PendingPackageForm::Preparation(Box::new(original)),
@@ -36,6 +44,18 @@ pub(super) fn select(
         }
         Err(SelectedHybridReadError::Read(failure)) => Ok(Some(Err(failure))),
     }
+}
+
+fn preparation<'a>(
+    budget: &'a mut filament_contract_model::NativeJoinBudget,
+    cancel: &'a Cancel,
+) -> fsl_package::input_preparation::InputPreparation<'a> {
+    fsl_package::input_preparation::InputPreparation::new(
+        Some(budget), cancel, filament_contract_model::NativeJoinLocus {
+            source: filament_contract_model::NativeJoinLocusSource::Package,
+            form: "hybrid-claim-selection",
+        },
+    )
 }
 
 pub(super) fn unsupported(
