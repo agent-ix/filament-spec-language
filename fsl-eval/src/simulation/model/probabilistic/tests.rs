@@ -1447,7 +1447,7 @@ fn not_markov_box_admission_preserves_payload_and_caller_refusals() {
 
 /// A many-successor `NotMarkov` keeps the first two canonical evidence keys
 /// without paying for insertion sorting every successor.
-#[trace("FR-187-AC-3", "FR-1049-AC-12", "FSpec-FR-406-AC-2")]
+#[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
 #[test]
 fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
     use super::super::ModelKeyBudget;
@@ -1516,6 +1516,106 @@ fn weighted_steps_reports_not_markov_with_many_successors_within_key_budget() {
     assert_eq!(refusal.post_state_examples, canonical_examples);
     assert!(refusal.post_state_examples[0] < refusal.post_state_examples[1]);
     assert!(budget.used <= budget.limit);
+}
+
+/// The complete-key fallback keeps its original
+/// funded comparison order when a later successor becomes the new minimum.
+#[trace("FR-187-AC-3", "FSpec-FR-406-AC-2")]
+#[test]
+fn not_markov_complete_key_fallback_keeps_the_later_minimum_work_boundary() {
+    use super::super::key_budget::{KeyPolicy, ModelKeyError};
+    use crate::simulation::{ExpansionLimit, ExpansionStop, StateKey};
+    use std::cell::Cell;
+
+    struct Keys {
+        next: Cell<usize>,
+        work: Cell<u64>,
+        limit: u64,
+    }
+    impl KeyPolicy for Keys {
+        fn row_key(
+            &self,
+            _: &super::ModelSystem<'_>,
+            _: &Value,
+        ) -> Result<Vec<u8>, ExpansionStop> {
+            Ok(Vec::new())
+        }
+
+        fn integer(&self, _: &Integer) -> Result<(), ExpansionStop> {
+            Ok(())
+        }
+
+        fn admit(&self, _: usize) -> Result<(), ExpansionStop> {
+            Ok(())
+        }
+
+        fn work(&self, units: u64) -> Result<(), ExpansionStop> {
+            let used = self.work.get().checked_add(units).ok_or_else(|| {
+                super::super::walk::exhausted(ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits,
+                ))
+            })?;
+            if used > self.limit {
+                return Err(super::super::walk::exhausted(
+                    ExpansionLimit::EvaluationMeter(filament_exact::LimitKind::WorkUnits),
+                ));
+            }
+            self.work.set(used);
+            Ok(())
+        }
+
+        fn fail(&self, _: ModelKeyError) -> ExpansionStop {
+            super::super::walk::exhausted(ExpansionLimit::EvaluationMeter(
+                filament_exact::LimitKind::WorkUnits,
+            ))
+        }
+
+        fn key(
+            &self,
+            _: &super::ModelSystem<'_>,
+            _: &fsl_semantics::model::state::ModelState,
+        ) -> Result<StateKey, ExpansionStop> {
+            let key = [3, 2, 1].get(self.next.get()).copied().ok_or_else(|| {
+                super::super::walk::exhausted(ExpansionLimit::EvaluationMeter(
+                    filament_exact::LimitKind::WorkUnits,
+                ))
+            })?;
+            self.next.set(self.next.get() + 1);
+            Ok(StateKey::from_canonical_bytes(vec![key]))
+        }
+    }
+
+    let mut model = world::gate("", "true", "");
+    model.integers = vec![("Index", 0, 2)];
+    model.fields[0].1 = format!("ix://{}/Index", model.package);
+    model.initial = serde_json::json!({"up": {"integer": "0"}});
+    let world = World::new(&model);
+    let system = world.system();
+    let start = initial(&system);
+    let actions = system.actions(&start).expect("expands").expect("decided");
+    let action = actions.first().expect("one action");
+    let draw = action
+        .draws
+        .iter()
+        .find(|draw| draw.successors.len() == 3)
+        .expect("an ineligible draw has three distinct index successors");
+
+    let keys = Keys {
+        next: Cell::new(0),
+        work: Cell::new(0),
+        limit: 2,
+    };
+    let examples = system
+        .not_markov_post_keys_impl(draw, None, Some(&keys))
+        .expect("the later minimum fits the original two-comparison work budget");
+    assert_eq!(keys.work.get(), 2);
+    assert_eq!(
+        examples,
+        [
+            StateKey::from_canonical_bytes(vec![1]),
+            StateKey::from_canonical_bytes(vec![2]),
+        ]
+    );
 }
 
 /// The full drawn identity preserves parameter order even when a random

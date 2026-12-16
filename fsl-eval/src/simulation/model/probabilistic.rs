@@ -44,6 +44,8 @@ use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::simulation::StateKey;
 use crate::value::ProjectedReward;
 
+mod refusal_keys;
+
 /// A transition identity without its random arguments (ADR-024 PM-2): the
 /// operation, the receiver and the non-random arguments.
 #[derive(Clone, Debug)]
@@ -1547,6 +1549,16 @@ impl ModelSystem<'_> {
         for action in &actions {
             for draw in &action.draws {
                 if draw.successors.len() != 1 {
+                    let post_state_examples = match key_policy {
+                        Some(policy) if draw.successors.len() > 2 => {
+                            self.not_markov_record_keys(state, &action.identity, draw, policy)?
+                        }
+                        _ => None,
+                    };
+                    let post_state_examples = match post_state_examples {
+                        Some(keys) => keys,
+                        None => self.not_markov_post_keys_impl(draw, cancel, key_policy)?,
+                    };
                     let cause = NotMarkov {
                         state: key,
                         transition: action.identity.clone(),
@@ -1554,8 +1566,7 @@ impl ModelSystem<'_> {
                         random: draw.random.clone(),
                         post_states: u64::try_from(draw.successors.len())
                             .expect("supported targets have at most 64-bit usize"),
-                        post_state_examples: self
-                            .not_markov_post_keys_impl(draw, cancel, key_policy)?,
+                        post_state_examples,
                     };
                     if let Some(policy) = key_policy {
                         policy.work(1)?;
@@ -1635,8 +1646,9 @@ impl ModelSystem<'_> {
         cancel: Option<&filament_exact::Cancel>,
         key_policy: Option<&dyn super::key_budget::KeyPolicy>,
     ) -> Result<Vec<StateKey>, ExpansionStop> {
-        let mut keys: Vec<StateKey> = Vec::new();
+        let mut keys = Vec::new();
         super::key_budget::reserve(key_policy, &mut keys, draw.successors.len().min(2))?;
+        let mut examples = [None, None];
         for (_, post) in &draw.successors {
             if cancel.is_some_and(filament_exact::Cancel::poll) {
                 return Err(exhausted(ExpansionLimit::EvaluationMeter(
@@ -1647,33 +1659,14 @@ impl ModelSystem<'_> {
                 Some(policy) => policy.key(self, post.state())?,
                 None => self.canonical_state_key(post).map_err(|_| stop(BROKEN))?,
             };
-            if keys.is_empty() {
-                keys.push(key);
-                continue;
-            }
-
-            let compare = |left: &StateKey, right: &StateKey| match key_policy {
-                Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
-                None => Ok(left.cmp(right)),
-            };
-            match compare(&key, &keys[0])? {
-                std::cmp::Ordering::Equal => return Err(stop(BROKEN)),
-                std::cmp::Ordering::Less => {
-                    let first = std::mem::replace(&mut keys[0], key);
-                    if keys.len() == 1 {
-                        keys.push(first);
-                    } else {
-                        keys[1] = first;
-                    }
+            refusal_keys::keep_first_two_in_order(&mut examples, key, |left, right| {
+                match key_policy {
+                    Some(policy) => policy.compare(left.as_bytes(), right.as_bytes()),
+                    None => Ok(left.cmp(right)),
                 }
-                std::cmp::Ordering::Greater if keys.len() == 1 => keys.push(key),
-                std::cmp::Ordering::Greater => match compare(&key, &keys[1])? {
-                    std::cmp::Ordering::Equal => return Err(stop(BROKEN)),
-                    std::cmp::Ordering::Less => keys[1] = key,
-                    std::cmp::Ordering::Greater => {}
-                },
-            }
+            })?;
         }
+        keys.extend(examples.into_iter().flatten());
         Ok(keys)
     }
 
