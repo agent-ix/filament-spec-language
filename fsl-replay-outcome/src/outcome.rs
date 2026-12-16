@@ -6742,7 +6742,8 @@ impl OutcomeDocument {
     }
 
     /// The document of a `replay` outcome: a settled arm's category at S8,
-    /// or the refusal's category and diagnostic.
+    /// except that an Input arm settled `ReproducedWithoutWitness` has outer
+    /// category `success`; or the refusal's category and diagnostic.
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
             Ok(arm) => {
@@ -6955,6 +6956,7 @@ impl OutcomeDocument {
         })])
     }
 
+    #[implements("FR-862-AC-16")]
     fn from_replay_row(
         arm: &ReplayResult,
         row_position: usize,
@@ -6962,8 +6964,16 @@ impl OutcomeDocument {
     ) -> Self {
         match row {
             Ok(row) => {
-                let mut document =
-                    Self::new(Operation::Replay, Some(OutcomeStage::S8), arm.category());
+                let category = match arm {
+                    ReplayResult::Input(input)
+                        if input.settlement()
+                            == fsl_replay_base::result::InputSettlement::ReproducedWithoutWitness =>
+                    {
+                        Category::Success
+                    }
+                    _ => arm.category(),
+                };
+                let mut document = Self::new(Operation::Replay, Some(OutcomeStage::S8), category);
                 document.result = Some(OutcomeResult::Replayed(ReplayedOutcome {
                     kind: "replayed",
                     results: vec![row],
@@ -7294,6 +7304,7 @@ fn replay_stage(refusal: &ReplayRefusal) -> Option<OutcomeStage> {
         ReplayRefusal::ConsumingUse { .. }
         | ReplayRefusal::NativeProtocolKey(_)
         | ReplayRefusal::NativeClause(_)
+        | ReplayRefusal::NativeClausePreparation(_)
         | ReplayRefusal::InitialMapping(_)
         | ReplayRefusal::NativeExpansion(_)
         | ReplayRefusal::Provision(_)
@@ -11603,3 +11614,6 @@ mod record_wire_tests;
 
 #[cfg(test)]
 mod correction_projection_tests;
+
+#[cfg(test)]
+mod replay_settlement_tests;

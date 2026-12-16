@@ -28,8 +28,10 @@ use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value, ValueType};
 use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
 use filament_semantic_value::relationship_extent::RelationshipExtent;
 
+mod coverage;
 mod mutation;
 mod storage;
+pub use coverage::{overlapping_population_candidates, population_candidates, population_covers};
 pub use mutation::StateMutationAdmission;
 pub use storage::{visit_state_objects_storage, StateStorageSink};
 
@@ -187,10 +189,16 @@ impl ModelDeclarationTable {
         Option<&'a AuthoredBound>,
     )> {
         let covers = |member: &DeclarationKey| {
-            self.types.iter().any(|(identity, declared)| {
-                declared == member
-                    && (identity == target || conforms(target.clone(), identity.clone()))
-            })
+            let identities = self
+                .types
+                .iter()
+                .filter_map(|(identity, declared)| (declared == member).then_some(identity));
+            population_covers(
+                identities,
+                |identity| Ok::<_, Infallible>(identity == target),
+                |identity| Ok(conforms(target.clone(), identity.clone())),
+            )
+            .unwrap_or_else(|never| match never {})
         };
         self.population_domains()
             .filter(|(_, population, _)| population.member_types.iter().any(covers))
@@ -237,71 +245,6 @@ impl ModelDeclarationTable {
             })
             .collect()
     }
-}
-
-type PopulationCandidate = (EffectiveId, usize, Option<u64>);
-type KeyedPopulationCandidate<'a> = (&'a DeclarationKey, PopulationCandidate);
-
-/// Resolve the covering population across selected declaration tables.
-#[implements("FR-104-AC-5")]
-pub fn population_candidates(
-    models: &[(
-        &ModelDeclarationTable,
-        &BTreeMap<DeclarationKey, AuthoredBound>,
-    )],
-    object: EffectiveId,
-    types: &TypeEnvironment,
-) -> Result<Option<PopulationCandidate>, Vec<DeclarationKey>> {
-    let mut package_roots = BTreeSet::new();
-    let found: Vec<(usize, &DeclarationKey, EffectiveId, Option<&AuthoredBound>)> = models
-        .iter()
-        .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
-        .flat_map(|(model, bounds)| {
-            model.populations_of(&object, bounds, |sub, sup| types.conforms(sub, sup))
-        })
-        .collect();
-    match found.as_slice() {
-        [] => Ok(None),
-        [(ordinal, _, member, bound)] => Ok(Some((
-            member.clone(),
-            *ordinal,
-            bound.map(|bound| bound.maximum),
-        ))),
-        many => {
-            let mut keys: Vec<DeclarationKey> =
-                many.iter().map(|(_, key, _, _)| (*key).clone()).collect();
-            keys.sort();
-            Err(keys)
-        }
-    }
-}
-
-/// Resolve all populations whose member types overlap `object`.
-#[implements("FR-336-AC-7")]
-pub fn overlapping_population_candidates(
-    models: &[(
-        &ModelDeclarationTable,
-        &BTreeMap<DeclarationKey, AuthoredBound>,
-    )],
-    object: EffectiveId,
-    types: &TypeEnvironment,
-) -> Vec<PopulationCandidate> {
-    let mut package_roots = BTreeSet::new();
-    let mut found: Vec<KeyedPopulationCandidate<'_>> = models
-        .iter()
-        .filter(|(model, _)| package_roots.insert(model.selection.identity.as_str()))
-        .flat_map(|(model, bounds)| {
-            model.populations_overlapping(&object, bounds, |sub, sup| types.conforms(sub, sup))
-        })
-        .map(|(ordinal, key, member, bound)| {
-            (
-                key,
-                (member, ordinal, bound.map(|bound| bound.maximum)),
-            )
-        })
-        .collect();
-    found.sort_by_key(|(key, _)| *key);
-    found.into_iter().map(|(_, candidate)| candidate).collect()
 }
 
 impl ModelState {

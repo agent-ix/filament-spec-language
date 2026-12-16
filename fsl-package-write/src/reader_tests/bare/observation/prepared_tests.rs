@@ -361,7 +361,13 @@ fn declared_place(table: &ClockDeclarationTable) -> String {
     .expect("the actual template's transport identity")
 }
 
-#[trace("FR-106-AC-72", "FR-106-AC-73", "FR-533-AC-5", "FR-226-AC-9")]
+#[trace(
+    "FR-056-AC-43",
+    "FR-106-AC-72",
+    "FR-106-AC-73",
+    "FR-533-AC-5",
+    "FR-226-AC-9"
+)]
 #[test]
 fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority() {
     let header = HEADER.replace(
@@ -371,12 +377,24 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
     let text = format!(
         "{header}dimension Time; unit ms : Time = rational(1, 1); time Config dense unit ms;\n"
     );
-    let document = clock_document("x");
+    let mut document: serde_json::Value =
+        serde_json::from_slice(&clock_document("x")).expect("clock JSON");
+    let fields = document["types"][1]["fields"]
+        .as_array_mut()
+        .expect("fields");
+    let mut note = fields[0].clone();
+    note["identity"] = json!(format!("{OBJECT}/note"));
+    note["name"] = json!("note");
+    note["typeRef"] = json!("ix://filament/native/Text");
+    note["origin"]["generated"]["generatorIdentity"] = note["identity"].clone();
+    note["origin"]["generated"]["inputIdentities"] = json!([note["identity"]]);
+    fields.push(note);
+    let document = serde_json::to_vec(&document).expect("clock model with untyped note");
     let packages = fsl_model_intake::package_input([document.as_slice()]).expect("clock input");
     with_bare("prepared-clock", &text, &packages, |bare| {
         let mut world = bare.world().expect("the original package world");
         let selected = [selection()];
-        let mut original = StateModel::new(
+        let mut original = StateModel::new_retaining(
             ModelSelections::new(&selected, &[]),
             world.types(),
             &packages,
@@ -386,8 +404,8 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         let operations = original
             .operation_table(&std::collections::BTreeMap::new())
             .expect("the original fixture operation table");
+        let caller_cancel = filament_exact::Cancel::new();
         let (timed, sources) = {
-            let caller_cancel = filament_exact::Cancel::new();
             let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(
                 None,
                 &caller_cancel,
@@ -413,6 +431,11 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
         .expect("the actual admitted dense tables");
         let timed: Vec<_> = timed.into_iter().map(|(model, _facts)| model).collect();
         assert_eq!(timed.len(), 1);
+        assert_eq!(
+            sources.len(),
+            1,
+            "the cold dense restoration has an actual time source"
+        );
         let declared = bare
             .supply()
             .expect("native supply")
@@ -454,7 +477,7 @@ fn prepared_protocol_model_retains_the_original_dense_world_and_clock_authority(
             "the cold world has not restored dense data"
         );
         world
-            .read_dense_model_data(&mut original, &sources, &names)
+            .read_dense_model_data(&mut original, &sources, &names, &caller_cancel, None)
             .expect("the model input restores its dense DATA once");
         let empty = ClockDeclarationTable::default();
         let prepared = bare

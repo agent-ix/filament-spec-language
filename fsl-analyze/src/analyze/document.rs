@@ -2555,6 +2555,7 @@ mod package_run;
 pub use package_run::simulation_extents;
 pub use package_run::OperationContractFact;
 pub(crate) use package_run::PackageSimulationInput;
+pub(crate) use package_run::{settle_plan_step, PlanStep};
 mod quire_assignment;
 pub(crate) use quire_assignment::QuireAssignmentError;
 pub(crate) mod package_value;

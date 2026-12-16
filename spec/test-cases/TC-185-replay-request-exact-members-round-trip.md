@@ -52,11 +52,19 @@ Scope: FR-071-AC-1, FR-071-AC-14, FR-071-AC-15, FR-071-AC-33.
    shape, remove each reference in turn, and substitute a well-shaped product
    reference from another revision. Read a function `ClaimFree` source with
    only product `invocation`; confirm an added source invocation member is
-   forbidden. Supply a well-shaped observation identity and execute the
-   request; verify replay refuses at `/replay/observation` before recompilation
-   because FR-197's source arms expose no independently selected observation
-   metadata. Confirm the analyzer and benchmark builders do not copy
-   invocation labels into observation and refuse before evaluation. Repeat the
+   forbidden. Supply a well-shaped observation identity. For each
+   `Witness` and `Input` request, supply an invocation document whose own
+   `identity` contains only the source reference's `authority` and `identity`,
+   and the document's `pre` snapshot matching the observation. Execute the
+   request, then omit each document in turn. Separately add each revision
+   label, both labels together, or an unrelated member to the invocation
+   document's `identity`. Try an observation that differs from the snapshot.
+   For each selected invocation and snapshot key, supply identical bytes
+   through the source and document provisions. Then add trailing whitespace
+   to just one copy and repeat with the two copies exchanged.
+   Execute the `ClaimFree` request with the well-shaped observation.
+   Confirm that analyzer and benchmark builders with no independent
+   observation do not copy invocation labels into observation. Repeat the
    absent and forbidden-reference cases for frame-operation and state-clause
    targets.
 
@@ -80,12 +88,16 @@ Scope: FR-071-AC-1, FR-071-AC-14, FR-071-AC-15, FR-071-AC-33.
 - Step 8: function `Witness`/`Input` sources compare both exact invocation
   references before evaluation; missing and malformed values refuse at their
   respective source or product pointer, and a well-shaped mismatch refuses
-  `invalid_runtime_input`/`invalid-value` at `/replay/invocation`. A
-  well-shaped observation is refused as `invalid_runtime_input`/`invalid-value`
-  at `/replay/observation` because the source arm supplies no independent
-  observation identity to compare. A function replay refuses at execution
-  before recompilation/evaluation even when a well-shaped observation is
-  present. Analyzer and benchmark builders leave observation absent rather
-  than copying invocation, so their request is refused at decode. A function `ClaimFree` request refuses its
+  `invalid_runtime_input`/`invalid-value` at `/replay/invocation`.
+  Matching documents admit the observation for both `Witness` and `Input`.
+  Either missing document, or a `ClaimFree` source, gives `SourceUnavailable`.
+  Extra invocation identity members or a mismatched observation give
+  `Invalid`. Both causes refuse `invalid_runtime_input`/`invalid-value` at
+  `/replay/observation` before recompilation or evaluation. Identical copies
+  select one artifact. Different bytes for the same selected key refuse
+  `identity_content_conflict`/`invalid-value` at `/replay/observation`
+  in either order, even when the JSON values are equal. Analyzer and
+  benchmark requests lacking an independent observation leave it absent
+  and refuse at decode. A function `ClaimFree` request refuses its
   source invocation as `unknown-member`. Non-function requests carry neither
   invocation reference nor observation and refuse each as `unknown-member`.

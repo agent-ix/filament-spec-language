@@ -14,6 +14,7 @@ pub(super) mod body;
 pub mod caller;
 pub(super) mod equality;
 pub(crate) mod native_expression;
+pub(super) mod map_funding;
 pub(crate) mod native_type;
 pub(super) mod node_map;
 pub(super) mod protocol_rows;
@@ -33,6 +34,7 @@ pub(crate) fn integer_parse_work(length: usize) -> Option<usize> {
 }
 
 use crate::wire_id::WireGraphPreparationError;
+use caller::AdmissionStopped;
 use filament_exact::IntegerDecimalBudget;
 
 /// Storage/identity operations of the original root-context location walk.
@@ -40,15 +42,29 @@ use filament_exact::IntegerDecimalBudget;
 struct LocationAdmission<'a> {
     caller: Option<&'a mut dyn IntegerDecimalBudget>,
     provision: Option<&'a dyn caller::ReaderProvision>,
+    native: Option<&'a dyn super::native_index::NativeLookup>,
+    failure: Option<super::BuildError>,
 }
 
 impl LocationAdmission<'_> {
+    #[implements("FR-752-AC-26")]
+    fn retain_native_failure(&mut self, original: super::TypeError) -> WireGraphPreparationError {
+        if self.failure.is_none() {
+            self.failure = Some(original.into());
+        }
+        WireGraphPreparationError::Denied
+    }
     #[implements("FR-226-AC-13")]
     fn work(&mut self, units: usize) -> Result<(), WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            native
+                .work(units)
+                .map_err(|original| self.retain_native_failure(original))?;
+        }
         if let Some(provision) = self.provision {
             provision
                 .work(units)
-                .map_err(|_| WireGraphPreparationError::Denied)?;
+                .map_err(|AdmissionStopped| WireGraphPreparationError::Denied)?;
         }
         if let Some(caller) = &mut self.caller {
             caller
@@ -59,6 +75,14 @@ impl LocationAdmission<'_> {
     }
     #[implements("FR-226-AC-13")]
     fn storage(&mut self, bytes: usize) -> Result<(), WireGraphPreparationError> {
+        if let Some(native) = self.native {
+            native
+                .storage(1, bytes)
+                .map_err(|original| self.retain_native_failure(original))?;
+            native
+                .permit(bytes)
+                .map_err(|original| self.retain_native_failure(original))?;
+        }
         if let Some(provision) = self.provision {
             provision
                 .storage(bytes)
@@ -75,8 +99,14 @@ impl LocationAdmission<'_> {
     fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Result<(), WireGraphPreparationError> {
         self.work(1)?;
         self.storage(std::mem::size_of::<T>())?;
-        if self.caller.is_some() || self.provision.is_some() {
-            values.try_reserve_exact(1)?;
+        if self.caller.is_some() || self.provision.is_some() || self.native.is_some() {
+            if let Some(native) = self.native {
+                native
+                    .allocation(values.try_reserve_exact(1))
+                    .map_err(|original| self.retain_native_failure(original))?;
+            } else {
+                values.try_reserve_exact(1)?;
+            }
         }
         values.push(value);
         Ok(())
@@ -156,6 +186,8 @@ pub(super) fn locate_existing(
         &mut LocationAdmission {
             caller: None,
             provision: None,
+            native: None,
+            failure: None,
         },
     )
     .expect("the original location walk has no admission refusal");
@@ -176,6 +208,8 @@ pub(super) fn locate_with(
         &mut LocationAdmission {
             caller: Some(caller),
             provision: None,
+            native: None,
+            failure: None,
         },
     )
 }
@@ -194,6 +228,8 @@ pub(super) fn locate_with_provision(
         &mut LocationAdmission {
             caller: None,
             provision: Some(provision),
+            native: None,
+            failure: None,
         },
     )
     .map_err(|original| {

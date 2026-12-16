@@ -2078,6 +2078,8 @@ pub enum ValueInvariantsBatchFailure {
 /// The package route's typed reason that no model-check input could be built.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ReplayPendingPackageFormKind {
+    /// The input no longer retains its original invocation binding.
+    InvalidBinding,
     /// Admitted task premises could not be joined to the selected model.
     Task,
     /// The package has a value form the route does not read.
@@ -2122,6 +2124,7 @@ impl ValueInvariantsBatchFailure {
             other => other,
         };
         let kind = match &refusal {
+            Pending::InvalidBinding => ReplayPendingPackageFormKind::InvalidBinding,
             Pending::ImportedUse(_) | Pending::Preparation(_) | Pending::TimedProjection(_) => {
                 unreachable!("the original reader failure returns directly")
             }

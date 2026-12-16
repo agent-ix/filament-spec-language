@@ -3,7 +3,7 @@
 //! admission", rule 3).
 //!
 //! A `let`, a collection query (`map`, `filter`, `forall`, `exists`, `count`,
-//! `sum`) and a `case` arm each open a scope. Within that scope the binder they
+//! `sum`, `only`, `flat_map`, `fold`, `reduce`) and a `case` arm each open a scope. Within that scope the binder they
 //! name hides every other binder of the same name, so a `value`/`parameter`
 //! node reached under it is the introduced binder and is not a source of the
 //! slot. This module walks the admitted terms with that scoping, and the slot's
@@ -68,12 +68,7 @@ enum Opening<'t> {
         value: &'t CheckedTerm,
         body: &'t CheckedTerm,
     },
-    /// A collection query: the source is outside the scope, the body inside.
-    Query {
-        source: &'t CheckedTerm,
-        name: &'t str,
-        body: &'t CheckedTerm,
-    },
+    Query(Query<'t>),
     /// `seq`: the two bounds are outside the scope, the body inside.
     Seq {
         bounds: [&'t CheckedTerm; 2],
@@ -86,6 +81,16 @@ enum Opening<'t> {
     None,
 }
 
+/// Source and seed are outside both bindings. Only the step sees the
+/// accumulator and element for a fold or reduction.
+struct Query<'t> {
+    source: &'t CheckedTerm,
+    name: &'t str,
+    element: Option<&'t str>,
+    body: &'t CheckedTerm,
+    seed: Option<&'t CheckedTerm>,
+}
+
 /// Whether `name` is the checker's reserved name of the operand binders an
 /// IEEE ordering lowers to.
 ///
@@ -95,10 +100,24 @@ pub(crate) fn is_ieee_operand(name: &str) -> bool {
     name == "#ieee_operand"
 }
 
+/// The accumulator holds a group with one named leaf, the element binding.
+#[implements("FR-390-AC-41", "FR-940-AC-86")]
+pub(crate) fn fold_binding(value: &CheckedTerm) -> Option<&CheckedTerm> {
+    let CheckedTerm::Aggregate { members, .. } = value else {
+        return None;
+    };
+    let [element] = members.as_slice() else {
+        return None;
+    };
+    Some(element)
+}
+
 /// `#[string_edge]`: operation identities are the admitted wire's fixed
 /// operation vocabulary.
 #[ix_trace_rs::string_edge]
+#[implements("FR-390-AC-41", "FR-940-AC-86")]
 fn opening<'t>(identity: Option<&str>, arguments: &'t [CheckedTerm]) -> Opening<'t> {
+    use crate::reader_protocol_projection::operation::{resolve, Collection, Operation};
     match (identity, arguments) {
         (
             Some("filament.op.control.let"),
@@ -113,28 +132,31 @@ fn opening<'t>(identity: Option<&str>, arguments: &'t [CheckedTerm]) -> Opening<
             value,
             body,
         },
-        (
-            Some(
-                "filament.op.collection.map"
-                | "filament.op.collection.filter"
-                | "filament.op.collection.forall"
-                | "filament.op.collection.exists"
-                | "filament.op.collection.count",
-            ),
-            [source, CheckedTerm::Binding { name, value, .. }],
-        ) => Opening::Query {
-            source,
-            name: name.as_ref(),
-            body: value,
-        },
-        (Some(identity), [source, CheckedTerm::Binding { name, value, .. }])
-            if is_sum_identity(identity) =>
-        {
-            Opening::Query {
+        (Some("filament.op.control.case"), [_, ..]) => Opening::Case(arguments),
+        (Some(identity), [source, CheckedTerm::Binding { name, value, .. }, rest @ ..]) => {
+            let Some(Operation::Collection(kind)) = resolve(identity) else {
+                return Opening::None;
+            };
+            use Collection::*;
+            let (element, body, seed) = match (kind, rest, value.as_ref()) {
+                (Map | FlatMap | Filter | Forall | Exists | Count | Sum | Only, [], body) => {
+                    (None, body, None)
+                }
+                (Fold, [_], group) | (Reduce, [], group) => {
+                    let Some(CheckedTerm::Binding { name, value, .. }) = fold_binding(group) else {
+                        return Opening::None;
+                    };
+                    (Some(name.as_ref()), value.as_ref(), rest.first())
+                }
+                _ => return Opening::None,
+            };
+            Opening::Query(Query {
                 source,
                 name: name.as_ref(),
-                body: value,
-            }
+                element,
+                body,
+                seed,
+            })
         }
         (
             Some("filament.op.collection.seq"),
@@ -144,25 +166,8 @@ fn opening<'t>(identity: Option<&str>, arguments: &'t [CheckedTerm]) -> Opening<
             name: name.as_ref(),
             body: value,
         },
-        (Some("filament.op.control.case"), [_, ..]) => Opening::Case(arguments),
         _ => Opening::None,
     }
-}
-
-/// Whether `identity` is one of the seven `filament.op.collection.sum.*`
-/// identities, one per numeric family a `sum<N>` totals (FR-145), the carried
-/// quantity included (FR-322 "Carried-quantity sum").
-pub(crate) fn is_sum_identity(identity: &str) -> bool {
-    matches!(
-        identity,
-        "filament.op.collection.sum.integer"
-            | "filament.op.collection.sum.rational"
-            | "filament.op.collection.sum.decimal"
-            | "filament.op.collection.sum.float32"
-            | "filament.op.collection.sum.float64"
-            | "filament.op.collection.sum.quantity"
-            | "filament.op.collection.sum.carried_quantity"
-    )
 }
 
 /// What a walk reports: each parameter node reached outside every scope that
@@ -177,6 +182,10 @@ pub(crate) type Lookup<'a, 'w> = dyn Fn(&CheckedNodeId) -> Option<&'w CheckedSem
 enum BinderProvision<'budget> {
     Existing,
     Caller(&'budget mut dyn filament_exact::IntegerDecimalBudget),
+    Input {
+        native: &'budget dyn crate::reader_protocol_projection::native_index::NativeLookup,
+        failure: &'budget std::cell::RefCell<Option<crate::reader_protocol_projection::BuildError>>,
+    },
     Native {
         budget: &'budget mut filament_contract_model::NativeJoinBudget,
         locus: filament_contract_model::NativeJoinLocus,
@@ -187,6 +196,11 @@ impl BinderProvision<'_> {
     #[implements("FR-226-AC-13")]
     fn work(&mut self, amount: usize) -> Result<(), crate::wire_id::WireGraphPreparationError> {
         use crate::wire_id::WireGraphPreparationError as Error;
+        if let Self::Input { native, failure } = self {
+            native
+                .work(amount)
+                .map_err(|original| retain_input_failure(failure, original.into()))?;
+        }
         if let Self::Caller(budget) = self {
             budget
                 .work(u64::try_from(amount).map_err(|_| Error::SizeOverflow)?)
@@ -203,6 +217,14 @@ impl BinderProvision<'_> {
         bytes: usize,
         logical: usize,
     ) -> Result<(), crate::wire_id::WireGraphPreparationError> {
+        if let Self::Input { native, failure } = self {
+            native
+                .storage(logical, bytes)
+                .map_err(|original| retain_input_failure(failure, original.into()))?;
+            native
+                .permit(bytes)
+                .map_err(|original| retain_input_failure(failure, original.into()))?;
+        }
         if let Self::Caller(budget) = self {
             budget
                 .reserve(bytes)
@@ -232,7 +254,9 @@ impl BinderProvision<'_> {
         match self {
             Self::Native { budget, locus } => crate::native_row::items(budget, *locus, 1)
                 .map_err(|_| crate::wire_id::WireGraphPreparationError::Denied)?,
-            Self::Caller(_) | Self::Existing => self.storage(std::mem::size_of::<T>(), 1)?,
+            Self::Caller(_) | Self::Input { .. } | Self::Existing => {
+                self.storage(std::mem::size_of::<T>(), 1)?
+            }
         }
         values.try_reserve_exact(1)?;
         Ok(())
@@ -317,14 +341,16 @@ impl BinderProvision<'_> {
     fn empty_ids<'w>(&self) -> NodeSet<'w> {
         match self {
             Self::Existing => NodeSet::default(),
-            Self::Caller(_) | Self::Native { .. } => NodeSet::Caller(Vec::new()),
+            Self::Caller(_) | Self::Input { .. } | Self::Native { .. } => {
+                NodeSet::Caller(Vec::new())
+            }
         }
     }
     #[implements("FR-226-AC-13")]
     fn empty_seen<'w>(&self) -> Seen<'w> {
         match self {
             Self::Existing => Seen::Existing(BTreeSet::new()),
-            Self::Caller(_) | Self::Native { .. } => Seen::Caller(Vec::new()),
+            Self::Caller(_) | Self::Input { .. } | Self::Native { .. } => Seen::Caller(Vec::new()),
         }
     }
     #[implements("FR-226-AC-13")]
@@ -335,6 +361,9 @@ impl BinderProvision<'_> {
     ) -> WalkResult<std::cmp::Ordering> {
         match self {
             Self::Existing => Ok(left.cmp(right)),
+            Self::Input { native, failure } => native
+                .compare_ids(left, right)
+                .map_err(|original| retain_input_failure(failure, original.into())),
             Self::Caller(budget) => {
                 crate::reader_protocol_projection::compare_node_ids(left, right, *budget)
             }
@@ -561,6 +590,57 @@ type AdmittedLookup<'a, 'w, 'budget, E> = dyn FnMut(
         &mut BinderProvision<'budget>,
     ) -> Result<Option<&'w CheckedSemanticNodeV2>, E>
     + 'a;
+
+#[implements("FR-752-AC-26")]
+pub(crate) fn reach_term_input<'w>(
+    lookup: &mut impl FnMut(
+        &CheckedNodeId,
+    ) -> Result<
+        Option<&'w CheckedSemanticNodeV2>,
+        crate::reader_protocol_projection::BuildError,
+    >,
+    start: &CheckedTerm,
+    watch: Option<&str>,
+    report: &mut impl FnMut(
+        &'w CheckedSemanticNodeV2,
+    ) -> Result<(), crate::reader_protocol_projection::BuildError>,
+    native: &dyn crate::reader_protocol_projection::native_index::NativeLookup,
+) -> Result<(), crate::reader_protocol_projection::BuildError> {
+    use crate::reader_protocol_projection::BuildError;
+    let failure = std::cell::RefCell::new(None);
+    let result = reach_term_using(
+        &mut |id, _| lookup(id).map_err(|original| retain_input_failure(&failure, original)),
+        start,
+        watch,
+        &mut |node, _| report(node).map_err(|original| retain_input_failure(&failure, original)),
+        &mut BinderProvision::Input {
+            native,
+            failure: &failure,
+        },
+    );
+    if let Some(original) = failure.into_inner() {
+        return Err(original);
+    }
+    result.map_err(|original| {
+        if matches!(original, crate::wire_id::WireGraphPreparationError::Denied) {
+            BuildError::Preparation
+        } else {
+            native.codec_failure(original).into()
+        }
+    })
+}
+
+#[implements("FR-752-AC-26")]
+fn retain_input_failure(
+    slot: &std::cell::RefCell<Option<crate::reader_protocol_projection::BuildError>>,
+    original: crate::reader_protocol_projection::BuildError,
+) -> crate::wire_id::WireGraphPreparationError {
+    let mut failure = slot.borrow_mut();
+    if failure.is_none() {
+        *failure = Some(original);
+    }
+    crate::wire_id::WireGraphPreparationError::Denied
+}
 type AdmittedParameter<'a, 'w, 'budget, E> =
     dyn FnMut(&'w CheckedSemanticNodeV2, &mut BinderProvision<'budget>) -> Result<(), E> + 'a;
 
@@ -686,6 +766,25 @@ where
         reading.push((term, shadow));
         Ok(())
     }
+    #[implements("FR-226-AC-13", "FR-940-AC-86")]
+    fn read_query(
+        &mut self,
+        reading: &mut Vec<(Reading<'a>, Rc<Shadow<'a>>)>,
+        query: Query<'a>,
+        shadow: Rc<Shadow<'a>>,
+    ) -> Result<(), E> {
+        if let Some(seed) = query.seed {
+            let link = self.provision.reference(&shadow)?;
+            self.reading(reading, Reading::Term(seed), link)?;
+        }
+        let mut inner = self.scoped(&shadow, query.name)?;
+        if let Some(element) = query.element {
+            inner = self.scoped(&inner, element)?;
+        }
+        self.reading(reading, Reading::Term(query.body), inner)?;
+        self.reading(reading, Reading::Term(query.source), shadow)
+    }
+
     #[implements("FR-226-AC-13")]
     fn term(
         &mut self,
@@ -724,11 +823,7 @@ where
                         self.reading(&mut reading, Reading::Term(body), inner)?;
                         self.reading(&mut reading, Reading::Term(value), shadow)?;
                     }
-                    Opening::Query { source, name, body } => {
-                        let inner = self.scoped(&shadow, name)?;
-                        self.reading(&mut reading, Reading::Term(body), inner)?;
-                        self.reading(&mut reading, Reading::Term(source), shadow)?;
-                    }
+                    Opening::Query(query) => self.read_query(&mut reading, query, shadow)?,
                     Opening::Seq { bounds, name, body } => {
                         let inner = self.scoped(&shadow, name)?;
                         self.reading(&mut reading, Reading::Term(body), inner)?;

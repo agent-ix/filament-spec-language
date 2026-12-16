@@ -18,6 +18,8 @@ use fsl_replay::{
 use ix_trace_rs::trace;
 use serde_json::json;
 
+mod function_observation;
+
 const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.value.complete/v1\";\n\
     function p using v(x: Int[0, 9]): Boolean pure { x < 5 and x >= 0 and x != 8 }\n";

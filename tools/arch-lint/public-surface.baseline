@@ -210,9 +210,6 @@ baseline	fsl-analyze	field	analyze::document::effect_decision::ReceiptLocation::
 baseline	fsl-analyze	field	analyze::document::effect_decision::ReceiptLocation::selector
 baseline	fsl-analyze	field	analyze::document::effect_decision::SelectorRefusal::message
 baseline	fsl-analyze	field	analyze::document::effect_decision::SelectorRefusal::pointer
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::family
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::node
-baseline	fsl-analyze	field	analyze::document::package_run::PendingPackageFamily::note
 baseline	fsl-analyze	field	analyze::items::ModelItem::certificate
 baseline	fsl-analyze	field	analyze::items::ModelItem::engines
 baseline	fsl-analyze	field	analyze::items::ModelItem::replay
@@ -417,8 +414,9 @@ baseline	fsl-analyze	method	provider::ProviderRequest::items
 baseline	fsl-analyze	method	provider::ProviderRequest::limits
 baseline	fsl-analyze	method	provider::ProviderRequest::manifest
 baseline	fsl-analyze	method	provider::ProviderRequest::package
-baseline	fsl-analyze	method	provider::ProviderRequest::scalar_query_selection
 baseline	fsl-analyze	method	provider::ProviderRequest::targets
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+baseline	fsl-analyze	method	provider::ProviderResultArrayOffset::new
 baseline	fsl-analyze	method	provider::ProviderResults::document
 baseline	fsl-analyze	method	provider::ScalarQuerySelection::item
 baseline	fsl-analyze	method	step_simulation::StepSimulationRecords::safety
@@ -460,6 +458,8 @@ baseline	fsl-analyze	struct	provider::ProviderAnswer
 baseline	fsl-analyze	struct	provider::ProviderItemInput
 baseline	fsl-analyze	struct	provider::ProviderRegistrationRefusal
 baseline	fsl-analyze	struct	provider::ProviderRequest
+# QSL-4821 coordinator ruling 3cf30116; consumer filament-driver fsl-cli/src/analyze_provider.rs:282 (#291 head 0a716a15, open PR, not Driver main)
+baseline	fsl-analyze	struct	provider::ProviderResultArrayOffset
 baseline	fsl-analyze	struct	provider::ScalarQuerySelection
 baseline	fsl-analyze	struct	statistical::provider::RoutedItem
 baseline	fsl-analyze	struct	step_simulation::StepRecordResult
@@ -1314,7 +1314,6 @@ baseline	fsl-engine-explicit	trait-item	model_check::check::ProtocolFinalizer::u
 baseline	fsl-engine-kernel	field	model_check::product::ProductKey::model
 baseline	fsl-engine-kernel	field	model_check::product::ProductKey::property
 baseline	fsl-engine-kernel	function	claim_family::claim_family
-baseline	fsl-engine-kernel	method	engine_kernel::document_selection::DocumentSelection::of
 baseline	fsl-engine-kernel	method	engine_kernel::document_selection::DocumentSelection::reference
 baseline	fsl-engine-kernel	method	engine_kernel::document_selection::DocumentSelection::wire
 baseline	fsl-engine-kernel	method	model_check::graph::ProductStateId::from_index
@@ -2823,7 +2822,6 @@ baseline	fsl-foundation	method	diagnostic::RefusalRecord::new
 baseline	fsl-foundation	method	diagnostic::budget::BudgetDenial::actual
 baseline	fsl-foundation	method	intake_limits::IntakeLimits::with_input_bytes
 baseline	fsl-foundation	method	intake_limits::IntakeLimits::with_sequence_maximum
-baseline	fsl-foundation	method	qualified_name::QualifiedName::parse
 baseline	fsl-foundation	method	runtime_subject::WorkflowInstanceKey::try_new
 baseline	fsl-foundation	method	runtime_value_path_wire::RuntimeValuePathWire::validate_shape
 baseline	fsl-foundation	method	value_wire::ValueWireContext::object_type
@@ -2833,7 +2831,6 @@ baseline	fsl-foundation	reexport	IntakeLimits::with_input_bytes
 baseline	fsl-foundation	reexport	IntakeLimits::with_sequence_maximum
 baseline	fsl-foundation	reexport	PopulationRef::model
 baseline	fsl-foundation	reexport	PopulationRef::population
-baseline	fsl-foundation	reexport	QualifiedName::parse
 baseline	fsl-foundation	reexport	WorkflowInstanceKey::try_new
 baseline	fsl-inspect	field	query::BoundQuery::options
 baseline	fsl-inspect	field	query::BoundQuery::subject
@@ -2958,15 +2955,11 @@ baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode:
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode::occurrence
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode::selected_region
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProjectedNode::term
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::body
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::body_location
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::name
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::parameters
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolFunction::result_type
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::name
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::node
 baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolParameter::value_type
-baseline	fsl-package-read	field	reader_protocol_projection::ReaderProtocolProjection::nodes
 baseline	fsl-package-read	field	reader_protocol_projection::preparation::caller::PreparationCaller::meter
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::artifact_ref_versions
 baseline	fsl-package-read	field	semantic_reference::SemanticReferenceSupport::required_features
@@ -3013,8 +3006,6 @@ baseline	fsl-package-read	method	bare_state_graph::BarePackage::state_graph_clai
 baseline	fsl-package-read	method	bare_term::BarePackage::project_guard
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_form
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_form_for_use
-baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_run_form
-baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_run_form_for_use
 baseline	fsl-package-read	method	bare_terminal::BarePackage::terminal_declarations
 baseline	fsl-package-read	method	checked_views::mapping::Classification::selection
 baseline	fsl-package-read	method	checked_views::subject::TemporalSubjectView::clock
@@ -4283,7 +4274,6 @@ baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::from_parse
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::has_result
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_analyze_members
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocument::with_empty_lifecycle_members
-baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::accounting
 baseline	fsl-replay-outcome	method	outcome::OutcomeDocumentRead::prove
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::accounting
 baseline	fsl-replay-outcome	method	outcome::OutcomeItem::axes
@@ -4747,11 +4737,9 @@ baseline	fsl-semantics-model	field	model::domain_package::ObjectTypeRecord::supe
 baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::effect
 baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::ensures
 baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::has_body
-baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::key
 baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::owner
 baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::redefines
 baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::requires
-baseline	fsl-semantics-model	field	model::domain_package::OperationMemberRecord::result
 baseline	fsl-semantics-model	field	model::domain_package::OperationParameterRecord::key
 baseline	fsl-semantics-model	field	model::domain_package::OperationParameterRecord::multiplicity
 baseline	fsl-semantics-model	field	model::domain_package::OperationParameterRecord::presence
@@ -4866,7 +4854,6 @@ baseline	fsl-semantics-model	field	model::state::ModelDeclarationTable::types
 baseline	fsl-semantics-model	field	model::state::StateModel::limits
 baseline	fsl-semantics-model	field	model::state::StateModel::observation_facts
 baseline	fsl-semantics-model	field	model::state::StateModel::types
-baseline	fsl-semantics-model	field	model::state::StateModel::views
 baseline	fsl-semantics-model	field	model::state::StateModelMembers::relationships
 baseline	fsl-semantics-model	field	model::state::StatePopulation::symmetric
 baseline	fsl-semantics-model	field	model::systems::ResolvedElement::key
@@ -7222,7 +7209,6 @@ baseline	fsl-eval	field	simulation::model::frames::judge::Judged::judgement
 baseline	fsl-eval	field	simulation::model::frames::judge::Judged::transition
 baseline	fsl-eval	field	simulation::model::frames::judge::ResolvedStep::result
 baseline	fsl-eval	field	simulation::model::input::BodyReads::literals
-baseline	fsl-eval	field	simulation::model::input::ModelCheckInput::source_packages
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::declaration
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::model
 baseline	fsl-eval	field	simulation::model::input::ModelTerminal::node
@@ -7673,10 +7659,8 @@ baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::timed_model
 baseline	fsl-eval	method	simulation::model::input::ModelCheckInput::with_work_observer
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::invariant_domain_kinds
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::of_source_objects_with_native_budget
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::prepare_node_key
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::probability_claim_form
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::refinement_world_owner
-baseline	fsl-eval	method	simulation::model::input::PackageModelInput::state_clause_at
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::task_input_refusals
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::task_source_unavailable
 baseline	fsl-eval	method	simulation::model::input::PackageModelInput::temporal_clause
@@ -8262,7 +8246,6 @@ baseline	fsl-eval-kernel	method	key::IdentityMap::keys
 baseline	fsl-eval-kernel	method	key::IdentitySet::is_empty
 baseline	fsl-eval-kernel	method	key::IdentitySet::iter
 baseline	fsl-eval-kernel	method	key::IdentitySet::len
-baseline	fsl-eval-kernel	method	key::StateKey::storage_layout
 baseline	fsl-eval-kernel	method	policy_budget::Budget::bridge
 baseline	fsl-eval-kernel	method	policy_budget::Budget::pay
 baseline	fsl-eval-kernel	reexport	DeclarationRecord::of_node_with_work
@@ -8279,7 +8262,6 @@ baseline	fsl-eval-kernel	reexport	IdentityMap::keys
 baseline	fsl-eval-kernel	reexport	IdentitySet::is_empty
 baseline	fsl-eval-kernel	reexport	IdentitySet::iter
 baseline	fsl-eval-kernel	reexport	IdentitySet::len
-baseline	fsl-eval-kernel	reexport	StateKey::storage_layout
 baseline	fsl-eval-kernel	struct	automaton::timed_window::WindowState
 baseline	fsl-eval-kernel	variant	automaton::timed_window::WindowAtomStop::Instance
 baseline	fsl-eval-kernel	variant	automaton::timed_window::WindowAtomStop::Letter
@@ -9194,8 +9176,6 @@ baseline	fsl-package-read	field	checked_views::subject::ClauseBody::profile
 baseline	fsl-package-read	field	checked_views::subject::ClauseOccurrence::role
 baseline	fsl-package-read	field	checked_views::subject::OperatorUse::interval
 baseline	fsl-package-read	field	checked_views::subject::OperatorUse::operation
-baseline	fsl-package-read	field	export::BoundItem::bindings
-baseline	fsl-package-read	field	export::BoundItem::item
 baseline	fsl-package-read	field	export::UnboundElement::key
 baseline	fsl-package-read	field	export::UnboundElement::package
 baseline	fsl-package-read	field	model_relation_form::ModelRelationRead::execution
@@ -9321,12 +9301,10 @@ baseline	fsl-package-read	function	protocol_view::temporal_binding
 baseline	fsl-package-read	function	read::read_checked_package_v2
 baseline	fsl-package-read	function	read::read_checked_package_v2_at
 baseline	fsl-package-read	function	read::read_v2
-baseline	fsl-package-read	function	read::reset_wire_graph_build_count
 baseline	fsl-package-read	function	read::strict_read_count
 baseline	fsl-package-read	function	read::test_support::admitted_fixture
 baseline	fsl-package-read	function	read::test_support::admitted_fixture_graph
 baseline	fsl-package-read	function	read::test_support::read_fixture_graph
-baseline	fsl-package-read	function	read::wire_graph_build_count
 baseline	fsl-package-read	function	source_model_read::collection_wrapper
 baseline	fsl-package-read	function	source_read::clause_root::emitted_identity
 baseline	fsl-package-read	function	source_read::hybrid::value_type_of
@@ -9384,7 +9362,6 @@ baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_forms_w
 baseline	fsl-package-read	method	bare_term::BarePackage::temporal_clause_profile
 baseline	fsl-package-read	method	bare_term::BarePackage::visit_temporal_atom_sources_with_budget
 baseline	fsl-package-read	method	bare_term::BareStateClause::binders
-baseline	fsl-package-read	method	bare_term::BareStateClause::observation
 baseline	fsl-package-read	method	bare_term::BareStateClause::owner_index
 baseline	fsl-package-read	method	bare_term_aggregate::BarePackage::project_aggregate_component
 baseline	fsl-package-read	method	bare_term_aggregate::BarePackage::project_aggregate_component_for_use
@@ -9395,7 +9372,6 @@ baseline	fsl-package-read	method	bare_type_invariant::BareTypeInvariant::project
 baseline	fsl-package-read	method	bare_type_invariant::BareTypeInvariant::reads_self
 baseline	fsl-package-read	method	bare_world::BareWorld::enum_members
 baseline	fsl-package-read	method	bare_world::BareWorld::has_ieee_profile
-baseline	fsl-package-read	method	bare_world::BareWorld::read_dense_model_data
 baseline	fsl-package-read	method	bare_world::BareWorld::read_state_object_types
 baseline	fsl-package-read	method	bare_world::BareWorld::require_model_object_attributes
 baseline	fsl-package-read	method	bare_world::BareWorld::source_enums
@@ -9535,7 +9511,6 @@ baseline	fsl-package-read	reexport	BareProtocolProof::value_type
 baseline	fsl-package-read	reexport	BareSlot::frame_len
 baseline	fsl-package-read	reexport	BareSource::level
 baseline	fsl-package-read	reexport	BareStateClause::binders
-baseline	fsl-package-read	reexport	BareStateClause::observation
 baseline	fsl-package-read	reexport	BareStateClause::owner_index
 baseline	fsl-package-read	reexport	BareSynthesis::candidate
 baseline	fsl-package-read	reexport	BareSynthesis::candidate_slot
@@ -9555,7 +9530,6 @@ baseline	fsl-package-read	reexport	BareTypeInvariant::projection
 baseline	fsl-package-read	reexport	BareTypeInvariant::reads_self
 baseline	fsl-package-read	reexport	BareWorld::enum_members
 baseline	fsl-package-read	reexport	BareWorld::has_ieee_profile
-baseline	fsl-package-read	reexport	BareWorld::read_dense_model_data
 baseline	fsl-package-read	reexport	BareWorld::read_state_object_types
 baseline	fsl-package-read	reexport	BareWorld::require_model_object_attributes
 baseline	fsl-package-read	reexport	BareWorld::source_enums
@@ -9615,15 +9589,12 @@ baseline	fsl-package-read	reexport	internal::read::V2ReadOutcome
 baseline	fsl-package-read	reexport	internal::read::read_checked_package_v2
 baseline	fsl-package-read	reexport	internal::read::read_checked_package_v2_at
 baseline	fsl-package-read	reexport	internal::read::read_v2
-baseline	fsl-package-read	reexport	internal::read::reset_wire_graph_build_count
 baseline	fsl-package-read	reexport	internal::read::strict_read_count
-baseline	fsl-package-read	reexport	internal::read::wire_graph_build_count
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::admitted_fixture_graph
 baseline	fsl-package-read	reexport	internal::test_support::reader_fixtures::read_fixture_graph
 baseline	fsl-package-read	reexport	read_checked_package_v2
 baseline	fsl-package-read	reexport	read_checked_package_v2_at
 baseline	fsl-package-read	reexport	read_v2
-baseline	fsl-package-read	reexport	reset_wire_graph_build_count
 baseline	fsl-package-read	reexport	schedulability_root::SchedulabilityRoot::claim
 baseline	fsl-package-read	reexport	schedulability_root::SchedulabilityRoot::obligation_identity
 baseline	fsl-package-read	reexport	schedulability_root::SchedulabilityRoot::occurrence
@@ -9668,7 +9639,6 @@ baseline	fsl-package-read	reexport	timed_model::ResolvedClockPathStep::member_ty
 baseline	fsl-package-read	reexport	timed_model::ResolvedClockPathStep::minimum
 baseline	fsl-package-read	reexport	timed_model::ResolvedClockPathStep::path_step
 baseline	fsl-package-read	reexport	timed_model::error::TimedModelError::invariant
-baseline	fsl-package-read	reexport	wire_graph_build_count
 baseline	fsl-package-read	struct	checked_views::subject::ArenaHandle
 baseline	fsl-package-read	struct	checked_views::subject::ClauseBodies
 baseline	fsl-package-read	struct	checked_views::subject::ClauseBody
@@ -10122,7 +10092,6 @@ baseline	fsl-qualification	variant	runtime_authority::PlanAuthorityQualification
 baseline	fsl-replay-base	const	task_transition::ACTIONS
 baseline	fsl-replay-base	enum	model_check::item::CheckItemData
 baseline	fsl-replay-base	enum	reference_codec::ReferencePurpose
-baseline	fsl-replay-base	enum	reference_codec::ReferenceRuntime
 baseline	fsl-replay-base	enum	reference_codec::json::RecordingJsonBuildError
 baseline	fsl-replay-base	enum	reference_codec::output::ZoneCertificateReferenceError
 baseline	fsl-replay-base	enum	refinement::protocol_system::vocabulary::ReplayStop
@@ -10401,7 +10370,6 @@ baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope:
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::claim_triple
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::declared_domains
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::family_payload
-baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::fixture_measured_bytes
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::occurrence_key
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::profile_selections
 baseline	fsl-replay-base	method	model_check::state_graph::GraphEvidenceEnvelope::run_limits
@@ -10548,7 +10516,6 @@ baseline	fsl-replay-base	method	refinement::step::vocabulary::RefinementPosition
 baseline	fsl-replay-base	method	shared_wire::diagnostic::DiagnosticStreamReservation::is_for_recording_observation
 baseline	fsl-replay-base	method	shared_wire::diagnostic::RecordedDiagnosticStream::usage
 baseline	fsl-replay-base	method	shared_wire::diagnostic::RecordedDiagnosticStream::usage_within
-baseline	fsl-replay-base	method	shared_wire::locus::WireNode::into_key
 baseline	fsl-replay-base	method	shared_wire::rational::RationalObject::read
 baseline	fsl-replay-base	method	shared_wire::rational::RationalObject::read_unreduced
 baseline	fsl-replay-base	method	shared_wire::rational::RationalObject::value
@@ -10590,7 +10557,6 @@ baseline	fsl-replay-base	struct	hybrid_replay::poly::Poly
 baseline	fsl-replay-base	struct	not_digitisable::vocabulary::SpanStartAfterEnd
 baseline	fsl-replay-base	struct	product_action::key_scope::ModelKeyScope
 baseline	fsl-replay-base	struct	reference_budget::PhysicalReferenceBudget
-baseline	fsl-replay-base	struct	reference_codec::Scope
 baseline	fsl-replay-base	struct	reference_codec::resource_tests::Budget
 baseline	fsl-replay-base	struct	reference_codec::tests::Budget
 baseline	fsl-replay-base	struct	shared_wire::transition::TaskSourceTransitionWireError
@@ -10702,8 +10668,6 @@ baseline	fsl-replay-base	variant	reference_codec::ReferencePurpose::Encode
 baseline	fsl-replay-base	variant	reference_codec::ReferencePurpose::EncodeWire
 baseline	fsl-replay-base	variant	reference_codec::ReferencePurpose::InspectBackend
 baseline	fsl-replay-base	variant	reference_codec::ReferencePurpose::Restore
-baseline	fsl-replay-base	variant	reference_codec::ReferenceRuntime::Call
-baseline	fsl-replay-base	variant	reference_codec::ReferenceRuntime::Model
 baseline	fsl-replay-base	variant	reference_codec::json::RecordingJsonBuildError::Key
 baseline	fsl-replay-base	variant	reference_codec::json::RecordingJsonBuildError::NumberHintMismatch
 baseline	fsl-replay-base	variant	reference_codec::output::ZoneCertificateReferenceError::Reference
@@ -10882,7 +10846,6 @@ baseline	fsl-replay-certificate-check	method	model_check::replay::native_wire::N
 baseline	fsl-replay-certificate-check	method	probability_certificate::ExactProbabilityAcceptance::policy
 baseline	fsl-replay-certificate-check	method	probability_certificate::ProbabilityValueFreeAcceptance::side
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::ProductKeyMembershipProbe::checks
-baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::document_mut
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_bounded_fair
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_cyclic_mdp
 baseline	fsl-replay-certificate-check	method	probability_certificate::document::mdp::ProbabilityProofDocument::is_cyclic_mdp_reward
@@ -10895,21 +10858,13 @@ baseline	fsl-replay-certificate-check	method	probability_certificate::key_admiss
 baseline	fsl-replay-certificate-check	method	probability_certificate::key_admission::ProbabilityKeyAdmission::read_identity
 baseline	fsl-replay-certificate-check	method	probability_certificate::key_admission::ProbabilityKeyAdmission::reserve_storage
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::PhaseProbe::has_reached_after
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_bounded_fair_observing
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_cyclic_mdp_observing
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_cyclic_mdp_with_identity
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_cyclic_reward_observing
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_long_run_observing
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_long_run_with_identity
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::check_timed_chain_refutation
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::on_each_outcome
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::on_each_outcome_with_work_scope
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::replay_on_each_witness
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::replay_on_each_witness_with_work_scope
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::replay_undefined_with_work_scope
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::replay_witness_observing
 baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::reproduce_timed_chain_refutation
-baseline	fsl-replay-certificate-check	method	probability_certificate::subject::ProbabilityCheckSubject::timed_certificate_route
 baseline	fsl-replay-certificate-check	method	probability_certificate::timed_chain::ReproducedTimedChain::value
 baseline	fsl-replay-certificate-check	method	probability_certificate::witness::ReproducedProbabilityWitness::mass
 baseline	fsl-replay-certificate-check	method	probability_certificate::witness::ReproducedProbabilityWitness::undefined
@@ -12245,7 +12200,6 @@ baseline	fsl-semantics-check	method	check::induction::CheckedInduction::property
 baseline	fsl-semantics-check	method	check::induction::CheckedInduction::span
 baseline	fsl-semantics-check	method	check::induction::CheckedInduction::step
 baseline	fsl-semantics-check	method	check::induction::InductionRefusal::span
-baseline	fsl-semantics-check	method	check::induction::SourceCheckedGraph::inductions
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::compared_operands
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::enum_members
 baseline	fsl-semantics-check	method	check::ir::EqualityProducerData::unit_type_facts
@@ -13126,7 +13080,6 @@ baseline	fsl-engine-protocol	variant	protocol_analysis::finite_replay::FiniteRep
 # QSL-4555; coordinator c632b2c7/31b5c602; fsl-export/src/evidence/replay.rs:291
 baseline	fsl-replay-certificate-check	method	model_check::replay::observations::ModelTraceReplayResult::settlement
 # QSL-4555; coordinator c632b2c7/31b5c602; fsl-replay-certificate-check/src/model_check/replay/global_conformance.rs:265
-baseline	fsl-eval	method	simulation::protocol::ProtocolSystem::has_pending_exactly_once_delivery
 # QSL-4802 coordinator d0c665c2 (QSL-4755). The guard misses the nested impl of ProtocolSystem::rejected_relationship called across crates by fsl-engine-protocol/src/protocol_analysis/finite_replay/related.rs:39.
 baseline	fsl-eval	method	simulation::protocol::steps::related_replay::ProtocolSystem::rejected_relationship
 # QSL-4792; exact named items under QSL-4334 2db6bce3/2787daa0 and db962362/6e7c178a.
