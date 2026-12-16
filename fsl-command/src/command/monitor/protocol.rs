@@ -516,9 +516,9 @@ fn stream(
 fn written(summary: &ProtocolSummary, name: &str, counts: &Counts) -> MonitorSummary {
     let mut protocol = json!({
         "name": name,
-        "closure": summary.assessment.closure.state,
-        "global": summary.assessment.global,
-        "obligations": summary.assessment.obligations,
+        "closure": summary.assessment.closure().state,
+        "global": summary.assessment.global(),
+        "obligations": summary.assessment.obligations(),
         "terminal": terminal_value(summary),
     });
     if let Some(members) = protocol.as_object_mut() {
