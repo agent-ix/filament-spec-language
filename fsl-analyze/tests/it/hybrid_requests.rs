@@ -195,8 +195,8 @@ pub(crate) fn entry_answer(entry: Value) -> impl Fn(&HybridSolveRequest<'_>) -> 
         HybridAnswer::read_entry(
             &entry,
             counterexamples,
-            request.graph,
-            request.claim,
+            request.input.source_graph().unwrap(),
+            request.input.claim(),
             request.wire,
         )
         .unwrap_or_else(|refusal| panic!("the fixture entry is read: {refusal}"))
@@ -315,6 +315,99 @@ fn inductive_entry(moving_v_upper: &str) -> Value {
 
 fn named(claim: &str, backend: &str) -> Value {
     json!([{"claim": claim, "backend": backend}])
+}
+
+fn from_source_and_package(
+    workspace: &str,
+    unit: &str,
+    items: Value,
+    extra: Value,
+    providers: impl Fn() -> Vec<Engine>,
+) -> (Run, Run) {
+    use crate::analyze_cli_support::{package_selection_named, HANDOFF};
+    let ws = Workspace::new(workspace);
+    let source_path = request(&ws, unit, items, extra);
+    let document: Value = serde_json::from_slice(&std::fs::read(&source_path).unwrap()).unwrap();
+    let mut members = document["request"].clone();
+    members["models"] = json!([]);
+    let (package, _) = package_selection_named(&ws, &members, "hybrid-unit");
+    let source = analyze_with_providers(&source_path, providers());
+    std::fs::remove_file(ws.path("unit.fsl")).unwrap();
+    std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
+    let path = ws.write(
+        "package-analyze.json",
+        json!({"format": "native-analyze/1", "request": package}).to_string().as_bytes(),
+    );
+    let package = analyze_with_providers(&path, providers());
+    (source, package)
+}
+
+#[test]
+#[trace("FR-447-AC-4", "FR-447-AC-13", "FR-447-AC-20", "FR-751-AC-1")]
+fn inventory_hybrid_model_compares_the_certified_source_result() {
+    let unit = braking(&format!(
+        "{}{}",
+        claim("Bounded", "always holds(h.v < 30)"),
+        claim("TooSlow", "always [0, 10] holds(h.v > 5)"),
+    ));
+    let providers = || vec![Engine::hybrid_reference().unwrap()];
+    for (name, result, exit) in [("Bounded", "proved", 0), ("TooSlow", "refuted", 10)] {
+        let (source, package) = from_source_and_package(
+            &format!("package-hybrid-{name}"),
+            &unit,
+            named(name, "fsl-hybrid-reference"),
+            json!({}),
+            providers,
+        );
+        assert_eq!(source.exit, exit, "{}", source.document());
+        assert_eq!(package.exit, exit, "{}", package.document());
+        assert_eq!(source.item(0)["record"]["result"], result);
+        assert_eq!(package.item(0), source.item(0));
+        if result == "proved" {
+            assert_eq!(package.item(0)["certificate"]["accepted"], true);
+        } else {
+            assert_eq!(package.item(0)["replay"]["reproduced"], true);
+            assert!(package.item(0)["counterexample"].is_object());
+        }
+    }
+}
+
+#[test]
+#[trace("FR-447-AC-20", "FR-751-AC-1", "FR-751-AC-8")]
+fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
+    for (upper, extra, rule, exit) in [
+        ("19", json!({}), "a", 22),
+        ("20", json!({"limits": {"accounting": {"work_units": 1}}}), "work-limit", 22),
+    ] {
+        let providers = || {
+            let certificate = inductive_entry(upper)["certificate"].clone();
+            vec![answering("hybrid-fixture", move |_| HybridAnswer {
+                verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
+                    method: fsl_replay::SolverMethod::InductiveEnclosure,
+                    outcome: fsl_replay::SolverOutcome::EnclosureDisjoint,
+                    coverage: fsl_replay::SolverCoverage::Inductive,
+                }),
+                certificate: Some(certificate.clone()),
+            }).0]
+        };
+        let (source, package) = from_source_and_package(
+            &format!("package-hybrid-{rule}"),
+            &unit,
+            named("Bounded", "hybrid-fixture"),
+            extra,
+            providers,
+        );
+        assert_eq!(source.exit, exit, "{}", source.document());
+        assert_eq!(package.exit, exit, "{}", package.document());
+        let item = package.item(0);
+        assert_eq!(item, source.item(0));
+        assert_eq!(item["certificate"]["accepted"], false);
+        assert_eq!(item["certificate"]["rule"], rule);
+        assert_eq!(item["certificate"]["at"], "/certificate/boxes/Moving");
+        assert!(item["record"].get("certification").is_none());
+        assert_eq!(item["record"]["result"], if rule == "a" { "inconclusive" } else { "incomplete" });
+    }
 }
 
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
@@ -657,7 +750,7 @@ fn a_mismatched_certificate_form_refuses_at_certificate() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
     let (fixture, _) = answering("hybrid-fixture", move |request| {
         let read =
-            HybridAnswer::read_entry(&entry, &[], request.graph, request.claim, request.wire);
+            HybridAnswer::read_entry(&entry, &[], request.input.source_graph().unwrap(), request.input.claim(), request.wire);
         assert!(
             matches!(
                 &read,
@@ -951,8 +1044,8 @@ fn a_trace_cut_by_end_replays_to_its_bad_prefix() {
                     "end survives wire read-back"
                 );
                 let replay = fsl_replay::exact_replay(
-                    request.graph,
-                    request.claim,
+                    request.input.source_graph().unwrap(),
+                    request.input.claim(),
                     &counterexample.trace,
                     &mut HybridReplayMeter::new(1_000_000),
                 );
@@ -1011,10 +1104,10 @@ fn an_undefined_evaluation_counterexample_reads_back() {
     let point = |value| ExactInterval::point(exact(value));
     let (engine, _) = answering("hybrid-undefined-readback", move |request| {
         let claim_index = request
-            .graph
+            .input.source_graph().unwrap()
             .hybrid_claims()
             .iter()
-            .position(|candidate| std::ptr::eq(candidate, request.claim))
+            .position(|candidate| std::ptr::eq(candidate, request.input.claim()))
             .expect("the request claim belongs to its graph");
         let trace = HybridTrace {
             start: TraceState {
@@ -1031,8 +1124,8 @@ fn an_undefined_evaluation_counterexample_reads_back() {
             }),
         };
         let ExactReplay::Reproduced(found) = fsl_replay::exact_replay(
-            request.graph,
-            request.claim,
+            request.input.source_graph().unwrap(),
+            request.input.claim(),
             &trace,
             &mut HybridReplayMeter::new(1_000_000),
         )
@@ -1045,9 +1138,9 @@ fn an_undefined_evaluation_counterexample_reads_back() {
         };
         assert!(matches!(at.time, fsl_replay::ExactReal::Root(_)));
         let locus =
-            fsl_replay::hybrid_locus_wire(request.graph, request.wire, claim_index, &at.locus)
+            fsl_replay::hybrid_locus_wire(request.input.source_graph().unwrap(), request.wire, claim_index, &at.locus)
                 .expect("the division has an emitted term locus");
-        let wire = found.to_wire(request.model, &|_| locus.clone());
+        let wire = found.to_wire(request.input.model(), &|_| locus.clone());
         let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0,
             "counterexamples": [wire]});
         let counterexamples = entry["counterexamples"]
@@ -1056,8 +1149,8 @@ fn an_undefined_evaluation_counterexample_reads_back() {
         HybridAnswer::read_entry(
             &entry,
             counterexamples,
-            request.graph,
-            request.claim,
+            request.input.source_graph().unwrap(),
+            request.input.claim(),
             request.wire,
         )
         .unwrap_or_else(|refusal| panic!("the irrational counterexample reads back: {refusal}"))
@@ -2175,14 +2268,14 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
     let run = |name: &str, time: &'static str| {
         let (fixture, _) = answering("hybrid-fixture", move |request| {
             let claim_index = request
-                .graph
+                .input.source_graph().unwrap()
                 .hybrid_claims()
                 .iter()
-                .position(|candidate| std::ptr::eq(candidate, request.claim))
+                .position(|candidate| std::ptr::eq(candidate, request.input.claim()))
                 .expect("the request claim belongs to its graph");
             let ExactReplay::Reproduced(found) = fsl_replay::exact_replay(
-                request.graph,
-                request.claim,
+                request.input.source_graph().unwrap(),
+                request.input.claim(),
                 &shuttle_lasso_trace(),
                 &mut HybridReplayMeter::new(1_000_000),
             )
@@ -2194,9 +2287,9 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
                 panic!("the exact replay finds an undefined evaluation");
             };
             let locus =
-                fsl_replay::hybrid_locus_wire(request.graph, request.wire, claim_index, &at.locus)
+                fsl_replay::hybrid_locus_wire(request.input.source_graph().unwrap(), request.wire, claim_index, &at.locus)
                     .expect("the capture has an emitted locus");
-            let mut wire = found.to_wire(request.model, &|_| locus.clone());
+            let mut wire = found.to_wire(request.input.model(), &|_| locus.clone());
             wire["kind"]["where"]["time"] = interval(time, time);
             let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0,
                 "counterexamples": [wire]});
@@ -2206,8 +2299,8 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
             HybridAnswer::read_entry(
                 &entry,
                 counterexamples,
-                request.graph,
-                request.claim,
+                request.input.source_graph().unwrap(),
+                request.input.claim(),
                 request.wire,
             )
             .unwrap_or_else(|refusal| panic!("the counterexample reads back: {refusal}"))

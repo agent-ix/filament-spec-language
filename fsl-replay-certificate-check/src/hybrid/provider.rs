@@ -20,7 +20,7 @@ use super::{SolverBudget, SolverCoverage, SolverMethod, SolverOutcome, SolverRes
 use crate::hybrid_replay::UnsupportedConstruct;
 use crate::hybrid_replay::{
     read_certificate, CertificateRefusal, Expect, HybridCertificate, HybridCounterexample,
-    RefusalCode,
+    HybridInput, RefusalCode,
 };
 use crate::proof_result::plugin_read::{
     read_plugin_basis, read_plugin_hybrid_counterexample_over, read_plugin_inconclusive_cause_over,
@@ -32,16 +32,11 @@ use crate::proof_result::{InconclusiveCause, PluginResultRefusal, ProofBasis, Va
 /// and the request's deadline.
 #[derive(Clone, Debug)]
 pub struct HybridSolveRequest<'a> {
-    /// The checked package's graph, which a provider reads an entry against
-    /// ([`HybridAnswer::read_entry`]).
-    pub graph: &'a SourceCheckedGraph,
+    /// The selected model and claim and their checked function access.
+    pub input: HybridInput<'a>,
     /// The graph of the package emitted for this request, which spells and
     /// reads a `Locus` node id ([`HybridAnswer::read_entry`]).
     pub wire: &'a WireGraph,
-    /// The checked claim.
-    pub claim: &'a CheckedHybridClaim,
-    /// The model the claim's `over` parameter names.
-    pub model: &'a CheckedHybridModel,
     /// The limits the solver runs under: each member the request left unset
     /// already takes the serving descriptor's published bound.
     pub budget: SolverBudget,
@@ -1070,9 +1065,9 @@ impl HybridAnswer {
         graph: &SourceCheckedGraph,
         claim: &CheckedHybridClaim,
     ) -> Result<Option<HybridCertificate>, CertificateRefusal> {
-        let Some(value) = &self.certificate else {
+        if self.certificate.is_none() {
             return Ok(None);
-        };
+        }
         let model = graph
             .hybrid_models()
             .get(claim.model.get())
@@ -1080,6 +1075,24 @@ impl HybridAnswer {
                 pointer: "/certificate".to_owned(),
                 code: RefusalCode::InvalidValue,
             })?;
+        self.read_certificate_for_model(model)
+    }
+
+    /// Read the certificate payload against the originally selected model.
+    pub fn read_certificate_for(
+        &self,
+        input: HybridInput<'_>,
+    ) -> Result<Option<HybridCertificate>, CertificateRefusal> {
+        self.read_certificate_for_model(input.model())
+    }
+
+    fn read_certificate_for_model(
+        &self,
+        model: &CheckedHybridModel,
+    ) -> Result<Option<HybridCertificate>, CertificateRefusal> {
+        let Some(value) = &self.certificate else {
+            return Ok(None);
+        };
         let expect = match &self.verdict {
             HybridVerdict::Refuted(claimed) => Some(Expect::Witness(&claimed.trace)),
             HybridVerdict::Solved(result) => match (&result.outcome, &result.coverage) {

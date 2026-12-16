@@ -68,6 +68,7 @@ mod schedule;
 mod source_availability;
 mod state_clause;
 mod task_preparation;
+mod hybrid;
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
@@ -328,6 +329,12 @@ pub struct PackageRun<'a> {
 
 /// One item as the package's name tables resolve it.
 enum Named<'s> {
+    Hybrid {
+        index: RequestIndex,
+        name: &'s str,
+        selected: Box<fsl_package::SelectedHybrid>,
+        selection: &'s ItemSelection,
+    },
     Simulation(super::super::SimulationItem),
     Hyper {
         index: RequestIndex,
@@ -741,6 +748,7 @@ fn with_package_settlement<R>(
         .then(|| default_selections(package, &binding, &subject, &limits))
         .transpose()?;
     let items: &[ItemSelection] = items.or(defaults.as_deref()).unwrap_or_default();
+    let hybrid_reader = package.hybrid_reader();
     let named = if let Some((function, call_items)) = call {
         if call_items.len() != items.len() {
             return Err(AnalyzeDocumentError::Fault.into());
@@ -756,7 +764,7 @@ fn with_package_settlement<R>(
             })
             .collect()
     } else {
-        resolve_names(package, items)?
+        resolve_names(package, items, &hybrid_reader, &mut budget, cancel)?
     };
     // FR-1044: admit each selected composition's facts before constructing
     // owning worlds, so their native work and world work share this ledger.
@@ -775,7 +783,7 @@ fn with_package_settlement<R>(
     }
     let runnable = named
         .iter()
-        .any(|named| !matches!(named, Named::Settled(_)));
+        .any(|named| !matches!(named, Named::Settled(_) | Named::Hybrid { .. }));
     let mut protocol_refinements = Vec::new();
     for selected in &named {
         let Named::Refinement {
@@ -963,8 +971,21 @@ fn with_package_settlement<R>(
     let mut relation_claims: Vec<OccurrenceKey> = Vec::new();
     let mut schedule_claims: Vec<OccurrenceKey> = Vec::new();
     let mut probability_claims: Vec<OccurrenceKey> = Vec::new();
+    let mut hybrid_items = BTreeMap::new();
     for item in named {
         match item {
+            Named::Hybrid { index, name, selected, selection } => {
+                match hybrid::resolve(&reads, index, name, &selected, selection)? {
+                    Resolution::Settled(settled) => resolved.push(selection.settlement(
+                        settled, Some(Capability::TemporalSatisfaction),
+                    )),
+                    Resolution::Claim(claim, ()) => {
+                        clause_claims.push(claim.item.claim.clone());
+                        hybrid_items.insert(index, selected);
+                        resolved.push(ResolvedItem::Claim(claim));
+                    }
+                }
+            }
             Named::Simulation(item) => resolved.push(ResolvedItem::Simulation(Box::new(item))),
             Named::Hyper {
                 index,
@@ -1428,7 +1449,7 @@ fn with_package_settlement<R>(
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     let execute = Box::new(|| {
         let mut analyzed = Vec::with_capacity(negotiated.len());
-        if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
+        let work = if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
             // A provider's request over the package carries the admitted bytes
             // and their dependency closure, read once for every item it decides.
             let provider_decides = |item: &NegotiatedItem| {
@@ -1469,7 +1490,15 @@ fn with_package_settlement<R>(
                 source_observation: source_observation.as_ref(),
                 streamed,
             };
-            for item in &negotiated {
+            Some(work)
+        } else {
+            None
+        };
+        for item in &negotiated {
+            if let Some(selected) = hybrid_items.get(&item.item.request_index) {
+                let wire = hybrid_reader.wire().ok_or(AnalyzeDocumentError::Fault)?;
+                analyzed.push(hybrid::item(selected, package_bytes, wire, item, engines, limits)?);
+            } else if let Some(work) = &work {
                 let route = routes.remove(&item.item.request_index);
                 analyzed.push(work.item(route, item, cancel));
             }
@@ -1732,6 +1761,9 @@ fn sole_model(package: &BarePackage<'_>) -> Option<String> {
 fn resolve_names<'s>(
     view: &BarePackage<'_>,
     selections: &'s [ItemSelection],
+    hybrid_reader: &fsl_package::PackageHybridReader<'_>,
+    budget: &mut filament_contract_model::NativeJoinBudget,
+    cancel: &Cancel,
 ) -> Result<Vec<Named<'s>>, PackageRunError> {
     let clauses = view.clause_names();
     let declared = view.declared_names();
@@ -1744,6 +1776,7 @@ fn resolve_names<'s>(
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
         let index = RequestIndex::new(named.len());
+        let selected_hybrid = hybrid::select(hybrid_reader, budget, cancel, selection)?;
         if let Some(item) =
             selection.recording_refusal(index, selection_on_each(view, selection)?, |name| {
                 resolution_helpers::temporal_declaration(view, name)
@@ -1894,6 +1927,14 @@ fn resolve_names<'s>(
                         protocol,
                         selection,
                     });
+                }
+            }
+            if let Some(selected) = selected_hybrid {
+                if !derived && !composition_kind {
+                    return match selected {
+                        Ok(selected) => Ok(Named::Hybrid { index, name, selected, selection }),
+                        Err(failure) => Ok(Named::Settled(hybrid::unsupported(index, name, failure))),
+                    };
                 }
             }
             if let Some(row) = clauses.iter().find(|row| row.name.as_ref() == name) {

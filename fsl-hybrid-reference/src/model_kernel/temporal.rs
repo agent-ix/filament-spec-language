@@ -471,10 +471,8 @@ mod tests {
             piece(q(3), q(3), true, HybridTri::True),
         ]];
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 9,
-            consumed: 5,
-        };
+        let mut meter = HybridReplayMeter::new(9);
+        meter.consumed = 5;
         let resources = Resources {
             meter: &mut meter,
             cancel: &cancel,
@@ -519,10 +517,8 @@ mod tests {
             )),
         );
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 8,
-            consumed: 7,
-        };
+        let mut meter = HybridReplayMeter::new(8);
+        meter.consumed = 7;
         let resources = Resources {
             meter: &mut meter,
             cancel: &cancel,

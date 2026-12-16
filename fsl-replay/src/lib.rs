@@ -1197,7 +1197,7 @@ pub use fsl_replay_spine::spine::call_site::value_identity::{
     value_parity_obligation, IdentityEncodeError, ValueParityArgument, ValueParityPreimage,
 };
 pub use hybrid::{
-    check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire,
+    check_exact_hybrid_plan_certificate, hybrid_locus_site, hybrid_locus_wire, hybrid_term_home,
     settle_hybrid_candidates, AdmittedHybridProcessItem, AdmittedHybridProcessRequest,
     BudgetRefusal, CertificateRecord, CertificateStatus, HybridAnswer, HybridEntryRefusal,
     HybridPlanAnswer, HybridPlanCertificate, HybridPlanSchedule, HybridPlanSolveRequest,
@@ -1209,14 +1209,15 @@ pub use hybrid::{
 #[doc(hidden)]
 pub use hybrid_replay::ProbeOutcome as HybridProbeOutcome;
 pub use hybrid_replay::{
-    admit as admit_hybrid_trace, check_certificate as check_hybrid_certificate, exact_replay,
-    polynomial_class_gap, read_certificate as read_hybrid_certificate, static_replay,
+    admit as admit_hybrid_trace, check_certificate as check_hybrid_certificate,
+    check_certificate_for as check_hybrid_certificate_for, exact_replay, exact_replay_for,
+    polynomial_class_gap, read_certificate as read_hybrid_certificate, static_replay, static_replay_for,
     Acceptance as HybridCertificateAcceptance, CertificateOutcome as HybridCertificateOutcome,
     CertificateRefusal as HybridCertificateRefusal, Decisive as HybridDecisive, ExactGap,
     ExactInterval, ExactReal, ExactReplay, ExpansionGap, Expect as HybridCertificateExpect,
     ExpressionLocus, ExpressionSite, Fired as HybridFired, HybridBox, HybridCertificate,
     HybridCertificateBody, HybridCertificateBox, HybridCertificateRule, HybridCertificateStep,
-    HybridCounterexample, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal,
+    HybridCounterexample, HybridCounterexampleKind, HybridInput, HybridReplayMeter, HybridReplayRefusal,
     HybridTrace, HybridWireRefusal, InitialHull as HybridInitialHull, Interval as HybridInterval,
     JsonPointer, ModelReader as HybridModelReader, ProofCoverage as HybridProofCoverage,
     ReadStop as HybridReadStop, Rejection as HybridCertificateRejection, Root, TermLocus,

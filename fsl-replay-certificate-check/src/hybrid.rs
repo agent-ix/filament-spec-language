@@ -10,22 +10,22 @@
 //! soundness is never read: [`SolverMethod`] has no such field.
 
 pub(crate) use crate::proof_result::bound_dimension::BoundDimension;
+#[cfg(test)]
+pub(crate) use crate::proof_result::solver_basis::SolverHorizon;
 pub(crate) use crate::proof_result::solver_basis::{
     ClaimHorizon, SolverCoverage, SolverMethod, SolverOutcome, SolverStop,
 };
-#[cfg(test)]
-pub(crate) use crate::proof_result::solver_basis::SolverHorizon;
-#[cfg(test)]
-use std::collections::BTreeSet;
 use filament_exact::{Integer, NonZeroInteger, Rational};
 use ix_trace_rs::implements;
+#[cfg(test)]
+use std::collections::BTreeSet;
 
 use crate::certificate::{CertificateLocus, CertificateRule};
 use crate::hybrid_replay::{
-    check_certificate, exact_replay, static_replay, Acceptance, CertificateOutcome, Decisive,
-    ExactReal, ExactRecord, ExactReplay, HybridCertificate, HybridCertificateRule,
-    HybridCounterexample, HybridCounterexampleKind, HybridReplayMeter, HybridReplayRefusal,
-    HybridTrace, ProofCoverage, ReplayRecord,
+    check_certificate_for, exact_replay_for, static_replay_for, Acceptance, CertificateOutcome,
+    Decisive, ExactReal, ExactRecord, ExactReplay, HybridCertificate, HybridCertificateRule,
+    HybridCounterexample, HybridCounterexampleKind, HybridInput, HybridReplayMeter,
+    HybridReplayRefusal, HybridTrace, ProofCoverage, ReplayRecord,
 };
 use crate::proof_result::{
     Certification, InconclusiveCause, PluginResultRefusal, ProofBasis, SettlementBasis,
@@ -43,7 +43,7 @@ mod locus;
 mod process_request;
 mod provider;
 pub use crate::hybrid_replay::UnsupportedConstruct;
-pub use locus::{hybrid_locus_site, hybrid_locus_wire};
+pub use locus::{hybrid_locus_site, hybrid_locus_wire, hybrid_term_home};
 pub use process_request::{
     AdmittedHybridProcessItem, AdmittedHybridProcessRequest, HybridProcessDependency,
     HybridProcessDependencyPackage, HybridProcessItem, HybridProcessPackageContext,
@@ -295,11 +295,27 @@ impl SolverResult {
         meter: &mut HybridReplayMeter,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<HybridSettlement, HybridReplayRefusal> {
-        let value = self.terminal_value(&ClaimHorizon::of(claim));
+        self.settle_certified_for(
+            HybridInput::source(graph, claim)?,
+            certificate,
+            meter,
+            output_owner,
+        )
+    }
+
+    /// Settle the solver result through the original checkers over a selected input.
+    pub fn settle_certified_for(
+        &self,
+        input: HybridInput<'_>,
+        certificate: Option<&HybridCertificate>,
+        meter: &mut HybridReplayMeter,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<HybridSettlement, HybridReplayRefusal> {
+        let value = self.terminal_value(&ClaimHorizon::of(input.claim()));
         let Some(trace) = self.outcome.trace() else {
             let mut settled = HybridSettlement::without_counterexample(value);
             if let Some(certificate) = certificate {
-                self.certify_proof(graph, claim, certificate, &mut settled, output_owner, meter)?;
+                self.certify_proof(input, certificate, &mut settled, output_owner, meter)?;
             }
             return Ok(settled);
         };
@@ -313,12 +329,12 @@ impl SolverResult {
         }
         let exhausted =
             |meter: &HybridReplayMeter| HybridSettlement::without_counterexample(work_stop(meter));
-        let static_outcome = match static_replay(graph, claim, trace, meter) {
+        let static_outcome = match static_replay_for(input, trace, meter) {
             Ok(outcome) => outcome,
             Err(HybridReplayRefusal::ResourceExhausted { .. }) => return Ok(exhausted(meter)),
             Err(refusal) => return Err(refusal),
         };
-        let exact = match exact_replay(graph, claim, trace, meter) {
+        let exact = match exact_replay_for(input, trace, meter) {
             Ok(ExactReplay::Reproduced(counterexample)) => {
                 return Ok(HybridSettlement {
                     value: TerminalValue::Refuted,
@@ -335,7 +351,7 @@ impl SolverResult {
         };
         let mut record = certificate.map(CertificateRecord::unchecked);
         if matches!(exact, Some(ExactRecord::NotExact)) {
-            match run_witness(graph, claim, certificate, trace, meter)? {
+            match run_witness(input, certificate, trace, meter)? {
                 Witnessed::Absent => {}
                 Witnessed::Accepted(decisive) => {
                     return Ok(HybridSettlement {
@@ -380,8 +396,7 @@ impl SolverResult {
     #[implements("FR-751-AC-1", "FR-751-AC-2", "FR-751-AC-8")]
     fn certify_proof(
         &self,
-        graph: &SourceCheckedGraph,
-        claim: &CheckedHybridClaim,
+        input: HybridInput<'_>,
         certificate: &HybridCertificate,
         settled: &mut HybridSettlement,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -403,7 +418,7 @@ impl SolverResult {
             }),
             SolverCoverage::Inductive => None,
         };
-        match check_certificate(graph, claim, certificate, coverage.as_ref(), None, meter)? {
+        match check_certificate_for(input, certificate, coverage.as_ref(), None, meter)? {
             CertificateOutcome::Accepted(_) => {
                 *certification = Certification::Certified;
                 settled.certificate = Some(CertificateRecord::accepted(certificate));
@@ -578,8 +593,7 @@ enum Witnessed {
 
 #[ix_trace_rs::string_edge]
 fn run_witness(
-    graph: &SourceCheckedGraph,
-    claim: &CheckedHybridClaim,
+    input: HybridInput<'_>,
     certificate: Option<&HybridCertificate>,
     trace: &HybridTrace,
     meter: &mut HybridReplayMeter,
@@ -591,7 +605,7 @@ fn run_witness(
         return Ok(Witnessed::Absent);
     }
     Ok(
-        match check_certificate(graph, claim, certificate, None, Some(trace), meter)? {
+        match check_certificate_for(input, certificate, None, Some(trace), meter)? {
             CertificateOutcome::Accepted(Acceptance::Witness(decisive)) => {
                 Witnessed::Accepted(decisive)
             }
@@ -637,7 +651,13 @@ impl HybridSettlement {
         counterexample: HybridCounterexample,
         meter: &mut HybridReplayMeter,
     ) -> Result<Self, HybridReplayRefusal> {
-        Self::from_provider_certified_inner(graph, claim, counterexample, None, meter, None)
+        Self::from_provider_certified_inner(
+            HybridInput::source(graph, claim)?,
+            counterexample,
+            None,
+            meter,
+            None,
+        )
     }
 
     /// [`Self::from_provider_counterexample`] with the entry's
@@ -657,9 +677,26 @@ impl HybridSettlement {
         meter: &mut HybridReplayMeter,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Self, HybridReplayRefusal> {
+        Self::from_provider_certified_for(
+            HybridInput::source(graph, claim)?,
+            counterexample,
+            certificate,
+            meter,
+            output_owner,
+        )
+    }
+
+    /// Reproduce the submitted counterexample and check its certificate over
+    /// the selected input independently of the provider.
+    pub fn from_provider_certified_for(
+        input: HybridInput<'_>,
+        counterexample: HybridCounterexample,
+        certificate: Option<&HybridCertificate>,
+        meter: &mut HybridReplayMeter,
+        output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, HybridReplayRefusal> {
         Self::from_provider_certified_inner(
-            graph,
-            claim,
+            input,
             counterexample,
             certificate,
             meter,
@@ -668,8 +705,7 @@ impl HybridSettlement {
     }
 
     fn from_provider_certified_inner(
-        graph: &SourceCheckedGraph,
-        claim: &CheckedHybridClaim,
+        input: HybridInput<'_>,
         counterexample: HybridCounterexample,
         certificate: Option<&HybridCertificate>,
         meter: &mut HybridReplayMeter,
@@ -682,7 +718,7 @@ impl HybridSettlement {
             counterexample: None,
             certificate,
         };
-        match exact_replay(graph, claim, &counterexample.trace, meter) {
+        match exact_replay_for(input, &counterexample.trace, meter) {
             Ok(ExactReplay::Reproduced(replayed))
                 if agrees(&counterexample.kind, &replayed.kind) =>
             {
@@ -708,7 +744,7 @@ impl HybridSettlement {
                         }),
                     ))
                 };
-                match run_witness(graph, claim, certificate, &counterexample.trace, meter)? {
+                match run_witness(input, certificate, &counterexample.trace, meter)? {
                     Witnessed::Absent => Ok(settle(not_exact(counterexample), unchecked)),
                     Witnessed::Accepted(decisive) => {
                         let record = certificate.map(CertificateRecord::accepted);

@@ -4,21 +4,20 @@
 //! This is never evidence acceptance. Initial containment is deliberately
 //! omitted, while every preceding flowpipe rule still gates claim rejection.
 
-use ix_trace_rs::implements;
-use std::collections::BTreeMap;
-use std::ops::ControlFlow;
-use std::time::Instant;
-
-use filament_exact::{Cancel, Integer, Rational};
+use filament_checked::model::function::CheckedFunctions;
+use filament_exact::{Integer, Rational};
 use fsl_replay::{
     BoundDimension, HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
     HybridCertificateStep, HybridInterval, HybridProbeOutcome, HybridProofCoverage, HybridReadStop,
-    HybridReplayMeter, HybridReplayRefusal, HybridTri,
+    HybridTri,
 };
-use fsl_semantics::check::SourceCheckedGraph;
+use fsl_semantics::check::CheckedHybridModel;
 use fsl_semantics::check::{
     CheckedHybridClaim, HybridActivation, HybridClock, HybridFormula, HybridHorizon,
 };
+use ix_trace_rs::implements;
+use std::collections::BTreeMap;
+use std::ops::ControlFlow;
 
 use super::captures::{self, Status};
 use super::definedness::{self, Def};
@@ -675,20 +674,21 @@ fn claim_rule<'g>(
 /// A producer search result only; the independent checker remains the sole
 /// authority that accepts a certificate as evidence.
 pub(super) fn flowpipe<'g>(
-    graph: &'g SourceCheckedGraph,
+    model: &'g CheckedHybridModel,
+    functions: Option<&'g CheckedFunctions>,
     claim: &'g CheckedHybridClaim,
     certificate: &HybridCertificate,
     coverage: &HybridProofCoverage,
-    meter: &mut HybridReplayMeter,
-    cancel: &Cancel,
-    deadline: Option<Instant>,
+    resources: &mut super::resources::Resources<'_>,
 ) -> Result<HybridProbeOutcome, Stop> {
     let mut run = || -> Result<HybridProbeOutcome, Stop> {
-        let model = graph
-            .hybrid_models()
-            .get(claim.model.get())
-            .ok_or(HybridReplayRefusal::UnknownModel(claim.model))?;
-        let mut reader = Reader::new(graph, model, meter, cancel, deadline)?;
+        let mut reader = Reader::with_functions(
+            functions,
+            model,
+            resources.meter,
+            resources.cancel,
+            resources.deadline,
+        )?;
         let HybridCertificateBody::Flowpipe(steps) = certificate.body() else {
             return Ok(HybridProbeOutcome::NotRejected);
         };
@@ -716,7 +716,9 @@ pub(super) fn flowpipe<'g>(
 mod tests {
     use super::*;
     use filament_checked::model::temporal::TemporalProfile;
+    use filament_exact::Cancel;
     use filament_exact::Identifier;
+    use fsl_replay::HybridReplayMeter;
     use fsl_semantics::check::{
         CheckedHybridModel, CheckedMode, CompareOp, ContinuousVariable, HybridModelIndex,
         HybridTerm, InitialEntry, ModeIndex, VariableClass, VariableIndex,
@@ -817,10 +819,8 @@ mod tests {
         )));
         for (claim, expected) in [(&positive, true), (&negative, false), (&implication, false)] {
             let cancel = Cancel::new();
-            let mut meter = HybridReplayMeter {
-                work_units: 100,
-                consumed: 7,
-            };
+            let mut meter = HybridReplayMeter::new(100);
+            meter.consumed = 7;
             let mut reader = Reader::new(&graph, &model, &mut meter, &cancel, None).unwrap();
             let layout = Layout::derive(steps, &reader).unwrap().unwrap();
             let endings = prefix(&mut reader, steps, &coverage, &layout)
@@ -837,10 +837,8 @@ mod tests {
             panic!("flowpipe");
         };
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 100,
-            consumed: 7,
-        };
+        let mut meter = HybridReplayMeter::new(100);
+        meter.consumed = 7;
         let mut reader = Reader::new(&graph, &model, &mut meter, &cancel, None).unwrap();
         let layout = Layout::derive(steps, &reader).unwrap().unwrap();
         assert!(prefix(&mut reader, steps, &coverage, &layout)

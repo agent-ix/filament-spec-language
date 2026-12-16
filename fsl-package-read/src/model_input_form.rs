@@ -68,7 +68,9 @@ fn unread(package: &BarePackage<'_>, node: &CheckedSemanticNodeV2) -> Option<Unr
         // `AnalysisView::protocol_execution_named` and the typed package
         // control/role surfaces in `protocol_view`.
         CheckedNodeKind::Protocol(_) => None,
-        CheckedNodeKind::Hybrid(_) => Some(UnreadModelForm::Hybrid),
+        // The package hybrid item owns these declarations. Ordinary worlds
+        // consume their own typed model declarations independently.
+        CheckedNodeKind::Hybrid(_) => None,
         CheckedNodeKind::Model(ModelForm::VariantType) => {
             // Every admitted form is rebuilt from the same authenticated
             // identity supply that the evaluator's world reads (FR-531).

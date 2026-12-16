@@ -1806,6 +1806,7 @@ fn hybrid_counterexample_wire(
 /// FR-750's hybrid replay refusal mapping for checked-package faults.
 fn hybrid_runtime_refusal(refusal: HybridReplayRefusal) -> ReplayRefusal {
     match refusal {
+        HybridReplayRefusal::Cancelled(source) => ReplayRefusal::Cancelled(source),
         HybridReplayRefusal::Trace(trace) => ReplayRefusal::HybridTrace(trace),
         HybridReplayRefusal::UnknownModel(_) => {
             ReplayRefusal::Fault(InternalFault::new("replay", "hybrid-claim-model"))

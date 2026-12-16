@@ -300,10 +300,8 @@ mod tests {
         );
         let mut source = Source::new(&graph);
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 9,
-            consumed: 5,
-        };
+        let mut meter = HybridReplayMeter::new(9);
+        meter.consumed = 5;
         let mut resources = Resources {
             meter: &mut meter,
             cancel: &cancel,

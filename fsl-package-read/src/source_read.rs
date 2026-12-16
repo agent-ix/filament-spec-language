@@ -74,7 +74,10 @@ pub(crate) use hybrid::{
     decimal_range_type_using, decimal_range_type_with_native, float_rounding_type_using,
     float_rounding_type_with_native,
 };
-pub use hybrid::{read_hybrids, HybridRead, HybridReadError, ReadHybridClaim, ReadHybridModel};
+pub use hybrid::{
+    read_hybrids, HybridExpressionLocation, HybridExpressionOccurrence, HybridRead, HybridReadError,
+    PackageHybridReader, ReadHybridClaim, ReadHybridModel, SelectedHybrid, SelectedHybridReadError,
+};
 mod terminal;
 pub use terminal::{
     read_terminal, read_terminals, resolve_terminals, PackageTerminal, PackageTerminalDeclaration,

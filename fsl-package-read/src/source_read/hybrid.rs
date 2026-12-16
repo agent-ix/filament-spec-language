@@ -23,11 +23,17 @@ use ix_trace_rs::implements;
 
 use std::collections::BTreeMap;
 
+use crate::reader_protocol_projection::preparation::native_type::{
+    NativeTypePreparation, NativeTypeProvision,
+};
 use crate::reader_protocol_projection::{integer_range_type, rational_range_type};
+use crate::wire_id::WireGraph;
 
 use filament_contract_model::{
-    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedSemanticNodeV2,
-    CheckedTerm, HybridForm, LiteralKind, ScalarTypeForm, TemporalForm, ValueForm,
+    BoundedDomainForm, CheckedFairnessGranularity, CheckedFairnessKind, CheckedFairnessTarget,
+    CheckedIntervalEnd, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind,
+    CheckedOperationInterval, CheckedOperationMember, CheckedPackageV2, CheckedSemanticNodeV2,
+    CheckedTerm, HybridForm, ScalarTypeForm, TemporalForm, ValueForm,
 };
 use filament_exact::{
     DecimalType, FloatType, Identifier, IeeeWidth, Integer, NodeKey, Rational, RoundingMode,
@@ -35,6 +41,7 @@ use filament_exact::{
 };
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
+use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_semantics::check::{
     hybrid_horizon, ArithmeticOp, CaptureIndex, CheckedFunctionRef, CheckedHybridClaim,
     CheckedHybridModel, CheckedMode, CheckedTransition, CompareOp, ContinuousVariable,
@@ -74,6 +81,12 @@ pub struct ReadHybridClaim {
     pub claim: CheckedHybridClaim,
 }
 
+mod selected;
+pub use selected::{
+    HybridExpressionLocation, HybridExpressionOccurrence, PackageHybridReader, SelectedHybrid,
+    SelectedHybridReadError,
+};
+
 /// Why a hybrid read-back stopped.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum HybridReadError {
@@ -95,6 +108,14 @@ pub enum HybridReadError {
         /// The original refused visit count.
         actual: u64,
     },
+    /// A selected read's preparation owner recorded the original failure.
+    #[doc(hidden)]
+    Preparation,
+    /// A selected package term calls a function.
+    Callable {
+        /// The admitted expression node of the call.
+        node: NodeKey,
+    },
 }
 
 impl HybridReadError {
@@ -108,7 +129,8 @@ impl HybridReadError {
                 *limit,
                 u128::from(*actual),
             )),
-            Self::Fault(_) | Self::CaptureTypeNotCarried { .. } => None,
+            Self::Fault(_) | Self::CaptureTypeNotCarried { .. } | Self::Callable { .. } => None,
+            Self::Preparation => None,
         }
     }
 }
@@ -139,7 +161,8 @@ fn shape<T>(found: Option<T>) -> Result<T, HybridReadError> {
 ///
 /// [`HybridReadError`].
 pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead, HybridReadError> {
-    let reader = Reader::new(package, limit)?;
+    let graph = super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?;
+    let reader = Reader::new(package, limit, &graph);
     let nodes = &package.resolved_graph().nodes;
     let kinds = package.node_kinds();
     let mut models = Vec::new();
@@ -160,7 +183,7 @@ pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead
             continue;
         }
         let over = reader.over(node)?;
-        let Some(model_position) = facts.iter().position(|fact| fact.id == over.semantic_type)
+        let Some(model_position) = facts.iter().position(|fact| *fact.id == over.semantic_type)
         else {
             continue;
         };
@@ -183,13 +206,106 @@ pub fn read_hybrids(package: &CheckedPackageV2, limit: u64) -> Result<HybridRead
         functions: reader
             .functions
             .iter()
+            .flatten()
             .map(|id| reader.key(id))
             .collect::<Result<_, _>>()?,
     })
 }
 
-impl Reader<'_> {
+impl Reader<'_, '_> {
+    fn native_result<T>(
+        &self,
+        result: Result<T, crate::reader_protocol_projection::TypeError>,
+    ) -> Result<T, HybridReadError> {
+        result.map_err(|error| match error {
+            crate::reader_protocol_projection::TypeError::Preparation => {
+                HybridReadError::Preparation
+            }
+            other => type_refusal(other),
+        })
+    }
+
+    fn work(&self, units: usize) -> Result<(), HybridReadError> {
+        if let Some(native) = self.native {
+            self.native_result(native.work(units))?;
+        }
+        Ok(())
+    }
+
+    fn push<T>(&self, values: &mut Vec<T>, value: T) -> Result<(), HybridReadError> {
+        if let Some(native) = self.native {
+            self.native_result(native.room(values))?;
+        }
+        values.push(value);
+        Ok(())
+    }
+
+    fn boxed<T>(&self, value: T) -> Result<Box<T>, HybridReadError> {
+        if let Some(native) = self.native {
+            let bytes = std::mem::size_of::<T>();
+            self.native_result(native.storage(1, bytes))?;
+            self.native_result(native.permit(bytes))?;
+        }
+        Ok(Box::new(value))
+    }
+
+    fn equal_ids(
+        &self,
+        left: &CheckedNodeId,
+        right: &CheckedNodeId,
+    ) -> Result<bool, HybridReadError> {
+        match self.native {
+            Some(native) => self
+                .native_result(native.compare_ids(left, right))
+                .map(|order| order.is_eq()),
+            None => Ok(left == right),
+        }
+    }
+
+    fn name(&self, name: &str) -> Result<Identifier, HybridReadError> {
+        self.work(name.len())?;
+        if let Some(native) = self.native {
+            self.native_result(native.storage(1 + name.len(), name.len()))?;
+            self.native_result(native.permit(name.len()))?;
+        }
+        shape(Identifier::new(name).ok())
+    }
+
+    fn bound<'t>(
+        &self,
+        term: &'t CheckedTerm,
+        name: &str,
+    ) -> Result<&'t CheckedTerm, HybridReadError> {
+        shape(bound_using(term, name, &mut |units| self.work(units))?)
+    }
+
+    fn binds(&self, term: &CheckedTerm, name: &str) -> Result<bool, HybridReadError> {
+        Ok(bound_using(term, name, &mut |units| self.work(units))?.is_some())
+    }
+
+    fn read_number(&self, term: &CheckedTerm) -> Result<usize, HybridReadError> {
+        let spelling = text(term)?;
+        self.work(spelling.len())?;
+        number(term)
+    }
+
+    fn rational_parts(
+        &self,
+        numerator: &Integer,
+        denominator: &Integer,
+    ) -> Result<Rational, HybridReadError> {
+        if let Some(native) = self.native {
+            return shape(
+                self.native_result(native.apply(|input| input.rational(numerator, denominator)))?,
+            );
+        }
+        shape(Rational::new(numerator.clone(), denominator.clone()).ok())
+    }
+
     fn key(&self, id: &CheckedNodeId) -> Result<NodeKey, HybridReadError> {
+        if let Some(native) = self.native {
+            return self.native_result(native.key(self.graph, id));
+        }
         self.graph
             .key(id)
             .map_err(|_| HybridReadError::Fault(SHAPE))
@@ -197,37 +313,38 @@ impl Reader<'_> {
 }
 
 /// What a claim needs of the model it is over.
-struct ModelFacts {
+struct ModelFacts<'p> {
     /// The model node's structural identity.
-    id: CheckedNodeId,
+    id: &'p CheckedNodeId,
     /// Each variable node's structural identity, in variable order.
-    variables: Vec<CheckedNodeId>,
+    variables: Vec<&'p CheckedNodeId>,
     /// Each mode node's structural identity, in mode order.
-    modes: Vec<CheckedNodeId>,
+    modes: Vec<&'p CheckedNodeId>,
 }
 
 /// What one construct's terms may read.
 struct Scope<'s> {
     /// Each variable node's identity and position.
-    variables: BTreeMap<&'s CheckedNodeId, usize>,
+    variables: &'s [&'s CheckedNodeId],
     /// The model's variable count; `0` outside a claim.
     count: usize,
     /// The declared type of each capture a term read, by capture position.
     captured: BTreeMap<usize, ValueType>,
 }
 
-struct Reader<'p> {
+struct Reader<'p, 'i> {
     package: &'p CheckedPackageV2,
     /// The package's graph, against which each id's index segments resolve.
-    graph: crate::wire_id::WireGraph,
+    graph: &'p WireGraph,
     positions: BTreeMap<&'p CheckedNodeId, usize>,
-    functions: Vec<&'p CheckedNodeId>,
+    functions: Option<Vec<&'p CheckedNodeId>>,
+    native: Option<&'p NativeTypePreparation<'i>>,
     limit: u64,
     used: std::cell::Cell<u64>,
 }
 
-impl<'p> Reader<'p> {
-    fn new(package: &'p CheckedPackageV2, limit: u64) -> Result<Self, HybridReadError> {
+impl<'p> Reader<'p, '_> {
+    fn new(package: &'p CheckedPackageV2, limit: u64, graph: &'p WireGraph) -> Self {
         let nodes = &package.resolved_graph().nodes;
         let kinds = package.node_kinds();
         let positions: BTreeMap<&CheckedNodeId, usize> = nodes
@@ -235,19 +352,22 @@ impl<'p> Reader<'p> {
             .enumerate()
             .map(|(position, node)| (&node.node_id, position))
             .collect();
-        Ok(Reader {
+        Reader {
             package,
-            graph: super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?,
+            graph,
             positions,
-            functions: nodes
-                .iter()
-                .zip(kinds)
-                .filter(|(_, kind)| matches!(kind, CheckedNodeKind::Function(_)))
-                .map(|(node, _)| &node.node_id)
-                .collect(),
+            functions: Some(
+                nodes
+                    .iter()
+                    .zip(kinds)
+                    .filter(|(_, kind)| matches!(kind, CheckedNodeKind::Function(_)))
+                    .map(|(node, _)| &node.node_id)
+                    .collect(),
+            ),
+            native: None,
             limit,
             used: std::cell::Cell::new(0),
-        })
+        }
     }
 }
 
@@ -259,7 +379,8 @@ pub fn value_type_of(
     package: &CheckedPackageV2,
     id: &CheckedNodeId,
 ) -> Result<ValueType, HybridReadError> {
-    Reader::new(package, 100_000)?.value_type(id)
+    let graph = super::wire_graph(package).map_err(|_| HybridReadError::Fault(SHAPE))?;
+    Reader::new(package, 100_000, &graph).value_type(id)
 }
 
 /// A term operation by its identity.
@@ -335,17 +456,6 @@ fn formula_operation(identity: &str) -> Option<FormulaOperation> {
     })
 }
 
-/// The canonical spelling of a rational: `0`, `-3`, `1/2`.
-#[ix_trace_rs::string_edge]
-fn rational(text: &str) -> Option<Rational> {
-    let (numerator, denominator) = text.split_once('/').unwrap_or((text, "1"));
-    Rational::new(
-        numerator.parse::<Integer>().ok()?,
-        denominator.parse::<Integer>().ok()?,
-    )
-    .ok()
-}
-
 #[ix_trace_rs::string_edge]
 fn clock(text: &str) -> Option<HybridClock> {
     match text {
@@ -372,24 +482,6 @@ fn relation(text: &str) -> Option<CompareOp> {
         "le" => Some(CompareOp::Le),
         "ge" => Some(CompareOp::Ge),
         "gt" => Some(CompareOp::Gt),
-        _ => None,
-    }
-}
-
-#[ix_trace_rs::string_edge]
-fn fairness_kind(text: &str) -> Option<FairnessKind> {
-    match text {
-        "weak" => Some(FairnessKind::Weak),
-        "strong" => Some(FairnessKind::Strong),
-        _ => None,
-    }
-}
-
-#[ix_trace_rs::string_edge]
-fn fairness_granularity(text: &str) -> Option<FairnessGranularity> {
-    match text {
-        "whole" => Some(FairnessGranularity::Whole),
-        "each" => Some(FairnessGranularity::Each),
         _ => None,
     }
 }
@@ -479,15 +571,6 @@ fn members(term: &CheckedTerm) -> Result<&[CheckedTerm], HybridReadError> {
     }
 }
 
-/// The value bound to `name` in the aggregate `term`.
-#[implements("FR-226-AC-13")]
-fn bound<'t>(term: &'t CheckedTerm, name: &str) -> Result<&'t CheckedTerm, HybridReadError> {
-    match bound_using(term, name, &mut |_| Ok::<(), core::convert::Infallible>(())) {
-        Ok(found) => shape(found),
-        Err(never) => match never {},
-    }
-}
-
 #[implements("FR-226-AC-13")]
 fn bound_using<'t, E>(
     term: &'t CheckedTerm,
@@ -513,15 +596,6 @@ fn bound_using<'t, E>(
     Ok(None)
 }
 
-/// Whether the aggregate `term` binds `name`.
-fn binds(term: &CheckedTerm, name: &str) -> bool {
-    members(term).is_ok_and(|members| {
-        members.iter().any(
-            |member| matches!(member, CheckedTerm::Binding { name: bound, .. } if is_text(bound, name)),
-        )
-    })
-}
-
 /// The node a `reference` term names.
 fn target(term: &CheckedTerm) -> Result<&CheckedNodeId, HybridReadError> {
     match term {
@@ -543,19 +617,6 @@ fn number(term: &CheckedTerm) -> Result<usize, HybridReadError> {
     shape(text(term)?.parse().ok())
 }
 
-/// The last segment of `node`'s declared name.
-fn last_segment(node: &CheckedSemanticNodeV2) -> Result<Identifier, HybridReadError> {
-    let name = shape(node.declaration.as_ref())?;
-    let segment = shape(name.qualified_name.last())?;
-    shape(Identifier::new(&**segment).ok())
-}
-
-/// The wire record of an application operation, through its public
-/// `Serialize` form (the typed carrier keeps its raw record internal).
-fn record(operation: &impl serde::Serialize) -> Result<serde_json::Value, HybridReadError> {
-    serde_json::to_value(operation).map_err(|_| HybridReadError::Fault(SHAPE))
-}
-
 /// The application at `node`'s body root.
 fn application(term: &CheckedTerm) -> Result<(&[CheckedTerm], Option<&str>), HybridReadError> {
     match term {
@@ -568,21 +629,12 @@ fn application(term: &CheckedTerm) -> Result<(&[CheckedTerm], Option<&str>), Hyb
     }
 }
 
-/// A timed interval's bound `value`, `{numerator, denominator}` as decimal
-/// strings. A macro, so the JSON type of `value` is never named.
-macro_rules! timed_bound {
-    ($value:expr) => {{
-        let value = $value;
-        let part = |name: &str| -> Option<Integer> { value.get(name)?.as_str()?.parse().ok() };
-        part("numerator")
-            .zip(part("denominator"))
-            .and_then(|(numerator, denominator)| Rational::new(numerator, denominator).ok())
-    }};
-}
-
-impl Reader<'_> {
+impl Reader<'_, '_> {
     #[implements("FR-255-AC-19")]
     fn charge(&self) -> Result<(), HybridReadError> {
+        if self.native.is_some() {
+            return self.work(1);
+        }
         let used = self.used.get().saturating_add(1);
         self.used.set(used);
         if used > self.limit {
@@ -595,26 +647,44 @@ impl Reader<'_> {
     }
 
     fn node(&self, id: &CheckedNodeId) -> Result<&CheckedSemanticNodeV2, HybridReadError> {
+        if let Some(native) = self.native {
+            return shape(self.native_result(native.node(self.package, id))?);
+        }
         let position = shape(self.positions.get(id))?;
         shape(self.package.resolved_graph().nodes.get(*position))
     }
 
     fn kind(&self, id: &CheckedNodeId) -> Result<CheckedNodeKind, HybridReadError> {
+        if let Some(native) = self.native {
+            return shape(self.native_result(native.kind(self.package, id))?);
+        }
         let position = shape(self.positions.get(id))?;
         shape(self.package.node_kinds().get(*position).copied())
     }
 
-    fn body(&self, node: &CheckedSemanticNodeV2) -> Result<&CheckedTerm, HybridReadError> {
-        shape(self.package.term(&node.node_id))
+    fn body<'n>(
+        &self,
+        node: &'n CheckedSemanticNodeV2,
+    ) -> Result<&'n CheckedTerm, HybridReadError> {
+        self.work(1)?;
+        Ok(&node.body)
     }
 
     /// `(name, level)` of the `value`/`parameter` node `node`.
-    fn parameter(&self, node: &CheckedSemanticNodeV2) -> Result<(String, usize), HybridReadError> {
+    fn parameter<'n>(
+        &self,
+        node: &'n CheckedSemanticNodeV2,
+    ) -> Result<(&'n str, usize), HybridReadError> {
         let body = self.body(node)?;
         Ok((
-            text(bound(body, "name")?)?.to_owned(),
-            number(bound(body, "level")?)?,
+            text(self.bound(body, "name")?)?,
+            self.read_number(self.bound(body, "level")?)?,
         ))
+    }
+
+    fn last_segment(&self, node: &CheckedSemanticNodeV2) -> Result<Identifier, HybridReadError> {
+        let name = shape(node.declaration.as_ref())?;
+        self.name(shape(name.qualified_name.last())?)
     }
 
     /// The `over` parameter node of the clause `clause`.
@@ -628,60 +698,71 @@ impl Reader<'_> {
 
     // ------------------------------------------------------------- models
 
-    fn model(
-        &self,
-        node: &CheckedSemanticNodeV2,
-    ) -> Result<(CheckedHybridModel, ModelFacts), HybridReadError> {
+    fn model<'r>(
+        &'r self,
+        node: &'r CheckedSemanticNodeV2,
+    ) -> Result<(CheckedHybridModel, ModelFacts<'r>), HybridReadError> {
         let body = self.body(node)?;
-        let name = last_segment(node)?;
+        let name = self.last_segment(node)?;
 
         let mut variables = Vec::new();
         let mut variable_ids = Vec::new();
+        for entry in members(self.bound(body, "variables")?)? {
+            self.work(1)?;
+            let parameter = self.node(target(self.bound(entry, "parameter")?)?)?;
+            let class = text(self.bound(entry, "class")?)?;
+            self.work(class.len())?;
+            self.push(
+                &mut variables,
+                ContinuousVariable {
+                    name: self.name(self.parameter(parameter)?.0)?,
+                    class: shape(variable_class(class))?,
+                },
+            )?;
+            self.push(&mut variable_ids, &parameter.node_id)?;
+        }
+
         let mut scope = Scope {
-            variables: BTreeMap::new(),
+            variables: &variable_ids,
             count: 0,
             captured: BTreeMap::new(),
         };
-        for (position, entry) in members(bound(body, "variables")?)?.iter().enumerate() {
-            let parameter = self.node(target(bound(entry, "parameter")?)?)?;
-            let class = shape(variable_class(text(bound(entry, "class")?)?))?;
-            variables.push(ContinuousVariable {
-                name: shape(Identifier::new(self.parameter(parameter)?.0).ok())?,
-                class,
-            });
-            variable_ids.push(parameter.node_id.clone());
-            scope.variables.insert(&parameter.node_id, position);
+        let mut mode_ids = Vec::new();
+        let mut modes = Vec::new();
+        for mode in members(self.bound(body, "modes")?)? {
+            self.work(1)?;
+            let mode = self.node(target(mode)?)?;
+            self.push(&mut modes, self.mode(mode, &mut scope)?)?;
+            self.push(&mut mode_ids, &mode.node_id)?;
         }
 
-        let mode_nodes: Vec<&CheckedSemanticNodeV2> = members(bound(body, "modes")?)?
-            .iter()
-            .map(|mode| self.node(target(mode)?))
-            .collect::<Result<_, _>>()?;
-        let mut modes = Vec::with_capacity(mode_nodes.len());
-        for mode in &mode_nodes {
-            modes.push(self.mode(mode, &mut scope)?);
-        }
-
-        let initial = if binds(body, "initial") {
-            let mut entries = Vec::new();
-            for item in members(bound(body, "initial")?)? {
-                entries.push(InitialEntry {
-                    mode: ModeIndex::new(number(bound(item, "mode")?)?),
-                    condition: self.term(target(bound(item, "condition")?)?, &mut scope)?,
-                });
+        let mut initial = Vec::new();
+        if self.binds(body, "initial")? {
+            for item in members(self.bound(body, "initial")?)? {
+                self.work(1)?;
+                self.push(
+                    &mut initial,
+                    InitialEntry {
+                        mode: ModeIndex::new(self.read_number(self.bound(item, "mode")?)?),
+                        condition: self
+                            .term(target(self.bound(item, "condition")?)?, &mut scope)?,
+                    },
+                )?;
             }
-            entries
         } else {
-            vec![InitialEntry {
-                mode: ModeIndex::new(0),
-                condition: HybridTerm::Boolean(true),
-            }]
-        };
+            self.push(
+                &mut initial,
+                InitialEntry {
+                    mode: ModeIndex::new(0),
+                    condition: HybridTerm::Boolean(true),
+                },
+            )?;
+        }
 
         let facts = ModelFacts {
-            id: node.node_id.clone(),
+            id: &node.node_id,
             variables: variable_ids,
-            modes: mode_nodes.iter().map(|mode| mode.node_id.clone()).collect(),
+            modes: mode_ids,
         };
         Ok((
             CheckedHybridModel {
@@ -701,16 +782,20 @@ impl Reader<'_> {
     ) -> Result<CheckedMode, HybridReadError> {
         let body = self.body(node)?;
         let mut rates = Vec::new();
-        for rate in members(bound(body, "rates")?)? {
-            rates.push(self.term(target(rate)?, scope)?);
+        for rate in members(self.bound(body, "rates")?)? {
+            self.push(&mut rates, self.term(target(rate)?, scope)?)?;
         }
         let mut transitions = Vec::new();
-        for transition in members(bound(body, "transitions")?)? {
-            transitions.push(self.transition(self.node(target(transition)?)?, scope)?);
+        for transition in members(self.bound(body, "transitions")?)? {
+            self.work(1)?;
+            self.push(
+                &mut transitions,
+                self.transition(self.node(target(transition)?)?, scope)?,
+            )?;
         }
         Ok(CheckedMode {
-            name: last_segment(node)?,
-            invariant: self.term(target(bound(body, "invariant")?)?, scope)?,
+            name: self.last_segment(node)?,
+            invariant: self.term(target(self.bound(body, "invariant")?)?, scope)?,
             rates,
             transitions,
         })
@@ -723,21 +808,24 @@ impl Reader<'_> {
     ) -> Result<CheckedTransition, HybridReadError> {
         let body = self.body(node)?;
         let mut resets = Vec::new();
-        for reset in members(bound(body, "resets")?)? {
-            let relation = if binds(reset, "relation") {
-                shape(relation(text(bound(reset, "relation")?)?))?
+        for reset in members(self.bound(body, "resets")?)? {
+            let relation = if self.binds(reset, "relation")? {
+                shape(relation(text(self.bound(reset, "relation")?)?))?
             } else {
                 CompareOp::Eq
             };
-            resets.push(ResetConstraint {
-                variable: VariableIndex::new(number(bound(reset, "variable")?)?),
-                relation,
-                value: self.term(target(bound(reset, "value")?)?, scope)?,
-            });
+            self.push(
+                &mut resets,
+                ResetConstraint {
+                    variable: VariableIndex::new(self.read_number(self.bound(reset, "variable")?)?),
+                    relation,
+                    value: self.term(target(self.bound(reset, "value")?)?, scope)?,
+                },
+            )?;
         }
         Ok(CheckedTransition {
-            target: ModeIndex::new(number(bound(body, "target")?)?),
-            guard: self.term(target(bound(body, "guard")?)?, scope)?,
+            target: ModeIndex::new(self.read_number(self.bound(body, "target")?)?),
+            guard: self.term(target(self.bound(body, "guard")?)?, scope)?,
             resets,
         })
     }
@@ -754,7 +842,8 @@ impl Reader<'_> {
             Visit(&'p CheckedNodeId),
             Build(&'p CheckedSemanticNodeV2, TermOperation),
         }
-        let mut steps = vec![Step::Visit(root)];
+        let mut steps = Vec::new();
+        self.push(&mut steps, Step::Visit(root))?;
         let mut done: Vec<HybridTerm> = Vec::new();
         while let Some(step) = steps.pop() {
             match step {
@@ -763,36 +852,29 @@ impl Reader<'_> {
                     let node = self.node(id)?;
                     match self.kind(id)? {
                         CheckedNodeKind::Value(ValueForm::Parameter) => {
-                            done.push(self.read(node, scope)?);
+                            self.push(&mut done, self.read(node, scope)?)?;
                         }
                         CheckedNodeKind::Value(ValueForm::Literal) => {
-                            let CheckedTerm::Literal {
-                                value_kind, value, ..
-                            } = self.body(node)?
-                            else {
-                                return Err(HybridReadError::Fault(SHAPE));
-                            };
-                            done.push(match value_kind {
-                                LiteralKind::Rational => {
-                                    HybridTerm::Constant(shape(rational(shape(value.as_str())?))?)
-                                }
-                                LiteralKind::Boolean => {
-                                    HybridTerm::Boolean(shape(value.as_bool())?)
-                                }
-                                _ => return Err(HybridReadError::Fault(SHAPE)),
-                            });
+                            self.push(&mut done, self.literal(self.body(node)?)?)?;
                         }
                         CheckedNodeKind::Expression(_) => {
                             let (arguments, identity) = application(self.body(node)?)?;
-                            let operation = shape(term_operation(shape(identity)?))?;
+                            let identity = shape(identity)?;
+                            self.work(identity.len())?;
+                            let operation = shape(term_operation(identity))?;
                             // A call's first argument is the callee.
                             let operands = match operation {
+                                TermOperation::Call if self.functions.is_none() => {
+                                    return Err(HybridReadError::Callable {
+                                        node: self.key(id)?,
+                                    });
+                                }
                                 TermOperation::Call => shape(arguments.get(1..))?,
                                 _ => arguments,
                             };
-                            steps.push(Step::Build(node, operation));
+                            self.push(&mut steps, Step::Build(node, operation))?;
                             for operand in operands.iter().rev() {
-                                steps.push(Step::Visit(target(operand)?));
+                                self.push(&mut steps, Step::Visit(target(operand)?))?;
                             }
                         }
                         _ => return Err(HybridReadError::Fault(SHAPE)),
@@ -802,32 +884,32 @@ impl Reader<'_> {
                     let (arguments, _) = application(self.body(node)?)?;
                     let mut pop = || shape(done.pop());
                     let built = match operation {
-                        TermOperation::Negate => HybridTerm::Negate(Box::new(pop()?)),
-                        TermOperation::Not => HybridTerm::Not(Box::new(pop()?)),
+                        TermOperation::Negate => HybridTerm::Negate(self.boxed(pop()?)?),
+                        TermOperation::Not => HybridTerm::Not(self.boxed(pop()?)?),
                         TermOperation::Arithmetic(op) => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridTerm::Arithmetic(op, Box::new(left), Box::new(right))
+                            HybridTerm::Arithmetic(op, self.boxed(left)?, self.boxed(right)?)
                         }
                         TermOperation::Compare(op) => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridTerm::Compare(op, Box::new(left), Box::new(right))
+                            HybridTerm::Compare(op, self.boxed(left)?, self.boxed(right)?)
                         }
                         TermOperation::Logic(op) => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridTerm::Logic(op, Box::new(left), Box::new(right))
+                            HybridTerm::Logic(op, self.boxed(left)?, self.boxed(right)?)
                         }
                         TermOperation::If => {
                             let (otherwise, then, condition) = (pop()?, pop()?, pop()?);
                             HybridTerm::Conditional(
-                                Box::new(condition),
-                                Box::new(then),
-                                Box::new(otherwise),
+                                self.boxed(condition)?,
+                                self.boxed(then)?,
+                                self.boxed(otherwise)?,
                             )
                         }
                         TermOperation::Call => {
                             let callee = target(shape(arguments.first())?)?;
-                            let function =
-                                shape(self.functions.iter().position(|id| **id == *callee))?;
+                            let functions = shape(self.functions.as_ref())?;
+                            let function = shape(functions.iter().position(|id| **id == *callee))?;
                             let mut operands = Vec::with_capacity(arguments.len());
                             for _ in 1..arguments.len() {
                                 operands.push(pop()?);
@@ -836,13 +918,30 @@ impl Reader<'_> {
                             HybridTerm::Call(CheckedFunctionRef::new(function), operands)
                         }
                     };
-                    done.push(built);
+                    self.push(&mut done, built)?;
                 }
             }
         }
         match <[HybridTerm; 1]>::try_from(done) {
             Ok([term]) => Ok(term),
             Err(_) => Err(HybridReadError::Fault(SHAPE)),
+        }
+    }
+
+    fn literal(&self, body: &CheckedTerm) -> Result<HybridTerm, HybridReadError> {
+        let read = match self.native {
+            Some(native) => self.native_result(native.literal_read(body))?,
+            None => body.literal_read(),
+        };
+        match shape(read)?.value {
+            CheckedLiteralValue::Rational {
+                numerator,
+                denominator,
+            } => Ok(HybridTerm::Constant(
+                self.rational_parts(&numerator, &denominator)?,
+            )),
+            CheckedLiteralValue::Boolean(value) => Ok(HybridTerm::Boolean(value)),
+            _ => Err(HybridReadError::Fault(SHAPE)),
         }
     }
 
@@ -853,8 +952,11 @@ impl Reader<'_> {
         node: &CheckedSemanticNodeV2,
         scope: &mut Scope<'_>,
     ) -> Result<HybridTerm, HybridReadError> {
-        if let Some(&position) = scope.variables.get(&node.node_id) {
-            return Ok(HybridTerm::Variable(VariableIndex::new(position)));
+        for (position, id) in scope.variables.iter().enumerate() {
+            self.work(1)?;
+            if self.equal_ids(id, &node.node_id)? {
+                return Ok(HybridTerm::Variable(VariableIndex::new(position)));
+            }
         }
         let (_, level) = self.parameter(node)?;
         let count = scope.count;
@@ -867,8 +969,15 @@ impl Reader<'_> {
             )));
         }
         let capture = level - 2 * count;
-        let ty = self.value_type(&node.semantic_type)?;
-        scope.captured.entry(capture).or_insert(ty);
+        self.work(1)?;
+        if let std::collections::btree_map::Entry::Vacant(entry) = scope.captured.entry(capture) {
+            let ty = self.value_type(&node.semantic_type)?;
+            if let Some(native) = self.native {
+                self.native_result(native.storage(1, std::mem::size_of::<(usize, ValueType)>()))?;
+                self.native_result(native.permit(std::mem::size_of::<(usize, ValueType)>()))?;
+            }
+            entry.insert(ty);
+        }
         Ok(HybridTerm::Capture(CaptureIndex::new(capture)))
     }
 
@@ -892,10 +1001,9 @@ impl Reader<'_> {
                 decimal_range_type(self.package, id).map_err(HybridReadError::Fault)
             }
             CheckedNodeKind::BoundedDomain(BoundedDomainForm::FloatRounding) => {
-                let rounding = shape(RoundingMode::from_code(text(bound(
-                    self.body(node)?,
-                    "rounding",
-                )?)?))?;
+                let rounding = shape(RoundingMode::from_code(text(
+                    self.bound(self.body(node)?, "rounding")?,
+                )?))?;
                 let width = match self.kind(&node.semantic_type)? {
                     CheckedNodeKind::ScalarType(ScalarTypeForm::Float32) => IeeeWidth::Binary32,
                     CheckedNodeKind::ScalarType(ScalarTypeForm::Float64) => IeeeWidth::Binary64,
@@ -927,37 +1035,36 @@ impl Reader<'_> {
         let CheckedTerm::Application { operation, .. } = body else {
             return Err(HybridReadError::Fault(SHAPE));
         };
-        let record = record(operation)?;
-        let profile = shape(
-            record
-                .get("laws")
-                .and_then(|laws| laws.get(0))
-                .and_then(|law| law.get("definition"))
-                .and_then(|definition| definition.get("identity"))
-                .and_then(|identity| identity.as_str())
-                .and_then(fsl_semantics::check::temporal_profile_from_identity),
-        )?;
-        let clock = shape(clock(text(clock_argument)?))?;
+        self.work(1)?;
+        let operation = operation
+            .read()
+            .map_err(|_| HybridReadError::Fault(SHAPE))?;
+        let law = &shape(operation.laws.first())?.definition.identity;
+        self.work(law.len())?;
+        let profile = shape(fsl_semantics::check::temporal_profile_from_identity(law))?;
+        let clock_name = text(clock_argument)?;
+        self.work(clock_name.len())?;
+        let clock = shape(clock(clock_name))?;
         let mut scope = Scope {
-            variables: facts
-                .variables
-                .iter()
-                .enumerate()
-                .map(|(position, id)| (id, position))
-                .collect(),
+            variables: &facts.variables,
             count: model.variables.len(),
             captured: BTreeMap::new(),
         };
 
-        let activation = if is_text(text(bound(activation_argument, "kind")?)?, "each") {
-            let trigger = self.node(target(bound(activation_argument, "trigger")?)?)?;
-            let guard = if binds(activation_argument, "guard") {
-                Some(self.term(target(bound(activation_argument, "guard")?)?, &mut scope)?)
+        let activation_kind = text(self.bound(activation_argument, "kind")?)?;
+        self.work(activation_kind.len())?;
+        let activation = if is_text(activation_kind, "each") {
+            let trigger = self.node(target(self.bound(activation_argument, "trigger")?)?)?;
+            let guard = if self.binds(activation_argument, "guard")? {
+                Some(self.term(
+                    target(self.bound(activation_argument, "guard")?)?,
+                    &mut scope,
+                )?)
             } else {
                 None
             };
             HybridActivation::Each {
-                parameter: shape(Identifier::new(self.parameter(trigger)?.0).ok())?,
+                parameter: self.name(self.parameter(trigger)?.0)?,
                 guard,
             }
         } else {
@@ -969,35 +1076,42 @@ impl Reader<'_> {
             let CheckedTerm::Binding { name, value, .. } = capture else {
                 return Err(HybridReadError::Fault(SHAPE));
             };
-            written.push((
-                shape(Identifier::new(&**name).ok())?,
-                self.term(target(value)?, &mut scope)?,
-            ));
+            self.push(
+                &mut written,
+                (self.name(name)?, self.term(target(value)?, &mut scope)?),
+            )?;
         }
 
         let formula = self.formula(target(formula_argument)?, &mut scope)?;
 
-        let mut captures = Vec::with_capacity(written.len());
+        let mut captures = Vec::new();
         for (position, (name, value)) in written.into_iter().enumerate() {
-            let Some(ty) = scope.captured.get(&position).cloned() else {
+            self.work(1)?;
+            let Some(ty) = scope.captured.remove(&position) else {
                 return Err(HybridReadError::CaptureTypeNotCarried {
                     claim: self.key(&node.node_id)?,
-                    capture: name.as_str().to_owned(),
+                    capture: match self.native {
+                        Some(native) => self.native_result(native.text(name.as_str()))?,
+                        None => name.as_str().to_owned(),
+                    },
                 });
             };
-            captures.push(HybridCapture { name, ty, value });
+            self.push(&mut captures, HybridCapture { name, ty, value })?;
         }
 
         let mut fairness = Vec::new();
         for member in members(fairness_argument)? {
-            fairness.push(self.fairness(self.node(target(member)?)?, model, facts)?);
+            self.push(
+                &mut fairness,
+                self.fairness(self.node(target(member)?)?, model, facts)?,
+            )?;
         }
 
         let horizon = shape(hybrid_horizon(&formula, clock, &activation).ok())?;
         Ok(CheckedHybridClaim {
             model: index,
             profile,
-            over: shape(Identifier::new(self.parameter(over)?.0).ok())?,
+            over: self.name(self.parameter(over)?.0)?,
             clock,
             activation,
             captures,
@@ -1018,52 +1132,56 @@ impl Reader<'_> {
         let CheckedTerm::Application { operation, .. } = self.body(node)? else {
             return Err(HybridReadError::Fault(SHAPE));
         };
-        let record = record(operation)?;
-        let member = shape(record.get("member"))?;
-        let target = shape(member.get("target"))?;
-        let field = |name: &str| shape(member.get(name).and_then(|value| value.as_str()));
-        if target.get("kind").and_then(|value| value.as_str()) != Some("hybrid_transition") {
+        self.work(1)?;
+        let operation = operation
+            .read()
+            .map_err(|_| HybridReadError::Fault(SHAPE))?;
+        let Some(CheckedOperationMember::Fairness {
+            fairness_kind,
+            granularity,
+            target: CheckedFairnessTarget::HybridTransition { declaration, name },
+        }) = operation.member
+        else {
             return Err(HybridReadError::Fault(SHAPE));
-        }
-        let target_field = |name: &str| shape(target.get(name).and_then(|value| value.as_str()));
-        let declaration: CheckedNodeId =
-            serde_json::from_value(shape(target.get("declaration"))?.clone())
-                .map_err(|_| HybridReadError::Fault(SHAPE))?;
-        let name = target_field("name")?;
-        let mode_named = |name: &str| {
-            model
-                .modes
-                .iter()
-                .position(|mode| is_text(mode.name.as_str(), name))
         };
-        let (transitions, named_target): (Vec<(ModeIndex, TransitionIndex)>, Option<ModeIndex>) =
-            if declaration == facts.id {
-                // `fair S`: every transition of `S`.
-                let mode = shape(mode_named(name))?;
-                (
-                    (0..model.modes[mode].transitions.len())
-                        .map(|position| (ModeIndex::new(mode), TransitionIndex::new(position)))
-                        .collect(),
-                    None,
-                )
-            } else {
-                // `fair S::T`: the transitions of `S` that go to `T`.
-                let mode = shape(facts.modes.iter().position(|id| *id == declaration))?;
-                let target = shape(mode_named(name))?;
-                (
-                    model.modes[mode]
-                        .transitions
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, transition)| transition.target.get() == target)
-                        .map(|(position, _)| (ModeIndex::new(mode), TransitionIndex::new(position)))
-                        .collect(),
-                    Some(ModeIndex::new(target)),
-                )
-            };
+        let mut named = None;
+        for (position, mode) in model.modes.iter().enumerate() {
+            self.work(1 + name.len().max(mode.name.as_str().len()))?;
+            if is_text(mode.name.as_str(), name) {
+                named = Some(ModeIndex::new(position));
+                break;
+            }
+        }
+        let named = shape(named)?;
+        let (mode, named_target) = if self.equal_ids(declaration, facts.id)? {
+            (named, None)
+        } else {
+            let mut found = None;
+            for (position, id) in facts.modes.iter().enumerate() {
+                self.work(1)?;
+                if self.equal_ids(id, declaration)? {
+                    found = Some(ModeIndex::new(position));
+                    break;
+                }
+            }
+            (shape(found)?, Some(named))
+        };
+        let mut transitions = Vec::new();
+        for (position, transition) in model.modes[mode.get()].transitions.iter().enumerate() {
+            self.work(1)?;
+            if named_target.is_none_or(|target| target == transition.target) {
+                self.push(&mut transitions, (mode, TransitionIndex::new(position)))?;
+            }
+        }
         Ok(HybridFairness {
-            kind: shape(fairness_kind(field("fairness_kind")?))?,
-            granularity: shape(fairness_granularity(field("granularity")?))?,
+            kind: match fairness_kind {
+                CheckedFairnessKind::Weak => FairnessKind::Weak,
+                CheckedFairnessKind::Strong => FairnessKind::Strong,
+            },
+            granularity: match granularity {
+                CheckedFairnessGranularity::Whole => FairnessGranularity::Whole,
+                CheckedFairnessGranularity::Each => FairnessGranularity::Each,
+            },
             named_target,
             transitions,
         })
@@ -1079,7 +1197,8 @@ impl Reader<'_> {
             Visit(&'p CheckedNodeId),
             Build(&'p CheckedSemanticNodeV2, FormulaOperation),
         }
-        let mut steps = vec![Step::Visit(root)];
+        let mut steps = Vec::new();
+        self.push(&mut steps, Step::Visit(root))?;
         let mut done: Vec<HybridFormula> = Vec::new();
         while let Some(step) = steps.pop() {
             match step {
@@ -1090,16 +1209,19 @@ impl Reader<'_> {
                     let operation = shape(formula_operation(shape(identity)?))?;
                     match operation {
                         FormulaOperation::Constant(value) => {
-                            done.push(HybridFormula::Holds(HybridTerm::Boolean(value)));
+                            self.push(&mut done, HybridFormula::Holds(HybridTerm::Boolean(value)))?;
                         }
                         FormulaOperation::Holds => {
                             let operand = shape(arguments.first())?;
-                            done.push(HybridFormula::Holds(self.term(target(operand)?, scope)?));
+                            self.push(
+                                &mut done,
+                                HybridFormula::Holds(self.term(target(operand)?, scope)?),
+                            )?;
                         }
                         _ => {
-                            steps.push(Step::Build(node, operation));
+                            self.push(&mut steps, Step::Build(node, operation))?;
                             for operand in arguments.iter().rev() {
-                                steps.push(Step::Visit(target(operand)?));
+                                self.push(&mut steps, Step::Visit(target(operand)?))?;
                             }
                         }
                     }
@@ -1108,42 +1230,48 @@ impl Reader<'_> {
                     let interval = self.interval(node)?;
                     let mut pop = || shape(done.pop());
                     let built = match operation {
-                        FormulaOperation::Not => HybridFormula::Not(Box::new(pop()?)),
+                        FormulaOperation::Not => HybridFormula::Not(self.boxed(pop()?)?),
                         FormulaOperation::Logic(op) => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridFormula::Logic(op, Box::new(left), Box::new(right))
+                            HybridFormula::Logic(op, self.boxed(left)?, self.boxed(right)?)
                         }
                         FormulaOperation::Always => {
-                            HybridFormula::Always(interval, Box::new(pop()?))
+                            HybridFormula::Always(interval, self.boxed(pop()?)?)
                         }
                         FormulaOperation::Eventually => {
-                            HybridFormula::Eventually(interval, Box::new(pop()?))
+                            HybridFormula::Eventually(interval, self.boxed(pop()?)?)
                         }
                         FormulaOperation::Historically => {
-                            HybridFormula::Historically(interval, Box::new(pop()?))
+                            HybridFormula::Historically(interval, self.boxed(pop()?)?)
                         }
-                        FormulaOperation::Once => HybridFormula::Once(interval, Box::new(pop()?)),
+                        FormulaOperation::Once => {
+                            HybridFormula::Once(interval, self.boxed(pop()?)?)
+                        }
                         FormulaOperation::Until => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridFormula::Until(interval, Box::new(left), Box::new(right))
+                            HybridFormula::Until(interval, self.boxed(left)?, self.boxed(right)?)
                         }
                         FormulaOperation::Release => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridFormula::Release(interval, Box::new(left), Box::new(right))
+                            HybridFormula::Release(interval, self.boxed(left)?, self.boxed(right)?)
                         }
                         FormulaOperation::Since => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridFormula::Since(interval, Box::new(left), Box::new(right))
+                            HybridFormula::Since(interval, self.boxed(left)?, self.boxed(right)?)
                         }
                         FormulaOperation::Triggered => {
                             let (right, left) = (pop()?, pop()?);
-                            HybridFormula::Triggered(interval, Box::new(left), Box::new(right))
+                            HybridFormula::Triggered(
+                                interval,
+                                self.boxed(left)?,
+                                self.boxed(right)?,
+                            )
                         }
                         FormulaOperation::Constant(_) | FormulaOperation::Holds => {
                             return Err(HybridReadError::Fault(SHAPE));
                         }
                     };
-                    done.push(built);
+                    self.push(&mut done, built)?;
                 }
             }
         }
@@ -1162,46 +1290,43 @@ impl Reader<'_> {
         let CheckedTerm::Application { operation, .. } = self.body(node)? else {
             return Err(HybridReadError::Fault(SHAPE));
         };
-        let record = record(operation)?;
-        let Some(interval) = record
-            .get("member")
-            .and_then(|member| member.get("interval"))
-            .filter(|interval| !interval.is_null())
+        self.work(1)?;
+        let operation = operation
+            .read()
+            .map_err(|_| HybridReadError::Fault(SHAPE))?;
+        let Some(CheckedOperationMember::TemporalInterval {
+            interval: Some(interval),
+        }) = operation.member
         else {
             return Ok(None);
         };
-        let lower = shape(interval.get("lower"))?;
-        let upper = shape(interval.get("upper"))?;
-        if lower.is_string() {
-            // The integer form: both ends closed, `upper` `null` for `[a, *]`.
-            let whole = |text: &str| shape(rational(text));
-            return Ok(Some(HybridInterval {
-                lower: whole(shape(lower.as_str())?)?,
-                lower_open: false,
-                upper: match upper.as_str() {
-                    Some(upper) => Some(whole(upper)?),
-                    None => None,
-                },
-                upper_open: upper.is_null(),
+        Ok(Some(match interval {
+            CheckedOperationInterval::Integer { lower, upper } => {
+                let denominator = Integer::one();
+                let whole = |integer: &Integer| self.rational_parts(integer, &denominator);
+                HybridInterval {
+                    lower: whole(lower)?,
+                    lower_open: false,
+                    upper: upper.as_ref().map(whole).transpose()?,
+                    upper_open: upper.is_none(),
+                    source: None,
+                }
+            }
+            CheckedOperationInterval::Timed {
+                lower,
+                upper,
+                lower_end,
+                upper_end,
+            } => HybridInterval {
+                lower: self.rational_parts(&lower.numerator, &lower.denominator)?,
+                lower_open: *lower_end == CheckedIntervalEnd::Open,
+                upper: upper
+                    .as_ref()
+                    .map(|upper| self.rational_parts(&upper.numerator, &upper.denominator))
+                    .transpose()?,
+                upper_open: *upper_end == CheckedIntervalEnd::Open,
                 source: None,
-            }));
-        }
-        let end = |name: &str| -> Result<bool, HybridReadError> {
-            Ok(is_text(
-                shape(interval.get(name).and_then(|end| end.as_str()))?,
-                "open",
-            ))
-        };
-        Ok(Some(HybridInterval {
-            lower: shape(timed_bound!(lower))?,
-            lower_open: end("lower_end")?,
-            upper: if upper.is_null() {
-                None
-            } else {
-                Some(shape(timed_bound!(upper))?)
             },
-            upper_open: end("upper_end")?,
-            source: None,
         }))
     }
 }

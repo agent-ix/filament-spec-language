@@ -106,14 +106,16 @@ impl HybridProvider for LocusProbe {
         _cancel: &filament_exact::Cancel,
     ) -> HybridAnswer {
         let claim = request
-            .graph
+            .input
+            .source_graph()
+            .unwrap()
             .hybrid_claims()
             .iter()
-            .position(|candidate| std::ptr::eq(candidate, request.claim))
+            .position(|candidate| std::ptr::eq(candidate, request.input.claim()))
             .expect("the claim belongs to its graph");
         // `Moving`'s rate of `v` is the division `-a / (1 + v)`.
         let locus = fsl_replay::hybrid_locus_wire(
-            request.graph,
+            request.input.source_graph().unwrap(),
             request.wire,
             claim,
             &ExpressionLocus {

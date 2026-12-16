@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-owned model reads from original checked declarations.
 
+use filament_checked::model::function::CheckedFunctions;
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_replay::{
     HybridBox, HybridFired, HybridInitialHull, HybridInterval, HybridReplayMeter, HybridTri,
@@ -18,7 +19,7 @@ use super::source::{Cursor, Head, Instruction, Source};
 use super::structure;
 
 pub(crate) struct Reader<'g, 'r> {
-    graph: &'g SourceCheckedGraph,
+    functions: Option<&'g CheckedFunctions>,
     pub(super) source: Source<'g>,
     pub(super) model: &'g CheckedHybridModel,
     pub(super) resources: Resources<'r>,
@@ -44,9 +45,25 @@ impl<'g, 'r> Reader<'g, 'r> {
         cancel: &'r Cancel,
         deadline: Option<Instant>,
     ) -> Result<Self, Stop> {
+        Self::with_functions(
+            Some(graph.checked().functions()),
+            model,
+            meter,
+            cancel,
+            deadline,
+        )
+    }
+
+    pub(crate) fn with_functions(
+        functions: Option<&'g CheckedFunctions>,
+        model: &'g CheckedHybridModel,
+        meter: &'r mut HybridReplayMeter,
+        cancel: &'r Cancel,
+        deadline: Option<Instant>,
+    ) -> Result<Self, Stop> {
         let mut reader = Self {
-            graph,
-            source: Source::new(graph),
+            functions,
+            source: Source::with_functions(functions),
             model,
             resources: Resources {
                 meter,
@@ -120,13 +137,12 @@ impl<'g, 'r> Reader<'g, 'r> {
         coverage: &fsl_replay::HybridProofCoverage,
     ) -> Result<fsl_replay::HybridProbeOutcome, Stop> {
         super::probe::flowpipe(
-            self.graph,
+            self.model,
+            self.functions,
             claim,
             certificate,
             coverage,
-            self.resources.meter,
-            self.resources.cancel,
-            self.resources.deadline,
+            &mut self.resources,
         )
     }
 
