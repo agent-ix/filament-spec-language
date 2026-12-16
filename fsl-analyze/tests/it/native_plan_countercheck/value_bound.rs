@@ -454,24 +454,43 @@ fn a_supplied_quantity_in_a_rational_interval_consumes_no_value_bound() {
         "self.amount = rational(3, 2) metre",
     );
     let mut documents = gauge_documents(false);
-    let initial = documents.write(
-        "supplied-gauge",
-        MODEL_ID,
+    let gauge_snapshot = |numerator: &str| {
         vec![
             json!({"population": WIDGETS, "complete": true,
             "objects": [{"key": "widget", "type": WIDGET, "fields": {"code": {"boolean": true}}}]}),
             json!({"population": "gauges", "complete": true,
             "objects": [{"key": "gauge", "type": "Gauge", "fields": {"amount": {
                 "kind": "quantity", "unit": "metre",
-                "magnitude": {"kind": "rational", "numerator": "3", "denominator": "2"}
+                "magnitude": {"kind": "rational", "numerator": numerator, "denominator": "2"}
             }}}]}),
-        ],
-    );
+        ]
+    };
+    let initial = documents.write("supplied-gauge", MODEL_ID, gauge_snapshot("3"));
+    let out_of_range = documents.write("out-of-range-gauge", MODEL_ID, gauge_snapshot("5"));
     let package = checked(&source, &documents.packages);
     let mut inputs = gauge_inputs(&documents, vec![initial], &package, &source);
     paired(&package, &mut inputs, false, |record| {
         assert_gauge_value_bound(record, false);
     });
+
+    inputs.bindings.get_mut("tested").unwrap().initial = vec![out_of_range];
+    let plans = emit_verification_plans(&package).unwrap();
+    let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+    let cancel = Cancel::new();
+    let plan = ResolvedPlan::admit(PlanPackage::Source(&package), &plans[0], &limits, &cancel)
+        .expect("the plan's input identities are admitted");
+    let failure = plan_consumers(&plan, &inputs, &limits)
+        .expect_err("the magnitude is outside the declared interval");
+    use fsl_semantics::model::observation::AdmissionFailure;
+    let StageFailure::Refused(PlanRefusal::Initial(AdmissionFailure::Refused(record))) = failure else {
+        panic!("expected bounded quantity admission refusal: {failure:?}");
+    };
+    assert_eq!(record.catalog.code(), "invalid_runtime_input");
+    assert_eq!(record.catalog.cause(), "invalid-value");
+    assert_eq!(
+        record.fields.get("member").map(String::as_str),
+        Some("magnitude")
+    );
 }
 
 #[test]

@@ -2105,6 +2105,18 @@ fn admit_native(
             record
         }
     };
+    let quantity_in = |unit: &filament_exact::UnitId| {
+        if unit_name(types, unit.clone()).as_deref() != Some(payload_text(native, "unit")) {
+            return Err(wrong("unit"));
+        }
+        let magnitude = native
+            .object("magnitude")
+            .ok_or_else(|| wrong("magnitude"))?;
+        Ok(Value::Quantity(filament_exact::Quantity::new(
+            quantity_magnitude(magnitude)?,
+            unit.clone(),
+        )))
+    };
     match (kind, value_type) {
         (NativeKind::String, filament_exact::ValueType::String) => {
             Ok(Value::String(payload_text(native, "text").to_owned()))
@@ -2227,17 +2239,16 @@ fn admit_native(
                 carried.unit().clone(),
             )))
         }
-        (NativeKind::Quantity, filament_exact::ValueType::Quantity(unit)) => {
-            if unit_name(types, unit.clone()).as_deref() != Some(payload_text(native, "unit")) {
-                return Err(wrong("unit"));
+        (NativeKind::Quantity, filament_exact::ValueType::Quantity(unit)) => quantity_in(unit),
+        (NativeKind::Quantity, filament_exact::ValueType::BoundedQuantity(bounds)) => {
+            let value = quantity_in(bounds.unit())?;
+            if value_type.admits(&value) {
+                Ok(value)
+            } else {
+                Err(admission_record(Code::InvalidRuntimeInput, "invalid-value")
+                    .with("member", "magnitude")
+                    .at(vec![PathStep::Field("magnitude".to_owned())]))
             }
-            let magnitude = native
-                .object("magnitude")
-                .ok_or_else(|| wrong("magnitude"))?;
-            Ok(Value::Quantity(filament_exact::Quantity::new(
-                quantity_magnitude(magnitude)?,
-                unit.clone(),
-            )))
         }
         // Type fit (check 6) refuses every other pairing before any length,
         // naming no member (FR-106-AC-35).
