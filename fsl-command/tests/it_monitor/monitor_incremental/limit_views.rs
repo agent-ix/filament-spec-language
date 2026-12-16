@@ -90,7 +90,7 @@ fn a_population_refusal_leaves_the_public_monitor_checkpoint_unchanged() {
 #[test]
 #[trace("FSpec-FR-370-AC-23")]
 fn generated_replay_valuation_checks_live_counts_before_an_atom_charge() {
-    use crate::counter::{clause_text, document, instance, package, subject, CONTRACT};
+    use crate::counter::{clause_text, document, instance, package, subject};
     use filament_exact::{BoundViolation, CardinalityBound, Refusal, ScalarLimits};
     use fsl_eval::simulation::model::{ModelSystem, PackageModelInput};
     use fsl_eval::temporal::TemporalRefusal;
@@ -100,7 +100,7 @@ fn generated_replay_valuation_checks_live_counts_before_an_atom_charge() {
     let package = package(
         &document,
         &format!(
-            "{CONTRACT}\nbound Counters on M::counters [1]\n{}",
+            "bound Counters on M::counters [1]\n{}",
             clause_text("Bounded", "", "always holds(c.value <= 3)"),
         ),
     );

@@ -352,12 +352,15 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
         .iter_mut()
         .find(|operation| operation["name"] == "bump")
         .unwrap();
-    bump["frame"]["creates"] = json!([ident("Order"), ident("Circle")]);
-    types.push(object_type("Circle", &["Shape"], false, vec![], vec![]));
+    bump["frame"]["creates"] = json!([ident("Order"), ident("Sub")]);
+    model["populations"]
+        .as_array_mut()
+        .unwrap()
+        .push(population("suborders", "Sub"));
     let mut unit = Unit::with_model_document(
         Twin::Model,
         "profile inf = \"filament.temporal.infinite-trace/v1\";\n",
-        "bound AShapes on M::shapes [2]\n\
+        "bound ASubOrders on M::suborders [2]\n\
          bound ZOrders on M::orders [1]\n\
          temporal Bounded using inf over (o: M::Order) clock \"model-steps\" on origin {\n\
              always holds(true)\n\
@@ -369,21 +372,25 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
         ("pre", 2, &[("o1", "Order", 3)][..]),
         ("post", 3, &[("o1", "Order", 4), ("o2", "Order", 1)][..]),
     ]
-    .map(|(phase, shapes, orders)| {
+    .map(|(phase, suborders, orders)| {
         let snapshot = unit.snapshot(phase, phase, orders);
         let mut value: Json = serde_json::from_slice(&unit.snapshots[&snapshot]).unwrap();
-        value["populations"][1]["objects"] = json!((0..shapes)
+        let objects = (0..suborders)
             .map(|index| {
-                json!({"key": format!("c{index}"), "type": ident("Circle"), "fields": {}})
+                json!({"key": format!("s{index}"), "type": ident("Sub"),
+                "fields": {"total": {"integer": "3"}, "note": {"absent": {}}}})
             })
-            .collect::<Vec<_>>());
+            .collect::<Vec<_>>();
+        value["populations"].as_array_mut().unwrap().push(json!({
+            "population": ident("suborders"), "complete": true, "objects": objects,
+        }));
         unit.provide(phase, value)
     });
     let invocation = unit.invocation("creates-two", &snapshots[0], &snapshots[1]);
     let mut value: Json = serde_json::from_slice(&unit.invocations[&invocation]).unwrap();
     value["created"] = json!([
         {"population": ident("orders"), "key": "o2"},
-        {"population": ident("shapes"), "key": "c2"},
+        {"population": ident("suborders"), "key": "s2"},
     ]);
     unit.invocations
         .insert(invocation.clone(), serde_json::to_vec(&value).unwrap());
@@ -395,14 +402,14 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
         admitted.pre.unwrap().environment,
         admitted.post.unwrap().environment,
     ];
-    for (environment, (orders, shapes)) in environments.iter().zip([(1, 2), (2, 3)]) {
+    for (environment, (orders, suborders)) in environments.iter().zip([(1, 2), (2, 3)]) {
         assert_eq!(
             environment.population_size_by_declaration(&ident("orders")),
             Some(orders)
         );
         assert_eq!(
-            environment.population_size_by_declaration(&ident("shapes")),
-            Some(shapes)
+            environment.population_size_by_declaration(&ident("suborders")),
+            Some(suborders)
         );
     }
     let [source] = unit.package.checked().temporal_clauses() else {
@@ -445,7 +452,7 @@ fn temporal_population_excess_uses_carried_order_on_both_routes() {
                 matches!(&run.result, Err(TemporalRefusal::PopulationRefused {
                 at, refusal: filament_exact::Refusal::CardinalityOutOfBound { bound, count: 3, .. },
             }) if at.index() == 1 && *bound == filament_exact::CardinalityBound::new(0, 2).unwrap()),
-                "the carried Shapes bound is first, although Orders sorts first by key: {:?}",
+                "the carried SubOrders bound is first, although Orders sorts first by key: {:?}",
                 run.result
             );
         }
