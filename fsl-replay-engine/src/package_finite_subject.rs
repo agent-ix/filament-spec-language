@@ -160,6 +160,23 @@ pub fn package_attribution_failure(
     }))
 }
 
+/// Retain the original admitted report binding after evaluation and diagnostics.
+pub fn admitted_binding(
+    package: &filament_contract_model::CheckedPackageV2,
+    name: &str,
+    driven: Option<&NodeKey>,
+) -> Result<Box<crate::run_binding::RunBinding>, PackageSelectionNotRead> {
+    let mut binding =
+        crate::run_binding::RunBinding::of_admitted(package, name).ok_or_else(|| {
+            PackageSelectionNotRead::selection(
+                "clause.selection",
+                "an admitted clause node has a key",
+            )
+        })?;
+    binding.claim = binding.claim.filter(|claim| driven == Some(claim.node()));
+    Ok(Box::new(binding))
+}
+
 /// A finite input stopped before condition evaluation, with its native payload.
 #[derive(Debug)]
 pub enum PackageFiniteSubjectRefusal {

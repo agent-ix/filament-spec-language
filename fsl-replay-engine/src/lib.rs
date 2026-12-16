@@ -23,6 +23,7 @@ pub mod scalar_smt;
 pub mod source_replay;
 pub mod source_finite_subject;
 pub mod clause_usage;
+pub mod observed_counterexample;
 pub mod trace_refusal;
 pub mod package_finite_subject;
 pub mod source_atom;

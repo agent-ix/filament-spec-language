@@ -1244,11 +1244,7 @@ fn bind_admitted(
     name: &str,
     driven: Option<&filament_exact::NodeKey>,
 ) -> Result<(), PackageSelectionNotRead> {
-    let mut binding = super::RunBinding::of_admitted(package, name).ok_or_else(|| {
-        PackageSelectionNotRead::selection("clause.selection", "an admitted clause node has a key")
-    })?;
-    binding.claim = binding.claim.filter(|claim| driven == Some(claim.node()));
-    report.binding = Some(Box::new(binding));
+    report.binding = Some(fsl_replay_engine::package_finite_subject::admitted_binding(package, name, driven)?);
     Ok(())
 }
 
@@ -3471,9 +3467,7 @@ pub(super) fn observation_slot(trace: &TraceInput, at: usize) -> Option<usize> {
     }
 }
 
-/// `disposition` with its FR-330 counterexample. A violation or an
-/// `Undefined` that is a violation whose counterexample the run cannot build
-/// is an internal failure: FR-267 writes no such verdict without one.
+/// Retain the original native temporal counterexample gate in the report.
 fn with_counterexample(
     clause: &filament_checked::model::temporal::CheckedTemporalClause,
     trace: &TraceInput,
@@ -3483,143 +3477,18 @@ fn with_counterexample(
     ClauseDisposition,
     Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample>,
 ) {
-    let needed = matches!(
-        &disposition,
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { .. })
-    ) || undefined_violation_at(&disposition).is_some();
-    match counterexample(clause, trace, &disposition, undefined) {
-        Some(counterexample) => (disposition, Some(counterexample)),
-        None if needed => (
-            ClauseDisposition::EvaluateFault(filament_semantic_value::catalog::InternalFault::new(
-                "temporal",
-                "violation-has-its-counterexample",
-            )),
-            None,
-        ),
-        None => (disposition, None),
-    }
-}
-
-/// The first `Steps` interval of the clause's operators, in operator order.
-/// A time-bounded operator's interval names ticks, not trace positions, and
-/// FR-364's observed arm carries none.
-pub(super) fn step_interval(
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-) -> Option<filament_semantic_value::bound::TemporalInterval> {
-    clause.formula().nodes().iter().find_map(|node| match node {
-        filament_checked::model::temporal::FormulaNode::Unary { interval, .. }
-        | filament_checked::model::temporal::FormulaNode::Binary { interval, .. } => match interval
-        {
-            Some(filament_checked::model::temporal::CheckedInterval::Steps(interval)) => {
-                Some(*interval)
-            }
-            _ => None,
-        },
+    let verdict = match &disposition {
+        ClauseDisposition::Temporal(verdict) => Some(verdict),
         _ => None,
-    })
-}
-
-/// FR-330 Outputs: the observed-arm counterexample (FSpec FR-364) of a
-/// `Completed(false)` or of an `Undefined` that is a violation, built from what
-/// the entry ran: one `{document}` step per represented position (for an
-/// `Undefined` result, the positions 0 to the failing position and no loop),
-/// the clause's fairness set, the clause's first `Steps` interval (none for
-/// an `Undefined` result) and the trace position. `None` for every other
-/// disposition, and for an `Undefined` result whose first undefined reading
-/// the evaluator did not record at its position.
-#[ix_trace_rs::string_edge]
-#[implements("FR-330-AC-18")]
-fn counterexample(
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    trace: &TraceInput,
-    disposition: &ClauseDisposition,
-    undefined: Option<FirstUndefined>,
-) -> Option<fsl_replay_base::model_check::counterexample::ObservedTemporalCounterexample> {
-    use fsl_replay_base::model_check::counterexample::{ObservedTemporalCounterexample, ObservedTemporalKind, ObservedTemporalStep};
-    let documents: Vec<&DocumentRef> = trace.documents().collect();
-    // FR-330-AC-18: a record sample is cited by its index in the trace, a
-    // snapshot by its labels.
-    let step = |index: usize, document: &DocumentRef| ObservedTemporalStep {
-        document: if document.authority == SAMPLE_AUTHORITY {
-            DocumentRef {
-                authority: SAMPLE_AUTHORITY.to_owned(),
-                identity: index.to_string(),
-            }
-        } else {
-            document.clone()
-        },
     };
-    match disposition {
-        ClauseDisposition::Temporal(TemporalVerdict::Violated { at }) => {
-            Some(ObservedTemporalCounterexample {
-                prefix: documents
-                    .iter()
-                    .enumerate()
-                    .map(|(index, document)| step(index, document))
-                    .collect(),
-                loop_start: match trace {
-                    TraceInput::Lasso { prefix, .. } => Some(u64::try_from(prefix.len()).ok()?),
-                    _ => None,
-                },
-                fairness: clause.fairness().to_vec(),
-                interval: step_interval(clause),
-                kind: ObservedTemporalKind::Formula,
-                trace_position: TemporalPosition::new(*at),
-            })
-        }
-        disposition if undefined_violation_at(disposition).is_some() => {
-            let at = undefined_violation_at(disposition)?;
-            let first = undefined.filter(|first| first.position.index() == at)?;
-            // A lasso position past its represented positions re-enters the
-            // loop.
-            let (prefix_len, loop_len) = match trace {
-                TraceInput::Lasso { prefix, repeat } => (prefix.len(), repeat.len()),
-                _ => (documents.len(), 0),
-            };
-            let slot = |index: usize| {
-                if index < prefix_len || loop_len == 0 {
-                    index
-                } else {
-                    prefix_len + (index - prefix_len) % loop_len
-                }
-            };
-            let last = usize::try_from(at).ok()?;
-            let prefix = (0..=last)
-                .map(|index| {
-                    let slot = slot(index);
-                    documents.get(slot).map(|document| step(slot, document))
-                })
-                .collect::<Option<Vec<_>>>()?;
-            Some(ObservedTemporalCounterexample {
-                prefix,
-                loop_start: None,
-                fairness: clause.fairness().to_vec(),
-                interval: None,
-                kind: ObservedTemporalKind::UndefinedEvaluation {
-                    locus: first.locus,
-                    cause: first.cause,
-                },
-                trace_position: TemporalPosition::new(at),
-            })
-        }
-        _ => None,
+    match fsl_replay_engine::observed_counterexample::with_observed_counterexample(
+        clause, trace, verdict, undefined,
+    ) {
+        Ok(counterexample) => (disposition, counterexample),
+        Err(fault) => (ClauseDisposition::EvaluateFault(fault), None),
     }
 }
 
-#[implements("FR-330-AC-18")]
-fn undefined_violation_at(disposition: &ClauseDisposition) -> Option<u64> {
-    match disposition {
-        ClauseDisposition::Temporal(TemporalVerdict::Undefined { at, cause })
-            if !matches!(cause, TemporalUndefinedCause::InsufficientData { .. }) =>
-        {
-            Some(*at)
-        }
-        ClauseDisposition::Temporal(TemporalVerdict::SharedWindowUndefined(evaluation)) => {
-            evaluation.undefined_position()
-        }
-        _ => None,
-    }
-}
 
 /// Each formula node's atom class: the index of the first `holds` node whose
 /// condition reads the same in the unit, or the node's own index.
