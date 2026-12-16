@@ -2,14 +2,12 @@
 //! Producer timed-negation letters on the original model history.
 
 use filament_checked::model::temporal::Activation;
-use filament_exact::{Meter, Value};
+use filament_exact::{Charge, ChargePoint, Meter};
 use fsl_eval::automaton::{
     grow_policy_storage, Atom, AutomatonError, Letter, PolicyStateError, TimedClaim,
 };
 use fsl_eval::model_subject::{AtomStop, ModelInstance, ModelLetters};
-use fsl_eval::simulation::model::{
-    ClauseLetters, ModelSimState, ModelSystem, PreparedClauseLetters,
-};
+use fsl_eval::simulation::model::{ClauseLetters, ModelSimState, PreparedClauseLetters};
 use fsl_eval::temporal::{
     AtomReading, CaptureReading, TemporalOutcome, TemporalPosition, UndefinedCause,
     UndefinedEvaluation,
@@ -28,7 +26,6 @@ use ix_trace_rs::implements;
 #[implements("FR-1012-AC-16", "FR-1012-AC-19", "FSpec-FR-809-AC-2")]
 #[implements("FSpec-FR-370-AC-23")]
 pub(super) fn timed_plan_negation_words<'state, E>(
-    system: &ModelSystem<'_>,
     prepared: &PreparedClauseLetters<'_, '_>,
     instance: &ModelInstance,
     states: impl ExactSizeIterator<Item = &'state ModelSimState> + Clone,
@@ -45,10 +42,11 @@ where
     let clause = prepared.clause();
     let letters = prepared.reader();
     let each = matches!(clause.activation(), Activation::Each { .. });
-    let mut environments: Vec<(Vec<Vec<u8>>, Vec<Value>)> = Vec::new();
-    let mut activations = Vec::new();
-    grow_policy_storage(&mut activations, states.len(), meter)?;
+    let mut environments = Vec::new();
     for (index, state) in states.clone().enumerate() {
+        meter
+            .charge(Charge::new(ChargePoint::TemporalVisit))
+            .map_err(PolicyStateError::Accounting)?;
         original_letter::<_, E>(&letters, letters.begin_position(state))?;
         let position = TemporalPosition::new(index as u64);
         let active = match clause.activation() {
@@ -60,7 +58,6 @@ where
             )?,
         };
         if !active {
-            activations.push(None);
             continue;
         }
         let values = if clause.captures().is_empty() {
@@ -73,29 +70,13 @@ where
             }
             values
         };
-        let mut key = Vec::new();
-        grow_policy_storage(&mut key, values.len(), meter)?;
-        for value in &values {
-            key.push(system.value_key(value).map_err(AtomStop::Encoding)?);
-        }
-        let environment = match environments
-            .iter()
-            .position(|(existing, _)| existing == &key)
-        {
-            Some(environment) => environment,
-            None => {
-                let environment = environments.len();
-                grow_policy_storage(&mut environments, 1, meter)?;
-                environments.push((key, values));
-                environment
-            }
-        };
-        activations.push(Some(environment));
+        grow_policy_storage(&mut environments, 1, meter)?;
+        environments.push((index, values));
     }
 
     let mut words = Vec::new();
     grow_policy_storage(&mut words, environments.len(), meter)?;
-    for (environment, (_, captures)) in environments.into_iter().enumerate() {
+    for (activation, captures) in environments {
         let negation = if each {
             TimedClaim::with_each_activation_atom(clause, max_states)?
         } else {
@@ -108,6 +89,9 @@ where
             let position = TemporalPosition::new(index as u64);
             let mut letter = Letter::default();
             for (at, &atom) in negation.atoms().iter().enumerate() {
+                meter
+                    .charge(Charge::new(ChargePoint::TemporalVisit))
+                    .map_err(PolicyStateError::Accounting)?;
                 let reading = original_letter::<_, E>(
                     &letters,
                     letters.atom_under(atom, instance, state, &captures, meter),
@@ -116,10 +100,7 @@ where
                     letter = letter.with(Atom::new(at)?);
                 }
             }
-            if let Some(gate) = negation
-                .when()
-                .filter(|_| activations[index] == Some(environment))
-            {
+            if let Some(gate) = negation.when().filter(|_| index == activation) {
                 letter = letter.with(gate);
             }
             word.push(letter);
@@ -244,7 +225,6 @@ impl<'a, T: fsl_eval::value::PlanTerms<'a>> CheckedPlanReader<'a, T> {
                 .ok_or_else(|| self.policy_stop(PolicyStateError::Invalid))?;
             let letters = self.prepared_policy_letters(policy, node)?;
             let result = timed_plan_negation_words(
-                self.system,
                 &letters,
                 instance,
                 states.iter().copied(),

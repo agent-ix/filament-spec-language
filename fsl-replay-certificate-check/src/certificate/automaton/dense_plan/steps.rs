@@ -16,7 +16,7 @@ use future::Future;
 
 type Stop = PlanRegionFailure;
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Eq, PartialEq)]
 pub(super) struct Control {
     started: bool,
     chosen: bool,
@@ -55,6 +55,10 @@ impl Program {
 
 impl IdleNegation for Program {
     type State = Control;
+
+    fn copy_state(&self, source: &Control, owner: &mut PlanZones<'_, '_>) -> Result<Control, Stop> {
+        source.copy(owner)
+    }
 
     fn clock_count(&self) -> usize {
         self.next_clock - 1

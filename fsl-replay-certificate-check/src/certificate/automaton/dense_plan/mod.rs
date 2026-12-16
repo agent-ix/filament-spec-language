@@ -9,7 +9,7 @@ use super::Letter;
 use crate::certificate::plan::timed_regions::PlanZones;
 
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause};
-use filament_exact::{Integer, Value};
+use filament_exact::{Charge, ChargePoint, Integer, Value};
 use fsl_eval::automaton::{Atom, PolicyStateError};
 use fsl_eval::model_subject::{ModelInstance, ModelLetters};
 use fsl_eval::simulation::model::{
@@ -102,7 +102,9 @@ fn word(
         native(reader, reader.begin_position(state))?;
         let mut letter = Letter::default();
         for (bit, &atom) in program.atoms.iter().enumerate() {
-            owner.visit()?;
+            meter
+                .charge(Charge::new(ChargePoint::TemporalVisit))
+                .map_err(PolicyStateError::Accounting)?;
             let truth = native(
                 reader,
                 reader.atom_under(atom, instance, state, captures, &mut meter),

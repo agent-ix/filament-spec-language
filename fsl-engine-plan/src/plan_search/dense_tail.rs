@@ -8,7 +8,6 @@ use fsl_eval::automaton::{
     fund_plan_matrix, plan_clock_bound, AutomatonError, Letter, PolicyStateError, StateId,
     TimedClaim,
 };
-use fsl_eval::fairness::{components, EdgeLabel, Graph, Vertex};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlaceConstraint, PlanRegionFailure};
 
 use super::timed_regions::PlanZones;
@@ -323,6 +322,7 @@ fn reset(
 struct Entry {
     state: StateId,
     region: Dbm,
+    edges: Vec<(usize, bool)>,
 }
 
 fn divergent_run(
@@ -336,12 +336,13 @@ fn divergent_run(
     let pulse = native.clock_count() + 1;
     let delay = pulse + 1;
     let progress_bound = owner.scale.neg();
-    let mut graph = Graph::new();
     let mut entries = Vec::new();
-    let mut progress_edges = Vec::new();
     owner.reserve(&mut entries, 1)?;
-    entries.push(Entry { state, region });
-    graph.add_vertex([]);
+    entries.push(Entry {
+        state,
+        region,
+        edges: Vec::new(),
+    });
     let mut cursor = 0;
     while cursor < entries.len() {
         owner.visit()?;
@@ -398,61 +399,18 @@ fn divergent_run(
                         entries.push(Entry {
                             state: transition.target,
                             region,
+                            edges: Vec::new(),
                         });
-                        graph.add_vertex([]);
                         next
                     };
-                    owner.visit()?;
-                    graph
-                        .add_edge(Vertex::new(cursor), Vertex::new(target), EdgeLabel::Stutter)
-                        .map_err(|_| broken())?;
-                    if progress {
-                        owner.reserve(&mut progress_edges, 1)?;
-                        progress_edges.push((Vertex::new(cursor), Vertex::new(target)));
-                    }
+                    owner.reserve(&mut entries[cursor].edges, 1)?;
+                    entries[cursor].edges.push((target, progress));
                 }
             }
         }
         cursor += 1;
     }
-    let within = (0..entries.len()).map(Vertex::new).collect();
-    let components = components(&graph, &within, owner.cancel()).map_err(|_| {
-        owner
-            .cancel()
-            .cause()
-            .map_or_else(broken, |cause| AutomatonError::Cancelled(cause).into())
-    })?;
-    for component in components {
-        owner.visit()?;
-        let vertices = component.vertices();
-        let mut progress = false;
-        for &(from, to) in &progress_edges {
-            owner.visit()?;
-            if vertices.contains(&from) && vertices.contains(&to) {
-                progress = true;
-                break;
-            }
-        }
-        if !progress {
-            continue;
-        }
-        let mut all = true;
-        for label in 0..native.acceptance_set_count() {
-            let mut visited = false;
-            for &vertex in vertices {
-                owner.visit()?;
-                visited |= native.is_accepting_in(label, entries[vertex.index()].state);
-            }
-            if !visited {
-                all = false;
-                break;
-            }
-        }
-        if all {
-            return Ok(true);
-        }
-    }
-    Ok(false)
+    accepting_component(owner, native, &entries)
 }
 
 /// Return the exact prefix pieces that give this native branch an admitted
@@ -620,4 +578,126 @@ pub(super) fn partition(
         undecided = pending;
     }
     Ok(undecided)
+}
+
+#[derive(Clone, Copy)]
+struct Tarjan {
+    arrival: usize,
+    low: usize,
+    active: bool,
+}
+
+fn accepting_component(
+    owner: &mut PlanZones<'_, '_>,
+    native: &TimedClaim,
+    graph: &[Entry],
+) -> Result<bool, Stop> {
+    let mut marks = Vec::new();
+    let mut stack = Vec::new();
+    let mut walk = Vec::new();
+    let mut member = Vec::new();
+    let mut group = Vec::new();
+    owner.reserve(&mut marks, graph.len())?;
+    owner.reserve(&mut stack, graph.len())?;
+    owner.reserve(&mut walk, graph.len())?;
+    owner.reserve(&mut member, graph.len())?;
+    owner.reserve(&mut group, graph.len())?;
+    marks.resize(graph.len(), None);
+    member.resize(graph.len(), false);
+    let mut sequence = 0;
+    for root in 0..graph.len() {
+        owner.visit()?;
+        if marks[root].is_some() {
+            continue;
+        }
+        sequence = open_node(&mut marks, &mut stack, &mut walk, root, sequence);
+        while let Some(&(source, offset)) = walk.last() {
+            owner.visit()?;
+            if let Some(&(target, _)) = graph[source].edges.get(offset) {
+                walk.last_mut().ok_or_else(broken)?.1 += 1;
+                if let Some(next) = marks[target] {
+                    if next.active {
+                        let current = marks[source].as_mut().ok_or_else(broken)?;
+                        current.low = current.low.min(next.arrival);
+                    }
+                } else {
+                    sequence = open_node(&mut marks, &mut stack, &mut walk, target, sequence);
+                }
+                continue;
+            }
+            walk.pop();
+            let current = marks[source].ok_or_else(broken)?;
+            if current.low == current.arrival {
+                loop {
+                    owner.visit()?;
+                    let node = stack.pop().ok_or_else(broken)?;
+                    marks[node].as_mut().ok_or_else(broken)?.active = false;
+                    member[node] = true;
+                    group.push(node);
+                    if node == source {
+                        break;
+                    }
+                }
+                if accepting_marks(owner, native, graph, &group, &member)? {
+                    return Ok(true);
+                }
+                for node in group.drain(..) {
+                    owner.visit()?;
+                    member[node] = false;
+                }
+            }
+            if let Some(&(parent, _)) = walk.last() {
+                let prior = marks[parent].as_mut().ok_or_else(broken)?;
+                prior.low = prior.low.min(current.low);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn open_node(
+    marks: &mut [Option<Tarjan>],
+    stack: &mut Vec<usize>,
+    walk: &mut Vec<(usize, usize)>,
+    target: usize,
+    arrival: usize,
+) -> usize {
+    marks[target] = Some(Tarjan {
+        arrival,
+        low: arrival,
+        active: true,
+    });
+    stack.push(target);
+    walk.push((target, 0));
+    arrival + 1
+}
+
+fn accepting_marks(
+    owner: &mut PlanZones<'_, '_>,
+    native: &TimedClaim,
+    graph: &[Entry],
+    group: &[usize],
+    member: &[bool],
+) -> Result<bool, Stop> {
+    let mut progress = false;
+    for &source in group {
+        for &(target, marked) in &graph[source].edges {
+            owner.visit()?;
+            progress |= marked && member[target];
+        }
+    }
+    if !progress {
+        return Ok(false);
+    }
+    for label in 0..native.acceptance_set_count() {
+        let mut accepted = false;
+        for &source in group {
+            owner.visit()?;
+            accepted |= native.is_accepting_in(label, graph[source].state);
+        }
+        if !accepted {
+            return Ok(false);
+        }
+    }
+    Ok(true)
 }

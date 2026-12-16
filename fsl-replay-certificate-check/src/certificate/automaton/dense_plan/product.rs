@@ -6,7 +6,7 @@ use fsl_eval::automaton::{fund_plan_matrix, AutomatonError, PolicyStateError};
 use fsl_eval::simulation::model::{plan_zone::JointClockZone, PlanRegionFailure};
 
 use super::PlanZones;
-use crate::certificate::{automaton::Letter, scc::ordered_components, zone::Zone};
+use crate::certificate::{automaton::Letter, zone::Zone};
 
 type Stop = PlanRegionFailure;
 type Cell = Zone<Integer>;
@@ -28,9 +28,14 @@ pub(super) struct Edge<S> {
 /// The independently lowered negation over original native letters.
 /// Zero is the reference clock. The product adds two clocks of its own.
 pub(super) trait IdleNegation {
-    type State: Clone + Eq;
+    type State: Eq;
 
     fn clock_count(&self) -> usize;
+    fn copy_state(
+        &self,
+        source: &Self::State,
+        owner: &mut PlanZones<'_, '_>,
+    ) -> Result<Self::State, Stop>;
     fn acceptance_sets(&self) -> usize;
     fn accepting(&self, state: &Self::State, set: usize) -> bool;
     fn successors(
@@ -236,7 +241,7 @@ fn classes(
 
 /// Require the negation's acceptance sets and time progress on one run.
 /// The two auxiliary clocks start at zero, and neither adds a word position.
-fn accepting<S: Clone + Eq>(
+fn accepting<S: Eq>(
     owner: &mut PlanZones<'_, '_>,
     machine: &mut impl IdleNegation<State = S>,
     state: &S,
@@ -250,7 +255,7 @@ fn accepting<S: Clone + Eq>(
     let mut nodes = Vec::new();
     owner.reserve(&mut nodes, 1)?;
     nodes.push(Node {
-        state: state.clone(),
+        state: machine.copy_state(state, owner)?,
         zone: initial,
         out: Vec::new(),
     });
@@ -319,7 +324,7 @@ fn accepting<S: Clone + Eq>(
                         let next = nodes.len();
                         owner.reserve(&mut nodes, 1)?;
                         nodes.push(Node {
-                            state: edge.target.clone(),
+                            state: machine.copy_state(&edge.target, owner)?,
                             zone: region,
                             out: Vec::new(),
                         });
@@ -335,52 +340,45 @@ fn accepting<S: Clone + Eq>(
     components(owner, machine, &nodes)
 }
 
-fn components<S: Clone + Eq>(
+fn components<S: Eq>(
     owner: &mut PlanZones<'_, '_>,
     machine: &impl IdleNegation<State = S>,
     nodes: &[Node<S>],
 ) -> Result<bool, Stop> {
-    let mut out = Vec::new();
     let mut incoming = Vec::new();
-    owner.reserve(&mut out, nodes.len())?;
     owner.reserve(&mut incoming, nodes.len())?;
     incoming.resize_with(nodes.len(), Vec::new);
     for (from, node) in nodes.iter().enumerate() {
-        let mut edges = Vec::new();
-        owner.reserve(&mut edges, node.out.len())?;
         for &(to, _) in &node.out {
             owner.visit()?;
-            edges.push(to);
             owner.reserve(&mut incoming[to], 1)?;
             incoming[to].push(from);
         }
-        out.push(edges);
     }
-    let components = ordered_components(&out, &incoming, None, &mut |_| owner.visit(), broken)?;
-    let mut component_of = Vec::new();
-    owner.reserve(&mut component_of, nodes.len())?;
-    component_of.resize(nodes.len(), usize::MAX);
-    for (index, group) in components.iter().enumerate() {
-        for &member in group {
-            owner.visit()?;
-            component_of[member] = index;
-        }
-        let mut progress = false;
-        for &member in group {
-            for &(successor, advances) in &nodes[member].out {
-                owner.visit()?;
-                progress |= advances && component_of[successor] == index;
-            }
-        }
-        if !progress {
+    for (source, node) in nodes.iter().enumerate() {
+        owner.visit()?;
+        if !node.out.iter().any(|(_, progress)| *progress) {
             continue;
         }
+        let backward = reachable(owner, nodes.len(), source, |index| {
+            incoming[index].iter().copied()
+        })?;
+        if !node
+            .out
+            .iter()
+            .any(|&(target, progress)| progress && backward[target])
+        {
+            continue;
+        }
+        let forward = reachable(owner, nodes.len(), source, |index| {
+            nodes[index].out.iter().map(|&(target, _)| target)
+        })?;
         let mut all = true;
         for set in 0..machine.acceptance_sets() {
             let mut seen = false;
-            for &member in group {
+            for (member, node) in nodes.iter().enumerate() {
                 owner.visit()?;
-                seen |= machine.accepting(&nodes[member].state, set);
+                seen |= backward[member] && forward[member] && machine.accepting(&node.state, set);
             }
             all &= seen;
             if !all {
@@ -394,10 +392,36 @@ fn components<S: Clone + Eq>(
     Ok(false)
 }
 
+fn reachable<I: Iterator<Item = usize>>(
+    owner: &mut PlanZones<'_, '_>,
+    size: usize,
+    start: usize,
+    edges: impl Fn(usize) -> I,
+) -> Result<Vec<bool>, Stop> {
+    let mut seen = Vec::new();
+    let mut pending = Vec::new();
+    owner.reserve(&mut seen, size)?;
+    owner.reserve(&mut pending, size)?;
+    seen.resize(size, false);
+    seen[start] = true;
+    pending.push(start);
+    while let Some(from) = pending.pop() {
+        owner.visit()?;
+        for to in edges(from) {
+            owner.visit()?;
+            if !seen[to] {
+                seen[to] = true;
+                pending.push(to);
+            }
+        }
+    }
+    Ok(seen)
+}
+
 /// Every rational schedule in a returned piece admits a divergent
 /// counterexample from this original cut configuration. Outside the union
 /// this configuration has no such counterexample.
-pub(super) fn violating<S: Clone + Eq>(
+pub(super) fn violating<S: Eq>(
     owner: &mut PlanZones<'_, '_>,
     machine: &mut impl IdleNegation<State = S>,
     cut: &Cut<'_, S>,
@@ -439,7 +463,7 @@ impl<S> Frontier<S> {
 
 /// Read a single original instance and fixed activation environment. Every
 /// branch keeps an exact restriction of the same input timestamp vector.
-pub(super) fn violating_word<S: Clone + Eq>(
+pub(super) fn violating_word<S: Eq>(
     owner: &mut PlanZones<'_, '_>,
     machine: &mut impl IdleNegation<State = S>,
     initial: S,

@@ -4284,6 +4284,13 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             }
         }
         let node = self.node(id)?;
+        if self.admitted().node_kind(id)
+            == Some(CheckedNodeKind::Expression(
+                filament_contract_model::ExpressionForm::ClockPredicate,
+            ))
+        {
+            return Err(self.unsupported_form(id, &node.node_tag, &node.semantic_form));
+        }
         let (kind, children, term) = match &node.body {
             CheckedTerm::Literal { .. } => {
                 (self.project_literal(id, &node.body)?, Vec::new(), None)
