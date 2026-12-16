@@ -39,7 +39,7 @@ is substituted per row; the smallest valid body sends and receives on `ch`.
 | 15 | `delivery [0,0]`, capacity 0 | the send completes by the `d = 0` step |
 | 16 | capacity 1, `overflow reject`, `delivery [2,2]`, queue empty | one step; send record `entries` `accepted` then `rejected`, `pending` `"0"` |
 | 17 | `fifo`, capacity 1, `block`, `delivery [2,3]`, `carries Boolean`: one exploration of `send P` (payload `true` or `false`) then `receive R of P`, `R` read by no later step | after the receive empties the queue, the states pending (1, `true`), (1, `false`) and (2, `true`) differ only in `send-pending` and have pairwise different keys; each continuation binds the send's binder to its own payload |
-| 18 | `fifo`, capacity 2, `overflow reject`, `delivery [0,1000]`; `W0` the work an unlimited run consumes before expanding the state at the send; work limit `W0 + 3`, then unlimited | under `W0 + 3`: steps `d = 0` and `d = 1` generated, `d = 2` never, exactly 3 units consumed at the send, `incomplete` naming the work limit with the state at the send on the frontier; unlimited: exactly 1001 `send` steps, `count` 0 to 1000, in ascending order |
+| 18 | `fifo`, capacity 2, `overflow reject`, `delivery [0,1000]`; `W0` the work an unlimited run consumes before expanding the state at the send; work limit `W0 + 3`, then unlimited | under `W0 + 3`: steps `d = 0` and `d = 1` generated, `d = 2` never, exactly 3 units consumed at the send, `incomplete` naming the work limit with the state at the send on the frontier; unlimited: exactly 1001 `send` steps with counts 0 to 1000, listed in canonical transition identity order by their decimal-string `count` members |
 
 Row 13 replaces the legacy reader test that admits `[ 2 , 2 ]`.
 

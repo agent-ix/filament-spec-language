@@ -21,7 +21,7 @@ use std::num::{NonZeroU32, NonZeroU64};
 use crate::protocol_analysis::recording_workflow_bindings::RecordingWorkflowBindings;
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::capability::Capability;
-use filament_exact::Cancel;
+use filament_exact::{Cancel, NodeKey};
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, Category};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::model_subject::CapacityBinding;
@@ -30,6 +30,7 @@ use fsl_foundation::ident::PopulationName;
 use fsl_foundation::source::provenance::RawSourceRef;
 use fsl_foundation::{BackendId, RequestIndex, WorkflowInstanceKey};
 use fsl_package::CheckedPackage;
+use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{
     settle::TerminalRecordCrossCheck, CrossCheckRefusal, CrossCheckRun, InconclusiveCause,
     OutcomeAxes, SmtCrossCheckTool, TerminalRecord, TerminalValue,
@@ -5742,7 +5743,7 @@ fn with_settlement<'a, R>(
                         item_diagnostics: outcome.item_diagnostics,
                         protocol_conformance: outcome.protocol_conformance,
                         precomputed_outcomes: outcome.precomputed_outcomes,
-                        graphs: outcome.graphs,
+                        graphs: outcome.graphs.into(),
                     },
                     settled,
                     &echoes,
@@ -6396,7 +6397,7 @@ fn negotiated_routes(
 }
 
 /// What the engines settled for a run's negotiated items.
-struct SettledParts {
+struct SettledParts<'a> {
     output_admission: fsl_foundation::budget::OutputAdmission,
     recording_settlements: Vec<super::RecordingSettlement>,
     shared_recording_outputs: BTreeMap<RequestIndex, fsl_replay::outcome::SharedRecordingOutput>,
@@ -6409,7 +6410,23 @@ struct SettledParts {
     protocol_conformance: BTreeMap<RequestIndex, fsl_replay::outcome::ProtocolConformanceOutput>,
     precomputed_outcomes:
         BTreeMap<RequestIndex, Result<fsl_replay::OutcomeItem, super::OutcomeItemError>>,
-    graphs: super::DocumentGraphs,
+    graphs: SettlementGraphs<'a>,
+}
+
+struct SettlementGraphs<'a> {
+    own: Result<std::borrow::Cow<'a, WireGraph>, super::GraphUnavailable>,
+    dependencies: BTreeMap<String, Result<WireGraph, super::GraphUnavailable>>,
+    unavailable_nodes: BTreeMap<Option<String>, BTreeMap<NodeKey, super::GraphUnavailable>>,
+}
+
+impl From<super::DocumentGraphs> for SettlementGraphs<'_> {
+    fn from(graphs: super::DocumentGraphs) -> Self {
+        Self {
+            own: graphs.own.map(std::borrow::Cow::Owned),
+            dependencies: graphs.dependencies,
+            unavailable_nodes: graphs.unavailable_nodes,
+        }
+    }
 }
 
 /// Whether an item's conformance members, shared recording rows first, publish
@@ -6443,7 +6460,7 @@ fn replay_was_published(
 #[implements("FR-237-AC-16")]
 #[implements("FR-621-AC-11")]
 fn write_run(
-    mut outcome: SettledParts,
+    mut outcome: SettledParts<'_>,
     settled: BTreeMap<RequestIndex, SettledItem>,
     echoes: &BTreeMap<RequestIndex, Echo>,
     targets: &BTreeMap<RequestIndex, BackendId>,
@@ -7102,7 +7119,7 @@ fn refuse_clock_claim_items(
 #[implements("FR-621-AC-17", "FR-621-AC-30", "FR-621-AC-31", "FR-1044-AC-15")]
 fn hold_item(
     item: &mut Value,
-    graphs: &super::DocumentGraphs,
+    graphs: &SettlementGraphs<'_>,
     echo: Option<&Echo>,
 ) -> Result<(), AnalyzeDocumentError> {
     let dependency = echo.and_then(|echo| echo.dependency.as_deref());
@@ -7120,10 +7137,10 @@ fn hold_item(
         Some(identity) => graphs
             .dependencies
             .get(identity)
-            .unwrap_or(&Err(super::GraphUnavailable::NotEmitted)),
-        None => &graphs.own,
+            .unwrap_or(&Err(super::GraphUnavailable::NotEmitted))
+            .as_ref(),
+        None => graphs.own.as_deref(),
     }
-    .as_ref()
     .map_err(|cause| held_identity::HeldIdentityError::NoGraph(cause.clone()))?;
     if let Some(unavailable) = graphs.unavailable_nodes.get(&dependency.map(str::to_owned)) {
         held_identity::ensure_available(item, unavailable)?;

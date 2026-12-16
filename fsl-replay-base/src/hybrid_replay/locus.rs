@@ -26,7 +26,7 @@ pub(crate) fn counterexample_locus(
 ) -> Option<ExpressionLocus> {
     let checked_claim = graph.hybrid_claims().get(claim)?;
     let model = checked_claim.model.get();
-    let target = wire.key_of_value(locus.get("node")?).ok()?;
+    let (target, ordinal) = super::counterexample::expression_locus_coordinate(wire, locus)?;
     let mut homes = Vec::new();
     let checked_model = graph.hybrid_models().get(model)?;
     for (entry, _) in checked_model.initial.iter().enumerate() {
@@ -100,7 +100,7 @@ pub(crate) fn counterexample_locus(
         ));
     }
     homes.into_iter().find_map(|(home, site)| {
-        let term = graph.hybrid_term_path(home, &target)?;
+        let term = graph.hybrid_term_path_at_occurrence(home, &target, ordinal)?;
         Some(ExpressionLocus {
             site,
             term: TermLocus {

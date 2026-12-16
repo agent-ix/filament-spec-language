@@ -33,6 +33,7 @@ use fsl_replay_base::model_check::outcome::{AppliedReduction, Proviso};
 use fsl_route::ProviderParty;
 
 mod trace;
+pub(crate) use trace::read_hybrid_counterexample as read_hybrid_counterexample_for;
 
 pub use trace::read_plugin_inconclusive_cause_over;
 
@@ -57,7 +58,25 @@ pub fn read_plugin_hybrid_counterexample_over(
         .hybrid_models()
         .get(claim.model.get())
         .ok_or_else(|| invalid("/counterexample/type".to_owned()))?;
-    trace::read_hybrid_counterexample(entry, Some(model), Some((graph, claim, wire)))
+    let claim = graph
+        .hybrid_claims()
+        .iter()
+        .position(|candidate| std::ptr::eq(candidate, claim))
+        .or_else(|| {
+            let mut hits = graph
+                .hybrid_claims()
+                .iter()
+                .enumerate()
+                .filter(|(_, candidate)| *candidate == claim);
+            let (first, _) = hits.next()?;
+            hits.next().is_none().then_some(first)
+        })
+        .ok_or_else(|| invalid("/counterexample/kind".to_owned()))?;
+    trace::read_hybrid_counterexample(
+        entry,
+        Some(model),
+        Some(crate::hybrid_replay::UndefinedPackage::Source { graph, claim, wire }),
+    )
 }
 
 /// The largest FR-331 count, 2^53 - 1.

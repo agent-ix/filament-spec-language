@@ -181,7 +181,7 @@ validated witness reproduces a trace, one `counterexamples` entry.
   `Interval` when the instant is rational and otherwise the isolating
   interval of the instant's root, with rational ends; `locus` is the FSpec
   FR-331 `Locus` (node and occurrence) of the term node that `at.locus`
-  names, written as the node's id in the emitted package: `wire` is the
+  names when that occurrence is exact, written as the node's id in the emitted package. `wire` is the
   emitted package's `WireGraph`, through which the checked graph's node is
   mapped to its emitted id, because the emitted node order differs from the
   checked graph's (FSpec FR-481); and `cause` is the
@@ -203,6 +203,17 @@ validated witness reproduces a trace, one `counterexamples` entry.
   one FR-450's exact replay reproduced, written from the replay's own
   instant; a provider's `where` survives only inside its claim on a
   `replay-parity` record.
+- The published `where.locus` for a reproduced hybrid undefined evaluation
+  SHALL be either the unchanged FSpec FR-331 `Locus` or the outcome-only
+  object `{"node": N, "occurrence": "ambiguous", "region": R}`. FSL SHALL use
+  the second form only when its checker reproduced the undefined evaluation
+  and the admitted package reader marked the expression occurrence ambiguous
+  under FSpec FR-322. `N` is the known emitted node id. `R` is the known region,
+  and the published object SHALL omit `region` when the region is unknown.
+  The result and undefined cause SHALL be preserved. A parameter or a missing
+  expression association retains the existing locus refusal. Provider result
+  and replay request readers SHALL require an exact FR-331 `Locus`, including
+  when presented with a previously published counterexample.
 - A refuted hybrid item's `replay.target` SHALL be `{"state_clause": Q}`,
   `Q` the hybrid claim's declared qualified name, as FR-621 writes it for
   every temporal clause: a hybrid claim is a temporal clause whose `over`
@@ -416,6 +427,7 @@ reproduces, does not reproduce, or exhausts its meter like any other.
 | FR-750-AC-22 | With a live caller handle, `Ok(bytes)` containing a valid FR-331 hybrid proof or a genuine provider `incomplete`/`timed-out` entry settles by the existing readers and dispatch. `Ok(bytes)` containing non-JSON bytes still settles `failed`, `tool-failure` defect `malformed-frame`; a structurally admitted hybrid entry with a malformed `horizon` retains AC-6's typed entry refusal rather than becoming a host stop. | Test |
 | FR-750-AC-23 | A fixture process that supplies a valid proof, refuting trace or certificate only after the host has determined a deadline or cancellation stop never contributes that response to settlement. The affected item has exactly one `incomplete` record with its stop cause and no counterexample, replay, witness or certificate from that exchange. | Test |
 | FR-750-AC-24 | A host fixture whose process stays open past the provider deadline returns `TimedOut` after ending and reaping it. On caller cancellation, both a process that acknowledges cancel and one that ignores it produce `Cancelled` with the actual source; the latter is ended and reaped when the configured grace period expires. No host stop requires a manufactured FR-331 result frame. | Test |
+| FR-750-AC-25 | An independently reproduced division-by-zero in a duplicate hybrid jump guard settles `refuted`. The item retains the emitted node id and `occurrence: "ambiguous"`, omits `region` when the two candidate regions differ, and includes the common admitted region when the candidates share it. Submitting the published counterexample to the provider result reader refuses at `/kind/where/locus`. | Test |
 
 ## Dependencies
 

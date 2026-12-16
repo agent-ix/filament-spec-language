@@ -127,7 +127,7 @@ pub(crate) fn protocol_step_matches(
     listed: &ProtocolTransition,
     actual: &ProtocolTransition,
 ) -> bool {
-    listed == actual
+    fsl_replay_base::model_check::replay::vocabulary::same_typed_protocol_step(actual, listed)
         && listed.send_record() == actual.send_record()
         && listed.memory_component() == actual.memory_component()
         && listed.finished_recovery_summary() == actual.finished_recovery_summary()

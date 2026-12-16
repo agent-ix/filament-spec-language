@@ -104,6 +104,10 @@ causes, and the report counts as a refutation only then.
 - The executor SHALL refuse a `send` step without a `send_record`, and any
   other step with one, before replay, with `invalid_runtime_input`/
   `invalid-value` as a wire-shape defect of the counterexample (FR-183-AC-6).
+- For a typed counterexample, the supplied actor's role and object SHALL
+  agree with the enabled native step. The canonical transition identity
+  carries the actor object reference. Wire replay SHALL recover the role
+  from the matched native step.
 - When a step is not enabled at its pre-state, or a loop's last state is not
   its entry, the executor SHALL refuse `invalid_runtime_input`/
   `invalid-value`, naming the step. Each step's post-state key is compared
@@ -170,6 +174,7 @@ causes, and the report counts as a refutation only then.
 | FR-217-AC-10 | A protocol counterexample replayed over a subject with an unbounded root refuses with the `requires-bound` refusal of FR-215's pre-check and runs no step, from source and from package bytes. | Test (TC-662) |
 | FR-217-AC-11 | `read_protocol_counterexample` reads FSpec FR-433's protocol arm of the `formula` and `deadlock` kinds, returning the document as written with its subject (protocol, `over` reference, roles, capacities, `max_live_instances`), and refuses a member of another shape at its pointer (another kind at `/kind`, a transition of another alphabet at `<step>/transition/type`). `replay_protocol_wire` replays that wire over the checked item's own protocol subject: each step is found among the subject's own successors by its written transition, send record and post-state key, and the re-established trace, written back as the document, equals the supplied one. A protocol deadlock refutation of a subject with roles replays to the settlement `replay_protocol_trace_with_temporal_selections` gives the typed counterexample; a step whose post-state or transition differs refuses `invalid_runtime_input`/`invalid-value` at `/prefix/<i>/post_state` or `/prefix/<i>/transition`. | Test (TC-662) |
 | FR-217-AC-12 | A finish step carries its pre-state instance summary as `recovery_summary` on the wrapper. The transition identity omits it. Reading a missing or misplaced summary fails at its member. The native prefix and counterexample replay require the supplied value to match the original pre-state. | Test |
+| FR-217-AC-13 | A genuine protocol deadlock after a replicated-role attempt replays from source and from package bytes. Replacing only the typed attempt actor's role, or replacing its object with another admitted object without a live instance at that prefix, refuses `invalid_runtime_input`/`invalid-value` at the attempt on both routes. The role-only change gives the same rendered counterexample as the genuine witness. | Test |
 
 ## Dependencies
 

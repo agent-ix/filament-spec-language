@@ -163,10 +163,8 @@ mod tests {
     #[test]
     fn coast_guard_crossing_is_three_and_roots_remain_partial() {
         let cancel = Cancel::new();
-        let mut meter = HybridReplayMeter {
-            work_units: 11,
-            consumed: 7,
-        };
+        let mut meter = HybridReplayMeter::new(11);
+        meter.consumed = 7;
         let resources = Resources {
             meter: &mut meter,
             cancel: &cancel,

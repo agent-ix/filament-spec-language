@@ -425,14 +425,44 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
     let package_error = run_bounded(&package_bound_path)
         .expect_err("package normalizes the larger result before binding");
     assert_eq!(source_error.category(), package_error.category());
-    assert_eq!(source_error.category().exit_code(), 30);
-    let source_document = source_error.outcome_document();
-    let package_document = package_error.outcome_document();
-    let source_bytes = fsl_command::outcome_format::outcome_document_bytes(&source_document)
-        .expect("source bound refusal encodes");
-    let package_bytes = fsl_command::outcome_format::outcome_document_bytes(&package_document)
-        .expect("package bound refusal encodes");
-    assert_eq!(package_bytes, source_bytes);
+    assert_eq!(source_error.category().exit_code(), 22);
+    let refusals = [("source", source_error), ("package", package_error)];
+    let [source_document, package_document] = refusals.map(|(route, error)| {
+        let command::RunCause::AnalyzeOutcomeRead(command::AnalyzeReadError::Outcome(
+            fsl_replay::OutcomeReadError::Canonical(filament_canonical::ReadError::Limit(limit)),
+        )) = &error.cause
+        else {
+            panic!("{route} retains the outcome reader's byte ceiling: {error:?}");
+        };
+        assert_eq!(
+            limit.kind,
+            filament_canonical::LimitKind::InputBytes,
+            "{route}"
+        );
+        assert_eq!(limit.bound, replay_bound, "{route}");
+        assert!(limit.required > replay_bound, "{route}");
+        let offered = limit.required;
+        let bytes = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
+            .expect("bound refusal encodes");
+        let mut document: Value = serde_json::from_slice(&bytes).expect("bound refusal is JSON");
+        let diagnostic = &mut document["diagnostics"][0];
+        assert_eq!(diagnostic["code"], "stage_limit_exceeded", "{route}");
+        assert_eq!(
+            diagnostic["details"]["actual"],
+            offered.to_string(),
+            "{route}"
+        );
+        let message = format!(
+            "analyze outcome could not be read: invalid outcome JSON: input bytes limit exceeded: \
+             required {offered}, bound {replay_bound}"
+        );
+        assert_eq!(diagnostic["message"], message, "{route}");
+        diagnostic["details"]["actual"] = Value::Null;
+        diagnostic["message"] =
+            json!(message.replace(&format!("required {offered},"), "required <offered>,"));
+        document
+    });
+    assert_eq!(package_document, source_document);
 }
 
 #[test]
