@@ -409,11 +409,6 @@ pub struct SourceRead<'a> {
 }
 
 impl<'a> SourceRead<'a> {
-    /// The original checked source whose emission this read admitted.
-    pub fn source(&self) -> &'a CheckedPackage {
-        self.source
-    }
-
     /// Whether this retained read belongs to the genuine checked source owner.
     /// The read's source/package association is established by its constructor.
     #[implements("FR-752-AC-24")]

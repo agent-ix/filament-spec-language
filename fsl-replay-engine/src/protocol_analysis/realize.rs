@@ -677,7 +677,7 @@ fn admit<'a, O: RealizabilityOperations>(
         let binding = package.admission_binding();
         let same_owner = if let Some(source) = input.reference_source_owner() {
             input.source_read.is_some_and(|read| {
-                std::ptr::eq(read.source(), source) && read.admitted().retains(&binding)
+                read.has_source_owner(source) && read.admitted().retains(&binding)
             })
         } else {
             input
