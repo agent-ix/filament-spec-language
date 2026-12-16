@@ -241,12 +241,12 @@ OpaqueScalars[0]|temporal-claims|lines=0|6c62272e07bb014262b821756295c58d
 TimedModel|wire|lines=1|7e5ee9a5817ee655ce9ec6da2fdbb12a
 TimedClause|bytes=35964|lines=1|059addbc533f4e36503e752ed13b2633
 TimedClause|omitted|lines=0|6c62272e07bb014262b821756295c58d
-ProbabilisticClaims|bytes=122061|lines=1|98771e2af72a5acd20b9c3ead7fe10af
+ProbabilisticClaims|bytes=122279|lines=1|5340d510c368a91e94ee94863326ed25
 ProbabilisticClaims|omitted|lines=0|6c62272e07bb014262b821756295c58d
 ProbabilisticClaims|occurrences|lines=85|f044f820a8c1feb52364e8874020850d
 ProbabilisticClaims|declarations|lines=44|2e7d6cb40e1c161b06af8da9b7da1071
 ProbabilisticClaims|temporal-claims|lines=0|6c62272e07bb014262b821756295c58d
-Compensation|bytes=131975|lines=1|7ff3a82e5d9e75c6891ff8a259648534
+Compensation|bytes=132193|lines=1|a69dafe3f62f2f9345b8d689c1bb0f30
 Compensation|omitted|lines=0|6c62272e07bb014262b821756295c58d
 Compensation|refusals|lines=2|fa4a8926a4514a43a3f3883990e23f45
 Probabilistic|refusals|lines=3|2d55abedcc1da06c0175c2254a94c8b5
