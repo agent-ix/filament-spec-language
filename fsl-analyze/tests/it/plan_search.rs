@@ -5440,6 +5440,37 @@ fn preparation_totals(system: &ModelSystem<'_>) -> (u64, u64) {
     )
 }
 
+#[test]
+#[trace("FR-1011-AC-2", "FR-1012-AC-21")]
+fn refused_legacy_plan_reader_keeps_the_existing_session_prefix() {
+    use filament_exact::{Charge, ChargePoint};
+    use fsl_replay::plan_certificate::{CheckedPlanReader, PlanReaderError};
+
+    let world = plan_tail_world(
+        model_world::BOUNDED,
+        false,
+        "always[0,2] holds(c.number >= 0) and eventually[0,2] holds(c.number = 2)",
+    );
+    let system = world_system(&world);
+    system.share_evaluation_meter(UNLIMITED);
+    system.evaluation_meter().charge(
+        Charge::new(ChargePoint::ModelCandidate).work(Integer::one()).results(1),
+    ).unwrap();
+    let original = preparation_totals(&system);
+    assert_eq!(original, (1, 1));
+
+    let refused = CheckedPlanReader::new(
+        &world.package,
+        &world.package.checker_record().syntheses()[0],
+        &system,
+        vec![&world.package.checked().temporal_clauses()[0]],
+        ScalarLimits { work_units: 1, ..UNLIMITED },
+    );
+    assert!(matches!(refused, Err(PlanReaderError::UnsupportedForm { .. })));
+    assert_eq!(preparation_totals(&system), original);
+    assert_eq!(system.meter_limits(), UNLIMITED);
+}
+
 /// Prepared identities survive reuse, but observations never survive a read scope.
 #[test]
 #[trace("FSpec-FR-803-AC-1")]
