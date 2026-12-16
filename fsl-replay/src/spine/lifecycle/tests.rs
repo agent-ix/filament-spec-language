@@ -65,6 +65,7 @@ fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
     let (_, answer) = authoring_completion_preserves_check(
         &types,
         types.find("x: Small").unwrap() + "x: ".len(),
+        None,
     );
     let [small] = answer.candidates.as_slice() else { panic!("one admitted alias: {answer:?}"); };
     assert_eq!(small.spelling, "Small");
@@ -82,7 +83,7 @@ fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
         body Count using m on Order::count() {{ 2 }}
         invariant Check using m on Order at current {{ self.size() = 1 }}");
     let point = model.find("self.size()").unwrap() + "self.".len();
-    let (_, answer) = authoring_completion_preserves_check(&model, point);
+    let (_, answer) = authoring_completion_preserves_check(&model, point, None);
     let [count, size] = answer.candidates.as_slice() else { panic!("both admitted dispatch families: {answer:?}"); };
     assert_eq!((&*count.spelling, &*size.spelling), ("count", "size"));
     assert_eq!(answer.replacement.start, point);
@@ -91,7 +92,7 @@ fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
 
 #[test]
 #[trace("FSpec-TC-223", "FSpec-FR-303-AC-5")]
-fn ordinary_dedicated_conditions_match_the_observed_check() {
+fn authoring_observes_dedicated_conditions_with_the_same_work_and_emission() {
     use fsl_semantics::check::PositionProfile;
 
     const TEMPORAL: &str = "filament.temporal.event-position.false-extension/v1";
@@ -111,12 +112,27 @@ fn ordinary_dedicated_conditions_match_the_observed_check() {
              finish End as (outcome: Boolean) {{ input and outcome }};
          }}"
     );
-    for (source, expected, expression, names) in [
-        (temporal, TEMPORAL, "signal and spare", ["signal", "spare"]),
-        (protocol, PROTOCOL, "input and outcome", ["input", "outcome"]),
+    let clock = fsl_package::ClockConfiguration::EventPosition {
+        sequence_authority: "events".into(),
+    };
+    for (source, expected, expression, names, clock) in [
+        (
+            temporal,
+            TEMPORAL,
+            "signal and spare",
+            ["signal", "spare"],
+            Some(clock),
+        ),
+        (
+            protocol,
+            PROTOCOL,
+            "input and outcome",
+            ["input", "outcome"],
+            None,
+        ),
     ] {
         let point = source.find(expression).unwrap();
-        let (profile, answer) = authoring_completion_preserves_check(&source, point);
+        let (profile, answer) = authoring_completion_preserves_check(&source, point, clock);
         assert_eq!(
             profile,
             Some(PositionProfile::Scoped {
@@ -136,6 +152,7 @@ fn ordinary_dedicated_conditions_match_the_observed_check() {
 fn authoring_completion_preserves_check(
     bytes: &str,
     point: usize,
+    clock: Option<fsl_package::ClockConfiguration>,
 ) -> (Option<fsl_semantics::check::PositionProfile>, fsl_semantics::check::CompletionAnswer) {
     use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_semantics::check::{AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput};
@@ -206,20 +223,31 @@ fn authoring_completion_preserves_check(
     let AuthoringQueryOutput::Completion(answer) = output else {
         panic!("the original check supplies the completion view: {output:?}");
     };
-    let original = package(
-        &ordinary.into_value(),
-        PackageEmissionLimits::default(),
-        &cancel,
-    )
-    .unwrap()
-    .into_value();
-    let observed = package(
-        &actual.into_value(),
-        PackageEmissionLimits::default(),
-        &cancel,
-    )
-    .unwrap()
-    .into_value();
+    let selection = clock.map(|clock| {
+        let clause = parsed
+            .unit()
+            .forms()
+            .iter()
+            .find(|form| matches!(form.form(), fsl_forms::DeclarationForm::Temporal(_)))
+            .expect("a clock selection names an authored temporal clause");
+        fsl_package::temporal_clock_selection(
+            parsed.source().reference().clone(),
+            clause.span(),
+            clock,
+        )
+    });
+    let emit = |checked: &CheckedUnit| {
+        package_with_temporal_selections(
+            checked,
+            selection.as_slice(),
+            PackageEmissionLimits::default(),
+            &cancel,
+        )
+        .unwrap()
+        .into_value()
+    };
+    let original = emit(&ordinary.into_value());
+    let observed = emit(&actual.into_value());
     assert_eq!(original.package().bytes(), observed.package().bytes());
     (profile, answer)
 }

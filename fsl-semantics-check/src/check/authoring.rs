@@ -625,12 +625,22 @@ impl AuthoringObservation {
         model: Option<&str>,
     ) {
         self.with_state(|state| {
+            let namespace = binding.namespace();
             if !state.charge(
                 1,
-                size_of::<(ExpressionLocation, HyperNamespace, String, HyperRole)>()
+                size_of::<(ExpressionLocation, String, HyperRole)>()
                     .saturating_add(token.name.len())
                     .saturating_add(model.map_or(0, str::len)),
             ) {
+                return;
+            }
+            let new_namespace = state
+                .hyper_bindings
+                .get(body)
+                .is_none_or(|bindings| !bindings.contains_key(&namespace));
+            if new_namespace
+                && !state.charge(0, size_of::<(HyperNamespace, BTreeMap<String, HyperRole>)>())
+            {
                 return;
             }
             let value_type = match value_type {
@@ -646,7 +656,7 @@ impl AuthoringObservation {
                 .hyper_bindings
                 .entry(body.clone())
                 .or_default()
-                .entry(binding.namespace())
+                .entry(namespace)
                 .or_default()
                 .insert(
                     token.name.clone(),

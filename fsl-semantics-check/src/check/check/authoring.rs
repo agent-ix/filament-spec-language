@@ -39,6 +39,7 @@ impl<'a> Typer<'a> {
         self
     }
 
+    #[implements("FSpec-FR-303-AC-4", "FSpec-FR-303-AC-5")]
     fn authoring(&self) -> Option<&AuthoringObservation> {
         self.scope.authoring.as_ref().filter(|query| {
             self.authoring_source
