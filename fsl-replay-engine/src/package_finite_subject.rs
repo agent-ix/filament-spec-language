@@ -1,0 +1,316 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! Admitted package selection and native finite record-sample execution.
+
+use filament_exact::{NodeKey, Origin, Role};
+use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_eval::temporal::ProgressLedger;
+use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
+use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
+use fsl_replay_base::shared_wire::LocatedReason;
+use fsl_replay_spine::spine::call::RunRefusal;
+use fsl_replay_spine::spine::trace_input::TraceInput;
+use fsl_replay_spine::spine::PackageAtomAttributionFailure;
+use ix_trace_rs::implements;
+
+/// FR-330: one temporal clause a checked package carries, read over a trace of
+/// record samples through the package's own evaluator.
+pub struct PackageSampledRequest<'a> {
+    /// The owning admitted package and its retained dependency views.
+    pub package: &'a fsl_package::BarePackage<'a>,
+    /// Caller-admitted sources, without file intake or compilation.
+    pub sources: &'a [fsl_foundation::Source],
+    /// The caller's progress ledger, if the trace asserts progress.
+    pub ledger: Option<&'a ProgressLedger>,
+    /// The existing covered-position limit for the whole ledger admission.
+    pub progress_capacity: u64,
+    /// The evaluator selected for this package's checked forms.
+    pub evaluator: fsl_replay_spine::replay_model_input::PackageEvaluator<'a>,
+    /// The temporal clause's declared name.
+    pub name: &'a str,
+    /// The package form of the clause and its node's key; `None` when the
+    /// package declares no clause of that name.
+    pub clause: Option<(
+        &'a filament_checked::model::temporal::CheckedTemporalClause,
+        &'a filament_exact::NodeKey,
+    )>,
+    /// The package's type environment, which types each sample.
+    pub types: &'a filament_semantic_value::declaration::TypeEnvironment,
+    /// The record samples as canonical value text in the selected finite,
+    /// lasso, timed, progressed or timestamped trace.
+    pub trace: &'a TraceInput,
+    /// The admitted package timed clocks authenticate against; `None` is
+    /// `package`'s own.
+    pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
+    /// The invocation's retained native join ledger, if the run charges one.
+    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+    /// The caller's cancellation handle, observed by the evaluation meter.
+    pub cancel: &'a filament_exact::Cancel,
+    /// The evaluation meter's accounting limits.
+    pub accounting: filament_exact::ScalarLimits,
+}
+
+/// A run the package route reads no verdict for, and why.
+#[derive(Debug)]
+pub enum PackageSelectionNotRead {
+    /// A selection the package adapter cannot read.
+    Selection(LocatedReason),
+    /// The package holds no projection of an operation the clause names, so
+    /// the package route cannot run it (`unknown_required_feature` /
+    /// `unsupported-feature`).
+    UnsupportedOperation {
+        /// The operation's identity.
+        operation: String,
+        /// The strict reader's refusal.
+        reason: String,
+    },
+    /// The original run refusal, retaining its call stage and source identity.
+    Run(Box<RunRefusal>),
+    /// Attribution is unavailable beside the original evaluated result.
+    Attribution(Box<fsl_replay_spine::spine::PackageAtomAttributionFailure>),
+}
+
+impl PackageSelectionNotRead {
+    /// A selection member refused for `reason`.
+    pub fn selection(member: &str, reason: impl Into<String>) -> Self {
+        Self::Selection(LocatedReason::new(member, reason))
+    }
+}
+
+/// Retain the original admitted clause occurrence and declaration region.
+#[implements("FR-531-AC-65", "FR-531-AC-70")]
+pub fn package_subject_binding(
+    package: &fsl_package::BarePackage<'_>,
+    key: &NodeKey,
+    name: &str,
+) -> Result<(OccurrenceKey, SourceRegion), PackageSelectionNotRead> {
+    let claim = |ordinal| OccurrenceKey::new(key.clone(), Origin::new(Role::new("claim"), ordinal));
+    let row = package
+        .package()
+        .temporal_clause_names()
+        .unwrap_or_default()
+        .iter()
+        .find(|row| row.name.as_ref() == name)
+        .ok_or_else(|| {
+            PackageSelectionNotRead::selection(
+                "clause.selection.name",
+                "the selected clause has no admitted name row",
+            )
+        })?;
+    let selected = claim(row.occurrence);
+    let declaration_node = package.temporal_clause_node(key).map_err(|_| {
+        package_attribution_failure(
+            &selected,
+            None,
+            OccurrenceSourceRefusal::UnknownNode,
+            "/request/package/temporal_clause_names".to_owned(),
+        )
+    })?;
+    if row.declaration != *declaration_node {
+        return Err(package_attribution_failure(
+            &selected,
+            None,
+            OccurrenceSourceRefusal::UnknownOccurrence,
+            "/request/package/temporal_clause_names".to_owned(),
+        ));
+    }
+    let region = &row.declaration_region;
+    let source = RawSourceRef::new(
+        region.source.authority.as_ref(),
+        region.source.identity.as_ref(),
+    )
+    .map_err(|_| {
+        package_attribution_failure(
+            &selected,
+            None,
+            OccurrenceSourceRefusal::MissingRegion,
+            "/request/package/temporal_clause_names".to_owned(),
+        )
+    })?;
+    let declaration = SourceRegion::new(source, region.start, region.end).map_err(|_| {
+        package_attribution_failure(
+            &selected,
+            None,
+            OccurrenceSourceRefusal::MissingRegion,
+            "/request/package/temporal_clause_names".to_owned(),
+        )
+    })?;
+    Ok((selected, declaration))
+}
+
+/// Preserve the original package attribution failure and selected occurrence.
+pub fn package_attribution_failure(
+    claim: &OccurrenceKey,
+    atom: Option<usize>,
+    reason: impl Into<UseSourceRefusal>,
+    pointer: String,
+) -> PackageSelectionNotRead {
+    PackageSelectionNotRead::Attribution(Box::new(PackageAtomAttributionFailure {
+        selector: claim.clone(),
+        atom,
+        slot: None,
+        reason: reason.into(),
+        pointer,
+        budget_context: None,
+        original_window: None,
+        original_refusal: None,
+        original_evaluation: None,
+    }))
+}
+
+/// A finite input stopped before condition evaluation, with its native payload.
+#[derive(Debug)]
+pub enum PackageFiniteSubjectRefusal {
+    /// No selected clause was supplied by the original package selection.
+    MissingName,
+    /// The existing profile or finite-trace shape refused the input.
+    Trace(crate::trace_refusal::TraceRefusal),
+    /// The original typed sample admission refused.
+    Admission(fsl_semantics::model::observation::AdmissionRecord),
+    /// The original sampled-run invariant failed.
+    Fault(filament_semantic_value::catalog::InternalFault),
+    /// The original package selection or attribution refused.
+    Selection(PackageSelectionNotRead),
+}
+
+/// One native finite evaluation, retaining its original samples through reporting.
+pub struct PackageFiniteSubjectRun<'a> {
+    /// The original selected package clause.
+    pub clause: &'a filament_checked::model::temporal::CheckedTemporalClause,
+    /// The selected node's original key.
+    pub key: &'a NodeKey,
+    /// The original evaluator observations and typed stop.
+    pub observed: fsl_eval::temporal::ObservedRun,
+    /// The same meter, before diagnostic and counterexample work.
+    pub meter: filament_exact::Meter,
+    /// The original admitted values, retained until the report is finished.
+    pub samples: Vec<filament_exact::Value>,
+    /// The original selected claim occurrence.
+    pub claim: OccurrenceKey,
+    /// The selected declaration's original region.
+    pub declaration: SourceRegion,
+    /// The same cumulative native-join ledger.
+    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
+}
+
+/// Admit the original record documents in their supplied order.
+pub fn admit_package_samples(
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    record: &NodeKey,
+    trace: &TraceInput,
+) -> Result<Vec<filament_exact::Value>, fsl_semantics::model::observation::AdmissionRecord> {
+    use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
+    let mut samples = Vec::new();
+    for (index, document) in trace.documents().enumerate() {
+        match fsl_semantics::model::observation::admit_record_sample(
+            types,
+            record,
+            document.identity.as_bytes(),
+        ) {
+            Ok(sample) => samples.push(sample),
+            Err(mut record) => {
+                record.fields.insert("position", index.to_string());
+                return Err(record);
+            }
+        }
+    }
+    Ok(samples)
+}
+
+/// Run the package's original finite samples through its own native evaluator.
+/// Progress, timed and lasso orchestration remains with its existing adapters.
+pub fn run_package_finite_subject<'a>(
+    request: &PackageSampledRequest<'a>,
+) -> Result<PackageFiniteSubjectRun<'a>, PackageFiniteSubjectRefusal> {
+    use crate::trace_refusal::{PackageClauseSite, TraceSite};
+    use fsl_replay_spine::spine::trace_input::TraceInputExt as _;
+    use PackageFiniteSubjectRefusal as Refusal;
+
+    let native_join_budget = request.native_join_budget.clone();
+    let Some((clause, key)) = request.clause else {
+        return Err(Refusal::MissingName);
+    };
+    let site = PackageClauseSite { clause };
+    if !crate::source_finite_subject::profile_reads(clause.profile())
+        .contains(&request.trace.kind())
+    {
+        return Err(Refusal::Trace(site.kind_mismatch(request.trace.kind())));
+    }
+    let TraceInput::Finite(documents) = request.trace else {
+        return Err(Refusal::Selection(PackageSelectionNotRead::selection(
+            "clause.selection.trace",
+            "the native finite subject reads a finite trace",
+        )));
+    };
+    if request.ledger.is_some() {
+        return Err(Refusal::Trace(site.ledger_without_progress()));
+    }
+    if documents.is_empty() {
+        return Err(Refusal::Trace(site.empty_trace("finite")));
+    }
+    let mut meter =
+        filament_exact::Meter::new(request.accounting).with_cancel(request.cancel.clone());
+    let (filament_exact::ValueType::Composite(record), Some(shape)) =
+        (&clause.over().1, request.trace.shape())
+    else {
+        return Err(Refusal::Fault(
+            filament_semantic_value::catalog::InternalFault::new(
+                "temporal",
+                "package-sampled-run-reads-a-record-trace",
+            ),
+        ));
+    };
+    let samples =
+        admit_package_samples(request.types, record, request.trace).map_err(Refusal::Admission)?;
+    let (claim, declaration) =
+        package_subject_binding(request.package, key, request.name).map_err(Refusal::Selection)?;
+    let input = fsl_eval::temporal::PackagePositionsInput {
+        evaluator: request.evaluator.as_inner(),
+        clause,
+        key,
+        positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
+        trace: shape,
+        meter: &mut meter,
+    };
+    let observed = if !clause.aggregates().is_empty() {
+        fsl_eval::temporal::evaluate_package_positions_with_aggregates(
+            input,
+            &fsl_eval::temporal::PackagePositionAggregates {
+                facts: clause.aggregates(),
+                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
+            },
+            native_join_budget
+                .as_ref()
+                .map(|shared| fsl_eval::temporal::PackageUseContext {
+                    claim: &claim,
+                    budget: shared.as_ref(),
+                }),
+        )
+    } else if let Some(shared) = native_join_budget.as_ref() {
+        fsl_eval::temporal::evaluate_package_positions_for_use(
+            input,
+            fsl_eval::temporal::PackageUseContext {
+                claim: &claim,
+                budget: shared.as_ref(),
+            },
+        )
+    } else {
+        fsl_eval::temporal::evaluate_package_positions(
+            request.evaluator.as_inner(),
+            clause,
+            key,
+            &samples,
+            shape,
+            &mut meter,
+        )
+    };
+    Ok(PackageFiniteSubjectRun {
+        clause,
+        key,
+        observed,
+        meter,
+        samples,
+        claim,
+        declaration,
+        native_join_budget,
+    })
+}

@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
 use filament_checked::model::temporal::FormulaNodeId;
-use filament_exact::{Meter, NodeKey, Origin, Role};
+use filament_exact::{Meter, NodeKey};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::temporal::{HoldsStop, PackagePositions, TimestampedTrace};
-use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
+use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, SourceIdentity, Span};
 use fsl_package::occurrence_source::{OccurrenceSourceRefusal, UseSourceRefusal};
 use ix_trace_rs::implements;
@@ -43,58 +43,8 @@ impl<'a, 'p> Context<'a, 'p> {
         sources: &'a [Source],
         native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
     ) -> Result<Self, PackageSelectionNotRead> {
-        let claim =
-            |ordinal| OccurrenceKey::new(key.clone(), Origin::new(Role::new("claim"), ordinal));
-        let row = package
-            .package()
-            .temporal_clause_names()
-            .unwrap_or_default()
-            .iter()
-            .find(|row| row.name.as_ref() == name)
-            .ok_or_else(|| {
-                PackageSelectionNotRead::selection(
-                    "clause.selection.name",
-                    "the selected clause has no admitted name row",
-                )
-            })?;
-        let selected = claim(row.occurrence);
-        let declaration_node = package.temporal_clause_node(key).map_err(|_| {
-            Self::failure(
-                &selected,
-                None,
-                OccurrenceSourceRefusal::UnknownNode,
-                "/request/package/temporal_clause_names".to_owned(),
-            )
-        })?;
-        if row.declaration != *declaration_node {
-            return Err(Self::failure(
-                &selected,
-                None,
-                OccurrenceSourceRefusal::UnknownOccurrence,
-                "/request/package/temporal_clause_names".to_owned(),
-            ));
-        }
-        let region = &row.declaration_region;
-        let source = RawSourceRef::new(
-            region.source.authority.as_ref(),
-            region.source.identity.as_ref(),
-        )
-        .map_err(|_| {
-            Self::failure(
-                &selected,
-                None,
-                OccurrenceSourceRefusal::MissingRegion,
-                "/request/package/temporal_clause_names".to_owned(),
-            )
-        })?;
-        let declaration = SourceRegion::new(source, region.start, region.end).map_err(|_| {
-            Self::failure(
-                &selected,
-                None,
-                OccurrenceSourceRefusal::MissingRegion,
-                "/request/package/temporal_clause_names".to_owned(),
-            )
-        })?;
+        let (claim, declaration) =
+            fsl_replay_engine::package_finite_subject::package_subject_binding(package, key, name)?;
         Ok(Self {
             package,
             evaluator,
@@ -102,7 +52,7 @@ impl<'a, 'p> Context<'a, 'p> {
             key,
             name,
             sources,
-            claim: selected,
+            claim,
             declaration,
             native_join_budget,
         })
@@ -114,17 +64,9 @@ impl<'a, 'p> Context<'a, 'p> {
         reason: impl Into<UseSourceRefusal>,
         pointer: String,
     ) -> PackageSelectionNotRead {
-        PackageSelectionNotRead::Attribution(Box::new(PackageAtomAttributionFailure {
-            selector: claim.clone(),
-            atom,
-            slot: None,
-            reason: reason.into(),
-            pointer,
-            budget_context: None,
-            original_window: None,
-            original_refusal: None,
-            original_evaluation: None,
-        }))
+        fsl_replay_engine::package_finite_subject::package_attribution_failure(
+            claim, atom, reason, pointer,
+        )
     }
 
     #[implements("FR-531-AC-66", "FR-531-AC-70")]

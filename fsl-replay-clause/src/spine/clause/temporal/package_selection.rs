@@ -42,36 +42,10 @@ use super::{
     complete_population_over_failure_from_resolution, refused, resolve_over_in,
     with_counterexample, OverObject, TraceInput,
 };
-use fsl_replay_base::shared_wire::LocatedReason;
 use fsl_replay_certificate_check::model_check::replay::{ModelTraceEnd, ModelTraceRun};
 use fsl_replay_engine::model_check::trace_engine::evaluate_model_trace;
 
-/// A run the package route reads no verdict for, and why.
-#[derive(Debug)]
-pub enum PackageSelectionNotRead {
-    /// A selection the package adapter cannot read.
-    Selection(LocatedReason),
-    /// The package holds no projection of an operation the clause names, so
-    /// the package route cannot run it (`unknown_required_feature` /
-    /// `unsupported-feature`).
-    UnsupportedOperation {
-        /// The operation's identity.
-        operation: String,
-        /// The strict reader's refusal.
-        reason: String,
-    },
-    /// The original run refusal, retaining its call stage and source identity.
-    Run(Box<super::RunRefusal>),
-    /// Attribution is unavailable beside the original evaluated result.
-    Attribution(Box<fsl_replay_spine::spine::PackageAtomAttributionFailure>),
-}
-
-impl PackageSelectionNotRead {
-    /// A selection member refused for `reason`.
-    pub(crate) fn selection(member: &str, reason: impl Into<String>) -> Self {
-        Self::Selection(LocatedReason::new(member, reason))
-    }
-}
+pub use fsl_replay_engine::package_finite_subject::PackageSelectionNotRead;
 
 /// FR-330: one temporal clause a checked package carries, run over snapshots
 /// of its model world.

@@ -1000,42 +1000,7 @@ pub(crate) fn run_package_temporal_over(
     )
 }
 
-/// FR-330: one temporal clause a checked package carries, read over a trace of
-/// record samples through the package's own evaluator.
-pub struct PackageSampledRequest<'a> {
-    /// The owning admitted package and its retained dependency views.
-    pub package: &'a fsl_package::BarePackage<'a>,
-    /// Caller-admitted sources, without file intake or compilation.
-    pub sources: &'a [fsl_foundation::Source],
-    /// The caller's progress ledger, if the trace asserts progress.
-    pub ledger: Option<&'a ProgressLedger>,
-    /// The existing covered-position limit for the whole ledger admission.
-    pub progress_capacity: u64,
-    /// The evaluator selected for this package's checked forms.
-    pub evaluator: fsl_replay_spine::replay_model_input::PackageEvaluator<'a>,
-    /// The temporal clause's declared name.
-    pub name: &'a str,
-    /// The package form of the clause and its node's key; `None` when the
-    /// package declares no clause of that name.
-    pub clause: Option<(
-        &'a filament_checked::model::temporal::CheckedTemporalClause,
-        &'a filament_exact::NodeKey,
-    )>,
-    /// The package's type environment, which types each sample.
-    pub types: &'a filament_semantic_value::declaration::TypeEnvironment,
-    /// The record samples as canonical value text in the selected finite,
-    /// lasso, timed, progressed or timestamped trace.
-    pub trace: &'a TraceInput,
-    /// The admitted package timed clocks authenticate against; `None` is
-    /// `package`'s own.
-    pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
-    /// The invocation's retained native join ledger, if the run charges one.
-    pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
-    /// The caller's cancellation handle, observed by the evaluation meter.
-    pub cancel: &'a filament_exact::Cancel,
-    /// The evaluation meter's accounting limits.
-    pub accounting: filament_exact::ScalarLimits,
-}
+pub use fsl_replay_engine::package_finite_subject::PackageSampledRequest;
 
 /// The report of a package-route run that stopped with `disposition` and used
 /// `usage`: no witness, ledger, window or counterexample.
@@ -1113,22 +1078,9 @@ fn package_samples_from<'a>(
             ),
         )));
     };
-    let mut samples: Vec<Value> = Vec::new();
-    for (index, document) in sampled_from.documents().enumerate() {
-        match fsl_semantics::model::observation::admit_record_sample(
-            request.types,
-            record,
-            document.identity.as_bytes(),
-        ) {
-            Ok(sample) => samples.push(sample),
-            Err(mut record) => {
-                record.fields.insert("position", index.to_string());
-                return Err(early(ClauseDisposition::Admit(AdmissionFailure::Refused(
-                    Box::new(record),
-                ))));
-            }
-        }
-    }
+    let samples = fsl_replay_engine::package_finite_subject::admit_package_samples(
+        request.types, record, sampled_from,
+    ).map_err(|record| early(ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record)))))?;
     Ok((clause, key, samples, shape))
 }
 
@@ -1278,11 +1230,7 @@ pub fn run_package_sampled(
     let authenticated = request
         .authenticated
         .unwrap_or_else(|| request.package.package());
-    run_sampled(
-        request,
-        Some(authenticated),
-        request.native_join_budget.clone(),
-    )
+    run_sampled(request, Some(authenticated))
 }
 
 /// FR-267 "Run identity wire": bind `report` to the admitted `package` the
@@ -1307,9 +1255,8 @@ fn bind_admitted(
 fn run_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
-    native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
-    let mut report = evaluate_sampled(request, package, native_join_budget)?;
+    let mut report = evaluate_sampled(request, package)?;
     bind_admitted(
         &mut report,
         request.package.package(),
@@ -1323,8 +1270,11 @@ fn run_sampled(
 fn evaluate_sampled(
     request: &PackageSampledRequest<'_>,
     package: Option<&filament_contract_model::CheckedPackageV2>,
-    native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
+    if matches!(request.trace, TraceInput::Finite(_)) {
+        return evaluate_finite_sampled(request);
+    }
+    let native_join_budget = request.native_join_budget.clone();
     let early = |disposition| Ok(disposition_report(disposition, ClauseRunUsage::default()));
     let Some((clause, key)) = request.clause else {
         return early(ClauseDisposition::MissingName {
@@ -1425,28 +1375,7 @@ fn evaluate_sampled(
         return Ok(Box::new(finished));
     }
     let evaluator_clause = clause;
-    let observed = if !clause.aggregates().is_empty() && matches!(trace, TraceInput::Finite(_)) {
-        fsl_eval::temporal::evaluate_package_positions_with_aggregates(
-            fsl_eval::temporal::PackagePositionsInput {
-                evaluator: request.evaluator.as_inner(),
-                clause: evaluator_clause,
-                key,
-                positions: fsl_eval::temporal::PackagePositions::Samples(&samples),
-                trace: shape,
-                meter: &mut meter,
-            },
-            &fsl_eval::temporal::PackagePositionAggregates {
-                facts: clause.aggregates(),
-                max_window_values: fsl_eval::temporal::DEFAULT_MAX_WINDOW_VALUES,
-            },
-            context.native_join_budget.as_ref().map(|shared| {
-                fsl_eval::temporal::PackageUseContext {
-                    claim: &context.claim,
-                    budget: shared.as_ref(),
-                }
-            }),
-        )
-    } else if let Some(shared) = context.native_join_budget.as_ref() {
+    let observed = if let Some(shared) = context.native_join_budget.as_ref() {
         if let TraceInput::Timed {
             prefix,
             repeat,
@@ -1535,6 +1464,51 @@ fn evaluate_sampled(
             )
         }
     };
+    finish_sampled(&context, trace, observed, meter, authenticated)
+}
+
+
+/// Present the one native finite package evaluation through the existing report map.
+fn evaluate_finite_sampled(
+    request: &PackageSampledRequest<'_>,
+) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
+    use fsl_replay_engine::package_finite_subject::{
+        run_package_finite_subject, PackageFiniteSubjectRefusal as Refusal, PackageFiniteSubjectRun,
+    };
+    let native = match run_package_finite_subject(request) {
+        Ok(native) => native,
+        Err(error) => {
+            let disposition = match error {
+                Refusal::MissingName => ClauseDisposition::MissingName { name: request.name.to_owned() },
+                Refusal::Trace(refusal) => ClauseDisposition::TraceRefused(Box::new(refusal)),
+                Refusal::Admission(record) => ClauseDisposition::Admit(AdmissionFailure::Refused(Box::new(record))),
+                Refusal::Fault(fault) => ClauseDisposition::EvaluateFault(fault),
+                Refusal::Selection(error) => return Err(error),
+            };
+            return Ok(disposition_report(disposition, ClauseRunUsage::default()));
+        }
+    };
+    let PackageFiniteSubjectRun {
+        clause, key, observed, meter, samples: _samples, claim, declaration, native_join_budget,
+    } = native;
+    let context = package_window::Context {
+        package: request.package,
+        evaluator: request.evaluator.as_inner(),
+        clause, key, name: request.name, sources: request.sources,
+        claim, declaration, native_join_budget,
+    };
+    finish_sampled(&context, request.trace, observed, meter, None)
+}
+
+/// Keep the original condition/refusal, counterexample and post-diagnostic usage order.
+fn finish_sampled(
+    context: &package_window::Context<'_, '_>,
+    trace: &TraceInput,
+    observed: fsl_eval::temporal::ObservedRun,
+    mut meter: Meter,
+    authenticated: Option<super::AuthenticatedTemporalSelection>,
+) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
+    let clause = context.clause;
     let inactive = observed.inactive;
     let (disposition, refused_at) = match observed.stopped {
         Some(HoldsStop::Refused { at, evaluation }) => {
