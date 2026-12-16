@@ -28,6 +28,7 @@ pub use application_observation::{
 use application_observation::{ApplicationObserver, OperationCapture};
 mod bare;
 mod population;
+pub(crate) use population::temporal_population_refusal;
 #[cfg(feature = "test-support")]
 pub use bare::funded_state::evaluate_funded_state_clause;
 pub(crate) use bare::call_prepared_package_function;

@@ -114,6 +114,7 @@ pub(super) enum Stop {
     FamilyIncomplete(Box<crate::semantic_incomplete::SemanticIncomplete>),
     /// A condition the clause reads was refused at this position.
     ConditionRefused(TemporalPosition),
+    PopulationRefused(TemporalPosition, filament_exact::Refusal),
     WindowLimit(WindowLimitReached),
     Window(WindowRefusal),
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
@@ -125,6 +126,7 @@ impl From<LetterStop> for Stop {
     fn from(stop: LetterStop) -> Self {
         match stop {
             LetterStop::NativeConstruction(outcome) => Self::NativeConstruction(outcome),
+            LetterStop::PopulationRefused { at, refusal } => Self::PopulationRefused(at, refusal),
             LetterStop::Incomplete(incomplete) => Self::Incomplete(incomplete),
             LetterStop::FamilyIncomplete(cause) => Self::FamilyIncomplete(cause),
             LetterStop::WindowLimit(limit) => Self::WindowLimit(limit),
@@ -510,6 +512,7 @@ fn run_goal<L: TemporalLetters>(
         Err(Stop::Incomplete(incomplete)) => Ok(TemporalOutcome::Incomplete(incomplete)),
         Err(Stop::FamilyIncomplete(cause)) => Ok(TemporalOutcome::FamilyIncomplete(cause)),
         Err(Stop::ConditionRefused(at)) => Err(TemporalRefusal::ConditionRefused { at }),
+        Err(Stop::PopulationRefused(at, refusal)) => Err(TemporalRefusal::PopulationRefused { at, refusal }),
         Err(Stop::WindowLimit(limit)) => Ok(TemporalOutcome::WindowLimitReached(limit)),
         Err(Stop::Window(refusal)) => Err(TemporalRefusal::Window(refusal)),
         Err(Stop::NativeConstruction(outcome)) => Err(TemporalRefusal::NativeConstruction(outcome)),
@@ -609,7 +612,7 @@ struct ActivationRead {
 
 struct LettersRead {
     undefined: Option<UndefinedEvaluation>,
-    refused: Option<TemporalPosition>,
+    refused: Option<(TemporalPosition, Option<filament_exact::Refusal>)>,
     insufficient: Option<InsufficientDataEvaluation>,
 }
 
@@ -625,10 +628,14 @@ impl LettersRead {
         }
     }
 
-    fn refused(at: TemporalPosition, insufficient: Option<InsufficientDataEvaluation>) -> Self {
+    fn refused(
+        at: TemporalPosition,
+        population: Option<filament_exact::Refusal>,
+        insufficient: Option<InsufficientDataEvaluation>,
+    ) -> Self {
         Self {
             undefined: None,
-            refused: Some(at),
+            refused: Some((at, population)),
             insufficient,
         }
     }
@@ -642,6 +649,8 @@ pub(super) enum PositionStop {
     Undefined(UndefinedEvaluation),
     /// A condition was refused there.
     Refused(TemporalPosition),
+    /// An authored bound was exceeded before reading the letter.
+    PopulationRefused(TemporalPosition, filament_exact::Refusal),
 }
 
 /// The clause's letter at one position.
@@ -691,6 +700,19 @@ impl PositionReader<'_> {
     ) -> Result<PositionLetter, Stop> {
         let undefined = |cause| PositionStop::Undefined(UndefinedEvaluation { at: index, cause });
         let mut letter = PositionLetter::default();
+        if let Err(stop) = super::letters::enter_position(source, at, meter) {
+            return match stop {
+                LetterStop::Refused => {
+                    letter.stop = Some(PositionStop::Refused(index));
+                    Ok(letter)
+                }
+                LetterStop::PopulationRefused { refusal, .. } => {
+                    letter.stop = Some(PositionStop::PopulationRefused(index, refusal));
+                    Ok(letter)
+                }
+                stop => Err(stop.into()),
+            };
+        }
         let mut activates = true;
         if self.guarded {
             let reading = match source.activation(at, meter) {
@@ -905,7 +927,10 @@ impl<'a> Evaluator<'a> {
                     return Ok(LettersRead::undefined(undefined, insufficient))
                 }
                 Some(PositionStop::Refused(at)) => {
-                    return Ok(LettersRead::refused(at, insufficient))
+                    return Ok(LettersRead::refused(at, None, insufficient))
+                }
+                Some(PositionStop::PopulationRefused(at, refusal)) => {
+                    return Ok(LettersRead::refused(at, Some(refusal), insufficient))
                 }
             }
         }
@@ -1030,7 +1055,7 @@ impl<'a> Evaluator<'a> {
         let stopped_at = undefined
             .as_ref()
             .map(|undefined| undefined.at)
-            .or(refused)
+            .or_else(|| refused.as_ref().map(|(at, _)| *at))
             .map(TemporalPosition::index);
         self.unknown_from = stopped_at;
         // A prefix decides a violation only for a safety formula whose bad
@@ -1041,7 +1066,10 @@ impl<'a> Evaluator<'a> {
         let (first, limit) = match goal {
             Goal::At(position) => {
                 let at = i128::from(position.index());
-                (at, at + 1)
+                let denied = refused
+                    .as_ref()
+                    .is_some_and(|(denied, bound)| bound.is_some() && *denied <= position);
+                (at, if denied { at } else { at + 1 })
             }
             Goal::Clause => {
                 let limit = match (activation, self.mode) {
@@ -1163,8 +1191,11 @@ impl<'a> Evaluator<'a> {
         if let Some(undefined) = undefined {
             return Ok(TemporalOutcome::Undefined(undefined));
         }
-        if let Some(at) = refused {
-            return Err(Stop::ConditionRefused(at));
+        if let Some((at, refusal)) = refused {
+            return Err(match refusal {
+                Some(refusal) => Stop::PopulationRefused(at, refusal),
+                None => Stop::ConditionRefused(at),
+            });
         }
         if let Some(insufficient) = insufficient {
             return Ok(TemporalOutcome::InsufficientData(insufficient));
@@ -1202,7 +1233,7 @@ impl<'a> Evaluator<'a> {
             Stop::FamilyIncomplete(cause) => DecisiveStop::FamilyIncomplete(cause),
             Stop::Encoding(error) => DecisiveStop::Encoding(error),
             Stop::Fault(internal) => DecisiveStop::Fault(internal),
-            Stop::ConditionRefused(_) | Stop::WindowLimit(_) | Stop::Window(_) => {
+            Stop::ConditionRefused(_) | Stop::PopulationRefused(..) | Stop::WindowLimit(_) | Stop::Window(_) => {
                 DecisiveStop::Fault(fault("decisive-descent-reads-no-letter"))
             }
         })

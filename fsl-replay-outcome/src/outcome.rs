@@ -6865,6 +6865,15 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
+            ReplayRefusal::ObservedTemporalRefusal(
+                fsl_eval::temporal::TemporalRefusal::PopulationRefused { at, refusal },
+            ) => fsl_foundation::diagnostic::kernel_refusal_record(refusal, None).map(|record| {
+                record.fields().iter().map(|(name, value)| {
+                    ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                }).chain(std::iter::once((
+                    "position".to_owned(), serde_json::Value::String(at.index().to_string()),
+                ))).collect()
+            }),
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
                     fsl_foundation::diagnostic::EncodingRefusal::Limit(limit),

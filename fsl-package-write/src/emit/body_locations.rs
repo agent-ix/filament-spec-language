@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedBodyLocation, CheckedBodyLocationOrigin,
-    CheckedBodySemanticLocation, CheckedNodeId, CheckedNodeKind, CheckedNodeTag,
-    CheckedSemanticNodeV2, CheckedTerm, ExpressionForm, ValueForm,
+    CheckedBodySemanticLocation, CheckedDispatchCandidateTable, CheckedNodeId, CheckedNodeKind,
+    CheckedNodeTag, CheckedSelectedFunctionName, CheckedSemanticNodeV2, CheckedTerm,
+    ExpressionForm, ValueForm,
 };
 use filament_exact::NodeKey;
 use filament_semantic_value::location::ExpressionOwner as Origin;
@@ -80,13 +81,14 @@ fn references<'a>(
     term: &'a CheckedTerm,
     nodes: &BTreeMap<&CheckedNodeId, &'a CheckedSemanticNodeV2>,
     package: &str,
+    owner: &str,
 ) -> Vec<&'a CheckedSemanticNodeV2> {
     let mut pending = vec![term];
     let mut found = Vec::new();
     while let Some(term) = pending.pop() {
         match term {
             CheckedTerm::Reference { target } => {
-                if target.package.as_ref() != package {
+                if target.package.as_ref() != package && target.package.as_ref() != owner {
                     continue;
                 }
                 if let Some(node) = nodes.get(target) {
@@ -107,20 +109,40 @@ fn references<'a>(
 /// Every captured row, in the wire's (application, occurrence, term ordinal)
 /// order, with deltas computed in each function's actual body-walk order.
 #[ix_trace_rs::string_edge]
-#[implements("FSpec-FR-322-AC-540", "FSpec-FR-322-AC-541", "FSpec-FR-322-AC-543")]
+#[implements(
+    "FSpec-FR-322-AC-540",
+    "FSpec-FR-322-AC-541",
+    "FSpec-FR-322-AC-543",
+    "FSpec-FR-322-AC-678"
+)]
 pub(super) fn checked_body_locations(
     graph: &SourceCheckedGraph,
     emitted_node_ids: &HashMap<NodeKey, CheckedNodeId>,
     nodes: &[CheckedSemanticNodeV2],
+    dispatch_tables: &[CheckedDispatchCandidateTable],
     source_keys: &super::SourceDeclarationKeys,
     meter: &mut super::OutputMeter,
-) -> Result<Vec<CheckedBodySemanticLocation>, EmitRefusal> {
+) -> Result<
+    (
+        Vec<CheckedBodySemanticLocation>,
+        Vec<CheckedSelectedFunctionName>,
+    ),
+    EmitRefusal,
+> {
     let nodes: BTreeMap<_, _> = nodes.iter().map(|node| (&node.node_id, node)).collect();
+    let package = graph.checked().package_name();
+    let selected: BTreeSet<_> = dispatch_tables
+        .iter()
+        .flat_map(|table| &table.candidates)
+        .flat_map(|candidate| {
+            std::iter::once(&candidate.operation_body).chain(&candidate.effective_precondition)
+        })
+        .collect();
     let with_body: BTreeSet<_> = nodes
         .values()
         .filter(|node| {
             node.node_tag.as_ref() == "function"
-                && node.node_id.package.as_ref() == graph.checked().package_name()
+                && (node.node_id.package.as_ref() == package || selected.contains(&node.node_id))
                 && body(node).is_some()
         })
         .map(|node| &node.node_id)
@@ -149,9 +171,19 @@ pub(super) fn checked_body_locations(
     let origins = functions.iter().map(|function| &function.4).collect();
     let applications = applications_at(graph, &origins);
     let mut pending = Vec::new();
+    let mut selected_names = Vec::new();
 
     meter.section(|writer| {
         for (id, name, index, root, origin) in &functions {
+            let emitted_name = if id.package.as_ref() == package {
+                super::emitted_function_name(name, source_keys)
+            } else {
+                selected_names.push(CheckedSelectedFunctionName {
+                    function: (*id).clone(),
+                    name: name.clone().into(),
+                });
+                name.clone()
+            };
             let mut paths = Paths::default();
             let mut captured = Vec::new();
             term_rows(
@@ -180,7 +212,7 @@ pub(super) fn checked_body_locations(
             // "body walk").
             let mut walk = match nodes.get(id).and_then(|node| body(node)) {
                 Some(root @ CheckedTerm::Reference { .. }) => {
-                    references(root, &nodes, graph.checked().package_name())
+                    references(root, &nodes, package, &id.package)
                 }
                 _ => Vec::new(),
             };
@@ -206,7 +238,7 @@ pub(super) fn checked_body_locations(
                     let location = CheckedBodyLocation {
                         origin: CheckedBodyLocationOrigin::FunctionBody {
                             function: (*id).clone(),
-                            name: super::emitted_function_name(name, source_keys).into(),
+                            name: emitted_name.clone().into(),
                             index: u64::try_from(*index)
                                 .map_err(|_| fsl_package_base::EmitRefusal::SourceMapInvariant)?,
                         },
@@ -229,7 +261,7 @@ pub(super) fn checked_body_locations(
                     });
                 }
                 walk.extend(
-                    references(&node.body, &nodes, graph.checked().package_name())
+                    references(&node.body, &nodes, package, &id.package)
                         .into_iter()
                         .rev(),
                 );
@@ -252,7 +284,8 @@ pub(super) fn checked_body_locations(
         total.saturating_add(u64::from(row.term_ordinal.checked_ilog10().unwrap_or(0)))
     });
     meter.charge_bytes(digits)?;
-    Ok(rows)
+    selected_names.sort_unstable_by(|left, right| left.function.cmp(&right.function));
+    Ok((rows, selected_names))
 }
 
 #[cfg(test)]

@@ -552,6 +552,15 @@ impl Lowering<'_> {
         )?;
         let claim_record = self.selected_record(key.clone(), OccurrenceRole::Claim, &claim)?;
         self.capture_owner(claim_record, use_roots, Some(formula_capture), &claim)?;
+        let populations = match &clause.over().1 {
+            ValueType::Reference(object) => super::super::state_clause::populations_overlapping(
+                self.models,
+                object.clone(),
+                self.scope.types(),
+            ),
+            _ => Vec::new(),
+        };
+        self.clause_population_domains(&claim, true, populations)?;
         Ok(LoweredTemporalClause {
             key,
             over,

@@ -100,6 +100,11 @@ impl<S: SubjectSystem> ReplayedLetters<'_, S> {
 }
 
 impl<S: SubjectSystem> TemporalLetters for ReplayedLetters<'_, S> {
+    fn begin_position(&mut self, position: TemporalPosition) -> Result<(), LetterStop> {
+        let state = self.state_at(position)?;
+        self.letters.begin_temporal_position(&self.system.atom_state(&state.state), position)
+    }
+
     fn counts_step(&self, position: TemporalPosition) -> bool {
         usize::try_from(position.index())
             .ok()

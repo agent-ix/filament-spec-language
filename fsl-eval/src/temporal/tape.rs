@@ -274,6 +274,7 @@ fn read_letter(
     let mut letters =
         ObservedLetters::over(package, clause, positions, TemporalTrace::Finite { len: 1 });
     let at = TemporalPosition::new(0);
+    super::letters::enter_position(&mut letters, at, meter).ok()?;
     let checked = clause.clause();
     let formula = checked.formula();
     let mut atoms = Vec::new();
