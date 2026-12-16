@@ -380,6 +380,7 @@ mod witness_charge_tests {
     }
 
     #[test]
+    #[trace("FR-1011-AC-2", "FR-1012-AC-19")]
     fn dbm_opposite_sign_sum_admits_the_named_integer_addition_width() {
         let lower = Integer::one().shifted_left(127).add(&Integer::one());
         let point = ChargePoint::IntegerArithmeticArithmetic;
