@@ -195,6 +195,97 @@ fn a_causal_order_stream_agrees_with_the_finite_prefixes_and_terminal() {
     });
 }
 
+#[test]
+#[trace("FR-289-AC-3")]
+fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_completion() {
+    use fsl_analyze::protocol_analysis::recording::{
+        ProtocolSession, RequirementRun, RequirementVerdict, SessionOpen, SessionRecord,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static CALLS: AtomicUsize = AtomicUsize::new(0);
+    fn supplied(
+        _: RequirementRun<'_, '_>,
+    ) -> Result<RequirementVerdict, fsl_analyze::protocol_analysis::recording::RecordingRefusal>
+    {
+        CALLS.fetch_add(1, Ordering::Relaxed);
+        Ok(Some((RecordingVerdict::Violated, None)))
+    }
+    let case = requirement_case_of(
+        "requires temporal AlwaysOk;\n",
+        "temporal AlwaysOk using ev over (a: Ack) clock \"events\" on each (trigger: Ack) { always[0,0] holds(a.ok) }\n",
+        "",
+    );
+    with_package_input(&case, "Flow", |input, _| {
+        let cancel = Cancel::new();
+        let selection = || SessionOpen {
+            protocol: "Flow",
+            execution_instance: Some(workflow_key()),
+            workflow_bindings: None,
+            compensation_limits: Default::default(),
+            accounting: fsl_analyze::protocol_analysis::recording::published_accounting(),
+            retained_positions: 4,
+            observation_input_bytes: 1_048_576,
+        };
+        let mut generic = ProtocolSession::open(input, selection(), &cancel, supplied).unwrap();
+        assert!(generic.take_native_completion().is_none());
+        let before = CALLS.load(Ordering::Relaxed);
+        let sample = complete_observations()[0].clone();
+        generic
+            .step(SessionRecord::Observation {
+                observation: sample.clone(),
+                correlates: None,
+            })
+            .unwrap();
+        assert!(
+            CALLS.load(Ordering::Relaxed) > before,
+            "the supplied monitor actually ran"
+        );
+        assert_eq!(generic.assessment().global().label, "refuted");
+        assert!(
+            generic.take_native_completion().is_none(),
+            "observational evaluation grants no native standing"
+        );
+
+        let mut native = ProtocolSession::open_native(input, selection(), &cancel).unwrap();
+        let original = native
+            .take_native_completion()
+            .expect("the fixed native open captures its actual assessment");
+        assert!(
+            fsl_replay_settle::settle::protocol_analysis::settle_recording_native(original, None)
+                .0
+                .is_some()
+        );
+        native
+            .step(SessionRecord::Observation {
+                observation: sample,
+                correlates: None,
+            })
+            .unwrap();
+        assert_ne!(
+            native.assessment().global().label,
+            "refuted",
+            "the fixed monitor evaluates the genuine true sample"
+        );
+        let original = native
+            .take_native_completion()
+            .expect("the actual admitted native step captures once");
+        let (terminal, observations) =
+            fsl_replay_settle::settle::protocol_analysis::settle_recording_native(original, None);
+        assert!(!matches!(
+            terminal.unwrap().value(),
+            fsl_replay::TerminalValue::Refuted
+        ));
+        assert_eq!(
+            observations.assessment().global().label,
+            native.assessment().global().label
+        );
+        assert!(
+            native.take_native_completion().is_none(),
+            "the same admitted transition is consumed once"
+        );
+    });
+}
+
 /// Trace: FR-895-AC-65.
 #[test]
 #[trace("FR-895-AC-65")]

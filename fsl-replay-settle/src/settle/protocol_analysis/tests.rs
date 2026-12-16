@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Real native completions retain their original stop and publication owners.
 
+mod recording_contracts;
+
 use super::*;
 use crate::counter::{self, CounterStarts};
 use crate::shared_world::ModelDocuments;
