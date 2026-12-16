@@ -574,7 +574,8 @@ fn clock_size_counts_only_actual_map_keys_on_source_and_strict_package() {
 #[test]
 #[trace("FSpec-FR-772-AC-4", "FR-120-AC-38")]
 fn a_frame_granted_clock_map_requires_bound_on_both_routes() {
-    use filament_semantic_value::bound::{DomainKey, DomainKind};
+    use filament_semantic_value::bound::DomainKey;
+    use fsl_foundation::bound::DomainKind;
 
     let mut document: Json = serde_json::from_slice(&map_document()).unwrap();
     let work = document["types"][1]["operations"]
