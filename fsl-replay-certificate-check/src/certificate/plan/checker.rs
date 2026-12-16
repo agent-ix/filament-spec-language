@@ -1178,7 +1178,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
         };
 
         with_system(
-            "pre CanMultiply using v on M::Counter::inc { 100 * 100 > self.value }\n",
+            "pre CanAdd using v on M::Counter::inc { self.value + 4095 > self.value }\n",
             |system, initial| {
                 let scalar = ScalarLimits {
                     integer_bits: 12,
@@ -1190,8 +1190,9 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                 let mut original = None;
                 system
                     .visit_plan_candidates(&initial, &rules.operations, None, &mut |event| {
-                        if let Event::Undetermined { outcome, .. } = event {
+                        if let Event::Undetermined { clause, outcome, .. } = event {
                             if let ClauseOutcome::Incomplete(incomplete) = &*outcome {
+                                assert_eq!(clause, "CanAdd");
                                 original = Some(incomplete.clone());
                                 return Control::Stop;
                             }
@@ -1199,7 +1200,7 @@ temporal Safe using t over(c: M::Counter) clock "model-steps" on origin {
                         Control::Continue
                     })
                     .expect("the original native provider delivers its first stop");
-                let original = original.expect("the exact product exceeds twelve bits");
+                let original = original.expect("the native sum 4096 needs thirteen bits");
                 assert_eq!(original.limit_kind, filament_exact::LimitKind::IntegerBits);
                 assert_eq!(original.limit, scalar.integer_bits);
 
