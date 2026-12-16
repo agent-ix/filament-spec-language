@@ -4401,6 +4401,7 @@ fn verified_union_matches_resolved(held: &CompositeShape, declared: &CompositeSh
 
 mod union_environment;
 pub use union_environment::admit_with_original_union_keys;
+use union_environment::readmit_package_environment;
 
 #[implements("FR-056-AC-43", "FR-940-AC-29", "FR-940-AC-67", "FR-940-AC-78")]
 pub(crate) fn dense_model_data_environment(
@@ -4569,40 +4570,6 @@ pub(crate) fn state_object_environment(
         .map(|name| (name.to_owned(), span))
         .collect();
     readmit_package_environment(composites, objects, &spans, limits, cancel, existing)
-}
-
-#[implements("FR-940-AC-66", "FR-940-AC-67", "FR-1012-AC-20")]
-fn readmit_package_environment(
-    composites: BTreeMap<filament_exact::NodeKey, CompositeDeclaration>,
-    objects: BTreeMap<filament_exact::EffectiveId, ObjectTypeDeclaration>,
-    spans: &BTreeMap<String, Span>,
-    limits: TypeEnvironmentLimits,
-    cancel: &Cancel,
-    existing: &TypeEnvironment,
-) -> Result<TypeEnvironment, AssemblyRefusal> {
-    use filament_semantic_value::declaration::AdmissionWorkError;
-
-    admit_with_original_union_keys(
-        composites.into_values().collect(),
-        Some(cancel),
-        &mut (),
-        |_, _, _| Ok(()),
-        |_, declarations| {
-            admit_types(declarations, &objects.into_values().collect::<Vec<_>>(), spans, limits, cancel)
-                .map(|admitted| admitted.types)
-        },
-    )
-    .map(|types| types.with_units(existing.units().clone()))
-    .map_err(|failure| match failure {
-        AdmissionWorkError::Caller(failure) => failure,
-        AdmissionWorkError::Environment(failure) => {
-            let span = match &failure {
-                EnvironmentFailure::Refused(refused) => spans.get(&refused.declaration).copied(),
-                _ => None,
-            }.unwrap_or(Span { start: 0, end: 0 });
-            AssemblyRefusal::one(AssemblyError { span, cause: environment_cause(failure) })
-        }
-    })
 }
 
 /// The type environment the unit's clauses are typed against, with the staged

@@ -1,12 +1,62 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Reattach original verified union members during environment admission.
 
+use std::collections::BTreeMap;
+
 use filament_exact::Cancel;
 use filament_semantic_value::declaration::{
-    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentFailure, TypeEnvironment,
-    UnionMemberDeclaration,
+    CompositeDeclaration, CompositeShape, DeclarationCause, EnvironmentFailure,
+    ObjectTypeDeclaration, TypeEnvironment, TypeEnvironmentLimits, UnionMemberDeclaration,
 };
+use fsl_foundation::Span;
 use ix_trace_rs::implements;
+
+use super::{admit_types, environment_cause, AssemblyError, AssemblyRefusal};
+
+/// Re-admit package types with their original union bindings and units.
+#[implements("FR-940-AC-66", "FR-940-AC-67", "FR-1012-AC-20")]
+pub(super) fn readmit_package_environment(
+    composites: BTreeMap<filament_exact::NodeKey, CompositeDeclaration>,
+    objects: BTreeMap<filament_exact::EffectiveId, ObjectTypeDeclaration>,
+    spans: &BTreeMap<String, Span>,
+    limits: TypeEnvironmentLimits,
+    cancel: &Cancel,
+    existing: &TypeEnvironment,
+) -> Result<TypeEnvironment, AssemblyRefusal> {
+    use filament_semantic_value::declaration::AdmissionWorkError;
+
+    admit_with_original_union_keys(
+        composites.into_values().collect(),
+        Some(cancel),
+        &mut (),
+        |_, _, _| Ok(()),
+        |_, declarations| {
+            admit_types(
+                declarations,
+                &objects.into_values().collect::<Vec<_>>(),
+                spans,
+                limits,
+                cancel,
+            )
+            .map(|admitted| admitted.types)
+        },
+    )
+    .map(|types| types.with_units(existing.units().clone()))
+    .map_err(|failure| match failure {
+        AdmissionWorkError::Caller(failure) => failure,
+        AdmissionWorkError::Environment(failure) => {
+            let span = match &failure {
+                EnvironmentFailure::Refused(refused) => spans.get(&refused.declaration).copied(),
+                _ => None,
+            }
+            .unwrap_or(Span { start: 0, end: 0 });
+            AssemblyRefusal::one(AssemblyError {
+                span,
+                cause: environment_cause(failure),
+            })
+        }
+    })
+}
 
 /// Re-admit the original composite handles, then reattach verified union keys.
 /// Checked package bindings can name a settled key distinct from the handle
