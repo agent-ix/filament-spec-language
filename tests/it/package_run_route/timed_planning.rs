@@ -999,7 +999,11 @@ fn counted_model_clock_admission_does_not_supply_a_foreign_or_external_clock() {
     let (exit, document) = run(directory.path(), json!({
         "models":models, "program":{"source":source("unit.native")}, "synthesis":synthesis,
     }));
-    assert_eq!(exit, 20, "{document}");
-    assert_eq!(document["cause"], "missing-selection", "{document}");
+    assert_eq!(exit, 21, "{document}");
+    assert_eq!(document["code"], "unsupported_construct", "{document}");
+    assert_eq!(document["cause"], "declaration-form", "{document}");
+    assert_eq!(document["stage"], "check", "{document}");
+    assert!(document["message"].as_str().is_some_and(|message|
+        message.contains("the clock of a model claim is `model-steps` or `model-time`")), "{document}");
     assert!(document["synthesis"].is_null(), "{document}");
 }
