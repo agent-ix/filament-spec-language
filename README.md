@@ -199,7 +199,7 @@ so unchecked input cannot reach an evaluator or backend.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/pipeline-dark.svg">
-<img alt="FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v2 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. A counterexample from an engine is replayed through the same compiler and evaluator to confirm it." src="docs/images/pipeline-light.svg">
+<img alt="FSL compiles source through a lossless syntax tree and parsed forms into a checked graph, resolving names against domain models and dependency packages, then links a checked package. Supported consumers use it for reference evaluation, native model checking, or checked-package/v2 inputs to Contract IR. Contract code generation is target-specific; the proof harness and Verus generation remain deferred to the IR phase. For supported replay routes, FSL confirms counterexamples by recompiling their source or re-admitting an admitted checked package, then running the reference evaluator." src="docs/images/pipeline-light.svg">
 </picture>
 
 | Stage | Guarantees |
@@ -212,7 +212,7 @@ so unchecked input cannot reach an evaluator or backend.
 | **Reference evaluation** | Deterministic, side-effect-free execution against supplied data. Ends in one of the outcomes above. |
 | **Model checking** | In-process engines for temporal and protocol rules: model checking, timed-zone search, schedulability and probabilistic analysis. |
 | **Contract consumers** | [Contract IR](https://github.com/agent-ix/filament-contract-ir) reads the v2 bytes. [Contract codegen](https://github.com/agent-ix/filament-contract-codegen) produces outputs for supported targets. The proof harness and Verus generation remain deferred to the IR phase. |
-| **Replay** | A counterexample from any engine is recompiled from its source and re-run on the reference evaluator. A backend's "violated" result is accepted only if the reference evaluator returns the same outcome. |
+| **Replay** | Supported replay routes confirm counterexamples from source or an admitted checked package by running the reference evaluator. A backend's "violated" result is accepted only if the reference evaluator returns the same outcome. |
 
 ## Usage
 

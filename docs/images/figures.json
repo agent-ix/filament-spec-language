@@ -130,7 +130,7 @@
         {"k":"line","points":[[660,214],[660,253]],"role":"model"},
         {"k":"note","at":[668,236],"text":"bytes","role":"model"},
         {"k":"line","points":[[760,284],[797,284]],"role":"model"},
-        {"k":"box","at":[300,366,200,56],"role":"evidence","title":"replay","subs":["recompiled from source"]},
+        {"k":"box","at":[300,366,200,56],"role":"evidence","title":"supported replay","subs":["source or checked package"]},
         {"k":"line","points":[[400,312],[400,363]],"role":"evidence"},
         {"k":"line","points":[[890,312],[890,394],[503,394]],"role":"evidence"},
         {"k":"note","at":[700,386],"text":"counterexample","role":"evidence"},
