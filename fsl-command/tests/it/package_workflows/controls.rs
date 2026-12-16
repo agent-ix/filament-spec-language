@@ -75,10 +75,8 @@ verify Release using v {
     let document = emitted_plan(root);
     let mut direct = model_test("Ready");
     direct["model_based_test"]["clause"] = document["nodes"][0]["claim"]["node"].clone();
-    direct["model_based_test"]["max_value_bits"] = json!(2);
     let mut plan = json!({"verification_plan": {
         "plan": "Release", "initial": "initial.json", "max_trace_length": 1,
-        "max_value_bits": 2,
     }});
     let limits = BTreeMap::new();
     let expected = json!({
@@ -94,19 +92,55 @@ verify Release using v {
             std::fs::remove_file(root.join("program.native")).unwrap();
             plan = package_plan(plan);
         }
-        let (exit, refused) = run(root, package, direct.clone(), &limits);
-        assert_eq!(exit, 21, "{refused}");
-        assert_eq!(refused["code"], "unsupported_construct");
-        assert_eq!(refused["cause"], "expression-form");
-        assert_eq!(refused["details"]["root"], expected);
+        for bits in [None, Some(2)] {
+            let mut direct = direct.clone();
+            let mut plan = plan.clone();
+            if let Some(bits) = bits {
+                direct["model_based_test"]["max_value_bits"] = json!(bits);
+                plan["verification_plan"]["max_value_bits"] = json!(bits);
+            }
+            let (exit, refused) = run(root, package, direct, &limits);
+            assert_eq!(exit, 21, "{refused}");
+            assert_eq!(refused["code"], "unsupported_construct");
+            assert_eq!(refused["cause"], "expression-form");
+            assert_eq!(refused["details"]["root"], expected);
+            assert!(refused.get("model_based_test").is_none());
 
-        let (exit, outcome) = run(root, package, plan.clone(), &limits);
-        assert_eq!(exit, 21, "{outcome}");
-        let step = &outcome["verification_plan"]["dispositions"]["tested"];
-        assert_eq!(step["status"], "unsupported", "{step}");
-        assert_eq!(step["result"]["code"], "unsupported_construct");
-        assert_eq!(step["result"]["cause"], "expression-form");
-        assert_eq!(step["result"]["details"]["root"], expected);
+            let (exit, outcome) = run(root, package, plan, &limits);
+            assert_eq!(exit, 21, "{outcome}");
+            let step = &outcome["verification_plan"]["dispositions"]["tested"];
+            assert_eq!(step["status"], "unsupported", "{step}");
+            let refusal = &step["result"];
+            assert_eq!(refusal["code"], "unsupported_construct");
+            assert_eq!(refusal["cause"], "expression-form");
+            assert_eq!(refusal["details"]["root"], expected);
+            assert!(refusal.get("provenance").is_none());
+        }
+
+        for (bits, cause) in [
+            (json!(0), "invalid-value"),
+            (json!("2"), "wrong-value-kind"),
+        ] {
+            for (mut request, member, pointer) in [
+                (
+                    direct.clone(),
+                    "model_based_test",
+                    "/model_based_test/max_value_bits",
+                ),
+                (
+                    plan.clone(),
+                    "verification_plan",
+                    "/request/verification_plan/max_value_bits",
+                ),
+            ] {
+                request[member]["max_value_bits"] = bits.clone();
+                let (exit, refused) = run(root, package, request, &limits);
+                assert_eq!(exit, 20, "{refused}");
+                assert_eq!(refused["code"], "invalid_runtime_input");
+                assert_eq!(refused["cause"], cause);
+                assert_eq!(refused["details"]["path"], pointer);
+            }
+        }
     }
 }
 

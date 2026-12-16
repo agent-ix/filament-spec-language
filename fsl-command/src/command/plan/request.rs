@@ -94,20 +94,22 @@ impl PlanRequest {
         if self.seed.is_some() && consumers.seed.is_none() {
             return Err(unknown("seed"));
         }
-        for (member, supplied, consumer) in [
+        for (member, supplied, consumer, allows_unused) in [
             (
                 "max_trace_length",
                 self.max_trace_length.is_some(),
                 consumers.max_trace_length,
+                false,
             ),
             (
                 "max_value_bits",
                 self.max_value_bits.is_some(),
                 consumers.max_value_bits,
+                consumers.allows_unused_value_bits,
             ),
         ] {
             match (supplied, consumer) {
-                (true, None) => return Err(unknown(member)),
+                (true, None) if !allows_unused => return Err(unknown(member)),
                 (false, Some(step)) if self.execute => {
                     return Err(refuse(
                         &format!("/{member}"),
@@ -136,6 +138,9 @@ pub struct Consumers<'a> {
     pub max_trace_length: Option<&'a str>,
     /// The first step consuming `max_value_bits`.
     pub max_value_bits: Option<&'a str>,
+    /// A tester has an unsupported generation root, so a supplied value bound
+    /// is admitted even when no other step consumes it.
+    pub(super) allows_unused_value_bits: bool,
 }
 
 fn refuse(pointer: &str, cause: &'static str, reason: impl Into<String>) -> RunCause {
@@ -332,6 +337,7 @@ mod tests {
             seed: step(seed),
             max_trace_length: step(trace),
             max_value_bits: step(bits),
+            allows_unused_value_bits: false,
         }
     }
 
@@ -383,6 +389,30 @@ mod tests {
         assert!(request
             .close_by_plan(&consumed(true, true, true, true))
             .is_ok());
+        let without_bound = read(
+            &json!({"plan": "Sized", "max_trace_length": 8}),
+            Route::Source,
+        )
+        .unwrap();
+        let unsupported = Consumers {
+            allows_unused_value_bits: true,
+            ..consumed(true, true, true, false)
+        };
+        assert!(request.close_by_plan(&unsupported).is_ok());
+        assert!(without_bound.close_by_plan(&unsupported).is_ok());
+        let mixed = Consumers {
+            max_value_bits: Some("needs_bits"),
+            ..unsupported
+        };
+        let Err(RunCause::PlanRequest { path, cause, reason, .. }) =
+            without_bound.close_by_plan(&mixed)
+        else {
+            panic!("another step still requires the bound");
+        };
+        assert_eq!(path, "/request/verification_plan/max_value_bits");
+        assert_eq!(cause, "missing-member");
+        assert_eq!(reason, "the step `needs_bits` consumes `max_value_bits`");
+        assert!(request.close_by_plan(&mixed).is_ok());
         for (member, pointer) in [
             (
                 "max_trace_length",

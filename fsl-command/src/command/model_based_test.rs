@@ -112,11 +112,16 @@ pub(super) fn decode(value: &Value) -> Result<Request> {
         })
         .transpose()?;
     let max_value_bits = members
-        .contains_key("max_value_bits")
-        .then(|| {
-            scalar(members, "max_value_bits", |value| {
-                value.as_u64().and_then(|bits| u8::try_from(bits).ok())
-            })
+        .get("max_value_bits")
+        .map(|value| {
+            if !value.is_number() {
+                return Err(refuse("max_value_bits", "wrong-value-kind"));
+            }
+            value
+                .as_u64()
+                .filter(|bits| (1..=64).contains(bits))
+                .and_then(|bits| u8::try_from(bits).ok())
+                .ok_or_else(|| refuse("max_value_bits", "invalid-value"))
         })
         .transpose()?;
     let initial = members
