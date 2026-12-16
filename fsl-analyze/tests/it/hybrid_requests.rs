@@ -795,7 +795,7 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
             &Fr290,
             &cancel,
         ).map_err(|failure| match failure {
-            PackageRunError::Document(error) => match *error {
+            PackageRunError::Document(error) => match error {
                 AnalyzeDocumentError::Refused(refusal) => *refusal,
                 other => panic!("expected an original analyze refusal: {other:?}"),
             },
@@ -1111,6 +1111,42 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     assert_eq!(changed.occurrence, HybridExpressionOccurrence::Recorded(uses[1].origin.ordinal()));
     assert_ne!(changed.occurrence, admitted.expression_location(sites[0].0, sites[0].1).unwrap().occurrence);
     assert_eq!(selected.expression_path(&changed.node, uses[0].origin.ordinal()), Some(sites[4]));
+}
+
+#[test]
+#[trace("FR-447-AC-21", "FSpec-FR-322-AC-679")]
+fn package_hybrid_keeps_the_cause_when_a_transition_occurrence_is_ambiguous() {
+    let transition = "transition to Stopped when { v = 0 } reset { v = 0 };";
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)")).replace(
+        transition,
+        &format!("{transition}\n{transition}"),
+    );
+    let providers = || {
+        vec![answering("hybrid-fixture", |_| HybridAnswer {
+            verdict: HybridVerdict::Unsupported(fsl_replay::UnsupportedConstruct {
+                form: "literal".to_owned(),
+                site: fsl_replay::ExpressionSite::Guard { mode: 0, transition: 1 },
+                term: fsl_replay::TermLocus { term: vec![1], body: Vec::new() },
+                mode: ModeIndex::new(0),
+                variable: None,
+            }),
+            certificate: None,
+        }).0]
+    };
+    let (source, package) = from_source_and_package(
+        "hybrid-ambiguous-transition", &unit, named("Bounded", "hybrid-fixture"),
+        json!({}), providers,
+    );
+    let source = source.item(0);
+    let package = package.item(0);
+    assert_eq!(source["record"]["result"], "unsupported", "{source}");
+    assert_eq!(package["record"]["result"], "unsupported", "{package}");
+    assert_eq!(find(&source, "cause"), find(&package, "cause"));
+    let source_locus = find(&source, "locus").unwrap();
+    let package_locus = find(&package, "locus").unwrap();
+    assert_eq!(source_locus["node"], package_locus["node"]);
+    assert!(source_locus["occurrence"].is_object());
+    assert_eq!(package_locus["occurrence"], "ambiguous");
 }
 
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
