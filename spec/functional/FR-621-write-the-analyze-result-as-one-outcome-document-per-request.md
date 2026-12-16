@@ -537,6 +537,37 @@ members. There is no root `items` member or separate partial-result format in
 the legacy failure. When no independently admitted recording rows are eligible,
 `details.recording` is absent rather than an empty-array repair.
 
+## Evidence attachment
+
+`fsl_command::evidence_attachment::attach_evidence` consumes the JCS
+attachment document of FSpec FR-310. The source-backed native recording
+result owner supplies its admitted source document, emitted package, assessed
+subject, provider, run and result artifact through an opaque recording
+binding. The run names the logical slot formed by the independently admitted
+invocation reference and the selected request index. Multiple executions of
+that invocation item name one logical run. Its artifact is the lowercase
+`sha256:` digest of the original canonical native outcome bytes.
+
+The binder SHALL check the private original session and document before
+projection. It SHALL admit preflight, writer work and storage, hashing and
+identity names on the original read allowance and cancellation authority.
+The bounded encoder and native reader SHALL use the same canonical outcome
+bytes. A stop yields a typed refusal and no binding.
+
+Another session's result and conflicting original projections for one
+logical run SHALL refuse as caller-original errors. The attachment SHALL
+check strict document framing and FSpec FR-310 graph violations before
+checking graph custody. The FSpec graph causes are ordered by document
+position. `unknown-identity` applies to edge endpoints missing from the
+graph's nodes. An unbound protected graph name is
+`invalid-request/unbound-evidence-identity` at the node's `name`. An edge
+whose admitted endpoints have no matching original association is
+`invalid-request/unbound-evidence-relation` at its `to`. Both carry the
+offending JSON pointer in `details.member`. A successful attachment
+classifies support in the graph and leaves the native disposition unchanged.
+Claim, evidence and decision objects retain their separate kinds even when
+their names coincide.
+
 ## Acceptance Criteria
 
 The Counter fixture is FR-620's.
@@ -586,6 +617,10 @@ The Counter fixture is FR-620's.
 | FR-621-AC-41 | An item an engine refused after negotiation chose it, settled `unsupported` (an EN-5 or EN-1 `RequiresBound` or unsupported-with-detail refusal) or `invalid-request` (an engine's invalid option value), writes `record.settled_by` `disposition` and `record.backend` naming that engine (`en-5` or `en-1`); the `invalid-request` item of an unknown claim and a negotiation `unsupported` that no candidate met write `settled_by` `disposition` and no `backend` member. The record constructors and `producer` carry the engine now; the `into_terminal` wiring and the item-level test land in QSL-4178 round 2. | Test |
 | FR-621-AC-42 | Original source and genuine-package recordings retain exact ordered independently admitted rows, witnesses, attempts, closure and recording identity when actual contextual result acquisition fails. Native items and legacy `details.recording` contain the same safe typed items, with global, recovery summaries and proof conclusions absent. Original terminal and typed `AnalyzeRecord.accounting`, including an original accounting error, remain private and unchanged through settlement, facts, original session and failure ownership; an originally complete owner exposes an acquisition disposition with accounting exactly `{request_index, settled_by: disposition}`, no executed counters or producer metadata and no invented zeros, including when its private original accounting is Err. Originally incomplete, native-stop or lifecycle-evidence-refused owners preserve their actual terminal, category, cause and typed sources: original Ok accounting remains exact, and original Err accounting omits the entire public accounting member only in the actual carrying acquisition failure display with original item/session association. Native and legacy displays share this omission. Missing accounting over original Ok, Complete execution, foreign context or a naked entry refuses; no null, empty object, from-terminal reconstruction, successful replacement or zero count repairs Err. Normal fresh writing remains fail-closed on accounting error. Exact escaped entry pointer and separate outer locus distinguish real entry attribution from document-level acquisition failure without relabeling unrelated engine executions. Mutated candidate rows or conclusions supply no retained evidence; real first-denial and Requested/Deadline stops preserve typed causes and bounds without late copying, refill, empty repair or rerun. Ordinary original raw admission/identity refusal gains no partial-row exception. | Test |
 | FR-621-AC-43 | Serializing a `WeakAccessFailure` with site `SB::reader`, no transition and shape text `{"reads":["x","y"]}` writes `{"site":"SB::reader","shape":{"reads":["x","y"]}}`. The shape is a JSON object and the writer omits the absent transition. | Test |
+
+| FR-621-AC-44 | A genuine source-backed native recording binding names the original admitted six-part tuple. Another session's result refuses, even with identical canonical bytes. Conflicting canonical outputs for the same logical invocation item refuse with both original positions. | Test |
+| FR-621-AC-45 | Original projection funding and cancellation apply before encoding, hashing and owning names. The first denial preserves the originating counter and locus or cancellation cause. A successful artifact identity equals the SHA-256 of the original canonical outcome. | Test |
+| FR-621-AC-46 | A graph name without a supplied admitted original and a relation without a same-original association report the distinct local causes and exact pointers. FSpec FR-310 graph violations take precedence over these local custody faults. | Test |
 
 ## Dependencies
 
