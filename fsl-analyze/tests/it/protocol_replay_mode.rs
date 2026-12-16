@@ -2984,7 +2984,7 @@ fn control_results_in(prefix: &Value, node: &str) -> Vec<(String, Option<String>
 /// `causal-edge` as `causal-order` and `join` as `control`. The production
 /// mapping is private to `obligation_outputs`, so this is the one test copy.
 #[implements("FSpec-FR-059-AC-8")]
-fn published_obligations(obligations: &impl serde::Serialize) -> Value {
+fn published_obligations(obligations: &(impl serde::Serialize + ?Sized)) -> Value {
     let mut obligations = serde_json::to_value(obligations).expect("serialized obligations");
     for obligation in obligations.as_array_mut().expect("obligation array") {
         obligation
