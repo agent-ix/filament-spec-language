@@ -185,6 +185,7 @@ pub(super) fn resolve(
     ))
 }
 
+#[allow(clippy::too_many_arguments, reason = "The item borrows the original package, graph, and native budget.")]
 pub(super) fn item<'a>(
     selected: &'a SelectedHybrid,
     package_bytes: &'a [u8],

@@ -1596,6 +1596,7 @@ impl<'p> PackageModelInput<'p> {
     /// Prepare ordinary siblings using the exact graph already funded by the
     /// invocation's hybrid selection, when it has one.
     #[doc(hidden)]
+    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
     pub fn of_item_inputs_with_hybrid_graph(
         package: &'p BarePackage<'p>,
         refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,
@@ -1612,6 +1613,7 @@ impl<'p> PackageModelInput<'p> {
         )
     }
 
+    #[allow(clippy::too_many_arguments, reason = "The shared constructor receives the original item and graph owners.")]
     fn item_inputs_with_keys(
         package: &'p BarePackage<'p>,
         refinements: Option<&[fsl_package_read::refinement_view::RefinementView<'p>]>,

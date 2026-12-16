@@ -202,7 +202,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 .map(|()| Some(Route::SuppliedProtocol(name.to_owned())))
                 .map_settled(|settled| selection.early_settlement(settled)),
             Named::Settled(record) => Resolution::Settled(record),
-            Named::Composition { .. } | Named::Simulation(_) => {
+            Named::Composition { .. } | Named::Simulation(_) | Named::Hybrid { .. } => {
                 return Err(AnalyzeDocumentError::Fault.into())
             }
         })
