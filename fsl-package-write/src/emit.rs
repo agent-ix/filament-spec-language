@@ -8965,18 +8965,15 @@ fn emit_package_nodes(
         capability_report.to_vec(),
         Arc::new(inspection_source_map),
     )
-    .with_model_aliases(
-        graph
-            .root_model_aliases()
-            .map(|(alias, model)| (alias.to_owned(), model.to_owned()))
-            .collect(),
-    )
+    .with_model_aliases(model_aliases::retain(graph, use_budget)?)
     .selected_rows(selected_rows)
     .identity_row_selection(IdentityRowSelection::default())
     .equality_rows(equality_producer_identity_rows, equality_fact_witness_rows)
     .retained_nodes(retained_nodes)
     .temporal_rows(temporal_binding_rows, temporal_rows);
     let emission = fsl_package_base::internal::emission(parts);
+    let (use_work, use_storage) = use_budget.consumed();
+    probe.use_location_spend(use_work, use_storage);
     probe.event(EmitProbeEvent::PhaseFinished(
         S4Phase::RetainedEmissionAssembly,
     ));
@@ -13707,6 +13704,7 @@ mod original_roots;
 mod source_operation;
 mod timed_model;
 mod use_budget;
+mod model_aliases;
 pub use use_budget::UseEmissionBudget;
 
 /// Supply only the immutable dependency snapshots selected at link time.

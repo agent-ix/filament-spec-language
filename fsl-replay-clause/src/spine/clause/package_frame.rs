@@ -194,12 +194,12 @@ fn preparation_failure(
     Box::new(InputPreparationFailure::from(failure).into())
 }
 
-fn find_context(
-    model: &PackageModelInput<'_>,
+fn find_context<'a>(
+    model: &'a PackageModelInput<'_>,
     identity: &str,
     object: &filament_exact::Identifier,
     preparation: &mut InputPreparation<'_>,
-) -> Result<Option<filament_exact::EffectiveId>, fsl_package::input_preparation::InputPreparationStop>
+) -> Result<Option<&'a filament_exact::EffectiveId>, fsl_package::input_preparation::InputPreparationStop>
 {
     for view in &model.refinement_model().views {
         let selected = &view.view.domain_package().model_selection.identity;
@@ -212,7 +212,7 @@ fn find_context(
             if key.package == identity
                 && type_identity_segment(&key.package, &key.node) == Some(object.as_str())
             {
-                return Ok(Some(effective.clone()));
+                return Ok(Some(effective));
             }
         }
     }

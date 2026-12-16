@@ -3311,9 +3311,18 @@ impl SourceCheckedGraph {
     }
 
     /// The authored aliases and exact model identities of this graph's root unit.
+    ///
+    /// # Errors
+    /// The original producer's refusal, before the next inspection or copy.
     #[implements("FR-531-AC-84")]
-    pub fn root_model_aliases(&self) -> impl Iterator<Item = (&str, &str)> {
-        self.scope.model_spellings().authored_models(self.source())
+    pub fn visit_root_model_aliases<'a, B: SourceUseBudget>(
+        &'a self,
+        budget: &mut B,
+        visit: impl FnMut(&'a str, &'a str, SourceUseLocus, &mut B) -> Result<(), B::Error>,
+    ) -> Result<(), B::Error> {
+        self.scope
+            .model_spellings()
+            .visit_authored_models(self.source(), budget, visit)
     }
 
     /// The correspondence key assigned to the indexed selected model root.

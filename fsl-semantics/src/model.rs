@@ -196,7 +196,7 @@ pub mod observation {
         function_source_pre_reference, normalization_limit_record, observation_admission,
         population_universe_for, unit_id_named, unit_name_of, write_environment_document,
         AdmissionFailure, AdmissionRecord, AdmissionUsage, AdmittedInvocation,
-        AdmittedObservations, AdmittedValueOrigins, AnchorKind, BundleKey, BundlePart,
+        AdmittedObservations, AdmittedValueOrigins, AnchorKind, BorrowedFrameFacts, BundleKey, BundlePart,
         BundleRefusal, ClauseFacts, ClauseSelection, ClauseSelectionInput, ContextSide,
         DocumentProvision, DocumentRef, EnvironmentLabels, EnvironmentModel, EnvironmentObject,
         EnvironmentPopulation, FrameChange, FrameFacts, FrameVerdict, FrameWitness, Keyed,

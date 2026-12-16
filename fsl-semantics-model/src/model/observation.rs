@@ -3317,7 +3317,7 @@ pub fn admit_observations<'a>(
         clause
             .operation
             .as_ref()
-            .map(OperationSource::Clause)
+            .map(|operation| OperationSource::Clause(&operation.declaration))
             .ok_or_else(|| fault("clause-declares-no-operation"))
     };
 
@@ -3387,10 +3387,11 @@ pub fn admit_observations<'a>(
                 clause.identity.clone(),
                 clause.context.clone(),
                 OperationSource::Clause(
-                    clause
+                    &clause
                         .operation
                         .as_ref()
-                        .ok_or_else(|| fault("clause-declares-no-operation"))?,
+                        .ok_or_else(|| fault("clause-declares-no-operation"))?
+                        .declaration,
                 ),
                 false,
                 &named,
@@ -3823,7 +3824,7 @@ impl InvocationDocuments {
 }
 
 /// What FR-106 checks 1 and 3 to 10 admit from one invocation.
-struct InvocationAdmission {
+struct InvocationAdmission<'a> {
     documents: InvocationDocuments,
     pre: document::AdmittedEnvironment,
     post: document::AdmittedEnvironment,
@@ -3833,7 +3834,7 @@ struct InvocationAdmission {
     receiver_pre: Option<ObjectReference>,
     receiver_post: Option<ObjectReference>,
     /// The operation the invocation names, resolved by check 5.
-    operation: OperationDeclaration,
+    operation: &'a OperationDeclaration,
     parameters: Vec<(String, Value)>,
     value_origins: AdmittedValueOrigins,
     result: Option<Value>,
@@ -3858,7 +3859,7 @@ fn is_state_machine_context(context_view: &ModelView, context_name: &str) -> boo
 #[derive(Clone, Copy)]
 enum OperationSource<'a> {
     /// The operation the clause names.
-    Clause(&'a OperationFacts),
+    Clause(&'a OperationDeclaration),
     /// Any effective operation of the state machine the invocation's
     /// `context` names, which a state machine's invariant allows, naming no
     /// operation of its own (FSpec FR-208-AC-10).
@@ -3874,7 +3875,7 @@ struct Receiver<'a> {
     state_machine: bool,
 }
 
-impl InvocationAdmission {
+impl InvocationAdmission<'_> {
     /// Every document's read usage.
     fn usage(&self) -> AdmissionUsage {
         self.documents
@@ -3897,13 +3898,13 @@ fn wrong_self_kind() -> AdmissionFailure {
 /// postcondition, SR-750 FND-006).
 #[implements("FR-106-AC-85", "FR-106-AC-86", "FR-106-AC-92")]
 #[allow(clippy::too_many_arguments)]
-fn admit_invocation_documents(
+fn admit_invocation_documents<'a>(
     views: &[ModelView],
     types: &TypeEnvironment,
     context_view: &ModelView,
     context_name: &str,
     clause_context: EffectiveId,
-    source: OperationSource<'_>,
+    source: OperationSource<'a>,
     post_self: bool,
     named: &NamedReads,
     provisions: &Provisions<'_>,
@@ -3911,7 +3912,7 @@ fn admit_invocation_documents(
     preloaded: Option<InvocationDocuments>,
     limits: ObservationLimits,
     ancestor_steps: u64,
-) -> Result<InvocationAdmission, AdmissionFailure> {
+) -> Result<InvocationAdmission<'a>, AdmissionFailure> {
     // Check 1: read every selected document -- the invocation, then its
     // pre and post snapshots, in that order -- before any of checks 2 to 5
     // read any of their content (SR-750 FND-005: this must not interleave
@@ -4033,7 +4034,7 @@ fn admit_invocation_documents(
     let post_self_population = self_object
         .and_then(|object| (!state_machine && post_self).then_some(object.population.as_str()));
     let mut pre_required =
-        document::parameter_populations(views, types, &operation, &invocation.call.parameters);
+        document::parameter_populations(views, types, operation, &invocation.call.parameters);
     pre_required.extend(pre_values.read_context_populations());
     pre_required.extend(named.pre.iter().cloned());
     let mut post_required = post_values.read_context_populations();
@@ -4153,16 +4154,16 @@ fn admit_invocation_documents(
     )?;
     let parameters = document::admit_parameters(
         &mut parameter_references,
-        &operation,
+        operation,
         &invocation.call.parameters,
     )?;
     document::check_untyped_result(views, context_name, operation.name(), &invocation.result)?;
-    let result = document::admit_result(&mut result_references, &operation, &invocation.result)?;
+    let result = document::admit_result(&mut result_references, operation, &invocation.result)?;
     check_argument_bounds(
         views,
         types,
         invoked_on,
-        &operation,
+        operation,
         &parameters,
         result.as_ref(),
     )?;
@@ -4287,11 +4288,11 @@ struct PreCallContext<'a> {
 /// Returns the operation the invocation names, with the type it is invoked on:
 /// the clause's context, or the machine the `context` of a state machine's
 /// invocation names.
-fn check_operation(
+fn check_operation<'a>(
     call: &document::InvocationCall,
     receiver: &Receiver<'_>,
-    source: OperationSource<'_>,
-) -> Result<(EffectiveId, OperationDeclaration), AdmissionFailure> {
+    source: OperationSource<'a>,
+) -> Result<(EffectiveId, &'a OperationDeclaration), AdmissionFailure> {
     let wrong_invocation = || refuse(admission_record(Code::WrongSnapshot, "wrong-invocation"));
     if !receiver.state_machine {
         if call.context != receiver.context_name {
@@ -4299,15 +4300,15 @@ fn check_operation(
         }
         return match source {
             OperationSource::Clause(operation)
-                if call.operation == operation.declaration.name() =>
+                if call.operation == operation.name() =>
             {
-                Ok((receiver.context.clone(), operation.declaration.clone()))
+                Ok((receiver.context.clone(), operation))
             }
             OperationSource::Clause(_) => Err(wrong_invocation()),
             OperationSource::Any(table) => {
                 match table.resolve(receiver.types, receiver.context.clone(), &call.operation) {
                     OperationLookup::Declared { operation, .. } => {
-                        Ok((receiver.context.clone(), operation.clone()))
+                        Ok((receiver.context.clone(), operation))
                     }
                     OperationLookup::Missing | OperationLookup::Ambiguous(_) => {
                         Err(wrong_invocation())
@@ -4325,13 +4326,13 @@ fn check_operation(
         })
         .ok_or_else(wrong_invocation)?;
     match source {
-        OperationSource::Clause(operation) if call.operation == operation.declaration.name() => {
-            Ok((invoked, operation.declaration.clone()))
+        OperationSource::Clause(operation) if call.operation == operation.name() => {
+            Ok((invoked, operation))
         }
         OperationSource::Clause(_) => Err(wrong_invocation()),
         OperationSource::Any(table) => {
             match table.resolve(receiver.types, invoked.clone(), &call.operation) {
-                OperationLookup::Declared { operation, .. } => Ok((invoked, operation.clone())),
+                OperationLookup::Declared { operation, .. } => Ok((invoked, operation)),
                 OperationLookup::Missing | OperationLookup::Ambiguous(_) => Err(wrong_invocation()),
             }
         }
@@ -4448,7 +4449,7 @@ fn admit_pre_call(
         )?,
         (None, OperationSource::Clause(operation)) => (
             context.clause_context.clone(),
-            operation.declaration.clone(),
+            operation,
         ),
         (None, OperationSource::Any(_)) => return Err(fault("context-selection-names-no-call")),
     };
@@ -4475,7 +4476,7 @@ fn admit_pre_call(
     let mut required = if context.as_context {
         Vec::new()
     } else {
-        document::parameter_populations(context.views, context.types, &operation, input.parameters)
+        document::parameter_populations(context.views, context.types, operation, input.parameters)
     };
     required.extend(values.read_context_populations());
     required.extend(context.named.iter().cloned());
@@ -4546,12 +4547,12 @@ fn admit_pre_call(
             operation.name(),
             input.parameters,
         )?;
-        let parameters = document::admit_parameters(&mut references, &operation, input.parameters)?;
+        let parameters = document::admit_parameters(&mut references, operation, input.parameters)?;
         check_argument_bounds(
             context.views,
             context.types,
             invoked_on,
-            &operation,
+            operation,
             &parameters,
             None,
         )?;
@@ -4736,6 +4737,26 @@ pub struct FrameFacts {
     pub frame: filament_exact::NodeKey,
     /// The operation, resolved as FR-104 resolves a clause's.
     pub operation: OperationFacts,
+}
+
+/// The frame facts used by invocation admission, borrowed from their owner.
+pub struct BorrowedFrameFacts<'a> {
+    /// The selecting context, which can specialize the declaring type.
+    pub context: &'a EffectiveId,
+    /// The checked structural frame identity.
+    pub frame: &'a filament_exact::NodeKey,
+    /// The retained declared operation and its typed signature.
+    pub operation: &'a OperationDeclaration,
+}
+
+impl<'a> From<&'a FrameFacts> for BorrowedFrameFacts<'a> {
+    fn from(facts: &'a FrameFacts) -> Self {
+        Self {
+            context: &facts.context,
+            frame: &facts.frame,
+            operation: &facts.operation.declaration,
+        }
+    }
 }
 
 /// FR-115: one invocation admitted by FR-106's checks 1 and 3 to 10 for a
@@ -5001,7 +5022,7 @@ pub fn admit_frame_invocation<'a, 't>(
 ) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
     let views = model_views(model_selections, packages, model_limits)?;
     admit_frame_documents(
-        FrameModelViews::Owned(views), types, frame, model_limits, provisions, selected, limits,
+        FrameModelViews::Owned(views), types, frame.into(), model_limits, provisions, selected, limits,
     )
 }
 
@@ -5010,10 +5031,10 @@ pub fn admit_frame_invocation<'a, 't>(
 /// # Errors
 /// The same invocation or snapshot admission failure as the source route.
 #[implements("FR-1039-AC-19")]
-pub fn admit_prepared_frame_invocation<'t>(
+pub fn admit_prepared_frame_invocation<'a, 't>(
     model: &'t super::state::StateModel,
     types: &'t TypeEnvironment,
-    frame: &FrameFacts,
+    frame: impl Into<BorrowedFrameFacts<'a>>,
     model_limits: ModelNormalizationLimits,
     provisions: &Provisions<'_>,
     selected: &DocumentRef,
@@ -5021,14 +5042,14 @@ pub fn admit_prepared_frame_invocation<'t>(
 ) -> Result<AdmittedInvocation<'t>, AdmissionFailure> {
     admit_frame_documents(
         FrameModelViews::Prepared(&model.views),
-        types, frame, model_limits, provisions, selected, limits,
+        types, frame.into(), model_limits, provisions, selected, limits,
     )
 }
 
 fn admit_frame_documents<'t>(
     views: FrameModelViews<'t>,
     types: &'t TypeEnvironment,
-    frame: &FrameFacts,
+    frame: BorrowedFrameFacts<'_>,
     model_limits: ModelNormalizationLimits,
     provisions: &Provisions<'_>,
     selected: &DocumentRef,
@@ -5046,7 +5067,7 @@ fn admit_frame_documents<'t>(
         context_view,
         &context_name,
         frame.context.clone(),
-        OperationSource::Clause(&frame.operation),
+        OperationSource::Clause(frame.operation),
         false,
         &NamedReads::default(),
         provisions,

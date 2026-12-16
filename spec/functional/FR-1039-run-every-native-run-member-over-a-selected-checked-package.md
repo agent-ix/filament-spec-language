@@ -116,7 +116,11 @@ request echo carrying `package` where a source request carries `program`.
   selected model's effective operations and the package's checked frame for
   an object type or state machine.
   FSL SHALL preserve FR-115's invocation admission and witnesses and
-  FR-702's ordered operation contract results.
+  FR-702's ordered operation contract results. Before resolving the effective
+  operation, FSL SHALL admit an upper bound on the resolution's work and
+  temporary storage under the original native preparation allowance. FSL SHALL
+  check the original cancellation handle immediately before the admitted
+  resolver runs to completion.
 - When the selected frame's declaring owner is a process, FSL SHALL give
   the typed `frame-process-population` refusal below. The checked-package
   reader cannot admit its operation-contract population member.

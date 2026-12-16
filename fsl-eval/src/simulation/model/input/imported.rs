@@ -14,6 +14,9 @@ use super::super::ModelSystem;
 use super::{ModelCheckInput, PackageModelInput, PendingPackageForm};
 use crate::value::OperationClause;
 
+#[path = "imported/frame_lookup.rs"]
+mod frame_lookup;
+
 #[implements("FR-940-AC-85")]
 pub(super) fn prepare(
     package: &BarePackage<'_>,
@@ -70,15 +73,21 @@ impl<'a> ModelCheckInput<'a> {
 
 /// An admitted native frame with its exact declaring operation and selected context.
 pub struct PackageOperationFrame<'a> {
-    facts: fsl_semantics::model::observation::FrameFacts,
+    context: &'a filament_exact::EffectiveId,
+    frame: filament_exact::NodeKey,
+    operation: &'a filament_checked::model::operation::OperationDeclaration,
     owner: &'a filament_checked::key::DeclarationKey,
     owner_form: filament_contract_model::ModelForm,
 }
 
 impl PackageOperationFrame<'_> {
     /// The frame facts for the invocation admission owner.
-    pub fn facts(&self) -> &fsl_semantics::model::observation::FrameFacts {
-        &self.facts
+    pub fn facts(&self) -> fsl_semantics::model::observation::BorrowedFrameFacts<'_> {
+        fsl_semantics::model::observation::BorrowedFrameFacts {
+            context: self.context,
+            frame: &self.frame,
+            operation: self.operation,
+        }
     }
 
     /// The original declaration that owns this frame and its imported clauses.
@@ -100,11 +109,7 @@ impl PackageOperationFrame<'_> {
         &self,
         invocation: &fsl_semantics::model::observation::AdmittedInvocation<'_>,
     ) -> Result<crate::value::FrameEvaluation, filament_eval::CallFailure> {
-        crate::value::evaluate_bound_frame(
-            &self.facts.frame,
-            self.facts.operation.declaration.effect(),
-            invocation,
-        )
+        crate::value::evaluate_bound_frame(&self.frame, self.operation.effect(), invocation)
     }
 }
 
@@ -115,21 +120,26 @@ impl PackageModelInput<'_> {
     /// # Errors
     /// The original package selection, budget or cancellation failure.
     #[implements("FR-1039-AC-19")]
-    pub fn operation_frame(
-        &self,
-        context: filament_exact::EffectiveId,
+    pub fn operation_frame<'a>(
+        &'a self,
+        context: &'a filament_exact::EffectiveId,
         name: &str,
         preparation: &mut InputPreparation<'_>,
-    ) -> Result<Option<PackageOperationFrame<'_>>, PendingPackageForm> {
+    ) -> Result<Option<PackageOperationFrame<'a>>, PendingPackageForm> {
         use filament_checked::model::operation::OperationLookup;
-        use fsl_semantics::model::observation::{FrameFacts, OperationFacts};
 
+        let resolved = frame_lookup::resolve(
+            &self.operations,
+            self.world.types(),
+            &self.model.views,
+            context,
+            name,
+            preparation,
+        )?;
         let OperationLookup::Declared {
             declaring,
             operation,
-        } = self
-            .operations
-            .resolve(self.input().types, context.clone(), name)
+        } = resolved
         else {
             return Ok(None);
         };
@@ -154,14 +164,9 @@ impl PackageModelInput<'_> {
         Ok(Some(PackageOperationFrame {
             owner,
             owner_form,
-            facts: FrameFacts {
-                context,
-                frame,
-                operation: OperationFacts {
-                    declaring,
-                    declaration: operation.clone(),
-                },
-            },
+            context,
+            frame,
+            operation,
         }))
     }
 

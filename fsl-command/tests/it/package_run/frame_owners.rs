@@ -11,6 +11,9 @@ use super::{compile_config_version_with_model, from_source_then_package, run};
 use crate::config_version_spine::cases::Case;
 use crate::config_version_spine::spine;
 
+#[path = "frame_owners/alias_controls.rs"]
+mod alias_controls;
+
 #[path = "../../support/config_version_context.rs"]
 mod config_version_context;
 
