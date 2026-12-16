@@ -670,11 +670,11 @@ fn callable_hybrid_with_an_unknown_request_kind_keeps_the_command_error() {
         },
     );
     assert_eq!(source.exit, package.exit);
-    for run in [source, package] {
-        let item = run.item(0);
-        assert_eq!(item["category"], "invalid-request", "{item}");
-        assert!(item.to_string().contains("unknown-kind"), "{item}");
-    }
+    let source = source.item(0);
+    let package = package.item(0);
+    assert_eq!(source, package);
+    assert_eq!(package["record"]["diagnostic"]["code"], "invalid_capability");
+    assert_eq!(package["record"]["diagnostic"]["cause"], "unknown-kind");
 }
 
 #[test]
@@ -783,9 +783,9 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
         profile v = \"filament.value.complete/v1\";\n\
         function Ready using v(): Boolean pure { true }\n");
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"))
-        .replace("hybrid Braking", "profile value = \"filament.value.complete/v1\";\n\
+        .replace("hybrid Braking", "profile vals = \"filament.value.complete/v1\";\n\
             import \"transport-lib\" as transport;\n\
-            function UsesLibrary using value(): Boolean pure { transport::Ready() }\n\
+            function UsesLibrary using vals(): Boolean pure { transport::Ready() }\n\
             hybrid Braking");
     let path = request(
         &ws,
