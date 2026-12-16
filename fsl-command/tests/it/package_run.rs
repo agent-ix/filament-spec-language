@@ -2162,10 +2162,26 @@ fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
     let package_echo = package_answer.as_object_mut().unwrap().remove("package");
     assert_eq!(package_echo, Some(json!({"directory": "handoff"})));
     assert_eq!(package_answer, source_answer);
-    let answer = package_answer.to_string();
-    for value in ["record", "sequence", "point", "path", "absent", "true"] {
-        assert!(answer.contains(value), "{answer}");
-    }
+    let answer = &package_answer["outcome"]["value"];
+    let fields = answer["fields"].as_array().expect("record fields");
+    let point = &fields.iter().find(|field| field["name"] == "point").unwrap()["value"];
+    let path = &fields.iter().find(|field| field["name"] == "path").unwrap()["value"];
+    assert_eq!(point["type"], "record", "{answer}");
+    assert_eq!(path["type"], "sequence", "{answer}");
+    assert_eq!(
+        point["fields"].as_array().unwrap().iter().find(|field| field["name"] == "note").unwrap()["value"],
+        json!({"type": "boolean", "value": true}),
+        "{answer}"
+    );
+    let elements = path["elements"].as_array().unwrap();
+    assert_eq!(elements.len(), 1, "{answer}");
+    let item = &elements[0];
+    assert_eq!(item["name"], point["name"], "{answer}");
+    assert_eq!(
+        item["fields"].as_array().unwrap().iter().find(|field| field["name"] == "note").unwrap()["value"],
+        Value::Null,
+        "{answer}"
+    );
     let (exit, value) = run(
         directory.path(),
         json!({"models": [], "package": {"file": "package.json"},
