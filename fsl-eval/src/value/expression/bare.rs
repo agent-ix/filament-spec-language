@@ -9,8 +9,6 @@
 //! `CheckedBody`, a source graph) reaches any step.
 
 mod join;
-mod prepared_function;
-pub(crate) use prepared_function::call_prepared_package_function;
 #[cfg(feature = "test-support")]
 pub(super) mod funded_state;
 use super::population::{self, Preflight};
@@ -50,6 +48,8 @@ use super::{
     QualifiedName, Separation, SuppliedFailure, SuppliedLimits, SuppliedRun,
     ValueInvariantEvaluation,
 };
+mod prepared_function;
+pub(crate) use prepared_function::call_prepared_package_function;
 
 /// Evaluate one package capture with the model activation's observation and
 /// original native ledger, using the same model-read policy as holds and guards.
