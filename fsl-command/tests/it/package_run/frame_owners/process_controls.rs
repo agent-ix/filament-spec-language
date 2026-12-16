@@ -58,7 +58,7 @@ fn install_flow(model: &mut Value, case: Option<FlowCase>) {
     let step = format!("{OWNER}/receive");
     let mut clauses = Vec::new();
     let (requires, ensures): (&[&str], &[&str]) = match case {
-        Some(FlowCase::ContractsPass) => (&["true", "true"], &["true", "true"]),
+        None | Some(FlowCase::ContractsPass) => (&["true", "true"], &["true", "true"]),
         Some(FlowCase::ContractViolation) => (&["true", "false"], &["false", "true"]),
         _ => (&[], &[]),
     };
@@ -206,7 +206,7 @@ fn selection(operation: &str) -> Value {
 
 #[test]
 #[trace("FR-1039-AC-19", "FR-940-AC-77")]
-fn an_object_frame_admits_the_model_with_authored_process_clauses() {
+fn an_object_frame_prepares_authored_and_imported_process_clauses() {
     let directory = tempfile::tempdir().unwrap();
     let dir = directory.path();
     let models = compile_flow(dir, None);
