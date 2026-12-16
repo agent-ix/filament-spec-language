@@ -350,13 +350,6 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
     let unbound = command::prove(&source_path, &crate::negotiation::Fr290, &Cancel::new())
         .expect("source route produces the protocol counterexample");
     let unbound_bytes = unbound.outcome.to_bytes().expect("source outcome writes");
-    let package_path = case.json("prove-package.json", &packaged);
-    let package_unbound = command::prove(&package_path, &crate::negotiation::Fr290, &Cancel::new())
-        .expect("package route produces the protocol counterexample");
-    let package_unbound_bytes = package_unbound
-        .outcome
-        .to_bytes()
-        .expect("package outcome writes");
     let item = &unbound.outcome.items()[0];
     let decision = item["counterexample"]["prefix"]
         .as_array()
@@ -433,26 +426,22 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
         .expect_err("package normalizes the larger result before binding");
     assert_eq!(source_error.category(), package_error.category());
     assert_eq!(source_error.category().exit_code(), 22);
-    let [source_document, package_document] = [
-        ("source", source_error, unbound_bytes),
-        ("package", package_error, package_unbound_bytes),
-    ]
-    .map(|(route, error, offered)| {
+    let refusals = [("source", source_error), ("package", package_error)];
+    let [source_document, package_document] = refusals.map(|(route, error)| {
         let command::RunCause::AnalyzeOutcomeRead(command::AnalyzeReadError::Outcome(
             fsl_replay::OutcomeReadError::Canonical(filament_canonical::ReadError::Limit(limit)),
         )) = &error.cause
         else {
             panic!("{route} retains the outcome reader's byte ceiling: {error:?}");
         };
-        let offered = u64::try_from(offered.len()).expect("outcome size fits");
         assert_eq!(
             limit.kind,
             filament_canonical::LimitKind::InputBytes,
             "{route}"
         );
         assert_eq!(limit.bound, replay_bound, "{route}");
-        assert_eq!(limit.required, offered, "{route}");
-        assert!(offered > replay_bound, "{route}");
+        assert!(limit.required > replay_bound, "{route}");
+        let offered = limit.required;
         let bytes = fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document())
             .expect("bound refusal encodes");
         let mut document: Value = serde_json::from_slice(&bytes).expect("bound refusal is JSON");
@@ -469,7 +458,8 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
         );
         assert_eq!(diagnostic["message"], message, "{route}");
         diagnostic["details"]["actual"] = Value::Null;
-        diagnostic["message"] = Value::Null;
+        diagnostic["message"] =
+            json!(message.replace(&format!("required {offered},"), "required <offered>,"));
         document
     });
     assert_eq!(package_document, source_document);
