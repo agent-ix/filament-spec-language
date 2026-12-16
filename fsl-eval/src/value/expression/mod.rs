@@ -92,6 +92,7 @@ pub use bare::{
     BareValueInvariantFailure,
 };
 pub use bare::{evaluate_frame as bare_evaluate_frame, PackageOperations, ProjectedReward};
+pub(crate) use bare::evaluate_bound_frame;
 pub(crate) use bare::{
     evaluate_probability_predicate as evaluate_bare_probability_predicate,
     evaluate_state_graph_predicate as evaluate_bare_state_graph_predicate,

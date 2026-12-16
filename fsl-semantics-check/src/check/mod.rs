@@ -3315,6 +3315,21 @@ impl SourceCheckedGraph {
         &self.model_root_locations
     }
 
+    /// The authored aliases and exact model identities of this graph's root unit.
+    ///
+    /// # Errors
+    /// The original producer's refusal, before the next inspection or copy.
+    #[implements("FR-531-AC-84")]
+    pub fn visit_root_model_aliases<'a, B: SourceUseBudget>(
+        &'a self,
+        budget: &mut B,
+        visit: impl FnMut(&'a str, &'a str, SourceUseLocus, &mut B) -> Result<(), B::Error>,
+    ) -> Result<(), B::Error> {
+        self.scope
+            .model_spellings()
+            .visit_authored_models(self.source(), budget, visit)
+    }
+
     /// The correspondence key assigned to the indexed selected model root.
     /// A retained formation refusal is reported when emission reaches that node.
     #[implements("FR-093-CON-2")]

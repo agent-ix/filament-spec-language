@@ -70,6 +70,8 @@ mod backend_conformance {
     }
 }
 
+mod frame_owners;
+
 pub(super) fn source(file: &str) -> Value {
     json!({"file": file, "authority": "agent-ix", "identity": format!("test:package-run:{file}"),
         "document": "PackageRun", "formal_revision": 1})
@@ -1819,6 +1821,14 @@ fn compile_config_version(
     directory: &Path,
     case: crate::config_version_spine::cases::Case,
 ) -> Value {
+    compile_config_version_with_model(directory, case, |_| {})
+}
+
+fn compile_config_version_with_model(
+    directory: &Path,
+    case: crate::config_version_spine::cases::Case,
+    update: impl FnOnce(&Path),
+) -> Value {
     use crate::config_version_spine::{cases::Case, spine};
     spine::write(directory, Case::Healthy).unwrap();
     spine::write(directory, case).unwrap();
@@ -1827,6 +1837,7 @@ fn compile_config_version(
         directory.join("program.fsl"),
     )
     .unwrap();
+    update(&directory.join("spine-model.semantic-ir.json"));
     let models = json!([{"format": "semantic-ir/2.0.0", "source": {
         "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
         "identity": "example/config-version", "document": "ConfigVersion",
@@ -1899,37 +1910,229 @@ fn a_context_selection_over_an_invocation_equals_the_source_report() {
     }
 }
 
-/// FR-1039-AC-19: a `frame` run over a package refuses typed once the package
-/// is admitted and names the missing model alias; the source runs the frame.
-/// A package that does not read refuses as every run refuses it.
 #[test]
 #[trace("TC-3019", "FR-1039-AC-19")]
-fn a_frame_run_over_a_package_refuses_typed() {
+fn a_frame_run_over_a_handoff_equals_the_source_report() {
+    use crate::config_version_spine::cases::Case;
+    for (case, name, wanted_exit) in [
+        (Case::Advanced, "Config::ConfigVersion::attemptUpdate", 0),
+        (Case::ForbiddenParent, "Config::ConfigVersion::attemptUpdate", 10),
+        (Case::Advanced, "Nope::ConfigVersion::attemptUpdate", 20),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let (source, package) = config_version_clause(
+            directory.path(), case,
+            json!({"frame": {"operation": name, "invocation": "call"}}),
+        );
+        assert_eq!(source.0, wanted_exit, "{source:?}");
+        assert_eq!(package, source, "{case:?}, {name}");
+        if wanted_exit == 10 {
+            let witness = &package.1["disposition"]["refusal"]["frame_witness"];
+            assert_eq!(witness["code"], "frame_violation", "{package:?}");
+            assert_eq!(witness["cause"], "unauthorized-change", "{package:?}");
+        }
+    }
+}
+
+fn add_config_version_contract(
+    document: &mut Value,
+    requires: &[&str],
+    ensures: &[&str],
+) -> bool {
+    match document {
+        Value::Object(row) => {
+            if let (Some(owner), Some(operations)) = (
+                row.get("identity").and_then(Value::as_str).map(str::to_owned),
+                row.get_mut("operations").and_then(Value::as_array_mut),
+            ) {
+                if let Some(operation) = operations
+                    .iter_mut()
+                    .find(|operation| operation["name"] == "attemptUpdate")
+                {
+                    let query = ensures.contains(&"self.probe()").then(|| {
+                        let mut query = operation.clone();
+                        query["identity"] = json!(format!("{owner}/probe"));
+                        query["name"] = json!("probe");
+                        query["frame"] = json!({"modifies": [], "creates": [], "deletes": []});
+                        query
+                    });
+                    let mut clauses = Vec::new();
+                    for (list, texts) in [("pre", requires), ("post", ensures)] {
+                        let mut references = Vec::new();
+                        for (index, body) in texts.iter().enumerate() {
+                            let id = format!("{list}{index}");
+                            clauses.push(json!({
+                                "identity": format!("{owner}/{id}"), "clauseId": id,
+                                "language": "filament", "text": body,
+                                "sourceSpan": operation["origin"]["source"],
+                                "origin": operation["origin"],
+                            }));
+                            references.push(id);
+                        }
+                        operation[list] = json!(references);
+                    }
+                    operations.extend(query);
+                    row.insert("clauses".into(), json!(clauses));
+                    return true;
+                }
+            }
+            row.values_mut().any(|child| add_config_version_contract(child, requires, ensures))
+        }
+        Value::Array(rows) => rows.iter_mut().any(|child| add_config_version_contract(child, requires, ensures)),
+        _ => false,
+    }
+}
+
+#[test]
+#[trace("FR-1039-AC-19", "FR-702-AC-1", "FR-702-AC-2")]
+fn package_frame_preserves_contract_order_and_undefined_or_incomplete_results() {
+    use crate::config_version_spine::cases::Case;
+    for (requires, ensures, accounting, wanted_exit, category) in [
+        ("self.versionNumber > 5", "false", json!({}), 10, "violation"),
+        ("self.versionNumber < 5", "self.versionNumber = pre(self.versionNumber)", json!({}), 10, "violation"),
+        ("self.versionNumber < 5", "pre(self.versionNumber) < self.versionNumber", json!({}), 0, "success"),
+        ("true", "self.probe()", json!({}), 10, "undefined"),
+        ("true", "convert<Integer>(self.versionNumber) = pre(self.versionNumber) + 1", json!({"integer_bits": 0}), 22, "incomplete"),
+    ] {
+        let directory = tempfile::tempdir().unwrap();
+        let model = compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
+            let mut document = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            assert!(add_config_version_contract(&mut document, &[requires], &[ensures]));
+            std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+            if category == "undefined" {
+                use std::io::Write as _;
+                let mut program = std::fs::OpenOptions::new()
+                    .append(true)
+                    .open(path.with_file_name("program.fsl"))
+                    .unwrap();
+                writeln!(
+                    program,
+                    "body CheckProbe using v on Config::ConfigVersion::probe() {{ true }}\n\
+                     pre RejectProbe using v on Config::ConfigVersion::probe {{ false }}"
+                )
+                .unwrap();
+            }
+        });
+        let clause = json!({"selection": {"frame": {
+            "operation": "Config::ConfigVersion::attemptUpdate", "invocation": "call"}},
+            "accounting": accounting,
+            "observations": {"call": "spine-invocation.json",
+                "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
+        let (source, package) = from_source_then_package(directory.path(), &model, json!({"clause": clause}));
+        assert_eq!(source.0, wanted_exit, "{category}: {source:?}");
+        let disposition = &source.1["disposition"];
+        if category == "undefined" {
+            assert_eq!(disposition["category"], "violation", "{source:?}");
+            assert_eq!(disposition["outcome"]["kind"], "undefined", "{source:?}");
+            assert_eq!(disposition["outcome"]["reason"], "precondition-false", "{source:?}");
+        } else {
+            assert_eq!(disposition["category"], category, "{source:?}");
+        }
+        if category == "success" {
+            assert_eq!(source.1["usage"]["evaluation_admissions"], 9, "{source:?}");
+            let charges = source.1["usage"]["evaluation_consumed"].as_array().unwrap();
+            let work = charges.iter().find(|charge| charge["kind"] == "work_units").unwrap();
+            assert_eq!(work["consumed"], 9, "{source:?}");
+        }
+        assert_eq!(package, source, "{requires}, {ensures}");
+    }
+}
+
+#[test]
+#[trace("FR-1039-AC-19", "FR-115-AC-6")]
+fn a_package_frame_uses_the_inherited_declaring_frame_and_the_selected_context() {
     use crate::config_version_spine::cases::Case;
     let directory = tempfile::tempdir().unwrap();
+    let subtype = "ix://example/config-version/Sub";
+    let base = "ix://example/config-version/ConfigVersion";
+    let models =
+        compile_config_version_with_model(directory.path(), Case::Advanced, |path| {
+            let mut document: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+            let types = document["types"].as_array_mut().expect("type declarations");
+            types.push(json!({
+                "identity": subtype, "displayName": "Sub",
+                "kind": {"module": "example/config-version", "name": "object_type"},
+                "roles": [], "constraints": [], "extensions": [], "unknownPolicy": "reject",
+                "origin": {"generated": {"generatorIdentity": subtype,
+                    "generatorVersion": "1.0.0", "inputIdentities": [base]}},
+                "supertypes": [base], "fields": [], "operations": [],
+            }));
+            std::fs::write(path, serde_json::to_vec(&document).unwrap()).unwrap();
+        });
+    for file in ["spine-pre-snapshot.json", "spine-post-snapshot.json"] {
+        let path = directory.path().join(file);
+        let mut snapshot: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        let objects = snapshot["populations"][0]["objects"].as_array_mut().unwrap();
+        let child = objects.iter_mut().find(|object| object["key"] == "child").unwrap();
+        child["type"] = json!(subtype);
+        std::fs::write(path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    }
+    let path = directory.path().join("spine-invocation.json");
+    let mut invocation: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    invocation["context"] = json!(subtype);
+    std::fs::write(path, serde_json::to_vec(&invocation).unwrap()).unwrap();
+    let clause = json!({"selection": {"frame": {
+        "operation": "Config::Sub::attemptUpdate", "invocation": "call"}},
+        "observations": {"call": "spine-invocation.json",
+            "pre": "spine-pre-snapshot.json", "post": "spine-post-snapshot.json"}});
+    let (source, package) = from_source_then_package(directory.path(), &models, json!({"clause": clause}));
+    assert_eq!(source.0, 0, "{source:?}");
+    assert_eq!(package, source);
+}
+
+#[test]
+#[trace("FR-1039-AC-19", "FR-531-AC-84")]
+fn package_frame_distinguishes_absent_alias_metadata_and_invalid_handoffs() {
+    use crate::config_version_spine::cases::Case;
+    let directory = tempfile::tempdir().unwrap();
+    let models = compile_config_version(directory.path(), Case::Advanced);
     let operation = "Config::ConfigVersion::attemptUpdate";
-    let (from_source, from_package) = config_version_clause(
-        directory.path(),
-        Case::Advanced,
-        json!({"frame": {"operation": operation, "invocation": "call"}}),
-    );
-    assert!(from_source.0 == 0 || from_source.0 == 10, "{from_source:?}");
-    assert_eq!(from_package.0, 21, "{from_package:?}");
-    assert_eq!(
-        from_package.1["code"], "unknown_required_feature",
-        "{from_package:?}"
-    );
-    let message = from_package.1["message"].as_str().unwrap();
+    let request = |package: Value| json!({"models": models, "package": package,
+        "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
+            "observations": {"call": "spine-invocation.json"}}});
+    let (exit, refusal) = run(directory.path(), request(json!({
+        "file": "package.json", "equality": "handoff/equality.json"
+    })));
+    assert_eq!(exit, 21, "{refusal}");
+    assert_eq!(refusal["code"], "unknown_required_feature", "{refusal}");
+    let message = refusal["message"].as_str().unwrap();
     assert!(message.contains(operation), "{message}");
     assert!(message.contains("frame-model-alias"), "{message}");
     let (exit, value) = run(
         directory.path(),
-        json!({"models": [], "package": {"directory": "absent"},
-            "clause": {"selection": {"frame": {"operation": operation, "invocation": "call"}},
-                "observations": {"call": "spine-invocation.json"}}}),
+        request(json!({"directory": "absent"})),
     );
     assert_ne!(value["code"], "unknown_required_feature", "{value}");
     assert_eq!(exit, 20, "{value}");
+
+    let path = directory.path().join("handoff/identities.json");
+    let identity: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let binding = json!({"alias": "Config", "model": "example/config-version"});
+    assert_eq!(identity["model_aliases"], json!([binding]));
+    for (case, aliases) in [
+        ("omitted", None),
+        ("duplicate", Some(json!([binding, binding]))),
+        ("invalid", Some(json!([{"alias": "X::Y", "model": "example/config-version"}]))),
+        ("foreign", Some(json!([{"alias": "Config", "model": "example/foreign"}]))),
+        ("unknown-member", Some(json!([{"alias": "Config", "model": "example/config-version", "extra": true}]))),
+        ("old-format", Some(json!([binding]))),
+    ] {
+        let mut changed = identity.clone();
+        if let Some(aliases) = aliases {
+            changed["model_aliases"] = aliases;
+        } else {
+            changed.as_object_mut().unwrap().remove("model_aliases");
+        }
+        if case == "old-format" {
+            changed["format"] = json!("filament.checked-handoff.identities/7");
+        }
+        std::fs::write(&path, serde_json::to_vec(&changed).unwrap()).unwrap();
+        let (exit, refusal) = run(directory.path(), request(json!({"directory": "handoff"})));
+        assert_eq!(exit, 20, "{case}: {refusal}");
+        assert_eq!(refusal["code"], "invalid_package", "{case}: {refusal}");
+        let expected = if case == "old-format" { "identities/7" } else { "model_aliases" };
+        assert!(refusal.to_string().contains(expected), "{case}: {refusal}");
+    }
 }
 
 /// FR-660-AC-10: a `native-run/1` export over `program` reads the package it
@@ -1970,26 +2173,53 @@ fn an_export_over_a_source_package_reads_an_extension_form_against_the_supplied_
     assert!(!value.to_string().contains("unheld_definition"), "{value}");
 }
 
-/// A function returning a record runs from the program source; from its
-/// compiled package the run refuses `unknown_required_feature` at stage
-/// `call`, exit 21, with `details` naming the function, and its message names
-/// the function and the package limitation rather than claiming the record
-/// has no run value form.
 #[test]
-fn package_record_result_refusal_names_the_package_limitation() {
+#[trace("FR-945-AC-3")]
+fn package_record_result_equals_source_and_a_file_names_the_missing_witness() {
     let directory = tempfile::tempdir().unwrap();
     let unit = "language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
-        record Point { x: Int[0, 9]; y: Int[0, 9]; }\n\
-        function start using v(): Point pure { Point { x: 0, y: 1 } }\n";
+        record Point { x: Int[0, 9]; note: Boolean?; }\n\
+        record Result { point: Point; points: Sequence<Point>[0, 3]; }\n\
+        function start using v(): Result pure { Result { point: Point { x: 1, note: true }, points: sequence[Point { x: 2 }] } }\n";
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let (exit, _) = run(
+    let (exit, mut source_answer) = run(
         directory.path(),
         json!({"models": [], "program": {"source": source("unit.native")},
             "call": {"function": "start", "arguments": []}}),
     );
-    assert_eq!(exit, 0, "the program source runs the record result");
-    compile(directory.path(), unit);
+    assert_eq!(exit, 0, "{source_answer}");
+    compile_named(directory.path(), unit, source("unit.native")["identity"].as_str().unwrap());
+    let (exit, mut package_answer) = run(
+        directory.path(),
+        json!({"models": [], "package": {"directory": "handoff"},
+            "call": {"function": "start", "arguments": []}}),
+    );
+    assert_eq!(exit, 0, "{package_answer}");
+    assert!(source_answer.as_object_mut().unwrap().remove("source").is_some());
+    let package_echo = package_answer.as_object_mut().unwrap().remove("package");
+    assert_eq!(package_echo, Some(json!({"directory": "handoff"})));
+    assert_eq!(package_answer, source_answer);
+    let answer = &package_answer["outcome"]["value"];
+    let fields = answer["fields"].as_array().expect("record fields");
+    let point = &fields.iter().find(|field| field["name"] == "point").unwrap()["value"];
+    let path = &fields.iter().find(|field| field["name"] == "points").unwrap()["value"];
+    assert_eq!(point["type"], "record", "{answer}");
+    assert_eq!(path["type"], "sequence", "{answer}");
+    assert_eq!(
+        point["fields"].as_array().unwrap().iter().find(|field| field["name"] == "note").unwrap()["value"],
+        json!({"type": "boolean", "value": true}),
+        "{answer}"
+    );
+    let elements = path["elements"].as_array().unwrap();
+    assert_eq!(elements.len(), 1, "{answer}");
+    let item = &elements[0];
+    assert_eq!(item["name"], point["name"], "{answer}");
+    assert_eq!(
+        item["fields"].as_array().unwrap().iter().find(|field| field["name"] == "note").unwrap()["value"],
+        Value::Null,
+        "{answer}"
+    );
     let (exit, value) = run(
         directory.path(),
         json!({"models": [], "package": {"file": "package.json"},
@@ -2000,6 +2230,6 @@ fn package_record_result_refusal_names_the_package_limitation() {
     assert!(message.contains("unknown_required_feature"), "{message}");
     assert!(message.contains("\"function\":\"start\""), "{message}");
     assert!(message.contains("`start`"), "{message}");
-    assert!(message.contains("compiled package"), "{message}");
-    assert!(!message.contains("has no run value form"), "{message}");
+    assert!(message.contains("missing-source-record-witness"), "{message}");
+    assert!(message.contains("Select the package directory"), "{message}");
 }

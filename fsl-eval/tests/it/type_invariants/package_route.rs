@@ -15,6 +15,9 @@ use fsl_semantics::model::observation::{
     admit_value_invariant_selection, ValueInvariantObservations,
 };
 
+#[path = "package_route/frame_lookup.rs"]
+mod frame_lookup;
+
 /// K2 with `Money/NonNegative`.
 fn package_fixture(extra: impl FnOnce(&mut Value)) -> Value {
     mutate_k2(|document| {

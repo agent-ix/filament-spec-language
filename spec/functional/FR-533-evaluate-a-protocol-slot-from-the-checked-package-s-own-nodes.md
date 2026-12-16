@@ -267,7 +267,7 @@ change, not kept beside it.
 ### Types the bytes cannot project
 
 Payload-free selected model enum declarations and all their members SHALL be
-available through the three required identities/7 channels of FR-531. The native
+available through the three required identities/8 channels of FR-531. The native
 package-local join authenticates their complete canonical shapes before use,
 including selected declarations no slot reads. Enum literals SHALL retain the
 original variant and its canonical rank; source and bare calls SHALL return the

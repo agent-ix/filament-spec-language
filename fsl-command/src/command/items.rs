@@ -534,7 +534,7 @@ pub(super) fn run_bytes(
                         package.bind_population_argument(parameter, selected_object(object)?)?;
                     }
                     ItemExecution::Run(Box::new(super::package_run::execute_with_settle(
-                        *package, settle,
+                        *package, settle, settle.cancel,
                     )))
                 }
                 Ok(super::PreparedRun::ModelBasedTest(_)) => {
