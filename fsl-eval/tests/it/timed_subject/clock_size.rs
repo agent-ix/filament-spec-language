@@ -1247,7 +1247,10 @@ fn clock_size_reaches_an_absent_dynamic_outer_selection_on_both_routes() {
                     cancel,
                 )
                 .unwrap();
-            let [observed] = observations.clock_size_observations() else {
+            let admission = system.observe(state.discrete().state()).unwrap();
+            let mut environment = admission.environment().clone();
+            environment.set_place_presence(observations);
+            let [observed] = environment.clock_size_observations() else {
                 panic!("the checked predicate selected exactly one held shape");
             };
             assert_eq!(observed.owner.object().as_str(), "c");
