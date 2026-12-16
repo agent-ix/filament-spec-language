@@ -14,8 +14,8 @@ use super::{
 };
 use crate::input_preparation::InputPreparation;
 use crate::reader_protocol_projection::{
-    node_value_type, preparation::native_type::NativeTypeProvision, LookupPreparation, TypeError,
-    TypeReader, UnsupportedView,
+    preparation::native_type::NativeTypeProvision, LookupPreparation, TypeError, TypeReader,
+    UnsupportedView,
 };
 use crate::wire_id::WireGraph;
 
@@ -77,8 +77,9 @@ impl BarePackage<'_> {
         &self,
         types: &TypeReader<'_>,
         receiver: &CheckedNodeId,
-    ) -> Result<ValueType, BareSelectionFailure> {
-        node_value_type(types, receiver)
+    ) -> Result<Option<ValueType>, BareSelectionFailure> {
+        types
+            .process_receiver_type(receiver)
             .map_err(|error| self.clause_type_failure(types, receiver, error))
     }
 

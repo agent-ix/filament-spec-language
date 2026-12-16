@@ -1658,9 +1658,12 @@ impl BarePackage<'_> {
                 return Err(malformed());
             };
             // `self` is typed `Reference<T>`; its type projection names `T`.
-            let context_type = match &types {
-                Some(types) => self.prepared_clause_receiver(types, receiver)?,
-                None => self.protocol_parameter_type_in(receiver, &source_objects)?,
+            let context_type = match self.protocol_parameter_type_in(receiver, &source_objects) {
+                Err(original @ BareSelectionFailure::Unsupported(_)) => {
+                    let Some(types) = &types else { return Err(original) };
+                    self.prepared_clause_receiver(types, receiver)?.ok_or(original)?
+                }
+                original => original?,
             };
             let filament_exact::ValueType::Reference(context) = &context_type else {
                 return Err(malformed());

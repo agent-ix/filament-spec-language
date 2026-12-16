@@ -6207,6 +6207,27 @@ pub(crate) struct TypeReader<'a> {
 }
 
 impl TypeReader<'_> {
+    /// A direct state-clause receiver whose admitted reference names a process.
+    #[implements("FR-1039-AC-19", "FR-940-AC-77")]
+    pub(crate) fn process_receiver_type(
+        &self,
+        receiver: &CheckedNodeId,
+    ) -> Result<Option<ValueType>, TypeError> {
+        let native = self.native_preparation.ok_or(TypeError::Preparation)?;
+        let Some(receiver) = native.node(self.admitted, receiver)? else {
+            return Ok(None);
+        };
+        if native.kind(self.admitted, &receiver.semantic_type)?
+            != Some(CheckedNodeKind::CompositeType(CompositeTypeForm::Reference))
+        {
+            return Ok(None);
+        }
+        let reference = native.node(self.admitted, &receiver.semantic_type)?
+            .ok_or(TypeError::Unsupported)?;
+        self.process_identity(reference_type_target(&reference.body)?)
+            .map(|identity| identity.map(ValueType::Reference))
+    }
+
     /// The exact process identity admitted by the normalized model for this node.
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
     pub(crate) fn process_identity(
@@ -7178,12 +7199,7 @@ fn reference_node_type(
     ) {
         return Err(TypeError::Unsupported);
     }
-    let CheckedTerm::Aggregate { members, .. } = &reference.body else {
-        return Err(TypeError::Unsupported);
-    };
-    let [CheckedTerm::Reference { target }] = members.as_slice() else {
-        return Err(TypeError::Unsupported);
-    };
+    let target = reference_type_target(&reference.body)?;
     if let Some(filament_contract_model::SelectedExactIdentity::Object(identity)) =
         index.selected(target)
     {
@@ -7199,6 +7215,16 @@ fn reference_node_type(
             .ok_or(TypeError::Preparation);
     }
     index.process_identity(target)?.map(ValueType::Reference).ok_or(TypeError::Unsupported)
+}
+
+fn reference_type_target(body: &CheckedTerm) -> Result<&CheckedNodeId, TypeError> {
+    let CheckedTerm::Aggregate { members, .. } = body else {
+        return Err(TypeError::Unsupported);
+    };
+    let [target] = members.as_slice() else {
+        return Err(TypeError::Unsupported);
+    };
+    reference_target(target).ok_or(TypeError::Unsupported)
 }
 
 /// The admitted population node distinguishes no maximum from a zero maximum.

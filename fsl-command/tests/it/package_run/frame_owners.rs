@@ -14,6 +14,9 @@ use crate::config_version_spine::spine;
 #[path = "frame_owners/alias_controls.rs"]
 mod alias_controls;
 
+#[path = "frame_owners/process_controls.rs"]
+mod process_controls;
+
 #[path = "../../support/config_version_context.rs"]
 mod config_version_context;
 
