@@ -3623,11 +3623,11 @@ fn an_undefined_operation_guard_is_reported_at_its_contract_site() {
         );
         let record = &settled.records[0][0];
         assert!(matches!(
-            (record.value).native_value(),
+            record.value().native_value(),
             TerminalValue::Refuted
         ));
-        assert_eq!(record.basis, SettlementBasis::DecisiveCounterexample);
-        assert_eq!(record.undefined.as_ref(), Some(undefined));
+        assert_eq!(record.basis(), SettlementBasis::DecisiveCounterexample);
+        assert_eq!(record.undefined(), Some(undefined));
         evidence.push((stem.clone(), undefined.clone()));
     }
     assert_eq!(evidence[0], evidence[1]);
@@ -3807,7 +3807,7 @@ fn a_refused_terminal_predicate_opens_its_node_and_outranks_an_undefined_one() {
     };
     assert_eq!(undefined.state_key, three(&decided));
     assert!(matches!(
-        (settled.records[0][0].value).native_value(),
+        settled.records[0][0].value().native_value(),
         TerminalValue::Refuted
     ));
 
@@ -3936,13 +3936,13 @@ fn an_unknown_terminal_keeps_a_possible_witness_unchecked() {
         StateGraphOutcome::WitnessedUnchecked { .. }
     ));
     crate::state_graph::assert_terminal_fields(
-        &(settled.records[0][0].value),
+        settled.records[0][0].value(),
         &(TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
             sources: vec![WitnessSource::Explored],
         })),
         &mut graph_output_owner,
     );
-    assert_eq!(settled.records[0][0].basis, SettlementBasis::Unsettled);
+    assert_eq!(settled.records[0][0].basis(), SettlementBasis::Unsettled);
     let unknown = state_key_where(&world, &["c"], |state| {
         world.value(state, "c", "value") == 3
     });
@@ -3983,7 +3983,7 @@ fn an_unknown_terminal_refuses_a_no_witness_possible_item_as_undecided() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(settled.records[0][0].value),
+        settled.records[0][0].value(),
         &(TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::UndecidedSuccessor)),
         &mut graph_output_owner,
     );
@@ -4037,11 +4037,11 @@ fn an_intended_terminal_alias_settles_a_possible_item_with_undefined_sibling() {
             StateGraphOutcome::Witnessed { .. }
         ));
         assert!(matches!(
-            settled.records[0][0].value.native_value(),
+            settled.records[0][0].value().native_value(),
             TerminalValue::Proved { .. }
         ));
         assert_eq!(
-            settled.records[0][0].basis,
+            settled.records[0][0].basis(),
             SettlementBasis::DecisiveWitness
         );
     }
@@ -4079,11 +4079,11 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
         &mut graph_output_owner,
     );
     assert!(matches!(
-        (settled.records[0][0].value).native_value(),
+        settled.records[0][0].value().native_value(),
         TerminalValue::Refuted
     ));
     assert_eq!(
-        settled.records[0][0].basis,
+        settled.records[0][0].basis(),
         SettlementBasis::DecisiveCounterexample
     );
     assert_eq!(undefined.predicate, None);
@@ -4111,8 +4111,8 @@ fn undefined_terminal_aliases_refute_with_replayed_first_declaration() {
     );
     assert_eq!(world.value(&terminal_state, "v", "l"), 1);
     assert!(matches!(
-        settled.records[0][0].undefined,
-        Some(ref evidence) if evidence == undefined
+        settled.records[0][0].undefined(),
+        Some(evidence) if evidence == undefined
     ));
 }
 
@@ -4172,7 +4172,7 @@ fn a_boundary_state_of_the_selected_constraint_is_open_and_never_expanded() {
             })
         ));
         crate::state_graph::assert_terminal_fields(
-            &(settled.records[0][0].value),
+            settled.records[0][0].value(),
             &(fsl_replay::TerminalValue::Inconclusive(
                 fsl_replay::InconclusiveCause::ConstraintReached { boundary_states: 1 },
             )),

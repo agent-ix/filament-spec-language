@@ -570,7 +570,7 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     &mut graph_output_owner,
                 );
                 crate::state_graph::assert_terminal_fields(
-                    &(package_record.value),
+                    package_record.value(),
                     &(fsl_replay::TerminalValue::Inconclusive(
                         fsl_replay::InconclusiveCause::WellDefinednessUnchecked {
                             sources: vec![fsl_replay::WitnessSource::Explored],
@@ -578,24 +578,24 @@ fn terminal_state_graph_settlements_match_strict_package_claim_route() {
                     )),
                     &mut graph_output_owner,
                 );
-                assert_eq!(package_record.method, "explicit-state");
-                crate::state_graph::assert_optional_end_fields(
-                    &(package_record.end),
-                    &(Some(fsl_replay::RunEnd::Completed)),
+                assert_eq!(package_record.method(), "explicit-state");
+                crate::state_graph::assert_end_fields(
+                    package_record.end().expect("the completed native run has an end"),
+                    &fsl_replay::RunEnd::Completed,
                     &mut graph_output_owner,
                 );
                 assert_eq!(
-                    package_record.limits,
-                    [
+                    package_record.limits(),
+                    &[
                         (fsl_replay::ModelCheckLimit::MaxStates, 10_000_000),
                         (fsl_replay::ModelCheckLimit::MaxTransitions, 100_000_000),
                         (fsl_replay::ModelCheckLimit::MaxAutomatonStates, 1_048_576),
                     ]
                 );
-                assert_eq!(package_record.max_depth, None);
-                assert_eq!(package_record.seed, 0);
-                assert_eq!(package_record.witness_samples, 0);
-                assert_eq!(package_record.walks_stopped, 0);
+                assert_eq!(package_record.max_depth(), None);
+                assert_eq!(package_record.seed(), 0);
+                assert_eq!(package_record.witness_samples(), 0);
+                assert_eq!(package_record.walks_stopped(), 0);
                 let fsl_replay::StateGraphOutcome::WitnessedUnchecked { paths, end, open } =
                     &source
                 else {

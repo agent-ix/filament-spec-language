@@ -420,7 +420,7 @@ fn assert_rejected(record: &StateGraphRecord, rule: CertificateRule, at: StateKe
     let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
         rule: actual_rule,
         at: actual_locus,
-    }) = record.value.native_value()
+    }) = record.value().native_value()
     else {
         panic!("the native settlement must retain its certificate rejection");
     };
@@ -430,7 +430,7 @@ fn assert_rejected(record: &StateGraphRecord, rule: CertificateRule, at: StateKe
         &CertificateLocus::ModelKey(at),
     );
     assert_eq!(
-        (record.label, record.basis, record.execution, record.truth),
+        (record.label(), record.basis(), record.execution(), record.truth()),
         (
             ResultLabel::Inconclusive,
             SettlementBasis::Unsettled,
@@ -438,7 +438,7 @@ fn assert_rejected(record: &StateGraphRecord, rule: CertificateRule, at: StateKe
             Truth::Pending
         )
     );
-    assert_eq!(record.value.category(), Category::Inconclusive);
+    assert_eq!(record.value().category(), Category::Inconclusive);
 }
 
 /// FR-390/FR-391: the public state-graph pipeline runs the checker, sends its
@@ -475,7 +475,7 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
     assert_eq!(settled.records.len(), 1);
     assert_eq!(settled.records[0].len(), AB.len());
     assert!(settled.records[0].iter().all(|record| matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Proved {
             certification: Certification::Certified,
             ..
@@ -483,7 +483,7 @@ fn the_state_graph_pipeline_runs_and_settles_each_instance() {
     )));
     assert!(settled.records[0]
         .iter()
-        .all(|record| record.method == EXPLICIT_STATE));
+        .all(|record| record.method() == EXPLICIT_STATE));
 }
 
 #[test]
@@ -557,22 +557,22 @@ fn graph_settlement_binds_each_row_and_keeps_nondefault_native_limits() {
         )
         .expect("native denials settle without a competing authority");
         for (index, record) in settled.records[0].iter().enumerate() {
-            assert_eq!(record.limits, limits.used());
+            assert_eq!(record.limits(), &limits.used());
             let genuine = route == "genuine" || (route == "conflicting-limits" && index == 1);
             if genuine {
                 assert!(
-                    matches!(record.value.native_value(), TerminalValue::Proved { .. }),
+                    matches!(record.value().native_value(), TerminalValue::Proved { .. }),
                     "{route}/{index}: {:?}",
-                    record.value
+                    record.value()
                 );
             } else {
                 assert!(
-                    matches!(record.value.native_value(), TerminalValue::Inconclusive(_)),
+                    matches!(record.value().native_value(), TerminalValue::Inconclusive(_)),
                     "{route}/{index}: {:?}",
-                    record.value
+                    record.value()
                 );
-                assert_eq!(record.basis, SettlementBasis::Unsettled);
-                assert!(record.undefined.is_none());
+                assert_eq!(record.basis(), SettlementBasis::Unsettled);
+                assert!(record.undefined().is_none());
             }
         }
     }
@@ -780,7 +780,7 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
     let q = settle(true);
 
     crate::state_graph::assert_terminal_fields(
-        &(p.value),
+        p.value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -788,15 +788,15 @@ fn the_state_graph_request_constraint_reaches_instance_record_selection() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(q.value),
+        q.value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Uncertified,
         }),
         &mut graph_output_owner,
     );
-    assert!(!p.state_constraint, "p's request has no state constraint");
-    assert!(q.state_constraint, "q's request selects AllStates");
+    assert!(!p.state_constraint(), "p's request has no state constraint");
+    assert!(q.state_constraint(), "q's request selects AllStates");
     assert_eq!(
         combine_instance_records(&[p, q]),
         1,
@@ -1328,7 +1328,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         [vec!["a"], vec!["b", "c"]]
     );
     crate::state_graph::assert_terminal_fields(
-        &(symmetric_result.records[0][0].value),
+        symmetric_result.records[0][0].value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Reduced {
                 reductions: reductions.clone(),
@@ -1338,7 +1338,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         &mut graph_output_owner,
     );
     assert_eq!(
-        symmetric_result.records[0][0].basis,
+        symmetric_result.records[0][0].basis(),
         SettlementBasis::ClosedScope
     );
 
@@ -1355,7 +1355,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         StateGraphOutcome::Holds { .. }
     ));
     crate::state_graph::assert_terminal_fields(
-        &(exhaustive.records[0][0].value),
+        exhaustive.records[0][0].value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Exhaustive,
             certification: Certification::Certified,
@@ -1420,7 +1420,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         }]
     );
     crate::state_graph::assert_terminal_fields(
-        &(por_result.records[0][0].value),
+        por_result.records[0][0].value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Reduced {
                 reductions: reductions.clone(),
@@ -1429,7 +1429,7 @@ fn engine_reduced_outcomes_settle_and_replay_their_evidence() {
         }),
         &mut graph_output_owner,
     );
-    assert_eq!(por_result.records[0][0].basis, SettlementBasis::ClosedScope);
+    assert_eq!(por_result.records[0][0].basis(), SettlementBasis::ClosedScope);
 }
 
 /// FR-167-AC-4 and FR-169-AC-9: the public check-and-settle pipeline returns
@@ -1452,7 +1452,7 @@ fn the_pipeline_settles_non_preserving_reduction_before_expansion() {
         .expect("the request is settled");
     assert!(settled.run.graph.nodes.is_empty());
     assert!(matches!(
-        settled.records[0][0].value.native_value(),
+        settled.records[0][0].value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::StateGraphReductionNotPreserving {
             reduction: fsl_foundation::ReductionKind::PartialOrder,
             form: fsl_replay::StateGraphPropertyForm::UniquePath,
@@ -1510,7 +1510,7 @@ fn accepted_certificates_settle_proved_certified() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Witness {
                 sources: sampled.clone(),
@@ -1520,7 +1520,7 @@ fn accepted_certificates_settle_proved_certified() {
         &mut graph_output_owner,
     );
     assert_eq!(
-        (record.label, record.basis, record.execution, record.truth),
+        (record.label(), record.basis(), record.execution(), record.truth()),
         (
             ResultLabel::Proved,
             SettlementBasis::DecisiveWitness,
@@ -1528,11 +1528,11 @@ fn accepted_certificates_settle_proved_certified() {
             Truth::Satisfied
         )
     );
-    assert_eq!(record.value.category(), Category::Success);
+    assert_eq!(record.value().category(), Category::Success);
     let WitnessSource::Sampled(provenance) = &sampled[0] else {
         panic!("sampled: {sampled:?}");
     };
-    let TerminalValue::Proved { basis, .. } = record.value.native_value() else {
+    let TerminalValue::Proved { basis, .. } = record.value().native_value() else {
         panic!("proved");
     };
     assert_eq!(
@@ -1546,12 +1546,12 @@ fn accepted_certificates_settle_proved_certified() {
             }],
         })
     );
-    assert_eq!(record.method, EXPLICIT_STATE);
+    assert_eq!(record.method(), EXPLICIT_STATE);
     assert_eq!(
-        (record.seed, record.witness_samples, record.max_depth),
+        (record.seed(), record.witness_samples(), record.max_depth()),
         (DEFAULT_WITNESS_SEED, limits.witness_samples, None)
     );
-    assert_eq!(record.limits, limits.used());
+    assert_eq!(record.limits(), &limits.used());
 
     let exhaustive = TerminalValue::Proved {
         basis: ProofBasis::Exhaustive,
@@ -1571,12 +1571,12 @@ fn accepted_certificates_settle_proved_certified() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(exhaustive),
         &mut graph_output_owner,
     );
     assert_eq!(
-        (record.label, record.basis),
+        (record.label(), record.basis()),
         (ResultLabel::Proved, SettlementBasis::ClosedScope)
     );
 
@@ -1594,11 +1594,11 @@ fn accepted_certificates_settle_proved_certified() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(exhaustive),
         &mut graph_output_owner,
     );
-    assert_eq!(record.basis, SettlementBasis::ClosedScope);
+    assert_eq!(record.basis(), SettlementBasis::ClosedScope);
 }
 
 /// FR-169-AC-9: a reduced state-graph proof keeps its reduction provenance
@@ -1641,14 +1641,14 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
     );
 
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Reduced { reductions },
             certification: Certification::Uncertified,
         }),
         &mut graph_output_owner,
     );
-    assert_eq!(record.basis, SettlementBasis::ClosedScope);
+    assert_eq!(record.basis(), SettlementBasis::ClosedScope);
 
     let (mut terminal, record) = fsl_replay::TerminalRecord::of_state_graph(
         fsl_foundation::RequestIndex::new(3),
@@ -1668,9 +1668,9 @@ fn a_reduced_holds_outcome_settles_uncertified_with_its_reductions() {
     let accounting = &wire["accounting"];
     assert_eq!(accounting["method"], "exploration");
     assert!(accounting.get("max_depth").is_none());
-    assert_eq!(accounting["seed"], record.seed.to_string());
-    assert_eq!(accounting["witness_samples"], record.witness_samples);
-    for (limit, value) in record.limits {
+    assert_eq!(accounting["seed"], record.seed().to_string());
+    assert_eq!(accounting["witness_samples"], record.witness_samples());
+    for &(limit, value) in record.limits() {
         assert_eq!(accounting["limits"][limit.as_str()], value);
     }
 }
@@ -1708,7 +1708,7 @@ fn a_non_preserving_state_graph_reduction_settles_with_its_form() {
     );
 
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Inconclusive(InconclusiveCause::StateGraphReductionNotPreserving {
             reduction: fsl_foundation::ReductionKind::Symmetry,
             form: fsl_replay::StateGraphPropertyForm::UniquePath,
@@ -1792,7 +1792,7 @@ fn altered_rank_certificates_never_settle_proved() {
     limits.limits.max_states = 2;
     let stopped = settled(stopped_candidate, limits);
     crate::state_graph::assert_terminal_fields(
-        &(stopped.value),
+        stopped.value(),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 2,
@@ -1802,10 +1802,10 @@ fn altered_rank_certificates_never_settle_proved() {
     );
     assert_eq!(
         (
-            stopped.label,
-            stopped.basis,
-            stopped.execution,
-            stopped.truth
+            stopped.label(),
+            stopped.basis(),
+            stopped.execution(),
+            stopped.truth()
         ),
         (
             ResultLabel::Failed,
@@ -1814,8 +1814,8 @@ fn altered_rank_certificates_never_settle_proved() {
             Truth::Unavailable
         )
     );
-    assert_eq!(stopped.value.category(), Category::Incomplete);
-    let reached = stopped.limit_reached.expect("the record names its limit");
+    assert_eq!(stopped.value().category(), Category::Incomplete);
+    let reached = stopped.limit_reached().expect("the record names its limit");
     assert_eq!(
         (reached.limit.setting(), reached.value),
         ("model_check.max_states", 2)
@@ -2059,12 +2059,12 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Inconclusive(InconclusiveCause::WellDefinednessUnchecked { sources })),
         &mut graph_output_owner,
     );
     assert_eq!(
-        (record.label, record.basis, record.execution, record.truth),
+        (record.label(), record.basis(), record.execution(), record.truth()),
         (
             ResultLabel::Inconclusive,
             SettlementBasis::Unsettled,
@@ -2072,8 +2072,8 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
             Truth::Pending
         )
     );
-    assert_eq!(record.limit_reached, Some(reached));
-    match record.end.as_ref() {
+    assert_eq!(record.limit_reached(), Some(reached));
+    match record.end() {
         Some(actual) => crate::state_graph::assert_end_fields(
             actual,
             &RunEnd::Stopped {
@@ -2105,7 +2105,7 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 2,
@@ -2114,20 +2114,20 @@ fn a_stopped_run_with_witnesses_settles_well_definedness_unchecked() {
         &mut graph_output_owner,
     );
     assert_eq!(
-        (record.label, record.execution),
+        (record.label(), record.execution()),
         (ResultLabel::Failed, Execution::ResourceIncomplete)
     );
-    assert_eq!(record.limit_reached, Some(reached));
+    assert_eq!(record.limit_reached(), Some(reached));
 }
 
 /// Assert `record` settles `refuted` on `basis`, category violation.
 fn assert_refuted(record: &StateGraphRecord, basis: SettlementBasis) {
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         TerminalValue::Refuted
-    ), "{:?}", record.value);
+    ), "{:?}", record.value());
     assert_eq!(
-        (record.label, record.basis, record.execution, record.truth),
+        (record.label(), record.basis(), record.execution(), record.truth()),
         (
             ResultLabel::Refuted,
             basis,
@@ -2135,7 +2135,7 @@ fn assert_refuted(record: &StateGraphRecord, basis: SettlementBasis) {
             Truth::Violated
         )
     );
-    assert_eq!(record.value.category(), Category::Violation);
+    assert_eq!(record.value().category(), Category::Violation);
 }
 
 /// FR-169-AC-1, AC-2: `ReachesTwo` with `witness_samples` 0 settles
@@ -2166,7 +2166,7 @@ fn an_explored_witness_proves_and_a_replayed_trap_refutes() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Proved {
             basis: ProofBasis::Witness {
                 sources: vec![WitnessSource::Explored],
@@ -2175,9 +2175,9 @@ fn an_explored_witness_proves_and_a_replayed_trap_refutes() {
         }),
         &mut graph_output_owner,
     );
-    assert_eq!(record.basis, SettlementBasis::DecisiveWitness);
-    assert_eq!(record.value.category(), Category::Success);
-    assert_eq!((record.witness_samples, record.walks_stopped), (0, 0));
+    assert_eq!(record.basis(), SettlementBasis::DecisiveWitness);
+    assert_eq!(record.value().category(), Category::Success);
+    assert_eq!((record.witness_samples(), record.walks_stopped()), (0, 0));
 
     let mut result = run(
         world.request(AB, vec![world.item("ReachesThree")], no_samples()),
@@ -2312,12 +2312,12 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(bound.value),
+        bound.value(),
         &(TerminalValue::Inconclusive(InconclusiveCause::BoundReached { depth: 3 })),
         &mut graph_output_owner,
     );
     assert_eq!(
-        (bound.label, bound.basis, bound.execution, bound.truth),
+        (bound.label(), bound.basis(), bound.execution(), bound.truth()),
         (
             ResultLabel::Inconclusive,
             SettlementBasis::Unsettled,
@@ -2325,8 +2325,8 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
             Truth::Pending
         )
     );
-    assert_eq!((bound.max_depth, bound.limit_reached), (Some(3), None));
-    assert_eq!(bound.limits, no_samples().used());
+    assert_eq!((bound.max_depth(), bound.limit_reached()), (Some(3), None));
+    assert_eq!(bound.limits(), &no_samples().used());
 
     let world = config_world(REACHES_TWO, &[(0, 0)]);
     let mut limits = no_samples();
@@ -2344,7 +2344,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(stopped.value),
+        stopped.value(),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::MaxStates,
             value: 2,
@@ -2353,7 +2353,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         &mut graph_output_owner,
     );
     assert_eq!(
-        stopped.limit_reached.map(|reached| reached.limit.setting()),
+        stopped.limit_reached().map(|reached| reached.limit.setting()),
         Some("model_check.max_states")
     );
 
@@ -2377,7 +2377,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         undecided.outcome
     );
     crate::state_graph::assert_terminal_fields(
-        &(settle(
+        settle(
             &guarded,
             &["a"],
             "ReachesThree",
@@ -2385,7 +2385,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
             no_samples(),
             &mut graph_output_owner,
         )
-        .value),
+        .value(),
         &(TerminalValue::Inconclusive(InconclusiveCause::UndecidedSuccessor)),
         &mut graph_output_owner,
     );
@@ -2406,7 +2406,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(settle(
+        settle(
             &empty,
             AB,
             "ReachesTwo",
@@ -2414,7 +2414,7 @@ fn horizon_limit_undecided_and_empty_runs_settle_their_rows() {
             no_samples(),
             &mut graph_output_owner,
         )
-        .value),
+        .value(),
         &(TerminalValue::Inconclusive(InconclusiveCause::NoInitialState)),
         &mut graph_output_owner,
     );
@@ -2464,7 +2464,7 @@ fn a_boundary_open_cause_settles_constraint_reached_after_an_undecided_one() {
             no_samples(),
             &mut graph_output_owner,
         );
-        match (expected_boundary_states, record.value.native_value()) {
+        match (expected_boundary_states, record.value().native_value()) {
             (
                 Some(expected),
                 TerminalValue::Inconclusive(InconclusiveCause::ConstraintReached {
@@ -2475,7 +2475,7 @@ fn a_boundary_open_cause_settles_constraint_reached_after_an_undecided_one() {
             _ => panic!("the original boundary/undecided precedence must be retained: {open:?}"),
         }
         assert_eq!(
-            (record.label, record.basis),
+            (record.label(), record.basis()),
             (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
         );
     }
@@ -2575,7 +2575,7 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
     let TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(DisagreementCause::Verdicts {
         proved,
         replayed,
-    })) = record.value.native_value()
+    })) = record.value().native_value()
     else {
         panic!("the original replay verdict disagreement must remain typed");
     };
@@ -2587,7 +2587,7 @@ fn a_candidate_with_the_wrong_witness_target_never_settles_decisively() {
         *replayed,
         ReplayResultVerdict::from_category(Category::Violation)
     );
-    assert_eq!(record.label, ResultLabel::Inconclusive);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
 }
 
 /// FR-169-AC-16 (TC-594): a claim with no FR-125 instances gets one
@@ -2630,19 +2630,19 @@ fn a_claim_with_no_instances_settles_no_instance_without_exploration() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Inconclusive(InconclusiveCause::NoInstance)),
         &mut graph_output_owner,
     );
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(record.truth, Truth::Pending);
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
-    assert_eq!(record.execution, Execution::Completed);
-    assert_eq!(record.limit_reached, None);
-    assert_eq!(record.value.category(), Category::Inconclusive);
-    assert_eq!(record.method, EXPLICIT_STATE);
-    assert_eq!(record.seed, DEFAULT_WITNESS_SEED);
-    assert_eq!(record.walks_stopped, 0);
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert_eq!(record.truth(), Truth::Pending);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
+    assert_eq!(record.execution(), Execution::Completed);
+    assert_eq!(record.limit_reached(), None);
+    assert_eq!(record.value().category(), Category::Inconclusive);
+    assert_eq!(record.method(), EXPLICIT_STATE);
+    assert_eq!(record.seed(), DEFAULT_WITNESS_SEED);
+    assert_eq!(record.walks_stopped(), 0);
 }
 
 /// FR-169-AC-14 (TC-1197): a malformed closure certificate settles
@@ -2681,9 +2681,9 @@ fn a_malformed_state_graph_certificate_settles_inconclusive() {
         no_samples(),
         &mut graph_output_owner,
     );
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
-    assert!(matches!(record.value.native_value(),
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
+    assert!(matches!(record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::Malformed,
             at,
@@ -2727,9 +2727,9 @@ fn a_certificate_with_the_other_forms_list_settles_inconclusive() {
         no_samples(),
         &mut graph_output_owner,
     );
-    assert_eq!(record.label, ResultLabel::Inconclusive);
-    assert_eq!(record.basis, SettlementBasis::Unsettled);
-    assert!(matches!(record.value.native_value(),
+    assert_eq!(record.label(), ResultLabel::Inconclusive);
+    assert_eq!(record.basis(), SettlementBasis::Unsettled);
+    assert!(matches!(record.value().native_value(),
         TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected {
             rule: CertificateRule::Malformed,
             at,
@@ -2801,18 +2801,26 @@ fn each_malformed_certificate_variant_settles_before_replay() {
         );
         let (form, written) = written_locus(&locus);
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-            record.value.native_value()
+            record.value().native_value()
         else {
             panic!("the original rejection must retain its typed rule and locus");
         };
         assert_eq!(*rule, CertificateRule::Malformed);
         crate::state_graph::assert_graph_locus_fields(at.as_locus(), &locus);
         assert_eq!(
-            (record.label, record.basis),
+            (record.label(), record.basis()),
             (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
         );
         assert_written_rejection(
-            record.value,
+            record
+                .retain_terminal(
+                    RequestIndex::new(0),
+                    fsl_foundation::BackendId::new("en-1"),
+                    &mut graph_output_owner,
+                )
+                .expect("the original owner retains the actual rejection")
+                .0
+                .into_value(),
             "malformed",
             form,
             &written,
@@ -2845,7 +2853,15 @@ fn each_malformed_certificate_variant_settles_before_replay() {
     );
     assert_rejected(&record, CertificateRule::Malformed, expected_count_locus);
     assert_written_rejection(
-        record.value,
+        record
+            .retain_terminal(
+                RequestIndex::new(0),
+                fsl_foundation::BackendId::new("en-1"),
+                &mut graph_output_owner,
+            )
+            .expect("the original owner retains the actual rejection")
+            .0
+            .into_value(),
         "malformed",
         "StateLocus",
         &expected_count_wire,
@@ -2909,14 +2925,14 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
             &mut graph_output_owner,
         );
         let TerminalValue::Inconclusive(InconclusiveCause::CertificateRejected { rule, at }) =
-            record.value.native_value()
+            record.value().native_value()
         else {
             panic!("the original rejection must retain its typed rule and locus");
         };
         assert_eq!(*rule, CertificateRule::Malformed);
         crate::state_graph::assert_graph_locus_fields(at.as_locus(), &locus);
         assert_eq!(
-            (record.label, record.basis),
+            (record.label(), record.basis()),
             (ResultLabel::Inconclusive, SettlementBasis::Unsettled)
         );
     }
@@ -2928,9 +2944,9 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
         no_samples(),
         &mut graph_output_owner,
     );
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(record.label(), ResultLabel::Proved);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Proved {
             certification: Certification::Certified,
             ..
@@ -2969,9 +2985,9 @@ fn wrong_form_list_variants_settle_rejected_and_empty_lists_settle_proved() {
         no_samples(),
         &mut graph_output_owner,
     );
-    assert_eq!(record.label, ResultLabel::Proved);
+    assert_eq!(record.label(), ResultLabel::Proved);
     assert!(matches!(
-        record.value.native_value(),
+        record.value().native_value(),
         TerminalValue::Proved {
             certification: Certification::Certified,
             ..
@@ -3006,7 +3022,7 @@ fn an_undefined_target_settles_refuted_with_its_site() {
         &mut graph_output_owner,
     );
     assert_refuted(&record, SettlementBasis::DecisiveCounterexample);
-    let undefined = record.undefined.expect("the record names the site");
+    let undefined = record.undefined().expect("the record names the site");
     assert_eq!(undefined.state_key.clone(), config(&world, 2, 0));
     assert_eq!(
         undefined.cause,
@@ -3045,7 +3061,7 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
         &mut graph_output_owner,
     );
     assert_refuted(&record, SettlementBasis::DecisiveCounterexample);
-    assert!(record.undefined.is_some());
+    assert!(record.undefined().is_some());
 
     let mut result = run(
         world.request(AB, vec![world.item("ReachesTwo")], limits),
@@ -3062,14 +3078,14 @@ fn a_sampled_witness_never_hides_an_undefined_refutation() {
     let TerminalValue::Proved {
         basis: ProofBasis::Witness { sources },
         certification: Certification::Certified,
-    } = record.value.native_value()
+    } = record.value().native_value()
     else {
-        panic!("proved: {:?}", record.value);
+        panic!("proved: {:?}", record.value());
     };
     assert!(matches!(sources[..], [WitnessSource::Sampled(_)]));
-    assert_eq!(record.basis, SettlementBasis::DecisiveWitness);
-    assert_eq!(record.method, EXPLICIT_STATE);
-    assert!(record.end.is_none());
+    assert_eq!(record.basis(), SettlementBasis::DecisiveWitness);
+    assert_eq!(record.method(), EXPLICIT_STATE);
+    assert!(record.end().is_none());
 }
 
 /// FR-168's one witness per initial state, guarded by the map: a
@@ -3108,7 +3124,7 @@ fn a_witnessed_outcome_missing_a_witness_never_settles_proved() {
         &mut graph_output_owner,
     );
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         TerminalValue::Failed
     ));
 }
@@ -3163,7 +3179,7 @@ fn a_claim_the_request_package_does_not_hold_settles_failed() {
     })
     .expect("the fixture native construction succeeds");
     assert!(matches!(
-        (record.value).native_value(),
+        record.value().native_value(),
         TerminalValue::Failed
     ));
 }
@@ -3201,9 +3217,9 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
         &mut graph_output_owner,
     );
     assert!(
-        matches!(proved.value.native_value(), TerminalValue::Proved { .. }),
+        matches!(proved.value().native_value(), TerminalValue::Proved { .. }),
         "the same request proves when it is not cancelled: {:?}",
-        proved.value
+        proved.value()
     );
 
     let mut cancelled = Settling::of(no_samples());
@@ -3217,13 +3233,13 @@ fn a_cancelled_request_settles_incomplete_before_any_replay() {
         &mut graph_output_owner,
     );
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::Cancelled {
             source: CancelCause::Requested,
         })),
         &mut graph_output_owner,
     );
-    assert_eq!(record.execution, Execution::ResourceIncomplete);
+    assert_eq!(record.execution(), Execution::ResourceIncomplete);
 }
 
 /// Replace the evidence of the instance at `key` with a witness whose path
@@ -3308,18 +3324,18 @@ fn a_confirmed_refutation_decides_over_a_disagreeing_replay_in_either_order() {
                 .expect("a key")
                 .to_owned()
         });
-        (report.record.value, decided)
+        (report.record, decided)
     };
     for (altered, other) in [(alter_a as AlterEvidence, "62"), (alter_b, "61")] {
         let (value, decided) = item((3, 3), altered);
-        assert!(matches!(value.native_value(), TerminalValue::Refuted), "{value:?}");
+        assert!(matches!(value.value().native_value(), TerminalValue::Refuted), "{value:?}");
         assert_eq!(decided, Some(other.to_owned()));
     }
     for (starts, altered) in [((3, 0), alter_a as AlterEvidence), ((0, 3), alter_b)] {
         let (value, decided) = item(starts, altered);
         assert!(
             matches!(
-                value.native_value(),
+                value.value().native_value(),
                 TerminalValue::Inconclusive(InconclusiveCause::ReplayRefused(Code::StaleDependency))
             ),
             "{starts:?}: {value:?}"
@@ -3414,12 +3430,12 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         .expect("the fixture native construction succeeds")
     };
     assert!(!matches!(
-        (settle_under(size).value).native_value(),
+        settle_under(size).value().native_value(),
         TerminalValue::Failed
     ));
     let record = settle_under(size - 1);
     crate::state_graph::assert_terminal_fields(
-        &(record.value),
+        record.value(),
         &(TerminalValue::Incomplete(IncompleteCause::LimitReached {
             limit: ModelCheckLimit::I2InputBytes,
             value: (size - 1) as u64,
@@ -3428,7 +3444,7 @@ fn a_state_graph_claim_root_read_one_under_i2_input_bytes_names_the_setting() {
         &mut graph_output_owner,
     );
     assert_eq!(
-        record.limit_reached,
+        record.limit_reached(),
         Some(ReachedLimit {
             limit: ModelCheckLimit::I2InputBytes,
             value: (size - 1) as u64,
