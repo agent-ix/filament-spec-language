@@ -141,6 +141,26 @@ fn an_explicit_work_bound_stops_the_open_upper_rover_producer() {
     }
 }
 
+#[trace("FR-239-AC-9", "FR-255-AC-49")]
+#[test]
+fn the_rover_work_bound_cannot_be_stated_twice() {
+    let ws = Workspace::new("open-upper-rover-duplicate-work");
+    rover(&ws);
+    let source = request_members(Some(json!([{
+        "claim": "MovesAfter200ms",
+        "temporal": {"limits": {"max_check_work": 4}}
+    }])));
+    let (package, _) = package_selection(&ws, &source);
+    let setting = Setting::ZoneCheckMaxCheckWork;
+    for selection in [source, package] {
+        let run = analyze_under(&request(&ws, selection), &[(setting, 5)]);
+        let document = run.document().to_string();
+        assert_eq!(run.exit, 20, "{document}");
+        assert!(document.contains("items[0]"), "{document}");
+        assert!(document.contains(setting.name()), "{document}");
+    }
+}
+
 /// An expired request cannot certify or replay either open-upper claim.
 #[trace("FR-620-AC-6", "FR-239-AC-9")]
 #[test]
@@ -180,7 +200,7 @@ fn the_checker_validates_the_observer_bound() {
         certificate.lu_bounds.lower.last(),
         Some(&Some(certificate.scale.clone()))
     );
-    let check = |certificate| {
+    let check = |certificate: &crate::zone_search::Certificate| {
         crate::zone_search::check(&world, certificate, CertificateCheckLimits::default())
             .expect("the core checked the proof")
     };
