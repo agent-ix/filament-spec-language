@@ -10,7 +10,9 @@
 use filament_exact::{ObjectReference, Value};
 use fsl_engine_plan::plan_search::{ObjectiveEvaluation, StepTotal};
 use fsl_engine_plan::plan_source::{PlanOperations, PlanPrefix};
-use fsl_eval::simulation::model::{Action, Draw, ScheduledIdentity, SharedClauseOutcome};
+use fsl_eval::simulation::model::{
+    Action, Draw, NativeCandidateError, ScheduledIdentity, SharedClauseOutcome,
+};
 use fsl_replay::plan_certificate::{
     PlanRules, PlanStep, PlanView, RetainedPlanSemanticIncomplete, RuleStop,
 };
@@ -366,6 +368,8 @@ fn checker_stop_cause(
 
     match stop {
         Stop::NativeFailure(failure) => PlanStopCause::NativeFailure(Box::new(match *failure {
+            Failure::PackageInput(original) => PlanSearchError::PackageInput(original),
+            Failure::PackagePolicy(original) => PlanSearchError::PackagePolicy(original),
             Failure::NativePolicy(fsl_eval::automaton::PolicyStateError::Accounting(original)) => {
                 return PlanStopCause::MeterIncomplete(original);
             }
@@ -833,6 +837,12 @@ fn search_source_for_populations<R: PlanRules>(
     request: PlanSearchRequest<'_>,
 ) -> Result<PlanResult<PlanStep, RuleStop, RetainedPlanSemanticIncomplete>, PlanSearchError<RuleStop>>
 {
+    let selection = fsl_replay::SourcePlanSelection::new(
+        &world.package,
+        &world.package.checker_record().syntheses()[0],
+        &policies,
+    )
+    .expect("the original source checker selection");
     let mut checker = CheckedPackagePlanCertificateChecker::new(
         fsl_replay::checked_subject(
             &world
@@ -841,8 +851,7 @@ fn search_source_for_populations<R: PlanRules>(
             Vec::new(),
         )
         .expect("the checked plan subject"),
-        &world.package.checker_record().syntheses()[0],
-        policies,
+        fsl_replay::PlanCertificateSelection::Source(selection),
         checker_stop_cause,
         fsl_replay::check_plan_certificate,
     );
@@ -2857,6 +2866,9 @@ fn finite_argument_retention_denies_the_exact_named_occurrence_bound() {
             },
         )
         .expect_err("a six-occurrence budget cannot retain the seven-occurrence outcome");
+    let NativeCandidateError::Expansion(stop) = stop else {
+        panic!("expected the original expansion stop: {stop:?}");
+    };
     assert_eq!((began, completed), (1, 0));
     assert_eq!(
         stop.limit,
@@ -3808,7 +3820,6 @@ fn lambda_objective_world_for_domain(
 #[test]
 #[trace("FR-1012-AC-19", "FR-755-AC-2")]
 fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
-    use fsl_analyze::plan_adapter::{search_plan, PlanAdapterError, PlanAdapterInput};
     use fsl_replay::plan_certificate::CheckedPlanReader;
     let world = lambda_objective_world("", "");
     let foreign = lambda_objective_world("", "");
@@ -3831,31 +3842,22 @@ fn plan_expression_owner_fault_keeps_its_native_cause_through_search() {
             })
             .expect("the same goal has a native Boolean under its actual owner"));
     }
-    let subject = world.subject(&["c"], UNLIMITED);
-    let mut checker = CheckedPackagePlanCertificateChecker::new(
-        fsl_replay::checked_subject(&subject.simulation, Vec::new())
-            .expect("the original checker subject"),
-        synthesis,
-        vec![],
-        checker_stop_cause,
-        fsl_replay::check_plan_certificate,
-    );
+    let mut rules =
+        CheckedPlanReader::new(&foreign.package, synthesis, &system, vec![], UNLIMITED)
+            .expect("the native reader reaches original expression evaluation");
     let cancel = Cancel::new();
-    let result = search_plan(
-        PlanAdapterInput::new(
-            &foreign.package,
-            synthesis,
-            &system,
-            vec![],
-            PlanLengths::new(0, 3).unwrap(),
-            UNLIMITED,
-            PlanSearchLimits::default(),
-            &cancel,
-            None,
-        ),
-        &mut checker,
+    let result = search_source(
+        &world,
+        &system,
+        &mut rules,
+        PlanSearchRequest {
+            lengths: PlanLengths::new(0, 3).unwrap(),
+            limits: PlanSearchLimits::default(),
+            cancel: &cancel,
+            fault: None,
+        },
     );
-    let Err(PlanAdapterError::Search(PlanSearchError::Fault(fault))) = result else {
+    let Err(PlanSearchError::Fault(fault)) = result else {
         panic!("a foreign original owner is a native contract fault, never a cancellation or plan result");
     };
     assert_eq!(fault.stage(), "plan-terms");
@@ -4857,6 +4859,9 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
             &mut |_| Control::Continue,
         )
         .unwrap_err();
+    let NativeCandidateError::Expansion(stopped) = stopped else {
+        panic!("expected the original expansion stop: {stopped:?}");
+    };
     assert_eq!(
         stopped.limit,
         Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
@@ -4878,6 +4883,9 @@ fn imported_operation_contracts_enforce_preconditions_and_exact_poststates() {
                 &mut |_| Control::Continue,
             )
             .unwrap_err();
+        let NativeCandidateError::Expansion(stopped) = stopped else {
+            panic!("expected the original cancellation stop: {stopped:?}");
+        };
         assert_eq!(
             stopped.limit,
             Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(
