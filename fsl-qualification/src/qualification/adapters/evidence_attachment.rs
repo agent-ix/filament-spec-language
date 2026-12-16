@@ -380,5 +380,6 @@ mod tests {
         assert_eq!(denial.cause, Some("output-bytes-exceeded"), "{denial:?}");
         assert_eq!(denial.pointer, "attachment.json");
         assert!(denial.message.starts_with("attachment comparison output:"));
+        println!("{}", denial.message);
     }
 }
