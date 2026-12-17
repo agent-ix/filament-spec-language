@@ -22,6 +22,7 @@ use fsl_foundation::{
 use fsl_package::CheckedPackage;
 use fsl_package_base::Emission;
 use fsl_semantics::check::{RequirementRecord, SemanticNode};
+use ix_trace_rs::implements;
 use query::OmittedEntry;
 
 extern crate alloc;
@@ -345,8 +346,26 @@ pub(crate) fn node_view<'a>(
     budget: &mut EntryBudget,
     cancel: &Cancel,
 ) -> Result<NodeView<'a>, StageFailure<InspectCause>> {
+    node_view_with_source_map(
+        package,
+        emission,
+        Emission::source_map(emission),
+        selector,
+        budget,
+        cancel,
+    )
+}
+
+#[implements("FR-297-AC-5")]
+fn node_view_with_source_map<'a>(
+    package: &'a CheckedPackage,
+    emission: &'a Emission,
+    source_map: &'a fsl_foundation::source::provenance::PackageSourceMap,
+    selector: &NodeSelector,
+    budget: &mut EntryBudget,
+    cancel: &Cancel,
+) -> Result<NodeView<'a>, StageFailure<InspectCause>> {
     check_cancel(cancel)?;
-    let source_map = Emission::source_map(emission);
     let graph = package.checker_record();
     let (node_key, selected_occurrence) = match selector {
         NodeSelector::Node(key) => (key, None),
@@ -535,8 +554,8 @@ fn id_names_key(id: &CheckedNodeId, key: &NodeKey) -> bool {
 #[cfg(test)]
 pub(crate) mod tests {
     use super::{
-        inspect_node, inspect_outcome, inspect_package, EntryBudget, InspectCause, InspectLimits,
-        NodeSelector, View,
+        inspect_node, inspect_outcome, inspect_package, node_view_with_source_map, EntryBudget,
+        InspectCause, InspectLimits, NodeSelector, View,
     };
     use filament_exact::{Cancel, CancelCause, Location, NodeKey, Origin, Role};
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -656,7 +675,7 @@ pub(crate) mod tests {
         ));
     }
 
-    #[trace("TC-782", "FR-297-AC-2")]
+    #[trace("TC-782", "FR-297-AC-2", "FR-297-AC-5")]
     #[test]
     fn node_view_uses_checked_identity_and_unknown_node_refusal_is_typed() {
         let (package, emission) = emitted_spine_package();
@@ -753,7 +772,101 @@ pub(crate) mod tests {
         ));
     }
 
-    #[trace("TC-782", "FR-297-AC-6")]
+    /// FR-297-AC-5: selecting a node preserves all its mapped occurrences;
+    /// selecting one occurrence returns only its regions in source-map order.
+    #[trace("TC-782", "FR-297-AC-5")]
+    #[test]
+    fn node_and_occurrence_selections_preserve_mapped_regions() {
+        let (package, emission) = emitted_spine_package();
+        let graph = package.checker_record().semantic_graph();
+        let node_key = graph
+            .nodes()
+            .find(|node| {
+                node.declaration()
+                    .is_some_and(|name| name.last().is_some_and(|part| part.as_str() == "seven"))
+            })
+            .expect("fixture declares seven")
+            .key();
+        let raw =
+            fsl_foundation::source::provenance::RawSourceRef::new("tests", "multi-region").unwrap();
+        let region = |start, end| {
+            fsl_foundation::source::provenance::SourceRegion::new(raw.clone(), start, end).unwrap()
+        };
+        let repeated = region(1, 4);
+        let first = filament_semantic_value::provenance::OccurrenceKey::new(
+            node_key.clone(),
+            Origin::new(Role::new("primary"), 0),
+        );
+        let second = filament_semantic_value::provenance::OccurrenceKey::new(
+            node_key.clone(),
+            Origin::new(Role::new("secondary"), 1),
+        );
+        let expected_regions = [repeated.clone(), repeated.clone()];
+        let second_regions = [region(6, 10)];
+        let source_map = fsl_foundation::source::provenance::PackageSourceMap::from_entries([
+            (first.clone(), expected_regions.to_vec()),
+            (second.clone(), second_regions.to_vec()),
+        ])
+        .expect("the synthetic source map has distinct occurrences");
+
+        let mut budget = EntryBudget::new(InspectLimits::default());
+        let all = node_view_with_source_map(
+            &package,
+            &emission,
+            &source_map,
+            &NodeSelector::Node(node_key.clone()),
+            &mut budget,
+            &Cancel::new(),
+        )
+        .expect("node selection is inspectable");
+        assert_eq!(all.occurrences.len(), 2);
+        assert_eq!(all.occurrences[0].key, first);
+        assert_eq!(all.occurrences[0].regions, expected_regions.as_slice());
+        assert_eq!(all.occurrences[1].key, second);
+        assert_eq!(all.occurrences[1].regions, second_regions.as_slice());
+
+        let mut budget = EntryBudget::new(InspectLimits::default());
+        let one = node_view_with_source_map(
+            &package,
+            &emission,
+            &source_map,
+            &NodeSelector::Occurrence(first.clone()),
+            &mut budget,
+            &Cancel::new(),
+        )
+        .expect("occurrence selection is inspectable");
+        assert_eq!(one.occurrences.len(), 1);
+        assert_eq!(one.occurrences[0].key, first);
+        assert_eq!(one.occurrences[0].regions, expected_regions.as_slice());
+
+        for absent in [
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                node_key.clone(),
+                Origin::new(Role::new("missing-role"), 0),
+            ),
+            filament_semantic_value::provenance::OccurrenceKey::new(
+                node_key.clone(),
+                Origin::new(Role::new("primary"), u64::MAX),
+            ),
+        ] {
+            let mut budget = EntryBudget::new(InspectLimits::default());
+            assert!(matches!(
+                node_view_with_source_map(
+                    &package,
+                    &emission,
+                    &source_map,
+                    &NodeSelector::Occurrence(absent),
+                    &mut budget,
+                    &Cancel::new(),
+                ),
+                Err(StageFailure::Refused(
+                    InspectCause::UnknownOccurrence { .. }
+                ))
+            ));
+        }
+    }
+
+    #[trace("TC-782", "FR-297-AC-4", "FR-297-AC-6")]
     #[test]
     fn outcome_occurrence_locus_resolves_through_its_emission_map() {
         let (package, emission) = emitted_spine_package();
@@ -820,6 +933,87 @@ pub(crate) mod tests {
                 InspectCause::IncompatibleSelection { .. }
             ))
         ));
+    }
+
+    /// FR-297-AC-8: terminal outcome inspection keeps the source document's
+    /// disposition, record data, catalog diagnostics and trust basis intact.
+    #[trace("TC-782", "FR-297-AC-8")]
+    #[test]
+    fn terminal_outcome_views_preserve_each_terminal_record() {
+        use fsl_replay::{
+            IncompleteCause, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem,
+            RequestIndex, TerminalRecord, UnavailabilityCause,
+        };
+
+        let backend = || fsl_foundation::BackendId::new("fixture");
+        let terminal = |mut record: TerminalRecord| OutcomeItem::from_terminal(&mut record);
+        let documents = [
+            OutcomeDocument::new(
+                Operation::Check,
+                None,
+                filament_semantic_value::catalog::Category::Refusal,
+            )
+            .with_diagnostics(vec![OutcomeDiagnostic::new(
+                Some("type-mismatch"),
+                "ill_typed",
+                Some(fsl_replay::OutcomeLocus::Region {
+                    source: fsl_foundation::source::provenance::RawSourceRef::new(
+                        "tests", "terminal",
+                    )
+                    .unwrap(),
+                    start: 2,
+                    end: 5,
+                }),
+                "bad type",
+            )]),
+            OutcomeDocument::new(
+                Operation::Prove,
+                None,
+                filament_semantic_value::catalog::Category::Incomplete,
+            )
+            .with_items(vec![terminal(TerminalRecord::incomplete(
+                RequestIndex::new(0),
+                backend(),
+                IncompleteCause::TimedOut,
+            ))]),
+            OutcomeDocument::new(
+                Operation::Prove,
+                None,
+                filament_semantic_value::catalog::Category::Unsupported,
+            )
+            .with_items(vec![terminal(TerminalRecord::unsupported(
+                RequestIndex::new(0),
+                backend(),
+                UnavailabilityCause::BackendAbsent,
+            ))]),
+            OutcomeDocument::new(
+                Operation::Prove,
+                None,
+                filament_semantic_value::catalog::Category::Success,
+            )
+            .with_items(vec![terminal(TerminalRecord::proved_by_provider(
+                RequestIndex::new(0),
+                backend(),
+                fsl_replay::Certification::Trusted,
+            ))]),
+        ];
+
+        for document in documents {
+            let occurrence_keys = vec![None; document.diagnostics().len()];
+            let result = inspect_outcome(
+                &document,
+                &occurrence_keys,
+                None,
+                InspectLimits::default(),
+                &Cancel::new(),
+            )
+            .expect("a terminal record can be inspected");
+            let View::Outcome(view) = result.value() else {
+                panic!("outcome request returns an outcome view");
+            };
+            assert!(core::ptr::eq(view.document, &document));
+            assert_eq!(view.document.category(), document.category());
+        }
     }
 
     #[trace("TC-1168", "FR-297-AC-10")]

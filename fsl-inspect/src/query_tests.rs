@@ -3,7 +3,7 @@
 
 use core::num::NonZeroU64;
 
-use filament_exact::{Cancel, Identifier};
+use filament_exact::{Cancel, Identifier, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::CatalogCoded;
 use fsl_foundation::{
     diagnostic::StageFailure,
@@ -133,6 +133,104 @@ fn a_bound_one_below_the_total_leaves_exactly_one_frontier_entry() {
         emission,
         root: NodeSelector::Node(node.clone()),
     });
+}
+
+/// FR-297-AC-5: the public typed request uses the selected package's emitted
+/// occurrence map for node and occurrence selectors and keeps both refusal
+/// distinctions.
+#[trace("TC-782", "FR-297-AC-5")]
+#[test]
+fn public_node_query_preserves_emitted_occurrences_and_selection_refusals() {
+    use filament_semantic_value::provenance::OccurrenceKey;
+
+    let (package, emission) = leaked_package();
+    let graph = package.checker_record().semantic_graph();
+    let source_map = fsl_package_base::Emission::source_map(emission);
+    let selected = graph.nodes().find_map(|node| {
+        let occurrences: Vec<_> = source_map
+            .occurrences(&node.key())
+            .map(|(key, regions)| (key.clone(), regions.to_vec()))
+            .collect();
+        (occurrences.len() >= 2).then_some((node.key(), occurrences))
+    });
+    let (node, expected) = selected.expect("the checked fixture has a multiply-occurring node");
+
+    let all = unbounded(
+        Plain::Node {
+            package,
+            emission,
+            root: NodeSelector::Node(node.clone()),
+        },
+        10_000,
+    );
+    let actual = all.regions.get(&node).expect("the node has source regions");
+    assert_eq!(actual.len(), expected.len());
+    for (actual, (key, regions)) in actual.iter().zip(&expected) {
+        assert_eq!(&actual.occurrence, key);
+        assert_eq!(&actual.regions, regions);
+    }
+
+    let selected_occurrence = &expected[0].0;
+    let one = unbounded(
+        Plain::Node {
+            package,
+            emission,
+            root: NodeSelector::Occurrence(selected_occurrence.clone()),
+        },
+        10_000,
+    );
+    let actual = one
+        .regions
+        .get(&node)
+        .expect("the selected occurrence is mapped");
+    assert_eq!(actual.len(), 1);
+    assert_eq!(&actual[0].occurrence, selected_occurrence);
+    assert_eq!(&actual[0].regions, &expected[0].1);
+
+    let absent = [
+        OccurrenceKey::new(node.clone(), Origin::new(Role::new("missing-role"), 0)),
+        OccurrenceKey::new(
+            node.clone(),
+            Origin::new(selected_occurrence.origin().role().clone(), u64::MAX),
+        ),
+    ];
+    for occurrence in absent {
+        assert!(matches!(
+            run(
+                Plain::Node {
+                    package,
+                    emission,
+                    root: NodeSelector::Occurrence(occurrence),
+                },
+                10_000,
+                InspectLimits::default(),
+            ),
+            Err(StageFailure::Refused(QueryCause::Inspect(
+                InspectCause::UnknownOccurrence { .. }
+            )))
+        ));
+    }
+
+    let foreign = NodeKey::new(
+        "outside",
+        vec![PathSegment::Text("not-in-package".to_owned())],
+        0,
+    )
+    .expect("the foreign selector is well formed");
+    assert!(matches!(
+        run(
+            Plain::Node {
+                package,
+                emission,
+                root: NodeSelector::Node(foreign),
+            },
+            10_000,
+            InspectLimits::default(),
+        ),
+        Err(StageFailure::Refused(QueryCause::Inspect(
+            InspectCause::UnknownNode { .. }
+        )))
+    ));
 }
 
 #[trace("FSpec-FR-304-AC-2", "FR-1068-AC-5")]
