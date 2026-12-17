@@ -1164,8 +1164,8 @@ impl<'ast> Visit<'ast> for ConstructorReferences<'_> {
 /// module path of its file (`parent::name`) -- FR-060 Behavior, shipped code
 /// only. Such a file, and every module under
 /// it, is test-only even though the file itself carries no `#[cfg(test)]`.
-/// A declaration with a `#[path]` attribute is not resolved, so its file is
-/// still scanned.
+/// `#[path]` declarations are represented separately as file roots because
+/// their physical filename does not match the Rust module path.
 #[implements("FR-060-AC-10")]
 pub(crate) fn cfg_test_module_declarations(
     modules: &[(PathBuf, String)],
@@ -1233,6 +1233,87 @@ pub(crate) fn cfg_test_module_declarations(
         collect(&parsed.items, module, false, &mut declared);
     }
     Ok(declared)
+}
+
+/// Physical source roots declared under `#[cfg(test)] #[path = "..."]`.
+/// The ordinary module-path exclusion cannot match these files because their
+/// filenames are independent of the module identifier.
+#[implements("FR-060-AC-10")]
+fn cfg_test_module_path_roots(modules: &[(PathBuf, String)]) -> Result<BTreeSet<PathBuf>> {
+    fn normalize(path: &Path) -> PathBuf {
+        let mut normalized = PathBuf::new();
+        for component in path.components() {
+            match component {
+                std::path::Component::CurDir => {}
+                std::path::Component::ParentDir => {
+                    normalized.pop();
+                }
+                other => normalized.push(other),
+            }
+        }
+        normalized
+    }
+
+    struct PathCollector {
+        file_dir: PathBuf,
+        under_test: bool,
+        roots: BTreeSet<PathBuf>,
+    }
+    impl<'ast> Visit<'ast> for PathCollector {
+        fn visit_item_mod(&mut self, module: &'ast syn::ItemMod) {
+            let prior = self.under_test;
+            self.under_test |= has_cfg_test(&module.attrs);
+            if self.under_test && module.content.is_none() {
+                if let Some(path) = module.attrs.iter().find_map(|attribute| {
+                    if !attribute.path().is_ident("path") {
+                        return None;
+                    }
+                    let syn::Meta::NameValue(value) = &attribute.meta else {
+                        return None;
+                    };
+                    let syn::Expr::Lit(syn::ExprLit {
+                        lit: syn::Lit::Str(path),
+                        ..
+                    }) = &value.value
+                    else {
+                        return None;
+                    };
+                    Some(path.value())
+                }) {
+                    let file = normalize(&self.file_dir.join(path));
+                    self.roots.insert(file.clone());
+                    if file.file_stem().is_some_and(|stem| stem != "mod") {
+                        self.roots.insert(file.with_extension("").to_path_buf());
+                    }
+                }
+            }
+            syn::visit::visit_item_mod(self, module);
+            self.under_test = prior;
+        }
+    }
+    let mut roots = BTreeSet::new();
+    for (file, _) in modules {
+        let parsed = match arch_lint::workspace::shared_syntax_path(file) {
+            Some(parsed) => parsed?,
+            None => {
+                let text = fs::read_to_string(file).map_err(|error| Error::io(file, error))?;
+                std::rc::Rc::new(
+                    syn::parse_file(&text).map_err(|source| Error::source_parse(file, source))?,
+                )
+            }
+        };
+        let mut collector = PathCollector {
+            file_dir: file
+                .parent()
+                .unwrap_or_else(|| Path::new("."))
+                .to_path_buf(),
+            under_test: false,
+            roots: BTreeSet::new(),
+        };
+        collector.visit_file(&parsed);
+        roots.extend(collector.roots);
+    }
+    Ok(roots)
 }
 
 /// Append every `.rs` file or symbolic link under `root` to `out`, in
@@ -1320,11 +1401,20 @@ pub(crate) fn evaluate(
         } else {
             BTreeSet::new()
         };
+        let test_module_paths = if rule.shipped_only {
+            cfg_test_module_path_roots(&modules)?
+        } else {
+            BTreeSet::new()
+        };
         for (file, module) in modules {
             let under = |ancestor: &String| {
                 module == *ancestor || module.starts_with(&format!("{ancestor}::"))
             };
-            if test_modules.iter().any(under) {
+            if test_modules.iter().any(under)
+                || test_module_paths
+                    .iter()
+                    .any(|root| file == *root || file.starts_with(root))
+            {
                 continue;
             }
             let sites = if rule.shipped_only {
@@ -1415,16 +1505,18 @@ fn collect_spine_files(directory: &Path, files: &mut Vec<PathBuf>) -> Result<()>
 }
 
 /// FR-100-AC-8 (TC-452 step 3): no public item of `fsl_replay::spine`, and
-/// no `fsl_replay` re-export, names a `fsl_eval` path. Unlike the `RULES`
-/// above (each a named constructor's disallowed *caller*), this check scans
-/// the *facade's own* public surface for a forbidden *callee* crate, so it
-/// is its own function rather than a `Rule` entry: a function item is
+/// no public item reachable through `fsl_replay`'s facade names a
+/// `fsl_eval` path. Unlike the `RULES` above (each a named constructor's
+/// disallowed *caller*), this check scans the facade's reachable public
+/// surface for a forbidden *callee* crate, so it is its own function rather
+/// than a `Rule` entry: a function item is
 /// scanned by its signature alone (a `fsl_eval` path used only inside a
 /// function's body, never in its signature, is not a violation -- the
 /// facade's own implementation may depend on `fsl_eval` freely, only its
-/// public interface may not name it); every other public item (a struct,
-/// enum, type alias, `pub use`, ...) is scanned whole, since such an item
-/// has no body distinct from its public shape.
+/// public interface may not name it. Structs and unions expose only their
+/// public fields; private fields are not part of the interface. Enum variant
+/// fields are exposed through their public variants. Type aliases and
+/// re-exports expose their whole target.
 ///
 /// `fsl_replay_src` is the `fsl-replay` crate's `src/` directory. Returns
 /// one finding per offending public item, `"<file>: <description>"`.
@@ -1466,6 +1558,20 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
         visit(&mut finder);
         finder.found
     }
+    fn use_item_names_fsl_eval(
+        item: &syn::ItemUse,
+        aliases: &std::collections::HashSet<String>,
+    ) -> bool {
+        walk::use_leaves(&item.tree).into_iter().any(|leaf| {
+            leaf.prefix.iter().any(|ident| {
+                ident.to_string() == "fsl_eval" || aliases.contains(&ident.to_string())
+            }) || match leaf.kind {
+                UseLeafKind::Name(name) => aliases.contains(&name.ident.to_string()),
+                UseLeafKind::Rename(rename) => aliases.contains(&rename.ident.to_string()),
+                UseLeafKind::Glob(_) => false,
+            }
+        })
+    }
     fn is_pub(visibility: &syn::Visibility) -> bool {
         matches!(visibility, syn::Visibility::Public(_))
     }
@@ -1482,15 +1588,195 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
             _ => return None,
         })
     }
-    // Every local name a top-level `use` item in this file binds to a
-    // `fsl_eval` path, walking `UseTree::Path`/`Name`/`Rename`/`Group`
-    // recursively; `UseTree::Glob` binds no enumerable name (see the type
-    // doc above).
+    type ExportKey = (String, Vec<String>, String);
+    type ModuleKey = (String, Vec<String>);
+    fn source_target(
+        prefix: &[String],
+        aliases: &std::collections::HashMap<String, ModuleKey>,
+        current_package: &str,
+        current_module: &[String],
+    ) -> Option<ModuleKey> {
+        let (first, rest) = prefix.split_first()?;
+        let package = match first.as_str() {
+            "fsl_replay_spine" => "fsl-replay-spine",
+            "fsl_replay_engine" => "fsl-replay-engine",
+            "fsl_replay_clause" => "fsl-replay-clause",
+            "crate" => current_package,
+            "self" | "super" => current_package,
+            alias if aliases.contains_key(alias) => {
+                let (package, mut module) = aliases.get(alias)?.clone();
+                module.extend(rest.iter().cloned());
+                return Some((package, module));
+            }
+            _ => return None,
+        };
+        let mut module = match first.as_str() {
+            "crate" => Vec::new(),
+            "self" => current_module.to_vec(),
+            "super" => current_module
+                .get(..current_module.len().saturating_sub(1))
+                .unwrap_or_default()
+                .to_vec(),
+            _ => Vec::new(),
+        };
+        module.extend(rest.iter().cloned());
+        Some((package.to_owned(), module))
+    }
+    fn module_aliases(
+        items: &[syn::Item],
+        current_package: &str,
+        current_module: &[String],
+    ) -> std::collections::HashMap<String, ModuleKey> {
+        let mut aliases = std::collections::HashMap::new();
+        for item in items {
+            if let syn::Item::Mod(module) = item {
+                let mut path = current_module.to_vec();
+                path.push(module.ident.to_string());
+                aliases.insert(module.ident.to_string(), (current_package.to_owned(), path));
+            }
+        }
+        for item in items {
+            let syn::Item::Use(use_item) = item else {
+                continue;
+            };
+            for leaf in walk::use_leaves(&use_item.tree) {
+                let prefix = leaf
+                    .prefix
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let Some((package, mut module)) =
+                    source_target(&prefix, &aliases, current_package, current_module)
+                else {
+                    continue;
+                };
+                match leaf.kind {
+                    UseLeafKind::Name(name) if name.ident != "self" => {
+                        let binding = name.ident.to_string();
+                        module.push(binding.clone());
+                        aliases.insert(binding, (package, module));
+                    }
+                    UseLeafKind::Rename(rename) => {
+                        module.push(rename.ident.to_string());
+                        aliases.insert(rename.rename.to_string(), (package, module));
+                    }
+                    _ => {}
+                }
+            }
+        }
+        aliases
+    }
+    fn add_public_use_exports(
+        item: &syn::ItemUse,
+        aliases: &std::collections::HashMap<String, ModuleKey>,
+        current_package: &str,
+        current_module: &[String],
+        exports: &mut std::collections::HashSet<ExportKey>,
+        globs: &mut std::collections::HashSet<ModuleKey>,
+    ) {
+        for leaf in walk::use_leaves(&item.tree) {
+            let prefix = leaf
+                .prefix
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>();
+            let Some((package, module)) =
+                source_target(&prefix, aliases, current_package, current_module)
+            else {
+                continue;
+            };
+            match leaf.kind {
+                UseLeafKind::Name(name) if name.ident != "self" => {
+                    exports.insert((package, module, name.ident.to_string()));
+                }
+                UseLeafKind::Rename(rename) => {
+                    exports.insert((package, module, rename.ident.to_string()));
+                }
+                UseLeafKind::Name(name) if name.ident == "self" => {
+                    globs.insert((package, module));
+                }
+                UseLeafKind::Glob(_) => {
+                    globs.insert((package, module));
+                }
+                _ => {}
+            }
+        }
+    }
+    fn collect_inline_facade_exports(
+        items: &[syn::Item],
+        current_package: &str,
+        current_module: &[String],
+        exports: &mut std::collections::HashSet<ExportKey>,
+        globs: &mut std::collections::HashSet<ModuleKey>,
+        facade_modules: &mut std::collections::HashSet<ModuleKey>,
+    ) {
+        let aliases = module_aliases(items, current_package, current_module);
+        for item in items {
+            match item {
+                syn::Item::Use(use_item) if is_pub(&use_item.vis) => {
+                    add_public_use_exports(
+                        use_item,
+                        &aliases,
+                        current_package,
+                        current_module,
+                        exports,
+                        globs,
+                    );
+                }
+                syn::Item::Mod(module) if is_pub(&module.vis) => {
+                    let mut child = current_module.to_vec();
+                    child.push(module.ident.to_string());
+                    facade_modules.insert((current_package.to_owned(), child.clone()));
+                    if let Some((_, child_items)) = &module.content {
+                        collect_inline_facade_exports(
+                            child_items,
+                            current_package,
+                            &child,
+                            exports,
+                            globs,
+                            facade_modules,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    fn source_module(file: &Path, fsl_replay_src: &Path) -> Option<ModuleKey> {
+        let path_text = file.to_string_lossy();
+        let split_package = ["fsl-replay-spine", "fsl-replay-engine", "fsl-replay-clause"]
+            .into_iter()
+            .find(|package| path_text.contains(package));
+        let (package, root) = if let Some(package) = split_package {
+            let mut root = file.to_path_buf();
+            while root.file_name().is_some_and(|name| name != "src") {
+                if !root.pop() {
+                    return None;
+                }
+            }
+            (package, root)
+        } else if file.starts_with(fsl_replay_src) {
+            ("fsl-replay", fsl_replay_src.to_path_buf())
+        } else {
+            return None;
+        };
+        let relative = file.strip_prefix(root).ok()?;
+        let mut module = relative
+            .with_extension("")
+            .components()
+            .filter_map(|component| component.as_os_str().to_str())
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        if module.last().is_some_and(|part| part == "mod") {
+            module.pop();
+        }
+        Some((package.to_owned(), module))
+    }
     // Every local name a top-level `use` item in one file binds to a
     // `fsl_eval` path, walking `UseTree::Path`/`Name`/`Rename`/`Group`
     // recursively; `UseTree::Glob` binds no enumerable name (see the type
     // doc above).
-    fn use_aliases(file: &syn::File) -> std::collections::HashSet<String> {
+    fn use_aliases(items: &[syn::Item]) -> std::collections::HashSet<String> {
         #[implements("FR-356-AC-10")]
         fn walk(tree: &syn::UseTree, out: &mut std::collections::HashSet<String>) {
             for leaf in walk::use_leaves(tree) {
@@ -1509,7 +1795,7 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
             }
         }
         let mut aliases = std::collections::HashSet::new();
-        for item in &file.items {
+        for item in items {
             if let syn::Item::Use(use_item) = item {
                 walk(&use_item.tree, &mut aliases);
             }
@@ -1522,7 +1808,9 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     if original.is_file() {
         files.push(original);
     } else {
-        let split = fsl_replay_src.join("../../fsl-replay-spine/src").canonicalize()
+        let split = fsl_replay_src
+            .join("../../fsl-replay-spine/src")
+            .canonicalize()
             .map_err(|error| Error::io(fsl_replay_src, error))?;
         files.push(split.join("spine.rs"));
         collect_spine_files(&split.join("spine"), &mut files)?;
@@ -1600,6 +1888,169 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
                 .any(|root| *file == root || file.starts_with(root))
         })
         .collect();
+    let lib = fsl_replay_src.join("lib.rs");
+    let lib_ast =
+        match arch_lint::workspace::shared_syntax_path(&lib) {
+            Some(parsed) => parsed?,
+            None => {
+                let text = fs::read_to_string(&lib).map_err(|error| Error::io(&lib, error))?;
+                std::rc::Rc::new(syn::parse_file(&text).map_err(|error| {
+                    Error::new(Code::Usage, format!("{}: {error}", lib.display()))
+                })?)
+            }
+        };
+    // Resolve the facade's public `use` trees to their exact source crate,
+    // module, and item. A name-only set accidentally treats an unrelated
+    // lower-crate declaration with the same spelling as facade API.
+    let mut facade_exports = std::collections::HashSet::new();
+    let mut facade_globs = std::collections::HashSet::new();
+    let root_aliases = module_aliases(&lib_ast.items, "fsl-replay", &[]);
+    let mut facade_modules = std::collections::HashSet::new();
+    for item in &lib_ast.items {
+        match item {
+            syn::Item::Use(use_item) if is_pub(&use_item.vis) => {
+                add_public_use_exports(
+                    use_item,
+                    &root_aliases,
+                    "fsl-replay",
+                    &[],
+                    &mut facade_exports,
+                    &mut facade_globs,
+                );
+            }
+            syn::Item::Mod(module) if module.ident == "spine" => {
+                if is_pub(&module.vis) {
+                    let module_path = vec!["spine".to_owned()];
+                    facade_modules.insert(("fsl-replay".to_owned(), module_path.clone()));
+                    if let Some((_, items)) = &module.content {
+                        collect_inline_facade_exports(
+                            items,
+                            "fsl-replay",
+                            &module_path,
+                            &mut facade_exports,
+                            &mut facade_globs,
+                            &mut facade_modules,
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    loop {
+        let mut changed = false;
+        for (file, parsed) in &parsed_files {
+            let Some((package, module_path)) = source_module(file, fsl_replay_src) else {
+                continue;
+            };
+            if package != "fsl-replay"
+                || !facade_modules.contains(&(package.clone(), module_path.clone()))
+            {
+                continue;
+            }
+            for item in &parsed.items {
+                if let syn::Item::Mod(module) = item {
+                    if is_pub(&module.vis) {
+                        let mut child = module_path.clone();
+                        child.push(module.ident.to_string());
+                        changed |= facade_modules.insert((package.clone(), child));
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // Older facade layouts keep `spine` in a sibling source file instead of
+    // declaring the public module inline. Its public use trees have the same
+    // visibility as the nested module body above.
+    for (file, parsed) in &parsed_files {
+        let Some((package, module)) = source_module(file, fsl_replay_src) else {
+            continue;
+        };
+        if package != "fsl-replay" || !facade_modules.contains(&(package.clone(), module.clone())) {
+            continue;
+        }
+        let aliases = module_aliases(&parsed.items, &package, &module);
+        for item in &parsed.items {
+            if let syn::Item::Use(use_item) = item {
+                if is_pub(&use_item.vis) {
+                    add_public_use_exports(
+                        use_item,
+                        &aliases,
+                        &package,
+                        &module,
+                        &mut facade_exports,
+                        &mut facade_globs,
+                    );
+                }
+            }
+        }
+    }
+    let mut source_reexports: std::collections::HashMap<ExportKey, Vec<ExportKey>> =
+        std::collections::HashMap::new();
+    for (file, parsed) in &parsed_files {
+        let Some((package, module)) = source_module(file, fsl_replay_src) else {
+            continue;
+        };
+        let aliases = module_aliases(&parsed.items, &package, &module);
+        for item in &parsed.items {
+            let syn::Item::Use(use_item) = item else {
+                continue;
+            };
+            if !is_pub(&use_item.vis) {
+                continue;
+            }
+            for leaf in walk::use_leaves(&use_item.tree) {
+                let prefix = leaf
+                    .prefix
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>();
+                let Some((target_package, target_module)) =
+                    source_target(&prefix, &aliases, &package, &module)
+                else {
+                    continue;
+                };
+                let (exported, target) = match leaf.kind {
+                    UseLeafKind::Name(name) if name.ident != "self" => {
+                        let name = name.ident.to_string();
+                        (name.clone(), name)
+                    }
+                    UseLeafKind::Rename(rename) => {
+                        (rename.rename.to_string(), rename.ident.to_string())
+                    }
+                    _ => continue,
+                };
+                source_reexports
+                    .entry((package.clone(), module.clone(), exported))
+                    .or_default()
+                    .push((target_package.clone(), target_module.clone(), target));
+            }
+        }
+    }
+    let mut expanded_exports = facade_exports.clone();
+    let mut pending_exports = facade_exports.iter().cloned().collect::<Vec<_>>();
+    while let Some(export) = pending_exports.pop() {
+        if let Some(targets) = source_reexports.get(&export) {
+            for target in targets {
+                if expanded_exports.insert(target.clone()) {
+                    pending_exports.push(target.clone());
+                }
+            }
+        }
+    }
+    facade_exports = expanded_exports;
+    let is_exported = |package: &str, module: &[String], name: &str| {
+        (package == "fsl-replay" && facade_modules.contains(&(package.to_owned(), module.to_vec())))
+            || facade_exports.contains(&(package.to_owned(), module.to_vec(), name.to_owned()))
+            || facade_globs
+                .iter()
+                .any(|(exported_package, exported_module)| {
+                    exported_package == package && module.starts_with(exported_module.as_slice())
+                })
+    };
     let mut type_aliases = std::collections::HashSet::new();
     // FND-015/FND-020: a `type` alias (private or public), in any scanned
     // file, whose own definition names `fsl_eval` -- directly, or through
@@ -1616,7 +2067,7 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
         let mut changed = false;
         for (_, parsed) in &parsed_files {
             let mut aliases = type_aliases.clone();
-            aliases.extend(use_aliases(parsed));
+            aliases.extend(use_aliases(&parsed.items));
             for item in &parsed.items {
                 if let syn::Item::Type(type_item) = item {
                     let name = type_item.ident.to_string();
@@ -1636,8 +2087,11 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     }
     let mut findings = Vec::new();
     for (file, parsed) in &parsed_files {
+        let Some((source_package, source_path)) = source_module(file, fsl_replay_src) else {
+            continue;
+        };
         let mut aliases = type_aliases.clone();
-        aliases.extend(use_aliases(parsed));
+        aliases.extend(use_aliases(&parsed.items));
         for item in &parsed.items {
             // `mod tests { ... }` is test-only code, not part of the shipped
             // public surface, even where a stray `pub` appears inside it.
@@ -1652,6 +2106,18 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
             // is the trait's), so only an explicitly `pub` method here is in
             // scope.
             if let syn::Item::Impl(item_impl) = item {
+                let owner = match &*item_impl.self_ty {
+                    syn::Type::Path(path) => path
+                        .path
+                        .segments
+                        .last()
+                        .map(|segment| segment.ident.to_string())
+                        .unwrap_or_default(),
+                    _ => String::new(),
+                };
+                if !is_exported(&source_package, &source_path, &owner) {
+                    continue;
+                }
                 for impl_item in &item_impl.items {
                     if let syn::ImplItem::Fn(method) = impl_item {
                         if is_pub(&method.vis)
@@ -1675,9 +2141,50 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
             if !is_pub(visibility) {
                 continue;
             }
+            let is_exposed = match item {
+                syn::Item::Use(use_item) => walk::use_leaves(&use_item.tree).iter().any(|leaf| {
+                    let name = match leaf.kind {
+                        UseLeafKind::Name(name) => name.ident.to_string(),
+                        UseLeafKind::Rename(rename) => rename.rename.to_string(),
+                        UseLeafKind::Glob(_) => return false,
+                    };
+                    is_exported(&source_package, &source_path, &name)
+                }),
+                _ => item_name(item)
+                    .and_then(|name| name.split_whitespace().last().map(str::to_owned))
+                    .is_some_and(|name| is_exported(&source_package, &source_path, &name)),
+            };
+            if !is_exposed {
+                continue;
+            }
             let violated = match item {
                 syn::Item::Fn(function) => {
                     names_fsl_eval(&aliases, |finder| finder.visit_signature(&function.sig))
+                }
+                syn::Item::Struct(item) => {
+                    item.fields.iter().any(|field| {
+                        is_pub(&field.vis)
+                            && names_fsl_eval(&aliases, |finder| finder.visit_type(&field.ty))
+                    }) || names_fsl_eval(&aliases, |finder| finder.visit_generics(&item.generics))
+                }
+                syn::Item::Union(item) => {
+                    item.fields.named.iter().any(|field| {
+                        is_pub(&field.vis)
+                            && names_fsl_eval(&aliases, |finder| finder.visit_type(&field.ty))
+                    }) || names_fsl_eval(&aliases, |finder| finder.visit_generics(&item.generics))
+                }
+                syn::Item::Enum(item) => {
+                    item.variants.iter().any(|variant| {
+                        variant.fields.iter().any(|field| {
+                            names_fsl_eval(&aliases, |finder| finder.visit_type(&field.ty))
+                        })
+                    }) || names_fsl_eval(&aliases, |finder| finder.visit_generics(&item.generics))
+                }
+                syn::Item::Const(item) => {
+                    names_fsl_eval(&aliases, |finder| finder.visit_type(&item.ty))
+                }
+                syn::Item::Static(item) => {
+                    names_fsl_eval(&aliases, |finder| finder.visit_type(&item.ty))
                 }
                 _ => names_fsl_eval(&aliases, |finder| finder.visit_item(item)),
             };
@@ -1691,32 +2198,34 @@ pub(crate) fn spine_surface_fsl_eval_findings(fsl_replay_src: &Path) -> Result<V
     // Every `pub use` at the crate root that re-exports something from
     // `spine` -- the module's own re-export, not merely an item defined
     // inside `spine.rs`/`spine/*.rs` (already covered by the loop above).
-    let lib = fsl_replay_src.join("lib.rs");
-    let parsed =
-        match arch_lint::workspace::shared_syntax_path(&lib) {
-            Some(parsed) => parsed?,
-            None => {
-                let text = fs::read_to_string(&lib).map_err(|error| Error::io(&lib, error))?;
-                std::rc::Rc::new(syn::parse_file(&text).map_err(|error| {
-                    Error::new(Code::Usage, format!("{}: {error}", lib.display()))
-                })?)
-            }
-        };
     let mut lib_aliases = type_aliases;
-    lib_aliases.extend(use_aliases(&parsed));
-    let inline = parsed.items.iter().filter_map(|item| match item {
-        syn::Item::Mod(module) if module.ident == "spine" => module.content.as_ref(),
-        _ => None,
-    }).flat_map(|(_, items)| items);
-    for item in parsed.items.iter().chain(inline) {
+    lib_aliases.extend(use_aliases(&lib_ast.items));
+    for item in &lib_ast.items {
         if let syn::Item::Use(use_item) = item {
-            if is_pub(&use_item.vis)
-                && names_fsl_eval(&lib_aliases, |finder| finder.visit_item_use(use_item))
-            {
+            if is_pub(&use_item.vis) && use_item_names_fsl_eval(use_item, &lib_aliases) {
                 findings.push(format!(
                     "{}: re-export names a fsl_eval path",
                     lib.display()
                 ));
+            }
+        }
+        if let syn::Item::Mod(module) = item {
+            if module.ident == "spine" {
+                if let Some((_, items)) = &module.content {
+                    let mut aliases = lib_aliases.clone();
+                    aliases.extend(use_aliases(items));
+                    for item in items {
+                        if let syn::Item::Use(use_item) = item {
+                            if is_pub(&use_item.vis) && use_item_names_fsl_eval(use_item, &aliases)
+                            {
+                                findings.push(format!(
+                                    "{}: re-export names a fsl_eval path",
+                                    lib.display()
+                                ));
+                            }
+                        }
+                    }
+                }
             }
         }
     }
@@ -1937,6 +2446,52 @@ mod tests {
         assert_eq!(outcome.violations.len(), 1, "{:?}", outcome.violations);
         assert_eq!(outcome.violations[0].module, "value::widget::shipped");
         assert!(!outcome.passed());
+    }
+
+    /// FR-060-AC-10: a test-only out-of-line module with an explicit path
+    /// excludes the physical file and its child module directory.
+    #[trace("TC-157", "FR-060-AC-10")]
+    #[test]
+    fn tc_arch_lint_api_surface_023_cfg_test_path_mod_excludes_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("src/value/widget.rs");
+        let test_file = dir.path().join("src/value/custom_cases.rs");
+        write(
+            dir.path(),
+            "src/value/widget.rs",
+            "#[cfg(test)]\n#[path = \"custom_cases.rs\"]\nmod tests;\n",
+        );
+        write(dir.path(), "src/value/custom_cases.rs", CONSTRUCT);
+        write(dir.path(), "src/value/custom_cases/nested.rs", CONSTRUCT);
+        let modules = vec![
+            (parent, "value::widget".to_owned()),
+            (test_file.clone(), "value::custom_cases".to_owned()),
+        ];
+        let excluded = cfg_test_module_path_roots(&modules).unwrap();
+        assert!(excluded.contains(&test_file));
+        assert!(excluded.contains(&test_file.with_extension("")));
+    }
+
+    /// FR-060-AC-10: a parent-relative explicit test-module path is normalized
+    /// before matching it against the source files discovered by the walk.
+    #[trace("TC-157", "FR-060-AC-10")]
+    #[test]
+    fn tc_arch_lint_api_surface_024_cfg_test_parent_path_mod_excludes_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let parent = dir.path().join("src/value/widget.rs");
+        let test_file = dir.path().join("src/shared.rs");
+        write(
+            dir.path(),
+            "src/value/widget.rs",
+            "#[cfg(test)]\n#[path = \"../shared.rs\"]\nmod tests;\n",
+        );
+        write(dir.path(), "src/shared.rs", CONSTRUCT);
+        let modules = vec![
+            (parent, "value::widget".to_owned()),
+            (test_file.clone(), "shared".to_owned()),
+        ];
+        let excluded = cfg_test_module_path_roots(&modules).unwrap();
+        assert!(excluded.contains(&test_file), "{excluded:?}");
     }
 
     /// tc_arch_lint_api_surface_008 (negative control, #249 review HIGH-2): a
@@ -2615,7 +3170,12 @@ mod tests {
         for package in ["fsl-replay-engine", "fsl-replay-clause"] {
             let dir = tempfile::tempdir().unwrap();
             write(dir.path(), "fsl-replay/src/lib.rs", "pub mod spine;\n");
-            write(dir.path(), "fsl-replay/src/spine.rs", "pub fn run() {}\n");
+            let crate_name = package.replace('-', "_");
+            write(
+                dir.path(),
+                "fsl-replay/src/spine.rs",
+                &format!("pub use {crate_name}::spine::upper::leaked;\n"),
+            );
             write(
                 dir.path(),
                 &format!("{package}/src/spine.rs"),
@@ -2627,12 +3187,48 @@ mod tests {
                 &relative,
                 "pub fn leaked() -> fsl_eval::value::QualifiedName { todo!() }\n",
             );
-            let findings = spine_surface_fsl_eval_findings(&dir.path().join("fsl-replay/src"))
-                .unwrap();
+            let findings =
+                spine_surface_fsl_eval_findings(&dir.path().join("fsl-replay/src")).unwrap();
             assert_eq!(findings.len(), 1, "{package}: {findings:?}");
             assert!(findings[0].contains(&relative), "{findings:?}");
             assert!(findings[0].contains("leaked"), "{findings:?}");
         }
+    }
+
+    /// FR-100-AC-8 follows only symbols exposed by the facade: a public
+    /// lower-crate declaration is not its surface until the facade reexports
+    /// it, and an exposed declaration that names `fsl_eval` is a finding.
+    #[trace("TC-452", "FR-100-AC-8")]
+    #[test]
+    fn tc_452_spine_surface_follows_facade_exports_into_split_crates() {
+        let make_tree = |reexport: bool| {
+            let dir = tempfile::tempdir().unwrap();
+            write(dir.path(), "fsl-replay/src/lib.rs", "pub mod spine;\n");
+            let facade = if reexport {
+                "pub use fsl_replay_engine::spine::Hidden;\n"
+            } else {
+                "pub struct Safe;\n"
+            };
+            write(dir.path(), "fsl-replay/src/spine.rs", facade);
+            write(
+                dir.path(),
+                "fsl-replay-engine/src/spine.rs",
+                "pub struct Hidden { pub value: fsl_eval::value::QualifiedName }\n",
+            );
+            dir
+        };
+
+        let hidden = make_tree(false);
+        let hidden_surface = hidden.path().join("fsl-replay/src");
+        assert!(spine_surface_fsl_eval_findings(&hidden_surface)
+            .unwrap()
+            .is_empty());
+
+        let exposed = make_tree(true);
+        let exposed_surface = exposed.path().join("fsl-replay/src");
+        let findings = spine_surface_fsl_eval_findings(&exposed_surface).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("struct Hidden"));
     }
 
     /// FR-100-AC-8: a public function's *signature* naming a `fsl_eval`
@@ -2655,6 +3251,37 @@ mod tests {
         assert!(findings[0].contains("fn run"));
     }
 
+    /// FR-100-AC-8: a private struct field is not part of the public
+    /// interface, while a public field and an enum variant field are.
+    #[trace("TC-452", "FR-100-AC-8")]
+    #[test]
+    fn tc_452_spine_surface_checks_only_exposed_struct_fields() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "spine.rs",
+            "pub struct Hidden { value: fsl_eval::value::QualifiedName }\n\
+             pub struct Exposed { pub value: fsl_eval::value::QualifiedName }\n\
+             pub struct Bounded<T> where T: fsl_eval::value::QualifiedName { value: T }\n\
+             pub enum Variant { Exposed(fsl_eval::value::QualifiedName) }\n",
+        );
+        write(dir.path(), "lib.rs", "pub mod spine;\n");
+        let findings = spine_surface_fsl_eval_findings(dir.path()).unwrap();
+        assert_eq!(findings.len(), 3, "{findings:?}");
+        assert!(findings
+            .iter()
+            .any(|finding| finding.contains("struct Exposed")));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.contains("struct Bounded")));
+        assert!(findings
+            .iter()
+            .any(|finding| finding.contains("enum Variant")));
+        assert!(!findings
+            .iter()
+            .any(|finding| finding.contains("struct Hidden")));
+    }
+
     /// FR-100-AC-8 (TC-452 step 3): nested spine modules are part of the
     /// facade surface scan, not only files directly under `spine/`.
     #[trace("TC-452", "FR-100-AC-8")]
@@ -2674,6 +3301,30 @@ mod tests {
         assert_eq!(findings.len(), 1, "{findings:?}");
         assert!(findings[0].contains("nested.rs"), "{findings:?}");
         assert!(findings[0].contains("fn expose"), "{findings:?}");
+    }
+
+    /// FND-001: inline public facade modules are walked recursively just like
+    /// file-backed modules, so their re-exports remain part of the facade.
+    #[trace("TC-452", "FR-100-AC-8")]
+    #[test]
+    fn tc_452_spine_surface_follows_inline_nested_facade_reexports() {
+        let dir = tempfile::tempdir().unwrap();
+        write(
+            dir.path(),
+            "fsl-replay/src/lib.rs",
+            "pub mod spine {\n    pub mod nested {\n        pub use fsl_replay_engine::spine::Hidden;\n    }\n}\n",
+        );
+        write(
+            dir.path(),
+            "fsl-replay-engine/src/spine.rs",
+            "pub struct Hidden { pub value: fsl_eval::value::QualifiedName }\n",
+        );
+        write(dir.path(), "fsl-replay-spine/src/spine.rs", "");
+        write(dir.path(), "fsl-replay-spine/src/spine/mod.rs", "");
+
+        let findings = spine_surface_fsl_eval_findings(&dir.path().join("fsl-replay/src")).unwrap();
+        assert_eq!(findings.len(), 1, "{findings:?}");
+        assert!(findings[0].contains("struct Hidden"), "{findings:?}");
     }
 
     /// FND-001: a `pub` field typed through a `use fsl_eval::... as X`

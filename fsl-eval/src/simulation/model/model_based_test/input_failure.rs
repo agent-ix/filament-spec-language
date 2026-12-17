@@ -26,7 +26,7 @@ pub(super) fn package_failure_catalog(error: &ModelBasedTestError) -> Option<Cat
                 selection(original)
             }
             super::super::PendingClauseForm::Build(original) => {
-                use fsl_semantics::check::PackageClauseRefusal as R;
+                use fsl_semantics::source::PackageClauseRefusal as R;
                 match original {
                     R::Profile(_) => code(Code::UnknownRequiredFeature, "unsupported-feature"),
                     R::Horizon(limit)

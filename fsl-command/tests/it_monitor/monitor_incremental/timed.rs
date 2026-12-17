@@ -3,6 +3,7 @@
 
 use super::*;
 use fsl_package::number::ExactRational;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay::spine::TimedObservation;
 
 #[path = "../../../../fsl-analyze/tests/support/timed_world.rs"]
@@ -56,7 +57,7 @@ fn batch(
     name: &str,
     positions: &[(bool, bool, ExactRational)],
     through: Option<ExactRational>,
-) -> fsl_replay::ClauseRunReport {
+) -> fsl_replay_clause::spine::clause::ClauseRunReport {
     let rational = |value: ExactRational| {
         filament_exact::Rational::new(value.numerator().into(), value.denominator().into()).unwrap()
     };
@@ -160,8 +161,9 @@ fn late_ack_settles_at_the_observation_and_keeps_the_batch_report() {
 #[trace("TC-2320", "FR-820-AC-3")]
 fn an_exhausted_timed_snapshot_reads_back_with_its_limit() {
     use fsl_replay::spine::{
-        CarriedClauseLimits, ClauseOpen, ClauseState, ClauseTraceKind, OverObject,
+        CarriedClauseLimits, ClauseTraceKind, OverObject,
     };
+    use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
 
     let document = timed_world::document(&[], &[]);
     let profiles = "profile tt = \"filament.temporal.timed/v1\";\n";

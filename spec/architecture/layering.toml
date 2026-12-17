@@ -63,7 +63,11 @@ normal = [
     "fsl-model-intake",
     "fsl-package",
     "fsl-package-base",
+    # QSL-4845 coordinator ruling: the root uses the replay base vocabulary.
+    "fsl-replay-base",
     "fsl-replay",
+    "fsl-replay-clause",
+    "fsl-replay-spine",
     "fsl-semantics",
     "filament-canonical",
 ]
@@ -111,6 +115,7 @@ normal = [
     "fsl-package",
     "fsl-package-base",
     "fsl-replay",
+    "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
     "fsl-string-edge",
@@ -210,7 +215,10 @@ layer = "command-producer"
 core = false
 # QSL-4443: export lowers the checked temporal profile directly.
 normal = ["filament-checked", "filament-contract-model", "filament-exact", "filament-semantic-value", "filament-walk", "fsl-analyze", "fsl-eval", "fsl-foundation", "fsl-package", "fsl-replay", "fsl-semantics"]
-dev = []
+dev = [
+    # QSL-4845 coordinator ruling: test fixtures use source, form and model inputs.
+    "fsl-cst", "fsl-forms", "fsl-model-intake",
+]
 build = []
 
 [[packages]]
@@ -239,7 +247,11 @@ normal = [
     "fsl-jit",
     "fsl-package",
     "fsl-package-base",
+    # QSL-4845 coordinator ruling: the command reads shared replay vocabulary.
+    "fsl-replay-base",
     "fsl-replay",
+    "fsl-replay-clause",
+    "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
     "fsl-source",
@@ -276,6 +288,7 @@ normal = [
     "fsl-package",
     "fsl-package-base", # ADR-043: qualification reads the base-owned package data.
     "fsl-replay",
+    "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
     "filament-canonical",
@@ -304,6 +317,10 @@ dev = [
     "fsl-foundation",
     "fsl-route",
     "fsl-replay",
+    "fsl-replay-clause",
+    "fsl-replay-spine",
+    # QSL-4845 coordinator ruling: acceptance tests use the shared vocabulary.
+    "fsl-replay-base",
     "fsl-model-intake",
     "filament-eval",
     "filament-exact",
@@ -439,7 +456,9 @@ exact_normal = [
     "fsl-cst", "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package",
     "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
     "fsl-replay-spine", "fsl-semantics", "ix-trace-rs", "jsonschema",
-    "num-bigint", "num-integer", "serde", "serde_json", "thiserror",
+    "num-bigint", "num-integer", "serde", "serde_json",
+    # QSL-4845 coordinator ruling: model fingerprints use HMAC-SHA-256.
+    "sha2", "thiserror",
 ]
 dev = ["fsl-model-intake"]
 build = []
@@ -487,7 +506,10 @@ exact_normal = [
     "fsl-replay-spine", "fsl-route", "fsl-semantics", "ix-trace-rs",
     "serde", "serde_json", "sha2", "thiserror",
 ]
-dev = ["fsl-model-intake"]
+dev = [
+    # QSL-4845 coordinator ruling: settlement tests use parsed fixture inputs.
+    "fsl-cst", "fsl-forms", "fsl-model-intake",
+]
 build = []
 
 [[packages]]
@@ -530,7 +552,11 @@ exact_normal = [
     "ix-trace-rs", "num-bigint", "num-integer", "num-traits",
     "serde", "serde_json", "sha2", "thiserror",
 ]
-dev = ["fsl-cst", "fsl-forms", "fsl-model-intake"]
+dev = [
+    # ADR-039 rank 6 may use lower-ranked replay crates in planner tests.
+    "fsl-replay-engine", "fsl-replay-spine",
+    "fsl-cst", "fsl-forms", "fsl-model-intake",
+]
 build = []
 
 [[packages]]
@@ -934,6 +960,8 @@ exact_normal = [
     "filament-semantic-value",
     "filament-walk",
     "fsl-foundation",
+    # QSL-4845 coordinator ruling: trybox drops a value if a bounded allocation fails.
+    "trybox",
     "ix-trace-rs",
     "serde",
     "serde_json",
@@ -1011,7 +1039,14 @@ normal = [
     "fsl-hybrid-reference",
     "fsl-package",
     "fsl-package-base",
+    # ADR-040 D-1/D-2: family outcome, stop and refusal vocabulary is
+    # core-owned in replay-base and read by the analyzer settlement path.
+    "fsl-replay-base",
+    # ADR-040 D-9: the FR-650 plan certificate checker is owned by this crate.
+    "fsl-replay-certificate-check",
     "fsl-replay",
+    "fsl-replay-clause",
+    "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
     "filament-canonical",
@@ -1026,6 +1061,12 @@ dev = [
     "fsl-definitional-reference",
     "fsl-forms",
     "fsl-proptest-policy",
+    # ADR-040 D-4/D-9: analyzer tests exercise the independent plan checker.
+    "fsl-replay-certificate-check",
+    # ADR-011 §6.1 (layer A may depend on 6); QSL-4845 FR-100-AC-8 owner-import ruling.
+    "fsl-replay-clause",
+    # ADR-011 §6.1 (layer A may depend on 6); tests import spine-owned types directly.
+    "fsl-replay-spine",
 ]
 build = []
 
@@ -1239,6 +1280,8 @@ normal = [
     "fsl-package",
     "fsl-package-base",
     "fsl-replay",
+    "fsl-replay-clause",
+    "fsl-replay-spine",
     "fsl-semantics",
 ]
 build = []
@@ -1255,6 +1298,8 @@ exact_normal = [
     "fsl-package",
     "fsl-package-base",
     "fsl-replay",
+    "fsl-replay-clause",
+    "fsl-replay-spine",
     "fsl-semantics",
     "ix-trace-rs",
     "num-bigint",
@@ -1486,6 +1531,8 @@ normal = [
     "fsl-package-base", # ADR-043: benchmark setup uses PackageProvision.
     "fsl-proptest-policy",
     "fsl-replay",
+    "fsl-replay-clause",
+    "fsl-replay-spine",
     "fsl-route",
     "fsl-semantics",
     "fsl-engine-explicit", # ADR-040 D-10: optional engine-probe counters.
@@ -1562,6 +1609,7 @@ normal = [
     "fsl-foundation",
     "fsl-package",
     "fsl-replay",
+    "fsl-replay-clause",
     "fsl-semantics",
     "filament-canonical",
 ]
@@ -1657,7 +1705,10 @@ exact_normal = [
     "serde_path_to_error",
     "thiserror",
 ]
-dev = ["fsl-model-intake"]
+dev = [
+    # QSL-4845 coordinator ruling: settlement tests use parsed fixture inputs.
+    "fsl-cst", "fsl-forms", "fsl-model-intake",
+]
 build = []
 
 [[module_rules]]

@@ -21,10 +21,12 @@ use fsl_foundation::progress::{
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, run_package_temporal, DependencyInput, PackageAuthentication, PackageTemporalRequest,
+    self, run_package_temporal, DependencyInput, PackageAuthentication,
     ParseRequest, ProgressLowerBoundary, SpineLimits, StateClauseExecutionPoints,
-    TimestampedObservation, TimestampedWindow, TraceInput,
+    TimestampedObservation,
 };
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{DocumentProvision, ObservationLimits};
@@ -252,7 +254,7 @@ impl World {
         )
     }
 
-    fn batch_report(&self, name: &str, levels: &[i64]) -> fsl_replay::ClauseRunReport {
+    fn batch_report(&self, name: &str, levels: &[i64]) -> fsl_replay_clause::spine::clause::ClauseRunReport {
         let trace = TraceInput::Finite(
             levels
                 .iter()
@@ -2068,9 +2070,10 @@ fn a_finite_session_ignores_a_non_matching_selection_list() {
 // clause state, so its own properties are tested here, over the unit above.
 
 use fsl_replay::spine::{
-    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseOpen, ClauseState, ClauseTraceKind,
+    AdmittedPosition, AdmittedValue, CarriedClauseLimits, ClauseTraceKind,
 };
-use fsl_replay::ClauseRunReport;
+use fsl_replay_clause::spine::clause::{ClauseOpen, ClauseState};
+use fsl_replay_clause::spine::clause::ClauseRunReport;
 
 fn clause_node<'a>(
     world: &'a World,

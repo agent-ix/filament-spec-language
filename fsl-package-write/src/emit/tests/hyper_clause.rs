@@ -1475,7 +1475,7 @@ fn a_package_hyper_constructor_refuses_inconsistent_atom_facts() {
             }
             assert!(matches!(
                 fsl_semantics::source::package_hyper_clause(changed, &built.types, 1_000_000),
-                Err(fsl_semantics::check::PackageClauseRefusal::Shape)
+                Err(fsl_semantics::source::PackageClauseRefusal::Shape)
             ));
         }
     });
@@ -1522,7 +1522,7 @@ fn a_package_hyper_constructor_refuses_inconsistent_copy_classes() {
             assert!(
                 matches!(
                     fsl_semantics::source::package_hyper_clause(changed, &built.types, 1_000_000),
-                    Err(fsl_semantics::check::PackageClauseRefusal::Shape)
+                    Err(fsl_semantics::source::PackageClauseRefusal::Shape)
                 ),
                 "{defect}"
             );
@@ -2720,7 +2720,7 @@ fn package_hyper_fairness_keeps_order_and_only_swaps_equal_sets_before_reduction
                 );
                 assert!(matches!(
                     fsl_semantics::source::package_hyper_clause(stale, &built.types, 1_000_000),
-                    Err(fsl_semantics::check::PackageClauseRefusal::Shape)
+                    Err(fsl_semantics::source::PackageClauseRefusal::Shape)
                 ));
             }
             let (rebuilt, _) =

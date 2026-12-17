@@ -58,7 +58,7 @@ impl ModelSystem<'_> {
         {
             let original = first.get_or_init(|| {
                 #[cfg(feature = "test-support")]
-                super::finite_replay_probe::visit(self, super::finite_replay_probe::Event::Denied);
+                super::finite_replay_probe::visit(self, super::finite_replay_probe::ReplayWorkEvent::Denied);
                 stop.clone()
             });
             return Err(super::walk::exhausted(
@@ -116,8 +116,8 @@ impl ModelSystem<'_> {
             {
                 #[cfg(feature = "test-support")]
                 {
-                    use super::finite_replay_probe::{record, Event};
-                    record(Event::Bound(
+                    use super::finite_replay_probe::{record, ReplayWorkEvent};
+                    record(ReplayWorkEvent::SettledResultUnits(
                         meter.consumed(filament_exact::LimitKind::ResultUnits),
                     ));
                 }

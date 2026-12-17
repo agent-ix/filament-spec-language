@@ -31,9 +31,10 @@ use filament_exact::{Cancel, CancelCause};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     self, default_accounting, CallOutcome, ClauseArgument, ClauseArgumentValue, ClauseDisposition,
-    ClauseRunRequest, ClauseRunSelection, ClauseRunSource, DependencyInput, ParseRequest,
+    ClauseRunRequest, ClauseRunSource, DependencyInput, ParseRequest,
     RunRefusal, SpineLimits, SuppliedObservation,
 };
+use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{
     AdmissionFailure, AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentProvision,

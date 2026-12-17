@@ -7,7 +7,7 @@
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_observation::authority::{clock, progress, SubjectSelection};
 use filament_observation::Identity;
-use fsl_semantics::check::ModelTimeSource;
+use fsl_semantics::source::ModelTimeSource;
 
 /// An independently selected progress field that does not match.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]

@@ -379,7 +379,7 @@ fn is_lookup(identity: &str) -> bool {
 }
 
 /// Argument labels preserve the written owner even for inherited operations.
-pub(super) enum Slot {
+pub(super) enum HyperNormalSlot {
     Ordinary(usize, usize),
     Argument {
         trace: usize,
@@ -389,7 +389,7 @@ pub(super) enum Slot {
     },
 }
 
-impl Slot {
+impl HyperNormalSlot {
     #[implements("FR-940-AC-84")]
     fn normal(
         &self,
@@ -486,7 +486,7 @@ fn local(
 fn expression(
     inputs: &Inputs<'_, '_>,
     root: &CheckedNodeId,
-    slots: &BTreeMap<CheckedNodeId, Slot>,
+    slots: &BTreeMap<CheckedNodeId, HyperNormalSlot>,
     scope: Scope,
     swap: Option<(usize, usize)>,
     budget: &mut Budget<'_>,
@@ -826,7 +826,7 @@ fn body(
     inputs: &Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
     atoms: &[(usize, filament_exact::NodeKey, usize)],
-    slots: &BTreeMap<CheckedNodeId, Slot>,
+    slots: &BTreeMap<CheckedNodeId, HyperNormalSlot>,
     swap: Option<(usize, usize)>,
     budget: &mut Budget<'_>,
     claim: &OccurrenceKey,
@@ -975,7 +975,7 @@ fn exchange(
 /// reads, with their decoded identities.
 pub(super) struct Conjunct<'p> {
     pub(super) root: &'p CheckedNodeId,
-    pub(super) slots: BTreeMap<CheckedNodeId, Slot>,
+    pub(super) slots: BTreeMap<CheckedNodeId, HyperNormalSlot>,
     /// Whether it reads universal variables only (`mu_U`).
     pub(super) universal: bool,
 }
@@ -1091,7 +1091,7 @@ pub(super) fn copy_group_with_budget(
     inputs: Inputs<'_, '_>,
     formula: &[PackageFormulaNode],
     atoms: &[(usize, filament_exact::NodeKey, usize)],
-    slots: &BTreeMap<CheckedNodeId, Slot>,
+    slots: &BTreeMap<CheckedNodeId, HyperNormalSlot>,
     quantifiers: &[PackageHyperQuantifier],
     conjuncts: &[Conjunct<'_>],
     claim: &OccurrenceKey,
@@ -1210,7 +1210,7 @@ mod tests {
             filament_exact::Origin::new(filament_exact::Role::new("claim"), 0),
         );
         let mut budget = new_budget(&root);
-        let ordinary = Slot::Ordinary(1, 0)
+        let ordinary = HyperNormalSlot::Ordinary(1, 0)
             .normal(None, &mut budget, &claim)
             .unwrap();
         assert_eq!(
@@ -1222,7 +1222,7 @@ mod tests {
             )
             .unwrap()
         );
-        let argument = |trace, object: &str, operation: &str, parameter: &str| Slot::Argument {
+        let argument = |trace, object: &str, operation: &str, parameter: &str| HyperNormalSlot::Argument {
             trace,
             object: object.into(),
             operation: operation.into(),
@@ -1242,7 +1242,7 @@ mod tests {
             left,
             argument(1, "A", "BC", "DE"),
             argument(1, "AB", "CD", "E"),
-            Slot::Ordinary(2, 1),
+            HyperNormalSlot::Ordinary(2, 1),
         ] {
             assert_ne!(
                 swapped.bytes,
@@ -1268,7 +1268,7 @@ mod tests {
             root: &root,
             slots: BTreeMap::from([(
                 root.clone(),
-                Slot::Argument {
+                HyperNormalSlot::Argument {
                     trace,
                     object: "C".into(),
                     operation: "setTo".into(),

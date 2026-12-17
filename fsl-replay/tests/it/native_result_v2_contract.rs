@@ -7,8 +7,9 @@ use std::collections::BTreeMap;
 
 use fsl_replay::spine::{
     read_native_run_result, run_clause, write_clause_run_result, ClauseRunRequest,
-    ClauseRunSelection, ClauseRunSource, NativeRunReadError, NativeRunResult,
+    ClauseRunSource, NativeRunReadError, NativeRunResult,
 };
+use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_replay::{
     AnchorKind, DependencyInput, ObservationLimits, ScalarLimits, SelectedAnchor, SelectedObject,
     SourceIdentity, SpineLimits,

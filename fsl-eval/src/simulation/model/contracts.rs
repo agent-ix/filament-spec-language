@@ -214,7 +214,7 @@ fn visit_invariants(
             }
             let observations = invariant_observations(walk, clause, *row);
             #[cfg(feature = "test-support")]
-            super::finite_replay_probe::visit(system, super::finite_replay_probe::Event::Invariant);
+            super::finite_replay_probe::visit(system, super::finite_replay_probe::ReplayWorkEvent::Invariant);
             let evaluation = match system.evaluator().evaluate_clause(
                 &clause.qualified,
                 &observations,

@@ -14,11 +14,13 @@ use fsl_analyze::monitor::{
 };
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_replay::spine::{
-    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSelection, ClauseRunSource,
-    DependencyInput, OverObject, PackageTemporalRequest, SpineLimits, TemporalTraceRefusal,
-    TemporalUndefinedCause, TemporalVerdict, TraceInput,
+    run_clause, ClauseDisposition, ClauseRunRequest, ClauseRunSource,
+    DependencyInput, OverObject, SpineLimits, TemporalTraceRefusal,
+    TemporalUndefinedCause, TemporalVerdict,
 };
-use fsl_replay::ClauseRunReport;
+use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{OutcomeDocument, OutcomeItem, OutcomeStage};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{DocumentRef, ObservationLimits};

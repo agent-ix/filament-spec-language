@@ -741,9 +741,9 @@ fn run_package_with<R>(
 #[implements("FR-753-AC-11")]
 fn package_clause_refusal(
     node: fsl_package::CheckedNodeId,
-    refusal: fsl_semantics::check::PackageClauseRefusal,
+    refusal: fsl_semantics::source::PackageClauseRefusal,
 ) -> RunCause {
-    use fsl_semantics::check::PackageClauseRefusal;
+    use fsl_semantics::source::PackageClauseRefusal;
     let message = format!("the selected package clause at {node:?} could not rebuild: {refusal:?}");
     let (code, cause) = match refusal {
         PackageClauseRefusal::Profile(_) => {

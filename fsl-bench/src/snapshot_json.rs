@@ -26,10 +26,10 @@ use filament_exact::Identifier;
 use filament_semantic_value::catalog::Category;
 use fsl_replay::spine::{
     run_clause_batch, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRequest,
-    ClauseRunSelection, ClauseRunSource, ClauseRunStage, DependencyInput, OperationName,
-    SpineLimits,
+    ClauseRunSource, ClauseRunStage, DependencyInput, OperationName, SpineLimits,
 };
-use fsl_replay::ClauseRunReport;
+use fsl_replay_spine::spine::ClauseRunSelection;
+use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
@@ -1235,7 +1235,7 @@ mod tests {
 
     /// The `code/cause` of the first refused report: an admission record's
     /// catalog code and cause, or the category and exit of another refusal.
-    fn first_refusal(reports: &[fsl_replay::ClauseRunReport]) -> Option<String> {
+    fn first_refusal(reports: &[fsl_replay_clause::spine::clause::ClauseRunReport]) -> Option<String> {
         reports.iter().find_map(|report| match &report.disposition {
             ClauseDisposition::SnapshotAdmission {
                 failure: AdmissionFailure::Refused(record) | AdmissionFailure::Incomplete(record),

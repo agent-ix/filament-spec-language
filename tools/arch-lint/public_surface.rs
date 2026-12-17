@@ -3330,6 +3330,8 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
 
     #[implements("FR-060-AC-11")]
     fn visit_item_impl(&mut self, item: &'ast syn::ItemImpl) {
+        let prior_support = self.test_support;
+        self.test_support |= has_test_support(&item.attrs);
         self.enter_generics(&item.generics);
         if item.trait_.is_none() {
             let owner = type_path(&item.self_ty).map(|mut path| {
@@ -3363,6 +3365,7 @@ impl<'ast> Visit<'ast> for ExportCollector<'_> {
         }
         syn::visit::visit_item_impl(self, item);
         self.generic_types.pop();
+        self.test_support = prior_support;
     }
 
     #[implements("FR-060-AC-11")]
@@ -7363,6 +7366,33 @@ mod tests {
                 scan.unused.contains_key(&key),
                 unused,
                 "gated policy for {kind} {name}"
+            );
+        }
+    }
+
+    #[test]
+    #[trace("FR-060-AC-11")]
+    fn workspace_impl_gated_member_reexport_rows_follow_their_gated_target() {
+        let root = workspace_use_fixture(
+            "",
+            "fn exercise(holder: &provider::Holder) { holder.gated(); }\n",
+        );
+        fs::write(
+            root.path().join("provider/src/lib.rs"),
+            "pub mod inner { pub struct Holder; #[cfg(feature = \"test-support\")] impl Holder { pub fn gated(&self) {} } }\npub use inner::Holder;\n",
+        )
+        .expect("impl-gated provider");
+        let scan = scan_public_surface(root.path()).expect("impl-gated scan");
+        for (kind, name) in [("method", "inner::Holder::gated"), ("reexport", "Holder::gated")] {
+            let key = ApiKey {
+                package: "provider".into(),
+                kind: kind.into(),
+                path: name.into(),
+            };
+            assert!(scan.items.contains(&key), "{kind} {name} is inventoried");
+            assert!(
+                !scan.unused.contains_key(&key),
+                "test-support gated {kind} {name} is credited from the test caller"
             );
         }
     }

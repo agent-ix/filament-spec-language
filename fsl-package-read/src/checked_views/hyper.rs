@@ -669,7 +669,7 @@ impl BarePackage<'_> {
                     {
                         return Err(malformed(claim).into());
                     }
-                    slots_by_node.insert((*id).clone(), normal::Slot::Ordinary(parameter, trace));
+                    slots_by_node.insert((*id).clone(), normal::HyperNormalSlot::Ordinary(parameter, trace));
                     continue;
                 }
             }

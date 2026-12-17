@@ -2,9 +2,10 @@
 //! FR-535: the bounded `native-run-result/2` boundary, through crate-root names only.
 
 use fsl_replay::{
-    read_native_run_result_bounded, write_clause_run_result, ClauseDisposition, ClauseRunReport,
-    NativeRunLimits, NativeRunReadError, NativeRunResult, SettlementBasis,
+    read_native_run_result_bounded, write_clause_run_result, ClauseDisposition, NativeRunLimits,
+    NativeRunReadError, NativeRunResult, SettlementBasis,
 };
+use fsl_replay_clause::spine::clause::ClauseRunReport;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 

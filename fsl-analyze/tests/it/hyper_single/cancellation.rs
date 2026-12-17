@@ -5,7 +5,7 @@ use super::*;
 use fsl_analyze::model_check::{
     check_single_existential, SingleExistentialRequest, SingleExistentialRun,
 };
-use fsl_engine_explicit::model_check::cancellation_probe::Event::{self, Fairness, Frontier};
+use fsl_engine_explicit::model_check::cancellation_probe::CancellationPoll::{self, Fairness, Frontier};
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
 use std::alloc::Layout;
 use std::sync::atomic::AtomicUsize;
@@ -55,7 +55,7 @@ impl At {
         self,
         world: &World,
         owner: &mut OutputAdmission,
-    ) -> (Result<SingleExistentialRun, ModelCheckRefusal>, Vec<Event>) {
+    ) -> (Result<SingleExistentialRun, ModelCheckRefusal>, Vec<CancellationPoll>) {
         owner
             .admit_output_materialization(usize::try_from(PREFIX).unwrap())
             .unwrap();

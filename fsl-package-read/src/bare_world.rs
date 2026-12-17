@@ -111,7 +111,7 @@ impl BareWorld {
     pub fn read_dense_model_data(
         &mut self,
         model: &mut fsl_semantics::model::state::StateModel,
-        sources: &[fsl_semantics::check::ModelTimeSource],
+        sources: &[fsl_semantics::source::ModelTimeSource],
         units: &BTreeMap<String, filament_exact::UnitId>,
         cancel: &filament_exact::Cancel,
         budget: Option<&mut filament_contract_model::NativeJoinBudget>,

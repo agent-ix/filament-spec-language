@@ -86,7 +86,7 @@ enum Work {
 /// the selection the result echoes.
 struct ClauseWork {
     name: String,
-    trace: fsl_replay::spine::TraceInput,
+    trace: fsl_replay_spine::spine::TraceInput,
     /// The object the clause's `over` parameter names, for a trace of
     /// snapshots; `None` for a trace of record samples.
     over: Option<fsl_replay::spine::OverObject>,
@@ -95,7 +95,7 @@ struct ClauseWork {
     /// The snapshot documents the trace names.
     snapshots: fsl_semantics::model::observation::DocumentProvision,
     observation_limits: fsl_semantics::model::observation::ObservationLimits,
-    selection: fsl_replay::spine::ClauseRunSelection,
+    selection: fsl_replay_spine::spine::ClauseRunSelection,
     accounting: filament_exact::ScalarLimits,
     progress_capacity: u64,
 }
@@ -104,7 +104,7 @@ struct ClauseWork {
 /// selection the result echoes.
 struct ClaimWork {
     call: fsl_replay::spine::Call,
-    selection: fsl_replay::spine::ClauseRunSelection,
+    selection: fsl_replay_spine::spine::ClauseRunSelection,
 }
 
 /// A `clause` run of a state clause over a selected package: the selection
@@ -114,7 +114,7 @@ struct StateWork {
     /// The caller's path for the current snapshot, when retained.
     snapshot_path: Option<String>,
     /// The selection the result echoes.
-    run_selection: fsl_replay::spine::ClauseRunSelection,
+    run_selection: fsl_replay_spine::spine::ClauseRunSelection,
     snapshots: std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
     invocations:
         std::collections::BTreeMap<fsl_semantics::model::observation::DocumentRef, Vec<u8>>,
@@ -188,7 +188,7 @@ impl PreparedPackageRun {
             Work::Claim(work) => {
                 bind(&mut work.call.wire_arguments)?;
                 match &mut work.selection {
-                    fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
+                    fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction {
                         arguments, ..
                     } => bind(arguments),
                     _ => Ok(()),
@@ -465,9 +465,8 @@ fn prepare_clause(
     overrides: &super::RequestOverrides<'_>,
     cache: Option<&AdmissionCache>,
 ) -> Result<PreparedPackageRun> {
-    use fsl_replay::spine::{
-        read_clause_selection, ClauseRunSelection, ClauseSelectionPartsKind, SuppliedObservation,
-    };
+    use fsl_replay::spine::{ClauseSelectionPartsKind, SuppliedObservation};
+    use fsl_replay_spine::spine::{read_clause_selection, ClauseRunSelection};
 
     if request.call.is_some() || request.tl_lowering.is_some() {
         return Err(invalid(
@@ -575,7 +574,7 @@ fn prepare_clause(
             .observations
             .get(observed)
             .map(|bytes| {
-                fsl_replay::spine::read_ledger(bytes)
+                fsl_replay_spine::spine::read_ledger(bytes)
                     .map_err(|error| invalid(&error.at, error.reason))
             })
             .transpose()?,
@@ -743,7 +742,7 @@ fn execute_clause(
         sources,
     } = inputs;
     let not_read = |reason: String| invalid("clause.selection", reason);
-    let model = if matches!(work.trace, fsl_replay::spine::TraceInput::Timed { .. }) {
+    let model = if matches!(work.trace, fsl_replay_spine::spine::TraceInput::Timed { .. }) {
         fsl_eval::simulation::model::PackageModelInput::of_timed_trace(bare, packages, model_limits)
     } else {
         fsl_eval::simulation::model::PackageModelInput::of(bare, packages, model_limits)
@@ -2411,7 +2410,7 @@ fn prepare_claim(
     let wire_arguments = fsl_replay::spine::canonical_function_arguments(&arguments)
         .map_err(|error| invalid(&error.at, error.reason))?;
     let cancel = filament_exact::Cancel::new();
-    let selection = fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
+    let selection = fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction {
         name: name.clone(),
         arguments: wire_arguments.clone(),
         snapshot: snapshot.clone(),

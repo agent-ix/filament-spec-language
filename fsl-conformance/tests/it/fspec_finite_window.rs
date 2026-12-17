@@ -15,11 +15,13 @@ use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompl
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
-    self, ClauseDisposition, DependencyInput, PackageAuthentication, PackageTemporalRequest,
+    self, ClauseDisposition, DependencyInput, PackageAuthentication,
     ParseRequest, SpineLimits, StateClauseExecutionPoints, TemporalIndeterminateReason,
     TemporalTraceRefusal, TemporalVerdict, TimestampedCover, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceInput,
+    TimestampedObservation, TimestampedOrderKey,
 };
+use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentProvision, ObservationLimits};
@@ -348,7 +350,7 @@ fn closure(value: &str) -> Result<ProgressClosure, String> {
     }
 }
 
-fn run(scenario: &Scenario) -> Result<fsl_replay::ClauseRunReport, String> {
+fn run(scenario: &Scenario) -> Result<fsl_replay_clause::spine::clause::ClauseRunReport, String> {
     let id = &scenario.id;
     let compiled = compile(scenario)?;
     let cancel = Cancel::new();
@@ -478,12 +480,12 @@ fn window_scenario(case: &Window) -> Result<Scenario, String> {
     })
 }
 
-fn run_window(case: &Window) -> Result<fsl_replay::ClauseRunReport, String> {
+fn run_window(case: &Window) -> Result<fsl_replay_clause::spine::clause::ClauseRunReport, String> {
     run(&window_scenario(case)?)
 }
 
 #[implements("FR-350-AC-20")]
-fn compare(case: &Window, report: &fsl_replay::ClauseRunReport) -> Result<(), String> {
+fn compare(case: &Window, report: &fsl_replay_clause::spine::clause::ClauseRunReport) -> Result<(), String> {
     let expected = &case.expected;
     let (outcome, at, deadline, reason, position) = match &report.disposition {
         ClauseDisposition::Temporal(TemporalVerdict::Holds) => ("true", None, None, None, None),

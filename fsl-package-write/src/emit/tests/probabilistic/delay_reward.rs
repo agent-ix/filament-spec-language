@@ -952,7 +952,7 @@ pub(super) fn projected_bounded_claim(
     body: &str,
     profiles: Option<&[filament_checked::model::temporal::TemporalProfile]>,
 ) -> Result<
-    fsl_semantics::check::PackageProbabilityClaimForm,
+    fsl_semantics::source::PackageProbabilityClaimForm,
     Box<fsl_package_read::ProbabilityReadFailure>,
 > {
     let (read, emission, claim) = read_bounded_claim(body, profiles);

@@ -28,7 +28,7 @@ paths = [
     "outcome", "outcome_selection_pair_test", "plan_certificate",
     "plan_certificate_transport", "probability_certificate", "product_action",
     "proof_result", "protocol_analysis", "reference_budget", "reference_codec", "refinement",
-    "request", "result", "shared_wire", "solver_status", "spine", "statistical",
+    "request", "result", "shared_wire", "solver_status", "source_provision", "spine", "statistical",
     "supplied_limits", "target", "task_transition", "test_clock_reference",
     "test_support", "timed", "value_check", "witness", "witness_entry_name",
     "probability_certificate_data", "witness_payload", "written_operation",

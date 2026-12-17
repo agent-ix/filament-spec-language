@@ -9,7 +9,7 @@ use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_checked::model::temporal::TimeSourceKind;
 use filament_exact::{NodeKey, Rational};
 use fsl_package_base::wire_id::structural_id;
-use fsl_semantics::check::{ModelTimeSource};
+use fsl_semantics::source::ModelTimeSource;
 
 use super::PlanRoot;
 

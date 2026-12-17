@@ -4885,6 +4885,7 @@ fn package_window_adapter_controls(
     use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
     use fsl_foundation::{Source, SourceIdentity};
     use fsl_replay::spine::{self as replay, ClauseDisposition, TemporalVerdict};
+    use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
     let limits = replay::SpineLimits::default();
     let mut budget = limits.imports.native_join_budget();
     let identities = fsl_package::ReadIdentityRows::read(
@@ -5038,14 +5039,14 @@ fn package_window_adapter_controls(
         parameters,
     };
     let trace = if profile == EVENT_POSITION {
-        replay::TraceInput::Progressed {
+        TraceInput::Progressed {
             trace: positions.to_vec(),
             progress,
             lower_boundary: replay::ProgressLowerBoundary::AuthoritativeOrigin,
             binding,
         }
     } else {
-        replay::TraceInput::Timestamped {
+        TraceInput::Timestamped {
             observations: positions
                 .iter()
                 .cloned()
@@ -5057,7 +5058,7 @@ fn package_window_adapter_controls(
                 })
                 .collect(),
             progress,
-            window: Box::new(replay::TimestampedWindow {
+            window: Box::new(TimestampedWindow {
                 binding: Some(binding),
                 authoritative_origin: true,
                 cover: None,

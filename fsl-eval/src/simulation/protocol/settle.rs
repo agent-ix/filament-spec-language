@@ -287,8 +287,8 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                         for (case, guard) in cases {
                             #[cfg(feature = "test-support")]
                             {
-                                use crate::simulation::model::finite_replay_probe::{visit, Event};
-                                visit(&self.model, Event::Guard);
+                                use crate::simulation::model::finite_replay_probe::{visit, ReplayWorkEvent};
+                                visit(&self.model, ReplayWorkEvent::Guard);
                             }
                             let decision = match guard {
                                 super::program::ChoiceGuard::Source(guard) => {
