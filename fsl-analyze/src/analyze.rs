@@ -3666,9 +3666,20 @@ pub enum Payload {
         /// The checker's typed requires-bound, unchanged, when a protocol item refused
         /// it (FR-215-AC-6); absent for every other refusal.
         bound: Option<Box<fsl_eval::simulation::RequiresBound>>,
+        /// An independently bounded Integer input read by an operation
+        /// contract whose refusal also has an unbounded extent.
+        operation_contract_bound: Option<(String, &'static str)>,
     },
     /// The symbolic protocol capacities that need caller bindings.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
+    /// An unbounded Integer in an operation contract, with the source name
+    /// and syntax the author can use to make its domain finite.
+    OperationContractBound {
+        /// The parameter or field read by the contract.
+        name: String,
+        /// The bounded FSL type spelling to apply to that value.
+        suggested_type: &'static str,
+    },
     /// A finite trace population exceeds the bound declared by its hyper clause.
     FiniteHyperBound {
         /// The declared trace bound.
@@ -3712,6 +3723,7 @@ impl Payload {
     /// names (`kind`, `candidate`, `modes`, `capacities`, `request_index`,
     /// `capability`, `family`).
     #[must_use]
+    #[implements("FR-104-AC-20")]
     #[implements("FSpec-FR-785-AC-2", "FSpec-FR-347-AC-4")]
     pub fn detail(&self) -> serde_json::Map<String, serde_json::Value> {
         use serde_json::{json, Value};
@@ -3727,15 +3739,25 @@ impl Payload {
                 kind,
                 candidate,
                 modes,
+                operation_contract_bound,
                 ..
-            } => vec![
-                ("kind", json!(capability_wire(*kind))),
-                ("candidate", json!(candidate.as_str())),
-                (
-                    "modes",
-                    Value::Array(modes.iter().map(|mode| json!(mode.to_wire())).collect()),
-                ),
-            ],
+            } => {
+                let mut entries = vec![
+                    ("kind", json!(capability_wire(*kind))),
+                    ("candidate", json!(candidate.as_str())),
+                    (
+                        "modes",
+                        Value::Array(modes.iter().map(|mode| json!(mode.to_wire())).collect()),
+                    ),
+                ];
+                if let Some((name, suggested_type)) = operation_contract_bound {
+                    entries.push((
+                        "integer_bound",
+                        json!({"name": name, "suggested_type": suggested_type}),
+                    ));
+                }
+                entries
+            }
             Self::UnboundProtocolCapacities(capacities) => vec![(
                 "capacities",
                 Value::Array(
@@ -3750,6 +3772,13 @@ impl Payload {
                         .collect(),
                 ),
             )],
+            Self::OperationContractBound {
+                name,
+                suggested_type,
+            } => vec![
+                ("name", json!(name)),
+                ("suggested_type", json!(suggested_type)),
+            ],
             Self::OptionValue {
                 request_index,
                 backend,
@@ -4092,7 +4121,10 @@ pub(crate) enum Refusal {
     /// A protocol subject whose symbolic capacities are unbound.
     UnboundProtocolCapacities(Vec<fsl_eval::simulation::protocol::UnboundCapacity>),
     /// An operation-contract extent whose bound availability is request data.
-    OperationContractRequiresBound { finite_bound_available: bool },
+    OperationContractRequiresBound {
+        finite_bound_available: bool,
+        name: Option<String>,
+    },
     /// A finite trace population exceeds the bound declared by its hyper clause.
     RequiresFiniteHyperBound { bound: u64, found: usize },
     /// EN-4 `NotStatistical`: `invalid-request` with `not-statistical`.
@@ -6366,6 +6398,7 @@ fn run(
             Some(finite_bound_available),
         ) => EngineReport::Refused(Refusal::OperationContractRequiresBound {
             finite_bound_available,
+            name: None,
         }),
         (report, _, _) => report,
     };
@@ -6823,6 +6856,7 @@ enum Overlay {
 #[implements("FR-255-AC-1")]
 #[implements("FR-289-AC-3")]
 #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
+#[implements("FR-104-AC-20")]
 fn settle(
     index: RequestIndex,
     kind: Capability,
@@ -7554,13 +7588,14 @@ fn settle(
                             candidate: backend.clone(),
                             modes: engine.modes(kind),
                             bound: Some(bound),
+                            operation_contract_bound: None,
                         },
                     };
                     disposed(DispositionKind::Unsupported, diagnostic, backend)
                 }
-                Refusal::RequiresBound
-                | Refusal::OperationContractRequiresBound {
+                Refusal::OperationContractRequiresBound {
                     finite_bound_available: false,
+                    name: Some(name),
                 } => {
                     let diagnostic = DispositionDiagnostic {
                         code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
@@ -7569,18 +7604,42 @@ fn settle(
                             candidate: backend.clone(),
                             modes: engine.modes(kind),
                             bound: None,
+                            operation_contract_bound: Some((name, "Int[lo, hi]")),
+                        },
+                    };
+                    disposed(DispositionKind::Unsupported, diagnostic, backend)
+                }
+                Refusal::RequiresBound
+                | Refusal::OperationContractRequiresBound {
+                    finite_bound_available: false,
+                    name: None,
+                } => {
+                    let diagnostic = DispositionDiagnostic {
+                        code: CatalogCode::new("unsupported_projection", "unbounded-extent"),
+                        payload: Payload::Unbounded {
+                            kind,
+                            candidate: backend.clone(),
+                            modes: engine.modes(kind),
+                            bound: None,
+                            operation_contract_bound: None,
                         },
                     };
                     disposed(DispositionKind::Unsupported, diagnostic, backend)
                 }
                 Refusal::OperationContractRequiresBound {
                     finite_bound_available: true,
+                    name,
                 } => disposed(
                     DispositionKind::RequiresBound,
-                    DispositionDiagnostic::new(CatalogCode::new(
-                        "requires_bound",
-                        "requires-bound",
-                    )),
+                    DispositionDiagnostic {
+                        code: CatalogCode::new("requires_bound", "requires-bound"),
+                        payload: name.map_or(Payload::None, |name| {
+                            Payload::OperationContractBound {
+                                name,
+                                suggested_type: "Int[lo, hi]",
+                            }
+                        }),
+                    },
                     backend,
                 ),
                 Refusal::RequiresFiniteHyperBound { bound, found } => disposed(
@@ -7622,6 +7681,32 @@ fn settle(
 }
 
 include!("analyze_tests.rs");
+
+#[cfg(test)]
+mod operation_contract_bound_detail_tests {
+    use super::{Capability, Mode, Payload};
+    use fsl_foundation::BackendId;
+    use serde_json::json;
+
+    #[test]
+    fn integer_field_remedy_remains_separate_on_unbounded_extent() {
+        let payload = Payload::Unbounded {
+            kind: Capability::OperationContract,
+            candidate: BackendId::new("contract-checker"),
+            modes: vec![Mode::Bounded],
+            bound: None,
+            operation_contract_bound: Some(("M::Counter.value".to_owned(), "Int[lo, hi]")),
+        };
+
+        let detail = payload.detail();
+        assert_eq!(detail.get("kind"), Some(&json!("operation-contract")));
+        assert_eq!(
+            detail.get("integer_bound"),
+            Some(&json!({"name": "M::Counter.value", "suggested_type": "Int[lo, hi]"}))
+        );
+    }
+}
+
 /// FR-418 and FR-235: the terminal value a task-product proof attempt
 /// settles. `proved` only when the checker accepted the emitted certificate.
 #[cfg(test)]
