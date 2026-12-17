@@ -8531,7 +8531,10 @@ mod order_tests {
                     ordinal: 0,
                     preparation: Some(caller),
                 };
-                builder.select_owner(1).expect("the imported owner is present");
+                assert!(
+                    builder.select_owner(1).is_ok(),
+                    "the imported owner is present"
+                );
                 let reader = builder.types();
                 assert!(reader.preparation.is_some());
                 assert!(inline.literal_read().is_some());
