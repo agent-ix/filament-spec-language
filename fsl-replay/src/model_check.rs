@@ -13,31 +13,38 @@
 //! module of a replay member crate. The engine itself is `fsl-engine-explicit`;
 //! nothing here names it.
 
+/// Original native digital state-graph execution used by analyzer adapters.
+pub mod digital_graph_execution {
+    pub use fsl_replay_engine::model_check::digital_graph_execution::{
+        execute_digital_graph, DigitalGraphExecution, DigitalGraphExecutionRefusal,
+    };
+}
+
 pub(crate) use fsl_replay_base::model_check::counterexample;
-pub(crate) use fsl_replay_engine::model_check::digital_state_graph;
 pub(crate) use fsl_replay_base::model_check::existential_outcome;
-pub(crate) use fsl_replay_settle::model_check::existential_settle;
-pub(crate) use fsl_replay_certificate_check::model_check::finite_hyper_replay;
-pub(crate) use fsl_replay_certificate_check::model_check::graph_evidence_read;
-pub(crate) use fsl_replay_certificate_check::model_check::graph_replay;
-pub(crate) use fsl_replay_settle::model_check::graph_settle;
 pub(crate) use fsl_replay_base::model_check::hyper_counterexample;
 pub(crate) use fsl_replay_base::model_check::hyper_outcome;
-pub(crate) use fsl_replay_certificate_check::model_check::hyper_replay;
-pub(crate) use fsl_replay_settle::model_check::hyper_settle;
 pub(crate) use fsl_replay_base::model_check::hyper_smt_outcome;
-pub(crate) use fsl_replay_engine::model_check::hyper_smt_query;
 pub(crate) use fsl_replay_base::model_check::identity;
 pub(crate) use fsl_replay_base::model_check::item;
 pub(crate) use fsl_replay_base::model_check::limits;
 pub(crate) use fsl_replay_base::model_check::outcome;
-pub(crate) use fsl_replay_certificate_check::model_check::refinement_replay;
-pub(crate) use fsl_replay_settle::model_check::refinement_settle;
-pub(crate) use fsl_replay_certificate_check::model_check::replay;
-pub(crate) use fsl_replay_settle::model_check::settle;
-pub(crate) use fsl_replay_engine::model_check::smt_query;
 pub(crate) use fsl_replay_base::model_check::state_graph;
+pub(crate) use fsl_replay_base::model_check::subject_identity;
+pub(crate) use fsl_replay_certificate_check::model_check::finite_hyper_replay;
+pub(crate) use fsl_replay_certificate_check::model_check::graph_evidence_read;
+pub(crate) use fsl_replay_certificate_check::model_check::graph_replay;
+pub(crate) use fsl_replay_certificate_check::model_check::hyper_replay;
+pub(crate) use fsl_replay_certificate_check::model_check::refinement_replay;
+pub(crate) use fsl_replay_certificate_check::model_check::replay;
+pub(crate) use fsl_replay_engine::model_check::digital_state_graph;
+pub(crate) use fsl_replay_engine::model_check::hyper_smt_query;
+pub(crate) use fsl_replay_engine::model_check::smt_query;
+pub(crate) use fsl_replay_engine::model_check::trace_engine;
+pub(crate) use fsl_replay_settle::model_check::existential_settle;
+pub(crate) use fsl_replay_settle::model_check::graph_settle;
+pub(crate) use fsl_replay_settle::model_check::hyper_settle;
+pub(crate) use fsl_replay_settle::model_check::refinement_settle;
+pub(crate) use fsl_replay_settle::model_check::settle;
 pub(crate) use fsl_replay_settle::model_check::step_safety;
 pub(crate) use fsl_replay_settle::model_check::step_settle;
-pub(crate) use fsl_replay_base::model_check::subject_identity;
-pub(crate) use fsl_replay_engine::model_check::trace_engine;

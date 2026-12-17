@@ -171,13 +171,13 @@ use super::ample::{Atoms, Por};
 use super::concretise::{Lift, LiftStop};
 use super::fair_walk::FairModel;
 use super::false_extension::false_extension_rejects;
-use super::fingerprint::{fingerprint, FingerprintOptions};
 use super::graph::{drive_fifo, CandidateAdmission, RetainedTransitionSystem};
 use super::initial::{admit_bounded_initial, admit_initial, Refused};
 use super::reduce::{self, InstanceGroup, TableForm};
 use crate::model_check::refusal::{fault, ModelCheckRefusal};
-use fsl_engine_kernel::model_check::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
 use fsl_engine_kernel::{engine_kernel::subject::published_item_budget, instance_records};
+use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
+use fsl_replay_base::model_check::spill::{Frontier, Resident, Scratch, SeenSet, StateKeyStore};
 use fsl_route::reductions::Reductions;
 use lanes::{keyable, LaneStore};
 
@@ -6297,16 +6297,22 @@ where
         }
         if reads_position {
             self.poll()?;
-            let state = node.state.as_ref().expect("new nodes retain their state while read");
-            letters.begin_position(&self.system.atom_state(state)).map_err(|stop| {
-                match atom_refusal(stop) {
+            let state = node
+                .state
+                .as_ref()
+                .expect("new nodes retain their state while read");
+            letters
+                .begin_position(&self.system.atom_state(state))
+                .map_err(|stop| match atom_refusal(stop) {
                     Ok(refusal) => Halt::Refusal(refusal),
                     Err(incomplete) => Self::stopped(
-                        ModelCheckLimit::EvaluationMeter { counter: incomplete.limit_kind },
+                        ModelCheckLimit::EvaluationMeter {
+                            counter: incomplete.limit_kind,
+                        },
                         incomplete.limit,
-                    ).into(),
-                }
-            })?;
+                    )
+                    .into(),
+                })?;
         }
         // UE-1: a guarded activation's condition is read before the atoms.
         if let Some(when) = (*when).filter(|_| reads_position) {

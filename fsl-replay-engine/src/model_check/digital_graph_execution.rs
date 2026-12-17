@@ -12,9 +12,9 @@ use ix_trace_rs::implements;
 
 use super::digital_state_graph::DigitalStateGraph;
 
-use crate::graph_replay_preparation::GraphRunRequest;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::certificate::subject::vocabulary::{SubjectPackage, TimedReplay};
+use fsl_replay_base::model_check::graph_replay_request::GraphRunRequest;
 use fsl_replay_base::model_check::outcome::RunStats;
 use fsl_replay_certificate_check::execute::ReplayRefusal;
 
@@ -23,7 +23,7 @@ use fsl_replay_certificate_check::execute::ReplayRefusal;
 ///
 /// ```compile_fail,E0451
 /// use fsl_replay_engine::model_check::digital_graph_execution::DigitalGraphHolding;
-/// use fsl_replay_engine::graph_replay_preparation::GraphRunRequest;
+/// use fsl_replay_base::model_check::graph_replay_request::GraphRunRequest;
 /// use fsl_replay_base::certificate::subject::vocabulary::TimedReplay;
 /// use fsl_replay_base::model_check::{state_graph::GraphEvidence, outcome::RunStats};
 /// use ix_trace_rs::trace;
@@ -125,7 +125,7 @@ pub enum DigitalGraphExecutionRefusal {
     /// The original configured resident-store ceiling was insufficient.
     SpillMemory(u64),
     /// Original spill storage or cleanup failure.
-    SpillStorage(super::spill::SpillStorageError),
+    SpillStorage(fsl_replay_base::model_check::spill::SpillStorageError),
     /// The existing strict-clock precheck location.
     Strict(fsl_semantics::check::TimedSite),
     /// The existing digitisation decline.
@@ -137,8 +137,9 @@ pub enum DigitalGraphExecutionRefusal {
 }
 
 /// Execute the original digital graph and its instance loop once. The subject
-/// is rebuilt from checked DATA; no prepared graph, supplied outcome or callback
-/// is an input. Each holding replay completes before the next instance begins.
+/// is rebuilt from checked DATA; the callback only prepares the original
+/// candidate's route data. Each holding replay completes before the next
+/// instance begins.
 #[allow(
     clippy::too_many_arguments,
     reason = "one original checked selection and its distinct replay resources"
@@ -148,13 +149,17 @@ pub enum DigitalGraphExecutionRefusal {
 pub fn execute_digital_graph<'r, 'p>(
     request: GraphRunRequest<'r, 'p>,
     reading: &'r TimedReplay,
-    fingerprint: Option<super::fingerprint::FingerprintOptions>,
+    fingerprint: Option<fsl_replay_base::model_check::fingerprint::FingerprintOptions>,
     spill_memory_ceiling_bytes: Option<u64>,
     constraint: Option<&str>,
-    replay_source: crate::graph_replay_preparation::GraphReplaySource<'p>,
-    reductions: &fsl_route::reductions::ObligationReductions,
-    replay_limits: fsl_replay_base::bounds::ReplayLimits,
     stage_limits: std::collections::BTreeMap<String, u64>,
+    prepare_replay: &mut impl FnMut(
+        &graph::GraphEvidence,
+        std::collections::BTreeMap<String, u64>,
+    ) -> Result<
+        crate::graph_settlement_replay::GraphReplayData<'p>,
+        Box<ReplayRefusal>,
+    >,
     cancel: &Cancel,
     output: &mut OutputAdmission,
     accounting: &mut Result<
@@ -432,17 +437,7 @@ pub fn execute_digital_graph<'r, 'p>(
             stage_limits.as_ref().ok_or(R::Invariant)?.clone()
         };
         let candidate = evidence.clone();
-        let data = crate::graph_replay_preparation::prepare_graph_replay_data(
-            request,
-            replay_source,
-            &candidate,
-            None,
-            reductions.clone(),
-            replay_limits,
-            stages,
-            cancel,
-        )
-        .map_err(R::Replay)?;
+        let data = prepare_replay(&candidate, stages).map_err(R::Replay)?;
         if !held {
             drop(timed);
             return Ok((

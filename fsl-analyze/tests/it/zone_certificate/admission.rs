@@ -252,7 +252,7 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
         output_bytes: 1_000_000,
     });
     let (record, original) =
-        fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
+        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
             completed(),
             &method,
             1,
@@ -286,7 +286,7 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
     });
     denied.admit_work(1).expect("the original prior charge");
     let (returned, refusal) =
-        fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
+        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
             original,
             &method,
             1,
@@ -329,7 +329,7 @@ fn timed_graph_completion_retains_its_original_request_on_first_denial() {
         .admit_work(9)
         .expect_err("the real first acquisition denial");
     let (returned, refusal) =
-        fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
+        fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
             original,
             &method,
             1,

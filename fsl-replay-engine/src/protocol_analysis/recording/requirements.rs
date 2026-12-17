@@ -64,7 +64,7 @@ fn source_requirement(
         .find(|node| node.clause().name() == name)
         .ok_or_else(|| source_failure(name))?;
     // The monitor's subject check precedes its evaluator and post-run cancel check.
-    if !crate::source_finite_subject::samples_subject_admitted(node.clause(), false) {
+    if !fsl_eval::temporal::samples_subject_admitted(node.clause(), false) {
         return Err(source_input_refusal(name));
     }
     let native = run_source_subject(

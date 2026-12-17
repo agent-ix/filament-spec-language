@@ -10,7 +10,7 @@
 
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_replay_engine::contract_execution::select_contract;
+use fsl_engine_kernel::contract_selection::select_contract;
 use fsl_foundation::BackendId;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::proof_result::claim_forms::ContractForm;

@@ -518,8 +518,8 @@ enum ContractRow {
 /// changed as the row states.
 fn contract_verdict(row: ContractRow) -> fsl_analyze::provider::ProviderVerdict {
     use fsl_analyze::analyze::{analyze_items, contract_item, Engines};
-    use fsl_analyze::contract_check::select_contract;
     use fsl_analyze::contract_check::ContractRequest;
+    use fsl_engine_kernel::contract_selection::select_contract;
 
     let document = crate::counter::document(false);
     let package =

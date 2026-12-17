@@ -2,7 +2,7 @@
 //! Initial product payloads and the index used only until the graph takes over.
 
 use super::*;
-use fsl_engine_kernel::model_check::spill::{Scratch, SeenSet, SpillStorageError};
+use fsl_replay_base::model_check::spill::{Scratch, SeenSet, SpillStorageError};
 
 impl<S: LiveSubject> LassoSystem<'_, S> {
     /// A model can have zero, one or many initial property moves. Count

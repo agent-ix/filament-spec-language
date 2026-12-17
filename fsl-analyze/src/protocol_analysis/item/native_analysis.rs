@@ -5,16 +5,44 @@ use filament_checked::model::capability::{Capability, DeclarationFamily};
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
+use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
+use fsl_engine_protocol::protocol_analysis::{RunBudget, RunLimit};
 use fsl_eval::simulation::protocol::ProtocolRefusal;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::{Code, RequestIndex};
-use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
-use fsl_replay_engine::protocol_analysis::{RunBudget, RunLimit};
-use fsl_replay_settle::settle::protocol_analysis::{
+use fsl_replay::settle::protocol_analysis::{
     settle_protocol_projection, settle_protocol_realizability, ProtocolAnalysisArtifact,
 };
+use fsl_replay::{DeclineCode, IncompleteCause, ProofRefusalCause};
 use fsl_route::Mode;
 use ix_trace_rs::implements;
+
+struct AnalyzerRoutePreparation;
+
+impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
+    fn premises(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &filament_contract_model::CheckedNodeId,
+    ) -> Result<
+        fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
+        fsl_replay_base::protocol_analysis::vocabulary::PremiseRefusal,
+    > {
+        fsl_replay::spine::protocol_premises_from_view(package, protocol)
+    }
+
+    fn arena_names(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &filament_contract_model::CheckedNodeId,
+        premises: &fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
+    ) -> Result<
+        fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames,
+        fsl_package::protocol_view::ViewRefusal,
+    > {
+        fsl_replay::spine::arena_names(package, protocol, premises)
+    }
+}
 
 use crate::analyze::{AnalyzeItem, AnalyzeRecord, AnalyzeRefusal, Engine, EngineReport, Refusal};
 use crate::protocol_analysis::manifest::BACKEND_ID;
@@ -95,8 +123,12 @@ fn projection(
     cancel: &Cancel,
     output: &mut OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    let premises = fsl_replay::spine::protocol_premises_from_view(package, &request.protocol);
+    let (completed, budget) = fsl_engine_protocol::protocol_analysis::project::project_native(
+        package, request, premises, cancel, output,
+    );
     let (result, controls) =
-        settle_protocol_projection(index, engine.id().clone(), package, request, cancel, output);
+        settle_protocol_projection(index, engine.id().clone(), completed, budget, output);
     let report = match result {
         Ok((terminal, artifact)) => {
             return Ok(finished(
@@ -138,8 +170,15 @@ fn realizability<'p>(
     cancel: &Cancel,
     output: &mut OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    let (completed, budget) = fsl_engine_protocol::protocol_analysis::realize::realize_native(
+        package,
+        request,
+        cancel,
+        &AnalyzerRoutePreparation,
+        output,
+    );
     let (result, controls) =
-        settle_protocol_realizability(index, engine.id().clone(), package, request, cancel, output);
+        settle_protocol_realizability(index, engine.id().clone(), completed, budget, output);
     let report = match result {
         Ok((terminal, artifact)) => {
             return Ok(finished(

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 use super::*;
-use crate::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
 use fsl_eval::simulation::Expansion;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
 use fsl_replay_base::outcome::accounting::AccountingSettlement;
 use ix_trace_rs::trace;
 use std::cell::Cell;
@@ -232,7 +232,7 @@ fn colliding_fingerprints_keep_the_first_canonical_root() {
 #[trace("TC-3245", "FR-126-AC-35")]
 fn journal_failures_are_typed_even_on_bounded_frontiers() {
     for operation in ["write", "read", "flush", "verify", "close"] {
-        crate::model_check::spill::inject_failure_once("frontier", operation);
+        fsl_replay_base::model_check::spill::inject_failure_once("frontier", operation);
         let result = retain_with_fingerprint(
             &Repeated::default(),
             config(Some(Resident::minimum()), None, 1),
@@ -324,7 +324,7 @@ fn distinct_root_offsets_stay_on_disk_at_zero_partial_and_full_admission() {
                     assert_eq!(run.graph.states()[i].reconstruction, *value);
                     let identity = fingerprint.map_or_else(
                         || bytes.clone(),
-                        |fp| crate::model_check::fingerprint::fingerprint(fp, bytes),
+                        |fp| fsl_replay_base::model_check::fingerprint::fingerprint(fp, bytes),
                     );
                     assert_eq!(
                         run.graph.identity(ProductStateId(i)),

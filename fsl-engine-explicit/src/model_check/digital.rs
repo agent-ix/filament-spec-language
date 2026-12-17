@@ -45,11 +45,10 @@
 //! never resets is past every constant at its entry, so FR-237's replay
 //! closes it; an idle tail ends in the terminal stutter.
 
-use super::fingerprint::{fingerprint, FingerprintOptions};
-use super::spill::{Scratch, SeenSet, SpillStorageError};
 use filament_checked::model::temporal::CheckedTemporalClause;
 use filament_checked::model::temporal::FormulaNode;
-use fsl_engine_kernel::model_check::spill::Resident;
+use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
+use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use std::collections::{BTreeMap, BTreeSet};
 

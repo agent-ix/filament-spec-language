@@ -893,6 +893,7 @@ pub(super) const CODEC: &[(&str, &str)] = &[
     ("fsl_replay_certificate_check::probability_certificate::document::measure::assemble_measure_probability_document", "C-2"),
     ("fsl_replay_certificate_check::probability_certificate::document::mdp::assemble_probability_proof_document", "C-2"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentError::from", "C-4"),
+    ("fsl_replay_base::contract_check::vocabulary::ContractRefusal::from", "C-4"),
     ("fsl_replay_base::limits::model_check_limits::ProbabilityDocumentIoLimits::default", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_exact", "C-4"),
     ("fsl_replay_base::probability_certificate::document::vocabulary::ProbabilityDocumentLimits::for_interval", "C-4"),

@@ -9,20 +9,20 @@
 
 use filament_checked::model::protocol::CheckedProtocol;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
-use fsl_engine_kernel::engine_kernel::document_selection::DocumentSelection;
 use fsl_eval::automaton::PolicyStateError;
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::plan_ledger::PlanLedger;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
 use fsl_eval::simulation::protocol::{
-    live_instance_bound, Capacities, MemoryModel, ProtocolFairness,
-    ProtocolRefusal, ProtocolSystem, ProtocolTransition, ResolvedMemory, SubjectMemory,
+    live_instance_bound, Capacities, MemoryModel, ProtocolFairness, ProtocolRefusal,
+    ProtocolSystem, ProtocolTransition, ResolvedMemory, SubjectMemory,
 };
 use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_eval::temporal::{TemporalOutcome, TemporalRefusal};
 use fsl_foundation::QualifiedName;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectBinding;
+use fsl_replay_base::document_selection::DocumentSelection;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
 use fsl_replay_base::model_check::counterexample::{
     undefined_finding, CounterexampleKind, ModelStep, TemporalCounterexample, UndefinedEvaluation,
@@ -619,7 +619,9 @@ pub enum ReplayFault<S> {
     /// The protocol selection has multiple admitted requirement owners.
     AmbiguousRequirementOwner,
     /// The original native owner stopped preparing the required occurrence.
-    RequirementPreparation(fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal),
+    RequirementPreparation(
+        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+    ),
     /// Preserve the expression reader's original consuming-use refusal.
     PackageUse(Box<fsl_package::occurrence_source::UseSourceRefusal>),
     /// Settlement rejected the engine's typed counterexample.
@@ -1190,7 +1192,10 @@ impl<'a> ReplaySubject<'a, '_> {
             })
             .collect::<Result<Vec<_>, _>>()?;
         required.sort_by_cached_key(|node| {
-            (fsl_package_base::wire_id::structural_id(node.identity()), node.claim().ordinal())
+            (
+                fsl_package_base::wire_id::structural_id(node.identity()),
+                node.claim().ordinal(),
+            )
         });
         Ok(required)
     }

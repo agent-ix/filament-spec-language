@@ -62,7 +62,6 @@ use recording_activation::recording_activation;
 mod resolution_helpers;
 #[cfg(feature = "test-support")]
 pub use operation_contract::simulation_extents;
-pub use operation_contract::OperationContractFact;
 pub(crate) use operation_contract::PackageSimulationInput;
 pub use resolution_helpers::PendingPackageItem;
 use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};

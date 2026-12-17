@@ -2,12 +2,12 @@
 //! Producer-owned discovery for the integer-clock graph.
 use super::digital_graph_execution::{update_accounting, DigitalGraphExecutionRefusal};
 use super::digital_state_graph::{DigitalGraphLimit, DigitalStateGraph};
-use crate::model_check::{
-    fingerprint::{fingerprint as compute_fingerprint, FingerprintOptions},
-    spill::{Scratch, SeenSet, SpillStorageError},
-};
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::TimedSystem;
+use fsl_replay_base::model_check::fingerprint::{
+    fingerprint as compute_fingerprint, FingerprintOptions,
+};
+use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
 use ix_trace_rs::implements;
 
@@ -50,7 +50,7 @@ pub(super) fn explore(
         Ok(())
     });
     if let Some(value) = ceiling {
-        if !crate::model_check::spill::Resident::new(ceiling).fits(0) {
+        if !Resident::new(ceiling).fits(0) {
             return Err(DigitalGraphExecutionRefusal::SpillMemory(value));
         }
     }

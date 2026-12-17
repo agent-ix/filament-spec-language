@@ -8,10 +8,10 @@
 
 use std::collections::BTreeMap;
 
-use fsl_replay_engine::contract_execution::refinement_kernel::AbstractClass;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{Constraint, Strength};
+use fsl_replay_base::refinement::vocabulary::AbstractClass;
 
 /// One transition-label summary component: taken on some edge, enabled at
 /// some source, and enabled at every source.

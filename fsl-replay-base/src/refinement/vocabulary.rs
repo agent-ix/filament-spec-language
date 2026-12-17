@@ -7,6 +7,7 @@
 use filament_contract_model::CheckedNodeId;
 use filament_exact::NodeKey;
 use filament_semantic_value::fairness::FairnessConstraint;
+use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::fairness::{FairnessError, Identity};
 use fsl_eval::model_subject::{CapacityBinding, ModelInstance, RoleBinding};
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem};
@@ -18,6 +19,85 @@ use fsl_eval::simulation::ExpansionStop;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_package_read::protocol_view::ViewRefusal;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef};
+use ix_trace_rs::implements;
+
+use crate::certificate::simulation::vocabulary::Taken;
+
+/// A native abstract fairness class and its elementary membership queries.
+///
+/// The class data is shared across producer and replay execution; keeping these
+/// small predicates beside the data prevents either side from depending on the
+/// other's crate.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AbstractClass(pub AbstractClassData);
+
+impl AbstractClass {
+    /// The index of the class's constraint in `F_A`.
+    pub fn constraint(&self) -> usize {
+        self.0.constraint
+    }
+
+    /// Whether `transition` is of the class.
+    #[implements("FR-143-AC-3")]
+    pub fn covers(&self, transition: &ModelTransition) -> bool {
+        transition.operation() == self.0.operation
+            && self
+                .0
+                .identity
+                .as_ref()
+                .is_none_or(|identity| identity == transition)
+    }
+
+    /// Whether the abstract subject enables the class at a mapped state whose
+    /// enabled transition identities are `enabled`.
+    #[implements("FR-143-AC-3")]
+    pub fn is_enabled_in(&self, enabled: &[ModelTransition]) -> bool {
+        enabled.iter().any(|transition| self.covers(transition))
+    }
+
+    /// Whether a step that took `taken` takes the class. A `stutter` step
+    /// takes none.
+    #[implements("FR-143-AC-3")]
+    pub fn is_taken_by(&self, taken: &Taken) -> bool {
+        match taken {
+            Taken::Stutter | Taken::Failing => false,
+            Taken::Abstract(transitions) => {
+                transitions.iter().any(|transition| self.covers(transition))
+            }
+            Taken::CandidateSteps(steps) => steps
+                .iter()
+                .filter_map(|step| step.transition.as_ref())
+                .any(|transition| self.covers(transition)),
+            Taken::Protocol(transitions) => self.is_taken_along(transitions),
+            Taken::ProtocolTraces(traces) => traces
+                .iter()
+                .any(|trace| self.is_taken_along(&trace.transitions)),
+            Taken::ProtocolPathRefs(paths) => paths.iter().any(|path| {
+                let mut current = path.tail.as_deref();
+                while let Some(node) = current {
+                    if node
+                        .transition
+                        .applied_application()
+                        .is_some_and(|transition| self.covers(transition))
+                    {
+                        return true;
+                    }
+                    current = node.previous.as_deref();
+                }
+                self.is_taken_along(&path.seed.transitions)
+            }),
+        }
+    }
+
+    /// Whether a protocol path takes the class: whether one of its steps
+    /// applies a transition of it.
+    #[implements("FR-143-AC-3")]
+    pub fn is_taken_along(&self, path: &[ProtocolTransition]) -> bool {
+        path.iter()
+            .filter_map(ProtocolTransition::applied_application)
+            .any(|transition| self.covers(transition))
+    }
+}
 
 /// Stored data for one abstract fairness class: a whole operation class or
 /// one transition identity selected by an `each` constraint.

@@ -363,7 +363,9 @@ fn from_source_and_package(
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": package}).to_string().as_bytes(),
+        json!({"format": "native-analyze/1", "request": package})
+            .to_string()
+            .as_bytes(),
     );
     let package = analyze_with_providers(&path, providers());
     (source, package)
@@ -405,18 +407,26 @@ fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
     for (upper, extra, rule, exit) in [
         ("19", json!({}), "a", 22),
-        ("20", json!({"limits": {"accounting": {"work_units": 1}}}), "work-limit", 22),
+        (
+            "20",
+            json!({"limits": {"accounting": {"work_units": 1}}}),
+            "work-limit",
+            22,
+        ),
     ] {
         let providers = || {
             let certificate = inductive_entry(upper)["certificate"].clone();
-            vec![answering("hybrid-fixture", move |_| HybridAnswer {
-                verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
-                    method: fsl_replay::SolverMethod::InductiveEnclosure,
-                    outcome: fsl_replay::SolverOutcome::EnclosureDisjoint,
-                    coverage: fsl_replay::SolverCoverage::Inductive,
-                }),
-                certificate: Some(certificate.clone()),
-            }).0]
+            vec![
+                answering("hybrid-fixture", move |_| HybridAnswer {
+                    verdict: HybridVerdict::Solved(fsl_replay::SolverResult {
+                        method: fsl_replay::SolverMethod::InductiveEnclosure,
+                        outcome: fsl_replay::SolverOutcome::EnclosureDisjoint,
+                        coverage: fsl_replay::SolverCoverage::Inductive,
+                    }),
+                    certificate: Some(certificate.clone()),
+                })
+                .0,
+            ]
         };
         let (source, package) = from_source_and_package(
             &format!("package-hybrid-{rule}"),
@@ -433,7 +443,14 @@ fn package_hybrid_rechecks_enclosure_and_preserves_the_work_stop() {
         assert_eq!(item["certificate"]["rule"], rule);
         assert_eq!(item["certificate"]["at"], "/certificate/boxes/Moving");
         assert!(item["record"].get("certification").is_none());
-        assert_eq!(item["record"]["result"], if rule == "a" { "inconclusive" } else { "incomplete" });
+        assert_eq!(
+            item["record"]["result"],
+            if rule == "a" {
+                "inconclusive"
+            } else {
+                "incomplete"
+            }
+        );
     }
 }
 
@@ -483,7 +500,8 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
                     dependencies: &[],
                     identities: &identity,
                     equality: Some(&equality),
-                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
+                    ),
                 },
                 subject: Default::default(),
                 binding: SubjectBinding {
@@ -521,7 +539,11 @@ fn package_hybrid_preserves_original_preparation_denial_and_cancellation() {
             form: "hybrid-claim-selection",
         },
     );
-    assert!(bare.hybrid_reader().select("Bounded", &mut context).unwrap().is_some());
+    assert!(bare
+        .hybrid_reader()
+        .select("Bounded", &mut context)
+        .unwrap()
+        .is_some());
     let one_short = complete.consumed().work - 1;
     for bound in [0, one_short] {
         assert!(matches!(
@@ -559,7 +581,9 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
     let (package, _) = package_selection_named(&ws, &members, "hybrid-unit");
     let package = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": package}).to_string().as_bytes(),
+        json!({"format": "native-analyze/1", "request": package})
+            .to_string()
+            .as_bytes(),
     );
     for path in [source, package] {
         if path.file_name().unwrap() == "package-analyze.json" {
@@ -575,7 +599,12 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
             let observer_token = Arc::clone(&observer_token);
             move || {
                 if returned.load(Ordering::SeqCst) && polls.fetch_add(1, Ordering::SeqCst) == 1 {
-                    observer_token.lock().unwrap().take().unwrap().cancel(CancelCause::Requested);
+                    observer_token
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .unwrap()
+                        .cancel(CancelCause::Requested);
                 }
             }
         });
@@ -593,13 +622,21 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
             }
         });
         let run = Run::from_analyze_result(fsl_command::command::analyze_with_providers(
-            &path, &Fr290, vec![engine], &Default::default(), &cancel,
+            &path,
+            &Fr290,
+            vec![engine],
+            &Default::default(),
+            &cancel,
         ));
         assert_eq!(seen.calls(), 1, "{}", run.document());
         assert_eq!(cancel.tripped(), Some(CancelCause::Requested));
         assert!(polls.load(Ordering::SeqCst) >= 2);
         assert_eq!(run.exit, 22, "{}", run.document());
-        assert!(find(&run.document(), "certification").is_none(), "{}", run.document());
+        assert!(
+            find(&run.document(), "certification").is_none(),
+            "{}",
+            run.document()
+        );
     }
 }
 
@@ -618,7 +655,10 @@ fn package_hybrid_ignores_unselected_capture_and_runs_an_ordinary_sibling() {
         {"claim": "Ordinary", "kind": "value-validity"},
     ]);
     let (source, package) = from_source_and_package(
-        "hybrid-with-ordinary-sibling", &unit, items, json!({}),
+        "hybrid-with-ordinary-sibling",
+        &unit,
+        items,
+        json!({}),
         || vec![Engine::hybrid_reference().unwrap()],
     );
     assert_eq!(source.exit, 0, "{}", source.document());
@@ -650,7 +690,10 @@ fn whole_package_simulation_still_refuses_a_hybrid_model() {
     let bare = BarePackage::new(compiled.admitted());
     assert!(matches!(
         PackageModelInput::of(&bare, compiled.packages(), Default::default()),
-        Err(PendingPackageForm::Form { form: UnreadModelForm::Hybrid, .. })
+        Err(PendingPackageForm::Form {
+            form: UnreadModelForm::Hybrid,
+            ..
+        })
     ));
 }
 
@@ -672,35 +715,54 @@ fn claimless_package_analyze_simulation_retains_the_hybrid_refusal() {
     let (package, _) = package_selection_named(&ws, &members, "hybrid-unit");
     let path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": package}).to_string().as_bytes(),
+        json!({"format": "native-analyze/1", "request": package})
+            .to_string()
+            .as_bytes(),
     );
     let failure = analyze_with_providers(
-        &path, &Fr290, Vec::new(), &Default::default(), &filament_exact::Cancel::new(),
-    ).unwrap_err();
-    assert!(matches!(failure.cause, RunCause::AnalyzeNotYetImplemented {
+        &path,
+        &Fr290,
+        Vec::new(),
+        &Default::default(),
+        &filament_exact::Cancel::new(),
+    )
+    .unwrap_err();
+    assert!(
+        matches!(failure.cause, RunCause::AnalyzeNotYetImplemented {
         member: "package", ref detail, ..
-    } if detail.starts_with(": the package's hybrid form has no package form in the model-check input yet")), "{failure}");
+    } if detail.starts_with(": the package's hybrid form has no package form in the model-check input yet")),
+        "{failure}"
+    );
 }
 
 #[test]
 fn callable_hybrid_with_an_unknown_request_kind_keeps_the_command_error() {
     let unit = format!(
         "{}\nfunction accepts using vals(): Boolean pure {{ true }}\n",
-        braking(&claim("Bounded", "always holds(h.v < 30 or accepts())"))
-            .replace("profile p =", "profile vals = \"filament.value.complete/v1\";\nprofile p ="),
+        braking(&claim("Bounded", "always holds(h.v < 30 or accepts())")).replace(
+            "profile p =",
+            "profile vals = \"filament.value.complete/v1\";\nprofile p ="
+        ),
     );
     let mut items = named("Bounded", "hybrid-fixture");
     items[0]["kind"] = json!("unknown-hybrid-kind");
-    let (source, package) = from_source_and_package(
-        "hybrid-unknown-kind", &unit, items, json!({}), || {
-            vec![answering("hybrid-fixture", |_| panic!("the invalid kind cannot dispatch")).0]
-        },
-    );
+    let (source, package) =
+        from_source_and_package("hybrid-unknown-kind", &unit, items, json!({}), || {
+            vec![
+                answering("hybrid-fixture", |_| {
+                    panic!("the invalid kind cannot dispatch")
+                })
+                .0,
+            ]
+        });
     assert_eq!(source.exit, package.exit);
     let source = source.item(0);
     let package = package.item(0);
     assert_eq!(source, package);
-    assert_eq!(package["record"]["diagnostic"]["code"], "invalid_capability");
+    assert_eq!(
+        package["record"]["diagnostic"]["code"],
+        "invalid_capability"
+    );
     assert_eq!(package["record"]["diagnostic"]["cause"], "unknown-kind");
 }
 
@@ -737,7 +799,9 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
                 "results": [entry],
                 "counterexamples": [],
                 "accounting": [],
-            }).to_string().into_bytes())
+            })
+            .to_string()
+            .into_bytes())
         }
     }
     let unit = braking(&format!(
@@ -746,16 +810,26 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
         on each (q: Braking) {{ capture unused: Rational[0, 20; 1, 1] = q.v; always holds(h.v < 30) }}"#,
         claim("Bounded", "always holds(h.v < 30)"),
     ));
-    let providers = || vec![Engine::hybrid_process(
-        descriptor_of(&json!({"backend": BACKEND, "dynamics": ["hybrid"], "advertises": [
+    let providers = || {
+        vec![Engine::hybrid_process(
+            descriptor_of(
+                &json!({"backend": BACKEND, "dynamics": ["hybrid"], "advertises": [
             {"kind": "temporal-satisfaction", "mode": "bounded"},
             {"kind": "temporal-satisfaction", "mode": "unbounded"}
-        ], "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}})).unwrap(),
-        BackendTool::new("selected-hybrid-process", "1").unwrap(),
-        Box::new(Exchange),
-    ).unwrap()];
+        ], "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}}),
+            )
+            .unwrap(),
+            BackendTool::new("selected-hybrid-process", "1").unwrap(),
+            Box::new(Exchange),
+        )
+        .unwrap()]
+    };
     let (source, package) = from_source_and_package(
-        "hybrid-process-selected", &unit, named("Bounded", BACKEND), json!({}), providers,
+        "hybrid-process-selected",
+        &unit,
+        named("Bounded", BACKEND),
+        json!({}),
+        providers,
     );
     assert_eq!(source.exit, 0, "{}", source.document());
     assert_eq!(package.exit, 0, "{}", package.document());
@@ -769,18 +843,22 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_contract_model::{
         read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
-        CheckedPackageEvidence, CheckedPackageReadLimits,
-        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedTraversalBudgetError,
+        NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
     };
     use filament_exact::{Cancel, CancelCause};
-    use fsl_analyze::analyze::document::{settle_package_run, AnalyzeDocumentError, PackageRun, PackageRunError};
+    use fsl_analyze::analyze::document::{
+        settle_package_run, AnalyzeDocumentError, PackageRun, PackageRunError,
+    };
     use fsl_analyze::analyze::{
         AnalyzeLimits, AnalyzeRefusal, BackendTool, DeadlineSupply, Engines, HybridExchangeError,
         HybridProcessExchange, SubjectBinding,
     };
-    use fsl_package::{input_preparation::{InputPreparation, InputPreparationStop},
+    use fsl_package::{
+        input_preparation::{InputPreparation, InputPreparationStop},
         AdmittedDependencyPackage, BarePackage, DependencyArtifact, PackageAdmissionReaderFailure,
-        ReadEqualityRows, ReadIdentityRows};
+        ReadEqualityRows, ReadIdentityRows,
+    };
     const BACKEND: &str = "hybrid-transport-stop";
     #[derive(Debug, Default)]
     struct Transport {
@@ -795,25 +873,37 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
             use base64::Engine as _;
             let frame: Value = serde_json::from_slice(request).unwrap();
             let dependencies = frame["request"]["dependencies"].as_array().unwrap();
-            let [dependency] = dependencies.as_slice() else { panic!("{dependencies:?}") };
+            let [dependency] = dependencies.as_slice() else {
+                panic!("{dependencies:?}")
+            };
             assert_eq!(dependency["identity"], "transport-lib");
             let bytes = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                .decode(dependency["package"].as_str().unwrap()).unwrap();
-            assert!(std::str::from_utf8(&bytes).unwrap().contains("transport-lib"));
+                .decode(dependency["package"].as_str().unwrap())
+                .unwrap();
+            assert!(std::str::from_utf8(&bytes)
+                .unwrap()
+                .contains("transport-lib"));
             self.0.frame_bytes.store(request.len(), Ordering::SeqCst);
-            self.0.exchange_at.store(self.0.polls.load(Ordering::SeqCst), Ordering::SeqCst);
+            self.0
+                .exchange_at
+                .store(self.0.polls.load(Ordering::SeqCst), Ordering::SeqCst);
             Err(HybridExchangeError::TimedOut)
         }
     }
     let ws = Workspace::new("hybrid-native-transport-stop");
-    ws.write("library.fsl", b"language \"ix:native\" edition \"1-draft\";\n\
+    ws.write(
+        "library.fsl",
+        b"language \"ix:native\" edition \"1-draft\";\n\
         profile v = \"filament.value.complete/v1\";\n\
-        function Ready using v(): Boolean pure { true }\n");
-    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"))
-        .replace("hybrid Braking", "profile vals = \"filament.value.complete/v1\";\n\
+        function Ready using v(): Boolean pure { true }\n",
+    );
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)")).replace(
+        "hybrid Braking",
+        "profile vals = \"filament.value.complete/v1\";\n\
             import \"transport-lib\" as transport;\n\
             function UsesLibrary using vals(): Boolean pure { transport::Ready() }\n\
-            hybrid Braking");
+            hybrid Braking",
+    );
     let path = request(
         &ws,
         &unit,
@@ -828,21 +918,32 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let (_, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
     let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
-    let dep_file = |name| std::fs::read(ws.path(&format!("{HANDOFF}/dependencies/0/{name}"))).unwrap();
+    let dep_file =
+        |name| std::fs::read(ws.path(&format!("{HANDOFF}/dependencies/0/{name}"))).unwrap();
     let mut setup = NativeJoinBudget::new(1 << 40, 1 << 24).with_read_storage_limit(1 << 24);
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
     let dependency = AdmittedDependencyPackage::read(
-        dep_file("checked-package.json"), &evidence, &catalog,
-        fsl_package_base::V2ReadLimits::bounded(1 << 24), &mut setup,
-    ).unwrap();
+        dep_file("checked-package.json"),
+        &evidence,
+        &catalog,
+        fsl_package_base::V2ReadLimits::bounded(1 << 24),
+        &mut setup,
+    )
+    .unwrap();
     let identity_bytes = dep_file("identities.json");
     let equality_bytes = dep_file("equality.json");
-    let identity_rows = ReadIdentityRows::read(&identity_bytes, dependency.package(), &mut setup).unwrap();
+    let identity_rows =
+        ReadIdentityRows::read(&identity_bytes, dependency.package(), &mut setup).unwrap();
     let equality_rows = ReadEqualityRows::read(&equality_bytes, dependency.package()).unwrap();
-    let dependencies = [DependencyArtifact::from_admission(dependency,
-        (identity_bytes.into(), identity_rows), (equality_bytes.into(), equality_rows))];
-    let bare = BarePackage::new(compiled.admitted()).with_dependency_artifacts(&dependencies, &mut setup).unwrap();
+    let dependencies = [DependencyArtifact::from_admission(
+        dependency,
+        (identity_bytes.into(), identity_rows),
+        (equality_bytes.into(), equality_rows),
+    )];
+    let bare = BarePackage::new(compiled.admitted())
+        .with_dependency_artifacts(&dependencies, &mut setup)
+        .unwrap();
     let identities = std::fs::read(ws.path(&format!("{HANDOFF}/identities.json"))).unwrap();
     let equality = std::fs::read(ws.path(&format!("{HANDOFF}/equality.json"))).unwrap();
     let snapshots = fsl_semantics::model::observation::DocumentProvision::new();
@@ -860,7 +961,12 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
             move || {
                 let poll = tracked.polls.fetch_add(1, Ordering::SeqCst);
                 if Some(poll) == cancel_at {
-                    token.lock().unwrap().take().unwrap().cancel(CancelCause::Requested);
+                    token
+                        .lock()
+                        .unwrap()
+                        .take()
+                        .unwrap()
+                        .cancel(CancelCause::Requested);
                 }
             }
         });
@@ -872,13 +978,19 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                 {"kind": "temporal-satisfaction", "mode": "unbounded"}
             ],
             "bounds": {"max_solver_steps": 1000, "max_solver_time": 1}
-        })).unwrap();
+        }))
+        .unwrap();
         let mut engines = Engines::fsl().unwrap();
-        engines.with(Engine::hybrid_process(
-            descriptor,
-            BackendTool::new(BACKEND, "1").unwrap(),
-            Box::new(Exchange(Arc::clone(&tracked))),
-        ).unwrap()).unwrap();
+        engines
+            .with(
+                Engine::hybrid_process(
+                    descriptor,
+                    BackendTool::new(BACKEND, "1").unwrap(),
+                    Box::new(Exchange(Arc::clone(&tracked))),
+                )
+                .unwrap(),
+            )
+            .unwrap();
         let result = settle_package_run(
             PackageRun {
                 package: &bare,
@@ -887,7 +999,8 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
                     dependencies: &dependencies,
                     identities: &identities,
                     equality: Some(&equality),
-                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                    definition_catalog: &fsl_semantics::library::bundle::DefinitionCatalog::default(
+                    ),
                 },
                 subject: Default::default(),
                 binding: SubjectBinding {
@@ -907,7 +1020,8 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
             },
             &Fr290,
             &cancel,
-        ).map_err(|failure| match failure {
+        )
+        .map_err(|failure| match failure {
             PackageRunError::Document(error) => match error {
                 AnalyzeDocumentError::Refused(refusal) => *refusal,
                 other => panic!("expected an original analyze refusal: {other:?}"),
@@ -928,26 +1042,49 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     );
     let cancel = Cancel::new();
     let preparation_prefix = |budget: &mut NativeJoinBudget| {
-        bare.hybrid_reader().select("Bounded", &mut InputPreparation::new(
-            Some(budget), &cancel,
-            NativeJoinLocus { source: NativeJoinLocusSource::Package, form: "hybrid-claim-selection" },
-        )).unwrap().unwrap();
-        InputPreparation::new(Some(budget), &cancel, NativeJoinLocus {
-            source: NativeJoinLocusSource::Package, form: "task-product-selection",
-        }).work(1).unwrap();
+        bare.hybrid_reader()
+            .select(
+                "Bounded",
+                &mut InputPreparation::new(
+                    Some(budget),
+                    &cancel,
+                    NativeJoinLocus {
+                        source: NativeJoinLocusSource::Package,
+                        form: "hybrid-claim-selection",
+                    },
+                ),
+            )
+            .unwrap()
+            .unwrap();
+        InputPreparation::new(
+            Some(budget),
+            &cancel,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "task-product-selection",
+            },
+        )
+        .work(1)
+        .unwrap();
     };
     let mut initial = NativeJoinBudget::new(1 << 40, 1 << 24);
     preparation_prefix(&mut initial);
     let strict_bound = initial.consumed().work;
-    let mut expected_budget = NativeJoinBudget::new(strict_bound, 1 << 24).with_read_storage_limit(1 << 24);
+    let mut expected_budget =
+        NativeJoinBudget::new(strict_bound, 1 << 24).with_read_storage_limit(1 << 24);
     preparation_prefix(&mut expected_budget);
     let expected = match read_checked_package_with_budget(
-        &dependencies[0].bytes, CheckedPackageReadLimits::bounded(), &evidence, &mut expected_budget,
+        &dependencies[0].bytes,
+        CheckedPackageReadLimits::bounded(),
+        &evidence,
+        &mut expected_budget,
     ) {
-        CheckedPackageBudgetedDispatchResult::BudgetIncomplete(original) =>
-            PackageAdmissionReaderFailure::BudgetIncomplete(original),
-        CheckedPackageBudgetedDispatchResult::Exhausted(original) =>
-            PackageAdmissionReaderFailure::Exhausted(original),
+        CheckedPackageBudgetedDispatchResult::BudgetIncomplete(original) => {
+            PackageAdmissionReaderFailure::BudgetIncomplete(original)
+        }
+        CheckedPackageBudgetedDispatchResult::Exhausted(original) => {
+            PackageAdmissionReaderFailure::Exhausted(original)
+        }
         other => panic!("expected the dependency's first unpaid strict read: {other:?}"),
     };
     let (limited, exchange, _) = run(strict_bound, None);
@@ -969,26 +1106,52 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
 #[test]
 #[trace("FR-447-AC-20", "FR-447-AC-21")]
 fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
-    let each = |guard: &str, capture: &str| format!(
-        "temporal Bounded using p over (h: Braking) clock \"model-time\" \
+    let each = |guard: &str, capture: &str| {
+        format!(
+            "temporal Bounded using p over (h: Braking) clock \"model-time\" \
          on each (q: Braking) when ({guard}) {{ \
          capture v0: Rational[-100, 100; 1, 1] = {capture}; always holds(h.v <= v0) }}"
-    );
+        )
+    };
     let base = braking(&claim("Bounded", "always holds(h.v < 30)"));
     for (slot, text) in [
-        ("initial", base.replace("mode Moving invariant", "initial { mode Moving when { v >= 0 and accepts() }; } mode Moving invariant")),
-        ("invariant", base.replacen("v >= 0", "v >= 0 and accepts()", 1)),
-        ("rate", base.replacen("a' = 0;", "a' = if a >= 1 then 0 else kept();", 1)),
-        ("guard", base.replace("when { v = 0 }", "when { v = 0 or accepts() }")),
-        ("reset", base.replace("reset { v = 0 }", "reset { v = kept() }")),
+        (
+            "initial",
+            base.replace(
+                "mode Moving invariant",
+                "initial { mode Moving when { v >= 0 and accepts() }; } mode Moving invariant",
+            ),
+        ),
+        (
+            "invariant",
+            base.replacen("v >= 0", "v >= 0 and accepts()", 1),
+        ),
+        (
+            "rate",
+            base.replacen("a' = 0;", "a' = if a >= 1 then 0 else kept();", 1),
+        ),
+        (
+            "guard",
+            base.replace("when { v = 0 }", "when { v = 0 or accepts() }"),
+        ),
+        (
+            "reset",
+            base.replace("reset { v = 0 }", "reset { v = kept() }"),
+        ),
         ("activation", braking(&each("q.v > 0 and accepts()", "q.v"))),
         ("capture", braking(&each("q.v > 0", "kept()"))),
-        ("holds", braking(&claim("Bounded", "always holds(h.v < 30 or accepts())"))),
+        (
+            "holds",
+            braking(&claim("Bounded", "always holds(h.v < 30 or accepts())")),
+        ),
     ] {
         let unit = format!(
             "{}\nfunction kept using vals(): Rational[0, 0; 1, 1] pure {{ rational(0, 1) }}\n\
              function accepts using vals(): Boolean pure {{ true }}\n",
-            text.replace("profile p =", "profile vals = \"filament.value.complete/v1\";\nprofile p ="),
+            text.replace(
+                "profile p =",
+                "profile vals = \"filament.value.complete/v1\";\nprofile p ="
+            ),
         );
         let seen = Mutex::new(Vec::new());
         let (source, package) = from_source_and_package(
@@ -1017,7 +1180,11 @@ fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
         assert_eq!(seen[1].calls(), 0, "{slot}: {}", package.document());
         let item = package.item(0);
         assert_eq!(item["record"]["result"], "unsupported", "{slot}: {item}");
-        assert_eq!(find(&item, "form"), Some(&json!("hybrid-call")), "{slot}: {item}");
+        assert_eq!(
+            find(&item, "form"),
+            Some(&json!("hybrid-call")),
+            "{slot}: {item}"
+        );
     }
 }
 
@@ -1026,16 +1193,20 @@ fn package_hybrid_rejects_calls_in_every_selected_slot_before_dispatch() {
 fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use filament_contract_model::{NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource};
-    use fsl_package::{input_preparation::InputPreparation, BarePackage, HybridExpressionOccurrence};
+    use fsl_package::{
+        input_preparation::InputPreparation, BarePackage, HybridExpressionOccurrence,
+    };
     use fsl_semantics::check::HybridTermHome::{Activation, Capture, ClaimAtom};
 
-    let each = |name: &str, model: &str| format!(
-        "temporal {name} using p over (h: {model}) clock \"model-time\" \
+    let each = |name: &str, model: &str| {
+        format!(
+            "temporal {name} using p over (h: {model}) clock \"model-time\" \
          on each (q: {model}) when (q.v > 0) {{ \
          capture v0: Rational[0, 21; 1, 1] = q.v + 1; \
          capture bare: Rational[0, 20; 1, 1] = q.v; \
          holds(h.v <= v0) and holds(h.v <= v0) and holds(h.v <= bare) }}\n"
-    );
+        )
+    };
     let model = braking("");
     let other = model.split_once("hybrid Braking").unwrap().1;
     let unit = format!(
@@ -1065,13 +1236,23 @@ fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate(
     );
     let first = reader.select("First", &mut preparation).unwrap().unwrap();
     let second = reader.select("Second", &mut preparation).unwrap().unwrap();
-    let other = reader.select("Unrelated", &mut preparation).unwrap().unwrap();
+    let other = reader
+        .select("Unrelated", &mut preparation)
+        .unwrap()
+        .unwrap();
     assert_eq!(first.occurrence().node(), second.occurrence().node());
     assert_ne!(first.occurrence(), second.occurrence());
     assert_eq!(second.model().model.name.as_str(), "Braking");
     assert_eq!(other.model().model.name.as_str(), "Other");
-    for home in [Activation { claim: 0 }, Capture { claim: 0, capture: 0 },
-        ClaimAtom { claim: 0, atom: 0 }, ClaimAtom { claim: 0, atom: 1 }] {
+    for home in [
+        Activation { claim: 0 },
+        Capture {
+            claim: 0,
+            capture: 0,
+        },
+        ClaimAtom { claim: 0, atom: 0 },
+        ClaimAtom { claim: 0, atom: 1 },
+    ] {
         let first_use = first.expression_location(home, &[]).unwrap();
         let second_use = second.expression_location(home, &[]).unwrap();
         let HybridExpressionOccurrence::Recorded(first_ordinal) = first_use.occurrence else {
@@ -1082,23 +1263,40 @@ fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate(
         };
         assert_eq!(first_use.node, second_use.node);
         assert_ne!(first_ordinal, second_ordinal);
-        assert_eq!(second.expression_path(&second_use.node, second_ordinal), Some((home, &[][..])));
+        assert_eq!(
+            second.expression_path(&second_use.node, second_ordinal),
+            Some((home, &[][..]))
+        );
         assert_eq!(second.expression_path(&first_use.node, first_ordinal), None);
     }
     assert_eq!(
-        second.expression_location(Capture { claim: 0, capture: 1 }, &[]).unwrap().occurrence,
+        second
+            .expression_location(
+                Capture {
+                    claim: 0,
+                    capture: 1
+                },
+                &[]
+            )
+            .unwrap()
+            .occurrence,
         HybridExpressionOccurrence::Parameter,
     );
 }
 
 #[test]
-#[trace("FSpec-FR-322-AC-679", "FSpec-FR-322-AC-680", "FSpec-FR-322-AC-681", "FR-447-AC-21")]
+#[trace(
+    "FSpec-FR-322-AC-679",
+    "FSpec-FR-322-AC-680",
+    "FSpec-FR-322-AC-681",
+    "FR-447-AC-21"
+)]
 fn braking_hybrid_occurrences_follow_construct_slot_order() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use filament_contract_model::{
         read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-        CheckedPackageReadLimits, CheckedPackageV2, NativeJoinBudget,
-        NativeJoinLocus, NativeJoinLocusSource,
+        CheckedPackageReadLimits, CheckedPackageV2, NativeJoinBudget, NativeJoinLocus,
+        NativeJoinLocusSource,
     };
     use fsl_package::{
         input_preparation::InputPreparation, BarePackage, HybridExpressionOccurrence,
@@ -1138,12 +1336,48 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     let admitted = select(compiled.admitted()).unwrap().unwrap();
     let sites = [
         (Invariant { model: 0, mode: 0 }, &[0, 0, 0, 1][..]),
-        (Rate { model: 0, mode: 0, variable: 1 }, &[]),
-        (Guard { model: 0, mode: 0, transition: 0 }, &[1]),
-        (Reset { model: 0, mode: 0, transition: 0, constraint: 0 }, &[]),
+        (
+            Rate {
+                model: 0,
+                mode: 0,
+                variable: 1,
+            },
+            &[],
+        ),
+        (
+            Guard {
+                model: 0,
+                mode: 0,
+                transition: 0,
+            },
+            &[1],
+        ),
+        (
+            Reset {
+                model: 0,
+                mode: 0,
+                transition: 0,
+                constraint: 0,
+            },
+            &[],
+        ),
         (Invariant { model: 0, mode: 1 }, &[1]),
-        (Rate { model: 0, mode: 1, variable: 0 }, &[]),
-        (Rate { model: 0, mode: 1, variable: 1 }, &[]),
+        (
+            Rate {
+                model: 0,
+                mode: 1,
+                variable: 0,
+            },
+            &[],
+        ),
+        (
+            Rate {
+                model: 0,
+                mode: 1,
+                variable: 1,
+            },
+            &[],
+        ),
     ];
     let mut uses = Vec::new();
     for (home, path) in sites {
@@ -1154,44 +1388,76 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
             package.occurrence,
             HybridExpressionOccurrence::Recorded(source.origin.ordinal()),
         );
-        let source_region = graph.occurrence_region_ref(&source.node, &source.origin).unwrap();
+        let source_region = graph
+            .occurrence_region_ref(&source.node, &source.origin)
+            .unwrap();
         let package_region = package.region.as_ref().unwrap();
-        assert_eq!(source_region.source().authority(), package_region.source.authority.as_ref());
-        assert_eq!(source_region.source().identity(), package_region.source.identity.as_ref());
-        assert_eq!((source_region.start(), source_region.end()), (package_region.start, package_region.end));
-        assert_eq!(admitted.expression_path(&source.node, source.origin.ordinal()), Some((home, path)));
-        assert_eq!(graph.hybrid_term_path_at_occurrence(home, &source.node, source.origin.ordinal()).as_deref(), Some(path));
+        assert_eq!(
+            source_region.source().authority(),
+            package_region.source.authority.as_ref()
+        );
+        assert_eq!(
+            source_region.source().identity(),
+            package_region.source.identity.as_ref()
+        );
+        assert_eq!(
+            (source_region.start(), source_region.end()),
+            (package_region.start, package_region.end)
+        );
+        assert_eq!(
+            admitted.expression_path(&source.node, source.origin.ordinal()),
+            Some((home, path))
+        );
+        assert_eq!(
+            graph
+                .hybrid_term_path_at_occurrence(home, &source.node, source.origin.ordinal())
+                .as_deref(),
+            Some(path)
+        );
         uses.push(source);
     }
     assert!(uses.iter().all(|term| term.node == uses[0].node));
     let ordinals: std::collections::BTreeSet<_> =
         uses.iter().map(|term| term.origin.ordinal()).collect();
     assert_eq!(ordinals.len(), sites.len());
-    assert!(admitted.expression_location(Initial { model: 0, entry: 0 }, &[]).is_none());
-    assert_eq!(admitted.expression_path(&uses[0].node, uses[1].origin.ordinal()), Some(sites[1]));
-    assert_eq!(graph.hybrid_term_path_at_occurrence(sites[0].0, &uses[0].node, uses[1].origin.ordinal()), None);
+    assert!(admitted
+        .expression_location(Initial { model: 0, entry: 0 }, &[])
+        .is_none());
+    assert_eq!(
+        admitted.expression_path(&uses[0].node, uses[1].origin.ordinal()),
+        Some(sites[1])
+    );
+    assert_eq!(
+        graph.hybrid_term_path_at_occurrence(sites[0].0, &uses[0].node, uses[1].origin.ordinal()),
+        None
+    );
 
     let wire = fsl_package_base::wire_id::WireGraph::read_package_bytes(&bytes).unwrap();
     let key = wire.wire_value(&uses[0].node).unwrap();
-    let unsupported = |ordinal| json!({
-        "result": "unsupported",
-        "diagnostic": {"code": "unsupported_construct", "cause": "expression-form", "detail": {
-            "form": "literal", "mode": "Moving", "locus": {
-                "node": key, "occurrence": {"role": "expression", "ordinal": ordinal}
-            }
-        }}
-    });
+    let unsupported = |ordinal| {
+        json!({
+            "result": "unsupported",
+            "diagnostic": {"code": "unsupported_construct", "cause": "expression-form", "detail": {
+                "form": "literal", "mode": "Moving", "locus": {
+                    "node": key, "occurrence": {"role": "expression", "ordinal": ordinal}
+                }
+            }}
+        })
+    };
     for input in [
         fsl_replay::HybridInput::source(graph, &graph.hybrid_claims()[0]).unwrap(),
         fsl_replay::HybridInput::package(&admitted),
     ] {
         assert!(matches!(
             HybridAnswer::read_entry_for(&unsupported(uses[0].origin.ordinal()), &[], input, &wire),
-            Ok(HybridAnswer { verdict: HybridVerdict::Unsupported(_), .. }),
+            Ok(HybridAnswer {
+                verdict: HybridVerdict::Unsupported(_),
+                ..
+            }),
         ));
-        let forged = HybridAnswer::read_entry_for(
-            &unsupported(uses[1].origin.ordinal()), &[], input, &wire,
-        ).unwrap_err();
+        let forged =
+            HybridAnswer::read_entry_for(&unsupported(uses[1].origin.ordinal()), &[], input, &wire)
+                .unwrap_err();
         assert!(format!("{forged:?}").contains("/diagnostic/detail/locus"));
     }
     let is_expression = |entry: &Value, ordinal| {
@@ -1199,7 +1465,11 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     };
     let read = |document: &Value| {
         let mut evidence = CheckedPackageEvidence::new();
-        for feature in document["lock"]["required_features"].as_array().into_iter().flatten() {
+        for feature in document["lock"]["required_features"]
+            .as_array()
+            .into_iter()
+            .flatten()
+        {
             evidence.support_feature(feature.as_str().unwrap());
         }
         match read_checked_package(
@@ -1216,20 +1486,38 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     let last = *ordinals.last().unwrap();
     let position = usize::try_from(wire.index_of(&uses[0].node).unwrap()).unwrap();
     let node = &mut missing["semantic_graph"]["nodes"][position];
-    node["occurrences"].as_array_mut().unwrap().retain(|entry| !is_expression(entry, last));
-    missing["source_map"].as_array_mut().unwrap().retain(|entry|
-        !(entry["node_id"] == key && is_expression(entry, last)));
+    node["occurrences"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| !is_expression(entry, last));
+    missing["source_map"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|entry| !(entry["node_id"] == key && is_expression(entry, last)));
     let missing = read(&missing);
-    let Err(SelectedHybridReadError::Read(HybridReadError::OccurrenceCount(failure))) = select(&missing) else {
+    let Err(SelectedHybridReadError::Read(HybridReadError::OccurrenceCount(failure))) =
+        select(&missing)
+    else {
         panic!("the selected walk must detect the missing term occurrence");
     };
     assert_eq!(failure.node, uses[0].node);
     assert_eq!((failure.expected, failure.observed), (3, 2));
-    assert_eq!(Some(&failure.region), admitted.expression_location(sites[6].0, sites[6].1).unwrap().region.as_ref());
+    assert_eq!(
+        Some(&failure.region),
+        admitted
+            .expression_location(sites[6].0, sites[6].1)
+            .unwrap()
+            .region
+            .as_ref()
+    );
 
     let mut swapped = wire_value;
     let rows = swapped["source_map"].as_array_mut().unwrap();
-    let at = |ordinal| rows.iter().position(|entry| entry["node_id"] == key && is_expression(entry, ordinal)).unwrap();
+    let at = |ordinal| {
+        rows.iter()
+            .position(|entry| entry["node_id"] == key && is_expression(entry, ordinal))
+            .unwrap()
+    };
     let moving = at(uses[0].origin.ordinal());
     let stopped = at(last);
     let moving_region = rows[moving]["regions"].clone();
@@ -1237,36 +1525,60 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     rows[stopped]["regions"] = moving_region;
     let swapped = read(&swapped);
     let selected = select(&swapped).unwrap().unwrap();
-    let changed = selected.expression_location(sites[0].0, sites[0].1).unwrap();
+    let changed = selected
+        .expression_location(sites[0].0, sites[0].1)
+        .unwrap();
     assert_eq!(changed.node, uses[0].node);
-    assert_eq!(changed.occurrence, HybridExpressionOccurrence::Recorded(uses[1].origin.ordinal()));
-    assert_ne!(changed.occurrence, admitted.expression_location(sites[0].0, sites[0].1).unwrap().occurrence);
-    assert_eq!(selected.expression_path(&changed.node, uses[0].origin.ordinal()), Some(sites[4]));
+    assert_eq!(
+        changed.occurrence,
+        HybridExpressionOccurrence::Recorded(uses[1].origin.ordinal())
+    );
+    assert_ne!(
+        changed.occurrence,
+        admitted
+            .expression_location(sites[0].0, sites[0].1)
+            .unwrap()
+            .occurrence
+    );
+    assert_eq!(
+        selected.expression_path(&changed.node, uses[0].origin.ordinal()),
+        Some(sites[4])
+    );
 }
 
 #[test]
 #[trace("FR-447-AC-21", "FSpec-FR-322-AC-679")]
 fn package_hybrid_keeps_the_cause_when_a_transition_occurrence_is_ambiguous() {
     let transition = "transition to Stopped when { v = 0 } reset { v = 0 };";
-    let unit = braking(&claim("Bounded", "always holds(h.v < 30)")).replace(
-        transition,
-        &format!("{transition}\n{transition}"),
-    );
+    let unit = braking(&claim("Bounded", "always holds(h.v < 30)"))
+        .replace(transition, &format!("{transition}\n{transition}"));
     let providers = || {
-        vec![answering("hybrid-fixture", |_| HybridAnswer {
-            verdict: HybridVerdict::Unsupported(fsl_replay::UnsupportedConstruct {
-                form: "literal".to_owned(),
-                site: fsl_replay::ExpressionSite::Guard { mode: 0, transition: 1 },
-                term: fsl_replay::TermLocus { term: vec![1], body: Vec::new() },
-                mode: ModeIndex::new(0),
-                variable: None,
-            }),
-            certificate: None,
-        }).0]
+        vec![
+            answering("hybrid-fixture", |_| HybridAnswer {
+                verdict: HybridVerdict::Unsupported(fsl_replay::UnsupportedConstruct {
+                    form: "literal".to_owned(),
+                    site: fsl_replay::ExpressionSite::Guard {
+                        mode: 0,
+                        transition: 1,
+                    },
+                    term: fsl_replay::TermLocus {
+                        term: vec![1],
+                        body: Vec::new(),
+                    },
+                    mode: ModeIndex::new(0),
+                    variable: None,
+                }),
+                certificate: None,
+            })
+            .0,
+        ]
     };
     let (source, package) = from_source_and_package(
-        "hybrid-ambiguous-transition", &unit, named("Bounded", "hybrid-fixture"),
-        json!({}), providers,
+        "hybrid-ambiguous-transition",
+        &unit,
+        named("Bounded", "hybrid-fixture"),
+        json!({}),
+        providers,
     );
     let source = source.item(0);
     let package = package.item(0);
@@ -1293,44 +1605,74 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
     let source_locus = Arc::new(Mutex::new(None));
     let providers = |published: Option<Value>| {
         let source_locus = Arc::clone(&source_locus);
-        vec![answering("hybrid-fixture", move |request| {
-            let mut trace = point_counterexample().trace;
-            trace.jumps[0].transition = 1;
-            let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
-                request.input, &trace, &mut HybridReplayMeter::new(1_000_000),
-            ).expect("replay runs through the second transition") else {
-                panic!("the guard divides by zero at the jump")
-            };
-            let HybridCounterexampleKind::UndefinedEvaluation {
-                at, cause: UndefinedCause::DivisionByZero,
-            } = &found.kind else { panic!("an undefined guard: {:?}", found.kind) };
-            assert_eq!(at.locus.site, ExpressionSite::Guard { mode: 0, transition: 1 });
-            if let Some(graph) = request.input.source_graph() {
-                let locus = fsl_replay::hybrid_locus_wire(graph, request.wire, 0, &at.locus).unwrap();
-                *source_locus.lock().unwrap() = Some(locus);
-            } else {
-                let exact = source_locus.lock().unwrap().clone().unwrap();
-                let ambiguous = json!({"node": exact["node"], "occurrence": "ambiguous"});
-                let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0});
-                let refuses_locus = |wire| {
-                    let refusal = HybridAnswer::read_entry_for(&entry, &[wire], request.input, request.wire)
-                        .unwrap_err();
-                    assert!(format!("{refusal:?}").contains("/kind/where/locus"), "{refusal:?}");
+        vec![
+            answering("hybrid-fixture", move |request| {
+                let mut trace = point_counterexample().trace;
+                trace.jumps[0].transition = 1;
+                let ExactReplay::Reproduced(found) = fsl_replay::exact_replay_for(
+                    request.input,
+                    &trace,
+                    &mut HybridReplayMeter::new(1_000_000),
+                )
+                .expect("replay runs through the second transition") else {
+                    panic!("the guard divides by zero at the jump")
                 };
-                for locus in [exact, ambiguous] {
-                    refuses_locus(found.to_wire(request.input.model(), &|_| locus.clone()));
+                let HybridCounterexampleKind::UndefinedEvaluation {
+                    at,
+                    cause: UndefinedCause::DivisionByZero,
+                } = &found.kind
+                else {
+                    panic!("an undefined guard: {:?}", found.kind)
+                };
+                assert_eq!(
+                    at.locus.site,
+                    ExpressionSite::Guard {
+                        mode: 0,
+                        transition: 1
+                    }
+                );
+                if let Some(graph) = request.input.source_graph() {
+                    let locus =
+                        fsl_replay::hybrid_locus_wire(graph, request.wire, 0, &at.locus).unwrap();
+                    *source_locus.lock().unwrap() = Some(locus);
+                } else {
+                    let exact = source_locus.lock().unwrap().clone().unwrap();
+                    let ambiguous = json!({"node": exact["node"], "occurrence": "ambiguous"});
+                    let entry =
+                        json!({"request_index": 0, "result": "refuted", "counterexample": 0});
+                    let refuses_locus = |wire| {
+                        let refusal = HybridAnswer::read_entry_for(
+                            &entry,
+                            &[wire],
+                            request.input,
+                            request.wire,
+                        )
+                        .unwrap_err();
+                        assert!(
+                            format!("{refusal:?}").contains("/kind/where/locus"),
+                            "{refusal:?}"
+                        );
+                    };
+                    for locus in [exact, ambiguous] {
+                        refuses_locus(found.to_wire(request.input.model(), &|_| locus.clone()));
+                    }
+                    if let Some(wire) = &published {
+                        refuses_locus(wire.clone());
+                    }
                 }
-                if let Some(wire) = &published {
-                    refuses_locus(wire.clone());
+                HybridAnswer {
+                    verdict: HybridVerdict::Refuted(found),
+                    certificate: None,
                 }
-            }
-            HybridAnswer { verdict: HybridVerdict::Refuted(found), certificate: None }
-        }).0]
+            })
+            .0,
+        ]
     };
     let ws = Workspace::new("hybrid-ambiguous-refutation");
     let source_path = request(&ws, &unit, named("Bounded", "hybrid-fixture"), json!({}));
     let mut members = serde_json::from_slice::<Value>(&std::fs::read(&source_path).unwrap())
-        .unwrap()["request"].clone();
+        .unwrap()["request"]
+        .clone();
     members["models"] = json!([]);
     let (members, bytes) = package_selection_named(&ws, &members, "hybrid-unit");
     let source = analyze_with_providers(&source_path, providers(None));
@@ -1338,7 +1680,9 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members}).to_string().as_bytes(),
+        json!({"format": "native-analyze/1", "request": members})
+            .to_string()
+            .as_bytes(),
     );
     let package = analyze_with_providers(&package_path, providers(None));
     assert_eq!(source.exit, package.exit);
@@ -1347,45 +1691,82 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
     let counterexample = |item: &Value| {
         assert_eq!(item["record"]["result"], "refuted", "{item}");
         let counterexample = &item["counterexample"];
-        assert_eq!(counterexample["kind"]["cause"], "division-by-zero", "{item}");
+        assert_eq!(
+            counterexample["kind"]["cause"], "division-by-zero",
+            "{item}"
+        );
         counterexample.clone()
     };
     let source = counterexample(&source);
     let source_locus = &source["kind"]["where"]["locus"];
     assert!(source_locus["occurrence"].is_object());
     let unknown = counterexample(&package);
-    assert_eq!(unknown["kind"]["where"]["locus"], json!({
-        "node": source_locus["node"], "occurrence": "ambiguous",
-    }));
+    assert_eq!(
+        unknown["kind"]["where"]["locus"],
+        json!({
+            "node": source_locus["node"], "occurrence": "ambiguous",
+        })
+    );
 
     // Keep the emitted graph and both authored transition rows. Co-locate
     // the rows at one of their admitted regions to exercise known ambiguity.
     let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
-    let transitions: Vec<_> = wire["semantic_graph"]["nodes"].as_array().unwrap().iter()
+    let transitions: Vec<_> = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .unwrap()
+        .iter()
         .filter(|node| node["semantic_form"] == "hybrid_transition")
-        .map(|node| (&node["node_id"], &node["occurrences"])).collect();
-    let transition = transitions.iter()
-        .find(|(_, occurrences)| occurrences.as_array().is_some_and(|occurrences| occurrences.len() == 2))
-        .unwrap_or_else(|| panic!("expected an interned transition with two authored uses: {transitions:?}"))
-        .0.clone();
+        .map(|node| (&node["node_id"], &node["occurrences"]))
+        .collect();
+    let transition = transitions
+        .iter()
+        .find(|(_, occurrences)| {
+            occurrences
+                .as_array()
+                .is_some_and(|occurrences| occurrences.len() == 2)
+        })
+        .unwrap_or_else(|| {
+            panic!("expected an interned transition with two authored uses: {transitions:?}")
+        })
+        .0
+        .clone();
     let graph = fsl_package_base::wire_id::WireGraph::of_package_value(&wire).unwrap();
     let transition = graph.key_of_value(&transition).unwrap();
-    let rows: Vec<_> = wire["source_map"].as_array_mut().unwrap().iter_mut()
-        .filter(|row| row["role"] == "expression" && graph.key_of_value(&row["node_id"])
-            .is_ok_and(|key| key == transition)).collect();
-    let [first, second] = rows.try_into().unwrap_or_else(|rows: Vec<_>| {
-        panic!("expected two authored transition rows: {rows:?}")
-    });
+    let rows: Vec<_> = wire["source_map"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .filter(|row| {
+            row["role"] == "expression"
+                && graph
+                    .key_of_value(&row["node_id"])
+                    .is_ok_and(|key| key == transition)
+        })
+        .collect();
+    let [first, second] = rows
+        .try_into()
+        .unwrap_or_else(|rows: Vec<_>| panic!("expected two authored transition rows: {rows:?}"));
     let region = first["regions"][0].clone();
     assert_ne!(second["regions"][0], region);
     second["regions"] = first["regions"].clone();
-    ws.write(&format!("{HANDOFF}/checked-package.json"), &fsl_foundation::canonical_json::encode(&wire).unwrap());
+    ws.write(
+        &format!("{HANDOFF}/checked-package.json"),
+        &fsl_foundation::canonical_json::encode(&wire).unwrap(),
+    );
     let known = analyze_with_providers(&package_path, providers(Some(unknown))).item(0);
     let known = counterexample(&known);
-    assert_eq!(known["kind"]["where"]["locus"], json!({
-        "node": source_locus["node"], "occurrence": "ambiguous", "region": region,
-    }));
-    assert_eq!(counterexample(&analyze_with_providers(&package_path, providers(Some(known.clone()))).item(0)), known);
+    assert_eq!(
+        known["kind"]["where"]["locus"],
+        json!({
+            "node": source_locus["node"], "occurrence": "ambiguous", "region": region,
+        })
+    );
+    assert_eq!(
+        counterexample(
+            &analyze_with_providers(&package_path, providers(Some(known.clone()))).item(0)
+        ),
+        known
+    );
 }
 
 /// FR-750-AC-1: a fixture's covering `delta-complete` `unsat` settles
@@ -1504,8 +1885,8 @@ fn hybrid_native_issuance_preserves_registered_party_and_evidence() {
 fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+    use fsl_replay::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
-    use fsl_replay_settle::settle::hybrid::{settle_hybrid_answer, HybridTerminalRefusal};
 
     let package =
         crate::counter::package_from_text(&crate::counter::document(false), &braking_pair());
@@ -1543,7 +1924,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     let (terminal, counterexample, certificate) = settle_hybrid_answer(
         index,
         backend.clone(),
-        fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+        fsl_replay::settle::hybrid::HybridTerminalSubject::Source(&package),
         &selected,
         proof(),
         None,
@@ -1580,7 +1961,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     let refusal = settle_hybrid_answer(
         index,
         backend.clone(),
-        fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+        fsl_replay::settle::hybrid::HybridTerminalSubject::Source(&package),
         &selected,
         proof(),
         None,
@@ -1617,7 +1998,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
     let (stopped, counterexample, _) = settle_hybrid_answer(
         index,
         backend.clone(),
-        fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+        fsl_replay::settle::hybrid::HybridTerminalSubject::Source(&package),
         &occurrence("TooSlow"),
         HybridVerdict::Refuted(Box::new(point_counterexample())),
         None,
@@ -1661,7 +2042,7 @@ fn hybrid_native_issuance_retains_original_claim_and_first_output_denial() {
         settle_hybrid_answer(
             index,
             backend,
-            fsl_replay_settle::settle::hybrid::HybridTerminalSubject::Source(&package),
+            fsl_replay::settle::hybrid::HybridTerminalSubject::Source(&package),
             &foreign_occurrence,
             proof(),
             None,
@@ -1994,8 +2375,13 @@ fn a_mismatched_certificate_form_refuses_at_certificate() {
     entry["certificate"] = json!({"type": "flowpipe", "steps": []});
     let unit = braking(&claim("Bounded", "always holds(h.v < 30)"));
     let (fixture, _) = answering("hybrid-fixture", move |request| {
-        let read =
-            HybridAnswer::read_entry(&entry, &[], request.input.source_graph().unwrap(), request.input.claim(), request.wire);
+        let read = HybridAnswer::read_entry(
+            &entry,
+            &[],
+            request.input.source_graph().unwrap(),
+            request.input.claim(),
+            request.wire,
+        );
         assert!(
             matches!(
                 &read,
@@ -2349,7 +2735,9 @@ fn an_undefined_evaluation_counterexample_reads_back() {
     let point = |value| ExactInterval::point(exact(value));
     let (engine, _) = answering("hybrid-undefined-readback", move |request| {
         let claim_index = request
-            .input.source_graph().unwrap()
+            .input
+            .source_graph()
+            .unwrap()
             .hybrid_claims()
             .iter()
             .position(|candidate| std::ptr::eq(candidate, request.input.claim()))
@@ -2382,9 +2770,13 @@ fn an_undefined_evaluation_counterexample_reads_back() {
             panic!("the exact replay finds an undefined evaluation");
         };
         assert!(matches!(at.time, fsl_replay::ExactReal::Root(_)));
-        let locus =
-            fsl_replay::hybrid_locus_wire(request.input.source_graph().unwrap(), request.wire, claim_index, &at.locus)
-                .expect("the division has an emitted term locus");
+        let locus = fsl_replay::hybrid_locus_wire(
+            request.input.source_graph().unwrap(),
+            request.wire,
+            claim_index,
+            &at.locus,
+        )
+        .expect("the division has an emitted term locus");
         let wire = found.to_wire(request.input.model(), &|_| locus.clone());
         let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0,
             "counterexamples": [wire]});
@@ -3513,7 +3905,9 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
     let run = |name: &str, time: &'static str| {
         let (fixture, _) = answering("hybrid-fixture", move |request| {
             let claim_index = request
-                .input.source_graph().unwrap()
+                .input
+                .source_graph()
+                .unwrap()
                 .hybrid_claims()
                 .iter()
                 .position(|candidate| std::ptr::eq(candidate, request.input.claim()))
@@ -3531,9 +3925,13 @@ fn a_provider_entry_is_settled_by_the_reproduced_infimum() {
             else {
                 panic!("the exact replay finds an undefined evaluation");
             };
-            let locus =
-                fsl_replay::hybrid_locus_wire(request.input.source_graph().unwrap(), request.wire, claim_index, &at.locus)
-                    .expect("the capture has an emitted locus");
+            let locus = fsl_replay::hybrid_locus_wire(
+                request.input.source_graph().unwrap(),
+                request.wire,
+                claim_index,
+                &at.locus,
+            )
+            .expect("the capture has an emitted locus");
             let mut wire = found.to_wire(request.input.model(), &|_| locus.clone());
             wire["kind"]["where"]["time"] = interval(time, time);
             let entry = json!({"request_index": 0, "result": "refuted", "counterexample": 0,

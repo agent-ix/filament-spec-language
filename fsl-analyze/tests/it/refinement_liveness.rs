@@ -9,7 +9,6 @@ use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::model_check::{check_refinement, RefinementCheckRequest};
-use fsl_replay_engine::contract_execution::refinement_kernel::AbstractClass;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::operation_identity_text;
 use fsl_eval::simulation::ExplorationLimits;
@@ -18,6 +17,7 @@ use fsl_replay::{
     ModelCheckOutcome, ReachedLimit, RefinementFailure, RefinementOutcome,
     RefinementTraceSettlement, SafetyOutcome, Taken, TemporalCounterexample, UndecidedCause,
 };
+use fsl_replay_base::refinement::vocabulary::AbstractClass;
 use ix_trace_rs::trace;
 
 use crate::refinement_aux::{

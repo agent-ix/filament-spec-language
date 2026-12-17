@@ -3,6 +3,7 @@
 
 use crate::settling::refuted_record;
 use crate::TerminalRecord;
+use fsl_engine_arms::contract_check::ContractReport;
 use fsl_eval::simulation::ExpansionLimit;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::outcome::engine::ContractOutcome;
@@ -17,7 +18,7 @@ use ix_trace_rs::implements;
 
 /// The original checked report when its owner refuses context retention.
 pub struct ContractRecordRefusal<'r, 'p> {
-    pub original: fsl_replay_engine::contract_execution::ContractReport<'r, 'p>,
+    pub original: ContractReport<'r, 'p>,
     pub failure: fsl_foundation::budget::OutputAdmissionFailure,
 }
 
@@ -36,7 +37,7 @@ impl std::fmt::Debug for ContractRecordRefusal<'_, '_> {
 pub fn settle_contract_report<'r, 'p>(
     index: RequestIndex,
     backend: BackendId,
-    report: fsl_replay_engine::contract_execution::ContractReport<'r, 'p>,
+    report: ContractReport<'r, 'p>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (

@@ -12,6 +12,10 @@ default = []
 test-support = ["fsl-replay-base/test-support", "fsl-replay-spine/test-support"]
 
 [dependencies]
+# QSL-4845: settlement consumes only these issuer-owned opaque custody types;
+# the issuer algorithms remain in their engine crates.
+fsl-engine-arms = { path = "../fsl-engine-arms" }
+fsl-engine-protocol = { path = "../fsl-engine-protocol" }
 fsl-replay-base = { workspace = true }
 fsl-replay-spine = { workspace = true }
 fsl-replay-certificate-check = { workspace = true }

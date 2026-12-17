@@ -16,6 +16,7 @@ use filament_checked::model::state_graph::{StateGraphForm, StateGraphFormView};
 use std::num::NonZeroUsize;
 
 use super::accounting;
+use crate::graph_replay_preparation::{prepare_graph_replay_data, GraphReplaySource as Source};
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, ObjectReference, ValueType};
@@ -38,7 +39,7 @@ use fsl_replay::{
     StateGraphPropertyForm, StateGraphRecord, TerminalValue, TrapClosure, WitnessPath,
     ZoneCertificateRequest, ZoneCertificateVerdict,
 };
-use fsl_replay_engine::graph_replay_preparation::{GraphReplaySource as Source, GraphRunRequest};
+use fsl_replay_base::model_check::graph_replay_request::GraphRunRequest;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
 use fsl_route::StateGraphFormKind;
@@ -473,7 +474,7 @@ fn run_digital(
     accounting: &mut Result<ItemAccounting, AccountingError>,
     output_owner: &mut OutputAdmission,
 ) -> EngineReport {
-    use fsl_replay_engine::model_check::digital_graph_execution::{
+    use fsl_replay::model_check::digital_graph_execution::{
         execute_digital_graph, DigitalGraphExecution, DigitalGraphExecutionRefusal as R,
     };
     let Some(model) = read
@@ -497,16 +498,27 @@ fn run_digital(
     let budget = super::clause_item::replay_budget(read.input);
     let request = graph_run_request(read, &method, budget.as_ref());
     let search = read.limits.effective_model_check_search();
+    let mut prepare_replay =
+        |evidence: &GraphEvidence, stage_limits: std::collections::BTreeMap<String, u64>| {
+            prepare_graph_replay_data(
+                request,
+                read.source,
+                evidence,
+                None,
+                read.form.reductions.obligation_identity(),
+                read.limits.replay,
+                stage_limits,
+                cancel,
+            )
+        };
     let executed = execute_digital_graph(
         request,
         &reading,
         search.fingerprint,
         search.spill_memory_ceiling_bytes,
         read.form.reductions.constraint.as_deref(),
-        read.source,
-        &read.form.reductions.obligation_identity(),
-        read.limits.replay,
         read.limits.replay_stage_limits_with_zone_certificate(false),
+        &mut prepare_replay,
         cancel,
         output_owner,
         accounting,
@@ -547,7 +559,7 @@ fn run_digital(
             return no_timed_graph_decision(read, undecided_cause(&ZoneUndecided::from(vacuity)))
         }
         DigitalGraphExecution::Holds(completion) => {
-            let (record, completion) = match fsl_replay_settle::model_check::digital_graph_settle::settle_digital_graph_completion(completion, output_owner) {
+            let (record, completion) = match fsl_replay::settle::model_check::digital_graph_settle::settle_digital_graph_completion(completion, output_owner) {
                 Ok(result) => result,
                 Err((_, failure)) => return graph_replay_refusal(Box::new(failure)),
             };
@@ -631,9 +643,8 @@ fn graph_replay_refusal(refusal: Box<ReplayRefusal>) -> EngineReport {
 fn digital_closed_refusal(locus: fsl_semantics::check::TimedSite) -> Refusal {
     use fsl_semantics::check::TimedSite;
 
-    let source = |span: fsl_foundation::Span| {
-        serde_json::json!({"start": span.start, "end": span.end})
-    };
+    let source =
+        |span: fsl_foundation::Span| serde_json::json!({"start": span.start, "end": span.end});
     let constraint = match locus {
         TimedSite::Source(span) => source(span),
         TimedSite::SourceWithSelectors(selection) => source(selection.span()),
@@ -917,7 +928,7 @@ fn run_timed(
                 graph_replay_data(read, &candidate, Some(&stored), cancel)
                     .map_err(|failure| *failure)
             });
-            fsl_replay_settle::model_check::graph_settle::settle_timed_graph_completion(
+            fsl_replay::settle::model_check::graph_settle::settle_timed_graph_completion(
                 check,
                 &method,
                 read.form.witness_samples.unwrap_or(1),
@@ -1323,7 +1334,7 @@ fn graph_replay_data<'a>(
 ) -> Result<fsl_replay::GraphReplayData<'a>, Box<ReplayRefusal>> {
     let method = graph_method(read);
     let budget = super::clause_item::replay_budget(read.input);
-    fsl_replay_engine::graph_replay_preparation::prepare_graph_replay_data(
+    prepare_graph_replay_data(
         graph_run_request(read, &method, budget.as_ref()),
         read.source,
         evidence,
@@ -1454,7 +1465,7 @@ fn settle_native_graph_candidate(
         boundary_states: 0,
     };
     let (record, original_over) =
-        fsl_replay_settle::model_check::graph_settle::settle_graph_refutation(
+        fsl_replay::settle::model_check::graph_settle::settle_graph_refutation(
             instance,
             (&method, &selected, read.claim),
             reading,

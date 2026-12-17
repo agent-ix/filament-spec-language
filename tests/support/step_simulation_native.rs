@@ -5,9 +5,9 @@ use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::budget::OutputAdmission;
 use fsl_foundation::{BackendId, RequestIndex};
+use fsl_replay::settle::model_check::step_records::StepRecordResult;
+use fsl_replay::TerminalRecord;
 use fsl_replay_base::outcome::ItemLabel;
-use fsl_replay_settle::model_check::step_records::StepRecordResult;
-use fsl_replay_settle::TerminalRecord;
 
 pub(crate) fn issue(
     request: &fsl_eval::smt::RefinementCertificateRequest<'_>,
@@ -35,7 +35,7 @@ pub(crate) fn issue_with_limit(
         abstract_initial: request.abstract_.simulation.initial.clone(),
     };
     let cancel = Cancel::new();
-    let report = fsl_replay_engine::contract_execution::check_contract_record(
+    let report = fsl_engine_arms::contract_check::check_contract_record(
         &native,
         None,
         std::num::NonZeroU64::new(max_cases).unwrap(),
@@ -43,7 +43,7 @@ pub(crate) fn issue_with_limit(
         output,
     )
     .expect("the original native operation-contract request is admitted");
-    let (record, _, refusal) = fsl_replay_settle::settle::settle_contract_report(
+    let (record, _, refusal) = fsl_replay::settle::settle_contract_report(
         RequestIndex::new(index),
         BackendId::new("contract-checker"),
         report,

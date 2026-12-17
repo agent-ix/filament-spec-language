@@ -3,7 +3,7 @@
 //! bounded. Their records and sorted offsets live in the same journal.
 
 use super::*;
-use crate::model_check::spill::Journal;
+use fsl_replay_base::model_check::spill::Journal;
 
 #[cfg(all(test, feature = "test-support"))]
 thread_local! {

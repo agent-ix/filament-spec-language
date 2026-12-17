@@ -11,7 +11,7 @@ use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
 use ix_trace_rs::implements;
 
 use crate::result::terminal_data::IncompleteCause;
-use crate::result::terminal_data::{ModelCheckLimit, ReachedLimit};
+use crate::result::terminal_data::ReachedLimit;
 
 /// How an exploration ended (FR-167).
 #[derive(Debug)]

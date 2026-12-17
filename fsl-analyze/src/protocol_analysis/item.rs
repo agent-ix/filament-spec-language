@@ -22,7 +22,7 @@ use crate::analyze::{
 };
 
 mod native_analysis;
-pub use fsl_replay_settle::settle::protocol_analysis::ProtocolAnalysisArtifact;
+pub use fsl_replay::settle::protocol_analysis::ProtocolAnalysisArtifact;
 pub use native_analysis::{projection_item, realizability_item};
 pub(crate) use native_analysis::{projection_item_owned, realizability_item_owned};
 
@@ -90,15 +90,22 @@ fn finite_replay_report_fault(
         ReplayFault::RequirementProvenance(error) => {
             EngineReport::Refused(Refusal::unsupported_with_detail(
                 CatalogCode::new("unsupported_construct", "not-yet-implemented"),
-                [("fact".to_owned(), serde_json::json!(error.to_string()))].into_iter().collect(),
+                [("fact".to_owned(), serde_json::json!(error.to_string()))]
+                    .into_iter()
+                    .collect(),
             ))
         }
-        ReplayFault::AmbiguousRequirementOwner => EngineReport::Refused(
-            Refusal::unsupported_with_detail(
+        ReplayFault::AmbiguousRequirementOwner => {
+            EngineReport::Refused(Refusal::unsupported_with_detail(
                 CatalogCode::new("unsupported_construct", "not-yet-implemented"),
-                [("fact".to_owned(), serde_json::json!("ambiguous_protocol_requirement_owner"))].into_iter().collect(),
-            ),
-        ),
+                [(
+                    "fact".to_owned(),
+                    serde_json::json!("ambiguous_protocol_requirement_owner"),
+                )]
+                .into_iter()
+                .collect(),
+            ))
+        }
         ReplayFault::RequirementPreparation(error) => {
             EngineReport::Refused(required_preparation_refusal(&error))
         }
@@ -131,11 +138,16 @@ fn finite_replay_report_fault(
 }
 
 fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal) -> Refusal {
-    use fsl_replay::NativeProtocolPrefixRefusal as Stop;
     use super::recording::RecordingRefusal;
-    if let Some((setting, amount, consumed, bound, locus)) = RecordingRefusal::native_prefix_limit(error) {
+    use fsl_replay::NativeProtocolPrefixRefusal as Stop;
+    if let Some((setting, amount, consumed, bound, locus)) =
+        RecordingRefusal::native_prefix_limit(error)
+    {
         let mut detail = serde_json::Map::from_iter([
-            ("kind".to_owned(), serde_json::json!(setting.kind().catalog_cause())),
+            (
+                "kind".to_owned(),
+                serde_json::json!(setting.kind().catalog_cause()),
+            ),
             ("setting".to_owned(), serde_json::json!(setting.name())),
             ("actual".to_owned(), serde_json::json!(amount)),
             ("consumed".to_owned(), serde_json::json!(consumed)),
@@ -152,10 +164,15 @@ fn required_preparation_refusal(error: &fsl_replay::NativeProtocolPrefixRefusal)
         );
     }
     match error {
-        Stop::Cancelled(source) => Refusal::Incomplete(IncompleteCause::Cancelled { source: *source }),
+        Stop::Cancelled(source) => {
+            Refusal::Incomplete(IncompleteCause::Cancelled { source: *source })
+        }
         Stop::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
             fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
-        )) => Refusal::Allocation { requested: *requested, location: None },
+        )) => Refusal::Allocation {
+            requested: *requested,
+            location: None,
+        },
         _ => Refusal::Failed(RecordingRefusal::native_prefix_code(error)),
     }
 }

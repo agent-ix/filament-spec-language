@@ -29,11 +29,8 @@ pub use fsl_engine_kernel::model_check::scripted;
 mod scripted_tests;
 #[doc(hidden)]
 pub use fsl_engine_kernel::model_check::{
-    fair_summary, fair_walk, false_extension, fingerprint, graph, instance_end, product, reduce,
-    refusal, scc, spill,
+    fair_summary, fair_walk, false_extension, graph, instance_end, product, reduce, scc,
 };
-#[doc(hidden)]
-pub use fsl_replay_engine::contract_execution::refinement_kernel;
 mod hyper;
 mod initial;
 mod liveness;
@@ -42,6 +39,9 @@ pub mod manifest;
 mod probe;
 mod quotient;
 mod refine;
+#[doc(hidden)]
+pub mod refinement_protocol;
+pub(crate) mod refusal;
 mod relation;
 mod request;
 mod state_graph;
@@ -59,8 +59,6 @@ pub use check::check_model_with_probe_counters;
 #[cfg(feature = "test-support")]
 #[doc(hidden)]
 pub use check::check_protocol_finalizing;
-#[cfg(feature = "test-support")]
-pub use check::{choose_protocol_ample_for_test, observe_discoveries_for_test};
 #[cfg(not(feature = "test-support"))]
 #[doc(hidden)]
 pub use check::ProtocolFinalizer;
@@ -78,7 +76,12 @@ pub use check::{
     check_protocol_finalizing_published, check_protocol_with_cycle_reads,
     every_protocol_step_is_visible_for_test, ProtocolFinalizer,
 };
-pub use fingerprint::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+#[cfg(feature = "test-support")]
+pub use check::{choose_protocol_ample_for_test, observe_discoveries_for_test};
+use fsl_replay_base::model_check::fingerprint::FingerprintOptions;
+#[cfg(test)]
+use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
+pub use fsl_replay_base::model_check::refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 pub use fsl_replay_base::model_check::subject_identity::SubjectIdentity;
 pub use graph::{
     retain, retain_reduced, Ample, Choice, GraphExploration, ProductStateId, RetainError,
@@ -109,7 +112,6 @@ pub use reduce::{
 #[doc(hidden)]
 pub use refine::check_refinement_with_accounting;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
-pub use refusal::{HyperRefusal, LivenessRefusal, ModelCheckRefusal};
 #[doc(hidden)]
 pub use relation::check_model_relation_input_with_accounting;
 pub use relation::{
@@ -118,11 +120,8 @@ pub use relation::{
 };
 pub use request::{RequestRefusal, SubjectContext};
 pub(crate) use scc::component_visits;
-#[cfg(feature = "test-support")]
-pub use spill::inject_failure_once as inject_spill_failure_once;
-pub use spill::SpillStorageError;
 pub use state_graph::{
-    check_state_graph, check_state_graph_with_accounting,
-    ExploredStateGraph, GraphEdge, GraphNode, GraphStats, PredicateLabel,
-    StateGraphItem, StateGraphNodeIndex, StateGraphRequest, StateGraphRun,
+    check_state_graph, check_state_graph_with_accounting, ExploredStateGraph, GraphEdge, GraphNode,
+    GraphStats, PredicateLabel, StateGraphItem, StateGraphNodeIndex, StateGraphRequest,
+    StateGraphRun,
 };

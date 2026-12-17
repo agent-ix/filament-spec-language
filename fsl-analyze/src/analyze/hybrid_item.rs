@@ -335,7 +335,7 @@ fn run_item<'a>(
                     }
                 };
                 let mut meter = HybridReplayMeter::new(work_units).with_cancel(cancel);
-                use fsl_replay_settle::settle::hybrid::{
+                use fsl_replay::settle::hybrid::{
                     HybridTerminalRefusal as R, HybridTerminalSubject,
                 };
                 let native_subject = match &subject {
@@ -344,7 +344,7 @@ fn run_item<'a>(
                         HybridTerminalSubject::Package(selected)
                     }
                 };
-                let settled = fsl_replay_settle::settle::hybrid::settle_hybrid_answer(
+                let settled = fsl_replay::settle::hybrid::settle_hybrid_answer(
                     request_index,
                     engine.descriptor().id().clone(),
                     native_subject,
@@ -615,7 +615,6 @@ mod tests {
     use ix_trace_rs::trace;
 
     use super::*;
-
 
     fn failed(report: EngineReport) -> (CatalogCode, Map<String, Value>) {
         match report {

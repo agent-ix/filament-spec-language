@@ -10,9 +10,11 @@ use filament_exact::{CancelCause, ObjectReference};
 use fsl_eval::model_subject::{ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{ModelCheckInput, PackageModelInput};
 use fsl_foundation::budget::OutputAdmissionLimits;
+use fsl_replay_base::proof_result::protocol_key::{BoundsDraft, ProjectionBoundsDraft};
 use fsl_replay_base::proof_result::{Certification, ProofBasis};
+use fsl_replay_base::protocol_analysis::artifact::vocabulary::AssessedRootDraft;
+use fsl_replay_base::protocol_analysis::request::{ProjectionRequest, RealizabilityRequest};
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
-use fsl_replay_engine::protocol_analysis::{AssessedRootDraft, BoundsDraft, ProjectionBoundsDraft};
 use ix_trace_rs::trace;
 
 const ALLOWANCE: u64 = 10_000_000;
@@ -35,6 +37,125 @@ fn original_output() -> OutputAdmission {
         work_units: ALLOWANCE,
         output_bytes: ALLOWANCE,
     })
+}
+
+struct TestRoutePreparation;
+
+impl fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation
+    for TestRoutePreparation
+{
+    fn premises(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &filament_contract_model::CheckedNodeId,
+    ) -> Result<
+        fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
+        fsl_replay_base::protocol_analysis::vocabulary::PremiseRefusal,
+    > {
+        fsl_replay_engine::spine::protocol_premises::protocol_premises_from_view(package, protocol)
+    }
+
+    fn arena_names(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &filament_contract_model::CheckedNodeId,
+        premises: &fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
+    ) -> Result<
+        fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames,
+        fsl_package::protocol_view::ViewRefusal,
+    > {
+        fsl_replay_engine::spine::protocol_structure::arena_names(package, protocol, premises)
+    }
+}
+
+fn project_native<'r, 'p>(
+    package: &'p CheckedPackageV2,
+    request: &'r ProjectionRequest,
+    cancel: &'r Cancel,
+    owner: &mut OutputAdmission,
+) -> (
+    Result<
+        fsl_engine_protocol::protocol_analysis::ProtocolAnalysisResult<
+            'r,
+            'p,
+            fsl_replay_base::protocol_analysis::artifact::vocabulary::ProjectionWitness,
+            fsl_replay_base::proof_result::protocol_evidence::ProjectionCounterexample,
+        >,
+        fsl_engine_protocol::protocol_analysis::project::ProjectionRefusal,
+    >,
+    Option<fsl_replay_base::protocol_analysis::structure::vocabulary::RunBudget>,
+) {
+    let premises = fsl_replay_engine::spine::protocol_premises::protocol_premises_from_view(
+        package,
+        &request.protocol,
+    );
+    fsl_engine_protocol::protocol_analysis::project::project_native(
+        package, request, premises, cancel, owner,
+    )
+}
+
+fn realize_native<'r, 'p>(
+    package: &'p CheckedPackageV2,
+    request: &'r RealizabilityRequest<'p>,
+    cancel: &'r Cancel,
+    owner: &mut OutputAdmission,
+) -> (
+    Result<
+        fsl_engine_protocol::protocol_analysis::ProtocolAnalysisResult<
+            'r,
+            'p,
+            fsl_replay_base::protocol_analysis::strategy::RealizabilityWitness,
+            fsl_replay_base::protocol_analysis::strategy::RealizabilityCounterexample,
+        >,
+        fsl_replay_base::protocol_analysis::refusal::RealizabilityRefusal<
+            fsl_replay_engine::execute::ReplayRefusal,
+        >,
+    >,
+    Option<fsl_replay_base::protocol_analysis::structure::vocabulary::RunBudget>,
+) {
+    static ROUTE: TestRoutePreparation = TestRoutePreparation;
+    fsl_engine_protocol::protocol_analysis::realize::realize_native(
+        package, request, cancel, &ROUTE, owner,
+    )
+}
+
+fn settle_protocol_projection<'p>(
+    index: RequestIndex,
+    backend: BackendId,
+    package: &'p CheckedPackageV2,
+    request: &ProjectionRequest,
+    cancel: &Cancel,
+    owner: &mut OutputAdmission,
+) -> (
+    Result<
+        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+        (Option<ProjectionOutcome>, ProjectionRefusal),
+    >,
+    (Option<RunBudget>, Option<RunLimit>),
+) {
+    let (completed, budget) = project_native(package, request, cancel, owner);
+    super::settle_protocol_projection(index, backend, completed, budget, owner)
+}
+
+fn settle_protocol_realizability<'p>(
+    index: RequestIndex,
+    backend: BackendId,
+    package: &'p CheckedPackageV2,
+    request: &RealizabilityRequest<'p>,
+    cancel: &Cancel,
+    owner: &mut OutputAdmission,
+) -> (
+    Result<
+        (TerminalRecord, Option<ProtocolAnalysisArtifact>),
+        (
+            Option<RealizabilityOutcome>,
+            RealizabilityRefusal<fsl_replay_engine::execute::ReplayRefusal>,
+        ),
+    >,
+    (Option<RunBudget>, Option<RunLimit>),
+) {
+    let (completed, budget) = realize_native(package, request, cancel, owner);
+    super::settle_protocol_realizability(index, backend, completed, budget, owner)
 }
 
 fn same_subject<'a>(subject: &ProtocolSubject<'a>) -> ProtocolSubject<'a> {
@@ -369,9 +490,7 @@ protocol Flow using pp over (k: M::Counter) on origin {
 
         let cancel = Cancel::new();
         let mut owner = original_output();
-        let (completed, captured) = fsl_replay_engine::protocol_analysis::realize::realize_native(
-            package, &request, &cancel, &mut owner,
-        );
+        let (completed, captured) = realize_native(package, &request, &cancel, &mut owner);
         let completed = completed.expect("the genuine metered search completes with its stop");
         assert_native_outcome(completed.outcome(), expected, route);
         exhaust_publication(&mut owner, false);
@@ -468,10 +587,7 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_bo
                 let cancel = Cancel::new();
                 let request = projection(package, object, budget);
                 let mut owner = original_output();
-                let (completed, captured) =
-                    fsl_replay_engine::protocol_analysis::project::project_native(
-                        package, &request, &cancel, &mut owner,
-                    );
+                let (completed, captured) = project_native(package, &request, &cancel, &mut owner);
                 let completed = completed.expect("the real native projection completed");
                 assert_native_outcome(completed.outcome(), expected, route);
                 exhaust_publication(&mut owner, bytes);
@@ -500,10 +616,7 @@ fn native_protocol_late_cancel_preserves_real_limits_and_skips_publication_on_bo
                 let cancel = Cancel::new();
                 let request = realizability(package, same_subject(&subject), object, budget);
                 let mut owner = original_output();
-                let (completed, captured) =
-                    fsl_replay_engine::protocol_analysis::realize::realize_native(
-                        package, &request, &cancel, &mut owner,
-                    );
+                let (completed, captured) = realize_native(package, &request, &cancel, &mut owner);
                 let completed = completed.expect("the real native strategy analysis completed");
                 assert_native_outcome(completed.outcome(), expected, route);
                 exhaust_publication(&mut owner, bytes);
@@ -591,10 +704,7 @@ fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on
         for bytes in [false, true] {
             let request = projection(package, object, budget);
             let mut owner = original_output();
-            let (completed, captured) =
-                fsl_replay_engine::protocol_analysis::project::project_native(
-                    package, &request, &cancel, &mut owner,
-                );
+            let (completed, captured) = project_native(package, &request, &cancel, &mut owner);
             let completed = completed.unwrap();
             exhaust_publication(&mut owner, bytes);
             let (result, _) = finish_projection(
@@ -614,10 +724,7 @@ fn native_protocol_issuance_keeps_funded_proofs_and_exact_publication_denials_on
 
             let request = realizability(package, same_subject(&subject), object, budget);
             let mut owner = original_output();
-            let (completed, captured) =
-                fsl_replay_engine::protocol_analysis::realize::realize_native(
-                    package, &request, &cancel, &mut owner,
-                );
+            let (completed, captured) = realize_native(package, &request, &cancel, &mut owner);
             let completed = completed.unwrap();
             exhaust_publication(&mut owner, bytes);
             let (result, _) = finish_realizability(

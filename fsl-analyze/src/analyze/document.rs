@@ -44,10 +44,10 @@ use ix_trace_rs::implements;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 
-pub use crate::engine_kernel::document_selection::DocumentSelection;
 pub use crate::protocol_analysis::recording_request::{
     ActivatedRoleMember, ActivatedRolePopulation,
 };
+pub use fsl_replay_base::document_selection::DocumentSelection;
 
 use super::request::ProtocolAnalysisSelection;
 use super::{
@@ -2843,7 +2843,6 @@ mod held_identity;
 mod package_run;
 #[cfg(feature = "test-support")]
 pub use package_run::simulation_extents;
-pub use package_run::OperationContractFact;
 pub(crate) use package_run::PackageSimulationInput;
 pub(crate) use package_run::{settle_plan_step, PlanStep};
 mod quire_assignment;

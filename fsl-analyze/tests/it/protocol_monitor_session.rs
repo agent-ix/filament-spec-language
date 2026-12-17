@@ -251,7 +251,7 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
             .take_native_completion()
             .expect("the fixed native open captures its actual assessment");
         assert!(
-            fsl_replay_settle::settle::protocol_analysis::settle_recording_native(original, None)
+            fsl_replay::settle::protocol_analysis::settle_recording_native(original, None)
                 .0
                 .is_some()
         );
@@ -270,7 +270,7 @@ fn a_generic_session_with_a_supplied_requirement_monitor_never_issues_native_com
             .take_native_completion()
             .expect("the actual admitted native step captures once");
         let (terminal, observations) =
-            fsl_replay_settle::settle::protocol_analysis::settle_recording_native(original, None);
+            fsl_replay::settle::protocol_analysis::settle_recording_native(original, None);
         assert!(!matches!(
             terminal.unwrap().value(),
             fsl_replay::TerminalValue::Refuted

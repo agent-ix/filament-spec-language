@@ -21,12 +21,13 @@ use fsl_eval::simulation::{
     TransitionSystem,
 };
 use fsl_foundation::diagnostic::EncodingRefusal;
-use ix_trace_rs::implements;
-
-use super::fingerprint::{fingerprint, FingerprintOptions};
-use super::spill::{Frontier, Resident, Scratch, SeenSet, SpillStorageError};
-use crate::model_check::refusal::ModelCheckRefusal;
+use fsl_replay_base::model_check::fingerprint::{fingerprint, FingerprintOptions};
+use fsl_replay_base::model_check::refusal::ModelCheckRefusal;
+use fsl_replay_base::model_check::spill::{
+    Frontier, Resident, Scratch, SeenSet, SpillStorageError,
+};
 use fsl_replay_base::outcome::accounting::{AccountingError, ItemAccounting};
+use ix_trace_rs::implements;
 
 mod roots;
 
@@ -1361,9 +1362,9 @@ where
 
 #[cfg(test)]
 mod worker_capacity_tests {
-    use super::super::fingerprint::FingerprintSeed;
     use super::*;
     use fsl_eval::simulation::Expansion;
+    use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
     use ix_trace_rs::trace;
 
     struct OneState;
@@ -1526,7 +1527,7 @@ mod worker_capacity_tests {
         use fsl_replay_base::outcome::accounting::AccountingSettlement;
         let minimum = Resident::minimum();
         let fingerprint = Some(FingerprintOptions {
-            bits: super::super::fingerprint::FingerprintBits::Bits64,
+            bits: FingerprintBits::Bits64,
             seed: FingerprintSeed::from_hex(&"11".repeat(32)).unwrap(),
         });
         for ceiling in [minimum - 1, minimum, minimum + 1, 1024] {
@@ -1574,7 +1575,7 @@ mod worker_capacity_tests {
                 identity: IdentityLimits::default(),
                 max_depth: None,
                 fingerprint: Some(FingerprintOptions {
-                    bits: super::super::fingerprint::FingerprintBits::Bits64,
+                    bits: FingerprintBits::Bits64,
                     seed,
                 }),
                 spill_memory_ceiling_bytes: None,
@@ -1608,6 +1609,7 @@ mod frontier_payload_tests {
     use std::sync::Arc;
 
     use fsl_eval::simulation::{Expansion, TransitionSystem};
+    use fsl_replay_base::model_check::fingerprint::{FingerprintBits, FingerprintSeed};
     use ix_trace_rs::trace;
 
     use super::*;
@@ -1695,7 +1697,6 @@ mod frontier_payload_tests {
     #[test]
     #[trace("TC-3245", "FR-126-AC-34")]
     fn spill_preserves_retained_discovery_and_transition_order() {
-        use super::super::fingerprint::{FingerprintBits, FingerprintSeed};
         let system = Chain(Arc::new(AtomicUsize::new(0)));
         let selected = FingerprintOptions {
             bits: FingerprintBits::Bits64,
@@ -1770,7 +1771,7 @@ mod frontier_payload_tests {
 #[cfg(test)]
 mod discovery_admission_tests {
     use crate::model_check::graph::{admit_candidate, CandidateAdmission};
-    use crate::model_check::spill::SeenSet;
+    use fsl_replay_base::model_check::spill::SeenSet;
     use ix_trace_rs::trace;
 
     #[test]

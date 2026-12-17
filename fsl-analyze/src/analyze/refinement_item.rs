@@ -17,15 +17,20 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_explicit::model_check::refinement_protocol::subject::{
+    with_bound_systems, with_source_abstract_world,
+};
+use fsl_engine_kernel::model_check::refinement_kernel::subject::RefinementSystems;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{ExpansionLimits, ModelSimulationRequest};
 use fsl_foundation::RequestIndex;
 use fsl_package::CheckedPackage;
 use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
 use fsl_replay::{
-    settle_refinement, settle_refinement_refusal, AbstractInitial,
-    RefinementReplayRequest, RefinementTraceSettlement, SimulationCertificateRequest,
+    settle_refinement, settle_refinement_refusal, AbstractInitial, RefinementReplayRequest,
+    RefinementTraceSettlement, SimulationCertificateRequest,
 };
+use fsl_replay_base::refinement::read::vocabulary::{RefinementMemberView, RefinementRead};
 use fsl_semantics::check::AbstractSide;
 use fsl_semantics::model::state::ModelState;
 use serde_json::{json, Value};
@@ -35,6 +40,9 @@ use super::{AnalyzeItem, AnalyzeLimits, EngineReport, SubjectBinding, TemporalIt
 use crate::model_check::manifest as en1;
 use crate::model_check::refusal::ModelCheckRefusal;
 use crate::model_check::{check_refinement_with_accounting, RefinementCheckRequest};
+
+mod package;
+pub use package::read_package_refinement;
 
 /// The checked refinement whose requirement record `claim` keys, when the
 /// package declares one.
@@ -273,35 +281,44 @@ fn run(
             settled.record.counterexample(),
             settled.replay_settlement.as_ref(),
         ) {
-            if let RefinementTraceSettlement::Reproduced { mapped, .. } = replayed.borrowed_settlement() {
-                let visit =
-                    |systems: crate::model_check::refinement_kernel::RefinementSystems<'_>| {
-                        steps = Some(counterexample_steps(refinement, &systems, mapped)?);
-                        output = super::reference_output::refinement(
-                            &systems,
-                            payload,
-                            steps.as_ref(),
-                            claim,
-                            cancel,
-                        );
-                        Ok::<_, fsl_replay::ReplayRefusal>(())
-                    };
-                let reopened = crate::model_check::refinement_kernel::with_source_abstract_world(
-                    refinement, concrete, package, |owner| {
-                        crate::model_check::refinement_kernel::with_bound_systems(
-                            refinement, concrete, owner, abstract_initial.clone(),
-                            (
-                                replay_request.subject.concrete_protocol_binding.as_ref(),
-                                replay_request.subject.abstract_protocol_binding.as_ref(),
-                            ),
-                            (form.limits.limits.max_states, None), visit,
-                        ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))?
-                    },
-                ).map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))
-                    .and_then(|result| result);
+            if let RefinementTraceSettlement::Reproduced { mapped, .. } =
+                replayed.borrowed_settlement()
+            {
+                let visit = |systems: RefinementSystems<'_>| {
+                    steps = Some(counterexample_steps(refinement, &systems, mapped)?);
+                    output = super::reference_output::refinement(
+                        &systems,
+                        payload,
+                        steps.as_ref(),
+                        claim,
+                        cancel,
+                    );
+                    Ok::<_, fsl_replay::ReplayRefusal>(())
+                };
+                let reopened = with_source_abstract_world(refinement, concrete, package, |owner| {
+                    with_bound_systems(
+                        refinement,
+                        concrete,
+                        owner,
+                        abstract_initial.clone(),
+                        (
+                            replay_request.subject.concrete_protocol_binding.as_ref(),
+                            replay_request.subject.abstract_protocol_binding.as_ref(),
+                        ),
+                        (form.limits.limits.max_states, None),
+                        visit,
+                    )
+                    .map_err(|error| {
+                        fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error))
+                    })?
+                })
+                .map_err(|error| fsl_replay::ReplayRefusal::RefinementSubject(Box::new(error)))
+                .and_then(|result| result);
                 if let Err(error) = reopened {
                     return Ok(EngineReport::Refused(model_settlement_refusal(
-                        fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(error)),
+                        fsl_replay::ModelCheckSettlementError::ReplayMaterialization(Box::new(
+                            error,
+                        )),
                     )?));
                 }
             }
@@ -330,7 +347,7 @@ fn run(
 #[implements("FR-630-AC-1")]
 fn counterexample_steps(
     refinement: &dyn fsl_replay::RefinementRead,
-    systems: &crate::model_check::refinement_kernel::RefinementSystems<'_>,
+    systems: &RefinementSystems<'_>,
     mapped: &[ModelState],
 ) -> Result<Value, fsl_replay::ReplayRefusal> {
     let fault =
@@ -348,11 +365,31 @@ fn counterexample_steps(
             Ok(json!({"position": position, "abstract_state": state}))
         })
         .collect::<Result<Vec<_>, fsl_replay::ReplayRefusal>>()?;
-    let records: Vec<Value> =
-        crate::model_check::refinement_kernel::step_simulation_occurrences(refinement)
-            .map(|(role, ordinal)| json!({"role": role, "ordinal": ordinal}))
-            .collect();
+    let records: Vec<Value> = step_simulation_occurrences(refinement)
+        .map(|(role, ordinal)| json!({"role": role, "ordinal": ordinal}))
+        .collect();
     Ok(json!({"steps": positions, "step_simulations": records}))
+}
+
+#[implements("FR-630-AC-1")]
+/// Return source occurrence roles and ordinals for the refinement's simulated steps.
+fn step_simulation_occurrences(
+    refinement: &dyn RefinementRead,
+) -> Box<dyn Iterator<Item = (&str, u64)> + '_> {
+    match refinement.member_view() {
+        RefinementMemberView::Source(owner) => {
+            Box::new(owner.facts().step_simulations().iter().map(|entry| {
+                let origin = entry.occurrence().origin();
+                (origin.role().as_str(), origin.ordinal())
+            }))
+        }
+        RefinementMemberView::Package(owner) => {
+            Box::new(owner.occurrences.iter().filter_map(|row| {
+                (row.role == filament_contract_model::CheckedOccurrenceRole::Generated)
+                    .then_some(("generated", row.ordinal))
+            }))
+        }
+    }
 }
 
 /// A model refinement executed from its admitted byte rows and existing model input.
@@ -505,7 +542,7 @@ impl<'a> PackageRefinementSubject<'a> {
             .package()
             .refinement_with_fairness(declaration)
             .map_err(|refusal| fsl_replay::PackageRefinementRefusal::Unsupported(refusal.fact))?;
-        let refinement = crate::model_check::refinement_kernel::read_package_refinement(
+        let refinement = read_package_refinement(
             view,
             input.package(),
             input,

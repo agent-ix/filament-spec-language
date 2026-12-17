@@ -55,6 +55,7 @@ macro_rules! test_support_public {
 }
 
 pub mod bounds;
+pub mod document_selection;
 pub mod exact_probabilistic;
 pub mod fault;
 #[cfg(any(test, feature = "test-support"))]
@@ -67,8 +68,8 @@ use identity::DefinitionSourceRef;
 pub mod limits;
 pub mod outcome;
 pub mod plan_certificate_transport;
-pub mod product_action;
 pub mod probability_certificate_data;
+pub mod product_action;
 pub mod proof_result;
 pub mod reference_budget;
 pub mod reference_codec;
@@ -85,8 +86,8 @@ pub mod task_transition;
 mod test_clock_reference;
 pub mod timed;
 pub mod witness;
-pub mod witness_payload;
 pub mod witness_entry_name;
+pub mod witness_payload;
 pub mod written_operation;
 
 pub use proof_result::native_prefix_refusal::{
@@ -130,7 +131,10 @@ pub mod certificate {
     }
     /// Checked certificate subject vocabulary.
     pub mod subject {
-        pub(crate) use vocabulary::{CheckedSubject, ProtocolCheckSubject, CheckedProductSubject, ModelTraceSubject, SubjectBinding};
+        pub(crate) use vocabulary::{
+            CheckedProductSubject, CheckedSubject, ModelTraceSubject, ProtocolCheckSubject,
+            SubjectBinding,
+        };
         pub mod vocabulary;
     }
     /// Task-product certificate and scheduler-key vocabulary.
@@ -195,7 +199,9 @@ pub mod model_check {
     pub mod bound;
     pub mod counterexample;
     pub mod existential_outcome;
+    pub mod fingerprint;
     pub mod graph_evidence;
+    pub mod graph_replay_request;
     /// Finite hyperproperty replay vocabulary.
     pub mod finite_hyper_replay {
         /// Data retained by finite hyperproperty replay.
@@ -222,6 +228,7 @@ pub mod model_check {
     pub mod item;
     pub mod limits;
     pub mod outcome;
+    pub mod refusal;
     /// Model replay inputs and refusal vocabulary.
     pub mod replay {
         pub mod vocabulary;
@@ -230,6 +237,7 @@ pub mod model_check {
     pub mod settle {
         pub mod vocabulary;
     }
+    pub mod spill;
     pub mod state_graph;
     pub mod state_graph_certificate;
     pub mod subject_identity;
@@ -273,7 +281,9 @@ pub mod probability_certificate {
 
 /// Protocol analysis records and stored artifact data.
 pub mod protocol_analysis {
-    pub use crate::proof_result::{protocol_key::ProtocolAnalysisKey, protocol_causes::InconclusiveCause};
+    pub use crate::proof_result::{
+        protocol_causes::InconclusiveCause, protocol_key::ProtocolAnalysisKey,
+    };
     /// Protocol arena names and control data.
     pub mod arena {
         pub mod vocabulary;
@@ -286,6 +296,8 @@ pub mod protocol_analysis {
     pub mod realizability_replay {
         pub mod vocabulary;
     }
+    pub mod refusal;
+    pub mod request;
     pub mod strategy;
     /// Protocol structural-analysis vocabulary.
     pub mod structure {
@@ -345,17 +357,17 @@ pub mod spine {
 /// Statistical claims, verdicts and stored results.
 pub mod statistical {
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) use claim::{Coverage, VerdictBound};
+    pub(crate) use crate::model_check::bound::verdict::BoundComparison;
+    pub use crate::model_check::bound::verdict::{Decision, SampledUndefined};
     #[cfg(test)]
     pub(crate) use claim::MeasureValue;
+    pub use claim::{ClaimForm, StatisticalMethod};
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) use verdict::{StatisticalBasis, StatisticalConfidence, StatisticalProvenance};
+    pub(crate) use claim::{Coverage, VerdictBound};
     #[cfg(test)]
     pub(crate) use verdict::{SampledWitness, TestProvenance, TraceRange, WitnessValue};
     #[cfg(any(test, feature = "test-support"))]
-    pub(crate) use crate::model_check::bound::verdict::BoundComparison;
-    pub use claim::{ClaimForm, StatisticalMethod};
-    pub use crate::model_check::bound::verdict::{Decision, SampledUndefined};
+    pub(crate) use verdict::{StatisticalBasis, StatisticalConfidence, StatisticalProvenance};
     pub mod claim;
     /// Statistical settlement vocabulary.
     pub mod settle {
@@ -372,15 +384,45 @@ pub mod statistical {
 
 /// Value-check domains, assignments and verdict data.
 pub mod value_check {
+    pub use crate::proof_result::claim_forms::ClaimForm;
     #[cfg(test)]
     use vocabulary::UnsupportedDomain;
-    pub use crate::proof_result::claim_forms::ClaimForm;
     pub mod domain_walk;
     pub mod vocabulary;
 }
 
 #[cfg(test)]
-use fsl_foundation::task_transition::{TaskTransitionAction};
+use bounds::{ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
+#[cfg(test)]
+use fsl_foundation::task_transition::TaskTransitionAction;
+#[cfg(test)]
+use fsl_foundation::{BackendId, RequestIndex};
+#[cfg(test)]
+use fsl_package_base::obligation_identity::ObligationIdentity;
+#[cfg(test)]
+use identity::TracePosition;
+#[cfg(test)]
+use model_check::hyper_counterexample::{
+    HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined,
+};
+#[cfg(test)]
+use outcome::label::ItemLabel;
+#[cfg(test)]
+use outcome::{counterexample::task_transition_wire, OutcomeReadError};
+#[cfg(test)]
+use product_action::ProductAction;
+#[cfg(any(test, feature = "test-support"))]
+use proof_result::warning_retention::RecordWarning;
+#[cfg(test)]
+use proof_result::{RecordedWarning, TerminalRecord, UnavailabilityCause};
+#[cfg(test)]
+use result::terminal_data::{ModelCheckLimit, ReachedLimit};
+#[cfg(test)]
+use result::{
+    runtime_value_path_json, DecidingElement, EvaluatedValue, InputArmResult,
+    SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck,
+    WitnessFailure,
+};
 #[cfg(any(test, feature = "test-support"))]
 use shared_wire::DiagnosticStreamReservation;
 #[cfg(test)]
@@ -388,35 +430,11 @@ use shared_wire::RecordedDiagnosticStream;
 #[cfg(test)]
 use shared_wire::{DiagnosticItemContext, DiagnosticReadContext, DiagnosticReadError};
 #[cfg(test)]
-use fsl_package_base::obligation_identity::ObligationIdentity;
-#[cfg(test)]
-use bounds::{ReplayLimits, DEFAULT_REPLAY_INPUT_BYTES};
-#[cfg(test)]
-use identity::{TracePosition};
-#[cfg(test)]
-use model_check::hyper_counterexample::{HyperCounterexample, HyperCounterexampleKind, HyperLocus, HyperStep, HyperTrace, HyperUndefined};
-#[cfg(test)]
-use result::terminal_data::{ModelCheckLimit, ReachedLimit};
-#[cfg(test)]
-use fsl_foundation::{BackendId, RequestIndex};
-#[cfg(test)]
-use outcome::label::{ItemLabel};
-#[cfg(test)]
-use outcome::{counterexample::task_transition_wire, OutcomeReadError};
-#[cfg(test)]
-use product_action::{ProductAction};
-#[cfg(any(test, feature = "test-support"))]
-use proof_result::warning_retention::{RecordWarning};
-#[cfg(test)]
-use proof_result::{RecordedWarning, TerminalRecord, UnavailabilityCause};
-#[cfg(test)]
-use result::{runtime_value_path_json, DecidingElement, EvaluatedValue, InputArmResult, SeparatingWitnessRecord, SeparationReason, SeparationRefusal, WitnessArmResult, WitnessCheck, WitnessFailure};
-#[cfg(test)]
-use target::{ReplayTargetMembers};
-#[cfg(test)]
-use witness::{CanonicalAssignment, EnvelopeSource};
+use target::ReplayTargetMembers;
 #[cfg(test)]
 use test_support::{fixture_effective, fixture_node, fixture_universe};
+#[cfg(test)]
+use witness::{CanonicalAssignment, EnvelopeSource};
 /// FR-286: the typed refusal pairs produced by replay and its spine.
 pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] =
     shared_wire::diagnostic::CATALOG_PAIRS;
