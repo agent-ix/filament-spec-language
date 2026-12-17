@@ -532,17 +532,17 @@ impl BarePackage<'_> {
             fault: InternalFault::new("FR-390", "bare-package-has-structural-keys"),
         })?;
         let object_ids = self.source_object_effective_ids()?;
-        let types = TypeReader {
-            admitted: package,
+        let types = TypeReader::new(
+            package,
             identities,
-            nodes: Some(&nodes),
-            graph: &graph,
-            projections: self.exact_type_projections(),
-            source_object_ids: Some(&object_ids),
-            process_model: None,
-            preparation: None,
-            native_preparation: None,
-        };
+            Some(&nodes),
+            &graph,
+            self.exact_type_projections(),
+            Some(&object_ids),
+            None,
+            None,
+            None,
+        );
         let rows = supply.identities.source_objects();
         let member_facts = supply.identities.source_object_member_facts();
         let mut declarations = Vec::new();
@@ -734,17 +734,17 @@ impl BarePackage<'_> {
             &owned_graph
         };
         let object_ids = source_object_ids_in(&units, native)?;
-        let types = TypeReader {
-            admitted: package,
+        let types = TypeReader::new(
+            package,
             identities,
-            nodes: nodes.as_ref(),
+            nodes.as_ref(),
             graph,
-            projections: self.exact_type_projections(),
-            source_object_ids: Some(&object_ids),
-            process_model: None,
-            preparation: None,
-            native_preparation: native.map(|native| native as &dyn NativeTypeProvision),
-        };
+            self.exact_type_projections(),
+            Some(&object_ids),
+            None,
+            None,
+            native.map(|native| native as &dyn NativeTypeProvision),
+        );
         let source_type_keys = source_object_declaration_keys_in(&units, native)?;
         let member_facts = supply.identities.source_object_member_facts();
         let mut inputs = Vec::new();

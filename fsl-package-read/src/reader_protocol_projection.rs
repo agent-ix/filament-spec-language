@@ -1482,13 +1482,153 @@ impl From<TypeError> for BuildError {
 }
 
 /// The admitted package's nodes indexed by id and key, built once per view.
-type ExactProjections = BTreeMap<
+pub(crate) type ExactProjections = BTreeMap<
     CheckedNodeId,
     Result<
         filament_contract_model::ExactTypeProjection,
         filament_contract_model::ExactTypeProjectionError,
     >,
 >;
+
+pub(crate) type ProjectionRow<'a> = (
+    NodeKey,
+    &'a CheckedNodeId,
+    &'a Result<
+        filament_contract_model::ExactTypeProjection,
+        filament_contract_model::ExactTypeProjectionError,
+    >,
+);
+
+/// Locate a row in canonical key order, breaking a duplicate-key tie by the
+/// caller's checked-ID order. The found row is returned directly, avoiding
+/// CheckedNodeId's separate unmetered Ord lookup path.
+#[implements("FR-630-AC-13")]
+fn projection_row_position<K, I: Copy, V, E>(
+    rows: &[(K, I, V)],
+    key: &K,
+    identity: I,
+    mut compare_key: impl FnMut(&K, &K) -> Result<std::cmp::Ordering, E>,
+    mut compare_identity: impl FnMut(I, I) -> Result<std::cmp::Ordering, E>,
+) -> Result<(usize, bool), E> {
+    let (mut low, mut high) = (0, rows.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let (candidate_key, candidate_id, _) = &rows[middle];
+        let order = compare_key(candidate_key, key)?;
+        let order = if order.is_eq() {
+            compare_identity(*candidate_id, identity)?
+        } else {
+            order
+        };
+        match order {
+            std::cmp::Ordering::Less => low = middle + 1,
+            std::cmp::Ordering::Greater => high = middle,
+            std::cmp::Ordering::Equal => return Ok((middle, true)),
+        }
+    }
+    Ok((low, false))
+}
+
+#[implements("FR-630-AC-13")]
+fn ordered_projection_lookup<'a, E>(
+    rows: &'a [ProjectionRow<'a>],
+    key: &NodeKey,
+    identity: &CheckedNodeId,
+    compare_key: impl FnMut(&NodeKey, &NodeKey) -> Result<std::cmp::Ordering, E>,
+    compare_identity: impl FnMut(&CheckedNodeId, &CheckedNodeId) -> Result<std::cmp::Ordering, E>,
+) -> Result<
+    Option<
+        &'a Result<
+            filament_contract_model::ExactTypeProjection,
+            filament_contract_model::ExactTypeProjectionError,
+        >,
+    >,
+    E,
+> {
+    let (position, found) = projection_row_position(
+        rows,
+        key,
+        identity,
+        compare_key,
+        compare_identity,
+    )?;
+    Ok(found.then(|| rows[position].2))
+}
+
+#[implements("FR-630-AC-13")]
+pub(crate) fn prepare_projection_rows<'a>(
+    projections: &'a ExactProjections,
+    graph: &WireGraph,
+    caller: &dyn preparation::caller::ReaderProvision,
+) -> Result<Vec<ProjectionRow<'a>>, AdmissionStopped> {
+    let count = projections.len();
+    let bytes = count
+        .checked_mul(std::mem::size_of::<ProjectionRow<'_>>())
+        .ok_or_else(|| caller.overflow())?;
+    caller.storage(bytes)?;
+    let mut rows: Vec<ProjectionRow<'a>> = Vec::new();
+    caller.allocation(rows.try_reserve_exact(count))?;
+    caller.work(count)?;
+    for (id, projection) in projections.iter() {
+        let key = caller.key(graph, id)?;
+        let (position, found) = projection_row_position(
+            &rows,
+            &key,
+            id,
+            |left, right| caller.compare_keys(left, right),
+            |left, right| caller.compare_ids(left, right),
+        )?;
+        let position = position + usize::from(found);
+        caller.work(rows.len() - position)?;
+        rows.insert(position, (key, id, projection));
+    }
+    Ok(rows)
+}
+
+#[cfg(test)]
+mod ordered_lookup_tests {
+    use super::projection_row_position;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-630-AC-13")]
+    fn indexed_projection_lookup_preserves_hits_misses_and_first_denial() {
+        let rows = [(1_u8, 1_u8, "one"), (3, 3, "three"), (5, 5, "five"), (7, 7, "seven")];
+        assert_eq!(
+            projection_row_position(
+                &rows,
+                &3,
+                3,
+                |left, right| Ok::<_, ()>(left.cmp(right)),
+                |left, right| Ok::<_, ()>(left.cmp(&right)),
+            ),
+            Ok((1, true))
+        );
+
+        assert_eq!(
+            projection_row_position(
+                &rows,
+                &4,
+                4,
+                |left, right| Ok::<_, ()>(left.cmp(right)),
+                |left, right| Ok::<_, ()>(left.cmp(&right)),
+            ),
+            Ok((2, false)),
+            "an absent identity remains absent"
+        );
+
+        let mut comparisons = 0;
+        assert_eq!(
+            projection_row_position(&rows, &3, 3, |_, _| {
+                comparisons += 1;
+                Err::<std::cmp::Ordering, _>(())
+            }, |left, right| Ok::<_, ()>(left.cmp(&right))),
+            Err(()),
+            "the first unpaid native comparison is preserved"
+        );
+        assert_eq!(comparisons, 1);
+    }
+}
 
 /// Equality decisions admitted once under the caller's shared native allowance.
 #[cfg(not(feature = "test-support"))]
@@ -1880,22 +2020,35 @@ impl<'wire> WireIndex<'wire> {
         ) || self.admitted.model_object_fields(&node.node_id).is_ok()
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-630-AC-13")]
     fn types(&self) -> TypeReader<'_> {
         let native = self
             .native
             .map(|native| native as &dyn preparation::native_type::NativeTypeProvision);
-        TypeReader {
-            admitted: self.admitted,
-            identities: &self.identities,
-            nodes: self.native.is_none().then_some(&self.nodes),
-            graph: &self.graph,
-            projections: &self.projections,
-            source_object_ids: self.source_object_ids,
-            process_model: self.process_model.zip(native),
-            preparation: None,
-            native_preparation: native,
-        }
+        TypeReader::new(
+            self.admitted,
+            &self.identities,
+            self.native.is_none().then_some(&self.nodes),
+            &self.graph,
+            &self.projections,
+            self.source_object_ids,
+            self.process_model.zip(native),
+            None,
+            native,
+        )
+    }
+
+    #[implements("FR-630-AC-13")]
+    fn projection_rows_using(
+        &self,
+        preparation: Option<&dyn preparation::caller::ReaderProvision>,
+    ) -> Result<Option<Vec<ProjectionRow<'_>>>, BuildError> {
+        preparation
+            .map(|caller| {
+                prepare_projection_rows(&self.projections, &self.graph, caller)
+                    .map_err(BuildError::from)
+            })
+            .transpose()
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
@@ -1997,6 +2150,7 @@ impl<'wire> WireIndex<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
             preparation,
+            projection_rows: self.projection_rows_using(preparation)?,
         };
         let root_index = if let Some(inline) = inline {
             builder.project_inline_literal(root, inline)?
@@ -2078,6 +2232,7 @@ impl<'wire> WireIndex<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
             preparation,
+            projection_rows: self.projection_rows_using(preparation)?,
         };
         builder.read_functions(root)?;
         let selected = *builder
@@ -2189,6 +2344,7 @@ impl<'wire> BareWalker<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
             preparation: None,
+            projection_rows: None,
         };
         let result = (|| {
             let Some(node) = builder.lookup_node(function)? else {
@@ -3269,6 +3425,7 @@ struct ReaderBuilder<'index, 'wire> {
     /// The number of child lookups the active attempt has made.
     ordinal: usize,
     preparation: Option<&'index dyn preparation::caller::ReaderProvision>,
+    projection_rows: Option<Vec<ProjectionRow<'index>>>,
 }
 
 /// A node to project: where it lives and the locals its subtree reads.
@@ -3591,11 +3748,24 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         }
     }
 
-    #[implements("FR-226-AC-13")]
+    #[implements("FR-226-AC-13", "FR-630-AC-13")]
     fn types(&self) -> TypeReader<'_> {
-        let mut types = self.index.types();
-        types.set_preparation(self.preparation);
-        types
+        TypeReader::new(
+            self.index.admitted,
+            &self.index.identities,
+            self.index.native.is_none().then_some(&self.index.nodes),
+            &self.index.graph,
+            &self.index.projections,
+            self.index.source_object_ids,
+            self.index.process_model.zip(self.index.native.map(|native| {
+                native as &dyn preparation::native_type::NativeTypeProvision
+            })),
+            self.preparation,
+            self.index.native.map(|native| {
+                native as &dyn preparation::native_type::NativeTypeProvision
+            }),
+        )
+        .with_projection_rows(self.projection_rows.as_deref())
     }
 
     #[implements("FR-226-AC-13")]
@@ -5897,9 +6067,46 @@ pub(crate) struct TypeReader<'a> {
         Option<(&'a StateModel, &'a dyn preparation::native_type::NativeTypeProvision)>,
     pub(crate) preparation: Option<&'a dyn preparation::caller::ReaderProvision>,
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
+    projection_rows: Option<&'a [ProjectionRow<'a>]>,
 }
 
 impl<'projection> TypeReader<'projection> {
+    pub(crate) fn new(
+        admitted: &'projection CheckedPackageV2,
+        identities: &'projection filament_contract_model::SelectedExactIdentities,
+        nodes: Option<&'projection BTreeMap<&'projection CheckedNodeId, &'projection CheckedSemanticNodeV2>>,
+        graph: &'projection WireGraph,
+        projections: &'projection ExactProjections,
+        source_object_ids: Option<&'projection BTreeMap<CheckedNodeId, filament_exact::EffectiveId>>,
+        process_model: Option<(
+            &'projection StateModel,
+            &'projection dyn preparation::native_type::NativeTypeProvision,
+        )>,
+        preparation: Option<&'projection dyn preparation::caller::ReaderProvision>,
+        native_preparation: Option<&'projection dyn preparation::native_type::NativeTypeProvision>,
+    ) -> Self {
+        Self {
+            admitted,
+            identities,
+            nodes,
+            graph,
+            projections,
+            source_object_ids,
+            process_model,
+            preparation,
+            native_preparation,
+            projection_rows: None,
+        }
+    }
+
+    pub(crate) fn with_projection_rows(
+        mut self,
+        rows: Option<&'projection [ProjectionRow<'projection>]>,
+    ) -> Self {
+        self.projection_rows = rows;
+        self
+    }
+
     /// A direct state-clause receiver whose admitted reference names a process.
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
     pub(crate) fn process_receiver_type(
@@ -6231,6 +6438,7 @@ impl<'projection> TypeReader<'projection> {
     }
 
     #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-77")]
+    #[implements("FR-630-AC-13")]
     fn projection(
         &self,
         id: &CheckedNodeId,
@@ -6240,26 +6448,39 @@ impl<'projection> TypeReader<'projection> {
             filament_contract_model::ExactTypeProjectionError,
         >,
     > {
-        if self.native_preparation.is_some() {
-            for (candidate, projection) in self.projections {
-                self.work(1).ok()?;
-                if self.same_id(candidate, id)? {
-                    return Some(projection);
-                }
-            }
-            return None;
-        }
         match self.preparation {
-            None => self.projections.get(id),
-            Some(caller) => {
+            None if self.native_preparation.is_some() => {
                 for (candidate, projection) in self.projections {
-                    caller.work(1).ok()?;
-                    if caller.compare_ids(candidate, id).ok()?.is_eq() {
+                    self.work(1).ok()?;
+                    if self.same_id(candidate, id)? {
                         return Some(projection);
                     }
                 }
                 None
             }
+            None => self.projections.get(id),
+            Some(caller) => match self.projection_rows {
+                Some(rows) => {
+                    let key = caller.key(self.graph, id).ok()?;
+                    ordered_projection_lookup(
+                        rows,
+                        &key,
+                        id,
+                        |left, right| caller.compare_keys(left, right),
+                        |left, right| caller.compare_ids(left, right),
+                    )
+                    .ok()?
+                }
+                None => {
+                    for (candidate, projection) in self.projections {
+                        caller.work(1).ok()?;
+                        if caller.compare_ids(candidate, id).ok()?.is_eq() {
+                            return Some(projection);
+                        }
+                    }
+                    None
+                }
+            },
         }
     }
 
