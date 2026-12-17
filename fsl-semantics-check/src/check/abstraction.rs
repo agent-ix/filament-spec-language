@@ -703,6 +703,7 @@ fn value_view_required(value_type: &ValueType, renamed: bool) -> bool {
     }
     match value_type {
         ValueType::Decimal(_)
+        | ValueType::Rational(_)
         | ValueType::Int(_)
         | ValueType::Quantity(_)
         | ValueType::CarriedQuantity(_)
@@ -742,6 +743,17 @@ pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier
 impl SourceCheckedGraph {
     #[implements("FSpec-FR-353-AC-7", "FSpec-FR-450-AC-8")]
     fn exact_value_type_spelling(&self, alias: &str, value_type: &ValueType) -> String {
+        if matches!(value_type, ValueType::Rational(_)) {
+            if let Some(model) = self.model_names.read(alias, None) {
+                let scope = self.scope.in_source(None);
+                for name in model.exports.keys() {
+                    let spelling = format!("{alias}::{}", name.as_str());
+                    if matches!(scope.named_types(&spelling), [ty] if ty == value_type) {
+                        return spelling;
+                    }
+                }
+            }
+        }
         if let ValueType::Reference(identity) = value_type {
             let original = identity.original();
             if let Some(name) = self.selected_model_views().iter().find_map(|(model_alias, view)| {
@@ -792,6 +804,24 @@ impl SourceCheckedGraph {
         if !seen.insert(type_node.clone()) {
             return ValueViewEntry::new(type_node.clone(), Vec::new());
         }
+        if let Some(view) =
+            authored.filter(|view| !view.members.is_empty() && self.rational_view_type(type_node))
+        {
+            seen.remove(type_node);
+            return ValueViewEntry::new(
+                type_node.clone(),
+                view.members
+                    .iter()
+                    .map(|(name, member)| {
+                        (
+                            name.clone(),
+                            member.rust_name.as_str().to_owned(),
+                            ValueViewEntry::new(member.view.type_node.clone(), Vec::new()),
+                        )
+                    })
+                    .collect(),
+            );
+        }
         let model_members = self
             .semantic_graph
             .node(type_node.clone())
@@ -826,6 +856,40 @@ impl SourceCheckedGraph {
             .collect();
         seen.remove(type_node);
         ValueViewEntry::new(type_node.clone(), members)
+    }
+
+    #[implements("FSpec-FR-451-AC-10")]
+    fn rational_view_type(&self, node: &NodeKey) -> bool {
+        self.semantic_graph.node(node.clone()).is_some_and(|ty| {
+            matches!(
+                (ty.node_tag(), ty.semantic_form()),
+                (NodeTag::BoundedDomain, "rational_range") | (NodeTag::ScalarType, "rational")
+            )
+        })
+    }
+
+    // Lowering every Rational range also lowers its four bounds as Integer
+    // literals. Reuse the same builtin type and its original structural key.
+    #[implements("FSpec-FR-451-AC-10")]
+    fn rational_member_types(&self) -> Result<Vec<(String, NodeKey)>, Box<AbstractionRefusal>> {
+        let integer = self
+            .semantic_graph
+            .nodes()
+            .find(|node| {
+                node.node_tag() == NodeTag::ScalarType
+                    && node.semantic_form() == "integer"
+                    && node.key().package() == self.checked().package_name()
+            })
+            .ok_or_else(|| {
+                Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                    "check.abstraction",
+                    "rational-bounds-have-an-integer-type",
+                )))
+            })?;
+        Ok(vec![
+            ("denominator".to_owned(), integer.key()),
+            ("numerator".to_owned(), integer.key()),
+        ])
     }
 
     #[implements("FSpec-FR-451-AC-1")]
@@ -868,7 +932,35 @@ impl SourceCheckedGraph {
                     .to_owned(),
             }));
         }
-        let declared = self.value_view_member_types(expected_type);
+        let declared = if self.rational_view_type(expected_type) && !view.members.is_empty() {
+            let fields = self.rational_member_types()?;
+            let valid = match (
+                view.members.get("denominator"),
+                view.members.get("numerator"),
+            ) {
+                (Some(d), Some(n)) => {
+                    view.members.len() == 2
+                        && d.rust_name.as_str() != n.rust_name.as_str()
+                        && [d, n].iter().all(|part| {
+                            super::field_defect(part.rust_name.as_str()).is_none()
+                                && part.view.members.is_empty()
+                        })
+                }
+                _ => false,
+            };
+            if !valid {
+                return Err(Box::new(AbstractionRefusal::ValueViewTypeMismatch {
+                    key: key.clone(),
+                    span: Span { start: 0, end: 0 },
+                    correction:
+                        "map denominator and numerator to two distinct signed integer fields"
+                            .to_owned(),
+                }));
+            }
+            fields.into_iter().collect()
+        } else {
+            self.value_view_member_types(expected_type)
+        };
         for (name, member) in &view.members {
             let Some(member_type) = declared.get(name) else {
                 let entry = Identifier::new(name).map_or_else(
@@ -1042,8 +1134,9 @@ impl SourceCheckedGraph {
                 return Err(Box::new(AbstractionRefusal::ValueViewTypeMismatch {
                     key: key.clone(),
                     span: form.value_type.span,
-                    correction: "use `means` with the field, parameter, or result's declared FSL type"
-                        .to_owned(),
+                    correction:
+                        "use `means` with the field, parameter, or result's declared FSL type"
+                            .to_owned(),
                 }));
             }
         }
@@ -1053,27 +1146,30 @@ impl SourceCheckedGraph {
                 members: BTreeMap::new(),
             });
         }
-        let declared = self
-            .enum_members(type_node)
-            .map(|members| {
-                members
-                    .into_iter()
-                    .map(|(name, node)| (name.to_owned(), node))
-                    .collect()
-            })
-            .or_else(|| self.source_value_members(type_node))
-            .or_else(|| {
-                self.semantic_graph
-                    .node(type_node.clone())
-                    .and_then(SemanticNode::record_member_nodes)
-                    .map(|members| {
-                        members
-                            .into_iter()
-                            .map(|(name, node)| (name.to_owned(), node))
-                            .collect()
-                    })
-            })
-            .unwrap_or_default();
+        let declared = if matches!(expected_type, ValueType::Rational(_)) && form.is_some() {
+            self.rational_member_types()?
+        } else {
+            self.enum_members(type_node)
+                .map(|members| {
+                    members
+                        .into_iter()
+                        .map(|(name, node)| (name.to_owned(), node))
+                        .collect()
+                })
+                .or_else(|| self.source_value_members(type_node))
+                .or_else(|| {
+                    self.semantic_graph
+                        .node(type_node.clone())
+                        .and_then(SemanticNode::record_member_nodes)
+                        .map(|members| {
+                            members
+                                .into_iter()
+                                .map(|(name, node)| (name.to_owned(), node))
+                                .collect()
+                        })
+                })
+                .unwrap_or_default()
+        };
         let tuple_members = matches!(
             expected_type,
             ValueType::Composite(key)
@@ -1210,6 +1306,9 @@ impl SourceCheckedGraph {
         match value_type {
             ValueType::Option(inner) => self.composite_member_type(inner, member),
             ValueType::Enum(_) => Some(value_type.clone()),
+            ValueType::Rational(_) if matches!(member, "numerator" | "denominator") => {
+                Some(ValueType::Integer)
+            }
             ValueType::Composite(declaration) => {
                 let composite = self.scope.types().composite(declaration.clone())?;
                 match composite.shape() {
