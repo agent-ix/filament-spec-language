@@ -254,6 +254,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             registry,
             named.as_ref(),
             &published_options,
+            selection.prove_pointer_index,
         ) {
             return refused.with_settlement_kind(kind);
         }
@@ -884,6 +885,8 @@ impl FinishState<'_, '_> {
                     selection.protocol = protocol.clone();
                     selection
                 }),
+                prove_authored_options: selection.options.clone(),
+                prove_pointer_index: selection.prove_pointer_index,
             },
             form,
         };

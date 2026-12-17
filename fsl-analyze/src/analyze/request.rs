@@ -91,6 +91,13 @@ pub struct ItemOptions {
     /// The named backend's options (FSpec FR-196, FR-331 `options`),
     /// each one the backend publishes (FR-967); empty when none are given.
     pub backend_options: std::collections::BTreeMap<String, String>,
+    /// Authored prove options used to build exact refusal diagnostics and
+    /// restore the request echo on each resolved item, including expansions.
+    #[doc(hidden)]
+    pub prove_authored_options: Option<std::collections::BTreeMap<String, String>>,
+    /// Input item index owning the authored prove options.
+    #[doc(hidden)]
+    pub prove_pointer_index: Option<usize>,
     /// Protocol-analysis request settings, for `local-projection` and
     /// `realizability` (FR-636).
     pub protocol_analysis: Option<ProtocolAnalysisSelection>,

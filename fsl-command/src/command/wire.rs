@@ -1037,7 +1037,7 @@ impl TryFrom<ItemSelectionFieldsWire> for ItemSelectionWire {
             check: wire.check,
             options: wire.options,
             prove_effective_options: None,
-            prove_preflight: None,
+            prove_pointer_index: None,
             reductions: wire.reductions,
             correspondence: wire.correspondence,
             premises: wire.premises,

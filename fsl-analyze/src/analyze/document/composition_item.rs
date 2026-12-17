@@ -847,6 +847,7 @@ fn routed<F: CompositionFront>(
         front.registry(),
         named.as_ref(),
         &backend_options,
+        selection.prove_pointer_index,
     ) {
         return refused;
     }
@@ -912,6 +913,8 @@ fn claim_item<F: CompositionFront>(
             assessment: None,
             backend_options,
             protocol_analysis: None,
+            prove_authored_options: None,
+            prove_pointer_index: None,
         },
         form: Some(ItemForm::Composition(form)),
     };

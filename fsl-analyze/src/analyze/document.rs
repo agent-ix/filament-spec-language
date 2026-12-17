@@ -1172,10 +1172,9 @@ pub struct ItemSelection {
     /// the authored value used by request and result echoes.
     #[doc(hidden)]
     pub prove_effective_options: Option<BTreeMap<String, String>>,
-    /// Prove-only item preflight disposition, never serialized to the request
-    /// or provider.
+    /// Original input item index for path diagnostics after item expansion.
     #[doc(hidden)]
-    pub prove_preflight: Option<Value>,
+    pub prove_pointer_index: Option<usize>,
     /// FSpec FR-382 `reductions`, over the unit's declarations (FR-623).
     pub reductions: Option<Value>,
     /// FSpec FR-331 `correspondence`.
@@ -1955,6 +1954,7 @@ fn unknown_option(
     registry: &Registry,
     named: Option<&BackendId>,
     options: &BTreeMap<String, String>,
+    pointer_index: Option<usize>,
 ) -> Option<ResolvedItem> {
     let backend = named?;
     let option = registry
@@ -1964,6 +1964,16 @@ fn unknown_option(
     detail.insert("request_index".to_owned(), json!(index.get()));
     detail.insert("backend".to_owned(), json!(backend.as_str()));
     detail.insert("option".to_owned(), json!(option));
+    if let Some(pointer_index) = pointer_index {
+        detail.insert("value".to_owned(), json!(options.get(option)));
+        detail.insert(
+            "pointer".to_owned(),
+            json!(format!(
+                "/request/items/{pointer_index}/options/{}",
+                json_pointer_escape(option)
+            )),
+        );
+    }
     Some(ResolvedItem::Settled {
         claim_name: name.map(str::to_owned),
         scoped: false,
@@ -1973,6 +1983,209 @@ fn unknown_option(
             detail,
         )),
     })
+}
+
+/// FR-833's selected-backend option table. This runs only after FR-290 has
+/// produced a unique target and the claim kind is applicable.
+#[implements("FSpec-FR-833-AC-24", "FSpec-FR-833-AC-26")]
+#[implements("FSpec-FR-833-AC-27", "FSpec-FR-833-AC-29")]
+fn prove_options_refusal(
+    item: &mut ClaimItem,
+    descriptor: &fsl_route::BackendDescriptor,
+) -> Option<TerminalRecord> {
+    let authored = item
+        .options
+        .prove_authored_options
+        .as_ref()
+        .cloned()
+        .unwrap_or_default();
+    let backend = descriptor.id().as_str();
+    let index = item.request_index;
+    let pointer_index = item
+        .options
+        .prove_pointer_index
+        .unwrap_or_else(|| index.get());
+    if let Some(option) = descriptor.unpublished_option(authored.keys()) {
+        return Some(prove_option_record(
+            index,
+            backend,
+            option,
+            authored.get(option),
+            pointer_index,
+            "unknown-option",
+        ));
+    }
+    if backend != "kani" && backend != "verus" {
+        return None;
+    }
+    if let Some(member) = ["crate", "toolchain"]
+        .into_iter()
+        .find(|member| !authored.contains_key(*member))
+    {
+        return Some(prove_option_record(
+            index,
+            backend,
+            member,
+            None,
+            pointer_index,
+            "missing-member",
+        ));
+    }
+    let crate_value = authored.get("crate").expect("required option checked");
+    let resolved_crate = item.options.backend_options.get("crate");
+    if crate_value.is_empty()
+        || !resolved_crate.is_some_and(|path| {
+            let path = std::path::Path::new(path);
+            path.is_absolute() && cargo_library_target(path)
+        })
+    {
+        return Some(prove_option_record(
+            index,
+            backend,
+            "crate",
+            Some(crate_value),
+            pointer_index,
+            "invalid-option-value",
+        ));
+    }
+    let toolchain_value = authored.get("toolchain").expect("required option checked");
+    if toolchain_value.is_empty()
+        || !item
+            .options
+            .backend_options
+            .get("toolchain")
+            .is_some_and(|path| std::path::Path::new(path).is_absolute())
+    {
+        return Some(prove_option_record(
+            index,
+            backend,
+            "toolchain",
+            Some(toolchain_value),
+            pointer_index,
+            "invalid-option-value",
+        ));
+    }
+    if backend == "kani"
+        && authored.get("unwind").is_some_and(|value| {
+            canonical_u64(value).is_none_or(|value| !(1..=1024).contains(&value))
+        })
+    {
+        return Some(prove_option_record(
+            index,
+            backend,
+            "unwind",
+            authored.get("unwind"),
+            pointer_index,
+            "invalid-option-value",
+        ));
+    }
+    for (option, maximum, minimum) in [
+        ("memory_bytes", 17_179_869_184_u64, 1_u64),
+        ("wall_clock_ms", 9_007_199_254_740_991_u64, 0_u64),
+    ] {
+        if authored.get(option).is_some_and(|value| {
+            canonical_u64(value).is_none_or(|value| value < minimum || value > maximum)
+        }) {
+            return Some(prove_option_record(
+                index,
+                backend,
+                option,
+                authored.get(option),
+                pointer_index,
+                "invalid-option-value",
+            ));
+        }
+    }
+    item.options
+        .backend_options
+        .entry("memory_bytes".to_owned())
+        .or_insert_with(|| "17179869184".to_owned());
+    item.options
+        .backend_options
+        .entry("wall_clock_ms".to_owned())
+        .or_insert_with(|| "1800000".to_owned());
+    None
+}
+
+fn prove_option_record(
+    index: RequestIndex,
+    backend: &str,
+    option: &str,
+    value: Option<&String>,
+    pointer_index: usize,
+    cause: &'static str,
+) -> TerminalRecord {
+    let mut detail = Map::new();
+    detail.insert("request_index".to_owned(), json!(index.get()));
+    detail.insert("backend".to_owned(), json!(backend));
+    detail.insert("option".to_owned(), json!(option));
+    detail.insert("member".to_owned(), json!(format!("options.{option}")));
+    detail.insert("value".to_owned(), json!(value));
+    detail.insert(
+        "pointer".to_owned(),
+        json!(format!(
+            "/request/items/{pointer_index}/options/{}",
+            json_pointer_escape(option)
+        )),
+    );
+    let catalog = if cause == "missing-member" {
+        "invalid_runtime_input"
+    } else {
+        "invalid_capability"
+    };
+    TerminalRecord::disposition_invalid_request(index, CatalogCode::new(catalog, cause), detail)
+}
+
+#[implements("FSpec-FR-833-AC-23")]
+fn cargo_library_target(manifest: &std::path::Path) -> bool {
+    if manifest.file_name().and_then(|name| name.to_str()) != Some("Cargo.toml") {
+        return false;
+    }
+    let Ok(contents) = std::fs::read_to_string(manifest) else {
+        return false;
+    };
+    let Ok(document) = contents.parse::<toml::Value>() else {
+        return false;
+    };
+    let Some(package) = document.get("package").and_then(toml::Value::as_table) else {
+        return false;
+    };
+    if !package
+        .get("name")
+        .and_then(toml::Value::as_str)
+        .is_some_and(|name| !name.is_empty())
+    {
+        return false;
+    }
+    let target = match document.get("lib") {
+        Some(toml::Value::Table(library)) => library
+            .get("path")
+            .and_then(toml::Value::as_str)
+            .unwrap_or("src/lib.rs"),
+        Some(_) => return false,
+        None if package.get("autolib").and_then(toml::Value::as_bool) == Some(false) => {
+            return false;
+        }
+        None => "src/lib.rs",
+    };
+    manifest
+        .parent()
+        .is_some_and(|directory| directory.join(target).is_file())
+}
+
+#[implements("FSpec-FR-833-AC-26", "FSpec-FR-833-AC-29")]
+fn canonical_u64(value: &str) -> Option<u64> {
+    if value.is_empty() || (value.len() > 1 && value.starts_with('0')) {
+        return None;
+    }
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+fn json_pointer_escape(segment: &str) -> String {
+    segment.replace('~', "~0").replace('/', "~1")
 }
 
 /// FR-634: the request kind of a simulation item.
@@ -2363,14 +2576,6 @@ pub fn resolve_items_with_protocol_ordinals(
             let mut premises = Vec::new();
             for selection in selections {
                 let index = RequestIndex::new(resolved.len());
-                if let Some(preflight) = selection.prove_preflight.as_ref() {
-                    resolved.push(prove_preflight_refusal(
-                        index,
-                        selection.claim.as_deref(),
-                        preflight,
-                    ));
-                    continue;
-                }
                 let on_each = selection.claim.as_deref().and_then(|name| {
                     package.checked().protocol(name).map(|protocol| {
                         matches!(
@@ -2644,9 +2849,14 @@ fn resolve_call_item(
 ) -> ResolvedItem {
     let index = call_item.request_index;
     let named = call_item.backend.as_ref();
-    if let Some(refused) =
-        unknown_option(index, Some(function), registry, named, &call_item.options)
-    {
+    if let Some(refused) = unknown_option(
+        index,
+        Some(function),
+        registry,
+        named,
+        &call_item.options,
+        None,
+    ) {
         return refused;
     }
     let Some(record) = requirement_items(package, registry, named)
@@ -2700,6 +2910,8 @@ fn resolve_call_item(
             assessment: None,
             backend_options: call_item.options.clone(),
             protocol_analysis: None,
+            prove_authored_options: None,
+            prove_pointer_index: None,
         },
         form: None,
     };
@@ -2885,6 +3097,7 @@ fn resolve_derived(
         registry,
         named.as_ref(),
         &backend_options,
+        selection.prove_pointer_index,
     ) {
         return Some(refused);
     }
@@ -2912,6 +3125,8 @@ fn resolve_derived(
         assessment: None,
         backend_options,
         protocol_analysis: None,
+        prove_authored_options: selection.options.clone(),
+        prove_pointer_index: selection.prove_pointer_index,
     };
     let mut form = temporal_item(package, &claim.item.claim, temporal);
     form.pending_reductions.clone_from(&selection.reductions);
@@ -2982,6 +3197,7 @@ fn resolve_schedule_claim(
         registry,
         named.as_ref(),
         &backend_options,
+        selection.prove_pointer_index,
     ) {
         return Some(refused);
     }
@@ -3055,6 +3271,8 @@ fn resolve_schedule_claim(
                 assessment: selection.assessment,
                 backend_options,
                 protocol_analysis: None,
+                prove_authored_options: selection.options.clone(),
+                prove_pointer_index: selection.prove_pointer_index,
             },
             form: None,
         },
@@ -3083,41 +3301,6 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
             )
             .with_diagnostic_detail(detail),
         ),
-    }
-}
-
-/// Settle a prove option rejected at the FSL request boundary.
-fn prove_preflight_refusal(
-    index: RequestIndex,
-    name: Option<&str>,
-    preflight: &Value,
-) -> ResolvedItem {
-    let missing_member = preflight.get("cause").and_then(Value::as_str) == Some("missing-member");
-    let cause = if missing_member {
-        "missing-member"
-    } else {
-        "invalid-option-value"
-    };
-    let member = preflight
-        .get("member")
-        .and_then(Value::as_str)
-        .unwrap_or("options");
-    let mut detail = Map::new();
-    detail.insert("request_index".to_owned(), json!(index.get()));
-    detail.insert("member".to_owned(), json!(member));
-    let catalog = if missing_member {
-        "invalid_runtime_input"
-    } else {
-        "invalid_capability"
-    };
-    ResolvedItem::Settled {
-        claim_name: name.map(str::to_owned),
-        scoped: false,
-        record: Box::new(TerminalRecord::disposition_invalid_request(
-            index,
-            CatalogCode::new(catalog, cause),
-            detail,
-        )),
     }
 }
 
@@ -3422,6 +3605,7 @@ fn resolve_protocol_freedom(
         registry,
         named.as_ref(),
         &backend_options,
+        selection.prove_pointer_index,
     ) {
         return Some(refused);
     }
@@ -3480,6 +3664,8 @@ fn resolve_protocol_freedom(
                 assessment: selection.assessment,
                 backend_options,
                 protocol_analysis: None,
+                prove_authored_options: selection.options.clone(),
+                prove_pointer_index: selection.prove_pointer_index,
             },
             form: Some(ItemForm::Temporal(form)),
         },
@@ -4159,6 +4345,8 @@ fn derived_claim(
                 assessment: None,
                 backend_options: BTreeMap::new(),
                 protocol_analysis: None,
+                prove_authored_options: None,
+                prove_pointer_index: None,
             },
             form: Some(ItemForm::Temporal(TemporalItem {
                 item_kind: item.item_kind().unwrap_or(ItemKind::Formula),
@@ -5351,7 +5539,7 @@ fn with_settlement<'a, R>(
         negotiated,
         unrouted_items,
         settled,
-        mut echoes,
+        echoes,
         simulations,
     } = negotiate_items(
         items,
@@ -5367,11 +5555,10 @@ fn with_settlement<'a, R>(
             },
             family: &|kind, claim| crate::claim_family::claim_family(package, kind, claim),
             engines: limits.engines,
+            registrations: engines,
+            operation,
         },
     )?;
-    if operation == fsl_replay::Operation::Prove {
-        restore_authored_prove_options(&mut echoes, selections);
-    }
     let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
     for evidence in evidence {
@@ -6155,6 +6342,10 @@ struct ItemReads<'r> {
     ) -> Option<filament_checked::model::capability::DeclarationFamily>,
     /// The engine bounds the caller set, put on each item after its echo.
     engines: super::EngineBounds,
+    /// Registered engines whose published option tables are authoritative.
+    registrations: &'r super::Engines,
+    /// The operation whose item rules are being applied.
+    operation: fsl_replay::Operation,
 }
 
 /// An item settled without running, as the writer takes it.
@@ -6278,6 +6469,15 @@ fn negotiate_items(
         let mut echo = item
             .request_item_wire(&subject)
             .map_err(|_| AnalyzeDocumentError::Fault)?;
+        if reads.operation == fsl_replay::Operation::Prove {
+            if let Some(request) = echo.as_object_mut() {
+                if let Some(authored) = item.options.prove_authored_options.as_ref() {
+                    request.insert("options".to_owned(), json!(authored));
+                } else {
+                    request.remove("options");
+                }
+            }
+        }
         // Schedulability extent was derived from the resolved candidates:
         // EN-7 is unbounded even when the original claim's generic extent is
         // bounded. Keep that route decision in both request echoes.
@@ -6322,7 +6522,8 @@ fn negotiate_items(
             },
         );
         if settles_natively {
-            echoes.get_mut(&item.request_index)
+            echoes
+                .get_mut(&item.request_index)
                 .and_then(|echo| echo.native.as_mut())
                 .ok_or(AnalyzeDocumentError::Fault)?
                 .bind_claim(item.claim);
@@ -6378,6 +6579,21 @@ fn negotiate_items(
         };
         let inapplicable =
             family.is_none_or(|family| !capability_applies_to_declaration(item.kind, family));
+        if reads.operation == fsl_replay::Operation::Prove && !inapplicable {
+            if let Some(target) = disposition.target() {
+                let backend = target.id();
+                if let Some(descriptor) = reads
+                    .registrations
+                    .registrations()
+                    .find(|descriptor| descriptor.id() == backend)
+                {
+                    if let Some(record) = prove_options_refusal(&mut item, descriptor) {
+                        settled.insert(item.request_index, SettledItem::echoed(record));
+                        continue;
+                    }
+                }
+            }
+        }
         if unrouted
             && !inapplicable
             && !matches!(
@@ -6581,9 +6797,14 @@ fn write_run(
         records.push(record);
     }
     records.sort_by_key(TerminalRecord::request_index);
-    let native =
-        composition_native::settle_natives(&mut records, &mut outcome.counterexamples, echoes,
-            composition_subject, original, &mut output_admission)?;
+    let native = composition_native::settle_natives(
+        &mut records,
+        &mut outcome.counterexamples,
+        echoes,
+        composition_subject,
+        original,
+        &mut output_admission,
+    )?;
     // The base FR-621 writer turns an unlisted certificate-rejection pair
     // into an internal-failure document. Do not then overlay the original
     // inconclusive item or derive its exit code and aggregate from that stale
@@ -7240,28 +7461,6 @@ fn hold_item(
         .transpose()?;
     *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
-}
-
-/// Restore authored prove options in echoes after negotiation used the
-/// normalized provider map.
-fn restore_authored_prove_options(
-    echoes: &mut BTreeMap<RequestIndex, Echo>,
-    selections: &[ItemSelection],
-) {
-    for (position, selection) in selections.iter().enumerate() {
-        let index = RequestIndex::new(position);
-        let Some(echo) = echoes.get_mut(&index) else {
-            continue;
-        };
-        let Some(request) = echo.request.as_object_mut() else {
-            continue;
-        };
-        if let Some(authored) = selection.options.as_ref() {
-            request.insert("options".to_owned(), json!(authored));
-        } else {
-            request.remove("options");
-        }
-    }
 }
 
 /// What the run knows of an item it resolved, beside its terminal record.

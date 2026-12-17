@@ -118,6 +118,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 self.registry,
                 named.as_ref(),
                 &backend_options,
+                selection.prove_pointer_index,
             ) {
                 return Ok(Resolution::Settled(refused));
             }

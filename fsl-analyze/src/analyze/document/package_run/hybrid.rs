@@ -51,7 +51,9 @@ fn preparation<'a>(
     cancel: &'a Cancel,
 ) -> fsl_package::input_preparation::InputPreparation<'a> {
     fsl_package::input_preparation::InputPreparation::new(
-        Some(budget), cancel, filament_contract_model::NativeJoinLocus {
+        Some(budget),
+        cancel,
+        filament_contract_model::NativeJoinLocus {
             source: filament_contract_model::NativeJoinLocusSource::Package,
             form: "hybrid-claim-selection",
         },
@@ -133,6 +135,7 @@ pub(super) fn resolve(
         reads.registry,
         named.as_ref(),
         &backend_options,
+        selection.prove_pointer_index,
     ) {
         return Ok(Resolution::Settled(refused));
     }
@@ -207,7 +210,10 @@ pub(super) fn resolve(
     ))
 }
 
-#[allow(clippy::too_many_arguments, reason = "The item borrows the original package, graph, and native budget.")]
+#[allow(
+    clippy::too_many_arguments,
+    reason = "The item borrows the original package, graph, and native budget."
+)]
 pub(super) fn item<'a>(
     selected: &'a SelectedHybrid,
     package_bytes: &'a [u8],
