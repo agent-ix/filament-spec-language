@@ -156,6 +156,7 @@ impl BarePackage<'_> {
         }
 
         let mut clauses = Vec::new();
+        let mut transition_index = None;
         for node in &self.package().resolved_graph().nodes {
             transition_work(budget)?;
             let Some(form) = unread(self, node) else {
@@ -164,7 +165,15 @@ impl BarePackage<'_> {
             if form == UnreadModelForm::State
                 && self.package().node_kind(&node.node_id)
                     == Some(CheckedNodeKind::State(StateForm::Transition))
-                && transition_is_covered(self, node, &selected, model.map(|(model, _, _)| model), &mut clauses, budget)?
+                && transition_is_covered(
+                    self,
+                    node,
+                    &selected,
+                    model.map(|(model, _, _)| model),
+                    &mut clauses,
+                    &mut transition_index,
+                    budget,
+                )?
             {
                 continue;
             }
@@ -281,15 +290,78 @@ fn transition_items(
     Ok(crate::native_row::items(budget, transition_locus(), count)?)
 }
 
+/// Exact graph-node lookup rows built once for a selected refinement preflight.
+struct TransitionNodeIndex<'a> {
+    /// Sorted by native checked-ID order; equal IDs retain graph order.
+    rows: Vec<(&'a CheckedNodeId, &'a CheckedSemanticNodeV2)>,
+}
+
+impl<'a> TransitionNodeIndex<'a> {
+    #[implements("FR-630-AC-13")]
+    fn new(
+        package: &'a BarePackage<'_>,
+        budget: &mut InputPreparation<'_>,
+    ) -> Result<Self, ImportedClauseFailure> {
+        let mut rows = Vec::new();
+        for node in &package.package().resolved_graph().nodes {
+            crate::reader_protocol_projection::native_index::room_at(
+                &mut rows,
+                budget,
+                transition_locus(),
+            )?;
+            let mut low = 0;
+            let mut high = rows.len();
+            while low < high {
+                budget.work(1)?;
+                let middle = low + (high - low) / 2;
+                let order = crate::wire_id::compare_node_ids_native(
+                    rows[middle].0,
+                    &node.node_id,
+                    budget,
+                )
+                .map_err(crate::input_preparation::InputPreparationFailure::from)?;
+                if order.is_le() {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            budget.work((rows.len() - low) as u128)?;
+            rows.insert(low, (&node.node_id, node));
+        }
+        Ok(Self { rows })
+    }
+}
+
 #[implements("FR-630-AC-13")]
 fn transition_node<'a>(
     package: &'a BarePackage<'_>,
     id: &CheckedNodeId,
+    index: &mut Option<TransitionNodeIndex<'a>>,
     budget: &mut InputPreparation<'_>,
 ) -> Result<Option<&'a CheckedSemanticNodeV2>, ImportedClauseFailure> {
-    for node in &package.package().resolved_graph().nodes {
-        transition_work(budget)?;
-        if crate::wire_id::compare_node_ids_native(&node.node_id, id, budget)
+    if index.is_none() {
+        *index = Some(TransitionNodeIndex::new(package, budget)?);
+    }
+    let rows = &index
+        .as_ref()
+        .expect("transition lookup index was initialized")
+        .rows;
+    let (mut low, mut high) = (0, rows.len());
+    while low < high {
+        budget.work(1)?;
+        let middle = low + (high - low) / 2;
+        let order = crate::wire_id::compare_node_ids_native(rows[middle].0, id, budget)
+            .map_err(crate::input_preparation::InputPreparationFailure::from)?;
+        if order.is_lt() {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    if let Some((candidate, node)) = rows.get(low) {
+        budget.work(1)?;
+        if crate::wire_id::compare_node_ids_native(candidate, id, budget)
             .map_err(crate::input_preparation::InputPreparationFailure::from)?
             .is_eq()
         {
@@ -333,6 +405,7 @@ fn transition_is_covered<'p>(
     refinements: &[crate::RefinementView<'_>],
     model: Option<&fsl_semantics::model::state::StateModel>,
     clauses: &mut Vec<(&'p CheckedSemanticNodeV2, &'p filament_contract_model::ClaimNameRow)>,
+    transition_index: &mut Option<TransitionNodeIndex<'p>>,
     budget: &mut InputPreparation<'_>,
 ) -> Result<bool, ImportedClauseFailure> {
     use crate::protocol_view::{argument, reference};
@@ -389,7 +462,7 @@ fn transition_is_covered<'p>(
     let Some(post) = argument(node, "post").and_then(reference) else {
         return Ok(false);
     };
-    let Some(post_node) = transition_node(package, post, budget)? else {
+    let Some(post_node) = transition_node(package, post, transition_index, budget)? else {
         return Ok(false);
     };
     let Some((parameters, condition)) =
@@ -422,7 +495,7 @@ fn transition_is_covered<'p>(
             return Ok(false);
         }
     }
-    let Some(subject_node) = transition_node(package, subject, budget)? else {
+    let Some(subject_node) = transition_node(package, subject, transition_index, budget)? else {
         return Ok(false);
     };
     let CheckedTerm::Application {
@@ -461,7 +534,7 @@ fn transition_is_covered<'p>(
     let Some(deref) = arguments.first().and_then(reference) else {
         return Ok(false);
     };
-    let Some(deref_node) = transition_node(package, deref, budget)? else {
+    let Some(deref_node) = transition_node(package, deref, transition_index, budget)? else {
         return Ok(false);
     };
     if !matches!(&deref_node.body, CheckedTerm::Application { operator: ApplicationOperator::Deref, arguments, .. }
@@ -480,7 +553,7 @@ fn transition_is_covered<'p>(
             .filter_map(reference)
             .map(|id| (id, StateClauseKind::Precondition)),
     ) {
-        let Some(clause_node) = transition_node(package, id, budget)? else {
+        let Some(clause_node) = transition_node(package, id, transition_index, budget)? else {
             return Ok(false);
         };
         let Some((clause_parameters, _)) = transition_clause(clause_node, kind, anchor) else {
@@ -521,7 +594,7 @@ fn transition_is_covered<'p>(
         }
         transition_items(budget, 1)?;
         seen.insert(id);
-        let Some(expression) = transition_node(package, id, budget)? else {
+        let Some(expression) = transition_node(package, id, transition_index, budget)? else {
             return Ok(false);
         };
         if let CheckedTerm::Application {
