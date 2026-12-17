@@ -24,14 +24,15 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
+use super::physical_clock_block_count;
 use filament_exact::{Integer, Rational};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::{FairnessGranularity, FairnessKind};
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_replay_engine::contract_execution::refinement_kernel::{
+use fsl_engine_kernel::model_check::refinement_kernel::step::check_step;
+use fsl_engine_kernel::model_check::refinement_liveness::{
     abstract_classes, candidate_lasso_has_fair_run,
-    candidate_lasso_has_fair_run_with_recurring_edge, check_step, physical_clock_block_count,
-    AbstractClass,
+    candidate_lasso_has_fair_run_with_recurring_edge,
 };
 use fsl_eval::fairness::{
     analyze, Analysis, Constraint, EdgeLabel, FairnessError, Graph, Identity, Strength, Vertex,
@@ -45,7 +46,9 @@ use fsl_replay_base::model_check::counterexample::{
 };
 use fsl_replay_base::proof_result::refinement_values::Undetermined;
 use fsl_replay_base::refinement::step::vocabulary::{ConcreteStep, RefinementPosition};
-use fsl_replay_base::refinement::vocabulary::{CandidateFairState, CandidateFairStep};
+use fsl_replay_base::refinement::vocabulary::{
+    AbstractClass, CandidateFairState, CandidateFairStep,
+};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
@@ -413,7 +416,7 @@ impl Product<'_, '_> {
         for (index, initial) in run.timed.initial()?.iter().enumerate() {
             run.poll()?;
             let state = initial.discrete().clone();
-            let verdict = fsl_replay_engine::contract_execution::refinement_kernel::check_initial(
+            let verdict = fsl_engine_kernel::model_check::refinement_kernel::step::check_initial(
                 &self.refinement,
                 concrete,
                 self.abstract_system,
@@ -1504,7 +1507,7 @@ impl Product<'_, '_> {
                     .position(|held| held == transition)
                     .map(|index| Identity::new(widen(index)))
                     .ok_or_else(|| {
-                        fsl_engine_kernel::model_check::refusal::ModelCheckRefusal::Fault(
+                        fsl_replay_base::model_check::refusal::ModelCheckRefusal::Fault(
                             InternalFault::new(
                                 "zone-check",
                                 "a-constrained-transition-is-numbered",

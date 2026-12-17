@@ -18,8 +18,8 @@ use fsl_eval::fairness::{
 use fsl_eval::simulation::model::ModelSystem;
 
 use super::graph::{ProductStateId, RetainedEdge, RetainedGraph};
-use crate::model_check::refusal::LivenessRefusal;
-use crate::model_check::refusal::{fault, ModelCheckRefusal};
+use crate::model_check::refusal::fault;
+use fsl_replay_base::model_check::refusal::{LivenessRefusal, ModelCheckRefusal};
 
 /// One step of a loop: the source state and the position of the edge among
 /// its outgoing edges.

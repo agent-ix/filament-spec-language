@@ -2,8 +2,8 @@
 //! FR-126-AC-26 (ADR-018 EN-1): the initial states of an explicit-state run,
 //! keyed and coalesced one at a time under the `max_states` budget.
 
-use fsl_engine_kernel::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
 use fsl_eval::simulation::StateKey;
+use fsl_replay_base::model_check::spill::{Resident, Scratch, SeenSet, SpillStorageError};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
@@ -221,7 +221,7 @@ mod tests {
     #[test]
     #[trace("TC-3245", "FR-126-AC-35")]
     fn root_order_io_failure_never_emits_partial_roots() {
-        use fsl_engine_kernel::model_check::spill::inject_failure_once;
+        use fsl_replay_base::model_check::spill::inject_failure_once;
         for operation in ["read", "write", "flush", "verify", "close", "remove"] {
             let roots = admit_initial(
                 [Ok::<_, Infallible>(1u8), Ok(0)],

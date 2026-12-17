@@ -8,11 +8,12 @@ use fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames;
 use fsl_replay_base::refinement::vocabulary::{
     ProtocolStepView, StepViewRefusal, UnsteppedConstruct,
 };
-use fsl_replay_engine::contract_execution::refinement_kernel::step_view_over;
-pub use fsl_replay_engine::contract_execution::refinement_kernel::{
+mod implementation;
+pub use implementation::projected::{
     ConcreteRefinementRun, ProtocolRefinementGraph, ProtocolRefinementView, RefinementEdge,
     RefinementLabel, RefinementPathError,
 };
+use implementation::step_view_over;
 use ix_trace_rs::implements;
 
 /// FR-578: read the stepped part of an already admitted protocol subject.
@@ -46,7 +47,7 @@ pub fn protocol_refinement_view<'a>(
     visible_channels: &[filament_contract_model::CheckedNodeId],
     max_states: usize,
 ) -> Result<ProtocolRefinementView<'a>, StepViewRefusal> {
-    fsl_replay_engine::contract_execution::refinement_kernel::refinement_view_over(
+    implementation::projected::refinement_view_over(
         unstepped,
         names,
         subject,

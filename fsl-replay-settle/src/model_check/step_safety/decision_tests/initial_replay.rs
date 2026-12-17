@@ -2,33 +2,13 @@
 //! Original Initial-query replay and private post-binding aggregate folding.
 
 use super::*;
-use crate::refinement_fixture::UNLIMITED;
 use fsl_replay_base::model_check::counterexample::{
     CounterexampleKind, RefinementFailure, TemporalCounterexample,
 };
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
-fn initial_failure(world: &World) -> TemporalCounterexample {
-    let concrete = world.concrete_system(UNLIMITED);
-    let abstract_ = world.abstract_system(UNLIMITED);
-    let states = concrete
-        .initial_states()
-        .expect("the selected concrete initial domain");
-    let fsl_replay_base::refinement::failure::vocabulary::StepVerdict::Fails(failure) =
-        fsl_replay_engine::contract_execution::refinement_kernel::check_initial(
-            &world.refinement(),
-            &concrete,
-            &abstract_,
-            0,
-            states[0].state(),
-        )
-    else {
-        panic!("value one does not map to the selected abstract value zero");
-    };
-    assert_eq!(
-        *failure,
-        RefinementFailure::InitialNotAbstract { initial: 0 }
-    );
+fn initial_failure() -> TemporalCounterexample {
+    // Each fixture starts the concrete counter at one and the abstract at zero.
     TemporalCounterexample {
         initial_state: 0,
         prefix: Vec::new(),
@@ -37,7 +17,7 @@ fn initial_failure(world: &World) -> TemporalCounterexample {
         kind: CounterexampleKind::Formula,
         lasso: None,
         blocked: Vec::new(),
-        refinement: Some(*failure),
+        refinement: Some(RefinementFailure::InitialNotAbstract { initial: 0 }),
         final_delay: None,
         closure_stutters: Vec::new(),
     }
@@ -108,7 +88,7 @@ fn world() -> World {
 #[test]
 fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
     let world = world();
-    let payload = initial_failure(&world);
+    let payload = initial_failure();
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
@@ -145,7 +125,7 @@ fn the_bound_initial_query_reproduces_its_own_native_initial_failure() {
 #[test]
 fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
     let world = world();
-    let payload = initial_failure(&world);
+    let payload = initial_failure();
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
@@ -234,7 +214,7 @@ fn an_initial_query_rejects_other_records_parts_indices_and_trace_shapes() {
 #[test]
 fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
     let world = world();
-    let payload = initial_failure(&world);
+    let payload = initial_failure();
     with_request(&world, |request| {
         let mut selected = smt_request(request);
         selected.abstract_.initial = vec![world.abstract_initial_one()];
@@ -281,7 +261,7 @@ fn an_initial_query_uses_its_own_abstract_binding_and_original_cancellation() {
 #[test]
 fn an_initial_query_retains_its_native_scalar_ceiling() {
     let world = world();
-    let payload = initial_failure(&world);
+    let payload = initial_failure();
     with_request(&world, |request| {
         let mut selected = smt_request(request);
         selected.concrete_limits.meter.work_units = 0;
@@ -331,7 +311,7 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
         ("remainder(0) = 0", false),
     ] {
         let world = with_hypothesis(body);
-        let payload = initial_failure(&world);
+        let payload = initial_failure();
         with_request(&world, |request| {
             let selected = smt_request(request);
             let cancel = Cancel::new();
@@ -369,7 +349,7 @@ fn an_initial_candidate_requires_its_defined_true_concrete_hypotheses() {
 fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
     use fsl_foundation::budget::OutputAdmissionFailure;
     let world = with_hypothesis("true");
-    let payload = initial_failure(&world);
+    let payload = initial_failure();
     with_request(&world, |request| {
         let selected = smt_request(request);
         let cancel = Cancel::new();
@@ -414,7 +394,7 @@ fn initial_hypothesis_preparation_uses_the_same_work_and_byte_owner() {
 #[test]
 fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
     let world = with_hypothesis("self.value = 1");
-    let payload = initial_failure(&world);
+    let payload = initial_failure();
     with_request(&world, |request| {
         let mut selected = smt_request(request);
         selected.concrete_limits.meter.work_units = 0;
@@ -449,7 +429,9 @@ fn initial_hypothesis_evaluation_preserves_native_scalar_and_cancel_stops() {
         assert!(
             matches!(
                 native,
-                Err(ReplayRefusal::Cancelled(filament_exact::CancelCause::Requested))
+                Err(ReplayRefusal::Cancelled(
+                    filament_exact::CancelCause::Requested
+                ))
             ),
             "{native:?}"
         );

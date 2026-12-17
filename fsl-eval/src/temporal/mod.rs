@@ -62,6 +62,8 @@ mod tuple;
 
 mod window;
 
+pub use fsl_eval_kernel::temporal_subject::samples_subject_admitted;
+
 pub use covered::CoveredList;
 pub use engine::{unrolling, DecisiveAtom, DecisiveSearch, DecisiveStop, Unrolling};
 pub use finite_window::{

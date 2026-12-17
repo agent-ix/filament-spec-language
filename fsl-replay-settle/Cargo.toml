@@ -35,6 +35,7 @@ serde = { version = "1.0.228", features = ["derive"] }
 serde_json = { version = "1.0.151", features = ["raw_value", "unbounded_depth"] }
 
 [dev-dependencies]
+fsl-engine-protocol = { path = "../fsl-engine-protocol" }
 fsl-cst = { path = "../fsl-cst" }
 fsl-forms = { path = "../fsl-forms" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }

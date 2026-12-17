@@ -12,15 +12,14 @@ use filament_semantic_value::value_path::{
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, VerdictCancellation};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::TerminalValue;
+use fsl_replay_base::protocol_analysis::{
+    refusal::{ProjectionOutcome, ProjectionRefusal, RealizabilityOutcome, RealizabilityRefusal},
+    request::{ProjectionRequest, RealizabilityRequest},
+    ProtocolAnalysisResult,
+};
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::SeparatingWitnessRecord;
 use fsl_replay_certificate_check::execute::ReplayRefusal;
-use fsl_replay_engine::protocol_analysis::project::{
-    ProjectionOutcome, ProjectionRefusal, ProjectionRequest,
-};
-use fsl_replay_engine::protocol_analysis::realize::{
-    RealizabilityOutcome, RealizabilityRefusal, RealizabilityRequest,
-};
 use fsl_replay_engine::protocol_analysis::{
     projection_counterexample_wire, realizability_counterexample_wire, AnalysisOutcome,
     ProjectionCounterexample, ProjectionWitness, ProtocolAnalysisCounterexample,
@@ -140,7 +139,7 @@ enum Observations {
 ///
 /// ```compile_fail,E0599
 /// use fsl_replay_settle::settle::protocol_analysis::ProtocolAnalysisArtifact;
-/// use fsl_replay_engine::protocol_analysis::project::ProjectionOutcome;
+/// use fsl_replay_base::protocol_analysis::refusal::ProjectionOutcome;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
 /// fn supplied(observations: ProjectionOutcome) {
@@ -262,7 +261,7 @@ impl ProtocolAnalysisArtifact {
     }
 }
 
-/// Execute and publish a native projection under one exclusive original owner.
+/// Settle a producer-completed native projection under its original owner.
 #[implements(
     "FR-289-AC-3",
     "FR-573-AC-1",
@@ -277,9 +276,11 @@ impl ProtocolAnalysisArtifact {
 pub fn settle_protocol_projection(
     index: RequestIndex,
     backend: BackendId,
-    package: &CheckedPackageV2,
-    request: &ProjectionRequest,
-    cancel: &Cancel,
+    completed: Result<
+        ProtocolAnalysisResult<'_, '_, ProjectionWitness, ProjectionCounterexample>,
+        ProjectionRefusal,
+    >,
+    budget: Option<RunBudget>,
     output: &mut OutputAdmission,
 ) -> (
     Result<
@@ -288,9 +289,6 @@ pub fn settle_protocol_projection(
     >,
     (Option<RunBudget>, Option<RunLimit>),
 ) {
-    let (completed, budget) = fsl_replay_engine::protocol_analysis::project::project_native(
-        package, request, cancel, output,
-    );
     let completed = match completed {
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
@@ -299,15 +297,10 @@ pub fn settle_protocol_projection(
 }
 
 #[implements("FR-289-AC-3", "FR-226-AC-13", "FR-621-AC-37")]
-fn finish_projection(
+pub fn finish_projection(
     index: RequestIndex,
     backend: BackendId,
-    completed: fsl_replay_engine::protocol_analysis::ProtocolAnalysisResult<
-        '_,
-        '_,
-        ProjectionWitness,
-        ProjectionCounterexample,
-    >,
+    completed: ProtocolAnalysisResult<'_, '_, ProjectionWitness, ProjectionCounterexample>,
     budget: Option<RunBudget>,
     output: &mut OutputAdmission,
 ) -> (
@@ -348,7 +341,7 @@ fn finish_projection(
     )
 }
 
-/// Execute and publish a native realizability search under its original owner.
+/// Settle a producer-completed native realizability search under its original owner.
 #[implements(
     "FR-289-AC-3",
     "FR-573-AC-1",
@@ -363,9 +356,11 @@ fn finish_projection(
 pub fn settle_protocol_realizability<'p>(
     index: RequestIndex,
     backend: BackendId,
-    package: &'p CheckedPackageV2,
-    request: &RealizabilityRequest<'p>,
-    cancel: &Cancel,
+    completed: Result<
+        ProtocolAnalysisResult<'_, 'p, RealizabilityWitness, RealizabilityCounterexample>,
+        RealizabilityRefusal<ReplayRefusal>,
+    >,
+    budget: Option<RunBudget>,
     output: &mut OutputAdmission,
 ) -> (
     Result<
@@ -377,9 +372,6 @@ pub fn settle_protocol_realizability<'p>(
     >,
     (Option<RunBudget>, Option<RunLimit>),
 ) {
-    let (completed, budget) = fsl_replay_engine::protocol_analysis::realize::realize_native(
-        package, request, cancel, output,
-    );
     let completed = match completed {
         Ok(completed) => completed,
         Err(error) => return (Err((None, error)), (budget, None)),
@@ -388,15 +380,10 @@ pub fn settle_protocol_realizability<'p>(
 }
 
 #[implements("FR-289-AC-3", "FR-226-AC-13", "FR-621-AC-37")]
-fn finish_realizability(
+pub fn finish_realizability(
     index: RequestIndex,
     backend: BackendId,
-    completed: fsl_replay_engine::protocol_analysis::ProtocolAnalysisResult<
-        '_,
-        '_,
-        RealizabilityWitness,
-        RealizabilityCounterexample,
-    >,
+    completed: ProtocolAnalysisResult<'_, '_, RealizabilityWitness, RealizabilityCounterexample>,
     budget: Option<RunBudget>,
     output: &mut OutputAdmission,
 ) -> (

@@ -17,7 +17,11 @@ use ix_trace_rs::implements;
 
 /// The original checked report when its owner refuses context retention.
 pub struct ContractRecordRefusal<'r, 'p> {
-    pub original: fsl_replay_engine::contract_execution::ContractReport<'r, 'p>,
+    pub original: fsl_replay_base::contract_check::vocabulary::ContractReport<
+        'r,
+        'p,
+        ReproducedContractViolation,
+    >,
     pub failure: fsl_foundation::budget::OutputAdmissionFailure,
 }
 
@@ -36,7 +40,11 @@ impl std::fmt::Debug for ContractRecordRefusal<'_, '_> {
 pub fn settle_contract_report<'r, 'p>(
     index: RequestIndex,
     backend: BackendId,
-    report: fsl_replay_engine::contract_execution::ContractReport<'r, 'p>,
+    report: fsl_replay_base::contract_check::vocabulary::ContractReport<
+        'r,
+        'p,
+        ReproducedContractViolation,
+    >,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<
     (

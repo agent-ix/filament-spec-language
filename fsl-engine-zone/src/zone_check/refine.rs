@@ -52,8 +52,9 @@ use std::collections::{BTreeMap, VecDeque};
 
 use filament_checked::model::task::ClockOp;
 use filament_exact::{Cancel, Rational};
-use fsl_replay_engine::contract_execution::refinement_kernel::{
-    check_initial, check_step, open_systems, physical_clock_block_count, RefinementSystems,
+use fsl_engine_kernel::model_check::refinement_kernel::{
+    step::{check_initial, check_step},
+    subject::{open_systems, RefinementSystems},
 };
 use fsl_eval::simulation::model::{
     check_model_bounds, GuardedStep, ModelSimState, ModelSimulationRequest, ModelSystem,
@@ -93,6 +94,8 @@ pub use fsl_replay_base::outcome::engine::zone_data::TimedRefinementStop;
 type GuardCoverGroup = (Vec<usize>, Option<Vec<Vec<PlaceConstraint>>>);
 
 mod live;
+mod position;
+use position::physical_clock_block_count;
 
 /// A request to decide a timed refinement's safety half.
 pub struct TimedRefinementRequest<'a, S> {

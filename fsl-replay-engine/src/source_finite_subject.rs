@@ -856,15 +856,6 @@ pub struct SourceSubjectRun<'a> {
     pub meter: Meter,
 }
 
-/// Whether the selected clause admits the monitor's record-sample subject mode.
-#[implements("FR-283-AC-11", "FR-330-AC-17")]
-pub fn samples_subject_admitted(
-    clause: &filament_checked::model::temporal::CheckedTemporalClause,
-    has_over_selector: bool,
-) -> bool {
-    !has_over_selector && !matches!(clause.over().1, ValueType::Reference(_))
-}
-
 /// Evaluate the original source clause over its admitted finite or carried input.
 #[implements("FR-330-AC-17", "FR-283-AC-11", "FR-895-AC-72", "FR-895-AC-73")]
 pub fn run_source_subject<'a>(
@@ -884,7 +875,7 @@ pub fn run_source_subject<'a>(
     else {
         return Err(SourceSubjectRefusal::MissingName);
     };
-    if !samples_subject_admitted(node.clause(), false) {
+    if !fsl_eval::temporal::samples_subject_admitted(node.clause(), false) {
         return Err(SourceSubjectRefusal::InvalidValue);
     }
     let record_type = match subject {

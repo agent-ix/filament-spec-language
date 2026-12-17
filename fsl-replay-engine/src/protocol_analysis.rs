@@ -41,12 +41,6 @@ use ix_trace_rs::implements;
 
 pub(crate) use fsl_replay_base::protocol_analysis::vocabulary;
 pub use vocabulary::{AnalysisOutcome, PremiseRefusal, RunLimit};
-mod native_result;
-pub use native_result::ProtocolAnalysisResult;
-
-pub mod profile;
-pub mod project;
-pub mod realize;
 pub mod native_prefix;
 pub use native_prefix::{with_producer_native_protocol_prefix, ProducerNativeProtocolPrefixView};
 pub mod obligation_order;

@@ -8,7 +8,7 @@
 #[test]
 fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
     let world = failing_compensation();
-    let systems = crate::model_check::refinement_kernel::open_protocol_systems(
+    let systems = crate::model_check::refinement_protocol::subject::open_protocol_systems(
         &world.refinement(),
         &world.concrete_request(UNLIMITED),
         world.package(),
@@ -78,14 +78,13 @@ fn a_loop_along_a_failed_compensation_attempt_starves_the_operation() {
         Taken::ProtocolTraces(traces) => traces,
         Taken::ProtocolPathRefs(paths) => paths
             .iter()
-            .map(crate::model_check::refinement_kernel::materialize_protocol_path_for_test)
+            .map(crate::model_check::refinement_protocol::path::materialize_protocol_path_for_test)
             .collect(),
         other => panic!("bump takes protocol traces: {other:?}"),
     };
-    let fairness: Vec<_> =
-        crate::model_check::refinement_kernel::abstract_operation_fairness(&world.refinement())
-            .cloned()
-            .collect();
+    let fairness: Vec<_> = abstract_operation_fairness(&world.refinement())
+        .cloned()
+        .collect();
     let classes = abstract_classes(&systems.abstract_system, &fairness, &[])
         .expect("both constraints name declared operations");
     let cancel = Cancel::new();

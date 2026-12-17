@@ -21,7 +21,9 @@ use ix_trace_rs::implements;
 
 /// Public vocabulary types.
 pub mod vocabulary {
-    pub use fsl_replay_base::protocol_analysis::arena::vocabulary::{ArenaNames, FindingValue, RoleStep};
+    pub use fsl_replay_base::protocol_analysis::arena::vocabulary::{
+        ArenaNames, FindingValue, RoleStep,
+    };
 }
 use vocabulary::{ArenaNames, FindingValue, RoleStep};
 
@@ -436,18 +438,26 @@ fn observation_storage<T>(count: usize, owner: &mut OutputAdmission) -> Result<V
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-fn observation_storage_funded<T>(count: usize, owner: &mut OutputAdmission) -> Result<Vec<T>, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
+fn observation_storage_funded<T>(
+    count: usize,
+    owner: &mut OutputAdmission,
+) -> Result<Vec<T>, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
     use filament_exact::ValueFundingError;
     owner.admit_work(1).map_err(ValueFundingError::Policy)?;
     let bytes = count
         .checked_mul(std::mem::size_of::<T>())
-        .ok_or(ValueFundingError::Capacity { requested: usize::MAX })?;
-    std::alloc::Layout::array::<T>(count).map_err(|_| ValueFundingError::Capacity { requested: bytes })?;
-    owner.admit_output_materialization(bytes).map_err(ValueFundingError::Policy)?;
+        .ok_or(ValueFundingError::Capacity {
+            requested: usize::MAX,
+        })?;
+    std::alloc::Layout::array::<T>(count)
+        .map_err(|_| ValueFundingError::Capacity { requested: bytes })?;
+    owner
+        .admit_output_materialization(bytes)
+        .map_err(ValueFundingError::Policy)?;
     let mut storage = Vec::new();
-    storage.try_reserve_exact(count).map_err(|_| {
-        ValueFundingError::Allocation { requested: bytes }
-    })?;
+    storage
+        .try_reserve_exact(count)
+        .map_err(|_| ValueFundingError::Allocation { requested: bytes })?;
     Ok(storage)
 }
 
@@ -471,13 +481,16 @@ fn copy_observation_node(
 }
 
 #[implements("FSpec-FR-331-AC-87")]
-pub(super) fn copy_observation_node_funded(
+/// Copy one observed node while charging the original output owner.
+pub fn copy_observation_node_funded(
     node: &CheckedNodeId,
     owner: &mut OutputAdmission,
 ) -> Result<CheckedNodeId, filament_exact::ValueFundingError<OutputAdmissionFailure>> {
     let mut path = observation_storage_funded(node.path.len(), owner)?;
     for segment in &node.path {
-        owner.admit_work(1).map_err(filament_exact::ValueFundingError::Policy)?;
+        owner
+            .admit_work(1)
+            .map_err(filament_exact::ValueFundingError::Policy)?;
         path.push(segment.clone());
     }
     Ok(CheckedNodeId {
@@ -729,9 +742,11 @@ mod retained_prefix_tests {
             } else {
                 let failure = match &result {
                     Err(ArenaError::Admission(failure)) => failure,
-                    Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::IdentityComparison(
-                        filament_exact::ValueFundingError::Policy(failure),
-                    ))) => failure,
+                    Err(ArenaError::WitnessCodec(
+                        fsl_replay_base::result::CauseCodecError::IdentityComparison(
+                            filament_exact::ValueFundingError::Policy(failure),
+                        ),
+                    )) => failure,
                     _ => panic!("comparison must preserve its actual structural or native denial"),
                 };
                 let OutputAdmissionFailure::Work {
@@ -756,13 +771,15 @@ mod retained_prefix_tests {
         });
         assert!(left.same_observations(&right, 0, &mut owner).unwrap());
         assert_eq!(owner.work_units(), exact);
-        let Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::IdentityComparison(
-            filament_exact::ValueFundingError::Policy(OutputAdmissionFailure::Work {
-                limit,
-                consumed,
-                requested,
-            }),
-        ))) = left.same_observations(&right, 0, &mut owner)
+        let Err(ArenaError::WitnessCodec(
+            fsl_replay_base::result::CauseCodecError::IdentityComparison(
+                filament_exact::ValueFundingError::Policy(OutputAdmissionFailure::Work {
+                    limit,
+                    consumed,
+                    requested,
+                }),
+            ),
+        )) = left.same_observations(&right, 0, &mut owner)
         else {
             panic!("the second comparison retains the kernel's cumulative owner denial");
         };
@@ -834,9 +851,9 @@ mod retained_prefix_tests {
             } else {
                 let failure = match &result {
                     Err(ArenaError::Admission(failure)) => failure,
-                    Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                        failure,
-                    ))) => failure,
+                    Err(ArenaError::WitnessCodec(
+                        fsl_replay_base::result::CauseCodecError::OutputAdmission(failure),
+                    )) => failure,
                     _ => panic!(
                         "comparison must retain the actual structural or checked-node denial"
                     ),
@@ -863,13 +880,15 @@ mod retained_prefix_tests {
                 work_units: 1_000_000,
                 output_bytes: byte_limit,
             });
-            let Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-                OutputAdmissionFailure::OutputBytes {
-                    limit,
-                    consumed,
-                    requested,
-                },
-            ))) = left.same_observations(&right, 0, &mut byte_owner)
+            let Err(ArenaError::WitnessCodec(
+                fsl_replay_base::result::CauseCodecError::OutputAdmission(
+                    OutputAdmissionFailure::OutputBytes {
+                        limit,
+                        consumed,
+                        requested,
+                    },
+                ),
+            )) = left.same_observations(&right, 0, &mut byte_owner)
             else {
                 panic!("native continuation admission must retain its original byte denial");
             };
@@ -890,13 +909,15 @@ mod retained_prefix_tests {
         });
         assert!(left.same_observations(&right, 0, &mut cumulative).unwrap());
         assert_eq!(cumulative.output_bytes(), oracle.output_bytes());
-        let Err(ArenaError::WitnessCodec(fsl_replay_base::result::CauseCodecError::OutputAdmission(
-            OutputAdmissionFailure::OutputBytes {
-                limit,
-                consumed,
-                requested,
-            },
-        ))) = left.same_observations(&right, 0, &mut cumulative)
+        let Err(ArenaError::WitnessCodec(
+            fsl_replay_base::result::CauseCodecError::OutputAdmission(
+                OutputAdmissionFailure::OutputBytes {
+                    limit,
+                    consumed,
+                    requested,
+                },
+            ),
+        )) = left.same_observations(&right, 0, &mut cumulative)
         else {
             panic!("the second native comparison must retain its cumulative storage denial");
         };
