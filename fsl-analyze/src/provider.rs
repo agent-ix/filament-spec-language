@@ -803,7 +803,7 @@ fn provider_model_context<'r>(
             .ok_or(ProviderModelContextRefusal::OperationParameters)?;
         parameter_rows.push(ProviderOperationParameters {
             operation_node: link.operation_node.clone(),
-            context: link.context.clone(),
+            context: link.binding.context.clone(),
             declaring,
             name,
             parameters,
@@ -2978,6 +2978,8 @@ pub(crate) struct PackageProviderInput<'a> {
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
     pub(crate) read: fsl_package_base::V2ReadLimits,
+    pub(crate) native_join:
+        std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     pub(crate) target: ValueTarget<'a>,
 }
 
@@ -4084,7 +4086,7 @@ fn contract_entry_values_for(
         ));
     }
 
-    let operation = match request.claim.subject() {
+    let operation = match subject {
         ContractSubject::Postcondition { operation, .. } => Some(operation),
         ContractSubject::Precondition { .. } => {
             selected_clause.and_then(|clause| clause.operation.as_ref())
