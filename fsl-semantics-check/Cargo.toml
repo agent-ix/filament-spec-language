@@ -61,7 +61,7 @@ fsl-cst = { path = "../fsl-cst" }
 # `test_package_input` reads each fixture's `package.identity`.
 serde = { version = "1.0.228", features = ["derive"] }
 # The owner's audited allocator fixture isolates denial to the current test thread.
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "8414e7dc96b94bd46938c0ce7bde45a8f4c0cd02" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "0799a50b5d24a5ff6c8a559bddc6451da499f3fe" }
 # Source scans in the check tests parse their own crate.
 syn = { version = "2.0.119", features = ["full", "visit"] }
 proc-macro2 = { version = "1.0.107", features = ["span-locations"] }

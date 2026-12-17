@@ -8,26 +8,6 @@ use std::path::Path;
 /// Git sources this check covers.
 const AGENT_IX_GIT: &str = "git+https://github.com/agent-ix/";
 
-/// Packages that today hold more than one revision through pins this repository
-/// does not own alone. Each entry is the exact revision set, so a new revision
-/// fails the check, and an entry that no longer holds two revisions fails as
-/// stale: the list only shrinks.
-const KNOWN_SPLITS: &[(&str, &[&str])] = &[
-    // QSL-4639. FSL pins tag v0.1.3; filament-eval, filament-exact,
-    // filament-semantic-value, filament-specification and filament-contract-ir
-    // still pin tag v0.1.2; quire-rs pins branch main; filament-core-data pins
-    // tag v0.1.1. Each upstream moves to v0.1.3 at its next pin move.
-    (
-        "ix-trace-rs",
-        &[
-            "2ce4ebf47f726b9d76388220545cd0abda8a5cfb",
-            "4d2747f82a155a2d4cdae060f1f29b2c6a3bf206",
-            "9eef9db8656726039e56b185b4905a9b832e290d",
-            "e29cc07f70394ff018884d12406c1e150bded5f4",
-        ],
-    ),
-];
-
 /// Every agent-ix git package in `lock` with the full sources it is locked
 /// at. Cargo keys a git package by its whole source (reference and commit),
 /// so one commit spelled two ways is two packages.
@@ -120,7 +100,7 @@ fn split_revisions(lock: &str, known: &[(&str, &[&str])]) -> Vec<String> {
 fn the_workspace_lock_holds_one_revision_of_each_agent_ix_git_package() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let lock = std::fs::read_to_string(root.join("Cargo.lock")).expect("the workspace lock");
-    let problems = split_revisions(&lock, KNOWN_SPLITS);
+    let problems = split_revisions(&lock, &[]);
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }
 
