@@ -2062,7 +2062,8 @@ fn work<'a>(
     if matches!(&item.form, Some(ItemForm::Hybrid(_))) {
         built = built.hybrid();
     }
-    built = contract_checker_bound(built, item, &negotiated.disposition);
+    let bound_name = operation_contract_unbounded_name(package, &item.claim);
+    built = contract_checker_bound(built, item, bound_name, &negotiated.disposition);
     built.required(item.options.required).disposed(
         negotiated.disposition.clone(),
         negotiated.diagnostic.clone(),
@@ -2077,10 +2078,12 @@ fn work<'a>(
 /// `finite_bound_available` (FSpec FR-290-AC-14, FSL FR-940). Only this
 /// checker's refusal reads the extent bit; any other engine's `RequiresBound`
 /// keeps its own disposition.
+#[implements("FR-104-AC-20")]
 #[ix_trace_rs::string_edge]
 pub(super) fn contract_checker_bound<'a>(
     mut built: super::AnalyzeItem<'a>,
     item: &ClaimItem,
+    name: Option<String>,
     disposition: &fsl_route::routing::RouteDisposition,
 ) -> super::AnalyzeItem<'a> {
     let target = item.kind == Capability::OperationContract
@@ -2090,13 +2093,183 @@ pub(super) fn contract_checker_bound<'a>(
     if !target {
         return built;
     }
-    if matches!(item.extent, ExtentClassification::Unbounded { .. }) {
+    let finite_bound_available = match item.extent {
+        ExtentClassification::Bounded => name.is_some(),
+        ExtentClassification::Unbounded {
+            finite_bound_available,
+        } => finite_bound_available,
+    };
+    if finite_bound_available || matches!(item.extent, ExtentClassification::Unbounded { .. }) {
         built.work = Some(super::ItemWork::Engine(Box::new(move |_, _, _, _, _| {
-            Ok(super::EngineReport::Refused(super::Refusal::RequiresBound))
+            Ok(super::EngineReport::Refused(
+                super::Refusal::OperationContractRequiresBound {
+                    finite_bound_available,
+                    name,
+                },
+            ))
         })));
     }
     built.mode = fsl_route::Mode::Bounded;
     built.operation_contract_extent(item.kind, item.extent)
+}
+
+/// The source spelling of the first unbounded integer input named by a state
+/// clause. Integer parameters are direct roots; integer fields are retained
+/// by the checked body as `self.field` attributes. This is diagnostic context
+/// only: the request's extent remains authoritative for refusal precedence.
+#[implements("FR-104-AC-20")]
+fn operation_contract_unbounded_name(
+    package: &fsl_package::CheckedPackage,
+    claim: &OccurrenceKey,
+) -> Option<String> {
+    use filament_checked::NodeKind;
+    use filament_semantic_value::bound::DomainKey;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_semantics::source::NodeWalk;
+    let integer_domains = package
+        .checker_record()
+        .requirements()
+        .get_kind(claim, Capability::OperationContract)
+        .and_then(|record| match record.requirements().extent() {
+            fsl_semantics::family::ClaimExtent::Bounded => Some(Vec::new()),
+            fsl_semantics::family::ClaimExtent::Unbounded(domains) => Some(
+                domains
+                    .iter()
+                    .filter_map(|(key, kind)| (kind == DomainKind::Integer).then_some(key.clone()))
+                    .collect::<Vec<_>>(),
+            ),
+        });
+    let integer_domains = integer_domains?;
+    let clause =
+        package.checked().state_clauses().iter().find(|clause| {
+            *clause.identity() == *claim.node() && clause.claim() == claim.origin()
+        })?;
+    let lowered_parameters = match package
+        .checker_record()
+        .semantic_graph()
+        .node(clause.identity().clone())?
+        .body()
+    {
+        fsl_semantics::check::BodyTerm::Application(application) => {
+            let Some(fsl_semantics::check::MemberTerm::Group(group)) =
+                application.arguments.first()
+            else {
+                return None;
+            };
+            group
+                .members
+                .iter()
+                .filter_map(|member| match member {
+                    fsl_semantics::check::GroupMember::Leaf(
+                        fsl_semantics::check::LeafTerm::Reference { target },
+                    ) => target.admitted().cloned(),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        }
+        _ => return None,
+    };
+    let parameter_name =
+        clause
+            .parameters()
+            .iter()
+            .zip(lowered_parameters)
+            .find_map(|((name, value_type), key)| {
+                if !matches!(value_type, filament_exact::ValueType::Integer) {
+                    return None;
+                }
+                let is_unbounded_input = integer_domains.iter().any(|domain| {
+                matches!(domain, DomainKey::Node { node, path } if *node == key && path.is_empty())
+            });
+                is_unbounded_input.then(|| name.clone())
+            });
+    if parameter_name.is_some() {
+        return parameter_name;
+    }
+
+    // The effective operation contract reads its selected clause, each
+    // precondition admitted for this operation candidate (including inherited
+    // declarations), and invariants on the receiver's type and ancestors.
+    // Include pure predicates called from those bodies, recursively, so an
+    // unread field elsewhere in the model never supplies a misleading remedy.
+    let types = package.checked().scope().types();
+    let operation = clause.operation();
+    let receiver = clause.context().clone();
+    let effective_clauses = package
+        .checked()
+        .state_clauses()
+        .iter()
+        .filter(|candidate| {
+            (candidate.identity() == clause.identity() && candidate.claim() == clause.claim())
+                || (candidate.is_invariant()
+                    && types.conforms(receiver.clone(), candidate.context().clone()))
+                || (candidate.kind()
+                    == filament_semantic_value::temporal::StateClauseKind::Precondition
+                    && candidate.operation().is_some_and(|effective| {
+                        operation.is_some_and(|selected| {
+                            effective.declaration().name() == selected.declaration().name()
+                                && types.conforms(
+                                    selected.declaring().clone(),
+                                    effective.declaring().clone(),
+                                )
+                        })
+                    }))
+        });
+    let functions = package.checked().functions();
+    let mut pending = effective_clauses
+        .map(|candidate| candidate.body().root())
+        .collect::<Vec<_>>();
+    let mut visited_functions = std::collections::BTreeSet::new();
+    while let Some(root) = pending.pop() {
+        for node in std::iter::once(root).chain(root.descendants()) {
+            match node.kind() {
+                NodeKind::Attribute { field, .. }
+                    if node.value_type() == &filament_exact::ValueType::Integer =>
+                {
+                    if let Some(object_type) = types.object_type(field.owner.clone()) {
+                        if object_type.attributes().iter().any(|attribute| {
+                            attribute.name() == field.name
+                                && attribute.value_type() == &filament_exact::ValueType::Integer
+                        }) {
+                            let alias = package
+                                .checker_record()
+                                .selected_model_views()
+                                .iter()
+                                .find_map(|(alias, view)| {
+                                    view.type_identities()
+                                        .keys()
+                                        .any(|key| {
+                                            key.package == field.owner.original().package()
+                                                && key.node == field.owner.original().node()
+                                        })
+                                        .then_some(alias.as_str())
+                                });
+                            let segment = fsl_semantics::model::intake::type_identity_segment(
+                                field.owner.original().package(),
+                                field.owner.original().node(),
+                            )
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| object_type.name().to_string());
+                            let type_name = alias.map_or_else(
+                                || segment.clone(),
+                                |alias| format!("{alias}::{segment}"),
+                            );
+                            return Some(format!("{type_name}.{}", field.name));
+                        }
+                    }
+                }
+                NodeKind::Call { function, .. } | NodeKind::ImportedCall { function, .. } => {
+                    if visited_functions.insert(*function) {
+                        if let Some(function) = functions.function_state(*function) {
+                            pending.push(function.body());
+                        }
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    None
 }
 
 /// FR-940 "Claim occurrence ordinals": whether `claim` names a node an

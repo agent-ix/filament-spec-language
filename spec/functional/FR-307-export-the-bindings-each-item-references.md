@@ -93,6 +93,7 @@ An item references:
 | FR-307-AC-4 | An item reading a member that `Base` declares through a receiver of static type `Sub` references `Sub`: with only `Base` bound it refuses naming `Sub`, and with `Sub` bound it returns `Sub`'s binding. | Test (TC-807) |
 | FR-307-AC-5 | A frame item and a postcondition item of `attemptUpdate` each reference the `ConfigVersion` object type and `OperationKey { ConfigVersion, attemptUpdate }`: with both bound each returns the `ObjectBinding` and `FrameBinding`; with the frame bound but the object type unbound each refuses naming the object type key. | Test (TC-807) |
 | FR-307-AC-6 | With no element bound, a request for a clause item and an extent-domain item returns two `missing_declaration`/`missing-name` refusals, one per item, each with no bindings, and the export itself succeeds. A requested item that references no model element returns a bound result with an empty binding set, not a refusal. | Test (TC-1082) |
+| FR-307-AC-7 | Given a checked invariant occurrence, its checked context, and the complete `CheckedModelOperations` census, export returns one link per operation in census order, retaining the invariant occurrence as every `BoundItem` identity and only the context object, declaring object and operation frame bindings. An abstraction-bound operation with no clause or attempt exports successfully; an unbound operation binding or foreign context census refuses explicitly and no operation is omitted. | Test |
 
 ## Dependencies
 

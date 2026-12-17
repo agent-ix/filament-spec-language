@@ -1280,6 +1280,41 @@ fn with_package_settlement<R>(
     });
     let (_, admitted_routes) = negotiated_routes(&negotiated, &unrouted_items, engines);
     let hybrid_process_budget = reference_budget.clone();
+    let operation_contract_type_aliases = if negotiated
+        .iter()
+        .any(|item| item.item.kind == Capability::OperationContract)
+    {
+        let mut budget = reference_budget
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+            Some(&mut budget),
+            cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "operation-contract-type-name",
+            },
+        );
+        let mut aliases = BTreeMap::new();
+        for model in package.model_selections() {
+            if let Some(alias) = package
+                .alias_for_model(&model.identity, &mut preparation)
+                .map_err(|stop| {
+                    input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
+                })?
+            {
+                preparation
+                    .storage(1, (model.identity.len() + alias.len()) as u128)
+                    .map_err(|stop| {
+                        input_refusal(PendingPackageForm::Preparation(Box::new(stop.into())))
+                    })?;
+                aliases.insert(model.identity, alias.to_owned());
+            }
+        }
+        aliases
+    } else {
+        BTreeMap::new()
+    };
     let execute = Box::new(|| {
         let mut analyzed = Vec::with_capacity(negotiated.len());
         let work = if let (Some(input), Some(_)) = (input.as_ref(), model_input.as_ref()) {
@@ -1328,6 +1363,7 @@ fn with_package_settlement<R>(
                 limits,
                 family: &family,
                 inputs: &premise_inputs,
+                operation_contract_type_aliases: &operation_contract_type_aliases,
                 composition_budget: &reference_budget,
                 invocation: invocation.as_ref(),
                 source_observation: source_observation.as_ref(),
@@ -4126,6 +4162,9 @@ struct WorkInputs<'w, 'a> {
     /// The model-check input of each premise item, which runs over its
     /// component package rather than the request's (FR-1044).
     inputs: &'w BTreeMap<RequestIndex, &'a PackageModelInput<'a>>,
+    /// The checked package's user-facing aliases for model-owned type
+    /// diagnostics.
+    operation_contract_type_aliases: &'w BTreeMap<String, String>,
     invocation: Option<&'w filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<&'w fsl_semantics::model::observation::DocumentRef>,
     /// The recording a protocol monitor stream settles its one recording item
@@ -4735,12 +4774,146 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             ExtentClassification::Unbounded { .. } => fsl_route::Mode::Unbounded,
         };
         // FR-940: the source route's decision itself, not a copy of it.
-        built = super::super::request::contract_checker_bound(built, item, &negotiated.disposition);
+        built = super::super::request::contract_checker_bound(
+            built,
+            item,
+            package_operation_contract_unbounded_name(
+                self.input.package(),
+                self.input.input().types,
+                self.operation_contract_type_aliases,
+                &item.claim,
+            ),
+            &negotiated.disposition,
+        );
         built.required(item.options.required).disposed(
             negotiated.disposition.clone(),
             negotiated.diagnostic.clone(),
         )
     }
+}
+
+/// The named integer binder whose exact package requirement key is unbounded.
+/// This mirrors the source route's use of the requirement record: the package
+/// row's `DomainKey` is joined to the admitted clause binder key before its
+/// user-authored name is published.
+#[implements("FR-104-AC-20")]
+fn package_operation_contract_unbounded_name(
+    package: &BarePackage<'_>,
+    types: &filament_semantic_value::declaration::TypeEnvironment,
+    aliases: &BTreeMap<String, String>,
+    claim: &OccurrenceKey,
+) -> Option<String> {
+    use filament_contract_model::{CapabilityKind, DomainKey, DomainKind, RequirementExtent};
+
+    let row = package.package().requirement_items().iter().find(|row| {
+        row.kind == CapabilityKind::OperationContract
+            && package.node_key(&row.claim) == Some(claim.node().clone())
+            && row.occurrence.ordinal == claim.origin().ordinal()
+    })?;
+    let integer_domains: Vec<_> = match &row.extent {
+        RequirementExtent::Bounded => Vec::new(),
+        RequirementExtent::Unbounded(domains) => domains
+            .iter()
+            .filter_map(|(domain, kind)| {
+                if *kind != DomainKind::Integer {
+                    return None;
+                }
+                Some(domain.clone())
+            })
+            .collect(),
+    };
+    let declarations = package.state_clause_declarations().ok()?;
+    let declaration = declarations.iter().find(|declaration| {
+        declaration.identity == *claim.node() && declaration.claim == *claim.origin()
+    })?;
+    let clause = package
+        .project_state_clause(&declaration.identity, &declaration.name)
+        .ok()?;
+    let parameter_name = clause.binders().iter().zip(clause.parameters()).find_map(
+        |(binder, (name, _))| {
+            let exact_input = integer_domains.iter().any(|domain| {
+                matches!(domain, DomainKey::Node { node, path } if path.is_empty() && package.node_key(node).as_ref() == Some(binder))
+            });
+            exact_input.then(|| name.clone())
+        },
+    );
+    if parameter_name.is_some() {
+        return parameter_name;
+    }
+
+    // The selected clause is always read. Its effective operation candidate
+    // adds preconditions declared on the candidate or its ancestors, and the
+    // receiver's type contributes its own invariants and inherited ones.
+    // Clause projections retain recursively called predicates as functions.
+    let selected_operation = declaration.operation.as_ref();
+    let receiver = declaration.context.clone();
+    let effective_declarations = declarations.iter().filter(|candidate| {
+        candidate.identity == declaration.identity && candidate.claim == declaration.claim
+            || (candidate.invariant && types.conforms(receiver.clone(), candidate.context.clone()))
+            || (candidate.observation == filament_checked::model::observation::Observation::Pre
+                && candidate.operation.as_ref().is_some_and(|effective| {
+                    selected_operation.is_some_and(|selected| {
+                        effective.operation == selected.operation
+                            && types
+                                .conforms(selected.declaring.clone(), effective.declaring.clone())
+                    })
+                }))
+    });
+    for effective in effective_declarations {
+        let projected = package
+            .project_state_clause(&effective.identity, &effective.name)
+            .ok()?;
+        let projection = projected.projection();
+        let mut pending = (0..projection.nodes.len()).collect::<Vec<_>>();
+        let mut visited_functions = std::collections::BTreeSet::new();
+        while let Some(index) = pending.pop() {
+            let Some(kind) = projection.kind(index) else {
+                continue;
+            };
+            match kind {
+                filament_checked::NodeKind::Attribute { field, .. }
+                    if projection.value_type(index)? == &filament_exact::ValueType::Integer =>
+                {
+                    if let Some(object_type) = types.object_type(field.owner.clone()) {
+                        if object_type.attributes().iter().any(|attribute| {
+                            attribute.name() == field.name
+                                && attribute.value_type() == &filament_exact::ValueType::Integer
+                        }) {
+                            let segment = fsl_semantics::model::intake::type_identity_segment(
+                                field.owner.original().package(),
+                                field.owner.original().node(),
+                            )
+                            .map(str::to_owned)
+                            .unwrap_or_else(|| object_type.name().to_string());
+                            let type_name =
+                                aliases.get(field.owner.original().package()).map_or_else(
+                                    || segment.clone(),
+                                    |alias| format!("{alias}::{segment}"),
+                                );
+                            return Some(format!("{type_name}.{}", field.name));
+                        }
+                    }
+                }
+                filament_checked::NodeKind::Call { function, .. }
+                | filament_checked::NodeKind::ImportedCall { function, .. } => {
+                    if visited_functions.insert(*function) {
+                        if let Some(function) = projection.function(*function) {
+                            pending.push(function.body);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            pending.extend(
+                projection
+                    .children(index)
+                    .unwrap_or_default()
+                    .iter()
+                    .copied(),
+            );
+        }
+    }
+    None
 }
 
 /// The typed refusal of a package whose model-check input meets a form the

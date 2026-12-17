@@ -171,8 +171,10 @@ fn updated_export_retains_all_missing_elements_and_complete_frame_binding() {
         panic!("Updated must refuse its two missing elements: {partial_results:?}");
     };
     assert_eq!(refusal.code(), Code::MissingDeclaration);
+    let missing = unbound_keys(refusal);
+    assert_eq!(missing.len(), 2, "unbound keys: {missing:?}");
     assert_eq!(
-        unbound_keys(refusal),
+        missing,
         [
             (&population_key(), fixture::PACKAGE),
             (&operation_key(), fixture::PACKAGE)
@@ -183,10 +185,11 @@ fn updated_export_retains_all_missing_elements_and_complete_frame_binding() {
         panic!("the complete Updated binding exports: {full_results:?}");
     };
     assert_eq!(bound.item, item);
-    assert_eq!(bound.bindings.len(), 2);
-    assert_eq!(bound.bindings[0].0, population_key());
-    let (AbstractionKey::Frame(key), CheckedBinding::Frame(frame)) = &bound.bindings[1] else {
-        panic!("the second binding retains the full frame");
+    assert_eq!(bound.bindings.len(), 3);
+    assert_eq!(bound.bindings[0].0, config_key());
+    assert_eq!(bound.bindings[1].0, population_key());
+    let (AbstractionKey::Frame(key), CheckedBinding::Frame(frame)) = &bound.bindings[2] else {
+        panic!("the third binding retains the full frame");
     };
     assert_eq!(key.declaring, declaration("ConfigVersion"));
     assert_eq!(key.operation.as_str(), "attemptUpdate");
