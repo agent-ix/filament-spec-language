@@ -296,10 +296,8 @@ pub mod protocol_analysis {
     pub mod realizability_replay {
         pub mod vocabulary;
     }
-    mod native_result;
     pub mod refusal;
     pub mod request;
-    pub use native_result::ProtocolAnalysisResult;
     pub mod strategy;
     /// Protocol structural-analysis vocabulary.
     pub mod structure {

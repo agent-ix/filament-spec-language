@@ -75,7 +75,7 @@ fn project_native<'r, 'p>(
     owner: &mut OutputAdmission,
 ) -> (
     Result<
-        fsl_replay_base::protocol_analysis::ProtocolAnalysisResult<
+        fsl_engine_protocol::protocol_analysis::ProtocolAnalysisResult<
             'r,
             'p,
             fsl_replay_base::protocol_analysis::artifact::vocabulary::ProjectionWitness,
@@ -101,7 +101,7 @@ fn realize_native<'r, 'p>(
     owner: &mut OutputAdmission,
 ) -> (
     Result<
-        fsl_replay_base::protocol_analysis::ProtocolAnalysisResult<
+        fsl_engine_protocol::protocol_analysis::ProtocolAnalysisResult<
             'r,
             'p,
             fsl_replay_base::protocol_analysis::strategy::RealizabilityWitness,

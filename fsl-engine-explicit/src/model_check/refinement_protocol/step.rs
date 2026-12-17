@@ -1361,4 +1361,3 @@ pub(crate) fn protocol_transition_class(
 ) -> Option<String> {
     protocol_class(system, transition)
 }
-

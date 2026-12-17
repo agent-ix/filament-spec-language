@@ -458,8 +458,7 @@ exact_normal = [
     "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
     "fsl-replay-spine", "fsl-semantics", "ix-trace-rs", "jsonschema",
     "num-bigint", "num-integer", "serde", "serde_json",
-    # QSL-4845 coordinator ruling: model fingerprints use HMAC-SHA-256.
-    "sha2", "thiserror",
+    "thiserror",
 ]
 dev = ["fsl-model-intake"]
 build = []
@@ -492,7 +491,11 @@ build = []
 name = "fsl-replay-settle"
 layer = "6"
 core = true
+# QSL-4845: these two upward typed edges are only for opaque completion
+# wrappers whose constructors remain private in the corresponding issuers;
+# settlement invokes no producer algorithms.
 normal = [
+    "fsl-engine-arms", "fsl-engine-protocol",
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-semantic-value",
     "fsl-eval", "fsl-foundation", "fsl-package", "fsl-package-base",
@@ -500,6 +503,7 @@ normal = [
     "fsl-replay-spine", "fsl-route", "fsl-semantics",
 ]
 exact_normal = [
+    "fsl-engine-arms", "fsl-engine-protocol",
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-semantic-value",
     "fsl-eval", "fsl-foundation", "fsl-package", "fsl-package-base",

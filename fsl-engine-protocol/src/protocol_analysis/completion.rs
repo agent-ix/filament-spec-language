@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Immutable completion of one fixed native protocol analysis.
 
-use super::vocabulary::AnalysisOutcome;
-use super::request::{ProjectionRequest, RealizabilityRequest};
-use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use filament_contract_model::CheckedPackageV2;
 use filament_exact::Cancel;
+use fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey;
+use fsl_replay_base::protocol_analysis::request::{ProjectionRequest, RealizabilityRequest};
+use fsl_replay_base::protocol_analysis::vocabulary::AnalysisOutcome;
 use ix_trace_rs::implements;
 
 #[derive(Clone, Copy)]
@@ -17,20 +17,50 @@ enum OriginalRequest<'r, 'p> {
 /// An actual fixed native execution, retaining its original checked request.
 /// Generic producer observations and stored wire data cannot construct one.
 ///
-/// ```compile_fail,E0599
-/// use fsl_replay_base::protocol_analysis::{ProtocolAnalysisResult, request::ProjectionRequest};
+/// ```compile_fail,E0624
+/// use fsl_engine_protocol::protocol_analysis::{
+///     AnalysisOutcome, ProjectionRequest, ProtocolAnalysisResult,
+///     artifact::vocabulary::ProjectionWitness,
+/// };
+/// use fsl_replay_base::proof_result::protocol_evidence::ProjectionCounterexample;
+/// use fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey;
+/// use filament_contract_model::CheckedPackageV2;
+/// use filament_exact::Cancel;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
-/// fn supplied(key: ProtocolAnalysisKey) {
-///     let _ = key;
+/// fn fabricate<'r, 'p>(
+///     package: &'p CheckedPackageV2,
+///     request: &'r ProjectionRequest,
+///     cancel: &'r Cancel,
+///     key: ProtocolAnalysisKey,
+///     outcome: AnalysisOutcome<ProjectionWitness, ProjectionCounterexample>,
+/// ) {
+///     let _ = ProtocolAnalysisResult::projection(package, request, cancel, (key, outcome));
 /// }
 /// ```
 ///
-/// ```compile_fail,E0277
-/// use fsl_replay_base::protocol_analysis::ProtocolAnalysisResult;
+/// Converting an issued result into observations does not let a downstream
+/// caller reissue them against another request. The producer owns that path.
+///
+/// ```compile_fail,E0624
+/// use fsl_engine_protocol::protocol_analysis::{
+///     AnalysisOutcome, ProjectionRequest, ProtocolAnalysisResult,
+///     artifact::vocabulary::ProjectionWitness,
+/// };
+/// use fsl_replay_base::proof_result::protocol_evidence::ProjectionCounterexample;
+/// use filament_contract_model::CheckedPackageV2;
+/// use filament_exact::Cancel;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
-/// fn observations() { }
+/// fn reissue<'r, 'p>(
+///     result: ProtocolAnalysisResult<'r, 'p, ProjectionWitness, ProjectionCounterexample>,
+///     package: &'p CheckedPackageV2,
+///     foreign: &'r ProjectionRequest,
+///     cancel: &'r Cancel,
+/// ) {
+///     let observations = result.into_observations();
+///     let _ = ProtocolAnalysisResult::projection(package, foreign, cancel, observations);
+/// }
 /// ```
 #[derive(Debug)]
 #[implements("FR-289-AC-3")]
@@ -53,7 +83,7 @@ impl std::fmt::Debug for OriginalRequest<'_, '_> {
 
 impl<'r, 'p, A, C> ProtocolAnalysisResult<'r, 'p, A, C> {
     /// Retain the original request and the fixed native projection result.
-    pub fn projection(
+    pub(super) fn projection(
         package: &'p CheckedPackageV2,
         request: &'r ProjectionRequest,
         cancel: &'r Cancel,
@@ -69,7 +99,7 @@ impl<'r, 'p, A, C> ProtocolAnalysisResult<'r, 'p, A, C> {
     }
 
     /// Retain the original request and the fixed native realizability result.
-    pub fn realizability(
+    pub(super) fn realizability(
         package: &'p CheckedPackageV2,
         request: &'r RealizabilityRequest<'p>,
         cancel: &'r Cancel,

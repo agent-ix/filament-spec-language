@@ -9,13 +9,13 @@ use filament_exact::{Cancel, ValueFundingError};
 use filament_semantic_value::value_path::{
     ObservationIdentity, RuntimeValuePath, ValuePathSubject,
 };
+use fsl_engine_protocol::protocol_analysis::ProtocolAnalysisResult;
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, VerdictCancellation};
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_base::protocol_analysis::{
     refusal::{ProjectionOutcome, ProjectionRefusal, RealizabilityOutcome, RealizabilityRefusal},
     request::{ProjectionRequest, RealizabilityRequest},
-    ProtocolAnalysisResult,
 };
 use fsl_replay_base::result::terminal_data::IncompleteCause;
 use fsl_replay_base::result::SeparatingWitnessRecord;

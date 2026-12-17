@@ -91,7 +91,7 @@ paths = [
     "protocol_analysis::manifest", "protocol_analysis::obligation_order",
     "protocol_analysis::profile", "protocol_analysis::recording",
     "protocol_analysis::project", "protocol_analysis::realize",
-    "protocol_analysis::native_result",
+    "protocol_analysis::native_result", "protocol_analysis::completion",
     "protocol_analysis::recording_input", "protocol_analysis::recording_request",
     "protocol_analysis::recording_workflow_bindings",
     "protocol_analysis::step_view", "protocol_analysis::subject",
@@ -161,6 +161,7 @@ owners = [
     { crate = "fsl-replay", role = "replay", source = "fsl-replay/src" },
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
     { crate = "fsl-replay-engine", role = "replay", source = "fsl-replay-engine/src" },
+    { crate = "fsl-replay-settle", role = "settlement", source = "fsl-replay-settle/src/settle/protocol_analysis.rs" },
 ]
 
 [[mirrored_modules]]
@@ -191,6 +192,7 @@ owners = [
     { crate = "fsl-replay-base", role = "vocabulary", source = "fsl-replay-base/src" },
     # ADR-040 D-3/D-4: independent contract-case replay has its checker home.
     { crate = "fsl-replay-certificate-check", role = "checker", source = "fsl-replay-certificate-check/src" },
+    { crate = "fsl-replay-settle", role = "settlement", source = "fsl-replay-settle/src/settle/contract_check.rs" },
 ]
 
 [[mirrored_modules]]

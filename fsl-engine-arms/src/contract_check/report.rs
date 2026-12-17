@@ -14,13 +14,34 @@ use fsl_replay_base::contract_check::vocabulary::ContractSimulationData;
 /// One execution of an original checked operation-contract request. Result
 /// data alone cannot construct or relabel this record.
 ///
-/// ```compile_fail,E0599
-/// use fsl_engine_arms::contract_check::{ContractOutcome, ContractReport};
+/// ```compile_fail,E0624
+/// use fsl_engine_arms::contract_check::{ContractOutcome, ContractRefusal, ContractReport};
+/// use fsl_replay_base::contract_check::vocabulary::{ContractClaim, ContractReplayRequest};
+/// use fsl_replay_base::proof_result::certificate_locus::QueryPart;
 /// use fsl_replay_certificate_check::contract_check::ReproducedContractViolation;
-/// use ix_trace_rs::trace;
-/// #[trace("FR-289-AC-3", "FR-146-AC-3")]
-/// fn raw<'r, 'p>() -> ContractReport<'r, 'p> {
-///     ContractReport::Found(ContractOutcome::<ReproducedContractViolation>::Proved { cases: 0 })
+/// fn fabricate<'r, 'p>(
+///     outcome: Result<ContractOutcome<ReproducedContractViolation>, ContractRefusal>,
+///     request: &'r ContractReplayRequest<'p>,
+///     selected: ContractClaim,
+///     query: Option<QueryPart>,
+/// ) {
+///     let _ = ContractReport::new(outcome, request, selected, query);
+/// }
+/// ```
+///
+/// An authentic completion cannot be rebound to a different request by a
+/// downstream caller; the report issuer retains that authority.
+///
+/// ```compile_fail,E0624
+/// use fsl_engine_arms::contract_check::{ContractReport, ContractRefusal};
+/// use fsl_replay_base::contract_check::vocabulary::ContractReplayRequest;
+/// use fsl_replay_base::proof_result::certificate_locus::QueryPart;
+/// fn rebind<'r, 'p>(
+///     original: ContractReport<'r, 'p>,
+///     foreign: &'r ContractReplayRequest<'p>,
+/// ) {
+///     let (outcome, _, selected, query) = original.into_parts();
+///     let _ = ContractReport::new(outcome, foreign, selected, query);
 /// }
 /// ```
 ///
@@ -40,11 +61,55 @@ use fsl_replay_base::contract_check::vocabulary::ContractSimulationData;
 /// }
 /// ```
 /// The concrete report returned by the operation-contract producer.
-pub type ContractReport<'r, 'p> = fsl_replay_base::contract_check::vocabulary::ContractReport<
-    'r,
-    'p,
-    ReproducedContractViolation,
->;
+pub struct ContractReport<'r, 'p> {
+    inner: fsl_replay_base::contract_check::vocabulary::ContractReportData<
+        'r,
+        'p,
+        ReproducedContractViolation,
+    >,
+}
+
+impl<'r, 'p> ContractReport<'r, 'p> {
+    fn new(
+        outcome: Result<ContractOutcome<ReproducedContractViolation>, ContractRefusal>,
+        request: &'r ContractReplayRequest<'p>,
+        selected: ContractClaim,
+        query: Option<QueryPart>,
+    ) -> Self {
+        Self {
+            inner: fsl_replay_base::contract_check::vocabulary::ContractReportData::new(
+                outcome, request, selected, query,
+            ),
+        }
+    }
+
+    /// Read the native outcome without replacing it.
+    #[ix_trace_rs::implements("FR-289-AC-3")]
+    pub fn outcome(
+        &self,
+    ) -> &Result<ContractOutcome<ReproducedContractViolation>, ContractRefusal> {
+        self.inner.outcome()
+    }
+
+    /// The immutable checked request that actually produced this completion.
+    #[ix_trace_rs::implements("FR-289-AC-3")]
+    pub fn request(&self) -> &'r ContractReplayRequest<'p> {
+        self.inner.request()
+    }
+
+    /// Consume observations together with their actual original request.
+    #[ix_trace_rs::implements("FR-289-AC-3", "FR-146-AC-8")]
+    pub fn into_parts(
+        self,
+    ) -> (
+        Result<ContractOutcome<ReproducedContractViolation>, ContractRefusal>,
+        &'r ContractReplayRequest<'p>,
+        ContractClaim,
+        Option<QueryPart>,
+    ) {
+        self.inner.into_parts()
+    }
+}
 
 /// Execute the native kernel against the independently selected checked
 /// request. No caller replay result, builder or semantic callback is accepted.

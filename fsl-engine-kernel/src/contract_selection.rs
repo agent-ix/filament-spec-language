@@ -308,4 +308,3 @@ fn not_step_simulable(
         Err(ContractSelection::NoForm)
     }
 }
-

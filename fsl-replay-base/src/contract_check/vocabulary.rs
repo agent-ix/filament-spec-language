@@ -458,14 +458,14 @@ pub type ContractCompletion<Refutation> = crate::outcome::engine::ContractOutcom
 
 /// The original checked request and selected claim retained with a producer
 /// completion until settlement consumes its custody.
-pub struct ContractReport<'r, 'p, Refutation> {
+pub struct ContractReportData<'r, 'p, Refutation> {
     outcome: Result<ContractCompletion<Refutation>, ContractRefusal>,
     request: &'r ContractReplayRequest<'p>,
     selected: ContractClaim,
     query: Option<QueryPart>,
 }
 
-impl<'r, 'p, Refutation> ContractReport<'r, 'p, Refutation> {
+impl<'r, 'p, Refutation> ContractReportData<'r, 'p, Refutation> {
     /// Retain one native completion with the checked request and selected claim
     /// that produced it.
     pub fn new(

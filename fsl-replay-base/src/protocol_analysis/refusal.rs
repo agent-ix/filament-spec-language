@@ -110,4 +110,3 @@ pub type RealizabilityOutcome = (
     ProtocolAnalysisKey,
     AnalysisOutcome<RealizabilityWitness, RealizabilityCounterexample>,
 );
-

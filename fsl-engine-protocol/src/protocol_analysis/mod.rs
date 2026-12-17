@@ -2,8 +2,10 @@
 //! Protocol analysis engine implementation, exposed through the
 //! `fsl-analyze::protocol_analysis` facade.
 
+mod completion;
 pub mod finite_replay;
 pub mod manifest;
+pub use completion::ProtocolAnalysisResult;
 #[cfg(feature = "test-support")]
 pub use fsl_replay_engine::protocol_analysis::native_prefix;
 pub use fsl_replay_engine::protocol_analysis::obligation_order;
@@ -35,7 +37,6 @@ pub use fsl_replay_base::protocol_analysis::structure::vocabulary::*;
 pub use fsl_replay_base::protocol_analysis::vocabulary::{
     AnalysisOutcome, PremiseRefusal, RunLimit,
 };
-pub use fsl_replay_base::protocol_analysis::ProtocolAnalysisResult;
 pub use fsl_replay_base::result::replay_values::WalkDisagreement;
 pub use fsl_replay_engine::protocol_analysis::{
     arena, replay_projection_controlled, replay_projection_counterexample,

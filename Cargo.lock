@@ -2295,6 +2295,7 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "fsl-cst",
+ "fsl-engine-arms",
  "fsl-engine-protocol",
  "fsl-eval",
  "fsl-forms",
