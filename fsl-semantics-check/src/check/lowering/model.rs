@@ -3191,7 +3191,7 @@ impl<'a> Lowering<'a> {
             if matches!(record, DomainPackageRecord::RecordValueType(_))
                 && self.retained_record_value_nodes.insert(key.clone())
             {
-                self.retain_record_value_nodes(&key, declaration, location)?;
+                self.retain_record_value_nodes(&key, declaration, model, location)?;
             }
             return Ok(key);
         }
@@ -3212,10 +3212,10 @@ impl<'a> Lowering<'a> {
             self.retain_object_value_nodes(&key, declaration, model, location)?;
         } else if matches!(record, DomainPackageRecord::RecordValueType(_)) {
             if self.retained_record_value_nodes.insert(key.clone()) {
-                self.retain_record_value_nodes(&key, declaration, location)?;
+                self.retain_record_value_nodes(&key, declaration, model, location)?;
             }
         } else if matches!(record, DomainPackageRecord::TupleValueType(_)) {
-            self.retain_tuple_value_nodes(&key, declaration, location)?;
+            self.retain_tuple_value_nodes(&key, declaration, model, location)?;
         }
         Ok(key)
     }
@@ -3227,6 +3227,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         key: &NodeKey,
         declaration: &DeclarationKey,
+        model: &AdmittedModel,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
         let fields = self
@@ -3240,8 +3241,10 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        let source_location = selected_model_type_location(model, location);
         for field in &fields {
-            let type_node = self.type_node(field.value_type(), location)?;
+            let type_node = self.type_node(field.value_type(), &source_location)?;
+            self.record_selected_model_type(&type_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), type_node);
         }
@@ -3254,6 +3257,7 @@ impl<'a> Lowering<'a> {
         &mut self,
         key: &NodeKey,
         declaration: &DeclarationKey,
+        model: &AdmittedModel,
         location: &Location,
     ) -> Result<(), SemanticCheckRefusal> {
         let positions = self
@@ -3267,8 +3271,10 @@ impl<'a> Lowering<'a> {
                 _ => None,
             })
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        let source_location = selected_model_type_location(model, location);
         for (position, value_type) in positions.iter().enumerate() {
-            let type_node = self.type_node(value_type, location)?;
+            let type_node = self.type_node(value_type, &source_location)?;
+            self.record_selected_model_type(&type_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), position.to_string()), type_node);
         }
@@ -3293,9 +3299,11 @@ impl<'a> Lowering<'a> {
             .types()
             .attributes(effective.clone())
             .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        let source_location = selected_model_type_location(model, location);
         for attribute in attributes.iter() {
             let field = attribute.field();
-            let value_node = self.type_node(field.value_type(), location)?;
+            let value_node = self.type_node(field.value_type(), &source_location)?;
+            self.record_selected_model_type(&value_node, &source_location);
             self.source_value_member_nodes
                 .insert((key.clone(), field.name().to_owned()), value_node);
         }
@@ -3306,19 +3314,33 @@ impl<'a> Lowering<'a> {
             .to_vec();
         for operation in &operations {
             for (parameter, value_type) in operation.parameters() {
-                let value_node = self.type_node(value_type, location)?;
+                let value_node = self.type_node(value_type, &source_location)?;
+                self.record_selected_model_type(&value_node, &source_location);
                 self.source_parameter_nodes.insert(
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     value_node,
                 );
             }
             if let Some(value_type) = operation.result() {
-                let value_node = self.type_node(value_type, location)?;
+                let value_node = self.type_node(value_type, &source_location)?;
+                self.record_selected_model_type(&value_node, &source_location);
                 self.source_result_nodes
                     .insert((key.clone(), operation.name().to_owned()), value_node);
             }
         }
         Ok(())
+    }
+
+    /// Keep one generated value-type occurrence at the real model-selection
+    /// site. Several retained members can share the same type node.
+    fn record_selected_model_type(&mut self, key: &NodeKey, location: &Location) {
+        if self
+            .occurrences
+            .first_origin(key, OccurrenceRole::Generated, |at| at == location)
+            .is_none()
+        {
+            self.record(key.clone(), OccurrenceRole::Generated, location.clone());
+        }
     }
 
     /// Root one checked object in the unit's source model. The placeholder is
@@ -4378,6 +4400,16 @@ impl<'a> Lowering<'a> {
         let spelling = self.text_literal(clause_spelling(clause.kind), location)?;
         Ok((owner, MemberTerm::bound("clause", spelling)))
     }
+}
+
+/// The source site that selected a model is the owning unit's real reference
+/// for generated value-type nodes retained from that model.
+fn selected_model_type_location(model: &AdmittedModel, fallback: &Location) -> Location {
+    model
+        .alias()
+        .filter(|alias| !alias.is_empty())
+        .map(type_declaration)
+        .unwrap_or_else(|| fallback.clone())
 }
 
 /// The `Origin` name of the `index`th dimension-equivalence declaration, the
