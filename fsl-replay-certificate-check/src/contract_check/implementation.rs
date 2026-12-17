@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Check the model images of an implementation execution supplied by the Driver.
 
-use filament_exact::{Cancel, CancelCause, Meter, ObjectReference, Value};
+use filament_exact::{Cancel, CancelCause, Meter, Value};
 use fsl_eval::simulation::model::{
-    rows_of, verdict, ClauseEvaluationVerdict, ModelRestoreError, StateClauseEntry,
-    StateRecordShape,
+    rows_of, verdict, ClauseEvaluationVerdict, ContractRootObservation, ModelRestoreError,
+    StateClauseEntry, StateRecordShape,
 };
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::{AdmittedObservations, SelfKind};
@@ -165,7 +165,6 @@ fn bail_cancel(cancel: &Cancel) -> Result<(), ImplementationContractRefusal> {
 
 struct Invocation {
     anchor: NodeKey,
-    receiver: ObjectReference,
     context: DeclarationKey,
     declaring: EffectiveId,
     operation: String,
@@ -193,13 +192,6 @@ fn read_invocation(
     let context = system
         .declaration_key_of_type(&clause.context)
         .ok_or_else(|| fault("a-context-type-has-a-declaration-key"))?;
-    let receiver = execution
-        .context_object
-        .as_ref()
-        .and_then(|value| system.contract_reference_of(value))
-        .filter(|receiver| system.conforms(receiver.object_type().clone(), clause.context.clone()))
-        .ok_or_else(|| ImplementationContractRefusal::member("context_object"))?;
-
     let declaration = input
         .operations
         .declared_by(declaring.clone())
@@ -245,7 +237,6 @@ fn read_invocation(
 
     Ok(Invocation {
         anchor,
-        receiver,
         context,
         declaring: declaring.clone(),
         operation: operation.clone(),
@@ -254,15 +245,20 @@ fn read_invocation(
     })
 }
 
+struct ExecutionImage {
+    state: ModelState,
+    root: Option<ContractRootObservation>,
+}
+
 #[implements("FSpec-FR-485-AC-18", "FSpec-FR-485-AC-19")]
 fn read_state(
     system: &ModelSystem<'_>,
     shape: &StateRecordShape,
     context: &DeclarationKey,
-    receiver: &Json,
+    receiver: Option<&Json>,
     member: &'static str,
     record: &Json,
-) -> Result<ModelState, ImplementationContractRefusal> {
+) -> Result<ExecutionImage, ImplementationContractRefusal> {
     let read = state_read::read_state_record(record, shape)
         .map_err(|refusal| ImplementationContractRefusal::StateRecord { member, refusal })?;
     let mut bad_field = None;
@@ -271,6 +267,27 @@ fn read_state(
         .map_err(|error| {
             ImplementationContractRefusal::restore(bad_field.as_deref().unwrap_or(member), error)
         })?;
+    if shape.populations.is_empty() {
+        if receiver.is_some() {
+            return Err(ImplementationContractRefusal::member("context_object"));
+        }
+        let root = system
+            .contract_root_observation(&state, context, &read.first_part, |name| {
+                bad_field = Some(name.to_owned())
+            })
+            .map_err(|error| {
+                ImplementationContractRefusal::restore(
+                    bad_field.as_deref().unwrap_or(member),
+                    error,
+                )
+            })?;
+        return Ok(ExecutionImage {
+            state,
+            root: Some(root),
+        });
+    }
+    let receiver =
+        receiver.ok_or_else(|| ImplementationContractRefusal::member("context_object"))?;
     let mut matching = read
         .populations
         .iter()
@@ -281,9 +298,11 @@ fn read_state(
             if matching.next().is_none()
                 && object.get("fields").and_then(Json::as_array) == Some(&read.first_part) =>
         {
-            Ok(state)
+            Ok(ExecutionImage { state, root: None })
         }
-        None if member == "post_state" && read.first_part.is_empty() => Ok(state),
+        None if member == "post_state" && read.first_part.is_empty() => {
+            Ok(ExecutionImage { state, root: None })
+        }
         _ => Err(ImplementationContractRefusal::member(member)),
     }
 }
@@ -291,7 +310,11 @@ fn read_state(
 fn observe(
     system: &ModelSystem<'_>,
     state: &ModelState,
+    root: Option<ContractRootObservation>,
 ) -> Result<fsl_semantics::model::observation::Observation, ImplementationContractRefusal> {
+    if let Some(root) = root {
+        return Ok(root.into_observation());
+    }
     let state = system.observe(state)?;
     system
         .admitted_state_observation(&state)
@@ -314,14 +337,11 @@ fn read_execution(
         .iter()
         .find(|clause| &clause.identity == claim.node() && &clause.claim == claim.origin())
         .ok_or_else(|| fault("the-selected-clause-has-a-checked-body"))?;
-    let invocation = read_invocation(system, &input, clause, execution)?;
+    let invocation = read_invocation(system, input, clause, execution)?;
     let shape = system
         .contract_state_shape(&invocation.context)
         .ok_or_else(|| fault("a-context-has-a-state-record-shape"))?;
-    let receiver = execution
-        .context_object
-        .as_ref()
-        .ok_or_else(|| ImplementationContractRefusal::member("context_object"))?;
+    let receiver = execution.context_object.as_ref();
     let pre = read_state(
         system,
         &shape,
@@ -350,19 +370,29 @@ fn read_execution(
     }
     bail_cancel(cancel)?;
 
-    let pre = system.pre_state(pre, system.declared_anchor());
-    let premises =
-        contract_target_premises(target, &pre, |premise| premise.context == clause.context)?;
+    let ExecutionImage { state, root } = pre;
+    let receiver = match &root {
+        Some(root) => root.receiver().clone(),
+        None => receiver
+            .and_then(|value| system.contract_reference_of(value))
+            .filter(|object| system.conforms(object.object_type().clone(), clause.context.clone()))
+            .ok_or_else(|| ImplementationContractRefusal::member("context_object"))?,
+    };
+    let pre = system.pre_state(state, system.declared_anchor());
+    let premises = root.is_some()
+        || contract_target_premises(target, &pre, |premise| premise.context == clause.context)?
+            == Some(true);
     bail_cancel(cancel)?;
-    if premises != Some(true) {
+    if !premises {
         return Ok(ReadDocument::NotReproduced(None));
     }
-    if is_postcondition
+    if (is_postcondition || root.is_some())
         && !system.contract_entry_holds(
             &pre,
-            (&invocation.declaring, &invocation.operation),
+            root.as_ref(),
+            is_postcondition.then_some((&invocation.declaring, invocation.operation.as_str())),
             &clause.context,
-            (&invocation.receiver, &invocation.arguments),
+            (&receiver, &invocation.arguments),
             cancel,
         )?
     {
@@ -370,10 +400,18 @@ fn read_execution(
         return Ok(ReadDocument::NotReproduced(None));
     }
 
-    let pre_observation = observe(system, pre.state())?;
+    let is_root = root.is_some();
+    let pre_observation = observe(system, pre.state(), root)?;
+    let (post, post_observation) = match post {
+        Some(ExecutionImage { state, root }) => {
+            let observation = observe(system, &state, root)?;
+            (Some(state), Some(observation))
+        }
+        None => (None, None),
+    };
     let self_population = rows_of(system, pre.state())?
         .iter()
-        .find(|row| row.reference == invocation.receiver)
+        .find(|row| row.reference == receiver)
         .and_then(|row| {
             pre_observation.environment.population_node(
                 &fsl_semantics::model::key::PopulationKey::from_declaration(&row.population),
@@ -385,14 +423,15 @@ fn read_execution(
         clause: clause.identity.clone(),
         current: None,
         pre: Some(pre_observation),
-        post: post
-            .as_ref()
-            .map(|state| observe(system, state))
-            .transpose()?,
-        self_object: invocation.receiver.clone(),
+        post: post_observation,
+        self_object: receiver.clone(),
         self_population,
         invocation: None,
-        self_kind: SelfKind::Object,
+        self_kind: if is_root {
+            SelfKind::Context
+        } else {
+            SelfKind::Object
+        },
         receiver_pre: None,
         receiver_post: None,
         parameters: invocation.arguments,
@@ -434,7 +473,7 @@ fn read_execution(
                 executions: vec![ContractExecution {
                     operation: Some(invocation.anchor),
                     transition: None,
-                    subject: Some(invocation.receiver),
+                    subject: (!is_root).then_some(receiver),
                     context: invocation.context,
                     abstract_arguments: None,
                     pre_state: pre.state().clone(),

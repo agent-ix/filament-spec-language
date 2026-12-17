@@ -556,7 +556,8 @@ impl<'a> ModelSystem<'a> {
     }
 
     /// Check the effective precondition of a supplied, typed operation
-    /// invocation without constructing any candidate post-state.
+    /// invocation without constructing any candidate post-state. A root
+    /// record also supplies the observation used by its entry invariants.
     ///
     /// # Errors
     /// The existing application evaluator's stop.
@@ -564,18 +565,41 @@ impl<'a> ModelSystem<'a> {
     pub fn contract_entry_holds(
         &self,
         state: &ModelSimState,
-        operation: (&EffectiveId, &str),
+        root: Option<&super::ContractRootObservation>,
+        operation: Option<(&EffectiveId, &str)>,
         context: &EffectiveId,
         (receiver, arguments): (&ObjectReference, &[(String, Value)]),
         cancel: &filament_exact::Cancel,
     ) -> Result<bool, ExpansionStop> {
+        let mut walk = match root {
+            Some(root) => {
+                let mut walk = super::walk::walk_with_observation(
+                    self, state, std::borrow::Cow::Borrowed(&root.observation), None,
+                )?;
+                walk.rows.push(super::walk::Row {
+                    population: root.context.clone(),
+                    key: root.receiver.object().as_str().to_owned(),
+                    reference: root.receiver.clone(),
+                    type_key: root.context.clone(),
+                });
+                walk
+            }
+            None => walk_of(self, state, None)?,
+        };
+        walk.cancel = Some(cancel.clone());
+        if let Some(root) = root {
+            if !root.bounds_hold || !super::contracts::invariants(&walk)?.is_empty() {
+                return Ok(false);
+            }
+        }
+        let Some((declaring, name)) = operation else {
+            return Ok(true);
+        };
         let operation = OperationRef {
-            declaring: operation.0.clone(),
-            name: operation.1,
+            declaring: declaring.clone(),
+            name,
             receiver: context.clone(),
         };
-        let mut walk = walk_of(self, state, None)?;
-        walk.cancel = Some(cancel.clone());
         for row in &walk.rows {
             if &row.reference != receiver {
                 continue;
@@ -583,7 +607,7 @@ impl<'a> ModelSystem<'a> {
             let Some(application) = self.application_at(row, &operation) else {
                 continue;
             };
-            let clauses = walk.selected(row, application, |_| true);
+            let clauses = walk.model_selected(row, application, |_| true);
             let ordinary = super::contracts::conjunction(
                 &walk,
                 &clauses.preconditions,

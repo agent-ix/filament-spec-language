@@ -27,7 +27,7 @@ mod constraint;
 mod contract;
 mod contract_state;
 pub use contract_state::{
-    population_name, respell_references, ContractExecutionParts, ContractExecutionSource,
+    population_name, respell_references, ContractExecutionParts, ContractExecutionSource, ContractRootObservation,
     ContractStateError, ObjectShape, PopulationShape, ReadLink, ReadStateRecord, StateRecordShape,
 };
 mod contracts;

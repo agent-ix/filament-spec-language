@@ -81,6 +81,51 @@ fn implementation_document(
     }
 }
 
+fn on_both_routes(
+    world: &World,
+    request: &fsl_replay::contract_check::ContractReplayRequest<'_>,
+    mut check: impl FnMut(&fsl_replay::contract_check::ContractReplayRequest<'_>),
+) {
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
+    let limits = fsl_package::V2ReadLimits::fixture();
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &world.documents.packages,
+        limits,
+    )
+    .unwrap();
+    let mut preparation = limits.native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut preparation).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut preparation).unwrap();
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut preparation,
+        )
+        .unwrap();
+    let owner = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        &world.documents.packages,
+        Default::default(),
+    )
+    .unwrap();
+    for package in [
+        request.subject.package,
+        fsl_replay::SubjectPackage::Package(&owner),
+    ] {
+        let mut request = replay_request(&request.subject, &request.claim);
+        request.subject.package = package;
+        check(&request);
+    }
+}
+
 #[test]
 #[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18")]
 fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
@@ -122,45 +167,10 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
         state(0),
         Some(state(1)),
     );
-    let emission = fsl_package::emit(
-        &world.package,
-        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
-    )
-    .unwrap();
-    let limits = fsl_package::V2ReadLimits::fixture();
-    let admitted = fsl_package::admit_checked_package(
-        emission.package().bytes(),
-        &world.documents.packages,
-        limits,
-    )
-    .unwrap();
-    let mut preparation = limits.native_join_budget();
-    let identities = fsl_package::identity_rows(&emission, &admitted, &mut preparation).unwrap();
-    let equality = fsl_package::equality_witness(&emission, &admitted, &mut preparation).unwrap();
-    let bare = fsl_package::BarePackage::new(&admitted)
-        .with_supply(
-            fsl_package::BareSupply {
-                identities: &identities,
-                equality: Some(&equality),
-            },
-            &mut preparation,
-        )
-        .unwrap();
-    let owner = fsl_eval::simulation::model::PackageModelInput::of(
-        &bare,
-        &world.documents.packages,
-        Default::default(),
-    )
-    .unwrap();
-    for package in [
-        request.subject.package,
-        fsl_replay::SubjectPackage::Package(&owner),
-    ] {
-        let mut request = replay_request(&request.subject, &selected);
-        request.subject.package = package;
+    on_both_routes(&world, &request, |request| {
         let read = |document: &ContractCounterexampleDocument| {
             read_implementation_contract(
-                &request,
+                request,
                 DriverContractReplay::from_authenticated_execution(document.clone()),
                 &Cancel::new(),
             )
@@ -169,7 +179,7 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
         let wire = serde_json::to_vec(&violating).unwrap();
         let decoded: ContractCounterexampleDocument = serde_json::from_slice(&wire).unwrap();
         assert!(matches!(
-            fsl_replay::contract_check::read_contract_counterexample_document(&request, &decoded),
+            fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded),
             Ok(ReadDocument::ReplayRefused)
         ));
         let ReadDocument::Reproduced(found) = read(&decoded).expect("driver execution admits")
@@ -213,7 +223,7 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
         assert!(
             matches!(read(&bad), Err(ImplementationContractRefusal::Member(name)) if name == "operation")
         );
-    }
+    });
 }
 
 #[test]
@@ -453,4 +463,151 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
     assert!(
         matches!(read_arguments(Vec::new()), Err(ImplementationContractRefusal::Member(name)) if name == "delta")
     );
+}
+
+#[test]
+#[trace("FSpec-FR-485-AC-16", "FSpec-FR-485-AC-18", "FSpec-FR-485-AC-19")]
+fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
+    use fsl_foundation::node_wire::WireNodeId;
+    use fsl_replay::contract_check::{
+        read_implementation_contract, ConcreteContractExecutionDocument, ContractCounterexampleTag,
+        ContractExecutionDocument, DocumentLocus, DriverContractReplay,
+        ImplementationContractRefusal,
+    };
+    use serde_json::{json, Value as Json};
+
+    let model = config_version();
+    let mut domain: Json = serde_json::from_slice(&model.document()).unwrap();
+    domain["populations"] = json!([]);
+    domain["constructs"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|construct| construct["kind"]["name"] != "population");
+    let object = domain["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/config/ConfigVersion")
+        .unwrap();
+    let requires = "ix://test/config/ConfigVersion/RootRequires";
+    object["operations"][0]["pre"] = json!(["RootRequires"]);
+    object["clauses"] = json!([{
+        "identity": requires, "clauseId": "RootRequires", "language":"filament",
+        "text": "self.versionNumber > 0",
+        "origin": {"source":{"sourceIdentity":"ix://test/config/spec",
+            "path":"spec.fspec","startLine":2,"startColumn":1}},
+    }]);
+    let world = World::from_model_document(
+        model,
+        serde_json::to_vec(&domain).unwrap(),
+        "profile m = \"filament.model.complete/v1\";\n",
+        &format!(
+            "{CONFIG_CONTRACT}\n\
+             invariant Room using v on Config::ConfigVersion at current {{ self.versionNumber <= 2 }}\n\
+             pre Gate using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber < 2 }}\n{}",
+            relation(true).lines().filter(|line| !line.starts_with("population")).collect::<Vec<_>>().join("\n"),
+        ),
+        &[],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let mut subject = world.subject(&[], UNLIMITED).simulation;
+    subject.universes.clear();
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let claim = clause(&world, "Advance");
+    let request = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &claim,
+    );
+    let input = system.input();
+    let selected = input
+        .state_clauses
+        .iter()
+        .find(|entry| &entry.identity == claim.node())
+        .unwrap();
+    let (declaring, operation) = selected.operation.as_ref().unwrap();
+    let (anchor, bound) = input
+        .contract_operation(declaring, operation)
+        .unwrap()
+        .unwrap();
+    assert!(bound);
+    let context = system.declaration_key_of_type(&selected.context).unwrap();
+    let shape = system.contract_state_shape(&context).unwrap();
+    assert!(shape.populations.is_empty());
+    let integer = |value: i32| json!({"type":"integer", "value":value.to_string()});
+    let record = |value: i32| {
+        json!({
+            "type": "record", "name": shape.context,
+            "fields": [{"name":"versionNumber", "value":integer(value)}],
+        })
+    };
+    let document = |pre: i32, post: i32| ContractCounterexampleDocument {
+        kind: ContractCounterexampleTag::ContractCounterexample,
+        obligation: ContractObligation::Postcondition,
+        violated: DocumentLocus::new(claim.node(), claim.origin()),
+        bound: true,
+        executions: vec![ContractExecutionDocument {
+            operation: Some(WireNodeId(anchor.clone())),
+            context_object: None,
+            pre_state: record(pre),
+            arguments: Vec::new(),
+            result: None,
+            post_state: Some(record(post)),
+            concrete: Some(Box::new(ConcreteContractExecutionDocument {
+                receiver: Some(integer(pre)),
+                pre_state: integer(pre),
+                arguments: Vec::new(),
+                result: None,
+                post_state: Some(integer(post)),
+            })),
+            abstract_arguments: None,
+        }],
+    };
+    on_both_routes(&world, &request, |request| {
+        let read = |document| {
+            read_implementation_contract(
+                request,
+                DriverContractReplay::from_authenticated_execution(document),
+                &Cancel::new(),
+            )
+        };
+        let input = document(1, 1);
+        assert!(serde_json::to_value(&input).unwrap()["executions"][0]["context_object"].is_null());
+        let ReadDocument::Reproduced(found) = read(input.clone()).unwrap() else {
+            panic!("nonadvancing root must violate Advance");
+        };
+        assert_eq!(found.implementation_document(), Some(&input));
+        assert!(found.counterexample().executions[0].subject.is_none());
+        assert!(found.counterexample().executions[0]
+            .pre_state
+            .populations
+            .is_empty());
+        assert!(matches!(
+            read(document(1, 2)).unwrap(),
+            ReadDocument::NotReproduced(_)
+        ));
+        assert!(matches!(
+            read(document(0, 2)).unwrap(),
+            ReadDocument::NotReproduced(_)
+        ));
+        assert!(matches!(
+            read(document(2, 2)).unwrap(),
+            ReadDocument::NotReproduced(_)
+        ));
+        assert!(matches!(
+            read(document(3, 3)).unwrap(),
+            ReadDocument::NotReproduced(_)
+        ));
+
+        let mut mistyped = input.clone();
+        mistyped.executions[0].post_state.as_mut().unwrap()["fields"][0]["value"] =
+            json!({"type":"boolean", "value":true});
+        assert!(
+            matches!(read(mistyped), Err(ImplementationContractRefusal::Member(name)) if name == "versionNumber")
+        );
+        let mut named = input;
+        named.executions[0].context_object = Some(integer(1));
+        assert!(
+            matches!(read(named), Err(ImplementationContractRefusal::Member(name)) if name == "context_object")
+        );
+    });
 }

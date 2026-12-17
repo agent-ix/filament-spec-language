@@ -588,6 +588,26 @@ pub struct ReadStateRecord {
     pub links: Vec<Vec<ReadLink>>,
 }
 
+/// An admitted FR-485 root kept outside the model's population state.
+pub struct ContractRootObservation {
+    pub(super) receiver: ObjectReference,
+    pub(super) observation: fsl_semantics::model::observation::Observation,
+    pub(super) context: DeclarationKey,
+    pub(super) bounds_hold: bool,
+}
+
+impl ContractRootObservation {
+    /// The private evaluator binding for the root's `self`.
+    pub fn receiver(&self) -> &ObjectReference {
+        &self.receiver
+    }
+
+    /// Move the root's admitted observation into the checked invocation.
+    pub fn into_observation(self) -> fsl_semantics::model::observation::Observation {
+        self.observation
+    }
+}
+
 impl<'a> ModelSystem<'a> {
     /// The object an FR-181 `reference` of a state record names, its identity
     /// read back from the hexadecimal FR-181-AC-21 spells it in.
@@ -645,6 +665,79 @@ impl<'a> ModelSystem<'a> {
         let mut value = value.clone();
         unspell_references(&mut value).map_err(|_| malformed_contract_state())?;
         self.restore_typed_value(&value, expected)
+    }
+
+    /// Admit the fields before the relationship members of an FR-485
+    /// state record with no population. The internal receiver key never
+    /// names a population member and is absent from replay evidence.
+    ///
+    /// # Errors
+    /// The original typed-value refusal, or malformed root fields.
+    #[implements("FSpec-FR-485-AC-16", "FSpec-FR-485-AC-18")]
+    pub fn contract_root_observation(
+        &self,
+        state: &ModelState,
+        context: &DeclarationKey,
+        fields: &[Json],
+        mut refused_field: impl FnMut(&str),
+    ) -> Result<ContractRootObservation, ModelRestoreError> {
+        use filament_exact::FieldValue;
+        use filament_semantic_value::object_closure::ObjectClosure;
+        use fsl_semantics::model::object_environment::ObjectEnvironment;
+
+        if !state.populations.is_empty()
+            || self.model.is_abstract(context)
+            || !self.model.members_declaring(context).is_some_and(|members| members.populations.is_empty())
+        {
+            return Err(malformed_contract_state());
+        }
+        let declared = self.fields_of(context).ok_or_else(malformed_contract_state)?;
+        if fields.len() != declared.len() {
+            if let Some(missing) = declared.get(fields.len()) {
+                refused_field(&missing.name);
+            }
+            return Err(malformed_contract_state());
+        }
+        let mut bounds_hold = true;
+        let mut slots = Vec::with_capacity(declared.len());
+        for (row, field) in fields.iter().zip(declared) {
+            let value = row.get("value")
+                .filter(|_| row.get("name").and_then(Json::as_str) == Some(&field.name))
+                .ok_or_else(|| {
+                    refused_field(&field.name);
+                    malformed_contract_state()
+                })?;
+            let slot = if value.is_null() && field.optional {
+                FieldValue::Absent
+            } else {
+                let value = self.contract_value_of(value, &field.value_type)
+                    .inspect_err(|_| refused_field(&field.name))?;
+                bounds_hold &= self.member_bounds.iter()
+                    .filter(|bound| bound.member == field.key)
+                    .all(|bound| bound.violation(&value, self.types).is_none());
+                FieldValue::Present(value)
+            };
+            slots.push((field.name.as_str(), slot));
+        }
+        let receiver = self.object_reference(context, "$contract-replay-root")
+            .map_err(|_| malformed_contract_state())?;
+        let closure = ObjectClosure::new(self.types, [(receiver.clone(), slots)], &[])
+            .map_err(|_| malformed_contract_state())?;
+        let original = self.model.observation(state, super::state_document())
+            .map_err(|_| malformed_contract_state())?;
+        let mut environment = ObjectEnvironment::new(closure);
+        if let Some(extents) = original.environment.extents() {
+            environment = environment.with_extents(extents.clone());
+        }
+        Ok(ContractRootObservation {
+            receiver,
+            observation: fsl_semantics::model::observation::Observation {
+                environment,
+                ..original
+            },
+            context: context.clone(),
+            bounds_hold,
+        })
     }
 
     /// FSpec FR-485 "Replay": the model state the members of `read` hold,
