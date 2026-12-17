@@ -2736,7 +2736,7 @@ pub struct GeneratePreparedClaimFacts<'a> {
 }
 
 /// Same-preparation views needed by FSL's declared-value builder.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct GenerateEntryValueInput<'a, 'p> {
     /// The admitted model input used to select the item.
     pub model_input: &'a fsl_eval::simulation::model::PackageModelInput<'p>,
