@@ -237,13 +237,13 @@ fn caller_funded_imported_inline_operand_uses_the_declaring_owner() {
     let libraries = vec![units_with_unrelated_functions()];
     let caller = selected(&unit, libraries.clone(), &function("q"))
         .expect("the source product route compiles the zero-capture caller");
-    assert!(caller.site.function.parameters.is_empty());
+    assert!(caller.site.parameters.is_empty());
     assert!(has_inline_typed_integer(&caller.package, "6"));
     let (term_package, term_node) = dependency_reference(&caller.package);
-    let imported = selected(&unit, libraries.clone(), &imported("test/units", "big"))
+    let imported_site = selected(&unit, libraries.clone(), &imported("test/units", "big"))
         .expect("the imported declaration is selected from its owning package");
-    assert_eq!(term_package, imported.site.library.as_str());
-    assert_eq!(term_node, wire_node(&imported.site.function.function));
+    assert_eq!(term_package, imported_site.site.library.as_str());
+    assert_eq!(term_node, wire_node(&imported_site.site.function.function));
 
     let refusal = selected(&unit, libraries, &imported("test/absent", "unrelated_2048"))
         .expect_err("a large supplied owner table does not authorize a wrong-site import");
