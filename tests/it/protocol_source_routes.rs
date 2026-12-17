@@ -317,8 +317,8 @@ fn source_projection_preserves_send_receive_direction_and_local_order() {
     .unwrap();
     let package = handoff(directory.path(), &file);
     for (role, sends) in [("Sender", true), ("Receiver", false)] {
-        let outcome = project(&package, role);
-        let AnalysisOutcome::Proved(witness) = outcome.outcome else {
+        let (_, outcome) = project(&package, role);
+        let AnalysisOutcome::Proved(witness) = outcome else {
             panic!("{role}: expected a proved projection: {outcome:?}");
         };
         let node = |name: &str| {
@@ -516,8 +516,8 @@ fn source_projection_names_each_construct_outside_bounded_static() {
     ] {
         let directory = tempfile::tempdir().unwrap();
         let package = handoff(directory.path(), &file);
-        let result = project(&package, role);
-        let AnalysisOutcome::Unsupported(cause) = result.outcome else {
+        let (_, result) = project(&package, role);
+        let AnalysisOutcome::Unsupported(cause) = result else {
             panic!(
                 "{}: expected unsupported {slug}: {result:?}",
                 file.display()
@@ -543,13 +543,13 @@ fn source_projection_refutes_a_choice_hidden_from_the_target() {
     use fsl_replay::protocol_analysis::AnalysisOutcome;
     let directory = tempfile::tempdir().unwrap();
     let package = handoff(directory.path(), &corpus("original/hidden-choice.native"));
-    let target = project(&package, "Target");
+    let (_, target) = project(&package, "Target");
     assert!(
-        matches!(target.outcome, AnalysisOutcome::Refuted(_)),
+        matches!(target, AnalysisOutcome::Refuted(_)),
         "{target:?}"
     );
-    let owner = project(&package, "Picker");
-    let AnalysisOutcome::Proved(witness) = owner.outcome else {
+    let (_, owner) = project(&package, "Picker");
+    let AnalysisOutcome::Proved(witness) = owner else {
         panic!("the deciding role knows its own choice: {owner:?}");
     };
     assert_eq!(witness.merge_evidence.len(), 1, "{witness:?}");
@@ -722,8 +722,8 @@ fn original_symbolic_capacity_is_admitted_and_projection_names_the_capacity() {
     )
     .unwrap();
     let package = handoff(directory.path(), &file);
-    let result = project(&package, "Receiver");
-    let AnalysisOutcome::Unsupported(cause) = result.outcome else {
+    let (_, result) = project(&package, "Receiver");
+    let AnalysisOutcome::Unsupported(cause) = result else {
         panic!("bounded-static needs a literal capacity: {result:?}");
     };
     assert_eq!(cause.slug.as_str(), "symbolic-queue-capacity");
