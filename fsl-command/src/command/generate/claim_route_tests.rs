@@ -26,11 +26,16 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function Negate using v(n: Int[0, 9]): Int[0, 9] pure { n }\n\
     function Always using v(n: Int[0, 9]): Boolean pure { true }\n";
 
-const OPERATION_CONTRACT_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+const BOUND_OPERATION_CONTRACT_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
     profile v = \"filament.model.complete/v1\";\n\
     model Config = \"example/config-version\";\n\
     post VersionAdvances using v on Config::ConfigVersion::attemptUpdate {\n\
-      result implies self.versionNumber = pre(self.versionNumber) + 1\n\
+      result implies self.versionNumber >= 0\n\
+    }\n\
+    abstraction A using v {\n\
+      type Config::ConfigVersion to \"store::ConfigVersion\";\n\
+      population Config::config_history to \"store::history\";\n\
+      operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
     }\n";
 const OPERATION_CONTRACT_MODEL: &str =
     include_str!("../../../../examples/config-version/model.semantic-ir.json");
@@ -1195,7 +1200,7 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
     let models = operation_contract_models();
     compile(
         directory.path(),
-        OPERATION_CONTRACT_UNIT,
+        BOUND_OPERATION_CONTRACT_UNIT,
         json!({"models": models}),
     );
     with_inputs(directory.path(), models, |inputs| {
@@ -1261,19 +1266,27 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
             .expect("the selected row retains its exact prepared facts");
         assert_eq!(context.contract(), Some(&contract));
         assert_eq!(context.bound_item(), Some(Ok(&bound)));
-        let [value] = context.entry_values().unwrap() else {
-            panic!("the selected postcondition reads the receiver field")
-        };
-        assert!(matches!(
-            value.slot(),
-            fsl_analyze::provider::EntryValueSlot::Field { name, .. } if name == "on"
-        ));
+        let values = context
+            .entry_values()
+            .expect("FSL builds typed values from the admitted package context");
+        let version = values
+            .iter()
+            .find(|value| {
+                matches!(
+                    value.slot(),
+                    fsl_analyze::provider::EntryValueSlot::Field { name, .. }
+                        if name == "versionNumber"
+                )
+            })
+            .expect("the selected operation item retains its receiver field");
         assert_eq!(
-            value.domain(),
-            &fsl_analyze::provider::EntryValueDomain::Boolean
+            version.domain(),
+            &fsl_analyze::provider::EntryValueDomain::Integer {
+                lower: Some("0".to_owned()),
+                upper: Some("1000".to_owned()),
+            }
         );
-        assert!(value.read());
-
+        assert!(version.read());
         let mismatched =
             GenerateClaimContext::from_occurrence(semantic_value::provenance::OccurrenceKey::new(
                 context.occurrence().node().clone(),
@@ -1311,7 +1324,7 @@ fn a_selected_operation_contract_without_prepared_facts_is_not_dispatched() {
     let models = operation_contract_models();
     compile(
         directory.path(),
-        OPERATION_CONTRACT_UNIT,
+        BOUND_OPERATION_CONTRACT_UNIT,
         json!({"models": models}),
     );
     let mut request = package_items(json!([{
@@ -1332,13 +1345,17 @@ fn a_selected_operation_contract_without_prepared_facts_is_not_dispatched() {
         &Cancel::new(),
     )
     .unwrap();
-    assert_eq!(result.exit_code, 21);
+    assert_eq!(result.exit_code, 20);
     assert!(
         executor.claims.is_empty(),
         "no callback without typed facts"
     );
     assert_eq!(
         result.outcome.items()[0]["diagnostics"][0]["code"],
+        "unsupported_projection"
+    );
+    assert_eq!(
+        result.outcome.items()[0]["diagnostics"][0]["cause"],
         "unsupported-requested-capability"
     );
 }

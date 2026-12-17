@@ -2553,6 +2553,9 @@ mod tests {
                 let built = super::work(
                     super::WorkEvidence {
                         analysis: &analysis,
+                        native_join: std::sync::Arc::new(std::sync::Mutex::new(
+                            filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                        )),
                         binding: &binding,
                         provision: &sources,
                         negotiated: &negotiated,

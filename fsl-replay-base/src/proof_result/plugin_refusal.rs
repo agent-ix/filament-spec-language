@@ -272,7 +272,7 @@ mod linked_basis_tests {
     #[test]
     #[trace("FSpec-FR-331-AC-91")]
     fn plugin_proof_reader_refuses_the_linked_result_wrapper() {
-        let result = super::TerminalRecord::from_plugin_proof(
+        let result = super::super::TerminalRecord::from_plugin_proof(
             RequestIndex::new(0),
             BackendId::new("verus"),
             ProofBasis::Linked {
