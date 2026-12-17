@@ -31,6 +31,8 @@ enum Row<'a> {
         cause: &'static str,
         kind: &'static str,
         elements: Vec<Element<'a>>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        operation: Option<String>,
     },
 }
 
@@ -220,6 +222,7 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
                     model: &element.package,
                 })
                 .collect(),
+            operation: None,
         }),
         Err(refusal @ ExportRefusal::UnknownItem { item }) => Ok(Row::Refused {
             item: OccurrenceWire::of(item),
@@ -227,7 +230,26 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
             cause: "missing-name",
             kind: "unknown-item",
             elements: Vec::new(),
+            operation: None,
         }),
+        Err(refusal @ ExportRefusal::ForeignOperation { item, operation }) => Ok(Row::Refused {
+            item: OccurrenceWire::of(item),
+            code: refusal.code().as_str(),
+            cause: "operation-link",
+            kind: "foreign-operation",
+            elements: Vec::new(),
+            operation: Some(operation.clone()),
+        }),
+        Err(refusal @ ExportRefusal::MissingOperationFrame { item, operation }) => {
+            Ok(Row::Refused {
+                item: OccurrenceWire::of(item),
+                code: refusal.code().as_str(),
+                cause: "operation-link",
+                kind: "missing-operation-frame",
+                elements: Vec::new(),
+                operation: Some(operation.clone()),
+            })
+        }
         Err(ExportRefusal::Fault(error)) => Err(fault(format!("{error:?}"))),
     }
 }

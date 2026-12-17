@@ -7497,6 +7497,24 @@ impl PackageDeclarations {
                 abstraction.name.span,
             )
         }));
+        declared_type_spans.extend(unit.abstractions.iter().flat_map(|abstraction| {
+            abstraction
+                .bindings
+                .iter()
+                .enumerate()
+                .filter_map(move |(ordinal, binding)| {
+                    let fsl_forms::AbstractionBindingForm::Frame(frame) = binding else {
+                        return None;
+                    };
+                    Some((
+                        super::abstraction::frame_binding_origin(
+                            &abstraction.name.name,
+                            ordinal,
+                        ),
+                        frame.span,
+                    ))
+                })
+        }));
         package.abstractions = unit.abstractions;
         declared_type_spans.extend(unit.guarantees.iter().map(|guarantee| {
             (
