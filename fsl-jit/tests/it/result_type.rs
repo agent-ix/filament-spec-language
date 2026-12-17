@@ -65,6 +65,7 @@ fn contained_body_range_callee_result_feeds_caller_arithmetic() {
 fn recursive_results_of_each_supported_kind_match_the_interpreter() {
     let package = package_of(
         "record Pair { x: Integer; }\n\
+         record BoundedPair { x: Int[0, 10]; }\n\
          function integer_result using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else integer_result(n - 1) }\n\
          function bounded_result using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { if n = 0 then n else bounded_result(n - 1) }\n\
          function bounded_caller using v(n: Int[0, 10]): Integer pure { bounded_result(n) + 1 }\n\
@@ -72,6 +73,8 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
          function boolean_odd using v(n: Int[0, 10]): Boolean pure decreases(n) { if n = 0 then false else boolean_even(n - 1) }\n\
          function decimal_result using v(n: Int[0, 10]): Decimal[-100, 100; 0, 2; nearest-even] pure decreases(n) { if n = 0 then decimal(1, 0) else decimal_result(n - 1) }\n\
          function record_result using v(n: Int[0, 10]): Pair pure decreases(n) { if n = 0 then Pair{x: 1} else record_result(n - 1) }\n\
+         function bounded_record_result using v(n: Int[0, 10]): BoundedPair pure decreases(n) { if n = 0 then BoundedPair{x: 3} else bounded_record_result(n - 1) }\n\
+         function bounded_projection_caller using v(n: Int[0, 10]): Boolean pure { bounded_record_result(n).x = 3 }\n\
          function sequence_result using v(n: Int[0, 10]): Sequence<Integer>[1, 1] pure decreases(n) { if n = 0 then sequence[1] else sequence_result(n - 1) }\n",
     );
     let selected = [
@@ -82,6 +85,7 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
         "boolean_odd",
         "decimal_result",
         "record_result",
+        "bounded_projection_caller",
         "sequence_result",
     ];
     for function in selected {
@@ -98,6 +102,48 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
             assert_eq!(
                 actual.charges, expected.charges,
                 "{function}({depth}) charges"
+            );
+        }
+    }
+}
+
+#[trace("FR-1056-AC-1")]
+#[test]
+fn bounded_non_tail_recursive_result_matches_the_interpreter() {
+    let package = package_of(
+        "function bounded_non_tail using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { if n = 0 then n else bounded_non_tail(n - 1) + 0 }",
+    );
+    let prepared = prepare(&package, &["bounded_non_tail"]);
+    assert!(unsupported_names(&prepared).is_empty());
+    for depth in [0, 3, 9] {
+        let arguments = [int(depth)];
+        let expected = interpreted(&package, "bounded_non_tail", &arguments, UNLIMITED);
+        let actual = jitted(&prepared, "bounded_non_tail", &arguments, UNLIMITED);
+        assert_eq!(actual.result, expected.result, "bounded_non_tail({depth})");
+        assert_eq!(
+            actual.charges, expected.charges,
+            "bounded_non_tail({depth}) charges"
+        );
+    }
+}
+
+#[trace("FR-1056-AC-1")]
+#[test]
+fn both_conditional_arms_can_suspend_recursive_calls() {
+    let package = package_of(
+        "function two_arm using v(n: Int[0, 10], flip: Int[0, 1]): Integer pure decreases(n) { if n = 0 then 0 else if flip = 0 then two_arm(n - 1, flip) + 1 else two_arm(n - 1, flip) + 2 }",
+    );
+    let prepared = prepare(&package, &["two_arm"]);
+    assert!(unsupported_names(&prepared).is_empty());
+    for depth in [0, 3, 9] {
+        for flip in [0, 1] {
+            let arguments = [int(depth), int(flip)];
+            let expected = interpreted(&package, "two_arm", &arguments, UNLIMITED);
+            let actual = jitted(&prepared, "two_arm", &arguments, UNLIMITED);
+            assert_eq!(actual.result, expected.result, "two_arm({depth}, {flip})");
+            assert_eq!(
+                actual.charges, expected.charges,
+                "two_arm({depth}, {flip}) charges"
             );
         }
     }

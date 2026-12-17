@@ -56,6 +56,8 @@ pub(crate) enum OpKind {
     Literal(Value),
     /// Materialize a register integer as an exact-value-table handle.
     MaterializeInteger,
+    /// Restore a bounded integer from its exact-value-table handle to a register.
+    UnboxInteger,
     PopulationObjects {
         population: DeclarationKey,
         value_type: ValueType,
@@ -441,6 +443,7 @@ struct EvaluationFrame {
     state: Vec<(EvaluationStateKind, Clif)>,
     prepared: Vec<filament_checked::node::NodeId>,
     completed: Vec<(filament_checked::node::NodeId, Clif, Ty)>,
+    active_if_branch: Option<filament_checked::node::NodeId>,
 }
 
 struct EvaluationContinuation<'a> {
@@ -449,7 +452,14 @@ struct EvaluationContinuation<'a> {
     current_ty: Ty,
     captured_slots: &'a [(usize, usize, Ty)],
     captured_states: &'a [(filament_checked::node::NodeId, EvaluationStateKind, usize)],
-    prepared_children: &'a [(filament_checked::node::NodeId, filament_checked::node::NodeId)],
+    prepared_children: &'a [(
+        filament_checked::node::NodeId,
+        filament_checked::node::NodeId,
+    )],
+    active_if_branches: &'a [(
+        filament_checked::node::NodeId,
+        filament_checked::node::NodeId,
+    )],
     parent_callback: Option<FuncId>,
     outermost: bool,
 }
@@ -492,6 +502,7 @@ struct Emitter<'a, 'b, 'm> {
         filament_checked::node::NodeId,
         filament_checked::node::NodeId,
     )>,
+    resume_if_branches: HashMap<filament_checked::node::NodeId, filament_checked::node::NodeId>,
     /// Direct child values supplied by a suspended parent continuation.
     resume_values: Vec<(filament_checked::node::NodeId, Clif, Ty, bool)>,
     last_emitted: Option<(filament_checked::node::NodeId, bool)>,
@@ -751,6 +762,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     &frame.parameters,
                     frame.body,
                     recursive,
+                    frame.result_ty,
                 ),
             };
             let failed = result.is_err();
@@ -1017,7 +1029,9 @@ impl<'a, 'm> Compiler<'a, 'm> {
         body: CheckedNode<'_>,
     ) -> Result<(FuncId, Ty), Failure> {
         let id = self.declare_function(index, false)?;
-        let ty = self.build_declared(index, id, parameters, body, false)?;
+        let result_ty =
+            type_of(body.value_type()).ok_or_else(|| fault("jit-function-result-type-known"))?;
+        let ty = self.build_declared(index, id, parameters, body, false, result_ty)?;
         Ok((id, ty))
     }
 
@@ -1085,6 +1099,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         parameters: &[Option<Ty>],
         body: CheckedNode<'_>,
         recursive: bool,
+        result_ty: Ty,
     ) -> Result<Ty, Failure> {
         let module = &mut *self.module;
         let pointer = module.target_config().pointer_type();
@@ -1147,6 +1162,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -1166,9 +1182,33 @@ impl<'a, 'm> Compiler<'a, 'm> {
                     emitter.slots.insert(position, (value, *ty));
                 }
             }
-            let (result, ty) = emitter.emit_tail(body, 0)?;
+            let (mut result, mut ty) = emitter.emit_tail(body, 0)?;
             if let Some(invariant) = emitter.refused {
                 return Err(fault(invariant).into());
+            }
+            if !emitter.terminated && ty != result_ty {
+                let zero = emitter.builder.ins().iconst(types::I64, 0);
+                match (ty, result_ty) {
+                    (Ty::Int(..), Ty::Opaque) => {
+                        result = emitter.shim_call_typed(
+                            body,
+                            OpKind::MaterializeInteger,
+                            (result, ty),
+                            (zero, Ty::Opaque),
+                        );
+                        ty = Ty::Opaque;
+                    }
+                    (Ty::Opaque, Ty::Int(..)) => {
+                        result = emitter.shim_call_typed(
+                            body,
+                            OpKind::UnboxInteger,
+                            (result, ty),
+                            (zero, Ty::Opaque),
+                        );
+                        ty = result_ty;
+                    }
+                    _ => return Err(fault("jit-function-result-type-matches").into()),
+                }
             }
             if !emitter.terminated {
                 if recursive {
@@ -1315,6 +1355,85 @@ impl Emitter<'_, '_, '_> {
                 frame.prepared.push(child);
             }
         }
+    }
+
+    fn set_active_if_branch(
+        &mut self,
+        node: CheckedNode<'_>,
+        branch: Option<filament_checked::node::NodeId>,
+    ) {
+        if let Some(frame) = self
+            .evaluation_frames
+            .iter_mut()
+            .rev()
+            .find(|frame| frame.node == node.id())
+        {
+            frame.active_if_branch = branch;
+        }
+    }
+
+    fn continuation_result_type(&self, node: CheckedNode<'_>) -> Option<Ty> {
+        let checked = type_of(node.value_type())?;
+        match node.kind() {
+            NodeKind::Call { function, .. } => {
+                self.state.get(function).and_then(|state| match state {
+                    State::Declared(_, ty) | State::Done(_, ty) => Some(*ty),
+                    State::Unsupported(_) => None,
+                })
+            }
+            NodeKind::Local(slot) => self.slots.get(slot).map(|(_, ty)| *ty).or(Some(checked)),
+            NodeKind::Field { .. }
+            | NodeKind::TupleProject { .. }
+            | NodeKind::Size(_)
+            | NodeKind::Index { .. } => Some(if matches!(checked, Ty::Int(..)) {
+                Ty::Opaque
+            } else {
+                checked
+            }),
+            NodeKind::Arithmetic(_, left, right) => {
+                let left = self.continuation_result_type(node.at(*left))?;
+                let right = self.continuation_result_type(node.at(*right))?;
+                Some(if matches!((left, right), (Ty::Int(..), Ty::Int(..))) {
+                    checked
+                } else {
+                    Ty::Opaque
+                })
+            }
+            NodeKind::If {
+                then, otherwise, ..
+            } => {
+                let then = self.continuation_result_type(node.at(*then))?;
+                let otherwise = self.continuation_result_type(node.at(*otherwise))?;
+                Some(match (then, otherwise) {
+                    (Ty::Boolean, Ty::Boolean) => Ty::Boolean,
+                    (Ty::Int(..), Ty::Int(..)) => checked,
+                    (Ty::Int(..) | Ty::Opaque, Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
+                    _ => return None,
+                })
+            }
+            _ => Some(checked),
+        }
+    }
+
+    fn active_branch_nodes(
+        &self,
+        root: CheckedNode<'_>,
+        branches: &[(
+            filament_checked::node::NodeId,
+            filament_checked::node::NodeId,
+        )],
+    ) -> HashSet<filament_checked::node::NodeId> {
+        let mut active = HashSet::new();
+        let mut pending = branches
+            .iter()
+            .map(|(_, branch)| root.at(*branch))
+            .collect::<Vec<_>>();
+        while let Some(node) = pending.pop() {
+            if active.insert(node.id()) {
+                pending.extend(node.children());
+            }
+        }
+        active
     }
 
     #[implements("FR-1056-AC-2")]
@@ -1536,6 +1655,7 @@ impl Emitter<'_, '_, '_> {
             captured_slots,
             captured_states,
             prepared_children,
+            active_if_branches,
             parent_callback,
             outermost,
         } = continuation;
@@ -1603,6 +1723,7 @@ impl Emitter<'_, '_, '_> {
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: active_if_branches.iter().copied().collect(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -1766,6 +1887,7 @@ impl Emitter<'_, '_, '_> {
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -1894,6 +2016,7 @@ impl Emitter<'_, '_, '_> {
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -2060,9 +2183,11 @@ impl Emitter<'_, '_, '_> {
                     state: vec![(EvaluationStateKind::Iteration, iteration)],
                     prepared: Vec::new(),
                     completed: Vec::new(),
+                    active_if_branch: None,
                 }],
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -2315,6 +2440,11 @@ impl Emitter<'_, '_, '_> {
         }
         let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
         let mut prepared_children = Vec::new();
+        let active_if_branches = parent_frames
+            .iter()
+            .filter_map(|parent| parent.active_if_branch.map(|branch| (parent.node, branch)))
+            .collect::<Vec<_>>();
+        let active_branch_nodes = self.active_branch_nodes(node, &active_if_branches);
         for parent in &parent_frames {
             prepared_children.extend(
                 parent
@@ -2340,9 +2470,15 @@ impl Emitter<'_, '_, '_> {
 
         let mut callback = None;
         for (index, parent) in parent_frames.iter().enumerate() {
-            let child = parent_frames
-                .get(index + 1)
-                .map_or_else(|| node.id(), |next| next.node);
+            if active_branch_nodes.contains(&parent.node) {
+                continue;
+            }
+            let next_child = parent_frames.get(index + 1).map(|next| next.node);
+            let child = if next_child.is_some_and(|next| active_branch_nodes.contains(&next)) {
+                node.id()
+            } else {
+                next_child.unwrap_or_else(|| node.id())
+            };
             let child_ty = if child == node.id() {
                 result_ty
             } else {
@@ -2380,8 +2516,9 @@ impl Emitter<'_, '_, '_> {
                         captured_slots: &captured_slots,
                         captured_states: &captured_states,
                         prepared_children: &prepared_children,
+                        active_if_branches: &active_if_branches,
                         parent_callback: callback,
-                        outermost: index == 0,
+                        outermost: callback.is_none(),
                     },
                 )?,
             });
@@ -2438,7 +2575,9 @@ impl Emitter<'_, '_, '_> {
         let parent_function = match (self.return_function, self.identity_continuation) {
             (Some(function), _) => function,
             (None, Some(identity)) => {
-                let identity = self.module.declare_func_in_func(identity, self.builder.func);
+                let identity = self
+                    .module
+                    .declare_func_in_func(identity, self.builder.func);
                 self.builder.ins().func_addr(pointer, identity)
             }
             (None, None) => return Err(fault("jit-identity-continuation-present").into()),
@@ -2506,6 +2645,11 @@ impl Emitter<'_, '_, '_> {
 
         let mut saved_by_frame = Vec::with_capacity(parent_frames.len());
         let mut prepared_children = Vec::new();
+        let active_if_branches = parent_frames
+            .iter()
+            .filter_map(|parent| parent.active_if_branch.map(|branch| (parent.node, branch)))
+            .collect::<Vec<_>>();
+        let active_branch_nodes = self.active_branch_nodes(node, &active_if_branches);
         for parent in &parent_frames {
             prepared_children.extend(
                 parent
@@ -2531,17 +2675,24 @@ impl Emitter<'_, '_, '_> {
 
         let mut callback = None;
         for (index, parent) in parent_frames.iter().enumerate() {
-            let child = parent_frames
-                .get(index + 1)
-                .map_or_else(|| node.id(), |next| next.node);
-            let child_ty = if child == node.id() {
+            if active_branch_nodes.contains(&parent.node) {
+                continue;
+            }
+            let next_child = parent_frames.get(index + 1).map(|next| next.node);
+            let child = if next_child.is_some_and(|next| active_branch_nodes.contains(&next)) {
+                node.id()
+            } else {
+                next_child.unwrap_or_else(|| node.id())
+            };
+            let child_source_ty = if child == node.id() {
                 call_result_ty
             } else {
-                match type_of(node.at(child).value_type()) {
+                match self.continuation_result_type(node.at(child)) {
                     Some(ty) => ty,
                     None => return Err(self.unsupported(node.at(child))),
                 }
             };
+            let child_ty = child_source_ty;
             callback = Some(match parent.kind {
                 EvaluationFrameKind::IterationDriver => {
                     if index != 0 || callback.is_some() {
@@ -2574,8 +2725,9 @@ impl Emitter<'_, '_, '_> {
                         captured_slots: &captured_slots,
                         captured_states: &captured_states,
                         prepared_children: &prepared_children,
+                        active_if_branches: &active_if_branches,
                         parent_callback: callback,
-                        outermost: index == 0,
+                        outermost: callback.is_none(),
                     },
                 )?,
             });
@@ -2856,6 +3008,7 @@ impl Emitter<'_, '_, '_> {
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -3056,6 +3209,7 @@ impl Emitter<'_, '_, '_> {
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -3332,6 +3486,7 @@ impl Emitter<'_, '_, '_> {
                 evaluation_frames: Vec::new(),
                 resume_states: HashMap::new(),
                 resume_prepared: HashSet::new(),
+                resume_if_branches: HashMap::new(),
                 resume_values: Vec::new(),
                 last_emitted: None,
                 meter: &mut *self.meter,
@@ -3464,6 +3619,7 @@ impl Emitter<'_, '_, '_> {
             state: Vec::new(),
             prepared: Vec::new(),
             completed: Vec::new(),
+            active_if_branch: None,
         });
         let result = self.emit_position_inner(node, depth, tail_position);
         let frame = self
@@ -3721,6 +3877,23 @@ impl Emitter<'_, '_, '_> {
         }
     }
 
+    #[implements("FR-1056-AC-1")]
+    fn restore_bounded_integer(&mut self, node: CheckedNode<'_>, value: Clif) -> (Clif, Ty) {
+        match type_of(node.value_type()) {
+            Some(ty @ Ty::Int(..)) => {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                let value = self.shim_call_typed(
+                    node,
+                    OpKind::UnboxInteger,
+                    (value, Ty::Opaque),
+                    (zero, Ty::Opaque),
+                );
+                (value, ty)
+            }
+            _ => (value, Ty::Opaque),
+        }
+    }
+
     /// Arithmetic, rational and decimal arms.
     ///
     /// One group of `emit_position_inner`'s node arms, moved out unchanged;
@@ -3781,7 +3954,7 @@ impl Emitter<'_, '_, '_> {
                         (a, left_ty),
                         (b, right_ty),
                     );
-                    return Ok((result, Ty::Opaque));
+                    return Ok(self.restore_bounded_integer(node, result));
                 };
                 let (low, high) = match operator {
                     Arithmetic::Add => (al.saturating_add(bl), ah.saturating_add(bh)),
@@ -3831,7 +4004,18 @@ impl Emitter<'_, '_, '_> {
                             b,
                             [Repr::Register; 2],
                         );
-                        Ok((result, Ty::Int(low, high)))
+                        if matches!(type_of(node.value_type()), Some(Ty::Opaque)) {
+                            let zero = self.builder.ins().iconst(types::I64, 0);
+                            let handle = self.shim_call_typed(
+                                node,
+                                OpKind::MaterializeInteger,
+                                (result, Ty::Int(low, high)),
+                                (zero, Ty::Opaque),
+                            );
+                            Ok((handle, Ty::Opaque))
+                        } else {
+                            Ok((result, Ty::Int(low, high)))
+                        }
                     } else {
                         let result = self.shim_call_typed(
                             node,
@@ -3839,7 +4023,7 @@ impl Emitter<'_, '_, '_> {
                             (a, left_ty),
                             (b, right_ty),
                         );
-                        Ok((result, Ty::Opaque))
+                        Ok(self.restore_bounded_integer(node, result))
                     }
                 } else {
                     let result = self.shim_call_typed(
@@ -3848,7 +4032,7 @@ impl Emitter<'_, '_, '_> {
                         (a, left_ty),
                         (b, right_ty),
                     );
-                    Ok((result, Ty::Opaque))
+                    Ok(self.restore_bounded_integer(node, result))
                 }
             }
             NodeKind::Rational {
@@ -5050,6 +5234,66 @@ impl Emitter<'_, '_, '_> {
         depth: usize,
         tail_position: bool,
     ) -> Result<(Clif, Ty), Failure> {
+        if let Some(branch) = self.resume_if_branches.remove(&node.id()) {
+            if branch != then && branch != otherwise {
+                return Err(fault("jit-resumed-if-branch-is-an-arm").into());
+            }
+            let mut active_nodes = HashSet::new();
+            let mut pending = vec![node.at(branch)];
+            while let Some(active) = pending.pop() {
+                active_nodes.insert(active.id());
+                pending.extend(active.children());
+            }
+            self.resume_values
+                .retain(|(resumed, _, _, _)| active_nodes.contains(resumed));
+            self.set_active_if_branch(node, Some(branch));
+            let resumed = self.emit(node.at(branch), depth + 1);
+            self.set_active_if_branch(node, None);
+            let (mut value, actual_ty) = resumed?;
+            let recursive_function_result = self
+                .current_recursive
+                .then(|| self.state.get(&self.current_function))
+                .flatten()
+                .filter(|_| {
+                    self.graph
+                        .checked()
+                        .functions()
+                        .function_state(self.current_function)
+                        .is_some_and(|function| function.body().id() == node.id())
+                })
+                .and_then(|state| match state {
+                    State::Declared(_, ty) | State::Done(_, ty) => Some(*ty),
+                    State::Unsupported(_) => None,
+                });
+            let expected_ty = recursive_function_result
+                .or_else(|| type_of(node.value_type()))
+                .ok_or_else(|| self.unsupported(node))?;
+            let result_ty = match (actual_ty, expected_ty) {
+                (Ty::Int(..), Ty::Opaque) => {
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    value = self.shim_call_typed(
+                        node,
+                        OpKind::MaterializeInteger,
+                        (value, actual_ty),
+                        (zero, Ty::Opaque),
+                    );
+                    Ty::Opaque
+                }
+                (Ty::Opaque, expected @ Ty::Int(..)) => {
+                    let zero = self.builder.ins().iconst(types::I64, 0);
+                    value = self.shim_call_typed(
+                        node,
+                        OpKind::UnboxInteger,
+                        (value, Ty::Opaque),
+                        (zero, Ty::Opaque),
+                    );
+                    expected
+                }
+                (actual, expected) if actual == expected => expected,
+                _ => return Err(self.unsupported(node)),
+            };
+            return Ok((value, result_ty));
+        }
         let (selector, condition_ty) = self.emit(node.at(condition), depth + 1)?;
         if condition_ty != Ty::Boolean {
             return Err(self.unsupported(node));
@@ -5072,11 +5316,13 @@ impl Emitter<'_, '_, '_> {
             .last()
             .map_or(0, |frame| frame.completed.len());
         self.builder.switch_to_block(then_block);
+        self.set_active_if_branch(node, Some(then));
         let (taken, then_ty) = if tail_position {
             self.emit_tail(node.at(then), depth + 1)?
         } else {
             self.emit(node.at(then), depth + 1)?
         };
+        self.set_active_if_branch(node, None);
         let then_terminated = self.terminated;
         if !then_terminated {
             self.builder.ins().jump(then_exit, &[taken.into()]);
@@ -5085,11 +5331,13 @@ impl Emitter<'_, '_, '_> {
             frame.completed.truncate(completed_before_arms);
         }
         self.builder.switch_to_block(else_block);
+        self.set_active_if_branch(node, Some(otherwise));
         let (other, else_ty) = if tail_position {
             self.emit_tail(node.at(otherwise), depth + 1)?
         } else {
             self.emit(node.at(otherwise), depth + 1)?
         };
+        self.set_active_if_branch(node, None);
         let else_terminated = self.terminated;
         if !else_terminated {
             self.builder.ins().jump(else_exit, &[other.into()]);
@@ -5115,6 +5363,14 @@ impl Emitter<'_, '_, '_> {
                     (taken, then_ty),
                     (zero, Ty::Opaque),
                 )
+            } else if matches!(ty, Ty::Int(..)) && then_ty == Ty::Opaque {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                self.shim_call_typed(
+                    node,
+                    OpKind::UnboxInteger,
+                    (taken, Ty::Opaque),
+                    (zero, Ty::Opaque),
+                )
             } else {
                 taken
             };
@@ -5133,6 +5389,14 @@ impl Emitter<'_, '_, '_> {
                     node,
                     OpKind::MaterializeInteger,
                     (other, else_ty),
+                    (zero, Ty::Opaque),
+                )
+            } else if matches!(ty, Ty::Int(..)) && else_ty == Ty::Opaque {
+                let zero = self.builder.ins().iconst(types::I64, 0);
+                self.shim_call_typed(
+                    node,
+                    OpKind::UnboxInteger,
+                    (other, Ty::Opaque),
                     (zero, Ty::Opaque),
                 )
             } else {
