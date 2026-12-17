@@ -3221,9 +3221,19 @@ pub(crate) fn settle_items(
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum EntryValueSlot {
     /// A function or operation parameter and its checked expression locus.
-    Parameter { name: String, locus: JsonValue },
+    Parameter {
+        /// The original parameter name.
+        name: String,
+        /// The checked expression occurrence for this parameter.
+        locus: JsonValue,
+    },
     /// A receiver field and its declaring-object locus.
-    Field { name: String, locus: JsonValue },
+    Field {
+        /// The original field name.
+        name: String,
+        /// The checked declaring-object occurrence for this field.
+        locus: JsonValue,
+    },
 }
 
 /// The checked domain of one proof value.
@@ -3233,18 +3243,25 @@ pub enum EntryValueDomain {
     Boolean,
     /// An integer value with optional inclusive bounds.
     Integer {
+        /// Inclusive lower bound, when the checked declaration has one.
         lower: Option<String>,
+        /// Inclusive upper bound, when the checked declaration has one.
         upper: Option<String>,
     },
     /// A sequence with cardinality bounds and a typed element domain.
     Sequence {
+        /// Minimum collection length, when declared.
         lower: Option<u64>,
+        /// Maximum collection length, when declared.
         upper: Option<u64>,
+        /// The checked element domain.
         element: Box<EntryValueDomain>,
     },
     /// A declared type that has no narrower domain representation here.
     Other {
+        /// The checked type category.
         type_name: String,
+        /// The checked type's wire node, when available.
         type_node: Option<JsonValue>,
     },
 }

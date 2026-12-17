@@ -2726,7 +2726,7 @@ impl GenerateClaimContext {
 /// Typed facts the driver retains from the same admitted item selection.
 /// FSL copies these into [`GenerateClaimContext`] without rerunning FR-307 or
 /// reconstructing a target from its occurrence.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy)]
 pub struct GeneratePreparedClaimFacts<'a> {
     /// Existing source/package contract selection for this item.
     pub contract: &'a fsl_replay::contract_check::ContractClaim,
@@ -3348,11 +3348,9 @@ fn generate_admitted<E: GenerateExecutor>(
                         unsupported_claims.push(unsupported);
                     }
                     Err(error) => {
-                        selections[index] = GenerateSelection::Settled(error.settlement_for_item(
-                            index,
-                            item,
-                            Some(&context),
-                        ));
+                        selections[index] = GenerateSelection::Settled(
+                            error.settlement_for_item(index, item, None),
+                        );
                         claim_contexts.push(None);
                         unsupported_claims.push(None);
                     }
