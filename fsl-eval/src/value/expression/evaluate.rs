@@ -163,6 +163,7 @@ fn standalone_conversion(
     })
 }
 
+mod rational;
 #[cfg(kani)]
 mod agreement;
 
@@ -272,6 +273,75 @@ pub fn refusal_record(
         }
         _ => None,
     }
+}
+
+/// Run the same native scalar owner with this Machine's selected funding.
+/// The ordinary route retains its original policy; the diagnostic route
+/// forwards original events and moves the first native failure unchanged.
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn native_scalar<T>(
+    funding: &mut Option<NativeFunding<'_>>,
+    meter: &mut Meter,
+    ordinary: impl FnOnce(&mut Meter) -> T,
+    funded: impl FnOnce(
+        &mut Meter,
+        &mut dyn FnMut(
+            filament_exact::ValueFundingRequest,
+        ) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
+    ) -> Result<
+        T,
+        filament_exact::ValueFundingError<fsl_foundation::budget::DiagnosticStop>,
+    >,
+) -> Result<T, Halt> {
+    match funding.as_mut() {
+        Some(NativeFunding::Diagnostic { allocation, denied }) => {
+            funded(meter, &mut |request| {
+                super::diagnostic::reservation_request(&mut **allocation, *denied, request)
+            })
+            .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original)))
+        }
+        Some(NativeFunding::OrdinaryNoQuota(_) | NativeFunding::BorrowedOrdinary(_)) => {
+            Ok(ordinary(meter))
+        }
+        None => Err(invariant("a-native-scalar-has-its-selected-funding-owner")),
+    }
+}
+
+#[implements("FR-226-AC-13", "FR-226-AC-16")]
+fn ordered_numbers(
+    funding: &mut Option<NativeFunding<'_>>,
+    meter: &mut Meter,
+    operator: OrderingOperator,
+    kind: OrderedKind,
+    left: &Value,
+    right: &Value,
+) -> Result<bool, Halt> {
+    let operands = match (kind, left, right) {
+        (OrderedKind::Integers, Value::Integer(l), Value::Integer(r)) => {
+            OrderedOperands::Integers(l, r)
+        }
+        (OrderedKind::Rationals, Value::Rational(l), Value::Rational(r)) => {
+            OrderedOperands::Rationals(l, r)
+        }
+        (OrderedKind::Decimals, Value::Decimal(l), Value::Decimal(r)) => {
+            OrderedOperands::Decimals(l, r)
+        }
+        _ => return Err(invariant("ordered-operand-kind-invalid")),
+    };
+    let outcome = native_scalar(
+        funding,
+        meter,
+        |meter| order_numbers(operator, operands, meter),
+        |meter, before| {
+            filament_exact::order_numbers_with_funding(
+                operator,
+                operands,
+                meter,
+                &mut |request| before(request),
+            )
+        },
+    )?;
+    outcome_into_stop(outcome).map_err(Into::into)
 }
 
 fn comparison(operator: OrderingOperator) -> ComparisonOperator {
@@ -1819,40 +1889,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         Ok(left == right)
     }
 
-    /// Run the same native scalar owner with this Machine's selected funding.
-    /// The ordinary route retains its original policy; the diagnostic route
-    /// forwards original events and moves the first native failure unchanged.
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn native_scalar<T>(
-        &mut self,
-        ordinary: impl FnOnce(&mut Meter) -> T,
-        funded: impl FnOnce(
-            &mut Meter,
-            &mut dyn FnMut(
-                filament_exact::ValueFundingRequest,
-            ) -> Result<(), fsl_foundation::budget::DiagnosticStop>,
-        ) -> Result<
-            T,
-            filament_exact::ValueFundingError<fsl_foundation::budget::DiagnosticStop>,
-        >,
-    ) -> Result<T, Halt> {
-        match self.native_funding.as_mut() {
-            Some(NativeFunding::Diagnostic { allocation, denied }) => {
-                funded(self.meter, &mut |request| {
-                    super::diagnostic::reservation_request(&mut **allocation, *denied, request)
-                })
-                .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original)))
-            }
-            Some(NativeFunding::OrdinaryNoQuota(_) | NativeFunding::BorrowedOrdinary(_)) => {
-                Ok(ordinary(self.meter))
-            }
-            None => Err(invariant("a-native-scalar-has-its-selected-funding-owner")),
-        }
-    }
-
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn boolean(&mut self, connective: BooleanConnective) -> Result<bool, Halt> {
-        let outcome = self.native_scalar(
+        let outcome = native_scalar(
+            &mut self.native_funding,
+            self.meter,
             |meter| evaluate_boolean(connective, meter),
             |meter, before| {
                 filament_exact::evaluate_boolean_with_funding(connective, meter, &mut |request| {
@@ -1865,7 +1906,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn retained_boolean(&mut self, value: bool) -> Result<bool, Halt> {
-        self.native_scalar(
+        native_scalar(
+            &mut self.native_funding,
+            self.meter,
             |meter| retain_boolean(value, meter),
             |meter, before| {
                 filament_exact::retain_boolean_with_funding(value, meter, &mut |request| {
@@ -1874,26 +1917,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             },
         )?
         .map_err(Into::into)
-    }
-
-    #[implements("FR-226-AC-13", "FR-226-AC-16")]
-    fn ordered_numbers(
-        &mut self,
-        operator: OrderingOperator,
-        operands: OrderedOperands<'_>,
-    ) -> Result<bool, Halt> {
-        let outcome = self.native_scalar(
-            |meter| order_numbers(operator, operands, meter),
-            |meter, before| {
-                filament_exact::order_numbers_with_funding(
-                    operator,
-                    operands,
-                    meter,
-                    &mut |request| before(request),
-                )
-            },
-        )?;
-        outcome_into_stop(outcome).map_err(Into::into)
     }
 
     #[implements("FR-262-AC-14")]
@@ -3396,13 +3419,6 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         match self.pop()? {
             Value::Collection(collection) => Ok(collection),
             _ => Err(invariant("collection-value-expected")),
-        }
-    }
-
-    fn pop_rational(&mut self) -> Result<Rational, Halt> {
-        match self.pop()? {
-            Value::Rational(value) => Ok(value),
-            _ => Err(invariant("rational-value-expected")),
         }
     }
 
@@ -4916,40 +4932,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 | ValueType::Reference(_)
                 | ValueType::Population(_) => return Err(invariant("numeric-value-expected")),
             },
-            NodeKind::Divide { domain, .. } => {
-                let right = Rational::from_integer(self.pop_integer()?);
-                let left = Rational::from_integer(self.pop_integer()?);
-                Value::Rational(outcome_into_stop(evaluate_rational_arithmetic(
-                    RationalArithmetic::Divide(&left, &right),
-                    Some(domain),
-                    self.meter,
-                ))?)
-            }
-            NodeKind::Rational {
-                operator, domain, ..
-            } => {
-                let right = self.pop_rational()?;
-                let left = self.pop_rational()?;
-                let operation = match operator {
-                    ArithmeticOperator::Add => RationalArithmetic::Add(&left, &right),
-                    ArithmeticOperator::Subtract => RationalArithmetic::Subtract(&left, &right),
-                    ArithmeticOperator::Multiply => RationalArithmetic::Multiply(&left, &right),
-                    ArithmeticOperator::Divide => RationalArithmetic::Divide(&left, &right),
-                };
-                Value::Rational(outcome_into_stop(evaluate_rational_arithmetic(
-                    operation,
-                    Some(domain),
-                    self.meter,
-                ))?)
-            }
-            NodeKind::RationalNegate(_, domain) => {
-                let operand = self.pop_rational()?;
-                Value::Rational(outcome_into_stop(evaluate_rational_arithmetic(
-                    RationalArithmetic::Negate(&operand),
-                    Some(domain),
-                    self.meter,
-                ))?)
-            }
+            kind @ (NodeKind::Divide { .. }
+            | NodeKind::Rational { .. }
+            | NodeKind::RationalNegate(..)) => Value::Rational(rational::apply(kind, self)?),
             NodeKind::Decimal {
                 operator, target, ..
             } => {
@@ -7193,15 +7178,9 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
         left: &Value,
         right: &Value,
     ) -> Result<bool, Halt> {
-        let operands = match (kind, left, right) {
-            (OrderedKind::Integers, Value::Integer(l), Value::Integer(r)) => {
-                OrderedOperands::Integers(l, r)
-            }
-            (OrderedKind::Rationals, Value::Rational(l), Value::Rational(r)) => {
-                OrderedOperands::Rationals(l, r)
-            }
-            (OrderedKind::Decimals, Value::Decimal(l), Value::Decimal(r)) => {
-                OrderedOperands::Decimals(l, r)
+        match (kind, left, right) {
+            (OrderedKind::Integers | OrderedKind::Rationals | OrderedKind::Decimals, _, _) => {
+                ordered_numbers(&mut self.native_funding, self.meter, operator, kind, left, right)
             }
             (OrderedKind::Enums, Value::Enum(l), Value::Enum(r)) => {
                 let (Some(l), Some(r)) = (
@@ -7210,32 +7189,31 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 ) else {
                     return Err(invariant("ordered-enumeration-variant-unresolved"));
                 };
-                return outcome_into_stop(
+                outcome_into_stop(
                     compare_enum(comparison(operator), l, r, self.meter)
                         .map_err(|_| invariant("ordered-enumeration-comparison-rejected"))?,
                 )
-                .map_err(Into::into);
+                .map_err(Into::into)
             }
             (OrderedKind::Texts, Value::Text(l), Value::Text(r)) => {
-                return outcome_into_stop(
+                outcome_into_stop(
                     compare_text(comparison(operator), l, r, self.meter)
                         .map_err(|_| invariant("ordered-text-comparison-rejected"))?,
                 )
-                .map_err(Into::into);
+                .map_err(Into::into)
             }
             (OrderedKind::Quantities, Value::Quantity(l), Value::Quantity(r)) => {
                 let (Some(l), Some(r)) = (self.units.resolve(l), self.units.resolve(r)) else {
                     return Err(unresolved_unit());
                 };
-                return outcome_into_stop(
+                outcome_into_stop(
                     compare_quantity(comparison(operator), l, r, self.meter)
                         .map_err(|_| invariant("ordered-quantity-comparison-rejected"))?,
                 )
-                .map_err(Into::into);
+                .map_err(Into::into)
             }
-            _ => return Err(invariant("ordered-operand-kind-invalid")),
-        };
-        self.ordered_numbers(operator, operands)
+            _ => Err(invariant("ordered-operand-kind-invalid")),
+        }
     }
 
     /// What the shared iteration needs of the query or fold at `node`.

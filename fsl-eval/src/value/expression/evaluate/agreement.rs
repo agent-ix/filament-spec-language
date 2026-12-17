@@ -182,3 +182,5 @@ fn direct_integer_equality() {
     kani::cover!(!negate & !equal);
     kani::cover!(!negate & equal);
 }
+
+mod rational;
