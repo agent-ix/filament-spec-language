@@ -105,8 +105,73 @@ use fsl_semantics::model::population::PopulationBinding;
 use fsl_semantics::value::divide as integer_divide;
 use ix_trace_rs::implements;
 
+/// The checked-operand layer reports target admission as an invariant.
+/// Standalone narrowing in Kernel mode exposes the refused domain.
+#[implements("FR-093-AC-67")]
+fn standalone_conversion(
+    result: Result<Value, Stop>,
+    source_type: &ValueType,
+    target_type: &ValueType,
+    units: &UnitScope<'_>,
+) -> Result<Value, Stop> {
+    result.map_err(|stop| {
+        // Standalone narrowing can meet an unproved obligation in
+        // Kernel mode. Equality's target admission is the usual refusal.
+        use filament_exact::CheckedInvariantCause;
+        let numeric_source = matches!(
+            source_type,
+            ValueType::Integer
+                | ValueType::Int(_)
+                | ValueType::Rational(_)
+                | ValueType::Decimal(_)
+        );
+        let narrowing = numeric_source
+            && !filament_semantic_value::declaration::admits_equality_conversion(
+                source_type,
+                target_type,
+                units,
+            );
+        match (&stop, target_type) {
+            (
+                Stop::Refused(Refusal::CheckedInvariant {
+                    cause:
+                        CheckedInvariantCause::EqualityOperandTargetNotAdmitted
+                        | CheckedInvariantCause::EqualityConversionShapeMismatch,
+                }),
+                ValueType::Int(target),
+            ) if narrowing => Stop::Refused(Refusal::IntegerOutOfDomain {
+                target: Box::new(target.clone()),
+            }),
+            (
+                Stop::Refused(Refusal::CheckedInvariant {
+                    cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
+                }),
+                ValueType::Rational(target),
+            ) if narrowing => Stop::Refused(Refusal::RationalOutOfDomain {
+                target: Box::new(target.clone()),
+            }),
+            (
+                Stop::Refused(Refusal::CheckedInvariant {
+                    cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
+                }),
+                ValueType::Decimal(target),
+            ) if narrowing => Stop::Refused(Refusal::DecimalOutOfDomain {
+                target: Box::new(target.clone()),
+            }),
+            _ => stop,
+        }
+    })
+}
+
 #[cfg(kani)]
 mod agreement;
+
+/// A witnessed or literal integer outside its declared range still
+/// compares by value. Apply the same operator as the checked Plan path.
+#[implements("FSpec-FR-149-AC-1")]
+fn direct_integer_equality(operator: EqualityOperator, left: &Integer, right: &Integer) -> bool {
+    operator.apply_to_equality(left == right)
+}
 
 /// A decided left operand skips the right expression. Otherwise its value
 /// is the right expression's result, including any stop.
@@ -5249,7 +5314,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                             || outside_declared_range(*left_node, &left)
                             || outside_declared_range(*right_node, &right) =>
                     {
-                        (l == r) == (*operator == EqualityOperator::Equal)
+                        direct_integer_equality(*operator, l, r)
                     }
                     _ => outcome_into_stop(checked.evaluate(
                         self.world.types(),
@@ -6011,54 +6076,8 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
             &value,
             &self.units,
             self.meter,
-        )
-        .map_err(|stop| {
-            // Standalone narrowing can meet an unproved obligation in
-            // Kernel mode. Equality's target admission is the usual refusal.
-            use filament_exact::CheckedInvariantCause;
-            let numeric_source = matches!(
-                source_type,
-                ValueType::Integer
-                    | ValueType::Int(_)
-                    | ValueType::Rational(_)
-                    | ValueType::Decimal(_)
-            );
-            let narrowing = numeric_source
-                && !filament_semantic_value::declaration::admits_equality_conversion(
-                    source_type,
-                    target_type,
-                    &self.units,
-                );
-            match (&stop, target_type) {
-                (
-                    Stop::Refused(Refusal::CheckedInvariant {
-                        cause:
-                            CheckedInvariantCause::EqualityOperandTargetNotAdmitted
-                            | CheckedInvariantCause::EqualityConversionShapeMismatch,
-                    }),
-                    ValueType::Int(target),
-                ) if narrowing => Stop::Refused(Refusal::IntegerOutOfDomain {
-                    target: Box::new(target.clone()),
-                }),
-                (
-                    Stop::Refused(Refusal::CheckedInvariant {
-                        cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-                    }),
-                    ValueType::Rational(target),
-                ) if narrowing => Stop::Refused(Refusal::RationalOutOfDomain {
-                    target: Box::new(target.clone()),
-                }),
-                (
-                    Stop::Refused(Refusal::CheckedInvariant {
-                        cause: CheckedInvariantCause::EqualityOperandTargetNotAdmitted,
-                    }),
-                    ValueType::Decimal(target),
-                ) if narrowing => Stop::Refused(Refusal::DecimalOutOfDomain {
-                    target: Box::new(target.clone()),
-                }),
-                _ => stop,
-            }
-        })?;
+        );
+        let converted = standalone_conversion(converted, source_type, target_type, &self.units)?;
         match (target_type, converted) {
             (ValueType::BoundedQuantity(bounded), Value::Quantity(quantity)) => {
                 let interval = bounded_result_interval(bounded)?;
