@@ -1208,14 +1208,20 @@ impl<'p> BarePackage<'p> {
         } else {
             BTreeMap::new()
         };
-        let projection_rows = match admission.0 {
-            Some(caller) => Some(crate::reader_protocol_projection::prepare_projection_rows(
-                self.exact_type_projections(),
-                graph,
-                caller,
-            )?),
-            None => None,
+        let local_projection_rows = match (walker.index.projection_rows(), admission.0) {
+            (Some(_), _) | (None, None) => None,
+            (None, Some(caller)) => Some(
+                crate::reader_protocol_projection::prepare_projection_rows(
+                    self.exact_type_projections(),
+                    graph,
+                    caller,
+                )?,
+            ),
         };
+        let projection_rows = walker
+            .index
+            .projection_rows()
+            .or(local_projection_rows.as_deref());
         let reader = TypeReader::new(
             package,
             identities,
@@ -1227,7 +1233,7 @@ impl<'p> BarePackage<'p> {
             admission.0,
             None,
         )
-        .with_projection_rows(projection_rows.as_deref());
+        .with_projection_rows(projection_rows);
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
             self.resolve_protocol_slot_using(descriptor, node, op, &reader, admission, checker)
         };

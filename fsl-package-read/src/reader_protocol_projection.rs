@@ -1585,6 +1585,49 @@ pub(crate) fn prepare_projection_rows<'a>(
     Ok(rows)
 }
 
+#[implements("FR-630-AC-13")]
+fn prepare_projection_rows_native<'a>(
+    projections: &'a ExactProjections,
+    graph: &WireGraph,
+    native: &dyn native_index::NativeLookup,
+) -> Result<Vec<ProjectionRow<'a>>, crate::input_preparation::InputPreparationFailure> {
+    use crate::input_preparation::InputPreparationFailure;
+    let count = projections.len();
+    let bytes = count
+        .checked_mul(std::mem::size_of::<ProjectionRow<'_>>())
+        .ok_or_else(|| {
+            native.overflow();
+            native
+                .take_failure()
+                .expect("native size overflow retains its stop")
+        })?;
+    let admitted = |result: Result<(), TypeError>| {
+        result.map_err(|_| {
+            native
+                .take_failure()
+                .expect("native projection index retains the original first failure")
+        })
+    };
+    admitted(native.storage(1, bytes))?;
+    let mut rows = Vec::new();
+    admitted(native.allocation(rows.try_reserve_exact(count)))?;
+    admitted(native.work(count))?;
+    for (id, projection) in projections.iter() {
+        let key = admitted(native.key(graph, id))?;
+        let (position, found) = projection_row_position(
+            &rows,
+            &key,
+            id,
+            |left, right| native.compare_keys(left, right),
+            |left, right| native.compare_ids(left, right),
+        )?;
+        let position = position + usize::from(found);
+        admitted(native.work(rows.len() - position))?;
+        rows.insert(position, (key, id, projection));
+    }
+    Ok(rows)
+}
+
 #[cfg(test)]
 mod ordered_lookup_tests {
     use super::projection_row_position;
@@ -1618,11 +1661,18 @@ mod ordered_lookup_tests {
         );
 
         let mut comparisons = 0;
-        assert_eq!(
-            projection_row_position(&rows, &3, 3, |_, _| {
+        let denied = projection_row_position(
+            &rows,
+            &3,
+            3,
+            |_, _| {
                 comparisons += 1;
                 Err::<std::cmp::Ordering, _>(())
-            }, |left, right| Ok::<_, ()>(left.cmp(&right))),
+            },
+            |left, right| Ok::<_, ()>(left.cmp(&right)),
+        );
+        assert_eq!(
+            denied,
             Err(()),
             "the first unpaid native comparison is preserved"
         );
@@ -1725,6 +1775,7 @@ pub struct WireIndex<'wire> {
     populations: Option<&'wire crate::bare::BarePackage<'wire>>,
     equality: std::borrow::Cow<'wire, EqualityDecisions>,
     projections: std::borrow::Cow<'wire, ExactProjections>,
+    projection_rows: Option<Vec<ProjectionRow<'wire>>>,
     admitted: &'wire CheckedPackageV2,
     nodes: BTreeMap<&'wire CheckedNodeId, &'wire CheckedSemanticNodeV2>,
     ids: std::collections::HashMap<NodeKey, &'wire CheckedNodeId>,
@@ -1817,7 +1868,12 @@ impl<'wire> WireIndex<'wire> {
         .map_err(native_index::diagnostic_failure)
     }
 
-    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-39")]
+    #[implements(
+        "FR-226-AC-13",
+        "FR-940-AC-67",
+        "FR-940-AC-39",
+        "FR-630-AC-13"
+    )]
     fn from_graph(
         equality: std::borrow::Cow<'wire, EqualityDecisions>,
         identities: std::borrow::Cow<'wire, filament_contract_model::SelectedExactIdentities>,
@@ -1833,6 +1889,12 @@ impl<'wire> WireIndex<'wire> {
         let native_ids = match native {
             Some(native) => native.entries(admitted, &graph)?,
             None => Vec::new(),
+        };
+        let projection_rows = match (native, &projections) {
+            (Some(native), std::borrow::Cow::Borrowed(projections)) => Some(
+                prepare_projection_rows_native(projections, &graph, native)?,
+            ),
+            _ => None,
         };
         if native.is_none() {
             for node in &admitted.resolved_graph().nodes {
@@ -1865,6 +1927,7 @@ impl<'wire> WireIndex<'wire> {
             populations: None,
             equality,
             projections,
+            projection_rows,
             admitted,
             nodes,
             ids,
@@ -2036,6 +2099,7 @@ impl<'wire> WireIndex<'wire> {
             None,
             native,
         )
+        .with_projection_rows(self.projection_rows.as_deref())
     }
 
     #[implements("FR-630-AC-13")]
@@ -2043,12 +2107,19 @@ impl<'wire> WireIndex<'wire> {
         &self,
         preparation: Option<&dyn preparation::caller::ReaderProvision>,
     ) -> Result<Option<Vec<ProjectionRow<'_>>>, BuildError> {
+        if self.projection_rows.is_some() {
+            return Ok(None);
+        }
         preparation
             .map(|caller| {
                 prepare_projection_rows(&self.projections, &self.graph, caller)
                     .map_err(BuildError::from)
             })
             .transpose()
+    }
+
+    pub(crate) fn projection_rows(&self) -> Option<&[ProjectionRow<'wire>]> {
+        self.projection_rows.as_deref()
     }
 
     #[implements("FR-940-AC-67", "FR-940-AC-39")]
@@ -3765,7 +3836,12 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 native as &dyn preparation::native_type::NativeTypeProvision
             }),
         )
-        .with_projection_rows(self.projection_rows.as_deref())
+        .with_projection_rows(
+            self.index
+                .projection_rows
+                .as_deref()
+                .or(self.projection_rows.as_deref()),
+        )
     }
 
     #[implements("FR-226-AC-13")]
