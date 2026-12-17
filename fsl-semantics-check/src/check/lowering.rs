@@ -5621,7 +5621,16 @@ impl<'a> Lowering<'a> {
             NodeKind::Index {
                 collection, index, ..
             } => (
-                Keyed::Application(Operator::Query, plain("filament.op.collection.index")),
+                Keyed::Application(
+                    Operator::Query,
+                    Operation {
+                        member: Some(Member::Element {
+                            declaration: self
+                                .type_node(node.at(*collection).value_type(), node.location())?,
+                        }),
+                        ..plain("filament.op.collection.index")
+                    },
+                ),
                 Operands::Two(collection, index),
             ),
             NodeKind::Ieee(operator, rounding, left, right) => {

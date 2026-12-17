@@ -1465,18 +1465,6 @@ macro_rules! float_composite_equality {
 /// by the corpus sweep only.
 const UNPRODUCED: &[Unproduced] = &[
     Unproduced {
-        id: "filament.op.collection.index",
-        keys: &["IR-1491"],
-        probe: Probe {
-            source: include_str!("../../cases/index-accepted.native"),
-            detect: Detect::Operation("filament.op.collection.index"),
-            expect: Expect::Refused {
-                stage: "admit",
-                cause: "OperationMemberMismatch",
-            },
-        },
-    },
-    Unproduced {
         id: "source-declared-object-navigation",
         keys: &["QSL-3047"],
         probe: Probe {
@@ -2294,13 +2282,13 @@ fn the_unproduced_list_shrinks_only_by_a_covering_case() {
 #[test]
 #[trace("TC-3218", "FR-350-AC-25")]
 fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
-    const OPERATION: &str = "filament.op.collection.index";
+    const FEATURE: &str = "source-declared-object-navigation";
     let published = published();
     let produced = produced();
     let failures = |list: &[Unproduced]| run_list(list, &published, &produced, false).failures;
 
     assert_eq!(failures(UNPRODUCED), []);
-    for removed in [OPERATION].iter().chain(FEATURES) {
+    for removed in [FEATURE].iter().chain(FEATURES) {
         assert_eq!(
             failures(&list_without(removed)),
             [ListFailure::Unlisted((*removed).to_owned())]
@@ -2317,9 +2305,9 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         );
     }
     assert_eq!(
-        failures(&list_rekeyed(OPERATION, &[])),
+        failures(&list_rekeyed(FEATURE, &[])),
         [ListFailure::BadKey {
-            id: OPERATION,
+            id: FEATURE,
             key: None
         }]
     );
@@ -2327,9 +2315,9 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         [&[""], &["IR-"], &["ir-1491"], &["cd0c8ef67e5d"]];
     for keys in malformed {
         assert_eq!(
-            failures(&list_rekeyed(OPERATION, keys)),
+            failures(&list_rekeyed(FEATURE, keys)),
             [ListFailure::BadKey {
-                id: OPERATION,
+                id: FEATURE,
                 key: Some(keys[0])
             }]
         );
@@ -2339,8 +2327,8 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         [ListFailure::Unknown("filament.op.conformance.nonexistent")]
     );
     assert_eq!(
-        failures(&list_with(listed(OPERATION))),
-        [ListFailure::Duplicate(OPERATION)]
+        failures(&list_with(listed(FEATURE))),
+        [ListFailure::Duplicate(FEATURE)]
     );
 }
 
@@ -2349,19 +2337,10 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
 #[test]
 #[trace("TC-3218", "FR-350-AC-25")]
 fn a_listed_entry_is_summarised_and_fails_only_full_qualification() {
-    let list = [
-        listed("filament.op.collection.index"),
-        listed("float-record-equality"),
-    ];
-    let published = BTreeSet::from([
-        "filament.op.collection.index".to_owned(),
-        "float-record-equality".to_owned(),
-    ]);
+    let list = [listed("float-record-equality")];
+    let published = BTreeSet::from(["float-record-equality".to_owned()]);
     let produced = BTreeSet::new();
-    let summary = [
-        "pending (IR-1491): catalog-source: filament.op.collection.index",
-        "pending (IR-1320, STD-654): catalog-source: float-record-equality",
-    ];
+    let summary = ["pending (IR-1320, STD-654): catalog-source: float-record-equality"];
 
     let default_run = run_list(&list, &published, &produced, false);
     assert_eq!(default_run.summary, summary);
@@ -2415,7 +2394,6 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
             .unwrap_or_else(|| panic!("{id} is listed"))
             .keys
     };
-    assert_eq!(keyed("filament.op.collection.index"), ["IR-1491"]);
     assert_eq!(keyed("source-declared-object-navigation"), ["QSL-3047"]);
 }
 
@@ -2424,8 +2402,8 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
 #[trace("FR-350-AC-25")]
 fn listed_keys_are_among_the_filed_set() {
     const FILED: &[&str] = &[
-        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053",
-        "QSL-3054", "QSL-4235", "STD-654",
+        "IR-1320", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053", "QSL-3054",
+        "QSL-4235", "STD-654",
     ];
     let outside: Vec<_> = UNPRODUCED
         .iter()
