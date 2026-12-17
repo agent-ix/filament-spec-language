@@ -2247,12 +2247,19 @@ impl Emitter<'_, '_, '_> {
         let pointer = self.module.target_config().pointer_type();
         let zero = self.builder.ins().iconst(types::I64, 0);
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
-        let parent_function = self
-            .return_function
-            .ok_or_else(|| fault("jit-return-function-present"))?;
+        let parent_function = match (self.return_function, self.identity_continuation) {
+            (Some(function), _) => function,
+            (None, Some(identity)) => {
+                let identity = self
+                    .module
+                    .declare_func_in_func(identity, self.builder.func);
+                self.builder.ins().func_addr(pointer, identity)
+            }
+            (None, None) => return Err(fault("jit-identity-continuation-present")),
+        };
         let parent_data = self
             .return_data
-            .ok_or_else(|| fault("jit-return-data-present"))?;
+            .unwrap_or_else(|| self.builder.ins().iconst(pointer, 0));
         let parent_function_bits = if pointer == types::I64 {
             parent_function
         } else {
@@ -4925,7 +4932,8 @@ impl Emitter<'_, '_, '_> {
                 let function_ref = self.module.declare_func_in_func(callee, self.builder.func);
                 if self.recursive_group.contains_key(function) {
                     let same_group = self.is_recursive_call(*function);
-                    if same_group && !tail_position {
+                    let same_group_tail = same_group && tail_position;
+                    if !same_group_tail {
                         return self.emit_suspended_recursive_call(
                             node,
                             callee,
@@ -4933,20 +4941,7 @@ impl Emitter<'_, '_, '_> {
                             result_ty,
                         );
                     }
-                    let same_group_tail = same_group && tail_position;
-                    let (return_function, return_data) = if same_group_tail {
-                        (self.return_function, self.return_data)
-                    } else {
-                        let identity = self
-                            .identity_continuation
-                            .ok_or_else(|| fault("jit-identity-continuation-present"))?;
-                        let identity_ref = self
-                            .module
-                            .declare_func_in_func(identity, self.builder.func);
-                        let function = self.builder.ins().func_addr(pointer, identity_ref);
-                        let data = self.builder.ins().iconst(pointer, 0);
-                        (Some(function), Some(data))
-                    };
+                    let (return_function, return_data) = (self.return_function, self.return_data);
                     let return_function =
                         return_function.ok_or_else(|| fault("jit-return-function-present"))?;
                     let return_data =

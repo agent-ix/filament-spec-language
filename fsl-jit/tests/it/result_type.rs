@@ -93,7 +93,10 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
             let expected = interpreted(&package, function, &arguments, UNLIMITED);
             let actual = jitted(&prepared, function, &arguments, UNLIMITED);
             assert_eq!(actual.result, expected.result, "{function}({depth})");
-            assert_eq!(actual.charges, expected.charges, "{function}({depth}) charges");
+            assert_eq!(
+                actual.charges, expected.charges,
+                "{function}({depth}) charges"
+            );
         }
     }
 }
