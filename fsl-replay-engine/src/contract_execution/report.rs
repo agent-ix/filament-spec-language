@@ -165,6 +165,15 @@ fn native_record<'r, 'p>(
             if simulation.is_some() {
                 return Err(ContractRefusal::Admission);
             }
+            let selected =
+                super::select_contract(package, &request.claim).map_err(selection_refusal)?;
+            if let Some(
+                reason
+                    @ fsl_replay_base::proof_result::claim_forms::ContractCheckUnsupported::NoContractLevelReading,
+            ) = super::refusal(&selected)
+            {
+                return issued_refusal(request, selected, reason);
+            }
             use filament_checked::model::capability::Capability;
             if package
                 .checker_record()
@@ -173,11 +182,6 @@ fn native_record<'r, 'p>(
                 .is_none()
             {
                 return Err(ContractRefusal::Admission);
-            }
-            let selected =
-                super::select_contract(package, &request.claim).map_err(selection_refusal)?;
-            if let Some(reason) = super::refusal(&selected) {
-                return issued_refusal(request, selected, reason);
             }
             let simulation_selected = matches!(
                 selected.target,
