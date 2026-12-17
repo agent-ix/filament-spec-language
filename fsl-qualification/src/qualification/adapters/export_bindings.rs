@@ -204,10 +204,10 @@ pub(super) fn execute(
 }
 
 #[implements("FR-350-AC-81")]
-fn project(
-    result: &Result<BoundItem, ExportRefusal>,
+fn project<'a>(
+    result: &'a Result<BoundItem, ExportRefusal>,
     requested_item: &filament_semantic_value::provenance::OccurrenceKey,
-) -> Result<Row<'_>, Failure> {
+) -> Result<Row<'a>, Failure> {
     match result {
         Ok(bound) => Ok(Row::Bound {
             item: OccurrenceWire::of(&bound.item),
