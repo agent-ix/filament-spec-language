@@ -133,7 +133,7 @@ fn value_views_parse_recursive_member_maps_and_results() {
             type Config::ConfigVersion to "store::Version" {
                 metadata to "meta" means Config::Metadata { member to "details"; 0 to "first"; };
             };
-            operation Config::ConfigVersion::attemptUpdate to "update" receiver "self" (n to "count" means Integer) result means Boolean;;
+            operation Config::ConfigVersion::attemptUpdate to "update" receiver "self" (n to "count" means Integer) result means Boolean;
         }"#,
     );
     let form = sole_abstraction(&unit);

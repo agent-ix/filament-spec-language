@@ -185,6 +185,82 @@ fn original_effective_identity_reaches_native_requests() {
     );
 }
 
+/// FSpec FR-450-AC-8: the public compile command's result-view hint is usable
+/// verbatim; it refuses the omission and accepts the same source with that
+/// correction inserted.
+#[test]
+#[trace("FSpec-FR-450-AC-8")]
+fn result_view_hint_is_accepted_by_the_public_check_command() {
+    const MODEL: &str = "language \"ix:native\" edition \"1-draft\";\n\
+        domain \"example/result-view\";\n\
+        object Item identity (id) {\n\
+          id: Int[0, 9];\n\
+          operation label(): Int[0, 9];\n\
+        }\n\
+        population items: Item;\n";
+    let program = |result: &str| {
+        format!(
+            "language \"ix:native\" edition \"1-draft\";\n\
+             profile P = \"filament.model.complete/v1\";\n\
+             model M = \"example/result-view\";\n\
+             abstraction Link using P {{\n\
+               type M::Item to \"Item\" {{ id to \"id\" means Int[0, 9]; }};\n\
+               operation M::Item::label to \"label\" receiver \"self\" (){result};\n\
+             }}\n"
+        )
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let model_source = fsl_cst::diagnostic::read_source(
+        SourceIdentity::new("agent-ix", "test:model.fsl"),
+        "model.fsl",
+        MODEL.as_bytes(),
+        fsl_cst::SyntaxLimits::default().source_bytes,
+    )
+    .unwrap();
+    let packages =
+        fsl_model_intake::package_input_from_sources([("example/result-view", &model_source)])
+            .unwrap();
+    let model_path = directory.path().join("model.json");
+    std::fs::write(
+        &model_path,
+        package_document_bytes(&packages, "example/result-view"),
+    )
+    .unwrap();
+    let inputs = CheckInputs {
+        models: vec![("example/result-view".to_owned(), model_path)],
+        ..CheckInputs::default()
+    };
+    let missing_program = program("");
+    let program_path = directory.path().join("program.fsl");
+    std::fs::write(&program_path, missing_program).unwrap();
+    let refused = command::check_outcome(&program_path, &inputs);
+    let refusal: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(refused.document()).unwrap(),
+    )
+    .unwrap();
+    let diagnostic = &refusal["diagnostics"][0];
+    assert_eq!(diagnostic["code"], "invalid_model_binding", "{refusal}");
+    assert_eq!(
+        diagnostic["cause"],
+        "unpreserved-model-meaning",
+        "{refusal}"
+    );
+    let hint = diagnostic["message"]
+        .as_str()
+        .expect("the refusal has a user-facing hint");
+    let exact = "result means Int[0, 9]";
+    assert!(hint.contains(exact), "{hint}");
+
+    let corrected_program = program(&format!(" {exact}"));
+    std::fs::write(&program_path, corrected_program).unwrap();
+    let accepted = command::check_outcome(&program_path, &inputs);
+    let accepted: Value = serde_json::from_slice(
+        &fsl_command::outcome_format::outcome_document_bytes(accepted.document()).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(accepted["diagnostics"], json!([]), "{accepted}");
+}
+
 const SYSTEMS_MODEL: &str = r#"language "ix:native" edition "1-draft";
 domain "test/plant";
 object Sys { }

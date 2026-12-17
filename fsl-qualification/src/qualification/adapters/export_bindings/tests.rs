@@ -259,7 +259,7 @@ fn config_fixture(full: bool) -> Fixture {
 fn updated_fixture(full: bool) -> Fixture {
     let extra = if full {
         r#"population M::configs to "store::history";
-        operation M::ConfigVersion::attemptUpdate to "store::Version::update" receiver "store" (n to "count" means Integer, m to "limit" means Integer) result means M::Metadata { member to "rust_member"; other to "other"; };;"#
+        operation M::ConfigVersion::attemptUpdate to "store::Version::update" receiver "store" (n to "count" means Integer, m to "limit" means Integer) result means M::Metadata { member to "rust_member"; other to "other"; };"#
     } else {
         ""
     };
