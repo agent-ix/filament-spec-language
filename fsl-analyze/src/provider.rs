@@ -465,8 +465,10 @@ impl WorkPackage<'_> {
 pub struct ProviderRequest<'r> {
     induction: induction::Bindings,
     package: PackageBytes<'r>,
+    checked_package: Option<&'r fsl_package::CheckedPackageV2>,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
+    bound_items: Option<Vec<Result<ProviderBoundItem, fsl_package::ExportRefusal>>>,
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
     limits: ProviderLimits,
@@ -480,6 +482,14 @@ pub struct ProviderRequest<'r> {
 }
 
 impl<'r> ProviderRequest<'r> {
+    /// The checked package v2 admitted for this request, when this route
+    /// retains its reader result. This is the exact value the request's bytes
+    /// came from, not a second read of [`Self::package`].
+    #[implements("FR-940-AC-28")]
+    pub fn checked_package(&self) -> Option<&'r fsl_package::CheckedPackageV2> {
+        self.checked_package
+    }
+
     /// The package's dependency closure by identity with each package's v2
     /// bytes, empty when it imports nothing.
     pub fn dependencies(&self) -> &[fsl_replay::HybridProcessDependency] {
@@ -502,6 +512,18 @@ impl<'r> ProviderRequest<'r> {
     /// The claim target of each item, in [`Self::items`] order.
     pub fn targets(&self) -> &[ProviderTarget<'r>] {
         &self.targets
+    }
+
+    /// The FR-307 binding result for the item at this request position.
+    /// Invariant items carry their ordered operation links instead of a
+    /// direct binding list. `None` means this request route has no retained
+    /// result for the position.
+    #[implements("FR-307-AC-7", "FR-940-AC-28")]
+    pub fn bound_item(
+        &self,
+        position: usize,
+    ) -> Option<Result<&ProviderBoundItem, &fsl_package::ExportRefusal>> {
+        self.bound_items.as_ref()?.get(position).map(Result::as_ref)
     }
 
     /// The registry snapshot the items were negotiated against: every
@@ -531,6 +553,88 @@ impl<'r> ProviderRequest<'r> {
     pub fn deadline_ms(&self) -> u64 {
         self.limits.deadline_ms
     }
+}
+
+/// The admitted FR-307 binding value exposed beside one provider request item.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ProviderBoundItem {
+    /// The ordinary FR-307 result for a value, clause, frame, or other item.
+    Bound(fsl_package::BoundItem),
+    /// The FR-307 operation links for one invariant, in checked census order.
+    InvariantOperations(Vec<fsl_package::InvariantOperationBinding>),
+}
+
+#[implements("FR-307-AC-7", "FR-940-AC-28")]
+fn source_bound_items<'p>(
+    source: &fsl_package::CheckedPackage,
+    admitted: &'p fsl_package::CheckedPackageV2,
+    targets: &[ProviderTarget<'_>],
+    operation_work_limit: u64,
+) -> Vec<Result<ProviderBoundItem, fsl_package::ExportRefusal>> {
+    use filament_contract_model::{CheckedModelOperations, CheckedNodeId};
+    use fsl_replay::contract_check::ContractSubject;
+
+    let mut operation_censuses: Vec<(
+        CheckedNodeId,
+        Result<CheckedModelOperations<'p>, filament_contract_model::CheckedOperationReadError>,
+    )> = Vec::new();
+
+    targets
+        .iter()
+        .map(|target| {
+            let claim = target.claim();
+            let invariant_context = match target {
+                ProviderTarget::Contract(claim) => match claim.subject() {
+                    ContractSubject::Invariant { context, .. } => Some(context),
+                    _ => None,
+                },
+                ProviderTarget::Composition(_) | ProviderTarget::Value(_) => None,
+            };
+
+            if let Some(context) = invariant_context {
+                let source_context = source
+                    .checker_record()
+                    .checked()
+                    .object_nodes()
+                    .get(context)
+                    .ok_or_else(|| fsl_package::ExportRefusal::ForeignOperation {
+                        item: claim.clone(),
+                        operation: "invariant context".to_owned(),
+                    })?;
+                let context_id = fsl_package_base::wire_id::structural_id(source_context);
+                let census_index = operation_censuses
+                    .iter()
+                    .position(|(existing, _)| existing == &context_id)
+                    .unwrap_or_else(|| {
+                        operation_censuses.push((
+                            context_id.clone(),
+                            admitted.model_operations(&context_id, operation_work_limit),
+                        ));
+                        operation_censuses.len() - 1
+                    });
+                let operations =
+                    operation_censuses[census_index]
+                        .1
+                        .as_ref()
+                        .map_err(|refusal| {
+                            fsl_package::ExportRefusal::OperationCensus(refusal.clone())
+                        })?;
+                fsl_package::export_invariant_operation_bindings(
+                    source,
+                    claim,
+                    &context_id,
+                    operations,
+                )
+                .map(ProviderBoundItem::InvariantOperations)
+            } else {
+                let mut exported = fsl_package::export_bindings(source, &[claim.clone()]);
+                exported
+                    .pop()
+                    .expect("one requested claim yields one FR-307 result")
+                    .map(ProviderBoundItem::Bound)
+            }
+        })
+        .collect()
 }
 
 /// Why an FR-1065 scalar selection could not be derived from one provider request.
@@ -2909,13 +3013,25 @@ pub(crate) fn settle_items(
             }
             continue;
         };
+        let checked_package = source_read.as_ref().map(fsl_package::BarePackage::package);
+        let bound_items = match (package, checked_package) {
+            (WorkPackage::Checked(source), Some(admitted)) => Some(source_bound_items(
+                source,
+                admitted,
+                &targets,
+                first.read.work,
+            )),
+            (WorkPackage::Checked(_), None) | (WorkPackage::Admitted(_), _) => None,
+        };
         let request = ProviderRequest {
             induction: induction::bindings(&targets, &indices, package, source_read.as_ref()),
             dependencies,
             graph,
             package: bytes,
+            checked_package,
             items: routed,
             targets,
+            bound_items,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits: engines.options().provider_limits,

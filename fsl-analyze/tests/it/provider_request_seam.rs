@@ -31,6 +31,17 @@ struct CompleteRequest {
 /// The FR-331 members of `request`: the admitted package bytes, the routed
 /// items' request indexes, the negotiated manifest entry and the deadline.
 fn complete(request: &fsl_analyze::provider::ProviderRequest<'_>) -> Option<CompleteRequest> {
+    let checked_package = request.checked_package()?;
+    let Some(Ok(fsl_analyze::provider::ProviderBoundItem::Bound(bound_item))) =
+        request.bound_item(0)
+    else {
+        return None;
+    };
+    if bound_item.item != request.targets().first()?.claim().clone()
+        || checked_package.name() != request.package().name()
+    {
+        return None;
+    }
     Some(CompleteRequest {
         package: request.package().bytes().to_vec(),
         request_indexes: request

@@ -389,6 +389,23 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
         assert!(claim.bound());
         assert_eq!(claim.claim(), item.occurrence());
         assert_eq!(item.index(), RequestIndex::new(0));
+        if matches!(
+            claim.subject(),
+            fsl_replay::contract_check::ContractSubject::Invariant { .. }
+        ) && request.checked_package().is_some()
+        {
+            let bound = request
+                .bound_item(0)
+                .expect("the source request retains the FR-307 result")
+                .expect("the bound invariant's model operations export");
+            let fsl_analyze::provider::ProviderBoundItem::InvariantOperations(links) = bound else {
+                panic!("invariants expose their ordered FR-307 operation links");
+            };
+            assert!(!links.is_empty(), "the fixture context has an operation");
+            assert!(links
+                .iter()
+                .all(|link| link.bound.item == item.occurrence().clone()));
+        }
         let backend = request.backend().as_str();
         let (result, counterexamples) = match &self.result {
             LinkedContractResult::Refuted(body) => (
