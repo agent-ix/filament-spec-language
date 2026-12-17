@@ -2347,8 +2347,7 @@ impl Emitter<'_, '_, '_> {
                 result_ty
             } else {
                 match type_of(node.at(child).value_type()) {
-                    Some(Ty::Boolean) => Ty::Boolean,
-                    Some(Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
+                    Some(ty) => ty,
                     None => return Err(self.unsupported(node.at(child))),
                 }
             };
@@ -2539,8 +2538,7 @@ impl Emitter<'_, '_, '_> {
                 call_result_ty
             } else {
                 match type_of(node.at(child).value_type()) {
-                    Some(Ty::Boolean) => Ty::Boolean,
-                    Some(Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
+                    Some(ty) => ty,
                     None => return Err(self.unsupported(node.at(child))),
                 }
             };
