@@ -2240,10 +2240,7 @@ fn recording_protocol_witness_wire<M: MemoryModel, W>(
             retention,
             initialized_bytes: bytes,
         } => match retention {
-            filament_exact::ValueRetention::Temporary => scope.work(
-                u64::try_from(bytes)
-                    .map_err(|_| P::Fault("recording witness path work bound overflowed"))?,
-            ),
+            filament_exact::ValueRetention::Temporary => scope.work(bytes),
             filament_exact::ValueRetention::Kept => scope.admit(bytes),
         },
         filament_exact::ValueFundingRequest::InitializeInteger {
