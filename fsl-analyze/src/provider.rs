@@ -526,17 +526,6 @@ impl<'r> ProviderRequest<'r> {
         self.bound_items.as_ref()?.get(position).map(Result::as_ref)
     }
 
-    /// The existing FR-485 contract selection for the item at this request
-    /// position. Value and composition items have no contract selection.
-    /// This is the claim selected while the request was built, not a new
-    /// selection from the serialized package bytes.
-    pub fn contract(&self, position: usize) -> Option<&fsl_replay::contract_check::ContractClaim> {
-        match self.targets.get(position)? {
-            ProviderTarget::Contract(claim) => Some(claim),
-            ProviderTarget::Composition(_) | ProviderTarget::Value(_) => None,
-        }
-    }
-
     /// The registry snapshot the items were negotiated against: every
     /// registered backend's descriptor, linked and external (FR-331
     /// `manifest`). [`Self::descriptor`] is one of them.
