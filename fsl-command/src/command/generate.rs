@@ -2700,7 +2700,8 @@ impl GenerateClaimContext {
             });
         }
         let values = fsl_analyze::provider::contract_entry_values(
-            facts.contract,
+            facts.contract.claim(),
+            facts.contract.subject(),
             &input.input(),
             package,
             graph,

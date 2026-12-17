@@ -3331,7 +3331,8 @@ fn entry_values_for_selection(
 /// admitted item, model input, package graph, and dependency closure.
 #[implements("FR-940-AC-28")]
 pub fn contract_entry_values(
-    claim: &fsl_replay::contract_check::ContractClaim,
+    selected: &OccurrenceKey,
+    subject: &fsl_replay::contract_check::ContractSubject,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     package: &filament_contract_model::CheckedPackageV2,
     graph: &WireGraph,
@@ -3347,15 +3348,14 @@ pub fn contract_entry_values(
                     "occurrence": {"role": role, "ordinal": ordinal}}))
     };
     let mut values = Vec::new();
-    let selected = claim.claim();
     let clause = input
         .state_clauses
         .iter()
         .find(|entry| &entry.identity == selected.node() && &entry.claim == selected.origin());
-    if let ContractSubject::Invariant { context, .. } = claim.subject() {
+    if let ContractSubject::Invariant { context, .. } = subject {
         values.extend(entry_values(package, graph, context, dependencies)?);
     }
-    let operation = match claim.subject() {
+    let operation = match subject {
         ContractSubject::Postcondition { operation, .. } => Some(operation),
         ContractSubject::Precondition { .. } | ContractSubject::Frame => {
             clause.and_then(|entry| entry.operation.as_ref())
@@ -3419,7 +3419,6 @@ fn linked_proof_scope(
     selection: &ProviderSelection<'_>,
     source: Option<&filament_contract_model::CheckedPackageV2>,
     graph: &WireGraph,
-    dependencies: &[fsl_replay::HybridProcessDependency],
     backend: &BackendId,
     entry_values: &[EntryValue],
 ) -> Option<Vec<JsonValue>> {
@@ -3990,7 +3989,6 @@ fn linked_result_answers(
                     selections[position],
                     source,
                     &request.graph,
-                    request.dependencies(),
                     backend,
                     entry_values,
                 ) else {
