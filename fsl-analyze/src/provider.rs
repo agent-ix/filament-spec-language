@@ -421,13 +421,17 @@ impl<'r> PackageBytes<'r> {
 /// FR-940), with its dependency closure: all a provider request is built from
 /// when no checked package exists.
 #[derive(Debug)]
-pub(crate) struct AdmittedProviderPackage {
+pub(crate) struct AdmittedProviderPackage<'a> {
     /// The package name its bytes declare.
     pub(crate) name: String,
     /// The admitted v2 bytes.
     pub(crate) bytes: Vec<u8>,
     /// The dependency closure by identity, each after its own dependencies.
     pub(crate) dependencies: Vec<fsl_replay::HybridProcessDependency>,
+    /// The checked package retained by package preparation. Provider scope
+    /// construction must use this admission context rather than reconstructing
+    /// declarations from emitted package bytes.
+    pub(crate) checked: &'a filament_contract_model::CheckedPackageV2,
 }
 
 /// The package a provider item's request is built from.
@@ -437,7 +441,7 @@ enum WorkPackage<'a> {
     /// admitted back when the request is built.
     Checked(&'a CheckedPackage),
     /// The admitted bytes of the package route.
-    Admitted(std::sync::Arc<AdmittedProviderPackage>),
+    Admitted(std::sync::Arc<AdmittedProviderPackage<'a>>),
 }
 
 impl WorkPackage<'_> {
@@ -2433,7 +2437,7 @@ pub(crate) fn provider_item_over<'a>(
 pub(crate) fn package_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
     input: PackageProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -2460,7 +2464,7 @@ pub(crate) fn package_provider_item<'a>(
 pub(crate) fn package_composition_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
     input: PackageCompositionProviderInput<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_provider(
@@ -2556,7 +2560,7 @@ pub(crate) fn contract_provider_item_over<'a>(
 pub(crate) fn package_contract_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
-    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    admitted: std::sync::Arc<AdmittedProviderPackage<'a>>,
     (routed, emit, read): (
         Option<RequirementItem>,
         EmitLimits,
@@ -2931,7 +2935,12 @@ pub(crate) fn settle_items(
                     &request,
                     engine.id(),
                     &selections,
-                    source_read.as_ref().map(fsl_package::BarePackage::package),
+                    match package {
+                        WorkPackage::Admitted(admitted) => Some(admitted.checked),
+                        WorkPackage::Checked(_) => {
+                            source_read.as_ref().map(fsl_package::BarePackage::package)
+                        }
+                    },
                 )
             }
         };
@@ -3071,10 +3080,9 @@ fn linked_proof_scope(
     selection: &ProviderSelection<'_>,
     source: Option<&filament_contract_model::CheckedPackageV2>,
     graph: &WireGraph,
-    dependencies: &[fsl_replay::HybridProcessDependency],
+    dependency_graphs: &BTreeMap<&str, (JsonValue, WireGraph)>,
     backend: &BackendId,
 ) -> Option<Vec<JsonValue>> {
-    use filament_checked::model::observation::Observation;
     use filament_contract_model::{CheckedTerm, StateClauseKind};
     use fsl_replay::contract_check::ContractSubject;
     use serde_json::json;
@@ -3083,143 +3091,66 @@ fn linked_proof_scope(
         Some(json!({"node": node_wire(graph, node).ok()?,
                     "occurrence": {"role": role, "ordinal": ordinal}}))
     };
+    let package = match selection {
+        ProviderSelection::Value(Ok(_)) => source?,
+        ProviderSelection::Contract(Ok(request), _) => {
+            request.subject.admitted_package().or(source)?
+        }
+        _ => return Some(Vec::new()),
+    };
+    let values = entry_values(selection, package, graph, dependency_graphs)?;
     let mut ranges = Vec::new();
     let mut premises = Vec::new();
     match selection {
-        ProviderSelection::Value(Ok(target)) => {
-            let values = target
-                .parameters()
-                .iter()
-                .enumerate()
-                .map(|(index, parameter)| {
-                    Some(EntryValue {
-                        slot: EntryValueSlot::Parameter {
-                            name: format!("parameter:{index}"),
-                            locus: locus(&parameter.node(), "expression", 0)?,
-                        },
-                        members: Vec::new(),
-                        domain: parameter_domain(parameter.domain()),
-                        read: true,
-                    })
-                })
-                .collect::<Option<Vec<_>>>()?;
+        ProviderSelection::Value(Ok(_)) => {
             for value in &values {
                 if let Some(scope_entry) = value.effective_range() {
                     ranges.push(scope_entry);
                 }
             }
         }
-        ProviderSelection::Contract(Ok(request), _) if request.claim.bound() => {
-            let input = &request.subject.input;
+        ProviderSelection::Contract(Ok(request), _) => {
             let claim = request.claim.claim();
-            let clause = input
-                .state_clauses
-                .iter()
-                .find(|entry| &entry.identity == claim.node() && &entry.claim == claim.origin());
-            if let ContractSubject::Invariant { context, .. } = request.claim.subject() {
+            ranges.extend(values.iter().filter_map(EntryValue::effective_range));
+            if backend.as_str() == "kani"
+                && !matches!(
+                    request.claim.subject(),
+                    ContractSubject::Precondition { .. }
+                )
+            {
                 let package = request.subject.admitted_package().or(source)?;
-                let values = entry_values(package, graph, context, dependencies)?;
-                ranges.extend(values.iter().filter_map(EntryValue::effective_range));
-            }
-            let operation = match request.claim.subject() {
-                ContractSubject::Postcondition { operation, .. } => Some(operation),
-                ContractSubject::Precondition { .. } | ContractSubject::Frame => {
-                    clause.and_then(|entry| entry.operation.as_ref())
-                }
-                _ => None,
-            };
-            if let (Some((declaring, name)), Some(clause)) = (operation, clause) {
-                let operation = input
-                    .operations
-                    .declared_by(declaring.clone())
-                    .iter()
-                    .find(|operation| operation.name() == name)?;
-                let parameters = operation.parameters();
-                let package = request.subject.admitted_package().or(source)?;
-                let mut values = entry_values(package, graph, declaring, dependencies)?;
-                let has_ranges = values.iter().any(|value| value.effective_range().is_some())
-                    || parameters.iter().any(|(_, ty)| {
-                        matches!(
-                            ty,
-                            filament_exact::ValueType::Int(_)
-                                | filament_exact::ValueType::Composite(_)
-                        )
-                    });
-                let uses_preconditions = backend.as_str() == "kani";
-                if has_ranges || uses_preconditions {
+                let anchor = if matches!(request.claim.subject(), ContractSubject::Frame) {
+                    graph.wire_id(claim.node()).ok()?
+                } else {
                     let id = graph.wire_id(claim.node()).ok()?;
                     let CheckedTerm::Application { arguments, .. } = package.term(&id)? else {
                         return None;
                     };
-                    let [CheckedTerm::Aggregate { members, .. }, CheckedTerm::Reference { target: anchor }, ..] =
-                        arguments.as_slice()
-                    else {
+                    let Some(CheckedTerm::Reference { target }) = arguments.get(1) else {
                         return None;
                     };
-                    // Clause entry binders follow self and, on a result-bearing postcondition,
-                    // the result binder. The latter is an exit value and contributes no range.
-                    let offset = 1 + usize::from(
-                        clause.observation == Observation::Post && operation.result().is_some(),
-                    );
-                    for (slot, (_, ty)) in parameters.iter().enumerate() {
-                        let CheckedTerm::Reference { target } = members.get(offset + slot)? else {
-                            return None;
-                        };
-                        let node = graph.key(target).ok()?;
-                        let parameter_locus = locus(&node, "expression", 0)?;
-                        values.push(EntryValue {
-                            slot: EntryValueSlot::Parameter {
-                                name: parameters[slot].0.clone(),
-                                locus: parameter_locus.clone(),
-                            },
-                            members: Vec::new(),
-                            domain: value_type_domain(ty, graph),
-                            read: true,
-                        });
-                        match ty {
-                            filament_exact::ValueType::Composite(record) => {
-                                let record = graph.wire_id(record).ok()?;
-                                let root_locus = locus(&node, "expression", 0)?;
-                                let mut path = Vec::new();
-                                append_record_integer_values(
-                                    package,
-                                    &parameters[slot].0,
-                                    &root_locus,
-                                    &record,
-                                    &mut path,
-                                    &mut BTreeSet::new(),
-                                    &mut values,
-                                )?;
-                            }
-                            _ => {}
-                        }
+                    target.clone()
+                };
+                for node in &package.resolved_graph().nodes {
+                    let Some(CheckedTerm::Application {
+                        operation,
+                        arguments,
+                        ..
+                    }) = package.term(&node.node_id)
+                    else {
+                        continue;
+                    };
+                    if operation.state_clause_kind().ok().flatten()
+                        != Some(StateClauseKind::Precondition)
+                        || !matches!(arguments.get(1), Some(CheckedTerm::Reference { target }) if target == &anchor)
+                    {
+                        continue;
                     }
-                    ranges.extend(values.iter().filter_map(EntryValue::effective_range));
-                    if uses_preconditions {
-                        // The verifier assumes checked siblings on this exact anchor,
-                        // including requires clauses carried by a selected model.
-                        for node in &package.resolved_graph().nodes {
-                            let Some(CheckedTerm::Application {
-                                operation,
-                                arguments,
-                                ..
-                            }) = package.term(&node.node_id)
-                            else {
-                                continue;
-                            };
-                            if operation.state_clause_kind().ok().flatten()
-                                != Some(StateClauseKind::Precondition)
-                                || !matches!(arguments.get(1), Some(CheckedTerm::Reference { target }) if target == anchor)
-                            {
-                                continue;
-                            }
-                            let node_key = graph.key(&node.node_id).ok()?;
-                            for occurrence in &node.occurrences {
-                                if occurrence.role.as_wire() == "claim" {
-                                    premises.push(json!({"kind": "authored-precondition", "locus":
-                                        locus(&node_key, occurrence.role.as_wire(), occurrence.ordinal)?}));
-                                }
-                            }
+                    let node_key = graph.key(&node.node_id).ok()?;
+                    for occurrence in &node.occurrences {
+                        if occurrence.role.as_wire() == "claim" {
+                            premises.push(json!({"kind": "authored-precondition", "locus":
+                                locus(&node_key, occurrence.role.as_wire(), occurrence.ordinal)?}));
                         }
                     }
                 }
@@ -3268,56 +3199,375 @@ fn parameter_domain(domain: &fsl_replay::value_check::ParameterDomain) -> EntryV
 /// redefined fields preserve the selected declaration rather than the
 /// operation's context type.
 fn entry_values(
+    selection: &ProviderSelection<'_>,
     package: &filament_contract_model::CheckedPackageV2,
     graph: &WireGraph,
-    context: &filament_exact::EffectiveId,
-    dependencies: &[fsl_replay::HybridProcessDependency],
+    dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
 ) -> Option<Vec<EntryValue>> {
-    use filament_contract_model::{CheckedModelFieldsError, CheckedNodeOwner};
+    use filament_contract_model::{CheckedModelFieldsError, CheckedNodeOwner, CheckedTerm};
+    use fsl_replay::contract_check::ContractSubject;
 
-    let declaring = context.owner_chain().last()?;
-    let context = package
-        .resolved_graph()
-        .nodes
+    if let ProviderSelection::Value(Ok(target)) = selection {
+        let claim = graph.wire_id(target.claim().node()).ok()?;
+        let mut read_parameters = BTreeSet::new();
+        let mut read_fields = BTreeSet::new();
+        collect_entry_reads(
+            package,
+            &claim,
+            &mut BTreeSet::new(),
+            &mut read_parameters,
+            &mut read_fields,
+        )?;
+        return target
+            .parameters()
+            .iter()
+            .map(|parameter| {
+                let node = graph.wire_id(&parameter.node()).ok()?;
+                let declaration = package.parameter_declaration(&node).ok()?;
+                let locus = parameter_locus(package, graph, &node, declaration.name.as_ref())?;
+                Some(EntryValue {
+                    slot: EntryValueSlot::Parameter {
+                        name: declaration.name.to_string(),
+                        locus,
+                    },
+                    members: Vec::new(),
+                    domain: parameter_domain(parameter.domain()),
+                    read: true,
+                })
+            })
+            .collect();
+    }
+
+    let ProviderSelection::Contract(Ok(request), _) = selection else {
+        return Some(Vec::new());
+    };
+    let input = &request.subject.input;
+    let claim = request.claim.claim();
+    let selected_clause = input
+        .state_clauses
         .iter()
-        .find(|node| {
-            matches!(
-                node.owner.as_ref(),
-                Some(CheckedNodeOwner::Model { identity, node: declaring_node })
-                    if identity.as_ref() == declaring.package()
-                        && declaring_node.as_ref() == declaring.node()
-            )
-        })?
-        .node_id
-        .clone();
-    let fields = match package.model_object_fields(&context) {
+        .find(|entry| &entry.identity == claim.node() && &entry.claim == claim.origin());
+    let frame_clause = if matches!(request.claim.subject(), ContractSubject::Frame) {
+        frame_operation_clause(request, package, graph)
+    } else {
+        None
+    };
+    let clause = selected_clause.or(frame_clause);
+    let context = match request.claim.subject() {
+        ContractSubject::Invariant { context, .. }
+        | ContractSubject::Precondition { context, .. }
+        | ContractSubject::Postcondition { context, .. } => context,
+        ContractSubject::Frame => &clause?.context,
+        _ => return Some(Vec::new()),
+    };
+
+    let context_id = context_node_id(package, context)?;
+    let mut read_parameters = BTreeSet::new();
+    let mut read_fields = BTreeSet::new();
+    if let Some(clause) = clause {
+        let clause_id = graph.wire_id(&clause.identity).ok()?;
+        let Some(CheckedTerm::Application { arguments, .. }) = package.term(&clause_id) else {
+            return None;
+        };
+        let predicate = arguments.get(2)?;
+        collect_term_entry_reads(
+            package,
+            predicate,
+            &mut BTreeSet::new(),
+            &mut read_parameters,
+            &mut read_fields,
+        )?;
+    }
+    let fields = match package.model_object_fields(&context_id) {
         Ok(fields) => fields,
         Err(CheckedModelFieldsError::NotModelObjectType) => return Some(Vec::new()),
         Err(_) => return None,
     };
-    let mut values = Vec::new();
-    for field in fields.fields() {
-        let member_type = field.member_type()?;
-        let locus = checked_declaration_locus(
-            package,
-            graph,
-            field.declaring_node_id(),
-            &[],
-            dependencies,
-        )?;
-        values.push(EntryValue {
-            slot: EntryValueSlot::Field {
-                name: field.name().to_owned(),
-                locus,
-            },
-            members: Vec::new(),
-            domain: checked_member_domain(member_type, graph)?,
-            // Field entries are retained whether the current clause reads
-            // them or not; the consumer uses this bit to form its read scope.
-            read: true,
-        });
+    let mut values: Vec<EntryValue> = fields
+        .fields()
+        .iter()
+        .map(|field| {
+            let member_type = field.member_type()?;
+            let locus = checked_declaration_locus(
+                package,
+                graph,
+                field.declaring_node_id(),
+                &[field.name().to_owned()],
+                dependencies,
+            )?;
+            let domain = checked_member_domain(member_type, graph)?;
+            Some(EntryValue {
+                slot: EntryValueSlot::Field {
+                    name: field.name().to_owned(),
+                    locus,
+                },
+                members: vec![field.name().to_owned()],
+                domain,
+                read: matches!(
+                    request.claim.subject(),
+                    ContractSubject::Precondition { .. }
+                        | ContractSubject::Postcondition { .. }
+                        | ContractSubject::Frame
+                ) || matches!(
+                    request.claim.subject(),
+                    ContractSubject::Frame | ContractSubject::Invariant { .. }
+                ) || read_fields
+                    .contains(&(field.declaring_node_id().clone(), field.name().to_owned())),
+            })
+        })
+        .collect::<Option<_>>()?;
+
+    let operation = match request.claim.subject() {
+        ContractSubject::Postcondition { operation, .. } => Some(operation),
+        ContractSubject::Precondition { .. } | ContractSubject::Frame => {
+            clause.and_then(|clause| clause.operation.as_ref())
+        }
+        _ => None,
+    };
+    if let Some((declaring, name)) = operation {
+        let operation = input
+            .operations
+            .declared_by(declaring.clone())
+            .iter()
+            .find(|operation| operation.name() == name)?;
+        let parameter_claim = clause.map_or(claim.node(), |clause| &clause.identity);
+        let claim_id = graph.wire_id(parameter_claim).ok()?;
+        let Some(filament_contract_model::CheckedTerm::Application { arguments, .. }) =
+            package.term(&claim_id)
+        else {
+            return None;
+        };
+        let Some(filament_contract_model::CheckedTerm::Aggregate { members, .. }) =
+            arguments.first()
+        else {
+            return None;
+        };
+        let offset = 1 + usize::from(clause.is_some_and(|clause| {
+            clause.observation == filament_checked::model::observation::Observation::Post
+                && operation.result().is_some()
+        }));
+        for (position, parameter) in operation.parameters().iter().enumerate() {
+            let filament_contract_model::CheckedTerm::Reference { target } =
+                members.get(offset + position)?
+            else {
+                return None;
+            };
+            let declaration = package.parameter_declaration(target).ok()?;
+            if declaration.name.as_ref() != parameter.0 {
+                return None;
+            }
+            let parameter_name = declaration.name.as_ref();
+            let root_locus = parameter_locus(package, graph, target, parameter_name)?;
+            let read = matches!(
+                request.claim.subject(),
+                ContractSubject::Precondition { .. }
+                    | ContractSubject::Postcondition { .. }
+                    | ContractSubject::Frame
+            ) || read_parameters.contains(target);
+            values.push(EntryValue {
+                slot: EntryValueSlot::Parameter {
+                    name: parameter_name.to_owned(),
+                    locus: root_locus.clone(),
+                },
+                members: Vec::new(),
+                domain: value_type_domain(&parameter.1, graph),
+                read,
+            });
+            if let filament_exact::ValueType::Composite(record) = &parameter.1 {
+                let record = graph.wire_id(record).ok()?;
+                let start = values.len();
+                append_record_integer_values(
+                    package,
+                    parameter_name,
+                    &root_locus,
+                    &record,
+                    &mut Vec::new(),
+                    &mut BTreeSet::new(),
+                    &mut values,
+                )?;
+                for nested in &mut values[start..] {
+                    nested.read = read;
+                }
+            }
+        }
     }
     Some(values)
+}
+
+fn parameter_locus(
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    node: &filament_contract_model::CheckedNodeId,
+    expected_name: &str,
+) -> Option<JsonValue> {
+    use filament_contract_model::CheckedOccurrenceRole;
+    let declaration = package.parameter_declaration(node).ok()?;
+    if declaration.name.as_ref() != expected_name {
+        return None;
+    }
+    let semantic = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|candidate| &candidate.node_id == node)?;
+    let mut occurrences = semantic
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.role == CheckedOccurrenceRole::Expression);
+    let occurrence = occurrences.next()?;
+    if occurrences.next().is_some() {
+        return None;
+    }
+    let key = graph.key(node).ok()?;
+    Some(serde_json::json!({
+        "node": graph.wire_value(&key).ok()?,
+        "occurrence": serde_json::to_value(occurrence).ok()?
+    }))
+}
+
+fn context_node_id(
+    package: &filament_contract_model::CheckedPackageV2,
+    context: &filament_exact::EffectiveId,
+) -> Option<filament_contract_model::CheckedNodeId> {
+    use filament_contract_model::CheckedNodeOwner;
+    let declaring = context.owner_chain().last()?;
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| match node.owner.as_ref() {
+            Some(CheckedNodeOwner::Model { identity, node }) => {
+                identity.as_ref() == declaring.package() && node.as_ref() == declaring.node()
+            }
+            Some(CheckedNodeOwner::Source { identity, .. }) => {
+                identity.as_ref() == declaring.package()
+                    && node
+                        .declaration
+                        .as_ref()
+                        .and_then(|declaration| declaration.qualified_name.last())
+                        .is_some_and(|name| name.as_ref() == declaring.node())
+            }
+            _ => false,
+        })
+        .map(|node| node.node_id.clone())
+}
+
+fn frame_operation_clause<'a>(
+    request: &'a crate::contract_check::ContractRequest<'_>,
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+) -> Option<&'a fsl_eval::simulation::model::StateClauseEntry> {
+    use filament_contract_model::{CheckedLiteralValue, CheckedTerm};
+    let anchor = graph.wire_id(request.claim.claim().node()).ok()?;
+    let CheckedTerm::OperationAnchorBody(body) = package.term(&anchor)? else {
+        return None;
+    };
+    let CheckedTerm::Binding { value, .. } = &body.members[0] else {
+        return None;
+    };
+    let CheckedTerm::Reference { target: context_id } = value.as_ref() else {
+        return None;
+    };
+    let CheckedTerm::Binding { value, .. } = &body.members[1] else {
+        return None;
+    };
+    let name = match value.as_ref() {
+        CheckedTerm::Reference { target } => package.term(target)?.literal_read()?.value,
+        term => term.literal_read()?.value,
+    };
+    let CheckedLiteralValue::Text(name) = name else {
+        return None;
+    };
+    let context_node = package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|node| node.node_id == *context_id)?;
+    let (identity, node) = match context_node.owner.as_ref()? {
+        filament_contract_model::CheckedNodeOwner::Model { identity, node } => {
+            (identity.as_ref(), node.as_ref())
+        }
+        filament_contract_model::CheckedNodeOwner::Source { identity, .. } => (
+            identity.as_ref(),
+            context_node
+                .declaration
+                .as_ref()?
+                .qualified_name
+                .last()?
+                .as_ref(),
+        ),
+        filament_contract_model::CheckedNodeOwner::ModelRoot { .. } => return None,
+    };
+    request.subject.input.state_clauses.iter().find(|clause| {
+        clause
+            .operation
+            .as_ref()
+            .is_some_and(|(_, operation)| operation == name)
+            && clause
+                .context
+                .owner_chain()
+                .last()
+                .is_some_and(|owner| owner.package() == identity && owner.node() == node)
+    })
+}
+
+fn collect_entry_reads(
+    package: &filament_contract_model::CheckedPackageV2,
+    root: &filament_contract_model::CheckedNodeId,
+    visited: &mut BTreeSet<filament_contract_model::CheckedNodeId>,
+    parameters: &mut BTreeSet<filament_contract_model::CheckedNodeId>,
+    fields: &mut BTreeSet<(filament_contract_model::CheckedNodeId, String)>,
+) -> Option<()> {
+    if !visited.insert(root.clone()) {
+        return Some(());
+    }
+    collect_term_entry_reads(package, package.term(root)?, visited, parameters, fields)
+}
+
+fn collect_term_entry_reads(
+    package: &filament_contract_model::CheckedPackageV2,
+    term: &filament_contract_model::CheckedTerm,
+    visited: &mut BTreeSet<filament_contract_model::CheckedNodeId>,
+    parameters: &mut BTreeSet<filament_contract_model::CheckedNodeId>,
+    fields: &mut BTreeSet<(filament_contract_model::CheckedNodeId, String)>,
+) -> Option<()> {
+    use filament_contract_model::CheckedTerm;
+    match term {
+        CheckedTerm::Reference { target } => {
+            parameters.insert(target.clone());
+            if visited.insert(target.clone()) {
+                collect_term_entry_reads(
+                    package,
+                    package.term(target)?,
+                    visited,
+                    parameters,
+                    fields,
+                )?;
+            }
+        }
+        CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        } => {
+            if let Some((declaration, name)) = operation.projection_field().ok()? {
+                fields.insert((declaration.clone(), name.to_owned()));
+            }
+            for argument in arguments {
+                collect_term_entry_reads(package, argument, visited, parameters, fields)?;
+            }
+        }
+        CheckedTerm::Aggregate { members, .. } => {
+            for member in members {
+                collect_term_entry_reads(package, member, visited, parameters, fields)?;
+            }
+        }
+        CheckedTerm::Binding { value, .. } => {
+            collect_term_entry_reads(package, value, visited, parameters, fields)?;
+        }
+        _ => {}
+    }
+    Some(())
 }
 
 impl EntryValue {
@@ -3494,7 +3744,7 @@ fn checked_declaration_locus(
     graph: &WireGraph,
     node: &filament_contract_model::CheckedNodeId,
     members: &[String],
-    dependencies: &[fsl_replay::HybridProcessDependency],
+    dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
 ) -> Option<JsonValue> {
     use filament_contract_model::{CheckedNodeOwner, CheckedOccurrenceRole};
     use serde_json::json;
@@ -3518,27 +3768,25 @@ fn checked_declaration_locus(
             serde_json::to_value(occurrence).ok()?,
         )
     } else {
-        if semantic_node.occurrences.len() == 1 {
-            let occurrence = &semantic_node.occurrences[0];
-            if occurrence.role.as_wire() == "generated" {
-                let key = graph.key(node).ok()?;
-                (
-                    node_wire(graph, &key).ok()?,
-                    serde_json::to_value(occurrence).ok()?,
-                )
-            } else {
-                let Some(CheckedNodeOwner::Model { identity, node }) = semantic_node.owner.as_ref()
-                else {
-                    return None;
-                };
-                dependency_declaration_locus(identity, node, dependencies)?
+        let dependency = match semantic_node.owner.as_ref()? {
+            CheckedNodeOwner::Model { identity, node } => {
+                dependency_declaration_locus(identity, node, dependencies)
             }
+            CheckedNodeOwner::Source { .. } | CheckedNodeOwner::ModelRoot { .. } => None,
+        };
+        if let Some(dependency) = dependency {
+            dependency
         } else {
-            let Some(CheckedNodeOwner::Model { identity, node }) = semantic_node.owner.as_ref()
-            else {
-                return None;
-            };
-            dependency_declaration_locus(identity, node, dependencies)?
+            // Some admitted packages carry the declaring model node in their
+            // own graph (for example a source-owned checked declaration).
+            // Preserve that original checked occurrence instead of requiring
+            // a second, reconstructed dependency package.
+            let occurrence = semantic_node.occurrences.first()?;
+            let key = graph.key(node).ok()?;
+            (
+                node_wire(graph, &key).ok()?,
+                serde_json::to_value(occurrence).ok()?,
+            )
         }
     };
     let mut locus = json!({
@@ -3556,14 +3804,11 @@ fn checked_declaration_locus(
 fn dependency_declaration_locus(
     identity: &str,
     declaration: &str,
-    dependencies: &[fsl_replay::HybridProcessDependency],
+    dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
 ) -> Option<(JsonValue, JsonValue)> {
     use filament_contract_model::CheckedNodeId;
 
-    let dependency = dependencies
-        .iter()
-        .find(|dependency| dependency.identity == identity)?;
-    let document: JsonValue = serde_json::from_slice(&dependency.package).ok()?;
+    let (document, graph) = dependencies.get(identity)?;
     let candidates = document["semantic_graph"]["nodes"].as_array()?;
     let mut matches = candidates.iter().filter(|candidate| {
         candidate["owner"]["identity"] == identity && candidate["owner"]["node"] == declaration
@@ -3581,7 +3826,6 @@ fn dependency_declaration_locus(
         return None;
     }
     let id: CheckedNodeId = serde_json::from_value(candidate["node_id"].clone()).ok()?;
-    let graph = WireGraph::read_package_bytes(&dependency.package).ok()?;
     let key = graph.key(&id).ok()?;
     Some((graph.wire_value(&key).ok()?, occurrence))
 }
@@ -3644,6 +3888,18 @@ fn linked_result_answers(
     if !valid_stage {
         return failures(ToolFailure::MalformedBody);
     }
+    let dependency_graphs = request
+        .dependencies()
+        .iter()
+        .map(|dependency| {
+            let document = serde_json::from_slice(&dependency.package).ok()?;
+            let graph = WireGraph::read_package_bytes(&dependency.package).ok()?;
+            Some((dependency.identity.as_str(), (document, graph)))
+        })
+        .collect::<Option<BTreeMap<_, _>>>();
+    let Some(dependency_graphs) = dependency_graphs else {
+        return failures(ToolFailure::MalformedBody);
+    };
     let results = members["results"].as_array().expect("array checked");
     let counterexamples = members["counterexamples"]
         .as_array()
@@ -3726,7 +3982,7 @@ fn linked_result_answers(
                     selections[position],
                     source,
                     &request.graph,
-                    request.dependencies(),
+                    &dependency_graphs,
                     backend,
                 ) else {
                     return failure(ToolFailure::UnroutedItem);
@@ -3739,7 +3995,7 @@ fn linked_result_answers(
                 if common != scope.len() || common != expected.len() {
                     return entry_refusal(fsl_replay::planner::ResultEntryRefusal {
                         item_index: position,
-                        pointer: format!("/scope/{common}"),
+                        pointer: format!("/scope/{common}/locus"),
                         cause: fsl_replay::planner::EntryCause::InvalidValue,
                         original_inconclusive: None,
                     });

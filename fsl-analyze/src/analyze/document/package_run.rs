@@ -1343,6 +1343,7 @@ fn with_package_settlement<R>(
                 std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
                     name: input.package().package().name().to_owned(),
                     bytes: package_bytes.to_vec(),
+                    checked: input.package().package(),
                     dependencies: supply
                         .dependencies
                         .iter()
@@ -4152,7 +4153,7 @@ struct WorkInputs<'w, 'a> {
         &'w std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     /// The admitted bytes a provider's request carries, held when a provider
     /// decides an item.
-    admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage>>,
+    admitted: Option<std::sync::Arc<crate::provider::AdmittedProviderPackage<'a>>>,
     input: &'a PackageModelInput<'a>,
     package_bytes: &'a [u8],
     supply: fsl_replay::HandoffSupply<'a>,
@@ -4211,7 +4212,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         &self,
         negotiated: &'w NegotiatedItem,
         backend: &BackendId,
-        admitted: &std::sync::Arc<crate::provider::AdmittedProviderPackage>,
+        admitted: &std::sync::Arc<crate::provider::AdmittedProviderPackage<'a>>,
     ) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
         let package = self.input.package();
