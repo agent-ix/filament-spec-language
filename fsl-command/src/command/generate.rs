@@ -2632,6 +2632,10 @@ pub enum GenerateSelection {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
+    contract: Option<fsl_replay::contract_check::ContractClaim>,
+    bound_item:
+        Option<Result<fsl_analyze::provider::ProviderBoundItem, fsl_package::ExportRefusal>>,
+    entry_values: Option<Vec<fsl_analyze::provider::EntryValue>>,
 }
 
 impl GenerateClaimContext {
@@ -2640,9 +2644,105 @@ impl GenerateClaimContext {
         &self.occurrence
     }
 
-    fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
-        Self { occurrence }
+    /// The already-selected contract for this item, when its prepared route
+    /// carries one. This is the same typed claim used by its admitted bound
+    /// item; it is never reconstructed from the occurrence.
+    #[implements("FSpec-FR-834-AC-5")]
+    pub fn contract(&self) -> Option<&fsl_replay::contract_check::ContractClaim> {
+        self.contract.as_ref()
     }
+
+    /// The exact FR-307 result retained by preparation for this item.
+    #[implements("FSpec-FR-834-AC-5")]
+    pub fn bound_item(
+        &self,
+    ) -> Option<Result<&fsl_analyze::provider::ProviderBoundItem, &fsl_package::ExportRefusal>>
+    {
+        self.bound_item.as_ref().map(Result::as_ref)
+    }
+
+    /// The typed declared values read by this selected item. `Some(&[])`
+    /// means the item reads no declared values; `None` means preparation did
+    /// not retain an admitted projection.
+    #[implements("FSpec-FR-834-AC-5")]
+    pub fn entry_values(&self) -> Option<&[fsl_analyze::provider::EntryValue]> {
+        self.entry_values.as_deref()
+    }
+
+    fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
+        Self {
+            occurrence,
+            contract: None,
+            bound_item: None,
+            entry_values: None,
+        }
+    }
+
+    fn with_prepared_facts(
+        mut self,
+        facts: GeneratePreparedClaimFacts<'_>,
+        package: &filament_contract_model::CheckedPackageV2,
+        input: &fsl_eval::simulation::model::PackageModelInput<'_>,
+        graph: &fsl_package::wire_id::WireGraph,
+        dependencies: &[fsl_replay::HybridProcessDependency],
+        row_index: usize,
+    ) -> Result<Self, GeneratePackageItemError> {
+        if facts.contract.claim() != &self.occurrence {
+            return Err(GeneratePackageItemError::RouteContextRefused {
+                row_index,
+                field: "prepared contract identity",
+            });
+        }
+        if !facts.contract.bound() {
+            return Err(GeneratePackageItemError::RouteContextUnavailable {
+                row_index,
+                field: "selected operation-contract item is not bound",
+            });
+        }
+        let values = fsl_analyze::provider::contract_entry_values(
+            facts.contract,
+            &input.input(),
+            package,
+            graph,
+            dependencies,
+        )
+        .ok_or(GeneratePackageItemError::RouteContextRefused {
+            row_index,
+            field: "typed declared values for the selected contract",
+        })?;
+        self.contract = Some(facts.contract.clone());
+        self.bound_item = Some(
+            facts
+                .bound_item
+                .map(|bound| bound.clone())
+                .map_err(|refusal| refusal.clone()),
+        );
+        self.entry_values = Some(values);
+        Ok(self)
+    }
+}
+
+/// Typed facts the driver retains from the same admitted item selection.
+/// FSL copies these into [`GenerateClaimContext`] without rerunning FR-307 or
+/// reconstructing a target from its occurrence.
+#[derive(Clone, Copy, Debug)]
+pub struct GeneratePreparedClaimFacts<'a> {
+    /// Existing source/package contract selection for this item.
+    pub contract: &'a fsl_replay::contract_check::ContractClaim,
+    /// The exact export result computed from the admitted package.
+    pub bound_item:
+        Result<&'a fsl_analyze::provider::ProviderBoundItem, &'a fsl_package::ExportRefusal>,
+}
+
+/// Same-preparation views needed by FSL's declared-value builder.
+#[derive(Clone, Copy, Debug)]
+pub struct GenerateEntryValueInput<'a, 'p> {
+    /// The admitted model input used to select the item.
+    pub model_input: &'a fsl_eval::simulation::model::PackageModelInput<'p>,
+    /// Exact checked-package bytes retained from this admission.
+    pub package_bytes: &'a [u8],
+    /// The admitted dependency artifacts in producer order.
+    pub dependencies: &'a [fsl_package::DependencyArtifact],
 }
 
 impl GenerateSelection {
@@ -3011,6 +3111,21 @@ pub struct GenerateExecution {
 pub trait GeneratePrepared {
     /// The exact checked package returned by FSL's strict read in preparation.
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
+
+    /// Typed facts retained from the same source/package admission for the
+    /// request item at `request_index`. `None` is appropriate for items with
+    /// no contract selection; a contract is never synthesized from the claim
+    /// occurrence by FSL.
+    fn claim_facts(&self, _request_index: usize) -> Option<GeneratePreparedClaimFacts<'_>> {
+        None
+    }
+
+    /// Same-preparation model, package-byte and dependency views for FSL's
+    /// typed entry-value projection. These are borrowed from the admission;
+    /// callers do not re-read package files or compute `EntryValue` records.
+    fn entry_value_input(&self) -> Option<GenerateEntryValueInput<'_, '_>> {
+        None
+    }
 }
 
 /// The executor's prepared subject, ordered selections and registered tools.
@@ -3171,6 +3286,20 @@ fn generate_admitted<E: GenerateExecutor>(
         return Err(GenerateRunFailure::SelectionPlan);
     }
     let rows = GeneratePackageRequirementRows::new(prepared.checked_package());
+    let entry_value_input = prepared.entry_value_input();
+    let entry_value_graph = entry_value_input.and_then(|input| {
+        fsl_package::wire_id::WireGraph::read_package_bytes(input.package_bytes).ok()
+    });
+    let entry_value_dependencies = entry_value_input.map(|input| {
+        input
+            .dependencies
+            .iter()
+            .map(|dependency| fsl_replay::HybridProcessDependency {
+                identity: dependency.identity.clone(),
+                package: dependency.bytes.to_vec(),
+            })
+            .collect::<Vec<_>>()
+    });
     let mut claim_contexts = Vec::with_capacity(request.items.len());
     let mut unsupported_claims: Vec<Option<UnsupportedClaim>> =
         Vec::with_capacity(request.items.len());
@@ -3180,8 +3309,53 @@ fn generate_admitted<E: GenerateExecutor>(
             .map(|kind| rows.claim_target(&item.claim, kind));
         match resolved? {
             Ok((context, unsupported)) => {
-                claim_contexts.push(Some(context));
-                unsupported_claims.push(unsupported);
+                let kind = fsl_semantics::check::capability_from_wire(&item.kind)
+                    .map_err(|_| GenerateRunFailure::SelectionPlan)?;
+                let context = match prepared.claim_facts(index) {
+                    Some(facts) => match (
+                        entry_value_input,
+                        entry_value_graph.as_ref(),
+                        entry_value_dependencies.as_deref(),
+                    ) {
+                        (Some(input), Some(graph), Some(dependencies)) => context
+                            .with_prepared_facts(
+                                facts,
+                                prepared.checked_package(),
+                                input.model_input,
+                                graph,
+                                dependencies,
+                                index,
+                            ),
+                        _ => Err(GeneratePackageItemError::RouteContextUnavailable {
+                            row_index: index,
+                            field: "same-admission package, model, or dependency view",
+                        }),
+                    },
+                    None if kind
+                        == filament_checked::model::capability::Capability::OperationContract =>
+                    {
+                        Err(GeneratePackageItemError::RouteContextUnavailable {
+                            row_index: index,
+                            field: "prepared operation-contract facts",
+                        })
+                    }
+                    None => Ok(context),
+                };
+                match context {
+                    Ok(context) => {
+                        claim_contexts.push(Some(context));
+                        unsupported_claims.push(unsupported);
+                    }
+                    Err(error) => {
+                        selections[index] = GenerateSelection::Settled(error.settlement_for_item(
+                            index,
+                            item,
+                            Some(&context),
+                        ));
+                        claim_contexts.push(None);
+                        unsupported_claims.push(None);
+                    }
+                }
             }
             Err(error) => {
                 selections[index] =

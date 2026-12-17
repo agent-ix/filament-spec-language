@@ -1167,6 +1167,141 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
 }
 
 #[test]
+#[trace("FSpec-FR-834-AC-5")]
+fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_values() {
+    use filament_checked::model::capability::Capability;
+
+    let directory = tempfile::tempdir().unwrap();
+    compile_switch(directory.path(), "");
+    with_inputs(directory.path(), switch_models(), |inputs| {
+        let bare = bare_with_supply(inputs);
+        let model_input = fsl_eval::simulation::model::PackageModelInput::of(
+            &bare,
+            &inputs.package_input,
+            inputs.limits.subject.normalization,
+        )
+        .unwrap();
+        let rows = GeneratePackageRequirementRows::with_supply(
+            inputs.package(),
+            &inputs.identity_rows,
+            inputs.equality_rows.as_ref(),
+        );
+        let row_index = rows
+            .row_index_for_claim("Q1", Capability::OperationContract)
+            .unwrap();
+        let context = rows.claim_context_for_row(row_index).unwrap();
+        let contract = fsl_analyze::contract_check::select_package_contract(
+            &model_input,
+            context.occurrence(),
+        )
+        .unwrap();
+        assert!(
+            contract.bound(),
+            "fixture contract has an admitted operation"
+        );
+        let bound = fsl_analyze::provider::ProviderBoundItem::Bound(fsl_package::BoundItem {
+            item: context.occurrence().clone(),
+            bindings: Vec::new(),
+        });
+        let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&inputs.package_bytes)
+            .expect("the admitted package bytes carry the checked graph");
+        let dependencies = inputs
+            .dependencies
+            .iter()
+            .map(|dependency| fsl_replay::HybridProcessDependency {
+                identity: dependency.identity.clone(),
+                package: dependency.bytes.to_vec(),
+            })
+            .collect::<Vec<_>>();
+        let facts = GeneratePreparedClaimFacts {
+            contract: &contract,
+            bound_item: Ok(&bound),
+        };
+        let context = context
+            .with_prepared_facts(
+                facts,
+                inputs.package(),
+                &model_input,
+                &graph,
+                &dependencies,
+                row_index,
+            )
+            .expect("the selected row retains its exact prepared facts");
+        assert_eq!(context.contract(), Some(&contract));
+        assert_eq!(context.bound_item(), Some(Ok(&bound)));
+        let [value] = context.entry_values().unwrap() else {
+            panic!("the selected postcondition reads the receiver field")
+        };
+        assert!(matches!(
+            value.slot(),
+            fsl_analyze::provider::EntryValueSlot::Field { name, .. } if name == "on"
+        ));
+        assert_eq!(
+            value.domain(),
+            &fsl_analyze::provider::EntryValueDomain::Boolean
+        );
+        assert!(value.read());
+
+        let mismatched =
+            GenerateClaimContext::from_occurrence(semantic_value::provenance::OccurrenceKey::new(
+                context.occurrence().node().clone(),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("claim"),
+                    context.occurrence().origin().ordinal() + 1,
+                ),
+            ));
+        assert!(matches!(
+            mismatched.with_prepared_facts(
+                facts,
+                inputs.package(),
+                &model_input,
+                &graph,
+                &dependencies,
+                row_index,
+            ),
+            Err(GeneratePackageItemError::RouteContextRefused {
+                field: "prepared contract identity",
+                ..
+            })
+        ));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-834-AC-5")]
+fn a_selected_operation_contract_without_prepared_facts_is_not_dispatched() {
+    let directory = tempfile::tempdir().unwrap();
+    compile_switch(directory.path(), "");
+    let mut request = package_items(json!([{
+        "claim": "Q1",
+        "kind": "operation-contract",
+        "backend": "kani",
+        "target": "proof-harness"
+    }]));
+    request["models"] = switch_models();
+    let path = write_request(directory.path(), request);
+    let mut executor = Recorder::default();
+    let result = generate_from_path(
+        &path,
+        None,
+        &mut executor,
+        &crate::command::limits::CommandLimits::generate(),
+        crate::command::RunLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(result.exit_code, 21);
+    assert!(
+        executor.claims.is_empty(),
+        "no callback without typed facts"
+    );
+    assert_eq!(
+        result.outcome.items()[0]["diagnostics"][0]["code"],
+        "unsupported-requested-capability"
+    );
+}
+
+#[test]
 #[trace("FR-940-AC-71")]
 fn no_function_filter_by_single_segment_name_remains_outside_the_shared_definition() {
     // The one name-matching rule lives in `analysis_view.rs`; a second

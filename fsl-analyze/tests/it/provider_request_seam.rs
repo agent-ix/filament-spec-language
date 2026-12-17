@@ -26,6 +26,7 @@ struct CompleteRequest {
     request_indexes: Vec<u64>,
     manifest_backend: String,
     deadline_ms: u64,
+    entry_values: Vec<fsl_analyze::provider::EntryValue>,
 }
 
 /// The FR-331 members of `request`: the admitted package bytes, the routed
@@ -52,6 +53,7 @@ fn complete(request: &fsl_analyze::provider::ProviderRequest<'_>) -> Option<Comp
             .collect(),
         manifest_backend: request.backend().as_str().to_owned(),
         deadline_ms: request.deadline_ms(),
+        entry_values: request.entry_values(0)?.to_vec(),
     })
 }
 
@@ -142,6 +144,19 @@ fn the_provider_receives_the_complete_request_analyze_built() {
     assert_eq!(complete.request_indexes, vec![0], "only the routed item");
     assert_eq!(complete.manifest_backend, PROVIDER);
     assert_eq!(complete.deadline_ms, 600_000, "FR-287's default deadline");
+    let [entry] = complete.entry_values.as_slice() else {
+        panic!("the value claim has one typed declared parameter")
+    };
+    assert!(matches!(
+        entry.slot(),
+        fsl_analyze::provider::EntryValueSlot::Parameter { name, .. }
+            if name == "parameter:0"
+    ));
+    assert!(matches!(
+        entry.domain(),
+        fsl_analyze::provider::EntryValueDomain::Integer { .. }
+    ));
+    assert!(entry.read());
 }
 
 #[derive(Debug)]
