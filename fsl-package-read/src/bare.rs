@@ -272,6 +272,56 @@ fn population_node_key_equal_with<E>(
     }
 }
 
+#[cfg(test)]
+mod population_node_key_equality_tests {
+    use super::*;
+    use filament_exact::PathSegment;
+    use ix_trace_rs::trace;
+
+    fn nested_key(depth: usize) -> NodeKey {
+        let mut key =
+            NodeKey::new("pkg", vec![PathSegment::Text("leaf".into())], 0).expect("a leaf key");
+        for _ in 0..depth {
+            key = NodeKey::new("pkg", vec![PathSegment::Node(key)], 0).expect("a nested key");
+        }
+        key
+    }
+
+    #[trace("FR-630-AC-13")]
+    #[test]
+    fn denied_caller_frame_reservation_stops_before_allocator() {
+        let left = nested_key(4);
+        let right = nested_key(4);
+        let mut logical_storage = 0_usize;
+        let mut reservation_attempts = 0_usize;
+        let mut allocator_calls = 0_usize;
+
+        let result = population_node_key_equal_with(
+            &left,
+            &right,
+            |_| Ok::<_, &'static str>(()),
+            |bytes| {
+                logical_storage += bytes;
+                Ok(())
+            },
+            |_| {
+                reservation_attempts += 1;
+                Err("allocation reservation denied")
+            },
+            |_| {
+                allocator_calls += 1;
+                Ok(())
+            },
+            || "size overflow",
+        );
+
+        assert_eq!(result, Err("allocation reservation denied"));
+        assert!(logical_storage > 0, "the logical frame charge was admitted");
+        assert_eq!(reservation_attempts, 1);
+        assert_eq!(allocator_calls, 0, "denial precedes the allocator callback");
+    }
+}
+
 /// What a protocol-slot call reads beside the package (FR-531).
 #[derive(Clone, Copy, Debug)]
 pub struct BareSupply<'p> {

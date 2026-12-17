@@ -25,6 +25,7 @@ const BIG: &str = "function big using v(x: Int[0, 9]): Boolean pure { x > 5 }\n"
 const SMALL: &str = "function small using v(x: Int[0, 9]): Boolean pure { x < 2 }\n";
 const BOTH: &str = "function both using v(a: Int[0, 9], b: Int[0, 9]): Boolean pure { a < b }\n";
 const UNIT_BODY: &str = "function q using v(x: Int[0, 9]): Boolean pure { u::big(x) }\n";
+const INLINE_UNIT_BODY: &str = "function q using v(): Boolean pure { u::big(6) }\n";
 const OBSERVATION_IDENTITY: &str = "selected-observation";
 
 const UNLIMITED: ScalarLimits = ScalarLimits {
@@ -116,6 +117,16 @@ fn units() -> SuppliedLibrary {
     supplied("test/units", "units", &format!("{BIG}{SMALL}{BOTH}"))
 }
 
+fn units_with_unrelated_functions() -> SuppliedLibrary {
+    let mut body = format!("{BIG}{SMALL}{BOTH}");
+    for ordinal in 0..4096 {
+        body.push_str(&format!(
+            "function unrelated_{ordinal} using v(x: Int[0, 9]): Boolean pure {{ x = {ordinal} }}\n"
+        ));
+    }
+    supplied("test/units", "units-large", &body)
+}
+
 /// `key` as the package bytes spell a node id.
 fn wire_node(key: &fsl_replay::NodeKey) -> serde_json::Value {
     serde_json::to_value(fsl_package::wire_id::declared_id(key).expect("declared node"))
@@ -148,6 +159,25 @@ fn dependency_reference(bytes: &[u8]) -> (String, serde_json::Value) {
         terms[0]["package"].as_str().expect("package").to_owned(),
         terms[0]["node"].clone(),
     )
+}
+
+fn has_inline_typed_integer(bytes: &[u8], expected: &str) -> bool {
+    fn find(value: &serde_json::Value, expected: &str) -> bool {
+        match value {
+            serde_json::Value::Object(map) => {
+                (map.get("term").and_then(|term| term.as_str()) == Some("literal")
+                    && map.get("value_kind").and_then(|kind| kind.as_str()) == Some("integer")
+                    && map.get("value").and_then(|literal| literal.as_str()) == Some(expected)
+                    && map.get("type").is_some_and(serde_json::Value::is_object))
+                    || map.values().any(|inner| find(inner, expected))
+            }
+            serde_json::Value::Array(items) => items.iter().any(|inner| find(inner, expected)),
+            _ => false,
+        }
+    }
+
+    let document: serde_json::Value = serde_json::from_slice(bytes).expect("v2 bytes are JSON");
+    find(&document, expected)
 }
 
 /// FR-121-AC-32: the site's library, bytes and function equal the
@@ -194,6 +224,30 @@ fn an_imported_function_site_equals_the_standalone_library_site() {
             assert_eq!(node, term_node);
         }
     }
+}
+
+/// FR-630-AC-13: the product caller resolves an imported function whose
+/// operand is an inline typed literal, under a library owner with a large
+/// unrelated function table. The zero-parameter caller has no captured
+/// inputs; a wrong-site selection still refuses against the same table.
+#[trace("FR-630-AC-13")]
+#[test]
+fn caller_funded_imported_inline_operand_uses_the_declaring_owner() {
+    let unit = unit_source("test/units", INLINE_UNIT_BODY);
+    let libraries = vec![units_with_unrelated_functions()];
+    let caller = selected(&unit, libraries.clone(), &function("q"))
+        .expect("the source product route compiles the zero-capture caller");
+    assert!(caller.site.function.parameters.is_empty());
+    assert!(has_inline_typed_integer(&caller.package, "6"));
+    let (term_package, term_node) = dependency_reference(&caller.package);
+    let imported = selected(&unit, libraries.clone(), &imported("test/units", "big"))
+        .expect("the imported declaration is selected from its owning package");
+    assert_eq!(term_package, imported.site.library.as_str());
+    assert_eq!(term_node, wire_node(&imported.site.function.function));
+
+    let refusal = selected(&unit, libraries, &imported("test/absent", "unrelated_2048"))
+        .expect_err("a large supplied owner table does not authorize a wrong-site import");
+    assert!(matches!(*refusal, CallSiteRefusal::UnknownImport { .. }));
 }
 
 /// A request replaying `name` of `test/units` with `assignments`, keyed from
