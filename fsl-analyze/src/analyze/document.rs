@@ -2016,6 +2016,7 @@ fn prove_options_refusal(
         ));
     }
     if backend != "kani" && backend != "verus" {
+        item.options.backend_options = authored;
         return None;
     }
     if let Some(member) = ["crate", "toolchain"]
@@ -2157,16 +2158,20 @@ fn cargo_library_target(manifest: &std::path::Path) -> bool {
     {
         return false;
     }
-    let target = match document.get("lib") {
-        Some(toml::Value::Table(library)) => library
-            .get("path")
-            .and_then(toml::Value::as_str)
-            .unwrap_or("src/lib.rs"),
+    let autolib = match package.get("autolib") {
+        None | Some(toml::Value::Boolean(true)) => true,
+        Some(toml::Value::Boolean(false)) => false,
         Some(_) => return false,
-        None if package.get("autolib").and_then(toml::Value::as_bool) == Some(false) => {
-            return false;
-        }
-        None => "src/lib.rs",
+    };
+    let target = match document.get("lib") {
+        Some(toml::Value::Table(library)) => match library.get("path") {
+            None => "src/lib.rs",
+            Some(toml::Value::String(path)) => path,
+            Some(_) => return false,
+        },
+        Some(_) => return false,
+        None if autolib => "src/lib.rs",
+        None => return false,
     };
     manifest
         .parent()
@@ -3096,7 +3101,7 @@ fn resolve_derived(
         Some(name),
         registry,
         named.as_ref(),
-        &backend_options,
+        selection.options.as_ref().unwrap_or(&backend_options),
         selection.prove_pointer_index,
     ) {
         return Some(refused);
@@ -3196,7 +3201,7 @@ fn resolve_schedule_claim(
         Some(name),
         registry,
         named.as_ref(),
-        &backend_options,
+        selection.options.as_ref().unwrap_or(&backend_options),
         selection.prove_pointer_index,
     ) {
         return Some(refused);
@@ -3604,7 +3609,7 @@ fn resolve_protocol_freedom(
         Some(name),
         registry,
         named.as_ref(),
-        &backend_options,
+        selection.options.as_ref().unwrap_or(&backend_options),
         selection.prove_pointer_index,
     ) {
         return Some(refused);

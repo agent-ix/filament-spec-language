@@ -169,10 +169,14 @@ fn proof_backend(
     )
     .expect("the proof backend descriptor is valid")
     .with_options(
-        ["crate", "toolchain", "memory_bytes", "wall_clock_ms"]
-            .into_iter()
-            .chain((backend == "kani").then_some("unwind"))
-            .map(|name| (name.to_owned(), String::new())),
+        (if backend == "no-crate" {
+            vec!["toolchain", "memory_bytes", "wall_clock_ms"]
+        } else {
+            vec!["crate", "toolchain", "memory_bytes", "wall_clock_ms"]
+        })
+        .into_iter()
+        .chain((backend == "kani").then_some("unwind"))
+        .map(|name| (name.to_owned(), String::new())),
     );
     fsl_analyze::analyze::Engine::external(
         descriptor,
@@ -215,6 +219,19 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
     case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
     case.write("workspace-only/Cargo.toml", b"[workspace]\nmembers = []\n");
     case.write("malformed-crate/Cargo.toml", b"[package\nname = \"bad\"\n");
+    case.write(
+        "non-string-lib-path/Cargo.toml",
+        b"[package]\nname = \"bad-lib-path\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = 42\n",
+    );
+    case.write(
+        "non-string-lib-path/src/lib.rs",
+        b"pub fn proof_target() {}\n",
+    );
+    case.write(
+        "non-bool-autolib/Cargo.toml",
+        b"[package]\nname = \"bad-autolib\"\nversion = \"0.1.0\"\nedition = \"2024\"\nautolib = 1\n",
+    );
+    case.write("non-bool-autolib/src/lib.rs", b"pub fn proof_target() {}\n");
     case.write(
         "proof-crate-hash/Cargo.toml",
         b"[package]\nname = \"proof-crate-hash\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = \"src/hash # lib.rs\"\n",
@@ -292,6 +309,29 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         }
     }
 
+    let opaque_options = json!({"crate":"crate-token", "toolchain":"opaque-token"});
+    let mut opaque_request = prove_request(false);
+    opaque_request["request"]["items"][0]["claim"] = json!("Positive");
+    opaque_request["request"]["items"][0]["kind"] = json!("value-validity");
+    opaque_request["request"]["items"][0]["backend"] = json!("opaque");
+    opaque_request["request"]["items"][0]["options"] = opaque_options.clone();
+    let opaque_path = case.json("prove-opaque-provider-options.json", &opaque_request);
+    let opaque_recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    command::prove_with_providers_and_limits(
+        &opaque_path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![proof_backend("opaque", Arc::clone(&opaque_recorded))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("a third provider receives its opaque option values");
+    assert_eq!(
+        opaque_recorded.lock().unwrap().as_slice(),
+        &[opaque_options]
+    );
+
     let mut refused = prove_request(false);
     refused["request"]["items"][0]["backend"] = json!("verus");
     refused["request"]["items"][0]["options"] = json!({
@@ -320,6 +360,29 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
     assert_eq!(detail["option"], "solver_limit");
     assert_eq!(detail["value"], "10");
     assert_eq!(detail["pointer"], "/request/items/0/options/solver_limit");
+
+    let mut no_crate_request = prove_request(false);
+    no_crate_request["request"]["items"][0]["backend"] = json!("no-crate");
+    no_crate_request["request"]["items"][0]["options"] = json!({
+        "crate":"relative-crate/Cargo.toml", "toolchain":"opaque-toolchain"
+    });
+    let no_crate_path = case.json("prove-unknown-relative-crate.json", &no_crate_request);
+    let no_crate_recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let no_crate_result = command::prove_with_providers_and_limits(
+        &no_crate_path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![proof_backend("no-crate", Arc::clone(&no_crate_recorded))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("an unpublished authored option refuses before provider dispatch");
+    assert!(no_crate_recorded.lock().unwrap().is_empty());
+    let no_crate_detail = &no_crate_result.outcome.items()[0]["record"]["diagnostic"]["detail"];
+    assert_eq!(no_crate_detail["option"], "crate");
+    assert_eq!(no_crate_detail["value"], "relative-crate/Cargo.toml");
+    assert_eq!(no_crate_detail["pointer"], "/request/items/0/options/crate");
 
     let mut verus_unwind = prove_request(false);
     verus_unwind["request"]["items"][0]["backend"] = json!("verus");
@@ -381,6 +444,18 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
             (
                 "malformed-cargo-manifest",
                 json!({"crate":"malformed-crate/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
+                "invalid-option-value",
+                "options.crate",
+            ),
+            (
+                "non-string-lib-path",
+                json!({"crate":"non-string-lib-path/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
+                "invalid-option-value",
+                "options.crate",
+            ),
+            (
+                "non-bool-autolib",
+                json!({"crate":"non-bool-autolib/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
                 "invalid-option-value",
                 "options.crate",
             ),
@@ -667,7 +742,7 @@ fn prove_source_expansion_keeps_each_authored_options_owner() {
         result.outcome.items()[2]["record"]["diagnostic"]["cause"],
         "invalid-option-value"
     );
-    assert_eq!(recorded.lock().unwrap().len(), 0);
+    assert!(recorded.lock().unwrap().is_empty());
     assert_eq!(
         result.outcome.items()[2]["record"]["diagnostic"]["detail"]["pointer"],
         "/request/items/1/options/memory_bytes"

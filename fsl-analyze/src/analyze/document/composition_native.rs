@@ -703,9 +703,9 @@ fn kept_cause(
         TerminalValue::Incomplete(cause) => {
             let copied = match cause {
                 IncompleteCause::TimedOut => IncompleteCause::TimedOut,
-                IncompleteCause::Cancelled { source } => IncompleteCause::Cancelled {
-                    source: *source,
-                },
+                IncompleteCause::Cancelled { source } => {
+                    IncompleteCause::Cancelled { source: *source }
+                }
                 IncompleteCause::ResourceExhausted => IncompleteCause::ResourceExhausted,
                 IncompleteCause::LimitReached {
                     limit,

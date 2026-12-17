@@ -6,7 +6,8 @@ use ix_trace_rs::implements;
 
 pub(crate) struct PlanStep<'a> {
     pub input: &'a PackageModelInput<'a>,
-    pub composition_budget: &'a std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+    pub composition_budget:
+        &'a std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     pub bytes: &'a [u8],
     pub supply: fsl_replay::HandoffSupply<'a>,
     pub binding: &'a SubjectBinding<'a>,
@@ -340,7 +341,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         } else {
             let function_name = function_name.as_deref().ok_or_else(|| {
                 PackageRunError::Pending(Box::new(PendingPackageFamily {
-                    item: Some(PendingPackageItem::new(index, name, Capability::ValueValidity)),
+                    item: Some(PendingPackageItem::new(
+                        index,
+                        name,
+                        Capability::ValueValidity,
+                    )),
                     note: Some("callable-declaration-name".to_owned()),
                     family: PendingFamily::Declaration,
                     node: None,

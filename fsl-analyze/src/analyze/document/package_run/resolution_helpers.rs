@@ -3,9 +3,9 @@
 use ix_trace_rs::implements;
 
 use super::{
-    AnalysisView, Capability, CheckedNodeId, ExtentClassification, ItemSelection,
-    PackageRunError, PackageValue, PendingFamily, PendingPackageFamily, Registry,
-    RequestIndex, Resolution, ResolvedItem, SubjectSelection,
+    AnalysisView, Capability, CheckedNodeId, ExtentClassification, ItemSelection, PackageRunError,
+    PackageValue, PendingFamily, PendingPackageFamily, Registry, RequestIndex, Resolution,
+    ResolvedItem, SubjectSelection,
 };
 
 /// The selected item whose projection stopped package admission. Capture
