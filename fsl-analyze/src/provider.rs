@@ -592,15 +592,28 @@ fn source_bound_items<'p>(
             };
 
             if let Some(context) = invariant_context {
-                let source_context = source
-                    .checker_record()
-                    .checked()
-                    .object_nodes()
-                    .get(context)
-                    .ok_or_else(|| fsl_package::ExportRefusal::ForeignOperation {
+                let checked = source.checker_record().checked();
+                let mut source_contexts =
+                    checked
+                        .object_types()
+                        .iter()
+                        .filter_map(|(declaration, identity)| {
+                            (identity == context)
+                                .then(|| checked.object_nodes().get(declaration))
+                                .flatten()
+                        });
+                let source_context = source_contexts.next().ok_or_else(|| {
+                    fsl_package::ExportRefusal::ForeignOperation {
                         item: claim.clone(),
                         operation: "invariant context".to_owned(),
-                    })?;
+                    }
+                })?;
+                if source_contexts.next().is_some() {
+                    return Err(fsl_package::ExportRefusal::ForeignOperation {
+                        item: claim.clone(),
+                        operation: "ambiguous invariant context".to_owned(),
+                    });
+                }
                 let context_id = fsl_package_base::wire_id::structural_id(source_context);
                 let census_index = operation_censuses
                     .iter()
