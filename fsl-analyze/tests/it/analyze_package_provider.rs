@@ -18,8 +18,8 @@ use ix_trace_rs::trace;
 use serde_json::{json, Value as Json};
 
 use crate::analyze_cli_support::{
-    analyze_with_providers, bounded, counter_request, label, package_selection, request_members,
-    Run, Workspace,
+    analyze_with_providers, bounded, counter_request, counter_snapshot, label, package_selection,
+    request_members, request_over, Run, Workspace,
 };
 use crate::provider_test_support::answers;
 
@@ -581,7 +581,11 @@ fn unbounded_operation_contract_item_is_written_requires_bound() {
     assert_eq!(record["result"], "unsupported", "{item}");
     assert_eq!(
         record["diagnostic"],
-        json!({"code": "requires_bound", "cause": "requires-bound", "detail": {}}),
+        json!({
+            "code": "requires_bound",
+            "cause": "requires-bound",
+            "detail": {}
+        }),
         "{item}"
     );
     let mut members: Vec<&str> = record
@@ -596,6 +600,128 @@ fn unbounded_operation_contract_item_is_written_requires_bound() {
         ["backend", "diagnostic", "result", "settled_by"],
         "the checker's disposition keeps its backend without basis or certification: {item}"
     );
+}
+
+/// Both package-read routes retain exact source names for unbounded integer
+/// parameters and fields.
+#[trace("FR-104-AC-20", "FR-940-AC-28")]
+#[test]
+fn unbounded_operation_contract_names_match_package_parameter_and_field_domains() {
+    for (
+        claim,
+        operation,
+        condition,
+        expected_name,
+        unbounded_field,
+        open_population,
+        bound_population,
+    ) in [
+        (
+            "BoundParam",
+            "setTo",
+            "0 <= n and n <= 10 and self.value <= 2",
+            Some("n"),
+            false,
+            false,
+            false,
+        ),
+        ("PopulationOnly", "inc", "true", None, false, true, false),
+        (
+            "PopulationAndField",
+            "inc",
+            "self.value >= 0",
+            Some("M::Counter.value"),
+            true,
+            true,
+            false,
+        ),
+        (
+            "FieldOnly",
+            "inc",
+            "self.value >= 0",
+            Some("M::Counter.value"),
+            true,
+            false,
+            true,
+        ),
+        ("UnreadField", "inc", "true", None, true, true, false),
+    ] {
+        let ws = Workspace::new("contract-requires-bound-source-names");
+        let mut model: Json =
+            serde_json::from_slice(&crate::counter::document(true)).expect("counter model");
+        if open_population {
+            model["populations"][0]["extent"] = json!("open");
+        }
+        if unbounded_field {
+            model["types"][1]["fields"][0]["typeRef"] = json!("ix://filament/native/Integer");
+        }
+        let bound = if bound_population {
+            "bound CountersBound on M::counters [1]\n"
+        } else {
+            ""
+        };
+        let body =
+            format!("{bound}pre {claim} using v on M::Counter::{operation} {{ {condition} }}\n");
+        let model = serde_json::to_vec(&model).expect("counter model JSON");
+        let path = request_over(
+            &ws,
+            &crate::counter::unit_text(&body),
+            &model,
+            &[counter_snapshot(&[("a", 0)])],
+            json!({"items": [{"claim": claim, "kind": "operation-contract", "backend": "contract-checker"}]}),
+        );
+        let document: Json = serde_json::from_slice(&std::fs::read(&path).expect("request file"))
+            .expect("request JSON");
+        let source = analyze_with_providers(&path, vec![]);
+        let (members, _) = package_selection(&ws, &document["request"]);
+        let package = analyze_with_providers(
+            &ws.write(
+                "analyze-package.json",
+                json!({"format": "native-analyze/1", "request": members})
+                    .to_string()
+                    .as_bytes(),
+            ),
+            vec![],
+        );
+        for run in [&source, &package] {
+            let diagnostic = &run.item(0)["record"]["diagnostic"];
+            if diagnostic["cause"] == "unbounded-extent" {
+                assert_eq!(
+                    diagnostic["detail"]["kind"],
+                    "operation-contract",
+                    "{}",
+                    run.document()
+                );
+                if let Some(name) = expected_name {
+                    assert_eq!(
+                        diagnostic["detail"]["integer_bound"],
+                        json!({"name": name, "suggested_type": "Int[lo, hi]"}),
+                        "{}",
+                        run.document()
+                    );
+                } else {
+                    assert!(diagnostic["detail"].get("integer_bound").is_none());
+                }
+            } else {
+                assert_eq!(diagnostic["cause"], "requires-bound", "{}", run.document());
+                if let Some(name) = expected_name {
+                    assert_eq!(
+                        diagnostic["detail"],
+                        json!({"name": name, "suggested_type": "Int[lo, hi]"}),
+                        "{}",
+                        run.document()
+                    );
+                } else {
+                    assert_eq!(diagnostic["detail"], json!({}), "{}", run.document());
+                }
+            }
+        }
+        assert_eq!(
+            package.item(0)["record"],
+            source.item(0)["record"],
+            "package keeps the source's named refusal"
+        );
+    }
 }
 
 /// FR-290-AC-20, FR-281-AC-24, FR-621-AC-18: a refuted
