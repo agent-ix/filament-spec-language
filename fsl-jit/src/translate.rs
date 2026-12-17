@@ -1173,7 +1173,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             if !emitter.terminated {
                 if recursive {
                     let return_function =
-                        return_function.ok_or_else(|| fault("jit-return-function-present"))?;
+                        return_function.ok_or_else(|| fault("jit-recursive-function-return-present"))?;
                     let return_data =
                         return_data.ok_or_else(|| fault("jit-return-data-present"))?;
                     let zero = emitter.builder.ins().iconst(pointer, 0);
@@ -1458,7 +1458,7 @@ impl Emitter<'_, '_, '_> {
         let pointer = self.module.target_config().pointer_type();
         let return_function = self
             .return_function
-            .ok_or_else(|| fault("jit-return-function-present"))?;
+            .ok_or_else(|| fault("jit-recursive-left-chain-return-present"))?;
         let return_data = self
             .return_data
             .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -2447,7 +2447,7 @@ impl Emitter<'_, '_, '_> {
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
         let parent_function = self
             .return_function
-            .ok_or_else(|| fault("jit-return-function-present"))?;
+            .ok_or_else(|| fault("jit-suspended-call-parent-return-present"))?;
         let parent_data = self
             .return_data
             .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -2730,7 +2730,7 @@ impl Emitter<'_, '_, '_> {
         }
         let parent_function = self
             .return_function
-            .ok_or_else(|| fault("jit-return-function-present"))?;
+            .ok_or_else(|| fault("jit-recursive-pair-return-present"))?;
         let parent_data = self
             .return_data
             .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -3205,7 +3205,7 @@ impl Emitter<'_, '_, '_> {
         let _ = self.shim_call(call_node, OpKind::FrameEnter, record, zero);
         let return_function = self
             .return_function
-            .ok_or_else(|| fault("jit-return-function-present"))?;
+            .ok_or_else(|| fault("jit-recursive-arithmetic-return-present"))?;
         let return_data = self
             .return_data
             .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -4945,7 +4945,7 @@ impl Emitter<'_, '_, '_> {
                     }
                     let (return_function, return_data) = (self.return_function, self.return_data);
                     let return_function =
-                        return_function.ok_or_else(|| fault("jit-return-function-present"))?;
+                        return_function.ok_or_else(|| fault("jit-same-group-tail-return-present"))?;
                     let return_data =
                         return_data.ok_or_else(|| fault("jit-return-data-present"))?;
                     if same_group_tail {
