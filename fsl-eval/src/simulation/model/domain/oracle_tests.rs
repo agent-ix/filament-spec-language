@@ -188,12 +188,16 @@ fn domain_of_recursive(
 ) -> Option<Domain> {
     match value_type {
         ValueType::Boolean => Some(Domain::Boolean),
-        ValueType::Text(text_type) => Some(Domain::Text(*text_type)),
+        ValueType::Text(text_type) => Some(Domain::Text {
+            declared: *text_type,
+            enumeration: *text_type,
+        }),
         ValueType::Int(interval) => {
             let span = interval.upper().sub(interval.lower()).add(&Integer::one());
             Some(Domain::Int {
-                lower: interval.lower().clone(),
+                first: interval.lower().clone(),
                 len: span.to_u64().map_or(u128::MAX, u128::from),
+                descending: false,
             })
         }
         ValueType::Option(payload) => Some(Domain::Option {
@@ -319,7 +323,7 @@ fn domain_len_recursive(domain: &Domain, cache: &mut TextCache) -> u128 {
                 total.saturating_add(arrangements(base, u128::from(length)))
             })
         }
-        Domain::Text(text_type) => text_domain_count(text_type, cache)
+        Domain::Text { enumeration, .. } => text_domain_count(enumeration, cache)
             .and_then(|count| count.to_string().parse::<u128>().ok())
             .unwrap_or(u128::MAX),
     }
@@ -334,12 +338,21 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
             _ => None,
         },
         Domain::SizeInteger { bits } => size_integer_nth(*bits, index),
-        Domain::Int { lower, len } => {
+        Domain::Int {
+            first,
+            len,
+            descending,
+        } => {
             if index >= *len {
                 return None;
             }
-            let offset = u64::try_from(index).ok()?;
-            Some(Value::Integer(lower.add(&Integer::from(offset))))
+            let offset = Integer::from(u64::try_from(index).ok()?);
+            let value = if *descending {
+                first.sub(&offset)
+            } else {
+                first.add(&offset)
+            };
+            Some(Value::Integer(value))
         }
         Domain::Option {
             payload_type,
@@ -474,10 +487,13 @@ fn domain_nth_recursive(domain: &Domain, index: u128, cache: &mut TextCache) -> 
             }
             None
         }
-        Domain::Text(text_type) => {
+        Domain::Text {
+            declared,
+            enumeration,
+        } => {
             let index = Integer::from_str(&index.to_string()).ok()?;
-            text_unrank(text_type, &index, cache)
-                .and_then(|text| admitted_text_value(text_type, &text))
+            text_unrank(enumeration, &index, cache)
+                .and_then(|text| admitted_text_value(declared, &text))
         }
     }
 }

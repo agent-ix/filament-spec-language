@@ -1585,7 +1585,11 @@ impl Allowed {
         // FR-851: a bound narrows only an integer field with a finite range;
         // on any other field it is a conjunct like any other.
         let integers = match domain {
-            Domain::Int { lower, len } => {
+            Domain::Int {
+                first: lower,
+                len,
+                descending: false,
+            } => {
                 let Ok(len) = u64::try_from(*len) else {
                     return Ok(None);
                 };

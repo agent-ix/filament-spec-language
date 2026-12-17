@@ -3,7 +3,7 @@
 
 use super::package_run::{compile_named, names, run, source};
 use ix_trace_rs::trace;
-use serde_json::json;
+use serde_json::{json, Value};
 
 const RECORD_SYNTHESIS: &str = r#"language "ix:native" edition "1-draft";
 profile v = "filament.value.complete/v1";
@@ -11,6 +11,8 @@ record Shipment { scheduled: Boolean; pallets: Int[0, 2]; }
 synthesis Pick using v grammar Shipment domain Shipment satisfies { Pick.pallets >= 1 and Pick.scheduled };
 synthesis Max using v grammar Shipment domain Shipment maximize Max.pallets satisfies { Max.scheduled };
 synthesis Missing using v grammar Shipment domain Shipment satisfies { Missing.pallets > 2 };
+record Schedule { earliestMinute: Int[0, 1440]; minutes: Int[0, 1440]; available: Boolean; }
+synthesis Best using v grammar Schedule domain Schedule minimize Best.minutes satisfies { Best.available };
 "#;
 
 #[test]
@@ -30,6 +32,14 @@ fn agrees_from_source_and_package() {
         ),
         (
             json!({"declaration": "Missing", "limits": {"max_candidates": 2}}),
+            22,
+        ),
+        (
+            json!({"declaration": "Best", "limits": {"max_candidates": 3, "max_work": 2}}),
+            0,
+        ),
+        (
+            json!({"declaration": "Best", "limits": {"max_candidates": 3, "max_work": 1}}),
             22,
         ),
     ];
@@ -78,13 +88,34 @@ fn agrees_from_source_and_package() {
         optimized["objective"]["value"],
         json!({"type": "integer", "value": "2"})
     );
-    assert_eq!(optimized["explored"], json!({"visited": 2, "work": 8}));
+    assert_eq!(optimized["explored"], json!({"visited": 2, "work": 2}));
 
     assert_eq!(results[2]["status"], "no-candidate");
     assert_eq!(results[2]["explored"], json!({"visited": 6, "work": 6}));
     assert_eq!(results[3]["status"], "incomplete");
     assert_eq!(results[3]["explored"], json!({"visited": 2, "work": 2}));
     assert_eq!(results[3]["cause"]["setting"], "synthesis.max_candidates");
+
+    let best = &results[4];
+    assert_eq!(best["check"], "validated");
+    assert_eq!(best["optimal"], true);
+    assert_eq!(best["explored"], json!({"visited": 2, "work": 2}));
+    assert_eq!(best["lineage"]["index"], 1);
+    assert_eq!(
+        best["objective"]["value"],
+        json!({"type": "integer", "value": "0"})
+    );
+    assert_eq!(
+        best["candidate"]["fields"],
+        json!([
+            {"name": "earliestMinute", "value": {"type": "integer", "value": "0"}},
+            {"name": "minutes", "value": {"type": "integer", "value": "0"}},
+            {"name": "available", "value": {"type": "boolean", "value": true}},
+        ])
+    );
+    assert_eq!(results[5]["status"], "incomplete");
+    assert_eq!(results[5]["explored"], json!({"visited": 1, "work": 1}));
+    assert_eq!(results[5]["cause"]["setting"], "synthesis.max_work");
 }
 
 #[test]
@@ -104,8 +135,13 @@ synthesis Pick using v grammar Shipment domain Shipment satisfies { true };
               "synthesis": {"declaration": "Pick"}}),
     );
     assert_eq!(exit, 21, "{result}");
-    names(&result, "unbounded-extent");
-    names(&result, "domain.pallets.Integer");
+    assert_eq!(result["stage"], "check", "{result}");
+    assert_eq!(result["code"], "unsupported_projection", "{result}");
+    assert_eq!(result["cause"], "unbounded-extent", "{result}");
+    let span = &result["details"]["span"];
+    let start = usize::try_from(span["start"]["byte"].as_u64().unwrap()).unwrap();
+    let end = usize::try_from(span["end"]["byte"].as_u64().unwrap()).unwrap();
+    assert_eq!(unit.get(start..end), Some("Shipment"), "{result}");
     assert!(result.get("synthesis").is_none(), "{result}");
 }
 
@@ -130,5 +166,100 @@ synthesis Pick using v grammar Flag domain Flag satisfies { Pick };
         &result,
         "requires a finite integer domain or a supported finite record domain",
     );
+    assert!(result.get("synthesis").is_none(), "{result}");
+}
+
+#[test]
+#[trace("FSpec-FR-194-AC-3")]
+fn maximum_text_bound_still_visits_nonempty_candidates() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+record Label { label: Text[0, 18446744073709551615; binary-utf8]; }
+synthesis Pick using v grammar Label domain Label satisfies { size(Pick.label) > 0 };
+"#;
+    std::fs::write(path.join("unit.native"), unit).unwrap();
+    let (exit, from_source) = run(
+        path,
+        json!({"models": [], "program": {"source": source("unit.native")},
+              "synthesis": {"declaration": "Pick"}}),
+    );
+    assert_eq!(exit, 0, "{from_source}");
+    let candidate = &from_source["synthesis"];
+    assert_eq!(candidate["check"], "validated", "{from_source}");
+    assert_eq!(candidate["explored"], json!({"visited": 2, "work": 2}));
+    compile_named(
+        path,
+        unit,
+        source("unit.native")["identity"].as_str().unwrap(),
+    );
+    let (exit, from_package) = run(
+        path,
+        json!({"models": [], "package": {"directory": "handoff"},
+              "synthesis": {"declaration": "Pick"}}),
+    );
+    assert_eq!(exit, 0, "{from_package}");
+    assert_eq!(from_package["synthesis"], *candidate);
+}
+
+#[test]
+#[trace("FSpec-FR-194-AC-9")]
+fn refuses_a_record_domain_that_does_not_fit_its_grammar() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+record Access { enabled: Boolean; }
+record Delay { minutes: Int[0, 2]; }
+function allows using v(a: Access): Boolean pure { a.enabled }
+synthesis Pick using v grammar Access domain Delay satisfies { Pick.minutes = 0 };
+"#;
+    std::fs::write(path.join("unit.native"), unit).unwrap();
+    let (exit, result) = run(
+        path,
+        json!({"models": [], "program": {"source": source("unit.native")},
+              "synthesis": {"declaration": "Pick"}}),
+    );
+    assert_eq!(exit, 20, "{result}");
+    names(&result, "ill_typed");
+    names(&result, "type-mismatch");
+    assert!(result.get("synthesis").is_none(), "{result}");
+
+    let valid = unit.replace("grammar Access domain Delay", "grammar Delay domain Delay");
+    let source_wire = source("unit.native");
+    compile_named(path, &valid, source_wire["identity"].as_str().unwrap());
+    let package = path.join("handoff/checked-package.json");
+    let mut wire: Value = serde_json::from_slice(&std::fs::read(&package).unwrap()).unwrap();
+    let nodes = wire["semantic_graph"]["nodes"].as_array_mut().unwrap();
+    let access = nodes
+        .iter()
+        .find(|node| node["node_id"]["path"] == json!(["Access"]))
+        .unwrap()["node_id"]
+        .clone();
+    let claim = nodes
+        .iter_mut()
+        .find(|node| node["semantic_form"] == "synthesis_request")
+        .unwrap();
+    let grammar = claim["body"]["members"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|member| member["name"] == "grammar")
+        .unwrap();
+    grammar["value"]["target"] = access.clone();
+    let dependencies = claim["dependencies"].as_array_mut().unwrap();
+    dependencies.push(access);
+    dependencies.sort_by_cached_key(|node| {
+        serde_json::from_value::<filament_contract_model::CheckedNodeId>(node.clone()).unwrap()
+    });
+    std::fs::write(package, serde_json::to_vec(&wire).unwrap()).unwrap();
+    let (exit, result) = run(
+        path,
+        json!({"models": [], "package": {"directory": "handoff"},
+              "synthesis": {"declaration": "Pick"}}),
+    );
+    assert_eq!(exit, 20, "{result}");
+    names(&result, "checked synthesis read");
     assert!(result.get("synthesis").is_none(), "{result}");
 }

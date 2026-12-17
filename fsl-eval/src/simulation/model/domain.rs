@@ -44,6 +44,8 @@ use combinations_impl::combinations;
 use combinations_impl::small_binomial;
 
 mod exact_rank;
+mod synthesis;
+pub use synthesis::{finite_record_domain, FiniteRecordDomain};
 mod tester_quantity;
 pub(super) use tester_quantity::{finite_tester_domain, supports_carried_quantity};
 #[cfg(test)]
@@ -61,7 +63,6 @@ pub(super) struct ReferenceDomains<'a> {
     clocks: &'a [ClockPlaceReference],
     populations: Option<&'a [NodeKey]>,
     clock_populations: Option<&'a [NodeKey]>,
-    state_references: bool,
     tester_quantities: bool,
     fund: Option<&'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>>,
     stopped: RefCell<Option<ModelKeyExpansionError>>,
@@ -75,7 +76,6 @@ impl<'a> ReferenceDomains<'a> {
             clocks,
             populations: None,
             clock_populations: None,
-            state_references: true,
             tester_quantities: false,
             fund: None,
             stopped: RefCell::new(None),
@@ -96,7 +96,6 @@ impl<'a> ReferenceDomains<'a> {
             clocks,
             populations: Some(populations),
             clock_populations: Some(clock_populations),
-            state_references: true,
             tester_quantities: false,
             fund: Some(fund),
             stopped: RefCell::new(None),
@@ -1176,7 +1175,7 @@ fn take_domain_children(domain: &mut Domain, out: &mut Vec<Domain>) {
         | Domain::CarriedQuantity(_)
         | Domain::Reference(_)
         | Domain::ClockReference(_)
-        | Domain::Text(_)
+        | Domain::Text { .. }
         | Domain::Listed(_) => {}
     }
 }
@@ -1352,7 +1351,10 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
             ValueType::Boolean => leaf(Domain::Boolean),
             ValueType::BoundedQuantity(bounds) => leaf(self.references.singleton_quantity(bounds)?),
             ValueType::CarriedQuantity(carried) => leaf(self.carried_quantity(carried)?),
-            ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
+            ValueType::Text(text_type) => leaf(Domain::Text {
+                declared: *text_type,
+                enumeration: *text_type,
+            }),
             ValueType::Int(interval) => {
                 let (span, lower) = match self.references.values.borrow_mut().as_mut() {
                     Some(values) => {
@@ -1376,8 +1378,9 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                     None => span.to_u64(),
                 };
                 leaf(Domain::Int {
-                    lower,
+                    first: lower,
                     len: length.map_or(u128::MAX, u128::from),
+                    descending: false,
                 })
             }
             ValueType::Option(payload) => {
@@ -1396,11 +1399,6 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                 kids.try_push(Want::Space(value_type))
                     .map_err(|_| NoDomain)?;
                 Ok(Entered::Open(Building::Space))
-            }
-            ValueType::Reference(_) | ValueType::ClockReference
-                if !self.references.state_references =>
-            {
-                Err(NoDomain)
             }
             ValueType::Reference(target) => {
                 if self.references.is_clock_type(target).ok_or(NoDomain)? {
@@ -1976,9 +1974,9 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                         Domain::Reference(objects) => objects.len() as u128,
                         Domain::ClockReference(references) => references.len() as u128,
                         Domain::Listed(values) => values.len() as u128,
-                        Domain::Text(text_type) => {
+                        Domain::Text { enumeration, .. } => {
                             let count = text_domain_count_selected(
-                                text_type,
+                                enumeration,
                                 self.cache,
                                 self.origins.as_deref_mut(),
                             );
@@ -2309,15 +2307,18 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 };
                 leaf(value)
             }
-            Domain::Int { lower, len } => {
+            Domain::Int { first, len, descending } => {
                 if index >= *len {
                     return Err(PastEnd);
                 }
                 let offset = u64::try_from(index).map_err(|_| PastEnd)?;
-                leaf(Some(Value::Integer(
-                    value_integer_add(&mut self.origins, lower, &Integer::from(offset))
-                        .ok_or(PastEnd)?,
-                )))
+                let offset = Integer::from(offset);
+                let value = if *descending {
+                    value_integer_sub(&mut self.origins, first, &offset)
+                } else {
+                    value_integer_add(&mut self.origins, first, &offset)
+                };
+                leaf(value.map(Value::Integer))
             }
             Domain::CarriedQuantity(domain) => leaf(domain.nth(index, &mut self.origins)),
             Domain::Option {
@@ -2537,22 +2538,22 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 }
                 Err(PastEnd)
             }
-            Domain::Text(text_type) => {
+            Domain::Text { declared, enumeration } => {
                 let index = match self.origins.as_deref_mut() {
                     Some(origins) => origins.values.borrow_mut().index_integer(index),
                     None => Integer::from_str(&index.to_string()).ok(),
                 }
                 .ok_or(PastEnd)?;
                 let text = text_unrank_selected(
-                    text_type,
+                    enumeration,
                     &index,
                     self.cache,
                     self.origins.as_deref_mut(),
                 )
                 .ok_or(PastEnd)?;
                 leaf(match self.origins.as_deref_mut() {
-                    Some(origins) => origins.values.borrow_mut().admitted_text(text_type, &text),
-                    None => admitted_text_value(text_type, &text),
+                    Some(origins) => origins.values.borrow_mut().admitted_text(declared, &text),
+                    None => admitted_text_value(declared, &text),
                 })
             }
         }
@@ -2829,40 +2830,6 @@ pub(crate) fn enumerable_in(value_type: &ValueType, types: &TypeEnvironment) -> 
     }
 }
 
-/// Iterate the supported values of a finite record in declaration order.
-/// `declared` supplies the field names for records whose slots use key order.
-/// Returns `None` for a non-record type or a record with unsupported fields.
-#[implements("FSpec-FR-194-AC-4")]
-pub fn finite_record_values(
-    value_type: &ValueType,
-    types: &TypeEnvironment,
-    declared: &BTreeMap<NodeKey, Vec<String>>,
-) -> Option<impl Iterator<Item = Value>> {
-    let ValueType::Composite(key) = value_type else {
-        return None;
-    };
-    if !matches!(types.composite(key.clone())?.shape(), CompositeShape::Record(_)) {
-        return None;
-    }
-    let references = ReferenceDomains {
-        state_references: false,
-        ..ReferenceDomains::plain(&[], &[])
-    };
-    let domain = Domain::of_references(
-        value_type,
-        &references,
-        types,
-        &record_orders(types, declared),
-    )?;
-    let mut cache = TextCache::default();
-    let mut index = 0;
-    Some(std::iter::from_fn(move || {
-        let value = domain.nth_with_cache(index, &mut cache)?;
-        index = index.checked_add(1)?;
-        Some(value)
-    }))
-}
-
 /// The child-index paths (the classifier's: record field, tuple position,
 /// flattened union payload position, each from 0) of the leaves of
 /// `value_type` this module cannot enumerate; the type's own path when no
@@ -3047,8 +3014,9 @@ pub(super) enum Domain {
         bits: u8,
     },
     Int {
-        lower: Integer,
+        first: Integer,
         len: u128,
+        descending: bool,
     },
     CarriedQuantity(Box<tester_quantity::CarriedDomain>),
     Option {
@@ -3087,7 +3055,10 @@ pub(super) enum Domain {
         max: u64,
     },
     /// A bounded FR-141 text domain in FR-804 retained-value order.
-    Text(TextType),
+    Text {
+        declared: TextType,
+        enumeration: TextType,
+    },
     /// A random parameter's support, in declared order (FR-187, ADR-024
     /// PM-1): its finite domain whatever its declared type.
     Listed(Vec<Value>),
@@ -3226,7 +3197,6 @@ impl Domain {
                 clocks: references.clocks,
                 populations: references.populations,
                 clock_populations: references.clock_populations,
-                state_references: references.state_references,
                 tester_quantities: references.tester_quantities,
                 fund: references.fund,
                 stopped: RefCell::new(None),
@@ -3489,10 +3459,11 @@ impl Domain {
             (Self::CarriedQuantity(domain), Value::Quantity(value)) => domain.index_of(value, walk),
             (Self::Boolean, Value::Boolean(false)) => Ok(Some(0)),
             (Self::Boolean, Value::Boolean(true)) => Ok(Some(1)),
-            (Self::Int { lower, len }, Value::Integer(value)) => {
+            (Self::Int { first, len, descending }, Value::Integer(value)) => {
+                let (left, right) = if *descending { (first, value) } else { (value, first) };
                 let offset = match walk {
                     Some(walk) => walk.prepare_native_values(&mut |admission| {
-                        let difference = admission.integer_sub(value, lower);
+                        let difference = admission.integer_sub(left, right);
                         let difference = admission.required(difference)?;
                         let text = admission.integer_text(&difference);
                         let text = admission.required(text)?;
@@ -3502,7 +3473,7 @@ impl Domain {
                         admission.required(ready)?;
                         Ok(text.parse::<u128>().ok())
                     })?,
-                    None => value.sub(lower).to_string().parse::<u128>().ok(),
+                    None => left.sub(right).to_string().parse::<u128>().ok(),
                 };
                 Ok(offset.filter(|offset| *offset < *len))
             }

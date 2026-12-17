@@ -1371,7 +1371,7 @@ fn split_member(name: &str) -> Option<(&str, &str)> {
 /// or collection type is invariant in its payload, as FR-359 states: a type's
 /// identity includes its element type, so `Option<S>` or `Sequence<S>` is not
 /// an `Option<P>` or `Sequence<P>` for a child `S` of `P`.
-fn conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
+pub(super) fn conforms(types: &TypeEnvironment, actual: &ValueType, required: &ValueType) -> bool {
     match (actual, required) {
         (ValueType::Integer | ValueType::Int(_), ValueType::Integer) => true,
         (ValueType::Int(source), ValueType::Int(target)) => {

@@ -147,6 +147,7 @@ impl BarePackage<'_> {
     /// Read and project a value `synthesis_request` node from this admitted
     /// package. `declaration` must be selected through this package's
     /// `claim_names` rows by the caller.
+    #[implements("FSpec-FR-194-AC-9")]
     #[ix_trace_rs::string_edge]
     pub fn project_value_synthesis(
         &self,
@@ -172,6 +173,9 @@ impl BarePackage<'_> {
             binding(&node.body, "domain").ok_or_else(|| malformed(package, declaration))?,
         )
         .ok_or_else(|| malformed(package, declaration))?;
+        let grammar_id = binding(&node.body, "grammar")
+            .and_then(reference)
+            .ok_or_else(|| malformed(package, declaration))?;
         let candidate_id = reference(
             binding(&node.body, "candidate").ok_or_else(|| malformed(package, declaration))?,
         )
@@ -214,6 +218,12 @@ impl BarePackage<'_> {
             .local_slot(&candidate)
             .ok_or_else(|| malformed(package, declaration))?;
         let world = self.world()?;
+        let grammar = walker
+            .declared_type(grammar_id)
+            .map_err(|_| malformed(package, declaration))?;
+        if !fsl_semantics::check::synthesis_domain_converts(world.types(), &domain, &grammar) {
+            return Err(malformed(package, declaration));
+        }
         if satisfies.has_unrepresented_types(world.types()) {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 crate::reader_protocol_projection::UnsupportedView::missing_type(

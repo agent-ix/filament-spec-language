@@ -3,6 +3,7 @@
 
 pub use fsl_semantics_check::check::{admit_package_plan, PackagePlanAdmissionFailure};
 pub use fsl_semantics_check::check::admit_with_original_union_keys;
+pub use fsl_semantics_check::check::synthesis_domain_converts;
 pub use fsl_semantics_check::check::{
     AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
     CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile, ResolvedDeclarationType,

@@ -41,7 +41,7 @@ mod finite_replay;
 pub mod finite_replay_probe;
 pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
-pub use domain::finite_record_values;
+pub use domain::{finite_record_domain, FiniteRecordDomain};
 #[cfg(test)]
 mod environment_owner_tests;
 #[cfg(test)]
@@ -8130,8 +8130,9 @@ fn clock_count_stages(
                 })
                 .flatten();
             let values = bits.unwrap_or_else(|| domain::Domain::Int {
-                lower: filament_exact::Integer::from(*min),
+                first: filament_exact::Integer::from(*min),
                 len: (u128::from(max.unwrap_or(*min)) + 1).saturating_sub(u128::from(*min)),
+                descending: false,
             });
             InitialStage {
                 type_key: type_key.clone(),
@@ -8296,16 +8297,18 @@ mod staged_tests {
             1 => (
                 "B",
                 domain::Domain::Int {
-                    lower: filament_exact::Integer::from(0_i64),
+                    first: filament_exact::Integer::from(0_i64),
                     len: 3,
+                    descending: false,
                 },
             ),
             2 => ("C", domain::Domain::Boolean),
             _ => (
                 "A",
                 domain::Domain::Int {
-                    lower: filament_exact::Integer::from(0_i64),
+                    first: filament_exact::Integer::from(0_i64),
                     len: 0,
+                    descending: false,
                 },
             ),
         };

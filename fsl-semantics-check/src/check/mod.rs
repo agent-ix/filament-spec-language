@@ -395,7 +395,7 @@ mod step_simulation;
 mod sum_case;
 mod synthesis;
 pub use hybrid_synthesis::{CheckedHybridSynthesis, HybridPlanGoal};
-pub use synthesis::{CheckedSynthesis, CheckedSynthesisClaim};
+pub use synthesis::{synthesis_domain_converts, CheckedSynthesis, CheckedSynthesisClaim};
 mod task_set;
 mod temporal_clause;
 mod terminal;

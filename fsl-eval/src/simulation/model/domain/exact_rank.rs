@@ -16,7 +16,7 @@ impl Domain {
         cache: &mut TextCache,
     ) -> Option<Integer> {
         match self {
-            Self::Text(text_type) => text_domain_count(text_type, cache),
+            Self::Text { enumeration, .. } => text_domain_count(enumeration, cache),
             Self::CarriedQuantity(domain) => Some(domain.count().clone()),
             _ => Integer::from_str(&self.len_with_cache(cache).to_string()).ok(),
         }
@@ -30,8 +30,11 @@ impl Domain {
         cache: &mut TextCache,
     ) -> Option<Value> {
         match self {
-            Self::Text(text_type) => text_unrank(text_type, index, cache)
-                .and_then(|text| admitted_text_value(text_type, &text)),
+            Self::Text {
+                declared,
+                enumeration,
+            } => text_unrank(enumeration, index, cache)
+                .and_then(|text| admitted_text_value(declared, &text)),
             Self::CarriedQuantity(domain) => domain.nth_exact(index, None),
             _ => self.nth_with_cache(index.to_string().parse().ok()?, cache),
         }
