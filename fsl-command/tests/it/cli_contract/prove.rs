@@ -1323,10 +1323,10 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
         let [first, second] = sequence.outcome.items() else {
             panic!("BP-98 settles both operation-contract members in request order");
         };
-        assert_eq!(first["record"]["cause"]["kind"], "kani-vacuous-proof");
-        assert_eq!(second["record"]["cause"]["kind"], "evaluation-stopped");
+        assert_eq!(first["cause"]["kind"], "kani-vacuous-proof");
+        assert_eq!(second["cause"]["kind"], "evaluation-stopped");
         assert_eq!(
-            second["record"]["cause"]["stop"],
+            second["cause"]["stop"],
             stopped["results"][0]["cause"]["stop"]
         );
 
