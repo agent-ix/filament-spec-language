@@ -490,12 +490,14 @@ fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
         .find(|ty| ty["identity"] == "ix://test/config/ConfigVersion")
         .unwrap();
     let requires = "ix://test/config/ConfigVersion/RootRequires";
+    let source = json!({
+        "sourceIdentity":"ix://test/config/spec", "path":"spec.fspec", "startLine":2, "startColumn":1,
+    });
     object["operations"][0]["pre"] = json!(["RootRequires"]);
     object["clauses"] = json!([{
         "identity": requires, "clauseId": "RootRequires", "language":"filament",
         "text": "self.versionNumber > 0",
-        "origin": {"source":{"sourceIdentity":"ix://test/config/spec",
-            "path":"spec.fspec","startLine":2,"startColumn":1}},
+        "origin": {"source":source}, "sourceSpan":source,
     }]);
     let world = World::from_model_document(
         model,
