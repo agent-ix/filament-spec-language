@@ -26,10 +26,11 @@ use crate::CheckedPackage;
 mod entry_values;
 mod proof_job;
 pub use entry_values::{
-    EntryDeclaration, EntryDeclarationRefusal, EntryValue, EntryValueDomain, EntryValueSlot,
-    EntryValues, PremiseTarget, PreservationEntryValues, ProviderBoundItem, RulePremise,
+    admitted_operation_contract, AdmittedOperationContract, EntryDeclaration,
+    EntryDeclarationRefusal, EntryValue, EntryValueDomain, EntryValueSlot, EntryValues,
+    PremiseTarget, PreservationEntryValues, ProviderBoundItem, RulePremise,
 };
-pub use proof_job::{InitialCase, ProofInputError, ProofJob};
+pub use proof_job::{InitialCase, ProofInputError, ProofJob, ProofJobRefusal};
 
 /// An item with every binding it references, in ascending key order.
 #[derive(Clone, Debug, Eq, PartialEq)]

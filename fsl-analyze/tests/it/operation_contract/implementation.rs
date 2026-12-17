@@ -428,6 +428,7 @@ fn prove_linked_bound_frame_selects_the_attempt_anchor_without_a_state_clause() 
 struct LinkedContractStage {
     result: LinkedContractResult,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    foreign_package: std::sync::Arc<filament_contract_model::CheckedPackageV2>,
     package_route: bool,
 }
 
@@ -455,15 +456,39 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
             .bound_item(0)
             .expect("the selected item retains its FR-307 result");
         if self.package_route {
-            match bound {
-                Err(refusal) => assert_eq!(
-                    refusal,
-                    &fsl_analyze::provider::ProviderBoundItemRefusal::AdmittedPackageBindingUnavailable {
-                    item: claim.claim().clone(),
-                    }
-                ),
-                Ok(_) => panic!("package route must not fabricate an FR-307 binding"),
-            }
+            let fsl_analyze::provider::ProviderBoundItemView::Admitted(
+                fsl_analyze::provider::ProviderBoundItem::AdmittedOperationContract(binding),
+            ) = bound.expect("the admitted package exposes its checked FR-307 binding")
+            else {
+                panic!("the package route exposes the typed admitted binding view")
+            };
+            let admitted = request
+                .admitted_package()
+                .expect("the package route retains the original admission");
+            assert!(std::ptr::eq(binding.package(), admitted));
+            assert_eq!(
+                binding.item().occurrence.ordinal,
+                claim.claim().origin().ordinal()
+            );
+            assert_eq!(
+                binding.item().occurrence.role.as_wire(),
+                claim.claim().origin().role().as_str()
+            );
+            assert_eq!(binding.record().operation, Some(binding.anchor().clone()));
+            let filament_contract_model::CheckedTerm::AbstractionRelation { frames, .. } =
+                binding.relation()
+            else {
+                panic!("the returned package relation is a typed abstraction term")
+            };
+            assert!(frames
+                .iter()
+                .any(|frame| std::ptr::eq(frame, binding.frame())));
+            let bare = fsl_package::BarePackage::new(admitted);
+            let (context, operation) = bare
+                .operation_anchor(binding.anchor())
+                .expect("the record anchor is an admitted operation anchor");
+            assert_eq!(&binding.frame().context, context);
+            assert_eq!(binding.frame().operation.as_ref(), operation);
         } else {
             let fsl_analyze::provider::ProviderBoundItemView::Bound(bound) =
                 bound.expect("source route exports the selected FR-307 binding")
@@ -472,6 +497,26 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
             };
             assert_eq!(&bound.item, item.occurrence());
         }
+        let job = request
+            .proof_job(0)
+            .expect("the selected bound contract has prepared proof facts")
+            .expect("the prepared package and facts join");
+        let foreign_dependencies = job.dependencies().collect::<Vec<_>>();
+        assert!(matches!(
+            fsl_package::ProofJob::new(
+                self.foreign_package.as_ref(),
+                job.claim(),
+                job.kind(),
+                job.obligation(),
+                job.entries(),
+                job.binding(),
+                job.constraint(),
+                job.premises(),
+                &foreign_dependencies,
+                job.initial(),
+            ),
+            Err(fsl_package::ProofJobRefusal::PackageMismatch)
+        ));
         let backend = request.backend().as_str();
         let (result, counterexamples) = match &self.result {
             LinkedContractResult::Refuted(body) => (
@@ -634,6 +679,40 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
         ("crate".to_owned(), String::new()),
         ("toolchain".to_owned(), String::new()),
     ]);
+    let foreign_model = crate::graph_world::Model {
+        package: "test/foreign-proof-job",
+        alias: "Foreign",
+        object: "ForeignContext",
+        population: "foreign_contexts",
+        symmetric: false,
+        fields: vec![crate::graph_world::Field {
+            name: "value",
+            range: Some((0, 3)),
+        }],
+        operations: vec![crate::graph_world::Operation {
+            name: "step",
+            modifies: &["value"],
+        }],
+    };
+    let foreign_world = World::with_profiles(
+        foreign_model,
+        "profile m = \"filament.model.complete/v1\";\n",
+        "post ForeignStep using v on Foreign::ForeignContext::step { self.value >= 0 }\n",
+        &[&[("a", &[("value", 0)])]],
+    );
+    let foreign_emission = fsl_package::emit(
+        &foreign_world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
+    let foreign_package = std::sync::Arc::new(
+        fsl_package::admit_checked_package(
+            foreign_emission.package().bytes(),
+            foreign_world.packages(),
+            read_limits,
+        )
+        .unwrap(),
+    );
     let selections = [
         ItemSelection {
             claim: Some("Missing".to_owned()),
@@ -694,6 +773,7 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                         Box::new(LinkedContractStage {
                             result: stage_result,
                             calls: Arc::clone(&calls),
+                            foreign_package: Arc::clone(&foreign_package),
                             package_route,
                         }),
                     )

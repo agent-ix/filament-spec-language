@@ -2675,8 +2675,6 @@ pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
     contract: Option<fsl_replay::contract_check::ContractClaim>,
     obligation: Result<fsl_package::ObligationIdentity, fsl_package::ObligationIdentityError>,
-    bound_item:
-        Option<Result<fsl_package::BoundItem, fsl_analyze::provider::ProviderBoundItemRefusal>>,
     reads_user_code: bool,
 }
 
@@ -2701,32 +2699,36 @@ impl GenerateClaimContext {
         self.contract.as_ref()
     }
 
-    /// The direct FR-307 source result retained by preparation for this item.
-    /// Invariant operation links are available through [`Self::proof_job`].
+    /// The source or admitted FR-307 view from this item's existing prepared
+    /// facts. The borrow lasts only for this accessor call; the claim context
+    /// owns no copy of the binding or its checked package.
     #[implements("FSpec-FR-834-AC-5")]
-    pub fn bound_item(
+    pub fn prepared_bound_item<'p, P: GeneratePrepared>(
         &self,
+        prepared: &'p P,
+        request_index: usize,
     ) -> Option<
         Result<
-            fsl_analyze::provider::ProviderBoundItemView<'_>,
-            &fsl_analyze::provider::ProviderBoundItemRefusal,
+            fsl_analyze::provider::ProviderBoundItemView<'p>,
+            &'p fsl_analyze::provider::ProviderBoundItemRefusal,
         >,
     > {
-        self.bound_item.as_ref().map(|bound| match bound {
-            Ok(bound) => Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound)),
-            Err(refusal) => Err(refusal),
-        })
+        let facts = prepared.claim_facts(request_index)?;
+        if facts.contract.claim() != &self.occurrence {
+            return None;
+        }
+        facts.bound_item
     }
 
     /// Borrow the core proof job for this selected request position from its
     /// prepared owner. The job does not retain or clone package facts.
     #[implements("FSpec-FR-834-AC-5")]
-    pub fn proof_job<'a, P: GeneratePrepared>(
-        &'a self,
-        prepared: &'a P,
+    pub fn proof_job<'p, P: GeneratePrepared>(
+        &'p self,
+        prepared: &'p P,
         request_index: usize,
         kind: filament_checked::model::capability::Capability,
-    ) -> Option<Result<fsl_package::ProofJob<'a>, GenerateProofJobRefusal<'a>>> {
+    ) -> Option<Result<fsl_package::ProofJob<'p>, GenerateProofJobRefusal<'p>>> {
         let facts = prepared.claim_facts(request_index)?;
         if facts.contract.claim() != &self.occurrence
             || !std::ptr::eq(prepared.checked_package(), facts.package)
@@ -2742,6 +2744,12 @@ impl GenerateClaimContext {
             | fsl_replay::contract_check::ContractSubject::Frame => match facts.bound_item {
                 Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound)))
                     if bound.item == self.occurrence => {}
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Admitted(
+                    fsl_package::ProviderBoundItem::AdmittedOperationContract(bound),
+                ))) if std::ptr::eq(bound.package(), facts.package)
+                    && bound.item().occurrence.ordinal == self.occurrence.origin().ordinal()
+                    && bound.item().occurrence.role.as_wire()
+                        == self.occurrence.origin().role().as_str() => {}
                 Some(Err(refusal)) => {
                     return Some(Err(GenerateProofJobRefusal::BoundItem(refusal)));
                 }
@@ -2775,20 +2783,26 @@ impl GenerateClaimContext {
             Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
                 binding,
             ))) => Some(binding),
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Admitted(
+                binding @ fsl_package::ProviderBoundItem::AdmittedOperationContract(_),
+            ))) => Some(binding),
             _ => None,
         };
-        Some(Ok(fsl_package::ProofJob::new(
-            facts.package,
-            &self.occurrence,
-            kind,
-            obligation,
-            facts.entry_values,
-            binding,
-            facts.constraint,
-            facts.premises,
-            facts.dependencies,
-            facts.initial_cases,
-        )))
+        Some(
+            fsl_package::ProofJob::new(
+                facts.package,
+                &self.occurrence,
+                kind,
+                obligation,
+                facts.entry_values,
+                binding,
+                facts.constraint,
+                facts.premises,
+                facts.dependencies,
+                facts.initial_cases,
+            )
+            .map_err(GenerateProofJobRefusal::Job),
+        )
     }
 
     fn requires_user_crate(&self) -> bool {
@@ -2811,13 +2825,12 @@ impl GenerateClaimContext {
             obligation: fsl_package::ObligationIdentity::from_claim_occurrence(&occurrence),
             occurrence,
             contract: None,
-            bound_item: None,
             reads_user_code: false,
         }
     }
 
     fn with_prepared_facts(
-        mut self,
+        self,
         facts: GeneratePreparedClaimFacts<'_>,
         row_index: usize,
     ) -> Result<Self, GeneratePackageItemError> {
@@ -2833,6 +2846,9 @@ impl GenerateClaimContext {
                 if !matches!(
                     facts.bound_item,
                     Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_)))
+                        | Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Admitted(
+                            fsl_package::ProviderBoundItem::AdmittedOperationContract(_)
+                        )))
                 ) {
                     return Err(GeneratePackageItemError::RouteContextUnavailable {
                         row_index,
@@ -2843,7 +2859,9 @@ impl GenerateClaimContext {
             }
             fsl_replay::contract_check::ContractSubject::Invariant { .. } => match facts.bound_item
             {
-                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(_))) => {}
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
+                    fsl_package::ProviderBoundItem::InvariantOperations(_),
+                ))) => {}
                 None if facts.entry_values.preservation().is_empty() => {}
                 None => {
                     return Err(GeneratePackageItemError::RouteContextUnavailable {
@@ -2857,7 +2875,7 @@ impl GenerateClaimContext {
                         field: "FR-307 invariant operation links",
                     });
                 }
-                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_))) => {
+                Some(Ok(_)) => {
                     return Err(GeneratePackageItemError::RouteContextRefused {
                         row_index,
                         field: "invariant operation-link result",
@@ -2866,16 +2884,9 @@ impl GenerateClaimContext {
             },
             _ => {}
         }
-        self.contract = Some(facts.contract.clone());
-        self.bound_item = match facts.bound_item {
-            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound))) => {
-                Some(Ok(bound.clone()))
-            }
-            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(_))) => None,
-            Some(Err(refusal)) => Some(Err(refusal.clone())),
-            None => None,
-        };
-        self.reads_user_code = matches!(
+        let mut context = self;
+        context.contract = Some(facts.contract.clone());
+        context.reads_user_code = matches!(
             facts.contract.subject(),
             fsl_replay::contract_check::ContractSubject::Postcondition { .. }
                 | fsl_replay::contract_check::ContractSubject::Frame
@@ -2883,7 +2894,7 @@ impl GenerateClaimContext {
             facts.contract.subject(),
             fsl_replay::contract_check::ContractSubject::Invariant { .. }
         ) && !facts.entry_values.preservation().is_empty();
-        Ok(self)
+        Ok(context)
     }
 }
 
@@ -2930,6 +2941,8 @@ pub enum GenerateProofJobRefusal<'a> {
     Identity(fsl_package::ObligationIdentityError),
     /// The exact FR-307 result refused.
     BoundItem(&'a fsl_analyze::provider::ProviderBoundItemRefusal),
+    /// The proof-job package/fact join refused.
+    Job(fsl_package::ProofJobRefusal),
 }
 
 impl GenerateSelection {
@@ -3512,6 +3525,7 @@ fn generate_admitted<E: GenerateExecutor>(
             }
         }
     }
+    drop(rows);
     let mut items = Vec::with_capacity(request.items.len());
     let mut output_files = Vec::new();
     let mut used_work = 0_u64;

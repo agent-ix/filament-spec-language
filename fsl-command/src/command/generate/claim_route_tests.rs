@@ -1340,7 +1340,7 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
         assert!(std::ptr::eq(proof_job.initial(), initial_cases.as_slice()));
         assert!(proof_job.binding().is_none());
         assert!(matches!(
-            claim.bound_item(),
+            claim.prepared_bound_item(&prepared, row_index),
             Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_)))
         ));
         let mismatched =

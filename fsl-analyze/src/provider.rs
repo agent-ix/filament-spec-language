@@ -40,9 +40,9 @@ use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
 pub use fsl_package::{
-    BoundItem, EntryValue, EntryValueDomain, EntryValueSlot, EntryValues, ExportRefusal,
-    PremiseTarget, PreservationEntryValues, ProofInputError, ProofJob, ProviderBoundItem,
-    RulePremise,
+    AdmittedOperationContract, BoundItem, EntryValue, EntryValueDomain, EntryValueSlot,
+    EntryValues, ExportRefusal, PremiseTarget, PreservationEntryValues, ProofInputError, ProofJob,
+    ProofJobRefusal, ProviderBoundItem, RulePremise,
 };
 use fsl_package::{EmitLimits, EmittedPackage};
 use fsl_package_base::wire_id::WireGraph;
@@ -483,6 +483,8 @@ pub struct ProviderRequest<'r> {
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
     bound_items: Vec<Option<Result<BoundItem, ProviderBoundItemRefusal>>>,
+    package_bound_items:
+        Vec<Option<Result<AdmittedOperationContract<'r>, ProviderBoundItemRefusal>>>,
     manifest: Vec<&'r BackendDescriptor>,
     descriptor: &'r BackendDescriptor,
     limits: ProviderLimits,
@@ -602,20 +604,26 @@ impl<'r> ProviderRequest<'r> {
             Some(Ok(ProviderBoundItemView::InvariantOperations(
                 ProviderBoundItem::InvariantOperations(operations),
             ))) => Some(ProviderBoundItem::InvariantOperations(operations)),
+            Some(Ok(ProviderBoundItemView::Admitted(
+                item @ ProviderBoundItem::AdmittedOperationContract(_),
+            ))) => Some(item),
             _ => None,
         };
-        Some(Ok(ProofJob::new(
-            package,
-            target.claim(),
-            self.items.get(position)?.kind(),
-            obligation,
-            entries,
-            binding,
-            None,
-            premises,
-            &self.checked_dependencies,
-            initial,
-        )))
+        Some(
+            ProofJob::new(
+                package,
+                target.claim(),
+                self.items.get(position)?.kind(),
+                obligation,
+                entries,
+                binding,
+                None,
+                premises,
+                &self.checked_dependencies,
+                initial,
+            )
+            .map_err(ProviderProofJobRefusal::Job),
+        )
     }
 
     /// Authenticated invariant operation bindings at this request position.
@@ -625,7 +633,8 @@ impl<'r> ProviderRequest<'r> {
         &self,
         position: usize,
     ) -> Option<Result<ProviderBoundItemView<'_>, &ProviderBoundItemRefusal>> {
-        if let Some(bound) = self.bound_items.get(position)?.as_ref() {
+        let bound = self.bound_items.get(position)?;
+        if let Some(bound) = bound.as_ref() {
             return Some(match bound {
                 Ok(bound) => Ok(ProviderBoundItemView::Bound(bound)),
                 Err(refusal) => Err(refusal),
@@ -634,6 +643,34 @@ impl<'r> ProviderRequest<'r> {
         let ProviderTarget::Contract(claim) = self.targets.get(position)? else {
             return None;
         };
+        if self.admitted_package.is_some() {
+            if matches!(
+                claim.subject(),
+                fsl_replay::contract_check::ContractSubject::Invariant { .. }
+            ) {
+                let links = self.entry_values(position)?.preservation();
+                return Some(Ok(ProviderBoundItemView::InvariantOperations(
+                    ProviderBoundItem::InvariantOperations(links),
+                )));
+            }
+            if !claim.bound() {
+                return None;
+            }
+            return self
+                .package_bound_items
+                .get(position)?
+                .as_ref()
+                .map(|result| {
+                    result
+                        .as_ref()
+                        .map(|binding| {
+                            ProviderBoundItemView::Admitted(
+                                ProviderBoundItem::AdmittedOperationContract(*binding),
+                            )
+                        })
+                        .map_err(|refusal| refusal)
+                });
+        }
         if !matches!(
             claim.subject(),
             fsl_replay::contract_check::ContractSubject::Invariant { .. }
@@ -708,6 +745,8 @@ pub enum ProviderBoundItemView<'a> {
     Bound(&'a BoundItem),
     /// Core’s typed invariant-operation binding view.
     InvariantOperations(ProviderBoundItem<'a>),
+    /// A borrowed binding joined from the admitted package's typed records.
+    Admitted(ProviderBoundItem<'a>),
 }
 
 /// Why a ProviderRequest has no binding result for one item.
@@ -715,11 +754,6 @@ pub enum ProviderBoundItemView<'a> {
 pub enum ProviderBoundItemRefusal {
     /// Preserve the source exporter’s exact refusal.
     Export(ExportRefusal),
-    /// The admitted package route does not yet provide the FR-307 producer.
-    AdmittedPackageBindingUnavailable {
-        /// The selected request item whose package binding export is missing.
-        item: OccurrenceKey,
-    },
 }
 
 impl From<ExportRefusal> for ProviderBoundItemRefusal {
@@ -822,6 +856,8 @@ pub enum ProviderProofJobRefusal<'a> {
     BoundItem(&'a ProviderBoundItemRefusal),
     /// The exact prepared model context refused.
     ModelContext(&'a ProviderModelContextRefusal),
+    /// The package and typed facts did not form one checked handoff.
+    Job(ProofJobRefusal),
 }
 
 fn provider_model_context<'r>(
@@ -843,7 +879,11 @@ fn provider_model_context<'r>(
             ProviderBoundItem::InvariantOperations(links),
         )) => *links,
         Some(ProviderBoundItemView::Bound(_))
-        | Some(ProviderBoundItemView::InvariantOperations(ProviderBoundItem::Bound(_))) => {
+        | Some(ProviderBoundItemView::InvariantOperations(ProviderBoundItem::Bound(_)))
+        | Some(ProviderBoundItemView::InvariantOperations(
+            ProviderBoundItem::AdmittedOperationContract(_),
+        ))
+        | Some(ProviderBoundItemView::Admitted(_)) => {
             return Err(ProviderModelContextRefusal::OperationCensus);
         }
         None => &[],
@@ -3624,32 +3664,51 @@ pub(crate) fn settle_items(
                         .iter()
                         .map(|target| match target {
                             ProviderTarget::Contract(claim)
-                                if matches!(claim.subject(), fsl_replay::contract_check::ContractSubject::Invariant { .. }) => None,
-                            _ => {
-                                fsl_package::export_bindings(
-                                    source,
-                                    std::slice::from_ref(target.claim()),
-                                )
-                                    .into_iter()
-                                    .next()
-                                    .map(|result| result.map_err(ProviderBoundItemRefusal::Export))
+                                if matches!(
+                                    claim.subject(),
+                                    fsl_replay::contract_check::ContractSubject::Invariant { .. }
+                                ) =>
+                            {
+                                None
                             }
+                            _ => fsl_package::export_bindings(
+                                source,
+                                std::slice::from_ref(target.claim()),
+                            )
+                            .into_iter()
+                            .next()
+                            .map(|result| result.map_err(ProviderBoundItemRefusal::Export)),
                         })
                         .collect(),
                 ),
                 WorkPackage::Checked(_) => None,
-                WorkPackage::Admitted(_) => Some(
-                    targets
-                        .iter()
-                        .map(|target| {
-                            matches!(target, ProviderTarget::Contract(claim) if claim.bound())
-                                .then(|| Err(ProviderBoundItemRefusal::AdmittedPackageBindingUnavailable {
-                                    item: target.claim().clone(),
-                                }))
-                        })
-                        .collect(),
-                ),
+                WorkPackage::Admitted(_) => Some(targets.iter().map(|_| None).collect()),
             };
+        let package_bound_items = match package {
+            WorkPackage::Admitted(admitted) => targets
+                .iter()
+                .map(|target| match target {
+                    ProviderTarget::Contract(claim)
+                        if claim.bound()
+                            && !matches!(
+                                claim.subject(),
+                                fsl_replay::contract_check::ContractSubject::Invariant { .. }
+                            ) =>
+                    {
+                        Some(
+                            fsl_package::admitted_operation_contract(
+                                admitted.checked,
+                                &graph,
+                                claim.claim(),
+                            )
+                            .map_err(ProviderBoundItemRefusal::Export),
+                        )
+                    }
+                    _ => None,
+                })
+                .collect(),
+            WorkPackage::Checked(_) => targets.iter().map(|_| None).collect(),
+        };
         let replay_requests: Vec<_> = members
             .iter()
             .map(|(_, work)| work.prepared_replay.as_ref())
@@ -3712,6 +3771,7 @@ pub(crate) fn settle_items(
             items: routed,
             targets,
             bound_items: bound_items.unwrap_or_default(),
+            package_bound_items,
             manifest: engines.registrations().collect(),
             descriptor: engine.descriptor(),
             limits: engines.options().provider_limits,
