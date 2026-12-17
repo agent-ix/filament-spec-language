@@ -4,11 +4,11 @@
 
 ## Expected value (R6 package, counters pinned owner-observed)
 
-`expected-observation.json` is the ORIGINAL-PROFILE-R6 oracle value (inputs independently authored; package byte-compared with the owner's and derived with owner-dumped doc-held nodes; counters owner-pinned) (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with exactly two member values replaced (below). Its SHA256 is `731d33454a2cb5729572bcecaf432b2cbd400c29a51496a6c2170a6e3fdb2f3c` (QSL-4284 re-pin below; the R6 file was `f09e1533bb68175940d7f77647e641986fd4cc46a831216ff817d4ce2b77f40c`). It was authored off-repo without running the product and is never a system input.
+`expected-observation.json` is the ORIGINAL-PROFILE-R6 oracle value (inputs independently authored; package byte-compared with the owner's and derived with owner-dumped doc-held nodes; counters owner-pinned) (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with the specific changes documented below. It was authored off-repo without running the product and is never a system input.
 
-Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, 9,190,714 bytes with no trailing newline, SHA256 `d5936da6f922c785e5f0a0170ae9e4f0fbdc46dd76c5941007fb9894029ae1fe`; the R6 package of 9,189,759 bytes (SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`) plus the authored temporal interval retention below) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
+Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, currently 9,191,172 bytes with no trailing newline, SHA256 `b0d8c4947c4fdcab75f179de4bf6fa31af3ca8d1b71bd46d1c8b8d225c423c0a`; the R6 package of 9,189,759 bytes (SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`) plus the authored temporal interval retention and source-derived changes below) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
 
-`expected-observation.json` is 10.8 MB (10,839,341 B) because it carries the 9,190,714 B package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
+`expected-observation.json` is 10.8 MB because it carries the package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
 
 ## Re-pin after temporal interval retention (QSL-4284)
 
@@ -21,6 +21,23 @@ FSL #4878 added the test against the R6 value on a base that lacked FSL #4901 (Q
 The two counters are owner-observed regression pins (see below), re-pinned to the owner's admitted run on these unchanged inputs; the independent-derivation columns below describe the R6 package and are not rederived. `consumed.storage` (6,079) and `last_success_delta` are unchanged.
 
 The counter drops (work 12,142,069 to 323,823; read storage 85,521,375 to 84,175,047) are caused by filament-contract-ir #1263 (commit 1fa65d39d, "Reuse paid source-occurrence tables in strict admission"; FR-038-AC-612 and FR-038-AC-663), not by the reader pin alone: with #1263 reverted the same package observes work 12,166,117 and read storage 85,927,175.
+
+## Re-pin after checked clause-population and timed-root writer changes (QSL-4536)
+
+The source and model inputs remain unchanged. The expected package remains the independently authored R6 package with only the following source/rule-derived paths updated; it was not regenerated from the producer:
+
+| Path | Previous value | Current value | Writer change and requirement |
+|---|---|---|---|
+| `checked_term_data.clause_population_bounds` | absent | One row for the existing `temporal_clause` node and claim occurrence, with `bounds: []`; the source declares no finite bound for `config_history` | FSL `c72d150ce8`; FSpec FR-322-AC-676/677 and FR-380-AC-6 |
+| `checked_term_data.clause_population_domains` | absent | One row for that same clause and occurrence; domain `{model: example/config-version, population: ix://example/config-version/config_history, maximum: null}` | FSL `45fe3aec1a`, narrowed by `efacb49c49`; FSpec FR-322-AC-682/683 |
+| `semantic_graph.nodes[1130].declaration.qualified_name[0]` | `M` | `M_example_u2F_config_u2D_version` | FSL `74a38a0c15`; FR-480-AC-22 and FSpec FR-814-AC-2 |
+| `semantic_graph.nodes[1130].node_id.path[0]` | `M` | `M_example_u2F_config_u2D_version` | Same timed-root identity change and clauses |
+| `semantic_graph.nodes[1130].semantic_type.path[0]` | `M` | `M_example_u2F_config_u2D_version` | Same timed-root identity change and clauses |
+| `source_map[21886].node_id.path[0]` | `M` | `M_example_u2F_config_u2D_version` | Same timed-root identity change and clauses |
+
+The temporal clause handle in both population rows is copied from the pre-existing expected package's `source_map` entry for the `temporal_clause` claim, not derived from current producer output. Its document-held path uses node index segments. This is the same structural ID as the graph-held `semantic_graph` node, whose path uses operand slots: graph node 258 has `operand_rows` `[67, 9, 2, 256, 5, 248, 257]`, so the clause slots 5, 0, 0, 6, 4, 4 resolve to node indexes 248, 67, 67, 257, 5, 5. The population values come from `monitor.native` and `model.semantic-ir.json`: the clause context is `M::ConfigVersion`, the selected model is `example/config-version`, and its `config_history` population has no authored maximum. The encoded root name uses that selected package identity under FSpec FR-814-AC-2; alias `M` alone is not unique across packages (FR-480-AC-22). The four root/source-map entries express one identity change. No separate array-position change was needed.
+
+The current owner-observed budget pins are work `328,871` and read-storage `85,115,630`. The added census data and its validation are from FSL #6235 and Contract IR #1336/#1337. These counters remain regression pins, not independent derivations (QSL-4221); `storage` and `last_success_delta` remain unchanged.
 
 ## Provenance
 
@@ -65,6 +82,7 @@ The narrow node's second path segment is the semantic_form `conversion`, not `co
 
 1. R3 to R4: request `observation_source`, producer digest shape, wide clause node key (descriptor `checked_claim.r4`).
 2. R4 to R5/R6: narrow-node `conversion` semantic_form; package rules through R6 (source_map region rule for all 905 multi-use nodes, literal-3 occurrence count); R6 package is byte-identical to the owner's package.
-3. R7 to R14: read-storage and work derivations (see the table); no change to the package.
+3. R7 to R14: read-storage and work derivations (see the table).
+4. QSL-4536: source-derived clause population rows and package-owner timed-root identity above; updated owner-observed work and read-storage pins.
 
-Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 d5936da6f922c785e5f0a0170ae9e4f0fbdc46dd76c5941007fb9894029ae1fe; `expected-observation.json` SHA256 731d33454a2cb5729572bcecaf432b2cbd400c29a51496a6c2170a6e3fdb2f3c.
+Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 b0d8c4947c4fdcab75f179de4bf6fa31af3ca8d1b71bd46d1c8b8d225c423c0a; `expected-observation.json` SHA256 f1d4dc02e96bf3bb7ef2608db3d0811e00752172a4acbdc8930b6aa148dcd21d.
