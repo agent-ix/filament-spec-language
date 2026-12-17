@@ -490,7 +490,9 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
 
 #[test]
 #[trace("FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18")]
-fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
+fn prove_linked_bound_reader_funds_the_actual_post_state_on_both_routes() {
+    use fsl_engine_arms::contract_check::{read_contract_record, ContractOutcome, ContractRefusal};
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::contract_check::{
         read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
     };
@@ -544,27 +546,66 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
             fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded),
             Ok(ReadDocument::ReplayRefused)
         ));
-        let mut output = fsl_foundation::budget::OutputAdmission::new(
-            fsl_foundation::budget::OutputAdmissionLimits {
-                work_units: u64::MAX,
-                output_bytes: u64::MAX,
-            },
-        );
-        let report = fsl_engine_arms::contract_check::read_contract_record(
-            request,
-            None,
-            &decoded,
-            std::num::NonZeroU64::new(10).unwrap(),
-            &Cancel::new(),
-            &mut output,
-        )
-        .expect("the operation-contract reader selects the bound execution reader");
+        let owner = |work_units, output_bytes| {
+            OutputAdmission::new(OutputAdmissionLimits {
+                work_units,
+                output_bytes,
+            })
+        };
+        let settle = |document: &ContractCounterexampleDocument,
+                      cancel: &Cancel,
+                      output: &mut OutputAdmission| {
+            read_contract_record(
+                request,
+                None,
+                document,
+                NonZeroU64::new(10).unwrap(),
+                cancel,
+                output,
+            )
+        };
+        let mut output = owner(u64::MAX, u64::MAX);
+        let cancel = Cancel::new();
+        let report = settle(&decoded, &cancel, &mut output).unwrap();
+        let (work, bytes) = (output.work_units(), output.output_bytes());
+        let published = match report.outcome() {
+            Ok(ContractOutcome::Refuted(_, wire)) => wire.as_ref().as_ref().unwrap(),
+            _ => panic!("the operation-contract reader selects the bound execution reader"),
+        };
+        assert_eq!(published, &serde_json::to_value(&violating).unwrap());
+        let mut exact = owner(work, bytes);
+        let exact_report = settle(&decoded, &cancel, &mut exact).unwrap();
         assert!(matches!(
-            report.outcome(),
-            Ok(fsl_engine_arms::contract_check::ContractOutcome::Refuted(
-                ..
+            exact_report.outcome(),
+            Ok(ContractOutcome::Refuted(_, wire)) if wire.as_ref().as_ref().unwrap() == published
+        ));
+        assert_eq!((exact.work_units(), exact.output_bytes()), (work, bytes));
+        assert!(matches!(
+            settle(&decoded, &cancel, &mut owner(work, bytes - 1)),
+            Err(ContractRefusal::OutputAdmission(OutputAdmissionFailure::OutputBytes { limit, .. })) if limit == bytes - 1
+        ));
+        assert!(matches!(
+            settle(&decoded, &cancel, &mut owner(work - 1, bytes)),
+            Err(ContractRefusal::OutputAdmission(OutputAdmissionFailure::Work { limit, .. })) if limit == work - 1
+        ));
+        let mut wrong_occurrence = decoded.clone();
+        wrong_occurrence.violated.occurrence.ordinal += 1;
+        assert!(matches!(
+            settle(&wrong_occurrence, &cancel, &mut owner(u64::MAX, u64::MAX))
+                .unwrap()
+                .outcome(),
+            Ok(ContractOutcome::ReplayParity)
+        ));
+        let cancelled = Cancel::new();
+        cancelled.cancel(filament_exact::CancelCause::Requested);
+        let mut empty = owner(0, 0);
+        assert!(matches!(
+            settle(&decoded, &cancelled, &mut empty).unwrap().outcome(),
+            Ok(ContractOutcome::Cancelled(
+                filament_exact::CancelCause::Requested
             ))
         ));
+        assert_eq!((empty.work_units(), empty.output_bytes()), (0, 0));
         let ReadDocument::Reproduced(found) = read(&decoded).expect("driver execution admits")
         else {
             panic!("the supplied post-state violates Advance")

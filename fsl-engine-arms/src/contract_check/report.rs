@@ -9,6 +9,7 @@ use fsl_replay_base::proof_result::certificate_locus::QueryPart;
 use fsl_replay_certificate_check::contract_check::ReproducedContractViolation;
 use ix_trace_rs::implements;
 
+use super::bound_output::{Admission as BoundAdmission, Stop as BoundStop};
 use super::{ContractOutcome, ContractRefusal};
 use fsl_replay_base::contract_check::vocabulary::ContractSimulationData;
 
@@ -157,7 +158,7 @@ pub fn read_contract_record<'r, 'p>(
                 ContractSubject::Precondition { .. } | ContractSubject::Postcondition { .. }
             )
         {
-            return read_bound_record(request, selected, received, cancel);
+            return read_bound_record(request, selected, received, cancel, output);
         }
     }
     native_record(
@@ -175,6 +176,7 @@ fn read_bound_record<'r, 'p>(
     selected: ContractClaim,
     received: &fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument,
     cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
     use fsl_replay_certificate_check::contract_check::{
         read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
@@ -182,19 +184,50 @@ fn read_bound_record<'r, 'p>(
     };
 
     let query = query_part(&selected)?;
-    let outcome = match read_implementation_contract(
-        request,
-        DriverContractReplay::from_authenticated_execution(received.clone()),
-        cancel,
-    ) {
+    let mut admission = BoundAdmission { output, cancel };
+    let prepared = (|| {
+        admission.poll()?;
+        admit_subject_bindings(request, admission.output)?;
+        admission.document(received, false)?;
+        Ok(DriverContractReplay::from_authenticated_execution(
+            received.clone(),
+        ))
+    })();
+    let outcome = match prepared {
+        Ok(replay) => read_implementation_contract(request, replay, cancel),
+        Err(BoundStop::Cancelled(cause)) => Err(ImplementationContractRefusal::Cancelled(cause)),
+        Err(stop) => return Err(bound_admission_refusal(stop)),
+    };
+    let outcome = match outcome {
         Ok(ReadDocument::Reproduced(found)) => {
             let unspelled =
                 || CounterexampleWireError::Unspelled("implementation contract counterexample");
-            let document = found
-                .implementation_document()
-                .ok_or_else(unspelled)
-                .and_then(|document| serde_json::to_value(document).map_err(|_| unspelled()));
-            Ok(ContractOutcome::Refuted(found, Box::new(document)))
+            let document = if let Some(document) = found.implementation_document() {
+                let prepared = admission.document(document, true).and_then(|()| {
+                    admission
+                        .output
+                        .admit_output_materialization(std::mem::size_of::<super::ContractWire>())?;
+                    admission.poll()
+                });
+                match prepared {
+                    Ok(()) => serde_json::to_value(document).map_err(|_| unspelled()),
+                    Err(BoundStop::Cancelled(cause)) => {
+                        return Ok(ContractReport::new(
+                            Ok(ContractOutcome::Cancelled(cause)),
+                            request,
+                            selected,
+                            query,
+                        ));
+                    }
+                    Err(stop) => return Err(bound_admission_refusal(stop)),
+                }
+            } else {
+                Err(unspelled())
+            };
+            match cancel.cause() {
+                Some(cause) => Ok(ContractOutcome::Cancelled(cause)),
+                None => Ok(ContractOutcome::Refuted(found, Box::new(document))),
+            }
         }
         Ok(ReadDocument::NotReproduced(_))
         | Err(
@@ -213,6 +246,19 @@ fn read_bound_record<'r, 'p>(
         Err(ImplementationContractRefusal::Contract(refusal)) => Err(refusal),
     };
     Ok(ContractReport::new(outcome, request, selected, query))
+}
+
+fn bound_admission_refusal(stop: BoundStop) -> ContractRefusal {
+    match stop {
+        BoundStop::Denied(failure) => ContractRefusal::OutputAdmission(failure),
+        BoundStop::Allocation => {
+            ContractRefusal::Fault(filament_semantic_value::catalog::InternalFault::new(
+                "contract-check",
+                "bound-output-capacity",
+            ))
+        }
+        BoundStop::Cancelled(_) => unreachable!("cancellation settles as a contract outcome"),
+    }
 }
 
 #[implements("FR-289-AC-3", "FR-146-AC-8")]
@@ -412,28 +458,28 @@ fn prepared_subject<'p>(
     request: &ContractReplayRequest<'p>,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<fsl_eval::simulation::model::ModelSimulationRequest<'p>, ContractRefusal> {
-    admit_documents(&request.subject.binding.initial, output)
-        .map_err(ContractRefusal::OutputAdmission)?;
+    admit_subject_bindings(request, output).map_err(ContractRefusal::OutputAdmission)?;
+    Ok(fsl_replay_certificate_check::certificate::subject::subject_simulation(&request.subject))
+}
+
+fn admit_subject_bindings(
+    request: &ContractReplayRequest<'_>,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<(), fsl_foundation::budget::OutputAdmissionFailure> {
+    admit_documents(&request.subject.binding.initial, output)?;
     let mut bytes = 0usize;
     for universe in &request.subject.binding.universes {
-        output
-            .admit_work(1)
-            .map_err(ContractRefusal::OutputAdmission)?;
+        output.admit_work(1)?;
         bytes = bytes
             .saturating_add(std::mem::size_of_val(universe))
             .saturating_add(universe.population.package.len())
             .saturating_add(universe.population.node.len());
         for key in &universe.keys {
-            output
-                .admit_work(1)
-                .map_err(ContractRefusal::OutputAdmission)?;
+            output.admit_work(1)?;
             bytes = bytes
                 .saturating_add(std::mem::size_of_val(key))
                 .saturating_add(key.len());
         }
     }
-    output
-        .admit_output_materialization(bytes)
-        .map_err(ContractRefusal::OutputAdmission)?;
-    Ok(fsl_replay_certificate_check::certificate::subject::subject_simulation(&request.subject))
+    output.admit_output_materialization(bytes)
 }

@@ -24,6 +24,7 @@
 //!
 //! `fsl-analyze::analyze::contract_item` is the only constructor of the arm's work.
 
+mod bound_output;
 mod derive;
 mod report;
 mod selection;
