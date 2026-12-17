@@ -393,6 +393,10 @@ fn on_both_routes(
 enum LinkedContractResult {
     Refuted(serde_json::Value),
     Proved(Vec<OccurrenceKey>),
+    Disposition {
+        kind: &'static str,
+        diagnostic: Option<serde_json::Value>,
+    },
 }
 
 #[derive(Debug)]
@@ -400,6 +404,7 @@ struct LinkedContractStage {
     result: LinkedContractResult,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     package_route: bool,
+    mutation: Option<&'static str>,
 }
 
 impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
@@ -478,11 +483,16 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
             assert_eq!(bound.item, item.occurrence().clone());
         }
         let backend = request.backend().as_str();
-        let (result, counterexamples) = match &self.result {
+        let (mut dispositions, results, counterexamples, mut accounting) = match &self.result {
             LinkedContractResult::Refuted(body) => (
-                json!({"request_index":0,"backend":backend,"kind":"operation-contract",
+                vec![json!({"request_index":0,"disposition":"supported"})],
+                vec![
+                    json!({"request_index":0,"backend":backend,"kind":"operation-contract",
                        "result":"refuted","counterexample":0}),
+                ],
                 vec![json!({"request_index":0,"backend":backend,"counterexample":body})],
+                vec![json!({"request_index":0,"settled_by":"result",
+                    "tool":{"name":"contract-fixture","version":"1"}})],
             ),
             LinkedContractResult::Proved(premises) => {
                 let graph =
@@ -532,23 +542,50 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
                 let mut scope = vec![range];
                 scope.extend(premise_scope);
                 (
-                    json!({"request_index":0,"backend":backend,"kind":"operation-contract",
-                        "result":"proved","basis":{"type":"bounded-proof","checks":3},
-                        "certification":"uncertified",
-                        "scope":scope
-                    }),
+                    vec![json!({"request_index":0,"disposition":"supported"})],
+                    vec![
+                        json!({"request_index":0,"backend":backend,"kind":"operation-contract",
+                            "result":"proved","basis":{"type":"bounded-proof","checks":3},
+                            "certification":"uncertified",
+                            "scope":scope
+                        }),
+                    ],
                     Vec::new(),
+                    vec![json!({"request_index":0,"settled_by":"result",
+                        "tool":{"name":"contract-fixture","version":"1"}})],
+                )
+            }
+            LinkedContractResult::Disposition { kind, diagnostic } => {
+                let mut disposition = json!({"request_index":0,"disposition":kind});
+                if let Some(diagnostic) = diagnostic {
+                    disposition["diagnostic"] = diagnostic.clone();
+                }
+                (
+                    vec![disposition],
+                    Vec::new(),
+                    Vec::new(),
+                    vec![json!({"request_index":0,"settled_by":"disposition"})],
                 )
             }
         };
+        match self.mutation {
+            Some("duplicate-disposition") => dispositions.push(dispositions[0].clone()),
+            Some("missing-disposition") => dispositions.clear(),
+            Some("mismatched-accounting") => {
+                accounting[0]["settled_by"] = json!("result");
+                accounting[0]["tool"] = json!({"name":"contract-fixture","version":"1"});
+            }
+            Some("missing-accounting") => accounting.clear(),
+            None => {}
+            Some(other) => panic!("unknown linked-stage mutation {other}"),
+        }
         Ok(json!({
             "contract_version":"filament.backend-provider/v1",
             "capability_vocabulary":"filament.capability-kind/v1",
-            "dispositions":[], "artifacts":[],
-            "results":[result],
+            "dispositions":dispositions, "artifacts":[],
+            "results":results,
             "counterexamples":counterexamples,
-            "accounting":[{"request_index":0,"settled_by":"result",
-                "tool":{"name":"contract-fixture","version":"1"}}]
+            "accounting":accounting
         }))
     }
 }
@@ -668,10 +705,13 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
     for package_route in [false, true] {
         let mut unbound = counterexample(2);
         unbound["bound"] = json!(false);
-        for (stage_result, result, cause, scope_difference) in [
+        for (stage_result, result, cause, scope_difference, disposition, diagnostic, mutation) in [
             (
                 LinkedContractResult::Refuted(counterexample(2)),
                 "refuted",
+                None,
+                None,
+                "result",
                 None,
                 None,
             ),
@@ -680,16 +720,25 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                 "inconclusive",
                 Some("replay-parity"),
                 None,
+                "result",
+                None,
+                None,
             ),
             (
                 LinkedContractResult::Refuted(unbound),
                 "inconclusive",
                 Some("replay-refused"),
                 None,
+                "result",
+                None,
+                None,
             ),
             (
                 LinkedContractResult::Proved(premises.clone()),
                 "proved",
+                None,
+                None,
+                "result",
                 None,
                 None,
             ),
@@ -698,18 +747,135 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                 "failed",
                 None,
                 Some("/scope/2"),
+                "result",
+                None,
+                None,
             ),
             (
                 LinkedContractResult::Proved(vec![premises[1].clone()]),
                 "failed",
                 None,
                 Some("/scope/1"),
+                "result",
+                None,
+                None,
             ),
             (
                 LinkedContractResult::Proved(vec![claim.clone()]),
                 "failed",
                 None,
                 Some("/scope/1"),
+                "result",
+                None,
+                None,
+            ),
+            (
+                LinkedContractResult::Disposition {
+                    kind: "requires-bound",
+                    diagnostic: None,
+                },
+                "unsupported",
+                Some("requires-bound"),
+                None,
+                "disposition",
+                Some(("requires_bound", "requires-bound")),
+                None,
+            ),
+            (
+                LinkedContractResult::Disposition {
+                    kind: "unsupported",
+                    diagnostic: Some(json!({
+                        "code":"unsupported_construct",
+                        "cause":"not-yet-implemented",
+                        "detail":{"feature":"linked-contract-fixture"}
+                    })),
+                },
+                "unsupported",
+                Some("not-yet-implemented"),
+                None,
+                "disposition",
+                Some(("unsupported_construct", "not-yet-implemented")),
+                None,
+            ),
+            (
+                LinkedContractResult::Disposition {
+                    kind: "invalid-request",
+                    diagnostic: Some(json!({
+                        "code":"invalid_capability",
+                        "cause":"inapplicable-kind",
+                        "detail":{"kind":"operation-contract"}
+                    })),
+                },
+                "invalid-request",
+                Some("inapplicable-kind"),
+                None,
+                "disposition",
+                Some(("invalid_capability", "inapplicable-kind")),
+                None,
+            ),
+            (
+                LinkedContractResult::Disposition {
+                    kind: "unsupported",
+                    diagnostic: Some(json!({
+                        "code":"unsupported_construct",
+                        "cause":"not-yet-implemented",
+                        "detail":{"feature":"linked-contract-fixture"}
+                    })),
+                },
+                "failed",
+                None,
+                None,
+                "disposition",
+                None,
+                Some("duplicate-disposition"),
+            ),
+            (
+                LinkedContractResult::Disposition {
+                    kind: "unsupported",
+                    diagnostic: Some(json!({
+                        "code":"unsupported_construct",
+                        "cause":"not-yet-implemented",
+                        "detail":{"feature":"linked-contract-fixture"}
+                    })),
+                },
+                "failed",
+                None,
+                None,
+                "disposition",
+                None,
+                Some("missing-disposition"),
+            ),
+            (
+                LinkedContractResult::Disposition {
+                    kind: "unsupported",
+                    diagnostic: Some(json!({
+                        "code":"unsupported_construct",
+                        "cause":"not-yet-implemented",
+                        "detail":{"feature":"linked-contract-fixture"}
+                    })),
+                },
+                "failed",
+                None,
+                None,
+                "disposition",
+                None,
+                Some("mismatched-accounting"),
+            ),
+            (
+                LinkedContractResult::Disposition {
+                    kind: "unsupported",
+                    diagnostic: Some(json!({
+                        "code":"unsupported_construct",
+                        "cause":"not-yet-implemented",
+                        "detail":{"feature":"linked-contract-fixture"}
+                    })),
+                },
+                "failed",
+                None,
+                None,
+                "disposition",
+                None,
+                Some("missing-accounting"),
             ),
         ] {
             let calls = Arc::new(AtomicUsize::new(0));
@@ -723,6 +889,7 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                             result: stage_result,
                             calls: Arc::clone(&calls),
                             package_route,
+                            mutation,
                         }),
                     )
                     .unwrap(),
@@ -804,7 +971,59 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                 item["accounting"]["request_index"], 1,
                 "{package_route} {item}"
             );
-            assert_eq!(item["result"], result, "{package_route} {item}");
+            if let Some(mutation) = mutation {
+                assert_eq!(item["result"], result, "{package_route} {item}");
+                let defect = match mutation {
+                    "duplicate-disposition" => "unrouted-item",
+                    "missing-disposition" => "missing-terminal-record",
+                    "missing-accounting" => "missing-terminal-record",
+                    "mismatched-accounting" => "malformed-body",
+                    _ => unreachable!("the mutation is from the focused table"),
+                };
+                assert_eq!(
+                    item["record"]["cause"],
+                    json!({"kind":"tool-failure","defect":defect}),
+                    "invalid disposition/accounting association is a typed protocol failure: {item}"
+                );
+                assert!(run.counterexamples.is_empty(), "{item}");
+                continue;
+            }
+            if disposition == "disposition" {
+                assert!(item.get("result").is_none(), "{package_route} {item}");
+                if result == "invalid-request" {
+                    assert_eq!(item["category"], "refusal", "{package_route} {item}");
+                    assert!(item["record"].get("result").is_none(), "{item}");
+                } else {
+                    assert_eq!(item["record"]["result"], result, "{package_route} {item}");
+                }
+            } else {
+                assert_eq!(item["result"], result, "{package_route} {item}");
+            }
+            assert_eq!(item["accounting"]["settled_by"], disposition, "{item}");
+            assert_eq!(item["record"]["settled_by"], disposition, "{item}");
+            if let Some((code, expected_cause)) = diagnostic {
+                assert_eq!(item["record"]["diagnostic"]["code"], code, "{item}");
+                assert_eq!(
+                    item["record"]["diagnostic"]["cause"], expected_cause,
+                    "{item}"
+                );
+                assert!(item["accounting"].get("tool").is_none(), "{item}");
+                assert!(item.get("counterexample").is_none(), "{item}");
+                assert!(run.counterexamples.is_empty(), "{item}");
+                if expected_cause == "not-yet-implemented" {
+                    assert_eq!(
+                        item["record"]["diagnostic"]["detail"]["feature"],
+                        "linked-contract-fixture",
+                        "the typed provider diagnostic detail survives settlement: {item}"
+                    );
+                } else if expected_cause == "inapplicable-kind" {
+                    assert_eq!(
+                        item["record"]["diagnostic"]["detail"]["kind"], "operation-contract",
+                        "the invalid-request diagnostic detail survives settlement: {item}"
+                    );
+                }
+                continue;
+            }
             if result == "refuted" {
                 let [counterexample] = run.counterexamples.as_slice() else {
                     panic!("the routed item owns the reproduced counterexample");

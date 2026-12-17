@@ -2188,6 +2188,7 @@ pub struct ProviderAnswer {
     induction: Option<induction::Evidence>,
     kind: Capability,
     verdict: ProviderVerdict,
+    disposition: Option<crate::analyze::Disposed>,
     plugin: Option<ProviderPluginInput>,
     linked: Option<Box<LinkedResult>>,
     cross_check: Option<fsl_replay::CrossCheckRun>,
@@ -2206,6 +2207,7 @@ impl ProviderAnswer {
         Ok(Self {
             kind,
             verdict,
+            disposition: None,
             induction: None,
             plugin: None,
             linked: None,
@@ -3477,15 +3479,14 @@ pub(crate) fn settle_items(
             let admitted = if aligned {
                 match answers.next() {
                     None => defect(ToolFailure::MissingTerminalRecord),
-                    Some(answer)
-                        if answer
-                            .accounting
-                            .validate_identity(
-                                local_index,
-                                fsl_replay::outcome::accounting::AccountingSettlement::Result,
-                            )
-                            .is_err() =>
-                    {
+                    Some(answer) if answer.accounting.validate_identity(
+                        local_index,
+                        if answer.disposition.is_some() {
+                            fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+                        } else {
+                            fsl_replay::outcome::accounting::AccountingSettlement::Result
+                        },
+                    ).is_err() => {
                         defect(ToolFailure::UnroutedItem)
                     }
                     Some(answer) if answer.kind != kind => defect(ToolFailure::UnadvertisedKind),
@@ -4642,6 +4643,101 @@ fn dependency_declaration_locus(
     Some((graph.wire_value(&key).ok()?, occurrence))
 }
 
+enum LinkedStageDisposition {
+    Supported,
+    Settled(crate::analyze::Disposed),
+}
+
+fn linked_stage_diagnostic(
+    value: &JsonValue,
+) -> Result<crate::analyze::DispositionDiagnostic, ToolFailure> {
+    let Some(fields) = value.as_object() else {
+        return Err(ToolFailure::MalformedBody);
+    };
+    if !fields.contains_key("code")
+        || !fields.contains_key("cause")
+        || fields
+            .keys()
+            .any(|key| !["code", "cause", "detail"].contains(&key.as_str()))
+    {
+        return Err(ToolFailure::MalformedBody);
+    }
+    let (Some(code_name), Some(cause_name)) = (
+        value.get("code").and_then(JsonValue::as_str),
+        value.get("cause").and_then(JsonValue::as_str),
+    ) else {
+        return Err(ToolFailure::MalformedBody);
+    };
+    let Some(code) = crate::CATALOG_PAIRS
+        .iter()
+        .copied()
+        .find(|code| code.code() == code_name && code.cause() == cause_name)
+    else {
+        return Err(ToolFailure::MalformedBody);
+    };
+    let payload = match value.get("detail") {
+        None => crate::analyze::Payload::None,
+        Some(detail) => {
+            let Some(detail) = detail.as_object() else {
+                return Err(ToolFailure::MalformedBody);
+            };
+            crate::analyze::Payload::ProviderDetails(detail.clone())
+        }
+    };
+    Ok(crate::analyze::DispositionDiagnostic { code, payload })
+}
+
+fn linked_stage_disposition(
+    value: &JsonValue,
+    backend: &BackendId,
+) -> Result<(usize, LinkedStageDisposition), ToolFailure> {
+    let Some(fields) = value.as_object() else {
+        return Err(ToolFailure::MalformedBody);
+    };
+    if !fields.contains_key("request_index")
+        || !fields.contains_key("disposition")
+        || fields
+            .keys()
+            .any(|key| !["request_index", "disposition", "diagnostic"].contains(&key.as_str()))
+    {
+        return Err(ToolFailure::MalformedBody);
+    }
+    let Some(position) = value.get("request_index").and_then(JsonValue::as_u64) else {
+        return Err(ToolFailure::MalformedBody);
+    };
+    let position = usize::try_from(position).map_err(|_| ToolFailure::UnroutedItem)?;
+    let Some(disposition) = value.get("disposition").and_then(JsonValue::as_str) else {
+        return Err(ToolFailure::MalformedBody);
+    };
+    let diagnostic = value.get("diagnostic");
+    let disposition = match (disposition, diagnostic) {
+        ("supported", None) => LinkedStageDisposition::Supported,
+        ("requires-bound", None) => LinkedStageDisposition::Settled(crate::analyze::Disposed {
+            kind: crate::analyze::DispositionKind::RequiresBound,
+            backend: Some(backend.clone()),
+            diagnostic: Some(crate::analyze::DispositionDiagnostic::new(
+                CatalogCode::new("requires_bound", "requires-bound"),
+            )),
+        }),
+        ("unsupported", Some(diagnostic)) => {
+            LinkedStageDisposition::Settled(crate::analyze::Disposed {
+                kind: crate::analyze::DispositionKind::Unsupported,
+                backend: Some(backend.clone()),
+                diagnostic: Some(linked_stage_diagnostic(diagnostic)?),
+            })
+        }
+        ("invalid-request", Some(diagnostic)) => {
+            LinkedStageDisposition::Settled(crate::analyze::Disposed {
+                kind: crate::analyze::DispositionKind::InvalidRequest,
+                backend: Some(backend.clone()),
+                diagnostic: Some(linked_stage_diagnostic(diagnostic)?),
+            })
+        }
+        _ => return Err(ToolFailure::MalformedBody),
+    };
+    Ok((position, disposition))
+}
+
 fn linked_result_answers(
     stage: Result<JsonValue, ToolFailure>,
     request: &ProviderRequest<'_>,
@@ -4701,10 +4797,27 @@ fn linked_result_answers(
         return failures(ToolFailure::MalformedBody);
     }
     let results = members["results"].as_array().expect("array checked");
+    let dispositions = members["dispositions"].as_array().expect("array checked");
+    let artifacts = members["artifacts"].as_array().expect("array checked");
     let counterexamples = members["counterexamples"]
         .as_array()
         .expect("array checked");
     let accounting = members["accounting"].as_array().expect("array checked");
+    let mut disposition_by_index = BTreeMap::new();
+    for entry in dispositions {
+        let (position, disposition) = match linked_stage_disposition(entry, backend) {
+            Ok(disposition) => disposition,
+            Err(failure) => return failures(failure),
+        };
+        if position >= request.items().len()
+            || disposition_by_index.insert(position, disposition).is_some()
+        {
+            return failures(ToolFailure::UnroutedItem);
+        }
+    }
+    if disposition_by_index.len() != request.items().len() {
+        return failures(ToolFailure::MissingTerminalRecord);
+    }
     let mut indexed = BTreeMap::new();
     for entry in results {
         let Some(position) = entry.get("request_index").and_then(JsonValue::as_u64) else {
@@ -4717,7 +4830,7 @@ fn linked_result_answers(
             return failures(ToolFailure::UnroutedItem);
         }
     }
-    let mut accounting_indices = BTreeSet::new();
+    let mut accounting_by_index = BTreeMap::new();
     for record in accounting {
         let Some(position) = record.get("request_index").and_then(JsonValue::as_u64) else {
             return failures(ToolFailure::MalformedBody);
@@ -4725,12 +4838,66 @@ fn linked_result_answers(
         let Ok(position) = usize::try_from(position) else {
             return failures(ToolFailure::UnroutedItem);
         };
-        if position >= request.items().len() || !accounting_indices.insert(position) {
+        if position >= request.items().len()
+            || accounting_by_index.insert(position, record).is_some()
+        {
             return failures(ToolFailure::UnroutedItem);
         }
     }
-    if accounting_indices.len() != request.items().len() {
+    if accounting_by_index.len() != request.items().len() {
         return failures(ToolFailure::MissingTerminalRecord);
+    }
+    for (position, disposition) in &disposition_by_index {
+        let supported = matches!(disposition, LinkedStageDisposition::Supported);
+        if supported != indexed.contains_key(position) {
+            return failures(if supported {
+                ToolFailure::MissingTerminalRecord
+            } else {
+                ToolFailure::UnroutedItem
+            });
+        }
+        let accounting_settlement = accounting_by_index
+            .get(position)
+            .and_then(|record| record.get("settled_by"))
+            .and_then(JsonValue::as_str);
+        if accounting_settlement != Some(if supported { "result" } else { "disposition" }) {
+            return failures(ToolFailure::MalformedBody);
+        }
+    }
+    for artifact in artifacts {
+        let Some(position) = artifact.get("request_index").and_then(JsonValue::as_u64) else {
+            return failures(ToolFailure::MalformedBody);
+        };
+        let Ok(position) = usize::try_from(position) else {
+            return failures(ToolFailure::UnroutedItem);
+        };
+        if position >= request.items().len()
+            || !matches!(
+                disposition_by_index.get(&position),
+                Some(LinkedStageDisposition::Supported)
+            )
+        {
+            return failures(ToolFailure::UnroutedItem);
+        }
+    }
+    for counterexample in counterexamples {
+        let Some(position) = counterexample
+            .get("request_index")
+            .and_then(JsonValue::as_u64)
+        else {
+            return failures(ToolFailure::MalformedBody);
+        };
+        let Ok(position) = usize::try_from(position) else {
+            return failures(ToolFailure::UnroutedItem);
+        };
+        if position >= request.items().len()
+            || !matches!(
+                disposition_by_index.get(&position),
+                Some(LinkedStageDisposition::Supported)
+            )
+        {
+            return failures(ToolFailure::UnroutedItem);
+        }
     }
     request
         .items()
@@ -4739,15 +4906,43 @@ fn linked_result_answers(
         .map(|(position, item)| {
             let local = RequestIndex::new(position);
             let kind = item.kind();
+            let failure = |cause| {
+                return ProviderAnswer::new(local, kind, ProviderVerdict::ToolFailed { cause })
+                    .expect("provider request indices fit accounting");
+            };
+            let Some(disposition) = disposition_by_index.get(&position) else {
+                return failure(ToolFailure::MissingTerminalRecord);
+            };
+            let supported = matches!(disposition, LinkedStageDisposition::Supported);
+            let Some(accounting_value) = accounting_by_index.get(&position) else {
+                return failure(ToolFailure::MissingTerminalRecord);
+            };
+            let Ok(accounting_record) = fsl_replay::outcome::accounting::AccountingRecord::<
+                fsl_replay::RecordedWarning,
+            >::read_provider((**accounting_value).clone()) else {
+                return failure(ToolFailure::MalformedBody);
+            };
+            let expected_settlement = if supported {
+                fsl_replay::outcome::accounting::AccountingSettlement::Result
+            } else {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            };
+            if accounting_record
+                .validate_identity(local, expected_settlement)
+                .is_err()
+                || accounting_record.tool().is_some() != supported
+            {
+                return failure(ToolFailure::MalformedBody);
+            }
+            if let LinkedStageDisposition::Settled(disposed) = disposition {
+                let mut answer = ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
+                    .expect("provider request indices fit accounting")
+                    .with_accounting(accounting_record);
+                answer.disposition = Some(disposed.clone());
+                return answer;
+            }
             let Some(entry) = indexed.get(&position).copied() else {
-                return ProviderAnswer::new(
-                    local,
-                    kind,
-                    ProviderVerdict::ToolFailed {
-                        cause: ToolFailure::MissingTerminalRecord,
-                    },
-                )
-                .expect("provider request indices fit accounting");
+                return failure(ToolFailure::MissingTerminalRecord);
             };
             let entry_refusal = |refusal| {
                 let received = entry
@@ -4766,10 +4961,6 @@ fn linked_result_answers(
             ) {
                 Ok(read) => read,
                 Err(refusal) => return entry_refusal(refusal),
-            };
-            let failure = |cause| {
-                ProviderAnswer::new(local, kind, ProviderVerdict::ToolFailed { cause })
-                    .expect("provider request indices fit accounting")
             };
             if read.backend != *backend || usize::try_from(read.request_index) != Ok(position) {
                 return failure(ToolFailure::UnroutedItem);
@@ -4833,52 +5024,6 @@ fn linked_result_answers(
             } else {
                 (None, None)
             };
-            let matching_accounting = accounting
-                .iter()
-                .filter(|record| {
-                    record.get("request_index").and_then(JsonValue::as_u64)
-                        == Some(u64::try_from(position).unwrap_or(u64::MAX))
-                })
-                .collect::<Vec<_>>();
-            let [accounting_value] = matching_accounting.as_slice() else {
-                return ProviderAnswer::new(
-                    local,
-                    kind,
-                    ProviderVerdict::ToolFailed {
-                        cause: ToolFailure::MalformedBody,
-                    },
-                )
-                .expect("provider request indices fit accounting");
-            };
-            let Ok(accounting_record) = fsl_replay::outcome::accounting::AccountingRecord::<
-                fsl_replay::RecordedWarning,
-            >::read_provider((**accounting_value).clone()) else {
-                return ProviderAnswer::new(
-                    local,
-                    kind,
-                    ProviderVerdict::ToolFailed {
-                        cause: ToolFailure::MalformedBody,
-                    },
-                )
-                .expect("provider request indices fit accounting");
-            };
-            if accounting_record
-                .validate_identity(
-                    local,
-                    fsl_replay::outcome::accounting::AccountingSettlement::Result,
-                )
-                .is_err()
-                || accounting_record.tool().is_none()
-            {
-                return ProviderAnswer::new(
-                    local,
-                    kind,
-                    ProviderVerdict::ToolFailed {
-                        cause: ToolFailure::MalformedBody,
-                    },
-                )
-                .expect("provider request indices fit accounting");
-            }
             let mut answer = ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
                 .expect("provider request indices fit accounting")
                 .with_accounting(accounting_record);
@@ -5102,8 +5247,11 @@ pub(crate) fn finish(
             ))));
         }
     };
-    let verdict = (answer.verdict, answer.induction);
     let accounting = answer.accounting;
+    if let Some(disposition) = answer.disposition {
+        return Ok(EngineReport::Disposed(disposition).with_accounting(Ok(accounting)));
+    }
+    let verdict = (answer.verdict, answer.induction);
     let cross_check = answer.cross_check;
     if let Some(linked) = answer.linked {
         let LinkedResult {

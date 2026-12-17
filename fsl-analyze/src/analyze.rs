@@ -3879,6 +3879,8 @@ pub enum Payload {
         /// The provider the item was negotiated to.
         backend: BackendId,
     },
+    /// An FR-331 linked disposition's exact structured diagnostic detail.
+    ProviderDetails(serde_json::Map<String, serde_json::Value>),
 }
 
 impl Payload {
@@ -3961,6 +3963,7 @@ impl Payload {
                 ("backend", json!(backend.as_str())),
                 ("reason", json!("package-not-emitted")),
             ],
+            Self::ProviderDetails(detail) => return detail.clone(),
             Self::Inapplicable {
                 request_index,
                 capability,
@@ -4045,6 +4048,8 @@ pub(crate) enum EngineReport {
     Linked(Box<LinkedObservation>),
     /// A native protocol item already settled by the shared producer path.
     Settled(Box<AnalyzeRecord>),
+    /// A linked result-stage disposition, preserving its typed public kind.
+    Disposed(Disposed),
     /// Actual route parameters captured before their original report is consumed.
     Accounted {
         original: Box<EngineReport>,
@@ -7209,6 +7214,9 @@ fn settle(
     };
     let overlay_backend = backend.clone();
     let mut settled: Box<AnalyzeRecord> = match report {
+        EngineReport::Disposed(disposed) => {
+            Box::new(record(AnalysisSettlement::Disposed(disposed), None))
+        }
         EngineReport::Settled(_) => {
             unreachable!("pre-settled protocol records return through run")
         }
