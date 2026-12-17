@@ -2113,9 +2113,21 @@ fn sequence_and_ordered_set_indexes_lower_as_collection_index() {
         ),
     );
 
-    for checked_function in [sequence, ordered_set] {
+    for (checked_function, parameter) in [(sequence, "s"), (ordered_set, "o")] {
         let graph = check(vec![checked_function]).expect("the checked index lowers");
-        application(graph.semantic_graph(), "filament.op.collection.index");
+        let semantic = graph.semantic_graph();
+        let index = application(semantic, "filament.op.collection.index");
+        assert_eq!(index["body"]["operation"]["member"]["kind"], "element");
+        assert_eq!(
+            index["body"]["operation"]["member"]["declaration"]["digest"],
+            preimage(parameter_named(semantic, parameter))["semantic_type"]["digest"]
+        );
+        let result_type = index["semantic_type"]["digest"]
+            .as_str()
+            .expect("the index result has a semantic type");
+        assert!(semantic
+            .nodes()
+            .any(|node| node.key().to_string() == result_type));
     }
 }
 
