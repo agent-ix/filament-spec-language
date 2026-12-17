@@ -2543,9 +2543,9 @@ mod linked_evaluation_stopped_tests {
     }
 
     fn refusal_result(vectors: &Value, name: &str) -> Value {
-        let refusal = vectors["reader_refusals"]
+        let refusal = vectors["adverse"]
             .as_array()
-            .expect("reader refusals")
+            .expect("adverse vectors")
             .iter()
             .find(|vector| vector["name"] == name)
             .unwrap_or_else(|| panic!("missing reader refusal vector {name}"));
