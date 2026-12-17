@@ -1880,6 +1880,9 @@ pub(super) fn run_prove(
                     certification_override,
                     input.certification_override,
                 );
+                let provider_options = request_provider_options(input.engine_set, options);
+                let registered = engines_with(providers.clone(), &provider_options)?;
+                prepare_prove_options(input.items.as_mut(), directory, &registered);
                 (*input, intake)
             }
             Readout::Package(mut selection) => {
@@ -1887,6 +1890,9 @@ pub(super) fn run_prove(
                     certification_override,
                     selection.certification_override,
                 );
+                let provider_options = request_provider_options(selection.engine_set, options);
+                let registered = engines_with(providers.clone(), &provider_options)?;
+                prepare_prove_options(selection.items.as_mut(), directory, &registered);
                 return run_package_with(
                     *selection,
                     negotiate,
@@ -1922,6 +1928,214 @@ pub(super) fn apply_certification_override(
     request: Option<fsl_replay::CertificationPolicy>,
 ) -> Option<fsl_replay::CertificationPolicy> {
     caller.or(request)
+}
+
+/// FR-833's one prove option table, applied after request admission and before
+/// either source or package settlement. The authored `options` map remains on
+/// the selection for its echo; the normalized map is private run metadata.
+#[implements("FSpec-FR-833-AC-24", "FSpec-FR-833-AC-26")]
+#[implements("FSpec-FR-833-AC-27", "FSpec-FR-833-AC-29")]
+fn prepare_prove_options(
+    items: Option<&mut Vec<ItemSelection>>,
+    request_dir: &Path,
+    engines: &Engines,
+) {
+    const MEMORY_DEFAULT: &str = "17179869184";
+    const WALL_DEFAULT: &str = "1800000";
+    const MEMORY_MAX: u64 = 17_179_869_184;
+    const SAFE_INTEGER_MAX: u64 = 9_007_199_254_740_991;
+
+    let Some(items) = items else { return };
+    for item in items {
+        let Some(backend) = item.backend.as_deref() else {
+            continue;
+        };
+        if backend != "kani" && backend != "verus" {
+            continue;
+        }
+        if !engines
+            .registrations()
+            .any(|descriptor| descriptor.id().as_str() == backend)
+        {
+            continue;
+        }
+        let authored = item.options.clone().unwrap_or_default();
+        let allowed = if backend == "kani" {
+            [
+                "crate",
+                "toolchain",
+                "unwind",
+                "memory_bytes",
+                "wall_clock_ms",
+            ]
+            .as_slice()
+        } else {
+            ["crate", "toolchain", "memory_bytes", "wall_clock_ms"].as_slice()
+        };
+        // Existing generic negotiation owns unknown-option precedence.
+        if authored.keys().any(|key| !allowed.contains(&key.as_str())) {
+            continue;
+        }
+        let missing = ["crate", "toolchain"]
+            .into_iter()
+            .find(|key| !authored.contains_key(*key));
+        if let Some(member) = missing {
+            item.prove_preflight = Some(serde_json::json!({
+                "cause": "missing-member",
+                "member": format!("options.{member}"),
+            }));
+            continue;
+        }
+        let mut effective = authored.clone();
+        let mut failure = None;
+        let crate_path = authored
+            .get("crate")
+            .expect("required options checked above");
+        let resolved_crate = (!crate_path.is_empty())
+            .then(|| resolve_prove_path(crate_path, request_dir))
+            .flatten()
+            .and_then(|path| path.canonicalize().ok())
+            .filter(|path| is_library_manifest(path));
+        match resolved_crate {
+            Some(path) => {
+                effective.insert("crate".to_owned(), path.to_string_lossy().into_owned());
+            }
+            None => failure = Some("crate"),
+        }
+        if failure.is_none() {
+            let toolchain = authored
+                .get("toolchain")
+                .expect("required options checked above");
+            match (!toolchain.is_empty())
+                .then(|| resolve_prove_path(toolchain, request_dir))
+                .flatten()
+            {
+                Some(path) => {
+                    effective.insert("toolchain".to_owned(), path.to_string_lossy().into_owned());
+                }
+                None => failure = Some("toolchain"),
+            }
+        }
+        if let Some(member) = failure {
+            item.prove_preflight = Some(serde_json::json!({
+                "cause": "invalid-option-value",
+                "member": format!("options.{member}"),
+            }));
+            continue;
+        }
+        if backend == "kani" {
+            if let Some(raw) = authored.get("unwind") {
+                if canonical_u64(raw).is_none_or(|value| !(1..=1024).contains(&value)) {
+                    failure = Some("unwind");
+                }
+            }
+        }
+        for (key, default, maximum, minimum) in [
+            ("memory_bytes", MEMORY_DEFAULT, MEMORY_MAX, 1),
+            ("wall_clock_ms", WALL_DEFAULT, SAFE_INTEGER_MAX, 0),
+        ] {
+            if failure.is_some() {
+                break;
+            }
+            let raw = authored.get(key).map(String::as_str).unwrap_or(default);
+            match canonical_u64(raw).filter(|value| *value >= minimum && *value <= maximum) {
+                Some(_) => {
+                    effective.insert(key.to_owned(), raw.to_owned());
+                }
+                None => {
+                    failure = Some(key);
+                    break;
+                }
+            }
+        }
+        if let Some(member) = failure {
+            item.prove_preflight = Some(serde_json::json!({
+                "cause": "invalid-option-value",
+                "member": format!("options.{member}"),
+            }));
+            continue;
+        }
+        item.prove_effective_options = Some(effective);
+    }
+}
+
+#[implements("FSpec-FR-833-AC-26", "FSpec-FR-833-AC-29")]
+fn canonical_u64(value: &str) -> Option<u64> {
+    if value.is_empty() || (value.len() > 1 && value.starts_with('0')) {
+        return None;
+    }
+    if !value.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    value.parse().ok()
+}
+
+#[implements("FSpec-FR-833-AC-23")]
+fn is_library_manifest(manifest: &Path) -> bool {
+    if manifest.file_name().and_then(|name| name.to_str()) != Some("Cargo.toml") {
+        return false;
+    }
+    let Ok(contents) = std::fs::read_to_string(manifest) else {
+        return false;
+    };
+    let mut section = "";
+    let mut package = false;
+    let mut library_sections = 0_u8;
+    let mut library_path = None;
+    let mut automatic_library_disabled = false;
+    for line in contents.lines() {
+        let line = line.split('#').next().unwrap_or_default().trim();
+        if line.starts_with('[') && line.ends_with(']') {
+            section = line.trim_matches('[').trim_matches(']');
+            package |= section == "package";
+            if section == "lib" {
+                library_sections = library_sections.saturating_add(1);
+            }
+        } else if section == "package" && line.starts_with("autolib") && line.contains("false") {
+            automatic_library_disabled = true;
+        } else if section == "lib" && line.starts_with("path") {
+            library_path = line
+                .split_once('=')
+                .map(|(_, value)| value.trim().trim_matches('"').trim_matches('\''));
+        }
+    }
+    if !package || library_sections > 1 || (library_sections == 0 && automatic_library_disabled) {
+        return false;
+    }
+    let target = library_path.unwrap_or("src/lib.rs");
+    manifest
+        .parent()
+        .is_some_and(|directory| directory.join(target).is_file())
+}
+
+/// Resolve a supplied path against the request directory without requiring
+/// the selected toolchain to be installed; FR-290 owns its later probe.
+fn resolve_prove_path(value: &str, request_dir: &Path) -> Option<std::path::PathBuf> {
+    let supplied = Path::new(value);
+    let path = if supplied.is_absolute() {
+        supplied.to_path_buf()
+    } else {
+        request_dir.join(supplied)
+    };
+    if let Ok(canonical) = path.canonicalize() {
+        return Some(canonical);
+    }
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut resolved = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                resolved.pop();
+            }
+            component => resolved.push(component.as_os_str()),
+        }
+    }
+    Some(resolved)
 }
 
 /// The run's registry: the engines `options.engine_set` selects with the
@@ -3385,7 +3599,9 @@ pub(super) fn refuse_engine_conflict(
 fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
     use fsl_analyze::analyze::AnalyzeRefusal;
     match refusal {
-        AnalyzeRefusal::HybridProcessPreparation(original) => input_refusal::preparation_cause(*original),
+        AnalyzeRefusal::HybridProcessPreparation(original) => {
+            input_refusal::preparation_cause(*original)
+        }
         AnalyzeRefusal::EngineConflict { position, setting } => {
             engine_conflict((position, setting))
         }

@@ -234,7 +234,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     let applies = protocol_deadlock
         || crate::claim_family::claim_family(package, item_kind, &claim)
             .is_some_and(|family| capability_applies_to_declaration(kind, family));
-    let mut backend_options = selection.options.clone().unwrap_or_default();
+    let mut backend_options = selection.backend_options();
     let projection_role = if kind == Capability::LocalProjection {
         backend_options.remove("role")
     } else {

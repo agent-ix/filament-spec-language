@@ -1167,6 +1167,15 @@ pub struct ItemSelection {
     pub check: Option<CheckSelection>,
     /// FSpec FR-331 `options`.
     pub options: Option<BTreeMap<String, String>>,
+    /// Private prove-run state populated by the FSL command boundary. This is
+    /// neither decoded from nor serialized to the request; `options` remains
+    /// the authored value used by request and result echoes.
+    #[doc(hidden)]
+    pub prove_effective_options: Option<BTreeMap<String, String>>,
+    /// Prove-only item preflight disposition, never serialized to the request
+    /// or provider.
+    #[doc(hidden)]
+    pub prove_preflight: Option<Value>,
     /// FSpec FR-382 `reductions`, over the unit's declarations (FR-623).
     pub reductions: Option<Value>,
     /// FSpec FR-331 `correspondence`.
@@ -1196,6 +1205,16 @@ pub struct ItemSelection {
 }
 
 impl ItemSelection {
+    /// Backend options used for execution. Prove keeps the authored map in
+    /// `options` and supplies its normalized map through the non-wire sidecar.
+    #[doc(hidden)]
+    pub(crate) fn backend_options(&self) -> BTreeMap<String, String> {
+        self.prove_effective_options
+            .clone()
+            .or_else(|| self.options.clone())
+            .unwrap_or_default()
+    }
+
     /// Resolve scope only after the offending member is fixed. An unknown
     /// name or ambiguous declaration cannot replace that diagnostic.
     #[implements("FSpec-FR-521-AC-2", "FSpec-FR-520-AC-22", "FSpec-FR-520-AC-23")]
@@ -2343,6 +2362,15 @@ pub fn resolve_items_with_protocol_ordinals(
             let mut resolved = Vec::with_capacity(selections.len());
             let mut premises = Vec::new();
             for selection in selections {
+                let index = RequestIndex::new(resolved.len());
+                if let Some(preflight) = selection.prove_preflight.as_ref() {
+                    resolved.push(prove_preflight_refusal(
+                        index,
+                        selection.claim.as_deref(),
+                        preflight,
+                    ));
+                    continue;
+                }
                 let on_each = selection.claim.as_deref().and_then(|name| {
                     package.checked().protocol(name).map(|protocol| {
                         matches!(
@@ -2351,11 +2379,9 @@ pub fn resolve_items_with_protocol_ordinals(
                         )
                     })
                 });
-                if let Some(refusal) = selection.recording_refusal(
-                    RequestIndex::new(resolved.len()),
-                    on_each,
-                    |name| resolve_item::temporal_declaration(package, name),
-                ) {
+                if let Some(refusal) = selection.recording_refusal(index, on_each, |name| {
+                    resolve_item::temporal_declaration(package, name)
+                }) {
                     resolved.push(refusal);
                     continue;
                 }
@@ -2852,7 +2878,7 @@ fn resolve_derived(
         .map_or_else(|| subject.clone(), |own| own.completed_by(subject));
     claim.item.request_index = index;
     let named = selection.backend.as_deref().map(BackendId::new);
-    let backend_options = selection.options.clone().unwrap_or_default();
+    let backend_options = selection.backend_options();
     if let Some(refused) = unknown_option(
         index,
         Some(name),
@@ -2949,7 +2975,7 @@ fn resolve_schedule_claim(
         return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
     }
     let named = selection.backend.as_deref().map(BackendId::new);
-    let backend_options = selection.options.clone().unwrap_or_default();
+    let backend_options = selection.backend_options();
     if let Some(refused) = unknown_option(
         index,
         Some(name),
@@ -3057,6 +3083,41 @@ fn invalid_value(index: RequestIndex, name: &str, member: &str) -> ResolvedItem 
             )
             .with_diagnostic_detail(detail),
         ),
+    }
+}
+
+/// Settle a prove option rejected at the FSL request boundary.
+fn prove_preflight_refusal(
+    index: RequestIndex,
+    name: Option<&str>,
+    preflight: &Value,
+) -> ResolvedItem {
+    let missing_member = preflight.get("cause").and_then(Value::as_str) == Some("missing-member");
+    let cause = if missing_member {
+        "missing-member"
+    } else {
+        "invalid-option-value"
+    };
+    let member = preflight
+        .get("member")
+        .and_then(Value::as_str)
+        .unwrap_or("options");
+    let mut detail = Map::new();
+    detail.insert("request_index".to_owned(), json!(index.get()));
+    detail.insert("member".to_owned(), json!(member));
+    let catalog = if missing_member {
+        "invalid_runtime_input"
+    } else {
+        "invalid_capability"
+    };
+    ResolvedItem::Settled {
+        claim_name: name.map(str::to_owned),
+        scoped: false,
+        record: Box::new(TerminalRecord::disposition_invalid_request(
+            index,
+            CatalogCode::new(catalog, cause),
+            detail,
+        )),
     }
 }
 
@@ -3354,7 +3415,7 @@ fn resolve_protocol_freedom(
         return Some(invalid_kind(index, Some(name), "inapplicable-kind"));
     };
     let named = selection.backend.as_deref().map(BackendId::new);
-    let backend_options = selection.options.clone().unwrap_or_default();
+    let backend_options = selection.backend_options();
     if let Some(refused) = unknown_option(
         index,
         Some(name),
@@ -5290,7 +5351,7 @@ fn with_settlement<'a, R>(
         negotiated,
         unrouted_items,
         settled,
-        echoes,
+        mut echoes,
         simulations,
     } = negotiate_items(
         items,
@@ -5308,6 +5369,9 @@ fn with_settlement<'a, R>(
             engines: limits.engines,
         },
     )?;
+    if operation == fsl_replay::Operation::Prove {
+        restore_authored_prove_options(&mut echoes, selections);
+    }
     let echoes = composition_native::bind_policies(echoes, certification);
     let mut indexed_evidence = BTreeMap::new();
     for evidence in evidence {
@@ -7176,6 +7240,28 @@ fn hold_item(
         .transpose()?;
     *item = held_identity::hold(item, graph, scope.as_ref(), model)?;
     Ok(())
+}
+
+/// Restore authored prove options in echoes after negotiation used the
+/// normalized provider map.
+fn restore_authored_prove_options(
+    echoes: &mut BTreeMap<RequestIndex, Echo>,
+    selections: &[ItemSelection],
+) {
+    for (position, selection) in selections.iter().enumerate() {
+        let index = RequestIndex::new(position);
+        let Some(echo) = echoes.get_mut(&index) else {
+            continue;
+        };
+        let Some(request) = echo.request.as_object_mut() else {
+            continue;
+        };
+        if let Some(authored) = selection.options.as_ref() {
+            request.insert("options".to_owned(), json!(authored));
+        } else {
+            request.remove("options");
+        }
+    }
 }
 
 /// What the run knows of an item it resolved, beside its terminal record.

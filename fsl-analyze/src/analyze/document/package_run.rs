@@ -1186,7 +1186,7 @@ fn with_package_settlement<R>(
         negotiated,
         unrouted_items,
         settled,
-        echoes,
+        mut echoes,
         simulations,
     } = negotiate_items(
         resolved,
@@ -1237,6 +1237,9 @@ fn with_package_settlement<R>(
             engines: limits.engines,
         },
     )?;
+    if operation == fsl_replay::Operation::Prove {
+        super::restore_authored_prove_options(&mut echoes, items);
+    }
     let echoes = super::composition_native::bind_policies(echoes, certification);
     if let Some(model) = model_input.as_ref() {
         // FR-624: the shared subject binding is admitted before any item
@@ -1597,7 +1600,17 @@ fn resolve_names<'s>(
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
         let index = RequestIndex::new(named.len());
-        let unknown_kind = selection.kind.as_deref()
+        if let Some(preflight) = selection.prove_preflight.as_ref() {
+            named.push(Named::Settled(super::prove_preflight_refusal(
+                index,
+                selection.claim.as_deref(),
+                preflight,
+            )));
+            continue;
+        }
+        let unknown_kind = selection
+            .kind
+            .as_deref()
             .is_some_and(|label| capability_from_wire(label).is_err());
         let selected_hybrid = if unknown_kind {
             None
@@ -2280,7 +2293,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             return Err(fault());
         }
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
@@ -2403,7 +2416,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refusal) = unknown_option(
             index,
             Some(name),
@@ -2586,7 +2599,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if capability_applies_to_declaration(kind, DeclarationFamily::TemporalTrace) {
             if let Some(refused) = unknown_option(
                 index,
@@ -2709,7 +2722,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         extent: ExtentClassification::Bounded,
                         backend: named,
                         candidates: candidate_list(&candidates),
-                        options: options(selection, selection.options.clone().unwrap_or_default()),
+                        options: options(selection, selection.backend_options()),
                         form: None,
                     },
                     claim_name: name.to_owned(),
@@ -2742,7 +2755,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if capability_applies_to_declaration(kind, DeclarationFamily::Value) {
             if let Some(refused) = unknown_option(
                 index,
@@ -2862,7 +2875,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let key = input.package().node_key(&declaration).ok_or_else(fault)?;
         let claim = OccurrenceKey::declaration(key);
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
@@ -2980,7 +2993,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let mut backend_options = selection.options.clone().unwrap_or_default();
+        let mut backend_options = selection.backend_options();
         let role = (kind == Capability::LocalProjection)
             .then(|| backend_options.remove("role"))
             .flatten();
@@ -3196,7 +3209,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let form = temporal_settings(&temporal);
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
@@ -3326,7 +3339,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
@@ -3515,7 +3528,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
@@ -3674,7 +3687,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if capability_applies_to_declaration(kind, DeclarationFamily::TemporalTrace) {
             if let Some(refused) = unknown_option(
                 index,
@@ -3869,7 +3882,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let own_subject = self.own_subject(index, selection)?;
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),

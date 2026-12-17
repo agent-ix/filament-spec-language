@@ -7,6 +7,7 @@ use fsl_analyze::provider::ProviderOptions;
 use fsl_command::command::{self, CommandLimits, RunLimits};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
+use std::sync::Arc;
 
 use super::Case;
 
@@ -17,7 +18,8 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     model Queue = \"test/counter\";\n\
     temporal WithinCapacity using paths over (q: Queue::Counter) clock \"model-steps\" on origin {\n\
       always holds(q.value <= 3)\n\
-    }\n";
+    }\n\
+    function Positive using values(n: Int[0, 3]): Boolean pure { n >= 0 }\n";
 
 fn model_selection() -> Value {
     json!({"format":"semantic-ir/2.0.0","source":{"file":"counter.json",
@@ -95,6 +97,346 @@ fn assert_prove_result(result: &command::ProveResult) {
     let bytes = result.outcome.to_bytes().unwrap();
     let canonical = fsl_foundation::canonical_json::encode(&result.outcome.as_json()).unwrap();
     assert_eq!(bytes, canonical);
+}
+
+#[derive(Debug)]
+struct OptionsRecorder(Arc<std::sync::Mutex<Vec<Value>>>);
+
+impl fsl_analyze::provider::ExternalProvider for OptionsRecorder {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<
+        Vec<fsl_analyze::provider::ProviderAnswer>,
+        fsl_foundation::budget::OutputAdmissionFailure,
+    > {
+        let wire = serde_json::to_value(request).expect("the provider request serializes");
+        self.0
+            .lock()
+            .expect("the options record lock")
+            .push(wire["items"][0]["options"].clone());
+        Ok(request
+            .items()
+            .iter()
+            .map(|item| {
+                fsl_analyze::provider::ProviderAnswer::new(
+                    item.index(),
+                    item.kind(),
+                    fsl_analyze::provider::ProviderVerdict::Proved,
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()
+            .expect("each test answer has a valid request index"))
+    }
+}
+
+fn proof_backend(
+    backend: &str,
+    recorded: Arc<std::sync::Mutex<Vec<Value>>>,
+) -> fsl_analyze::analyze::Engine {
+    use filament_checked::model::capability::Capability;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+    use std::collections::BTreeSet;
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(fsl_foundation::BackendId::new(backend)),
+        ProviderOrigin::Process,
+        ProviderParty::ThirdParty,
+        [
+            (Capability::ValueValidity, Mode::Bounded),
+            (Capability::ValueValidity, Mode::Unbounded),
+        ],
+        Some(BTreeSet::from([DomainKind::Integer])),
+        None,
+    )
+    .expect("the proof backend descriptor is valid")
+    .with_options(
+        ["crate", "toolchain", "memory_bytes", "wall_clock_ms"]
+            .into_iter()
+            .chain((backend == "kani").then_some("unwind"))
+            .map(|name| (name.to_owned(), String::new())),
+    );
+    fsl_analyze::analyze::Engine::external(
+        descriptor,
+        fsl_analyze::analyze::BackendTool::new(backend, "test").expect("a test tool identity"),
+        Box::new(OptionsRecorder(recorded)),
+    )
+    .expect("the proof backend registers")
+}
+
+/// FR-833: source and checked-package prove paths validate authored options,
+/// preserve their echoes, and send resolved effective maps to both providers.
+#[test]
+#[trace(
+    "FSpec-FR-833-AC-23",
+    "FSpec-FR-833-AC-24",
+    "FSpec-FR-833-AC-25",
+    "FSpec-FR-833-AC-26",
+    "FSpec-FR-833-AC-27",
+    "FSpec-FR-833-AC-29",
+    "FSpec-FR-833-AC-31"
+)]
+fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
+    let (case, _) = prepare_source_case();
+    let compile = json!({"format":"native-compile/1","request":{
+        "models":[model_selection()],
+        "program":{"source":source_selection()},
+        "output":{"package":"package.json"},
+        "handoff":{"directory":"handoff","package_name":"prove-option-forwarding",
+            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+    }});
+    let compile_path = case.json("compile-options.json", &compile);
+    command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .expect("source emits the checked package handoff");
+
+    case.write(
+        "proof-crate/Cargo.toml",
+        b"[package]\nname = \"proof-crate\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = \"src/lib.rs\"\n",
+    );
+    case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+    case.write("workspace-only/Cargo.toml", b"[workspace]\nmembers = []\n");
+    let kani_tool = case.write("bin/cargo-kani", b"test tool entry point\n");
+    case.write("bin/verus", b"test tool entry point\n");
+    let crate_manifest = case
+        .path("proof-crate/Cargo.toml")
+        .to_string_lossy()
+        .into_owned();
+    let cases = [
+        (
+            "kani",
+            json!({"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"128"}),
+        ),
+        (
+            "verus",
+            json!({"crate":"proof-crate/Cargo.toml", "toolchain":"bin/verus", "memory_bytes":"8589934592", "wall_clock_ms":"900000"}),
+        ),
+    ];
+    for route in ["source", "package"] {
+        for (backend, options) in &cases {
+            let mut request = prove_request(route == "package");
+            request["request"]["items"][0]["claim"] = json!("Positive");
+            request["request"]["items"][0]["kind"] = json!("value-validity");
+            request["request"]["items"][0]["backend"] = json!(backend);
+            request["request"]["items"][0]["options"] = options.clone();
+            let path = case.json(&format!("prove-{route}-{backend}-options.json"), &request);
+            let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let result = command::prove_with_providers_and_limits(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::prove(),
+                &crate::negotiation::Fr290,
+                vec![proof_backend(backend, Arc::clone(&recorded))],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+            )
+            .unwrap_or_else(|error| panic!("{route}/{backend} prove request: {error:?}"));
+            let mut effective = options.clone();
+            effective["crate"] = json!(case
+                .path("proof-crate/Cargo.toml")
+                .canonicalize()
+                .expect("the crate manifest path resolves")
+                .to_string_lossy());
+            effective["toolchain"] = json!(case
+                .path(if *backend == "kani" {
+                    "bin/cargo-kani"
+                } else {
+                    "bin/verus"
+                })
+                .canonicalize()
+                .expect("the toolchain path resolves")
+                .to_string_lossy());
+            if *backend == "kani" {
+                effective["memory_bytes"] = json!("17179869184");
+                effective["wall_clock_ms"] = json!("1800000");
+            }
+            assert_eq!(
+                recorded.lock().unwrap().as_slice(),
+                &[effective],
+                "{route}/{backend} must pass normalized options to its tool request; outcome: {}",
+                result.outcome.as_json()
+            );
+            assert_eq!(result.outcome.items().len(), 1);
+            assert_eq!(result.outcome.items()[0]["request"]["options"], *options);
+        }
+    }
+
+    let mut refused = prove_request(false);
+    refused["request"]["items"][0]["backend"] = json!("verus");
+    refused["request"]["items"][0]["options"] = json!({
+        "crate":crate_manifest.clone(), "solver_limit":"10"
+    });
+    let refused_path = case.json("prove-verus-solver-limit.json", &refused);
+    let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let result = command::prove_with_providers_and_limits(
+        &refused_path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![proof_backend("verus", Arc::clone(&recorded))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("the unpublished Verus solver option settles on its item");
+    assert!(recorded.lock().unwrap().is_empty());
+    assert_eq!(result.outcome.items()[0]["category"], "refusal");
+    assert_eq!(
+        result.outcome.items()[0]["record"]["diagnostic"]["cause"],
+        "unknown-option"
+    );
+
+    let mut verus_unwind = prove_request(false);
+    verus_unwind["request"]["items"][0]["backend"] = json!("verus");
+    verus_unwind["request"]["items"][0]["options"] = json!({
+        "crate":crate_manifest.clone(), "toolchain":case.path("bin/verus").canonicalize()
+            .expect("the Verus tool path resolves").to_string_lossy(), "unwind":"128"
+    });
+    let verus_unwind_path = case.json("prove-verus-unwind.json", &verus_unwind);
+    let verus_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let result = command::prove_with_providers_and_limits(
+        &verus_unwind_path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![proof_backend("verus", Arc::clone(&verus_calls))],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("the Kani-only unwind option is refused for Verus");
+    assert!(verus_calls.lock().unwrap().is_empty());
+    assert_eq!(result.outcome.items()[0]["category"], "refusal");
+    assert_eq!(
+        result.outcome.items()[0]["record"]["diagnostic"]["cause"],
+        "unknown-option"
+    );
+
+    for route in ["source", "package"] {
+        for (case_name, options, expected_cause, expected_member) in [
+            (
+                "missing-toolchain",
+                json!({"crate":crate_manifest.clone()}),
+                "missing-member",
+                "options.toolchain",
+            ),
+            (
+                "invalid-memory",
+                json!({"crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy(), "memory_bytes":"0"}),
+                "invalid-option-value",
+                "options.memory_bytes",
+            ),
+            (
+                "noncanonical-wall-clock",
+                json!({"crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy(), "wall_clock_ms":"01"}),
+                "invalid-option-value",
+                "options.wall_clock_ms",
+            ),
+            (
+                "excessive-unwind",
+                json!({"crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy(), "unwind":"1025"}),
+                "invalid-option-value",
+                "options.unwind",
+            ),
+            (
+                "workspace-without-library",
+                json!({"crate":"workspace-only/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
+                "invalid-option-value",
+                "options.crate",
+            ),
+            (
+                "missing-toolchain-before-invalid-crate",
+                json!({"crate":"", "memory_bytes":"0"}),
+                "missing-member",
+                "options.toolchain",
+            ),
+        ] {
+            let mut request = prove_request(route == "package");
+            request["request"]["items"][0]["kind"] = json!("temporal-satisfaction");
+            request["request"]["items"][0]["backend"] = json!("kani");
+            request["request"]["items"][0]["options"] = options;
+            let path = case.json(&format!("prove-{route}-{case_name}.json"), &request);
+            let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+            let result = command::prove_with_providers_and_limits(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::prove(),
+                &crate::negotiation::Fr290,
+                vec![proof_backend("kani", Arc::clone(&recorded))],
+                &ProviderOptions::default(),
+                &Cancel::new(),
+            )
+            .expect("invalid prove options settle on their item");
+            assert!(recorded.lock().unwrap().is_empty());
+            assert_eq!(result.outcome.items()[0]["category"], "refusal");
+            assert_eq!(
+                result.outcome.items()[0]["record"]["diagnostic"]["cause"],
+                expected_cause
+            );
+            assert_eq!(
+                result.outcome.items()[0]["record"]["diagnostic"]["detail"]["member"],
+                expected_member
+            );
+        }
+    }
+
+    for route in ["source", "package"] {
+        let mut request = prove_request(route == "package");
+        request["request"]["items"] = json!([
+            {"claim":"Positive", "kind":"value-validity", "backend":"kani",
+                "options":{"crate":crate_manifest.clone()}},
+            {"claim":"Positive", "kind":"value-validity", "backend":"kani",
+                "options":{"crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy()}}
+        ]);
+        let path = case.json(&format!("prove-{route}-option-sibling.json"), &request);
+        let recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let result = command::prove_with_providers_and_limits(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![proof_backend("kani", Arc::clone(&recorded))],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+        .expect("one invalid option item preserves its valid sibling");
+        assert_eq!(result.outcome.items().len(), 2);
+        assert_eq!(
+            result.outcome.items()[0]["record"]["diagnostic"]["cause"],
+            "missing-member"
+        );
+        assert_eq!(result.outcome.items()[1]["record"]["result"], "proved");
+        assert_eq!(recorded.lock().unwrap().len(), 1);
+    }
+
+    let mut unnamed = prove_request(false);
+    unnamed["request"]["items"][0]["claim"] = json!("Positive");
+    unnamed["request"]["items"][0]["kind"] = json!("value-validity");
+    unnamed["request"]["items"][0]["options"] = json!({
+        "crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy(), "unwind":"128"
+    });
+    let unnamed_path = case.json("prove-unnamed-options.json", &unnamed);
+    let kani_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let verus_calls = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let result = command::prove_with_providers_and_limits(
+        &unnamed_path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![
+            proof_backend("kani", Arc::clone(&kani_calls)),
+            proof_backend("verus", Arc::clone(&verus_calls)),
+        ],
+        &ProviderOptions::default(),
+        &Cancel::new(),
+    )
+    .expect("options alone do not select a proof backend");
+    assert!(kani_calls.lock().unwrap().is_empty());
+    assert!(verus_calls.lock().unwrap().is_empty());
+    assert_eq!(result.outcome.items()[0]["category"], "refusal");
+    assert_eq!(
+        result.outcome.items()[0]["record"]["diagnostic"]["cause"],
+        "ambiguous-backend"
+    );
 }
 
 #[test]
