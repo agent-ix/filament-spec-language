@@ -552,8 +552,17 @@ impl<'r> ProviderRequest<'r> {
                 Err(refusal) => Err(refusal),
             });
         }
+        let ProviderTarget::Contract(claim) = self.targets.get(position)? else {
+            return None;
+        };
+        if !matches!(
+            claim.subject(),
+            fsl_replay::contract_check::ContractSubject::Invariant { .. }
+        ) {
+            return None;
+        }
         let operations = self.entry_values(position)?.preservation();
-        (!operations.is_empty()).then_some(Ok(ProviderBoundItemView::InvariantOperations(
+        Some(Ok(ProviderBoundItemView::InvariantOperations(
             ProviderBoundItem::InvariantOperations(operations),
         )))
     }
@@ -3454,7 +3463,7 @@ pub(crate) fn settle_items(
                         .map(|target| match target {
                             ProviderTarget::Contract(claim)
                                 if matches!(claim.subject(), fsl_replay::contract_check::ContractSubject::Invariant { .. }) => None,
-                            ProviderTarget::Contract(claim) if claim.bound() => {
+                            _ => {
                                 fsl_package::export_bindings(
                                     source,
                                     std::slice::from_ref(target.claim()),
