@@ -1009,6 +1009,19 @@ pub enum ModelFinding {
     },
 }
 
+/// Result of checking the state premises for one supplied implementation
+/// invocation. An undecided premise retains its original typed evaluation
+/// outcome so a replay caller cannot report it as a completed mismatch.
+#[derive(Debug)]
+pub enum ContractEntryOutcome {
+    /// Every required entry premise holds.
+    Holds,
+    /// A completed premise is false or the root violates a declared bound.
+    DoesNotHold,
+    /// A premise was evaluated but did not decide.
+    Undecided(std::sync::Arc<ClauseOutcome>),
+}
+
 /// A funded comparison could not completely verify model findings.
 #[derive(Debug)]
 pub enum ModelFindingCompareFailure {

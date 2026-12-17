@@ -3,8 +3,8 @@
 
 use filament_exact::{Cancel, CancelCause, Meter, Value};
 use fsl_eval::simulation::model::{
-    rows_of, verdict, ClauseEvaluationVerdict, ContractRootObservation, ModelRestoreError,
-    StateClauseEntry, StateRecordShape,
+    rows_of, verdict, ClauseEvaluationVerdict, ClauseOutcome, ContractEntryOutcome,
+    ContractRootObservation, ModelKeyError, ModelRestoreError, StateClauseEntry, StateRecordShape,
 };
 use fsl_foundation::QualifiedName;
 use fsl_semantics::model::observation::{AdmittedObservations, SelfKind};
@@ -31,6 +31,8 @@ pub enum ImplementationContractRefusal {
     Contract(ContractRefusal),
     /// The selected rule's evaluator stopped before giving a reading.
     Evaluation(Box<filament_eval::CallFailure>),
+    /// A checked premise or selected clause returned a typed undecided outcome.
+    EvaluationUndecided(std::sync::Arc<ClauseOutcome>),
     /// Cancellation stopped replay.
     Cancelled(CancelCause),
 }
@@ -70,6 +72,7 @@ impl DriverContractReplay {
     /// Driver owns re-execution and the concrete-to-model abstraction before
     /// constructing this argument. The provider document reader does not
     /// construct this type.
+    #[implements("FR-1051-AC-4")]
     pub fn from_authenticated_execution(document: ContractCounterexampleDocument) -> Self {
         Self {
             document: Box::new(document),
@@ -85,6 +88,7 @@ impl ImplementationContractRefusal {
     fn restore(member: &str, error: ModelRestoreError) -> Self {
         match error {
             ModelRestoreError::Malformed(_) => Self::member(member),
+            ModelRestoreError::Key(ModelKeyError::Cancelled(cause)) => Self::Cancelled(cause),
             other => Self::Restore(Box::new(other)),
         }
     }
@@ -97,7 +101,7 @@ impl ImplementationContractRefusal {
 ///
 /// # Errors
 /// A named input refusal, the original evaluation stop, or a checked fault.
-#[implements("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18")]
+#[implements("FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18", "FR-1051-AC-4")]
 pub fn read_implementation_contract(
     request: &ContractReplayRequest<'_>,
     replay: DriverContractReplay,
@@ -157,6 +161,7 @@ pub fn read_implementation_contract(
 }
 
 fn bail_cancel(cancel: &Cancel) -> Result<(), ImplementationContractRefusal> {
+    cancel.poll();
     match cancel.tripped() {
         Some(cause) => Err(ImplementationContractRefusal::Cancelled(cause)),
         None => Ok(()),
@@ -172,12 +177,13 @@ struct Invocation {
     result: Option<Value>,
 }
 
-#[implements("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18")]
+#[implements("FSpec-FR-485-AC-18")]
 fn read_invocation(
     system: &ModelSystem<'_>,
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     clause: &StateClauseEntry,
     execution: &ContractExecutionDocument,
+    cancel: &Cancel,
 ) -> Result<Invocation, ImplementationContractRefusal> {
     let (declaring, operation) = clause
         .operation
@@ -220,7 +226,7 @@ fn read_invocation(
                 return Err(ImplementationContractRefusal::member(name));
             }
             let value = system
-                .contract_value_of(&wire.value, ty)
+                .contract_value_of_with_cancel(&wire.value, ty, cancel)
                 .map_err(|error| ImplementationContractRefusal::restore(name, error))?;
             Ok((name.clone(), value))
         })
@@ -228,7 +234,7 @@ fn read_invocation(
     let result = match (declaration.result(), execution.result.as_ref()) {
         (Some(ty), Some(value)) => Some(
             system
-                .contract_value_of(value, ty)
+                .contract_value_of_with_cancel(value, ty, cancel)
                 .map_err(|error| ImplementationContractRefusal::restore("result", error))?,
         ),
         (None, None) => None,
@@ -258,12 +264,17 @@ fn read_state(
     receiver: Option<&Json>,
     member: &'static str,
     record: &Json,
+    cancel: &Cancel,
 ) -> Result<ExecutionImage, ImplementationContractRefusal> {
+    bail_cancel(cancel)?;
     let read = state_read::read_state_record(record, shape)
         .map_err(|refusal| ImplementationContractRefusal::StateRecord { member, refusal })?;
+    bail_cancel(cancel)?;
     let mut bad_field = None;
     let state = system
-        .contract_state_of_record_with(&read, context, |name| bad_field = Some(name.to_owned()))
+        .contract_state_of_record_with_cancel(&read, context, cancel, |name| {
+            bad_field = Some(name.to_owned())
+        })
         .map_err(|error| {
             ImplementationContractRefusal::restore(bad_field.as_deref().unwrap_or(member), error)
         })?;
@@ -272,7 +283,7 @@ fn read_state(
             return Err(ImplementationContractRefusal::member("context_object"));
         }
         let root = system
-            .contract_root_observation(&state, context, &read.first_part, |name| {
+            .contract_root_observation(&state, context, &read.first_part, cancel, |name| {
                 bad_field = Some(name.to_owned())
             })
             .map_err(|error| {
@@ -322,7 +333,7 @@ fn observe(
         .ok_or_else(|| fault("the-replay-observes-its-own-state").into())
 }
 
-#[implements("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18", "FR-940-AC-78")]
+#[implements("FSpec-FR-485-AC-18")]
 fn read_execution(
     target: &ContractTargetData<'_, '_>,
     execution: &ContractExecutionDocument,
@@ -337,7 +348,7 @@ fn read_execution(
         .iter()
         .find(|clause| &clause.identity == claim.node() && &clause.claim == claim.origin())
         .ok_or_else(|| fault("the-selected-clause-has-a-checked-body"))?;
-    let invocation = read_invocation(system, input, clause, execution)?;
+    let invocation = read_invocation(system, input, clause, execution, cancel)?;
     let shape = system
         .contract_state_shape(&invocation.context)
         .ok_or_else(|| fault("a-context-has-a-state-record-shape"))?;
@@ -349,6 +360,7 @@ fn read_execution(
         receiver,
         "pre_state",
         &execution.pre_state,
+        cancel,
     )?;
     let post = execution
         .post_state
@@ -361,6 +373,7 @@ fn read_execution(
                 receiver,
                 "post_state",
                 record,
+                cancel,
             )
         })
         .transpose()?;
@@ -386,18 +399,26 @@ fn read_execution(
     if !premises {
         return Ok(ReadDocument::NotReproduced(None));
     }
-    if (is_postcondition || root.is_some())
-        && !system.contract_entry_holds(
+    if is_postcondition || root.is_some() {
+        match system.contract_entry_outcome(
             &pre,
             root.as_ref(),
             is_postcondition.then_some((&invocation.declaring, invocation.operation.as_str())),
             &clause.context,
             (&receiver, &invocation.arguments),
             cancel,
-        )?
-    {
-        bail_cancel(cancel)?;
-        return Ok(ReadDocument::NotReproduced(None));
+        )? {
+            ContractEntryOutcome::Holds => {}
+            ContractEntryOutcome::DoesNotHold => {
+                bail_cancel(cancel)?;
+                return Ok(ReadDocument::NotReproduced(None));
+            }
+            ContractEntryOutcome::Undecided(evaluation) => {
+                return Err(ImplementationContractRefusal::EvaluationUndecided(
+                    evaluation,
+                ));
+            }
+        }
     }
 
     let is_root = root.is_some();
@@ -454,13 +475,17 @@ fn read_execution(
         evaluated.evaluation.location.as_ref(),
     ) {
         ClauseEvaluationVerdict::False if is_postcondition => None,
-        ClauseEvaluationVerdict::Undecided(outcome) => {
-            let Some(cause) = outcome.undefined_cause() else {
-                return Ok(ReadDocument::NotReproduced(None));
-            };
-            Some(cause)
+        ClauseEvaluationVerdict::Undecided(outcome) => match outcome.undefined_cause() {
+            Some(cause) => Some(cause),
+            None => {
+                return Err(ImplementationContractRefusal::EvaluationUndecided(
+                    std::sync::Arc::new(outcome),
+                ));
+            }
+        },
+        ClauseEvaluationVerdict::False | ClauseEvaluationVerdict::True => {
+            return Ok(ReadDocument::NotReproduced(None));
         }
-        _ => return Ok(ReadDocument::NotReproduced(None)),
     };
 
     Ok(ReadDocument::Reproduced(Box::new(

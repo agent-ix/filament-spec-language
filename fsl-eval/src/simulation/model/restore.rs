@@ -1233,7 +1233,12 @@ impl ModelSystem<'_> {
         &self,
         value: &serde_json::Value,
         expected: &ValueType,
+        cancel: &filament_exact::Cancel,
     ) -> Result<Value, ModelRestoreError> {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(ModelKeyError::Cancelled(cause).into());
+        }
         let identity = super::identity_limits();
         let bytes = filament_canonical::to_vec(
             value,
@@ -1241,13 +1246,12 @@ impl ModelSystem<'_> {
         )
         .map_err(|_| bad())?;
         let mut budget = ReconstructionBudget {
-            meter: Meter::new(self.meter_limits()),
+            meter: Meter::new(self.meter_limits()).with_cancel(cancel.clone()),
         };
-        let cancel = filament_exact::Cancel::new();
         let document = super::encode::bounded::with_reservation(
             identity,
             &mut budget,
-            &cancel,
+            cancel,
             |reservation| {
                 filament_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
             },
@@ -1257,7 +1261,7 @@ impl ModelSystem<'_> {
             system: self,
             identity,
             budget: &mut budget,
-            cancel: &cancel,
+            cancel,
             source_bytes: bytes.len(),
             value_nodes: 0,
         };

@@ -127,7 +127,7 @@ fn on_both_routes(
 }
 
 #[test]
-#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18")]
+#[trace("FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18")]
 fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
     use fsl_replay::contract_check::{
         read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
@@ -227,7 +227,7 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
 }
 
 #[test]
-#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18")]
+#[trace("FSpec-FR-485-AC-18")]
 fn implementation_replay_a_defined_false_precondition_is_not_a_violation() {
     use fsl_replay::contract_check::{read_implementation_contract, DriverContractReplay};
     let rule =
@@ -261,7 +261,7 @@ fn implementation_replay_a_defined_false_precondition_is_not_a_violation() {
 }
 
 #[test]
-#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18")]
+#[trace("FSpec-FR-485-AC-18")]
 fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
     use fsl_replay::contract_check::{read_implementation_contract, DriverContractReplay};
     let binder = "using v on Config::ConfigVersion::attemptUpdate";
@@ -319,7 +319,7 @@ fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
 }
 
 #[test]
-#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18")]
+#[trace("FSpec-FR-485-AC-18")]
 fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
     use fsl_replay::contract_check::{
         read_implementation_contract, DocumentArgument, DriverContractReplay,
@@ -462,6 +462,102 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
     );
     assert!(
         matches!(read_arguments(Vec::new()), Err(ImplementationContractRefusal::Member(name)) if name == "delta")
+    );
+}
+
+#[test]
+#[trace("FSpec-FR-485-AC-18")]
+fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_restore() {
+    use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem};
+    use fsl_replay::contract_check::{
+        read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
+    };
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, OnceLock};
+
+    let world = bound_world(&relation(true));
+    let selected = clause(&world, "Advance");
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let pre = system
+        .declared_states()
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+        .find(|state| version(state.state()) == 0)
+        .unwrap();
+    let request = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &selected,
+    );
+    let document = implementation_document(
+        &system,
+        &request,
+        ContractObligation::Postcondition,
+        &pre,
+        Some(&pre),
+    );
+
+    let mut limited_subject = subject.clone();
+    limited_subject.limits.meter.work_units = 0;
+    let limited_request = replay_request(
+        &fsl_replay::checked_subject(&limited_subject, Vec::new()).unwrap(),
+        &selected,
+    );
+    on_both_routes(&world, &limited_request, |request| {
+        let result = read_implementation_contract(
+            request,
+            DriverContractReplay::from_authenticated_execution(document.clone()),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(result, Err(ImplementationContractRefusal::EvaluationUndecided(ref outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_) | ClauseOutcome::FamilyIncomplete(_))
+            ),
+            "a real evaluator budget stop must remain typed, got {result:?}"
+        );
+    });
+
+    let setup_charges = Arc::new(AtomicUsize::new(0));
+    let observed_setup = Arc::clone(&setup_charges);
+    let setup_cancel = Cancel::observing(move || {
+        observed_setup.fetch_add(1, Ordering::Relaxed);
+    });
+    ModelSystem::new_with_cancel(subject.clone(), &setup_cancel).unwrap();
+    let after_setup = setup_charges.load(Ordering::Relaxed);
+
+    let cancel_handle = Arc::new(OnceLock::<Cancel>::new());
+    let observer_handle = Arc::clone(&cancel_handle);
+    let polls = Arc::new(AtomicUsize::new(0));
+    let observer_polls = Arc::clone(&polls);
+    let cancel = Cancel::observing(move || {
+        if observer_polls.fetch_add(1, Ordering::Relaxed) == after_setup + 5 {
+            observer_handle
+                .get()
+                .expect("the observed cancellation handle is initialized")
+                .cancel(filament_exact::CancelCause::Requested);
+        }
+    });
+    cancel_handle
+        .set(cancel.clone())
+        .expect("the observed cancellation handle initializes once");
+    let result = read_implementation_contract(
+        &request,
+        DriverContractReplay::from_authenticated_execution(document),
+        &cancel,
+    );
+    assert!(
+        matches!(
+            result,
+            Err(ImplementationContractRefusal::Cancelled(
+                filament_exact::CancelCause::Requested
+            ))
+        ),
+        "cancellation during typed restoration must stop the Driver reader: {result:?}"
+    );
+    assert_eq!(
+        cancel.tripped(),
+        Some(filament_exact::CancelCause::Requested)
     );
 }
 

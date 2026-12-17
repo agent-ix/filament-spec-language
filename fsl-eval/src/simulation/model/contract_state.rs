@@ -662,9 +662,31 @@ impl<'a> ModelSystem<'a> {
         value: &Json,
         expected: &ValueType,
     ) -> Result<Value, ModelRestoreError> {
+        self.contract_value_of_with_cancel(value, expected, &filament_exact::Cancel::new())
+    }
+
+    /// Restore one FR-485 image value while polling the replay's original
+    /// cancellation token throughout the typed walk.
+    ///
+    /// # Errors
+    /// The existing typed-value refusal, resource stop or cancellation.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_value_of_with_cancel(
+        &self,
+        value: &Json,
+        expected: &ValueType,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Value, ModelRestoreError> {
+        if let Some(cause) = cancel.cause() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
         let mut value = value.clone();
         unspell_references(&mut value).map_err(|_| malformed_contract_state())?;
-        self.restore_typed_value(&value, expected)
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
+        self.restore_typed_value(&value, expected, cancel)
     }
 
     /// Admit the fields before the relationship members of an FR-485
@@ -679,6 +701,7 @@ impl<'a> ModelSystem<'a> {
         state: &ModelState,
         context: &DeclarationKey,
         fields: &[Json],
+        cancel: &filament_exact::Cancel,
         mut refused_field: impl FnMut(&str),
     ) -> Result<ContractRootObservation, ModelRestoreError> {
         use filament_exact::FieldValue;
@@ -701,6 +724,10 @@ impl<'a> ModelSystem<'a> {
         let mut bounds_hold = true;
         let mut slots = Vec::with_capacity(declared.len());
         for (row, field) in fields.iter().zip(declared) {
+            cancel.poll();
+            if let Some(cause) = cancel.tripped() {
+                return Err(super::ModelKeyError::Cancelled(cause).into());
+            }
             let value = row.get("value")
                 .filter(|_| row.get("name").and_then(Json::as_str) == Some(&field.name))
                 .ok_or_else(|| {
@@ -710,7 +737,7 @@ impl<'a> ModelSystem<'a> {
             let slot = if value.is_null() && field.optional {
                 FieldValue::Absent
             } else {
-                let value = self.contract_value_of(value, &field.value_type)
+                let value = self.contract_value_of_with_cancel(value, &field.value_type, cancel)
                     .inspect_err(|_| refused_field(&field.name))?;
                 bounds_hold &= self.member_bounds.iter()
                     .filter(|bound| bound.member == field.key)
@@ -772,6 +799,27 @@ impl<'a> ModelSystem<'a> {
         &self,
         read: &ReadStateRecord,
         context: &DeclarationKey,
+        refused_field: impl FnMut(&str),
+    ) -> Result<ModelState, ModelRestoreError> {
+        self.contract_state_of_record_with_cancel(
+            read,
+            context,
+            &filament_exact::Cancel::new(),
+            refused_field,
+        )
+    }
+
+    /// Restore a strict state record while polling the replay's original
+    /// cancellation token throughout every typed field walk.
+    ///
+    /// # Errors
+    /// As with [`Self::contract_state_of_record_with`], including cancellation.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_state_of_record_with_cancel(
+        &self,
+        read: &ReadStateRecord,
+        context: &DeclarationKey,
+        cancel: &filament_exact::Cancel,
         mut refused_field: impl FnMut(&str),
     ) -> Result<ModelState, ModelRestoreError> {
         use filament_semantic_value::relationship_extent::{
@@ -779,6 +827,10 @@ impl<'a> ModelSystem<'a> {
         };
         use std::collections::BTreeMap;
         use std::sync::Arc;
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
         let members = self
             .model
             .members_declaring(context)
@@ -793,6 +845,10 @@ impl<'a> ModelSystem<'a> {
             let universe = self.universes.get(&population.key);
             let mut objects = BTreeMap::new();
             for (key, record) in entries {
+                cancel.poll();
+                if let Some(cause) = cancel.tripped() {
+                    return Err(super::ModelKeyError::Cancelled(cause).into());
+                }
                 let reference = self
                     .contract_reference_of(key)
                     .ok_or_else(malformed_contract_state)?;
@@ -828,7 +884,7 @@ impl<'a> ModelSystem<'a> {
                         continue;
                     }
                     let value = self
-                        .contract_value_of(value, &field.value_type)
+                        .contract_value_of_with_cancel(value, &field.value_type, cancel)
                         .inspect_err(|_| refused_field(&field.name))?;
                     fields.insert(field.key.clone(), value);
                 }
@@ -869,6 +925,10 @@ impl<'a> ModelSystem<'a> {
             populations,
             extents,
         };
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
         self.model
             .observation(&state, super::state_document())
             .map_err(|_| malformed_contract_state())?;
