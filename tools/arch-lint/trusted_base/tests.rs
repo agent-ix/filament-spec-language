@@ -2768,7 +2768,6 @@ const REQUIREMENT: &str =
 #[trace("FR-1051-AC-7", "FR-1051-AC-8", "FR-1051-AC-10")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
-#[ignore = "QSL-4352: trusted-base audit rows remain assigned to QSL-4555"]
 fn the_repository_passes_with_its_recorded_sharings() {
     let outcome = check(repository(), &data::FSL).unwrap();
     assert!(outcome.passed(), "{}", outcome.report());
@@ -2901,8 +2900,25 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
         }
     }
     let mut checker = Vec::new();
-    for root in data::FSL.classes.by_file {
-        files(&repository().join(root).join("src"), &mut checker);
+    let classes = &data::FSL.classes;
+    for root in classes.by_file {
+        let source = repository().join(root).join("src");
+        let mut paths = Vec::new();
+        files(&source, &mut paths);
+        // The split engine contains producer-only fairness implementations.
+        // Keep scanning mixed files, including all checker overrides.
+        checker.extend(paths.into_iter().filter(|path| {
+            let file = path
+                .strip_prefix(&source)
+                .unwrap()
+                .to_string_lossy()
+                .replace('\\', "/");
+            !classes
+                .producer_files
+                .iter()
+                .any(|pattern| super::matches_file(pattern, &file))
+                || classes.checker_items.iter().any(|(at, _)| *at == file)
+        }));
     }
     const CALLS: [&str; 11] = [
         "::class_of(",
@@ -2939,12 +2955,37 @@ fn no_checker_file_derives_protocol_fairness_through_the_producer() {
 #[trace("FR-1051-AC-9")]
 #[trace("FR-1051-AC-20", "FR-1051-AC-22")]
 #[test]
-#[ignore = "QSL-4352: trusted-base audit rows remain assigned to QSL-4555"]
 fn the_requirement_and_the_data_agree() {
     assert_eq!(
         spec::differences(&read(REQUIREMENT), &data::FSL),
         Vec::<String>::new()
     );
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn exact_kernel_and_profile_grants_detect_substitutions() {
+    let requirement = read(REQUIREMENT);
+    for (item, subject) in [
+        ("fsl_eval_kernel::timed::PlaceConstraint::new", "B-14 kernel data constructors"),
+        ("fsl_replay_engine::source_finite_subject::profile_reads", "B-16 temporal profile vocabulary"),
+    ] {
+        let changed = requirement.replace(item, "producer::derive");
+        let differences = spec::differences(&changed, &data::FSL);
+        assert!(has(&differences, &format!("{subject}: FR-1051 has producer::derive, the data does not")));
+        assert!(has(&differences, &format!("{subject}: the data has {item}, FR-1051 does not")));
+    }
+}
+
+#[trace("FR-1051-AC-9")]
+#[test]
+fn a_route_owner_in_the_wrong_crate_is_named() {
+    let original = "fsl_replay_certificate_check::model_check::replay::settle";
+    let changed =
+        read(REQUIREMENT).replace(original, "fsl_replay_engine::model_check::replay::settle");
+    let differences = spec::differences(&changed, &data::FSL);
+    assert!(has(&differences, "route rule owner: FR-1051 has model-trace:fsl_replay_engine::model_check::replay::settle, the data does not"));
+    assert!(has(&differences, "route rule owner: the data has model-trace:fsl_replay_certificate_check::model_check::replay::settle, FR-1051 does not"));
 }
 
 #[trace("FR-1051-AC-9")]
@@ -3002,7 +3043,7 @@ fn plan_certificate_base_items_match_the_requirement() {
         .find(|row| row.id == "B-13")
         .expect("B-13 plan-certificate row is present");
     assert_eq!(plan_evaluator.type_items.len(), 8);
-    assert_eq!(plan_evaluator.recorded.len(), 28);
+    assert_eq!(plan_evaluator.recorded.len(), 31);
     assert!(plan_evaluator
         .recorded
         .contains(&"fsl_eval::automaton::policy::StepPolicy::copy_states"));
@@ -3011,7 +3052,7 @@ fn plan_certificate_base_items_match_the_requirement() {
         .iter()
         .chain(plan_evaluator.recorded.iter())
         .collect::<std::collections::BTreeSet<_>>();
-    assert_eq!(all_items.len(), 36);
+    assert_eq!(all_items.len(), 39);
     assert!(all_items.contains(
         &"fsl_eval::simulation::model::timed::weighted_plan_regions::native_weighted_draw_regions"
     ));
@@ -3190,13 +3231,15 @@ fn a_changed_native_hyper_type_extent_is_named() {
 
 #[trace("FR-1051-AC-9")]
 #[test]
-#[ignore = "QSL-4352: trusted-base audit rows remain assigned to QSL-4555"]
 fn a_changed_table_is_named() {
     let changed = read(REQUIREMENT)
-        .replace("`timed/explore.rs`", "`timed/search.rs`")
+        .replace(
+            "`certificate/timed_explore.rs`",
+            "`certificate/timed_search.rs`",
+        )
         .replace("| module, except S-9 |", "| module |")
         .replace("| S-6 | Shared semantics |", "| S-6 | Producer object |")
-        .replace("| R-63 |", "| R-64 |")
+        .replace("| R-63 |", "| R-99 |")
         .replace("`FiniteTracePopulation`", "`FiniteTrace`")
         .replace(
             "`num_integer`, `num_traits` | whole crate |",
@@ -3210,11 +3253,11 @@ fn a_changed_table_is_named() {
         .replace("| S-9 | Shared semantics |", "| S-99 | Shared semantics |");
     let differences = spec::differences(&changed, &data::FSL);
     for expected in [
-        "class \"Checker code\": FR-1051 has timed/search.rs, the data does not",
-        "class \"Checker code\": the data has timed/explore.rs, FR-1051 does not",
+        "class \"Checker code\": FR-1051 has certificate/timed_search.rs, the data does not",
+        "class \"Checker code\": the data has certificate/timed_explore.rs, FR-1051 does not",
         "base row B-7 exceptions: the data has S-9, FR-1051 does not",
         "exception row S-6: rule \"Producer object\" is not the data's \"Shared semantics\"",
-        "routes: FR-1051 has R-64, the data does not",
+        "routes: FR-1051 has R-99, the data does not",
         "routes: the data has R-63, FR-1051 does not",
         "producer-built types: FR-1051 has FiniteTrace, the data does not",
         "producer-built types: the data has FiniteTracePopulation, FR-1051 does not",
