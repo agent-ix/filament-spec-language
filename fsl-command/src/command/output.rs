@@ -949,7 +949,7 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
 /// item can carry (an evaluator fault fails the whole request, FR-283)
 /// settles internal-failure with no stage (FR-286 `last_stage`).
 pub(super) fn monitor_outcome<'a>(
-    runs: impl IntoIterator<Item = (&'a str, &'a fsl_replay::ClauseRunReport)>,
+    runs: impl IntoIterator<Item = (&'a str, &'a fsl_replay_clause::spine::clause::ClauseRunReport)>,
 ) -> fsl_replay::OutcomeDocument {
     use filament_semantic_value::catalog::Category;
     fsl_replay::OutcomeDocument::from_clause_runs(Some(fsl_replay::OutcomeStage::S6a), runs)
@@ -964,8 +964,8 @@ pub(super) fn monitor_outcome<'a>(
 
 /// FR-267: expose the library's canonical clause report to the CLI adapter.
 pub(super) fn clause_report(
-    mut report: fsl_replay::ClauseRunReport,
-    selection: &fsl_replay::spine::ClauseRunSelection,
+    mut report: fsl_replay_clause::spine::clause::ClauseRunReport,
+    selection: &fsl_replay_spine::spine::ClauseRunSelection,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<RunResult> {
     project_clause_incomplete(&mut report, output_owner)?;
@@ -981,7 +981,7 @@ pub(super) fn clause_report(
 }
 
 fn project_clause_incomplete(
-    report: &mut fsl_replay::ClauseRunReport,
+    report: &mut fsl_replay_clause::spine::clause::ClauseRunReport,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<()> {
     let cause = match &mut report.disposition {
@@ -1043,8 +1043,8 @@ fn project_clause_incomplete(
 #[cfg(feature = "filament-extraction")]
 #[implements("FR-267-AC-17")]
 pub(super) fn clause_report_with_extraction(
-    mut report: fsl_replay::ClauseRunReport,
-    selection: &fsl_replay::spine::ClauseRunSelection,
+    mut report: fsl_replay_clause::spine::clause::ClauseRunReport,
+    selection: &fsl_replay_spine::spine::ClauseRunSelection,
     mut extraction: fsl_replay::spine::ExtractionRecord,
     map: &fsl_foundation::source_map::SourceMap,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
@@ -1070,8 +1070,8 @@ pub(super) fn clause_report_with_extraction(
 /// result document is written; a refused relation writes none.
 #[implements("FR-526-AC-1", "FR-526-AC-3", "FSpec-FR-331-AC-87")]
 fn settle_correction(
-    report: &mut fsl_replay::ClauseRunReport,
-    selection: &fsl_replay::spine::ClauseRunSelection,
+    report: &mut fsl_replay_clause::spine::clause::ClauseRunReport,
+    selection: &fsl_replay_spine::spine::ClauseRunSelection,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> super::Result<()> {
     fsl_replay::spine::settle_run_correction(report, selection, output_owner).map_err(
@@ -1085,8 +1085,8 @@ fn settle_correction(
 
 /// The command result of a written clause-run document.
 fn clause_result(
-    report: &fsl_replay::ClauseRunReport,
-    selection: &fsl_replay::spine::ClauseRunSelection,
+    report: &fsl_replay_clause::spine::clause::ClauseRunReport,
+    selection: &fsl_replay_spine::spine::ClauseRunSelection,
     bytes: &[u8],
 ) -> super::Result<RunResult> {
     let outcome = monitor_outcome(std::iter::once((&selection.clause_name()[..], report)));
@@ -1103,8 +1103,8 @@ fn clause_result(
 
 #[cfg(feature = "filament-extraction")]
 fn extraction_original_regions(
-    report: &fsl_replay::ClauseRunReport,
-    selection: &fsl_replay::spine::ClauseRunSelection,
+    report: &fsl_replay_clause::spine::clause::ClauseRunReport,
+    selection: &fsl_replay_spine::spine::ClauseRunSelection,
     record: &fsl_replay::spine::ExtractionRecord,
     map: &fsl_foundation::source_map::SourceMap,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,

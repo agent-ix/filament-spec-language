@@ -106,6 +106,8 @@ fsl-package-base = { path = "fsl-package-base" }
 # ADR-039: consumer-facing replay facade over the split replay crates;
 # `command`'s CLI `compile` uses its spine compile (`fsl_replay::spine`).
 fsl-replay = { path = "fsl-replay" }
+fsl-replay-clause = { workspace = true }
+fsl-replay-spine = { workspace = true }
 fsl-replay-base = { workspace = true }
 # The root package directly uses the admitted model projection API.
 filament-contract-model = { workspace = true }

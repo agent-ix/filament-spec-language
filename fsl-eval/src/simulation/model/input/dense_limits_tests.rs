@@ -5,7 +5,7 @@ use super::{PackageModelInput, PendingPackageForm, TraceInputRequest};
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Cancel, CancelCause};
 use fsl_package_read::BarePackage;
-use fsl_semantics::check::ModelTimeSource;
+use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::model::accounting::{
     ModelNormalizationLimits, NormalizationChargePoint, NormalizationLimitKind,
 };

@@ -75,7 +75,7 @@ fn temporal_holds_runs_the_selected_foreign_guard() {
 }
 
 #[test]
-#[trace("FSpec-FR-370-AC-23", "FR-380-AC-7")]
+#[trace("FSpec-FR-370-AC-23", "FR-380-AC-7", "FR-940-AC-86", "FR-060-AC-14")]
 fn temporal_context_bound_checks_each_live_position_before_the_letter() {
     use fsl_eval::temporal::{
         evaluate_positions, push_object, read_object_letter, ClauseStream, HoldsStop, LetterTape,

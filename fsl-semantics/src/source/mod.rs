@@ -32,6 +32,7 @@ pub use fsl_semantics_check::source::{
     StateClauseKind, StateGraphClaimFacts, TaskSetFacts, TemporalClauseFacts, TimedModelDraft,
     TimedModelFacts, TimedSite, UrgencyFacts,
 };
+pub use fsl_semantics_check::check::{ModelTimeSource, PackageProbabilityClaimForm};
 pub use fsl_semantics_check::source::{
     package_schedule_claim, package_task_mode_switch, package_task_release, package_task_set,
     package_task_sets, PackageTask, PackageTaskRefusal,

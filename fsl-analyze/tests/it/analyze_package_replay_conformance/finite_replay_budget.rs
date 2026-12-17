@@ -11,7 +11,7 @@ use fsl_engine_protocol::protocol_analysis::finite_replay::cancellation_probe::{
 };
 use fsl_eval::simulation::model::finite_replay_probe::{
     observe as observe_model,
-    Event::{Bound, Denied, Guard, Initial, Invariant},
+    ReplayWorkEvent::{Denied, Guard, Initial, Invariant, SettledResultUnits},
 };
 
 fn both_inputs(name: &str, protocol: &str, check: impl Fn(&Workspace, &Value, u64)) {
@@ -180,7 +180,7 @@ fn finite_replay_funds_each_position_buffer_before_reconstruction() {
                 .iter()
                 .enumerate()
                 .filter_map(|(index, event)| match event {
-                    Bound(units) => Some((index, *units)),
+                    SettledResultUnits(units) => Some((index, *units)),
                     _ => None,
                 })
                 .collect();

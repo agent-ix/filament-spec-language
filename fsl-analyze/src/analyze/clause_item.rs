@@ -119,7 +119,7 @@ pub enum ClauseItemRefusal {
     BudgetUnavailable,
     /// The selected package clause retains the builder's exact refusal.
     #[error(transparent)]
-    Build(fsl_semantics::check::PackageClauseRefusal),
+    Build(fsl_semantics::source::PackageClauseRefusal),
     /// The package holds no temporal clause at the key (node and claim
     /// occurrence).
     #[error("the package holds no temporal clause at the given occurrence")]

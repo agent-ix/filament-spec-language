@@ -1321,7 +1321,7 @@ impl<'p> PackageModelInput<'p> {
         &self,
         claim: &OccurrenceKey,
     ) -> Result<
-        fsl_semantics::check::PackageProbabilityClaimForm,
+        fsl_semantics::source::PackageProbabilityClaimForm,
         fsl_package_read::ProbabilityReadFailure,
     > {
         self.with_probability_preparation(|preparation| {
@@ -3726,14 +3726,11 @@ impl ModelEvaluator for CheckedPackage {
     ) -> Result<Option<filament_exact::Refusal>, InternalFault> {
         let domains = claim
             .filter(|claim| claim.node() == key)
-            .and_then(|claim| self.checker_record().temporal_clause_populations(key, claim.origin()))
+            .and_then(|claim| self.temporal_clause_populations(key, claim.origin()))
             .into_iter()
             .flatten();
         crate::value::temporal_population_refusal(
-            domains.filter_map(|domain| {
-                let (_, max, _) = domain.bound.as_ref()?;
-                Some((domain.declaration.package.as_str(), domain.declaration.node.as_str(), *max))
-            }),
+            domains,
             count_for,
         )
     }

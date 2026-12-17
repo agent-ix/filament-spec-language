@@ -123,7 +123,7 @@ pub(super) fn probability_claim_forms(
     timed_keys: &fsl_package_base::wire_id::WireGraph,
     mut native_budget: Option<&mut filament_contract_model::NativeJoinBudget>,
     cancel: &filament_exact::Cancel,
-) -> Result<Vec<fsl_semantics::check::PackageProbabilityClaimForm>, PendingPackageForm> {
+) -> Result<Vec<fsl_semantics::source::PackageProbabilityClaimForm>, PendingPackageForm> {
     let mut claim_forms = Vec::new();
     for row in package.package().claim_names().unwrap_or_default() {
         let mut preparation = fsl_package_read::input_preparation::InputPreparation::new(

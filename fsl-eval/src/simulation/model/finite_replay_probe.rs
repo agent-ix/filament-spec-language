@@ -5,7 +5,7 @@ use std::cell::RefCell;
 
 /// Work consumed at an evaluation boundary, except where noted.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub enum Event {
+pub enum ReplayWorkEvent {
     /// Construction of one initial root.
     Initial(u64),
     /// One choice guard.
@@ -15,15 +15,15 @@ pub enum Event {
     /// The first denied scalar charge.
     Denied(u64),
     /// Result units consumed after binding, before rebuilding positions.
-    Bound(u64),
+    SettledResultUnits(u64),
 }
 
 thread_local! {
-    static ACTIVE: RefCell<Option<Vec<Event>>> = const { RefCell::new(None) };
+    static ACTIVE: RefCell<Option<Vec<ReplayWorkEvent>>> = const { RefCell::new(None) };
 }
 
 /// Record boundaries on the current thread for the duration of one run.
-pub fn observe<T>(run: impl FnOnce() -> T) -> (T, Vec<Event>) {
+pub fn observe<T>(run: impl FnOnce() -> T) -> (T, Vec<ReplayWorkEvent>) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
@@ -36,13 +36,13 @@ pub fn observe<T>(run: impl FnOnce() -> T) -> (T, Vec<Event>) {
     (result, ACTIVE.take().expect("active replay probe"))
 }
 
-pub(crate) fn visit(model: &ModelSystem<'_>, event: fn(u64) -> Event) {
+pub(crate) fn visit(model: &ModelSystem<'_>, event: fn(u64) -> ReplayWorkEvent) {
     if let (Some(_), Some(work)) = (&model.replay_denial, &model.probability_work) {
         record(event(work.consumed_work()));
     }
 }
 
-pub(super) fn record(event: Event) {
+pub(super) fn record(event: ReplayWorkEvent) {
     ACTIVE.with_borrow_mut(|events| {
         if let Some(events) = events {
             events.push(event);

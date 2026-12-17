@@ -7559,7 +7559,7 @@ fn literal_type(nodes: &[CheckedSemanticNodeV2], kind: &str) -> Option<CheckedNo
 /// source names its models through the model node, never the alias.
 pub(crate) fn timed_models_of<'g>(
     graph: &'g fsl_semantics::check::SourceCheckedGraph,
-    source: &'g fsl_semantics::check::ModelTimeSource,
+    source: &'g fsl_semantics::source::ModelTimeSource,
 ) -> impl Iterator<Item = TimedModelRef<'g>> {
     graph
         .checked()
@@ -9325,7 +9325,7 @@ fn time_source_root_id(
 fn write_time_source(
     cx: TimedSourceContext<'_, '_>,
     index: usize,
-    source: &fsl_semantics::check::ModelTimeSource,
+    source: &fsl_semantics::source::ModelTimeSource,
     parts: TimedGraphParts<'_>,
 ) -> Result<(), EmitRefusal> {
     let TimedSourceContext {

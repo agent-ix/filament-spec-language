@@ -2933,8 +2933,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
     ) -> Result<ProtocolState<M>, ProtocolRefusal> {
         #[cfg(feature = "test-support")]
         {
-            use super::model::finite_replay_probe::{visit, Event};
-            visit(&self.model, Event::Initial);
+            use super::model::finite_replay_probe::{visit, ReplayWorkEvent};
+            visit(&self.model, ReplayWorkEvent::Initial);
         }
         #[cfg(feature = "test-support")]
         let _ = self.constructed_initial.try_update(

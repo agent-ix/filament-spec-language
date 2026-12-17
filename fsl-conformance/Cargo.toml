@@ -24,6 +24,8 @@ fsl-foundation = { path = "../fsl-foundation" }
 fsl-route = { path = "../fsl-route" }
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
 fsl-replay = { path = "../fsl-replay" }
+fsl-replay-clause = { workspace = true }
+fsl-replay-spine = { workspace = true }
 fsl-semantics = { path = "../fsl-semantics", features = ["test-support"] }
 filament-checked = { workspace = true }
 filament-contract-model = { workspace = true }

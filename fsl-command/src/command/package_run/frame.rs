@@ -4,8 +4,7 @@
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::Cancel;
 use fsl_package::BarePackage;
-use fsl_replay::spine::{PackageFrameFailure, PackageFrameRun};
-use fsl_replay::ClauseRunReport;
+use fsl_replay_clause::spine::clause::{ClauseRunReport, PackageFrameFailure, PackageFrameRun};
 use fsl_semantics::model::observation::Provisions;
 use ix_trace_rs::implements;
 

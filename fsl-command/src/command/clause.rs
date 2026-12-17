@@ -5,9 +5,10 @@ use std::collections::BTreeMap;
 
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
-    ClauseRequestParts, ClauseRunRequest, ClauseRunSource, DependencyInput, SpineLimits,
-    SuppliedLibrary, SuppliedObservation,
+    ClauseRunRequest, ClauseRunSource, DependencyInput, SpineLimits, SuppliedLibrary,
+    SuppliedObservation,
 };
+use fsl_replay_spine::spine::ClauseRequestParts;
 
 use super::{wire, FormalSource, Intake, Result, RunCause};
 
@@ -188,7 +189,7 @@ fn read_with_source(
         .ledger_path()
         .map(|path| {
             let bytes = intake.file(path, intake.remaining)?;
-            fsl_replay::spine::read_ledger(&bytes).map_err(|error| invalid(error.at, error.reason))
+            fsl_replay_spine::spine::read_ledger(&bytes).map_err(|error| invalid(error.at, error.reason))
         })
         .transpose()?;
     // The selection is decoded first, so a correction member off a

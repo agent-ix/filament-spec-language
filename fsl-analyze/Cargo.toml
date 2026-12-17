@@ -110,6 +110,11 @@ filament-specification = { workspace = true }
 fsl-command = { path = "../fsl-command", features = ["test-support"] }
 # `V2ReadLimits::fixture`, the explicit finite fixture limits (FR-358).
 fsl-package = { path = "../fsl-package", features = ["test-support"] }
+# ADR-011 §6.1 and the QSL-4845 FR-100-AC-8 owner-import ruling: tests import
+# ClauseRunReport from its owning clause crate (layer A may depend on layer 6).
+fsl-replay-clause = { workspace = true }
+# Integration fixtures use the replay selection type through its owning crate.
+fsl-replay-spine = { workspace = true, features = ["test-support"] }
 fsl-analyze = { path = ".", features = ["test-support"] }
 # FR-237's timed replay core (`replay_timed_counterexample`), driven by the
 # zone replay tests until S4 writes timed members (QSL-580).

@@ -413,7 +413,20 @@ fn no_shipped_dependency_enables_test_support() {
             "{value}"
         );
     }
-    for package in &packages {
+    // fsl-bench is a workspace product and must keep test-support off in
+    // its default and shipped dependency graph. xtask is developer tooling,
+    // so its own feature choices are outside this shipped-code guard.
+    let shipped_packages: Vec<_> = packages
+        .iter()
+        .filter(|package| package.name != "xtask")
+        .collect();
+    assert!(
+        shipped_packages
+            .iter()
+            .any(|package| package.name == "fsl-bench"),
+        "cargo metadata lists fsl-bench among the shipped packages"
+    );
+    for package in shipped_packages {
         assert!(
             !package
                 .default_features
@@ -777,6 +790,7 @@ fn feature_off_findings(makefile: &str, declaring: &BTreeSet<String>) -> Vec<Str
 fn every_crate_declaring_test_support_is_checked_with_it_off() {
     let declaring: BTreeSet<String> = workspace_dependencies()
         .into_iter()
+        .filter(|package| package.name != "xtask")
         .filter(|package| {
             package
                 .features
@@ -786,6 +800,7 @@ fn every_crate_declaring_test_support_is_checked_with_it_off() {
         .map(|package| package.name)
         .collect();
     assert!(declaring.contains("fsl-semantics"), "{declaring:?}");
+    assert!(declaring.contains("fsl-bench"), "{declaring:?}");
     let makefile = std::fs::read_to_string(workspace_root().join("Makefile")).expect("Makefile");
     let findings = feature_off_findings(&makefile, &declaring);
     assert!(findings.is_empty(), "{findings:#?}");

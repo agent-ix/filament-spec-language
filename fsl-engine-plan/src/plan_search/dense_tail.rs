@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Dense continuation search for the producer's native negation automata.
 
-use super::plan_matrix::{Bound, Matrix};
+use super::plan_matrix::{Matrix, PlanClockBound};
 use filament_checked::model::task::ClockOp;
 use filament_exact::Integer;
 use fsl_eval::automaton::{
@@ -58,7 +58,7 @@ fn limit(
     value: Integer,
     strict: bool,
 ) -> Result<(), Stop> {
-    zone.narrow(owner, left, right, &Bound::Finite { value, strict })
+    zone.narrow(owner, left, right, &PlanClockBound::Finite { value, strict })
 }
 
 /// Carry exact constraints in both directions of the affine reset-origin map.
@@ -174,11 +174,11 @@ fn grid(
                 }
                 .include(owner, piece, left, right, &mut next)?;
                 let lower = match piece.intersection.bound(right, left)? {
-                    Bound::Finite { value, .. } => owner.difference(&Integer::zero(), value)?,
-                    Bound::Infinite => owner.sum(&bottom, &Integer::zero())?,
+                    PlanClockBound::Finite { value, .. } => owner.difference(&Integer::zero(), value)?,
+                    PlanClockBound::Infinite => owner.sum(&bottom, &Integer::zero())?,
                 };
                 let upper = match piece.intersection.bound(left, right)? {
-                    Bound::Finite { value, .. } if owner.order(value, max)?.is_lt() => value,
+                    PlanClockBound::Finite { value, .. } if owner.order(value, max)?.is_lt() => value,
                     _ => max,
                 };
                 let mut point = if owner.order(&lower, &bottom)?.is_lt() {
@@ -297,7 +297,7 @@ fn divergent_run(
 ) -> Result<bool, Stop> {
     let pulse = native.clock_count() + 1;
     let delay = pulse + 1;
-    let progress_bound = Bound::closed(owner.difference(&Integer::zero(), owner.scale)?);
+    let progress_bound = PlanClockBound::closed(owner.difference(&Integer::zero(), owner.scale)?);
     let mut entries = Vec::new();
     owner.reserve(&mut entries, 1)?;
     entries.push(Entry {
@@ -519,9 +519,9 @@ pub(super) fn partition(
                         break;
                     }
                     let constraint = violation.bound(left, right)?;
-                    if let Bound::Finite { value, strict } = constraint {
+                    if let PlanClockBound::Finite { value, strict } = constraint {
                         let mut outside = matching.copied(owner)?;
-                        let opposite = Bound::Finite {
+                        let opposite = PlanClockBound::Finite {
                             value: owner.difference(&Integer::zero(), value)?,
                             strict: !strict,
                         };

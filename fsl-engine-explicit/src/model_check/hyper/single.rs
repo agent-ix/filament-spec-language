@@ -872,8 +872,8 @@ impl<'a> Run<'_, 'a, '_> {
             || {
                 #[cfg(feature = "test-support")]
                 {
-                    use crate::model_check::cancellation_probe::{visit, Event};
-                    visit(Event::Frontier);
+                    use crate::model_check::cancellation_probe::{visit, CancellationPoll};
+                    visit(CancellationPoll::Frontier);
                 }
                 self.cancel.poll() && self.cancel.cause().is_some()
             },
@@ -1369,8 +1369,8 @@ impl<'a> Decision<'_, '_, '_, 'a, '_> {
             .collect();
         #[cfg(feature = "test-support")]
         {
-            use crate::model_check::cancellation_probe::{visit, Event};
-            visit(Event::Fairness);
+            use crate::model_check::cancellation_probe::{visit, CancellationPoll};
+            visit(CancellationPoll::Fairness);
         }
         match analyze(&fair.graph, &within, &fair.constraints, self.run.cancel) {
             Ok(analyses) => Ok(Ok(analyses)),

@@ -816,7 +816,8 @@ fn timed_intervals_remain_typed_refusals_for_untimed_model_checking() {
     use filament_checked::model::temporal::CheckedInterval;
     use filament_checked::model::temporal::TemporalProfile;
     use fsl_package::{EmitLimits, V2ReadLimits};
-    use fsl_semantics::check::{PackageClauseRefusal, PackageFormulaNode};
+    use fsl_semantics::check::PackageFormulaNode;
+    use fsl_semantics::source::PackageClauseRefusal;
 
     let world = crate::zone_search::rpc_claim(
         3,

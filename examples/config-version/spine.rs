@@ -19,9 +19,10 @@
 
 use super::cases::{Case, Input, Row};
 use fsl_replay::spine::{
-    default_accounting, ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection,
+    default_accounting, ClauseArgument, ClauseArgumentValue, ClauseRunRequest,
     ClauseRunSource, DependencyInput, SpineLimits,
 };
+use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_semantics::model::observation::{
     AnchorKind, ClauseSelection, ClauseSelectionInput, DocumentRef, ObservationLimits,
     SelectedAnchor, SelectedObject,

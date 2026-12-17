@@ -141,7 +141,8 @@ fn evaluate_source(
 /// Reuse this module's config-version package, source and snapshot fixture when
 /// another integration test needs the `ParentOrder` violation document.
 pub(super) fn parent_order_violation_document(child_version: i64) -> fsl_replay::OutcomeDocument {
-    use fsl_replay::spine::{run_clause, ClauseRunRequest, ClauseRunSelection, ClauseRunSource};
+    use fsl_replay::spine::{run_clause, ClauseRunRequest, ClauseRunSource};
+    use fsl_replay_spine::spine::ClauseRunSelection;
     use fsl_replay::{OutcomeDocument, OutcomeStage};
     use fsl_semantics::model::observation::{
         document_reference, ClauseSelection, ClauseSelectionInput, DocumentRef,
