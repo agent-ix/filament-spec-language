@@ -1446,10 +1446,8 @@ mod identity_resource_tests {
 mod scalar_stop_tests {
     use super::*;
     use filament_exact::{Cancel, CancelCause, Integer, Rational, RationalArithmetic};
-    use ix_trace_rs::trace;
     use std::sync::{Arc, OnceLock};
 
-    #[trace("FSpec-FR-485-AC-18")]
     #[test]
     fn rational_scalar_restoration_preserves_cancel_and_budget_stops() {
         let numerator = Rational::from_integer(Integer::from(1_i64));
