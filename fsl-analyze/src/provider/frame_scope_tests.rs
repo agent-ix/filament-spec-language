@@ -475,9 +475,23 @@ fn prove_linked_bound_frame_settles_with_its_source_and_package_entry_loci() {
                 &mut output,
             )
             .unwrap();
-            let record = records
-                .pop()
-                .unwrap()
+            let analyzed = records.pop().unwrap();
+            if missing_formal {
+                let diagnostic = analyzed
+                    .provider_diagnostic
+                    .as_deref()
+                    .expect("the named declaration refusal carries its provider diagnostic");
+                assert_eq!(diagnostic.code(), "invalid_result");
+                assert_eq!(diagnostic.cause(), Some("invalid-value"));
+                assert!(
+                    diagnostic.message().contains("`/scope`")
+                        && diagnostic.message().contains("missing declaration")
+                        && diagnostic.message().contains("setLevel"),
+                    "{}",
+                    diagnostic.message()
+                );
+            }
+            let record = analyzed
                 .outcome_item(&package, &mut output)
                 .unwrap()
                 .unwrap();
@@ -494,13 +508,6 @@ fn prove_linked_bound_frame_settles_with_its_source_and_package_entry_loci() {
                     serde_json::to_value(&record).unwrap()
                 );
                 assert!(record.scope().is_none());
-                if missing_formal {
-                    let record = serde_json::to_string(&record).unwrap();
-                    assert!(
-                        record.contains("missing declaration") && record.contains("setLevel"),
-                        "{record}"
-                    );
-                }
             } else {
                 assert_eq!(
                     record.result(),
