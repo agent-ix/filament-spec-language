@@ -214,13 +214,7 @@ fn rover_state_graph_queries_have_classified_results() {
 }
 
 #[test]
-#[trace(
-    "FR-056-AC-9",
-    "FR-056-AC-21",
-    "FR-056-AC-22",
-    "FR-056-AC-32",
-    "FR-056-AC-55"
-)]
+#[trace("FR-056-AC-9")]
 fn public_compile_retains_external_object_member_shapes() {
     let mut model: serde_json::Value = serde_json::from_str(MODEL).unwrap();
     let generated_origin = |identity: &str| {
@@ -374,7 +368,7 @@ fn public_compile_retains_external_object_member_shapes() {
 }
 
 #[test]
-#[trace("FR-286-AC-2")]
+#[trace("FR-287-AC-15")]
 fn public_run_error_text_names_an_unlocated_occurrence_and_node() {
     use filament_exact::{NodeKey, PathSegment};
     use fsl_replay::spine::{CompileRefusal, EmitRefusal, RunRefusal};
@@ -398,6 +392,10 @@ fn public_run_error_text_names_an_unlocated_occurrence_and_node() {
             ),
         )))),
         fsl_command::Sources::default(),
+    );
+    assert_eq!(
+        error.outcome_document().operation(),
+        fsl_replay::Operation::Execute
     );
 
     let value = error.value().expect("the public run refusal serializes");
