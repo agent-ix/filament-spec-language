@@ -3,8 +3,11 @@
 //! `filament-examples` repository. The root is supplied by the caller; no
 //! example source or request is copied into this crate.
 
+use filament_exact::Cancel;
+use fsl_analyze::analyze::document::Negotiate;
+use fsl_analyze::analyze::DispositionDiagnostic;
+use fsl_route::CandidateOutcome;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::time::{Duration, Instant};
 
 /// One manifest case selected for the performance campaign.
@@ -46,12 +49,48 @@ pub const CASES: [Case; 4] = [
 /// A command from one example manifest.
 #[derive(Debug)]
 pub struct ResolvedCase {
-    /// Working directory for the FSL invocation.
-    pub directory: PathBuf,
-    /// FSL command and arguments, including the runner's JSON output option.
-    pub arguments: Vec<String>,
-    /// Expected process exit code in the manifest.
+    /// The request-file command selected by the example manifest.
+    pub command: CommandKind,
+    /// Absolute request path; its parent is the request's dependency base.
+    pub request: PathBuf,
+    /// Expected FSL command exit code in the manifest.
     pub expected_exit: i32,
+}
+
+/// Supported FSL request-file command families in the campaign.
+#[derive(Clone, Copy, Debug)]
+pub enum CommandKind {
+    /// Native analyze request, including its analysis and witness settlement.
+    Analyze,
+    /// Native run request for the rover tutorial case.
+    Run,
+}
+
+/// Negotiation for the built-in FSL engines: accept a unique candidate.
+pub(crate) struct Supported;
+
+impl Negotiate for Supported {
+    fn negotiate(
+        &self,
+        _item: &fsl_analyze::analyze::ClaimItem,
+        candidates: &CandidateOutcome,
+    ) -> (
+        fsl_route::routing::RouteDisposition,
+        Option<DispositionDiagnostic>,
+    ) {
+        match candidates {
+            CandidateOutcome::Candidates(set) => match set.candidates() {
+                [candidate] => (
+                    fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
+                    None,
+                ),
+                _ => (fsl_route::routing::RouteDisposition::Unsupported, None),
+            },
+            CandidateOutcome::UnknownBackend(_) => {
+                (fsl_route::routing::RouteDisposition::Unsupported, None)
+            }
+        }
+    }
 }
 
 fn manifest_component(value: &str) -> bool {
@@ -106,69 +145,63 @@ pub fn resolve(root: &Path, system: &str, id: &str) -> Result<ResolvedCase, Stri
         .ok_or_else(|| format!("case {system}/{id} has no integer expect_exit"))?;
     let expected_exit = i32::try_from(expected_exit)
         .map_err(|_| format!("case {system}/{id} expect_exit does not fit i32"))?;
-    let mut arguments = command
-        .split_whitespace()
-        .map(str::to_owned)
-        .collect::<Vec<_>>();
-    arguments.extend(["--format".to_owned(), "json".to_owned()]);
+    let parts = command.split_whitespace().collect::<Vec<_>>();
+    let (command, request) = match parts.as_slice() {
+        ["analyze", request] => (CommandKind::Analyze, *request),
+        ["run", request] => (CommandKind::Run, *request),
+        _ => {
+            return Err(format!(
+                "case {system}/{id} has an unsupported command: {command}"
+            ))
+        }
+    };
+    let request = Path::new(request);
+    if request.is_absolute() {
+        return Err(format!("case {system}/{id} request path must be relative"));
+    }
+    let request = directory
+        .join(request)
+        .canonicalize()
+        .map_err(|error| format!("resolve request for {system}/{id}: {error}"))?;
+    if !request.starts_with(&directory) {
+        return Err(format!(
+            "case {system}/{id} request escapes its system directory"
+        ));
+    }
     Ok(ResolvedCase {
-        directory,
-        arguments,
+        command,
+        request,
         expected_exit,
     })
 }
 
-/// Run one manifest case and return its wall time. A wrong exit code or an
-/// inability to start the driver is reported as an error, never timed as a
-/// successful workload.
-pub fn run(root: &Path, driver: &Path, system: &str, id: &str) -> Result<Duration, String> {
+/// Resolve and run one manifest case, returning its wall time.
+pub fn run(root: &Path, system: &str, id: &str) -> Result<Duration, String> {
     let case = resolve(root, system, id)?;
-    run_resolved(&case, driver, system, id)
+    run_resolved(&case, system, id)
 }
 
 /// Run a previously resolved case and return its wall time. Manifest parsing
 /// stays outside benchmark iterations.
-pub fn run_resolved(
-    case: &ResolvedCase,
-    driver: &Path,
-    system: &str,
-    id: &str,
-) -> Result<Duration, String> {
+pub fn run_resolved(case: &ResolvedCase, system: &str, id: &str) -> Result<Duration, String> {
     let start = Instant::now();
-    let output = Command::new(driver)
-        .args(&case.arguments)
-        .current_dir(&case.directory)
-        .output()
-        .map_err(|error| format!("start {}: {error}", driver.display()))?;
+    let outcome = match case.command {
+        CommandKind::Analyze => {
+            fsl_command::command::analyze(&case.request, &Supported, &Cancel::new())
+        }
+        CommandKind::Run => fsl_command::command::run(&fsl_command::command::RunRequest::new(
+            &case.request,
+            &Supported,
+        )),
+    }
+    .map_err(|error| format!("{system}/{id} request failed: {error}"))?;
     let elapsed = start.elapsed();
-    let actual = output.status.code().unwrap_or(-1);
+    let actual = i32::from(outcome.exit_code);
     if actual != case.expected_exit {
         return Err(format!(
-            "{system}/{id}: expected exit {}, got {actual}; stdout={:?}; stderr={:?}",
-            case.expected_exit,
-            String::from_utf8_lossy(&output.stdout),
-            String::from_utf8_lossy(&output.stderr),
+            "{system}/{id}: expected exit {}, got {actual}",
+            case.expected_exit
         ));
     }
     Ok(elapsed)
-}
-
-/// Peak RSS among child processes waited for by this process, in KiB.
-/// Call from a fresh probe process after one example run because the OS value
-/// is monotone for the process lifetime.
-pub fn children_peak_rss_kib() -> Option<u64> {
-    let kib = u64::try_from(
-        nix::sys::resource::getrusage(nix::sys::resource::UsageWho::RUSAGE_CHILDREN)
-            .ok()?
-            .max_rss(),
-    )
-    .ok()?;
-    #[cfg(target_os = "macos")]
-    {
-        Some(kib / 1024)
-    }
-    #[cfg(not(target_os = "macos"))]
-    {
-        Some(kib)
-    }
 }

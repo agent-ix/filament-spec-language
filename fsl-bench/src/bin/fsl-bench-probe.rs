@@ -19,7 +19,7 @@
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
 //! fsl-bench-probe peak-rss prove
-//! fsl-bench-probe peak-rss <system> <case> <examples-root> <fsl-driver>
+//! fsl-bench-probe peak-rss <system> <case> <examples-root>
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -48,7 +48,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> <fsl-driver> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
     );
     ExitCode::from(2)
 }
@@ -850,21 +850,11 @@ fn main() -> ExitCode {
                 }
             }
         }
-        Some("peak-rss") => match (
-            arguments.get(1),
-            arguments.get(2),
-            arguments.get(3),
-            arguments.get(4),
-        ) {
-            (Some(system), Some(case), Some(root), Some(driver)) => {
+        Some("peak-rss") => match (arguments.get(1), arguments.get(2), arguments.get(3)) {
+            (Some(system), Some(case), Some(root)) => {
                 let start = Instant::now();
-                match fsl_bench::external_examples::run(
-                    std::path::Path::new(root),
-                    std::path::Path::new(driver),
-                    system,
-                    case,
-                ) {
-                    Ok(elapsed) => match fsl_bench::external_examples::children_peak_rss_kib() {
+                match fsl_bench::external_examples::run(std::path::Path::new(root), system, case) {
+                    Ok(elapsed) => match peak_rss_kib() {
                         Some(kib) => {
                             println!(
                                 "case={system}/{case} wall_ms={:.3} peak_rss_kib={kib}",

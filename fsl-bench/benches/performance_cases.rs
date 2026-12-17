@@ -18,9 +18,6 @@ fn workloads(c: &mut Criterion) {
         env::var_os("FSL_BENCH_EXAMPLES_ROOT")
             .expect("set FSL_BENCH_EXAMPLES_ROOT to the filament-examples checkout"),
     );
-    let driver = PathBuf::from(
-        env::var_os("FSL_BENCH_DRIVER").expect("set FSL_BENCH_DRIVER to the FSL driver binary"),
-    );
     for case in external_examples::CASES.into_iter().chain([ROVER_TUTORIAL]) {
         let resolved = external_examples::resolve(&root, case.system, case.id)
             .unwrap_or_else(|error| panic!("resolve example workload: {error}"));
@@ -28,7 +25,7 @@ fn workloads(c: &mut Criterion) {
         group.sample_size(10);
         group.bench_with_input(BenchmarkId::new(case.system, case.id), &case, |b, case| {
             b.iter(|| {
-                external_examples::run_resolved(&resolved, &driver, case.system, case.id)
+                external_examples::run_resolved(&resolved, case.system, case.id)
                     .unwrap_or_else(|error| panic!("example workload failed: {error}"))
             });
         });

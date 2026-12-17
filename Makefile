@@ -824,7 +824,6 @@ BENCH_PACKAGE_B_PROBE_TARGET ?= target/package-b-probe
 BENCH_PACKAGE_A_RESULTS ?= target/package-a-results.json
 BENCH_PACKAGE_B_RESULTS ?= target/package-b-results.json
 BENCH_EXAMPLES_ROOT ?=
-BENCH_FSL_DRIVER ?=
 ifeq ($(strip $(BENCH_PACKAGE_FILTER)),)
 BENCH_PACKAGE_REPORT := report
 else
@@ -847,7 +846,7 @@ bench-package:
 	cargo run --locked -p fsl-bench --bin fsl-bench-package-report -- $(BENCH_PACKAGE_REPORT)
 
 bench-performance_cases:
-	FSL_BENCH_EXAMPLES_ROOT="$(BENCH_EXAMPLES_ROOT)" FSL_BENCH_DRIVER="$(BENCH_FSL_DRIVER)" cargo bench --locked -j 4 -p fsl-bench --bench performance_cases -- $(BENCH_ARGS)
+	FSL_BENCH_EXAMPLES_ROOT="$(BENCH_EXAMPLES_ROOT)" cargo bench --locked -j 4 -p fsl-bench --bench performance_cases -- $(BENCH_ARGS)
 
 bench-package-ab:
 	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-package-report -- start

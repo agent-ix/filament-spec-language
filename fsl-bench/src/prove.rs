@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The public prove command path, including outcome certification and reread.
 
+use crate::external_examples::Supported;
 use filament_exact::Cancel;
-use fsl_analyze::analyze::document::Negotiate;
-use fsl_analyze::analyze::DispositionDiagnostic;
-use fsl_route::CandidateOutcome;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -69,32 +67,6 @@ impl Case {
             return Err(format!("prove did not return certified evidence: {item}"));
         }
         Ok(elapsed)
-    }
-}
-
-struct Supported;
-
-impl Negotiate for Supported {
-    fn negotiate(
-        &self,
-        _item: &fsl_analyze::analyze::ClaimItem,
-        candidates: &CandidateOutcome,
-    ) -> (
-        fsl_route::routing::RouteDisposition,
-        Option<DispositionDiagnostic>,
-    ) {
-        match candidates {
-            CandidateOutcome::Candidates(set) => match set.candidates() {
-                [candidate] => (
-                    fsl_route::routing::RouteDisposition::Supported(candidate.clone()),
-                    None,
-                ),
-                _ => (fsl_route::routing::RouteDisposition::Unsupported, None),
-            },
-            CandidateOutcome::UnknownBackend(_) => {
-                (fsl_route::routing::RouteDisposition::Unsupported, None)
-            }
-        }
     }
 }
 
