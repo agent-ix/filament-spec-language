@@ -1174,18 +1174,25 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
     let directory = tempfile::tempdir().unwrap();
     compile_switch(directory.path(), "");
     with_inputs(directory.path(), switch_models(), |inputs| {
-        let bare = bare_with_supply(inputs);
-        let model_input = fsl_eval::simulation::model::PackageModelInput::of(
-            &bare,
-            &inputs.package_input,
-            inputs.limits.subject.normalization,
-        )
-        .unwrap();
-        let rows = GeneratePackageRequirementRows::with_supply(
-            inputs.package(),
-            &inputs.identity_rows,
-            inputs.equality_rows.as_ref(),
-        );
+        let package = &inputs.package;
+        let identity_rows = &inputs.identity_rows;
+        let equality_rows = inputs.equality_rows.as_ref();
+        let package_input = &inputs.package_input;
+        let normalization = inputs.limits.subject.normalization;
+        let bare = fsl_package::BarePackage::new(package)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: identity_rows,
+                    equality: equality_rows,
+                },
+                &mut inputs.native_join_budget,
+            )
+            .unwrap();
+        let model_input =
+            fsl_eval::simulation::model::PackageModelInput::of(&bare, package_input, normalization)
+                .unwrap();
+        let rows =
+            GeneratePackageRequirementRows::with_supply(package, identity_rows, equality_rows);
         let row_index = rows
             .row_index_for_claim("Q1", Capability::OperationContract)
             .unwrap();
@@ -1220,7 +1227,7 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
         let context = context
             .with_prepared_facts(
                 facts,
-                inputs.package(),
+                package,
                 &model_input,
                 &graph,
                 &dependencies,
@@ -1253,7 +1260,7 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
         assert!(matches!(
             mismatched.with_prepared_facts(
                 facts,
-                inputs.package(),
+                package,
                 &model_input,
                 &graph,
                 &dependencies,
