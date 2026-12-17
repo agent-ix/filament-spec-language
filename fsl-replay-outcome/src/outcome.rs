@@ -392,6 +392,9 @@ pub struct ItemCause {
     search_reason: Option<&'static str>,
     #[serde(rename = "where", skip_serializing_if = "Option::is_none")]
     at: Option<ItemWhere>,
+    /// The original linked evaluator stop payload.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stop: Option<fsl_replay_base::proof_result::LinkedEvaluationStop>,
     /// A `timed-form-shape` cause's claim: its checked-package
     /// `{declaration, occurrence}` (FR-498).
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -738,6 +741,7 @@ impl ItemCause {
             segment: None,
             search_reason: None,
             at: None,
+            stop: None,
             locus: None,
             code: None,
             cause: None,
@@ -831,6 +835,7 @@ impl ItemCause {
         Self::inconclusive_with_basis(cause, &mut BasisPreparation::Legacy)
     }
 
+    #[implements("FSpec-FR-331-AC-99")]
     fn inconclusive_with_basis(
         cause: &ReportedInconclusiveCause,
         preparation: &mut BasisPreparation,
@@ -891,6 +896,15 @@ impl ItemCause {
             ReportedInconclusiveCause::Cause(InconclusiveCause::RetainedProofNotCertified(proof)) => {
                 item.proof_basis = Some(ProofBasisOutput::SharedSource(std::sync::Arc::clone(proof.source())));
                 item.certification = Some(proof.certification());
+            }
+            ReportedInconclusiveCause::Cause(InconclusiveCause::EvaluationStopped {
+                where_,
+                stop,
+            }) => {
+                item.at = Some(ItemWhere::Expression(
+                    serde_json::to_value(where_).expect("linked evaluation locus serializes"),
+                ));
+                item.stop = Some(stop.clone());
             }
             ReportedInconclusiveCause::Cause(
                 InconclusiveCause::BoundReached { depth }

@@ -1254,6 +1254,15 @@ pub enum InconclusiveCause {
     ObservedReplayRefusal,
     /// A linked Verus verifier left an operation-contract obligation undischarged.
     VerusObligationUnproved,
+    /// A linked evaluator stopped while evaluating an operation-contract
+    /// obligation, retaining its checked source locus and exact stop payload
+    /// (FSpec FR-331-AC-99).
+    EvaluationStopped {
+        /// The checked source locus of the evaluation.
+        where_: LinkedEvaluationWhere,
+        /// The evaluator's original closed stop payload.
+        stop: LinkedEvaluationStop,
+    },
     /// `replay_refused` for a replay read refused by the run's
     /// `replay.input_bytes` bound: the refusal's code
     /// (`stage_limit_exceeded`), its cause (`input-bytes-exceeded`) and the
@@ -1535,16 +1544,83 @@ pub struct StatedMemoryBound {
     pub reached: bool,
 }
 
+/// The checked source locus at which a linked evaluator stopped (FSpec
+/// FR-331). The outer `locus` member distinguishes it from other FR-331
+/// evaluation locations.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedEvaluationWhere {
+    /// The checked-package node and occurrence.
+    pub locus: crate::contract_check::vocabulary::DocumentLocus,
+}
+
+/// The closed FR-331 payload for a linked evaluation stop. This represents a
+/// reached evaluator stop; process cancellation and stage limits use their
+/// own terminal causes.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+pub enum LinkedEvaluationStop {
+    /// A value-evaluation accounting meter reached its configured limit.
+    Accounting {
+        /// The scalar or live-occurrence limit name.
+        limit: String,
+        /// The configured limit, as a decimal string.
+        value: String,
+        /// The setting that owns the limit.
+        setting: String,
+        /// The counter before the refused charge.
+        consumed: String,
+        /// The refused charge, as a decimal string.
+        next_charge: String,
+        /// The operation that requested the charge.
+        charge_point: String,
+    },
+    /// The evaluator could not allocate the capacity required at this locus.
+    Capacity {
+        /// The source locus whose capacity was requested.
+        owner: crate::contract_check::vocabulary::DocumentLocus,
+        /// The requested capacity, as a decimal string.
+        required: String,
+        /// The available capacity, as a decimal string.
+        available: String,
+    },
+    /// Evaluation was refused with its original FR-272 diagnostic.
+    Refused {
+        /// The diagnostic returned by the evaluator.
+        diagnostic: LinkedEvaluationDiagnostic,
+    },
+    /// Evaluation faulted with its original FR-272 diagnostic.
+    Fault {
+        /// The diagnostic returned by the evaluator.
+        diagnostic: LinkedEvaluationDiagnostic,
+    },
+}
+
+/// An FR-272 diagnostic retained by a linked evaluator stop.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct LinkedEvaluationDiagnostic {
+    /// The diagnostic catalog code.
+    pub code: String,
+    /// The diagnostic cause slug.
+    pub cause: String,
+    /// The diagnostic's typed FR-272 payload, when present.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub detail: Option<serde_json::Map<String, serde_json::Value>>,
+}
+
 impl InconclusiveCause {
     /// The cause's FR-331 wire spelling.
     #[implements("FR-290-AC-16")]
     #[implements("FR-630-AC-14")]
+    #[implements("FSpec-FR-331-AC-99")]
     pub const fn as_str(&self) -> &'static str {
         match self {
             Self::CrossCheckDisagreement { .. } => "cross-check-disagreement",
             Self::OpenHistory => "open-history",
             Self::KaniVacuousProof => KANI_VACUOUS_PROOF_KIND,
             Self::VerusObligationUnproved => "verus-obligation-unproved",
+            Self::EvaluationStopped { .. } => "evaluation-stopped",
             Self::BoundReached { .. } => "bound-reached",
             Self::InductionNotClosed { .. } => "induction-not-closed",
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
@@ -1637,6 +1713,7 @@ impl InconclusiveCause {
             | Self::ObservedReplayParity
             | Self::ObservedReplayRefusal
             | Self::VerusObligationUnproved
+            | Self::EvaluationStopped { .. }
             | Self::ProtocolAnalysis(_) => 0,
             Self::SymmetryBroken { population, cause } => {
                 let SymmetryBrokenCause::InitialStatesNotClosed { generator, .. } = cause;

@@ -279,6 +279,7 @@ enum FullVerusStage {
         wrong_premises: bool,
     },
     Unproved,
+    EvaluationStopped(Value),
     GenericBasis,
     RequiresBound,
     InvalidRequest,
@@ -305,6 +306,13 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullVerusStage {
                         "request_index": item.index().get(), "backend": "verus",
                         "kind":"operation-contract", "result":"inconclusive",
                         "cause":{"type":"verus-obligation-unproved"}
+                    });
+                }
+                if let Self::EvaluationStopped(cause) = self {
+                    return json!({
+                        "request_index": item.index().get(), "backend": "verus",
+                        "kind":"operation-contract", "result":"inconclusive",
+                        "cause": cause
                     });
                 }
                 if matches!(self, Self::GenericBasis) {
@@ -1335,6 +1343,7 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
     "FSpec-FR-331-AC-2",
     "FSpec-FR-331-AC-91",
     "FSpec-FR-331-AC-92",
+    "FSpec-FR-331-AC-99",
     "FR-621-AC-37"
 )]
 fn prove_linked_verus_complete_entries_survive_source_and_package() {
@@ -1405,6 +1414,40 @@ fn prove_linked_verus_complete_entries_survive_source_and_package() {
         assert_eq!(item["record"]["certification"], "uncertified");
         assert_eq!(item["record"]["scope"], json!([]));
         assert_eq!(item["accounting"]["tool"]["version"], "0.2026.12.17");
+        let vectors: Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/vectors.json")
+                .expect("the pinned FSpec publishes the linked evaluation-stop vectors"),
+        )
+        .expect("provider vectors are JSON");
+        let stop_vector = vectors["positive"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["name"] == "linked-kani-evaluation-accounting-stop")
+            .expect("linked operation-contract evaluation-stop vector");
+        let supplied_cause = stop_vector["document"]["results"][0]["cause"].clone();
+        let stopped = prove(
+            &path,
+            FullVerusStage::EvaluationStopped(supplied_cause.clone()),
+        )
+        .unwrap_or_else(|error| panic!("{route} evaluation-stopped Verus result: {error:?}"));
+        let stopped_item = &stopped.outcome.as_json()["items"][0];
+        assert_eq!(
+            stopped_item["result"], "inconclusive",
+            "{route}: {stopped_item}"
+        );
+        assert_eq!(
+            stopped_item["record"]["cause"]["kind"],
+            "evaluation-stopped"
+        );
+        assert_eq!(
+            stopped_item["record"]["cause"]["where"],
+            supplied_cause["where"]
+        );
+        assert_eq!(
+            stopped_item["record"]["cause"]["stop"],
+            supplied_cause["stop"]
+        );
         request["request"]["require_certified"] = json!(true);
         let guarded_path = case.json(&format!("linked-verus-{route}-guarded.json"), &request);
         let guarded = prove(&guarded_path, FullVerusStage::Proved).unwrap();

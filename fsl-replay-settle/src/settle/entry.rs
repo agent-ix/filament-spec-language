@@ -543,6 +543,7 @@ fn parse_certification(text: &str) -> Option<Certification> {
 /// # Errors
 ///
 /// [`ResultEntryRefusal`] naming the first defect in FR-331's reading order.
+#[implements("FSpec-FR-331-AC-99")]
 pub fn read_result_entry(
     entry: &Value,
     item_index: usize,
@@ -566,6 +567,7 @@ pub fn read_result_entry(
 #[implements("FR-621-AC-34")]
 #[implements("FR-621-AC-33", "FR-255-AC-12")]
 #[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-77")]
+#[implements("FSpec-FR-331-AC-99")]
 pub fn read_analyze_record(
     record: &Value,
     request_index: u64,
@@ -722,6 +724,7 @@ pub fn read_analyze_record(
 #[ix_trace_rs::string_edge]
 #[implements("FR-990-AC-16", "FR-990-AC-17", "FR-990-AC-18")]
 #[implements("FSpec-FR-331-AC-92", "FSpec-FR-331-AC-94")]
+#[implements("FSpec-FR-331-AC-99")]
 fn read_entry(entry: &Value, origin: ProviderParty) -> Result<ResultEntry, Defect> {
     // Step 1.
     let Value::Object(members) = entry else {
@@ -792,6 +795,17 @@ fn read_entry(entry: &Value, origin: ProviderParty) -> Result<ResultEntry, Defec
             if members.get("kind").and_then(Value::as_str) != Some("operation-contract") {
                 return Err(Defect::invalid("/cause/type".to_owned()));
             }
+        }
+        if result == ResultValue::Inconclusive
+            && cause.get("type").and_then(Value::as_str) == Some("evaluation-stopped")
+            && (origin != ProviderParty::FirstParty
+                || members.get("kind").and_then(Value::as_str) != Some("operation-contract")
+                || !matches!(
+                    members.get("backend").and_then(Value::as_str),
+                    Some("kani" | "verus")
+                ))
+        {
+            return Err(Defect::unknown_cause("/cause/type".to_owned()));
         }
         main = Main::Cause(read_cause(result, cause, origin)?);
     }
@@ -1371,7 +1385,7 @@ fn read_cause(
 }
 
 #[ix_trace_rs::string_edge]
-#[implements("FSpec-FR-331-AC-76")]
+#[implements("FSpec-FR-331-AC-76", "FSpec-FR-331-AC-99")]
 fn read_inconclusive(value: &Value, origin: ProviderParty) -> Result<InconclusiveCause, Defect> {
     // A first-party cause the plugin reader's table leaves out. Every one is
     // read here, before the plugin reader, because that reader refuses the
@@ -1395,6 +1409,16 @@ fn read_inconclusive(value: &Value, origin: ProviderParty) -> Result<Inconclusiv
                 const VERUS_CAUSE: Table = &[("verus-obligation-unproved", &[], &[])];
                 typed_object(value, "cause", VERUS_CAUSE)?;
                 return Ok(InconclusiveCause::VerusObligationUnproved);
+            }
+            "evaluation-stopped" => {
+                const EVALUATION_STOPPED: Table =
+                    &[("evaluation-stopped", &["where", "stop"], &[])];
+                let members = typed_object(value, "cause", EVALUATION_STOPPED)?;
+                let where_ = serde_json::from_value(member_of(members, "where", "/cause")?.clone())
+                    .map_err(|_| Defect::invalid("/cause/where".to_owned()))?;
+                let stop = serde_json::from_value(member_of(members, "stop", "/cause")?.clone())
+                    .map_err(|_| Defect::invalid("/cause/stop".to_owned()))?;
+                return Ok(InconclusiveCause::EvaluationStopped { where_, stop });
             }
             "replay-parity" | "replay-refused" if origin == ProviderParty::FirstParty => {
                 const REPLAY_CAUSES: Table =
@@ -2487,6 +2511,115 @@ mod linked_proof_entry_tests {
         let refused = read_result_entry(&entry, 0, ProviderParty::FirstParty).unwrap_err();
         assert_eq!(refused.cause, EntryCause::UnknownCause);
         assert_eq!(refused.pointer, "/cause/type");
+    }
+}
+
+#[cfg(test)]
+mod linked_evaluation_stopped_tests {
+    use super::*;
+    use fsl_replay_base::proof_result::{InconclusiveCause, LinkedEvaluationStop, TerminalValue};
+    use ix_trace_rs::trace;
+    use serde_json::{json, Value};
+
+    const VECTORS: &str = "proposals/backend-provider-v1/vectors.json";
+
+    fn vectors() -> Value {
+        serde_json::from_slice(
+            filament_specification::published_file(VECTORS)
+                .expect("the pinned FSpec publishes backend-provider vectors"),
+        )
+        .expect("backend-provider vectors are JSON")
+    }
+
+    fn result(vectors: &Value, name: &str) -> Value {
+        vectors["positive"]
+            .as_array()
+            .expect("positive vectors")
+            .iter()
+            .find(|vector| vector["name"] == name)
+            .unwrap_or_else(|| panic!("missing positive vector {name}"))["document"]["results"][0]
+            .clone()
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-99")]
+    fn linked_operation_contract_evaluation_stop_vectors_retain_closed_payloads() {
+        let vectors = vectors();
+        for name in [
+            "linked-kani-evaluation-accounting-stop",
+            "linked-kani-evaluation-capacity-stop",
+            "linked-kani-evaluation-refused",
+            "linked-kani-evaluation-fault",
+        ] {
+            let row = result(&vectors, name);
+            let read = read_result_entry(&row, 0, ProviderParty::FirstParty)
+                .unwrap_or_else(|refusal| panic!("{name}: {refusal:?}"));
+            let TerminalValue::Inconclusive(InconclusiveCause::EvaluationStopped { where_, stop }) =
+                read.record.value()
+            else {
+                panic!("{name}: expected the typed evaluator stop")
+            };
+            assert_eq!(
+                serde_json::to_value(where_).unwrap(),
+                row["cause"]["where"],
+                "{name} location"
+            );
+            assert_eq!(
+                serde_json::to_value(stop).unwrap(),
+                row["cause"]["stop"],
+                "{name} stop payload"
+            );
+        }
+
+        let mut wrong_kind = result(&vectors, "linked-kani-evaluation-accounting-stop");
+        wrong_kind["kind"] = json!("value-validity");
+        let refusal = read_result_entry(&wrong_kind, 0, ProviderParty::FirstParty)
+            .expect_err("operation-contract-only cause");
+        assert_eq!(refusal.pointer, "/cause/type");
+        assert_eq!(refusal.cause.code(), "invalid_result");
+        assert_eq!(refusal.cause.as_str(), "unknown-cause");
+        let process_refusal = fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause(
+            &process_result["cause"],
+        )
+        .expect_err("the process-provider cause reader stays closed");
+        assert!(matches!(
+            process_refusal,
+            fsl_replay_base::proof_result::PluginResultRefusal::UnknownSpelling { pointer }
+                if pointer == "/cause/type"
+        ));
+
+        let mut process_result = result(&vectors, "linked-kani-evaluation-accounting-stop");
+        process_result["backend"] = json!("external");
+        let refusal = read_result_entry(&process_result, 0, ProviderParty::ThirdParty)
+            .expect_err("process providers cannot report this first-party stop");
+        assert_eq!(refusal.pointer, "/cause/type");
+        assert_eq!(refusal.cause.code(), "invalid_result");
+        assert_eq!(refusal.cause.as_str(), "unknown-cause");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-99")]
+    fn bp98_vacuous_first_operation_does_not_hide_a_later_evaluation_stop() {
+        let vectors = vectors();
+        let bp98 = vectors["kani_member_settlement"]
+            .as_array()
+            .expect("positive vectors")
+            .iter()
+            .find(|vector| vector["id"] == "vacuous-first-later-evaluation-stop")
+            .expect("BP-98 vector");
+        let members = bp98["members"].as_array().expect("BP-98 members");
+        assert_eq!(members[0]["outcome"], "vacuous");
+        assert_eq!(members[1]["outcome"], "evaluation-stopped");
+        let outcome = result(&vectors, "linked-kani-evaluation-accounting-stop");
+        let read = read_result_entry(&outcome, 0, ProviderParty::FirstParty)
+            .expect("the later operation's evaluation stop is retained");
+        assert!(matches!(
+            read.record.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::EvaluationStopped {
+                stop: LinkedEvaluationStop::Accounting { .. },
+                ..
+            })
+        ));
     }
 }
 
