@@ -4215,37 +4215,14 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         admitted: &std::sync::Arc<crate::provider::AdmittedProviderPackage<'a>>,
     ) -> AnalyzeItem<'w> {
         let item = &negotiated.item;
-        let package = self.input.package();
-        let routed = (|| {
-            let (record, extent) =
-                package
-                    .package()
-                    .requirement_items()
-                    .iter()
-                    .find_map(|row| {
-                        if row.occurrence.role.as_wire() != item.claim.origin().role().as_str()
-                            || row.occurrence.ordinal != item.claim.origin().ordinal()
-                            || package.node_key(&row.claim).as_ref() != Some(item.claim.node())
-                        {
-                            return None;
-                        }
-                        super::package_value::operation_contract_record(package, row)
-                    })?;
-            let mut registry = Registry::new();
-            for descriptor in self.engines.registrations() {
-                registry.register(descriptor.clone()).ok()?;
-            }
-            Some(
-                fsl_route::request::RequirementItem::operation_contract_clause(
-                    item.request_index,
-                    item.claim.clone(),
-                    &extent,
-                    package.node_key(&record.result_bound)?,
-                    registry.candidates(Capability::OperationContract, item.backend.as_ref()),
-                )
-                .with_options(item.options.backend_options.clone()),
-            )
-        })();
+        let routed = crate::provider::routed_package_contract_item(
+            self.input.package(),
+            self.engines.registrations(),
+            item.request_index,
+            &item.claim,
+            item.backend.as_ref(),
+        )
+        .map(|routed| routed.with_options(item.options.backend_options.clone()));
         let selection =
             fsl_engine_arms::contract_check::select_package_contract(self.input, &item.claim).map(
                 |claim| crate::contract_check::ContractRequest {
@@ -4627,7 +4604,12 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (_, Some(Route::StateClause)) if Self::uses_authored_contract_checker(negotiated) => {
                 self.carried_contract_item(negotiated)
             }
-            (_, Some(Route::StateClause)) if let Some((backend, admitted)) = linked_contract => {
+            (_, route)
+                if let Some((backend, admitted)) = linked_contract.filter(|_| {
+                    matches!(route, Some(Route::StateClause))
+                        || item.claim.origin().role().as_str() == "anchor"
+                }) =>
+            {
                 self.linked_contract_item(negotiated, backend.id(), admitted)
             }
             (_, Some(Route::StateClause))

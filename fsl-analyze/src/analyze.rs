@@ -4412,6 +4412,10 @@ pub struct AnalyzeItem<'a> {
     diagnostic_grant_required: bool,
 }
 
+#[cfg(test)]
+#[path = "provider/frame_scope_tests.rs"]
+mod frame_scope_tests;
+
 impl<'a> AnalyzeItem<'a> {
     /// Mark only the actual native work built for the selected protocol.
     #[implements("FSpec-FR-520-AC-11")]

@@ -536,6 +536,306 @@ fn prove_linked_source_contract_uses_checked_field_and_premise_occurrences() {
     }
 }
 
+const PRESERVATION_SOURCE: &str = r#"language "ix:native" edition "1-draft";
+profile values = "filament.model.complete/v1";
+model Queue = "test/counter";
+bound Scope on Queue::counters [1]
+body Increment using values on Queue::Counter::inc(n) { n >= 0 }
+body Store using values on Queue::Counter::set(n) { n >= 0 }
+pre IncAllowed using values on Queue::Counter::inc { n >= 0 }
+pre SetAllowed using values on Queue::Counter::set { n >= 0 }
+pre SkipAllowed using values on Queue::Counter::skip { true }
+invariant Held using values on Queue::Counter at current { self.value }
+invariant HeldWithSpare using values on Queue::Counter at current { self.value and self.spare >= 0 }
+abstraction CounterImpl using values {
+  type Queue::Counter to "implementation::Counter" { value to "value"; spare to "spare"; };
+  operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" (n to "n");
+  operation Queue::Counter::set to "implementation::Counter::set" receiver "self" (n to "n");
+}
+"#;
+
+fn preservation_model() -> Value {
+    let mut model: Value = serde_json::from_slice(MODEL).unwrap();
+    let types = model["types"].as_array_mut().unwrap();
+    let wide = types[0].to_string().replace("Level", "Wide");
+    let mut wide: Value = serde_json::from_str(&wide).unwrap();
+    wide["constraints"][1]["operands"]["value"] = json!("5");
+    let counter = &mut types[1];
+    let boolean = "ix://filament/native/Boolean";
+    counter["fields"][0]["typeRef"] = json!(boolean);
+    let spare = counter["fields"][0].to_string().replace("value", "spare");
+    let mut spare: Value = serde_json::from_str(&spare).unwrap();
+    spare["typeRef"] = json!("ix://test/counter/Level");
+    counter["fields"].as_array_mut().unwrap().push(spare);
+    let operation = |name: &str, domain: &str| {
+        let id = format!("ix://test/counter/Counter/{name}");
+        let parameter = format!("{id}/n");
+        let origin = |id: &str| {
+            json!({"generated":{"generatorIdentity":id,
+            "generatorVersion":"1.0.0", "inputIdentities":[id]}})
+        };
+        let multiplicity = json!({"lower":1,"upper":1,"ordered":false,"unique":true});
+        json!({"identity":id,"name":name,"params":[{
+            "identity":parameter,"name":"n","typeRef":domain,"presence":"required",
+            "nullable":false,"defaultKind":"none","multiplicity":multiplicity,
+            "origin":origin(&parameter)
+        }],"pre":[],"post":[],"origin":origin(&id),
+          "returns":{"typeRef":boolean,"multiplicity":multiplicity,"nullable":false},
+          "frame":{"modifies":["ix://test/counter/Counter/value"],"creates":[],"deletes":[]}})
+    };
+    counter["operations"] = json!([
+        operation("set", "ix://test/counter/Wide"),
+        operation("inc", "ix://test/counter/Level"),
+        operation("skip", "ix://test/counter/Wide"),
+    ]);
+    types.push(wide);
+    model
+}
+
+#[derive(Debug)]
+struct PreservationStage {
+    omit_premise: bool,
+    wrong_field_role: bool,
+    omit_field: bool,
+}
+
+impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        let [fsl_analyze::provider::ProviderTarget::Contract(claim)] = request.targets() else {
+            panic!("one invariant target")
+        };
+        assert!(matches!(
+            claim.subject(),
+            fsl_replay::contract_check::ContractSubject::Invariant { .. }
+        ));
+        use fsl_package::{EntryValueDomain, EntryValueSlot, EntryValues, ProviderBoundItem};
+        let values: &EntryValues = request
+            .entry_values(0)
+            .expect("the routed invariant's entry values");
+        let Some(ProviderBoundItem::InvariantOperations(operations)) = request.bound_item(0) else {
+            panic!("the invariant carries its bound operation groups");
+        };
+        assert!(std::ptr::eq(operations, values.preservation()));
+        assert_eq!(
+            operations
+                .iter()
+                .map(|entry| entry.identity())
+                .collect::<Vec<_>>(),
+            [
+                "ix://test/counter/Counter/inc",
+                "ix://test/counter/Counter/set"
+            ]
+        );
+        assert!(values.values().iter().any(|value| value.read()
+            && matches!(
+                value.slot(), EntryValueSlot::Field { name, .. } if name == "spare"
+            )));
+        for (operation, upper) in operations.iter().zip([3_i64, 5]) {
+            let [parameter] = operation.parameters() else {
+                panic!("one parameter per operation")
+            };
+            assert!(parameter.read() && parameter.members().is_empty());
+            assert!(
+                matches!(parameter.slot(), EntryValueSlot::Parameter { name, position: 0, locus } if name == "n" && locus.is_object())
+            );
+            let EntryValueDomain::Integer {
+                bounds: Some(bounds),
+            } = parameter.domain()
+            else {
+                panic!("the original parameter has a checked integer interval");
+            };
+            assert_eq!(bounds.lower(), &filament_exact::Integer::from(0_i64));
+            assert_eq!(bounds.upper(), &filament_exact::Integer::from(upper));
+        }
+        let bytes = request.package().bytes();
+        let document: Value = serde_json::from_slice(bytes).unwrap();
+        let graph = fsl_replay::WireGraph::read_package_bytes(bytes).unwrap();
+        let wire = |id: &Value| {
+            let id = serde_json::from_value(id.clone()).unwrap();
+            graph.wire_value(&graph.key(&id).unwrap()).unwrap()
+        };
+        let range = |operation: &str, upper| {
+            let header = format!("::{operation}(n)");
+            let start = PRESERVATION_SOURCE.find(&header).unwrap() + header.find('(').unwrap() + 1;
+            let binder =
+                document["source_map"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|row| {
+                        row["role"] == "expression"
+                            && row["node_id"]["path"].get(1) == Some(&json!("parameter"))
+                            && row["regions"].as_array().unwrap().iter().any(|region| {
+                                region["start"] == start && region["end"] == start + 1
+                            })
+                    })
+                    .unwrap_or_else(|| panic!("no {operation} parameter declaration at {start}"));
+            json!({"kind":"effective-range","locus":{"node":wire(&binder["node_id"]),
+                "occurrence":{"role":"expression","ordinal":binder["ordinal"]}},
+                "lower":"0","upper":upper})
+        };
+        let mut scope = vec![range("inc", "3"), range("set", "5")];
+        assert_ne!(scope[0]["locus"], scope[1]["locus"]);
+        if !self.omit_field {
+            let owner = document["semantic_graph"]["nodes"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|node| {
+                    node["owner"]["identity"] == "test/counter"
+                        && node["owner"]["node"] == "ix://test/counter/Counter"
+                })
+                .unwrap();
+            assert_eq!(
+                owner["occurrences"],
+                json!([{"role":"generated","ordinal":0}])
+            );
+            let mut occurrence = owner["occurrences"][0].clone();
+            if self.wrong_field_role {
+                occurrence["role"] = json!("declaration");
+            }
+            scope.push(
+                json!({"kind":"effective-range","locus":{"node":wire(&owner["node_id"]),
+                "occurrence":occurrence, "members":["spare"]}, "lower":"0", "upper":"3"}),
+            );
+        }
+        let sort =
+            |entries: &mut [Value]| entries.sort_by_cached_key(|row| row["locus"].to_string());
+        sort(&mut scope);
+        let premise = |name| {
+            let row = document["claim_names"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["name"] == name)
+                .unwrap();
+            json!({"kind":"authored-precondition","locus":{
+                "node":wire(&row["declaration"]),"occurrence":row["occurrence"]}})
+        };
+        let mut premises = vec![premise("IncAllowed"), premise("SetAllowed")];
+        sort(&mut premises);
+        if self.omit_premise {
+            premises.pop();
+        }
+        scope.extend(premises);
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":[], "artifacts":[], "counterexamples":[],
+            "results":[{"request_index":0,"backend":"kani","kind":"operation-contract",
+                "result":"proved","basis":{"type":"bounded-proof","checks":3},
+                "certification":"uncertified","scope":scope}],
+            "accounting":[{"request_index":0,"settled_by":"result",
+                "tool":{"name":"cargo-kani","version":"1"}}]
+        }))
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-95", "FSpec-FR-196-AC-7")]
+fn prove_linked_invariant_preservation_covers_every_bound_operation() {
+    {
+        let (case, _) = prepare_source_case();
+        case.json("counter.json", &preservation_model());
+        case.write("workflow.fsl", PRESERVATION_SOURCE.as_bytes());
+        case.write(
+            "proof-crate/Cargo.toml",
+            b"[package]\nname=\"proof-crate\"\n",
+        );
+        case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+        case.write("bin/cargo-kani", b"tool\n");
+        let compile = case.json("compile-preservation.json", &json!({
+            "format":"native-compile/1","request":{
+                "models":[model_selection()], "program":{"source":source_selection()},
+                "output":{"package":"package.json"},"handoff":{"directory":"handoff",
+                    "package_name":"linked-preservation", "native_join":{"work_units":1099511627776_u64,
+                        "storage":16777216_u64}}
+            }}));
+        command::compile(&fsl_command::command::CompileRequest::new(&compile)).unwrap();
+        for (package, claim) in [
+            (false, "Held"),
+            (true, "Held"),
+            (false, "HeldWithSpare"),
+            (true, "HeldWithSpare"),
+        ] {
+            let mut request = prove_request(package);
+            request["request"]
+                .as_object_mut()
+                .unwrap()
+                .remove("documents");
+            request["request"]["items"] = json!([{"claim":claim, "kind":"operation-contract",
+                "backend":"kani", "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani"}}]);
+            let path = case.json("prove-preservation.json", &request);
+            for (omit_premise, wrong_field_role, omit_field) in [
+                (false, false, false),
+                (true, false, false),
+                (false, true, false),
+                (false, false, true),
+            ] {
+                let result = command::prove_with_providers_and_limits(
+                    &path,
+                    RunLimits::default(),
+                    &CommandLimits::prove(),
+                    &crate::negotiation::Fr290,
+                    vec![linked_kani_backend_with(Box::new(PreservationStage {
+                        omit_premise,
+                        wrong_field_role,
+                        omit_field,
+                    }))],
+                    &ProviderOptions {
+                        engine_set: fsl_analyze::provider::EngineSet::Empty,
+                        ..ProviderOptions::default()
+                    },
+                    &Cancel::new(),
+                )
+                .unwrap();
+                let item = &result.outcome.items()[0];
+                if omit_premise || wrong_field_role || omit_field {
+                    assert_eq!(item["result"], "failed", "package={package}: {item}");
+                    let expected = if omit_premise {
+                        "/scope/4/locus"
+                    } else {
+                        "/scope/"
+                    };
+                    assert!(
+                        result.outcome.diagnostics().iter().any(|diagnostic| {
+                            diagnostic["code"] == "invalid_result"
+                                && diagnostic.to_string().contains(expected)
+                        }),
+                        "package={package}: {:?}",
+                        result.outcome.diagnostics()
+                    );
+                } else {
+                    assert_eq!(item["result"], "proved", "package={package}: {item}");
+                    let scope = item["record"]["scope"].as_array().unwrap();
+                    assert_eq!(scope.len(), 5, "{scope:?}");
+                    assert!(scope[..3].iter().any(|range| range["locus"]["members"]
+                        == json!(["spare"])
+                        && range["locus"]["occurrence"]
+                            == json!({"role":"generated","ordinal":0})
+                        && range["lower"] == "0"
+                        && range["upper"] == "3"));
+                    assert_eq!(
+                        scope[..3]
+                            .iter()
+                            .map(|range| range["upper"].as_str().unwrap())
+                            .collect::<std::collections::BTreeSet<_>>(),
+                        std::collections::BTreeSet::from(["3", "5"])
+                    );
+                    assert!(scope[3..]
+                        .iter()
+                        .all(|premise| premise["kind"] == "authored-precondition"));
+                }
+            }
+        }
+    }
+}
+
 fn linked_verus_backend(stage: FullVerusStage) -> fsl_analyze::analyze::Engine {
     use filament_checked::model::capability::Capability;
     use fsl_foundation::bound::DomainKind;
@@ -838,7 +1138,12 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-92", "FR-621-AC-37")]
+#[trace(
+    "FSpec-FR-331-AC-2",
+    "FSpec-FR-331-AC-91",
+    "FSpec-FR-331-AC-92",
+    "FR-621-AC-37"
+)]
 fn prove_linked_verus_complete_entries_survive_source_and_package() {
     let (case, _) = prepare_source_case();
     let unbounded_model = std::str::from_utf8(MODEL).unwrap().replace(
@@ -848,7 +1153,9 @@ fn prove_linked_verus_complete_entries_survive_source_and_package() {
     case.write("counter.json", unbounded_model.as_bytes());
     let source = format!(
         "{SOURCE}post AppendOne using values on Queue::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
-         post AppendNonnegative using values on Queue::Counter::inc {{ self.value >= pre(self.value) }}\n"
+         post AppendNonnegative using values on Queue::Counter::inc {{ self.value >= pre(self.value) }}\n\
+         object Gauge {{ reading: Integer; backup: Integer; population gauges; operation tune() modifies self.reading; }}\n\
+         post Tuned using values on Gauge::tune {{ self.reading >= pre(self.reading) }}\n"
     );
     case.write("workflow.fsl", source.as_bytes());
     case.write(
@@ -1012,6 +1319,23 @@ fn prove_linked_verus_complete_entries_survive_source_and_package() {
             .as_object_mut()
             .unwrap()
             .remove("require_certified");
+        let mut ambiguous_request = request.clone();
+        ambiguous_request["request"]["items"][0]["claim"] = json!("Tuned");
+        let ambiguous_path = case.json("linked-verus-two-unbounded.json", &ambiguous_request);
+        let result = prove(&ambiguous_path, FullVerusStage::RequiresBound).unwrap();
+        let item = &result.outcome.items()[0];
+        assert_eq!(
+            item["accounting"],
+            json!({"request_index":0,"settled_by":"disposition"}),
+            "{route}: {item}"
+        );
+        let diagnostic = &item["record"]["diagnostic"];
+        assert_eq!(diagnostic["code"], "requires_bound", "{route}: {item}");
+        assert_eq!(diagnostic["cause"], "requires-bound", "{route}: {item}");
+        assert!(
+            diagnostic["detail"].get("name").is_none(),
+            "{route}: {item}"
+        );
         let mut other = request["request"]["items"][0].clone();
         other["claim"] = json!("AppendNonnegative");
         request["request"]["items"]

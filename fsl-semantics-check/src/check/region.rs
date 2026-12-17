@@ -755,11 +755,11 @@ impl SourceCheckedGraph {
             .find_map(|((_, candidate), span)| (candidate == origin).then_some(*span))
     }
 
-    /// FR-569: the region of `node`'s `declaration` occurrence when `node` is
-    /// a source operation's body or effective-precondition function: its
-    /// `body` declaration, or the candidate's `operation` member. `None` for
-    /// every other occurrence. Positions inside the function keep the region
-    /// [`Self::region`] gives them (FR-096).
+    /// The authored declaration of an operation body, or the source member
+    /// of an effective-precondition function. The admitted function's own
+    /// occurrence carries this region, including a generated occurrence of
+    /// a body on an imported model operation. Positions inside the function
+    /// keep the region [`Self::region`] gives them (FR-096).
     #[implements("FR-569-AC-6")]
     #[ix_trace_rs::string_edge]
     pub fn clause_declaration_region(
@@ -778,7 +778,7 @@ impl SourceCheckedGraph {
         node: &filament_exact::NodeKey,
         origin: &filament_exact::Origin,
     ) -> Option<SourceRegionRef<'a>> {
-        if origin.role().as_str() != "declaration" {
+        if !matches!(origin.role().as_str(), "declaration" | "generated") {
             return None;
         }
         let Origin::Body { index, .. } = self.checked.occurrences().resolve(node, origin)?.origin

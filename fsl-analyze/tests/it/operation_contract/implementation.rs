@@ -360,7 +360,7 @@ fn on_both_routes(
 #[derive(Debug)]
 enum LinkedContractResult {
     Refuted(serde_json::Value),
-    ProvedAtGeneratedField(Vec<OccurrenceKey>),
+    ProvedAtModelField(Vec<OccurrenceKey>, bool),
 }
 
 #[test]
@@ -457,18 +457,11 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
                        "result":"refuted","counterexample":0}),
                 vec![json!({"request_index":0,"backend":backend,"counterexample":body})],
             ),
-            LinkedContractResult::ProvedAtGeneratedField(premises) => {
+            LinkedContractResult::ProvedAtModelField(premises, wrong_role) => {
                 let graph =
                     fsl_replay::WireGraph::read_package_bytes(request.package().bytes()).unwrap();
-                let dependency = request
-                    .dependencies()
-                    .iter()
-                    .find(|dependency| dependency.identity == "test/config");
-                let model_bytes = dependency
-                    .map(|dependency| dependency.package.as_slice())
-                    .unwrap_or_else(|| request.package().bytes());
                 let model_document: serde_json::Value =
-                    serde_json::from_slice(model_bytes).unwrap();
+                    serde_json::from_slice(request.package().bytes()).unwrap();
                 let model_node = model_document["semantic_graph"]["nodes"]
                     .as_array()
                     .unwrap()
@@ -480,17 +473,19 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
                     .expect("the model package retains its declaring type");
                 let model_id: filament_contract_model::CheckedNodeId =
                     serde_json::from_value(model_node["node_id"].clone()).unwrap();
-                let dependency_graph =
-                    fsl_replay::WireGraph::read_package_bytes(model_bytes).unwrap();
-                let model_key = dependency_graph.key(&model_id).unwrap();
-                let occurrence = model_node["occurrences"]
+                let model_key = graph.key(&model_id).unwrap();
+                let mut occurrence = model_node["occurrences"]
                     .as_array()
                     .unwrap()
                     .iter()
                     .find(|occurrence| occurrence["role"] == "generated")
-                    .expect("the model reference carries a generated occurrence");
+                    .expect("the model reference carries a generated occurrence")
+                    .clone();
+                if *wrong_role {
+                    occurrence["role"] = json!("declaration");
+                }
                 let range = json!({"kind":"effective-range", "locus": {
-                    "node": dependency_graph.wire_value(&model_key).unwrap(),
+                    "node": graph.wire_value(&model_key).unwrap(),
                     "occurrence": occurrence,
                     "members": ["versionNumber"]
                 }, "lower":"0", "upper":"3"});
@@ -526,7 +521,7 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
 }
 
 #[test]
-#[trace("FSpec-FR-485-AC-13")]
+#[trace("FSpec-FR-485-AC-13", "FSpec-FR-331-AC-95")]
 fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_package() {
     use fsl_analyze::analyze::document::{
         resolve_items, settle_prove_run, with_admitted_package_prove, AnalyzeRun, ItemSelection,
@@ -657,7 +652,12 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                 Some("replay-refused"),
             ),
             (
-                LinkedContractResult::ProvedAtGeneratedField(premises.clone()),
+                LinkedContractResult::ProvedAtModelField(premises.clone(), false),
+                "proved",
+                None,
+            ),
+            (
+                LinkedContractResult::ProvedAtModelField(premises.clone(), true),
                 "failed",
                 None,
             ),
@@ -774,13 +774,17 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
             } else {
                 if let Some(cause) = cause {
                     assert_eq!(item["record"]["cause"]["kind"], cause, "{item}");
+                } else if result == "proved" {
+                    let scope = item["record"]["scope"].as_array().unwrap();
+                    assert_eq!(
+                        scope[0]["locus"]["occurrence"],
+                        json!({"role":"generated","ordinal":0})
+                    );
+                    assert_eq!(scope[0]["locus"]["members"], json!(["versionNumber"]));
                 } else {
                     let wire = run.document.to_string();
                     assert!(
-                        wire.contains("invalid-value")
-                            && wire.contains("missing field declaration")
-                            && wire.contains("versionNumber")
-                            && wire.contains("/scope"),
+                        wire.contains("invalid-value") && wire.contains("/scope/0/locus"),
                         "{wire}"
                     );
                 }

@@ -23,6 +23,12 @@ use ix_trace_rs::implements;
 
 use crate::CheckedPackage;
 
+mod entry_values;
+pub use entry_values::{
+    EntryValue, EntryValueDomain, EntryValueSlot, EntryValues, PreservationEntryValues,
+    ProviderBoundItem,
+};
+
 /// An item with every binding it references, in ascending key order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BoundItem {

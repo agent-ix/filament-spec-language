@@ -63,7 +63,7 @@ pub(in crate::check) struct Environment<S = Scope> {
     pub(in crate::check) package_name: String,
     pub(in crate::check) embedding: Option<std::sync::Arc<fsl_foundation::source_map::SourceMap>>,
     pub(in crate::check) form_spans: Vec<Option<fsl_forms::DeclarationSpans>>,
-    pub(in crate::check) function_parameter_spans: Vec<Option<Vec<Span>>>,
+    pub(in crate::check) function_parameter_spans: Vec<Vec<Option<Span>>>,
     pub(in crate::check) synthesized_spans: BTreeMap<usize, Span>,
     pub(in crate::check) clause_declaration_spans: BTreeMap<usize, (Span, Option<RawSourceRef>)>,
     pub(in crate::check) protocol_profile: Option<crate::value::definition::DefinitionReference>,
@@ -446,7 +446,24 @@ pub(in crate::check) fn build(
     let function_parameter_spans = declarations
         .functions
         .iter()
-        .map(|function| function.parameter_spans().map(<[_]>::to_vec))
+        .enumerate()
+        .map(|(index, function)| {
+            if let Some(spans) = function.parameter_spans() {
+                return spans.iter().copied().map(Some).collect();
+            }
+            declarations
+                .model_clauses
+                .get(&index)
+                .filter(|clause| clause.kind == fsl_forms::DeclaredClauseKind::Body)
+                .and_then(|clause| declarations.operation_body(&clause.declaration))
+                .map(|body| {
+                    // The lowered operation function inserts an implicit receiver first.
+                    std::iter::once(None)
+                        .chain(body.parameters.iter().map(|parameter| Some(parameter.span)))
+                        .collect()
+                })
+                .unwrap_or_default()
+        })
         .collect();
     let source_packages = declarations
         .models
