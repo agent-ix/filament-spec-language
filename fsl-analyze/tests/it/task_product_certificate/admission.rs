@@ -157,8 +157,8 @@ fn same_identity_release_and_mode_aliases_are_bound_before_no_release_closure() 
     for mode in [false, true] {
         let world = sole_alias(mode);
         let free = alias_world(mode, false);
-        // Only the release declaration is absent. The mode switch, source
-        // operation and its postcondition stay in both worlds.
+        // Only the release declaration is absent. The mode switch and
+        // operation declaration stay in both worlds.
         let mut certificate = no_release_certificate(&free, "SFp");
         assert_task_verdict(
             verdict(&free, "SFp", &certificate, correctness_limits()),
@@ -256,12 +256,11 @@ fn alias_world(mode: bool, with_release: bool) -> World {
         ""
     };
     world(
-        &document(&[], &[("fire_b", &["phase"])]), TIMED, &format!(
+        &document(&[], &[("fire_b", &[])]), TIMED, &format!(
             "model N = \"test/timed\";\n{DENSE}\
              taskset S {{ task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo; }}\n\
              schedulable SFp on S under fixed_priority;\n\
-             {release}{switch}\
-             post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
+             {release}{switch}"
         ),
     )
 }
@@ -303,16 +302,14 @@ pub(crate) fn alias_product(binding: &str, switch: bool) -> World {
         String::new()
     };
     world(
-        &document(&[], &[("fire_a", &["phase"]), ("fire_b", &["phase"])]),
+        &document(&[], &[("fire_a", &[]), ("fire_b", &[])]),
         TIMED,
         &format!(
             "model N = \"test/timed\";\n{DENSE}\
          taskset S {{ task a periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 1 lo;\
          task b periodic 4 ms deadline 4 ms bcet 1 ms wcet 1 ms priority 2 lo; }}\n\
          schedulable SFp on S under fixed_priority;\n\
-         release S.a on M::Call::fire_a;\nrelease S.b on {binding}::Call::fire_b;\n{mode}\
-         post A using v on M::Call::fire_a {{ self.phase = pre(self.phase) }}\n\
-         post B using v on M::Call::fire_b {{ self.phase = pre(self.phase) }}\n"
+         release S.a on M::Call::fire_a;\nrelease S.b on {binding}::Call::fire_b;\n{mode}"
         ),
     )
 }
