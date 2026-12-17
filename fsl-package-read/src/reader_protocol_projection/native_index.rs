@@ -61,17 +61,40 @@ pub(crate) fn reserve_native_rows<T>(
     count: usize,
     native: &dyn super::preparation::native_type::NativeTypeProvision,
 ) -> Result<(), TypeError> {
+    reserve_native_rows_with(
+        values,
+        count,
+        || {
+            native.overflow();
+            TypeError::Preparation
+        },
+        |rows| native.work(rows),
+        |rows, bytes| native.storage(rows, bytes),
+        |bytes| native.permit(bytes),
+        |values, count| native.allocation(values.try_reserve_exact(count)),
+    )
+}
+
+#[implements("FR-630-AC-13")]
+fn reserve_native_rows_with<T, E>(
+    values: &mut Vec<T>,
+    count: usize,
+    mut overflow: impl FnMut() -> E,
+    mut work: impl FnMut(usize) -> Result<(), E>,
+    mut storage: impl FnMut(usize, usize) -> Result<(), E>,
+    mut permit: impl FnMut(usize) -> Result<(), E>,
+    mut allocate: impl FnMut(&mut Vec<T>, usize) -> Result<(), E>,
+) -> Result<(), E> {
     if count == 0 {
         return Ok(());
     }
-    let bytes = count.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
-        native.overflow();
-        TypeError::Preparation
-    })?;
-    native.work(count)?;
-    native.storage(count, bytes)?;
-    native.permit(bytes)?;
-    native.allocation(values.try_reserve_exact(count))
+    let bytes = count
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(&mut overflow)?;
+    work(count)?;
+    storage(count, bytes)?;
+    permit(bytes)?;
+    allocate(values, count)
 }
 
 use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTypeProvision};
