@@ -107,7 +107,6 @@ mod tests {
     use crate::BareProtocolPreparationError;
     use filament_exact::{Cancel, Meter, ScalarLimits, TextProfile, TextType};
     use fsl_foundation::budget::DiagnosticBudget;
-    use ix_trace_rs::trace;
 
     fn limits(work_units: u64) -> ScalarLimits {
         ScalarLimits {
@@ -125,7 +124,6 @@ mod tests {
         }
     }
 
-    #[trace("FR-226-AC-13")]
     #[test]
     fn package_reader_text_uses_work_for_temporary_normalization_and_storage_for_result() {
         let text_type = TextType::new(0, 100, TextProfile::Nfd).expect("native text bounds");
@@ -184,7 +182,6 @@ mod tests {
         );
     }
 
-    #[trace("FR-226-AC-13")]
     #[test]
     fn package_reader_text_retained_storage_denial_keeps_first_stop() {
         let text_type = TextType::new(0, 100, TextProfile::Nfd).expect("native text bounds");

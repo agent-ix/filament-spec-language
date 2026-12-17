@@ -634,7 +634,6 @@ fn native_text_factory_keeps_first_owner_denial_and_original_scalar_outcomes() {
     assert!(cancelled.scalar.is_none());
 }
 
-#[trace("FR-226-AC-13", "FR-226-AC-16")]
 #[test]
 fn native_text_factory_temporary_initialization_work_is_separate_from_retention_and_reservation() {
     let kind = TextType::new(0, 100, TextProfile::Nfd).expect("native bounds");
