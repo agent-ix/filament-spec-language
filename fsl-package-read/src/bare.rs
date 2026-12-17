@@ -134,7 +134,7 @@ struct PopulationKeyFrame<'a> {
 }
 
 #[implements("FR-630-AC-13")]
-fn population_key_fingerprint(key: &NodeKey) -> u64 {
+pub(crate) fn population_key_fingerprint(key: &NodeKey) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut hasher);
@@ -142,17 +142,17 @@ fn population_key_fingerprint(key: &NodeKey) -> u64 {
 }
 
 #[implements("FR-630-AC-13")]
-fn population_text_equal(
+fn population_text_equal_with<E>(
     left: &str,
     right: &str,
-    caller: &dyn crate::reader_protocol_projection::ReaderProvision,
-) -> Result<bool, crate::reader_protocol_projection::AdmissionStopped> {
-    caller.work(1)?;
+    work: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<bool, E> {
+    work(1)?;
     if left.len() != right.len() {
         return Ok(false);
     }
     for (left, right) in left.bytes().zip(right.bytes()) {
-        caller.work(1)?;
+        work(1)?;
         if left != right {
             return Ok(false);
         }
@@ -161,46 +161,78 @@ fn population_text_equal(
 }
 
 #[implements("FR-630-AC-13")]
-fn population_node_header_equal(
+fn population_node_header_equal_with<E>(
     left: filament_exact::NodeKeyView<'_>,
     right: filament_exact::NodeKeyView<'_>,
-    caller: &dyn crate::reader_protocol_projection::ReaderProvision,
-) -> Result<bool, crate::reader_protocol_projection::AdmissionStopped> {
-    caller.work(std::mem::size_of::<u64>())?;
+    work: &mut impl FnMut(usize) -> Result<(), E>,
+) -> Result<bool, E> {
+    work(std::mem::size_of::<u64>())?;
     Ok(left.ordinal() == right.ordinal()
-        && population_text_equal(left.package(), right.package(), caller)?)
+        && population_text_equal_with(left.package(), right.package(), work)?)
 }
 
 #[implements("FR-630-AC-13")]
-fn population_node_key_equal(
+pub(crate) fn population_node_key_equal(
     left: &NodeKey,
     right: &NodeKey,
     caller: &dyn crate::reader_protocol_projection::ReaderProvision,
 ) -> Result<bool, crate::reader_protocol_projection::AdmissionStopped> {
+    population_node_key_equal_with(
+        left,
+        right,
+        |units| caller.work(units),
+        |bytes| caller.storage(bytes),
+        |result| caller.allocation(result),
+    )
+}
+
+#[implements("FR-630-AC-13")]
+pub(crate) fn population_node_key_equal_native(
+    left: &NodeKey,
+    right: &NodeKey,
+    native: &dyn crate::reader_protocol_projection::preparation::native_type::NativeTypeProvision,
+) -> Result<bool, crate::reader_protocol_projection::TypeError> {
+    population_node_key_equal_with(
+        left,
+        right,
+        |units| native.work(units),
+        |bytes| native.storage(1, bytes),
+        |result| native.allocation(result),
+    )
+}
+
+#[implements("FR-630-AC-13")]
+fn population_node_key_equal_with<E>(
+    left: &NodeKey,
+    right: &NodeKey,
+    mut work: impl FnMut(usize) -> Result<(), E>,
+    mut storage: impl FnMut(usize) -> Result<(), E>,
+    mut allocation: impl FnMut(Result<(), std::collections::TryReserveError>) -> Result<(), E>,
+) -> Result<bool, E> {
     use filament_exact::PathSegmentView;
     let left_view = left.view();
     let right_view = right.view();
-    if !population_node_header_equal(left_view, right_view, caller)? {
+    if !population_node_header_equal_with(left_view, right_view, &mut work)? {
         return Ok(false);
     }
     let (mut left_path, mut right_path) = (left_view.path(), right_view.path());
     let mut parents: Vec<PopulationKeyFrame<'_>> = Vec::new();
     loop {
-        caller.work(1)?;
+        work(1)?;
         match (left_path.next(), right_path.next()) {
             (Some(PathSegmentView::Text(left)), Some(PathSegmentView::Text(right))) => {
-                if !population_text_equal(left, right, caller)? {
+                if !population_text_equal_with(left, right, &mut work)? {
                     return Ok(false);
                 }
             }
             (Some(PathSegmentView::Node(left)), Some(PathSegmentView::Node(right))) => {
-                if !population_node_header_equal(left, right, caller)? {
+                if !population_node_header_equal_with(left, right, &mut work)? {
                     return Ok(false);
                 }
-                caller.work(1)?;
-                caller.storage(std::mem::size_of::<PopulationKeyFrame<'_>>())?;
+                work(1)?;
+                storage(std::mem::size_of::<PopulationKeyFrame<'_>>())?;
                 if parents.len() == parents.capacity() {
-                    caller.allocation(parents.try_reserve(1))?;
+                    allocation(parents.try_reserve(1))?;
                 }
                 parents.push(PopulationKeyFrame {
                     left: left_path,

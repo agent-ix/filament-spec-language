@@ -1490,51 +1490,28 @@ pub(crate) type ExactProjections = BTreeMap<
     >,
 >;
 
-pub(crate) type ProjectionRow<'a> = (
-    NodeKey,
-    &'a CheckedNodeId,
-    &'a Result<
+pub(crate) struct ProjectionRow<'a> {
+    fingerprint: u64,
+    key: NodeKey,
+    id: &'a CheckedNodeId,
+    projection: &'a Result<
         filament_contract_model::ExactTypeProjection,
         filament_contract_model::ExactTypeProjectionError,
     >,
-);
-
-/// Locate a row in canonical key order, breaking a duplicate-key tie by the
-/// caller's checked-ID order. The found row is returned directly, avoiding
-/// CheckedNodeId's separate unmetered Ord lookup path.
-#[implements("FR-630-AC-13")]
-fn projection_row_position<K, I: Copy, V, E>(
-    rows: &[(K, I, V)],
-    key: &K,
-    identity: I,
-    mut compare_key: impl FnMut(&K, &K) -> Result<std::cmp::Ordering, E>,
-    mut compare_identity: impl FnMut(I, I) -> Result<std::cmp::Ordering, E>,
-) -> Result<(usize, bool), E> {
-    let (mut low, mut high) = (0, rows.len());
-    while low < high {
-        let middle = low + (high - low) / 2;
-        let (candidate_key, candidate_id, _) = &rows[middle];
-        let order = compare_key(candidate_key, key)?;
-        let order = if order.is_eq() {
-            compare_identity(*candidate_id, identity)?
-        } else {
-            order
-        };
-        match order {
-            std::cmp::Ordering::Less => low = middle + 1,
-            std::cmp::Ordering::Greater => high = middle,
-            std::cmp::Ordering::Equal => return Ok((middle, true)),
-        }
-    }
-    Ok((low, false))
 }
 
+/// Locate a row by structural fingerprint, then confirm key equality and
+/// break duplicate-key ties by the caller's checked-ID order. The found row
+/// is returned directly, avoiding CheckedNodeId's separate unmetered Ord
+/// lookup path.
 #[implements("FR-630-AC-13")]
-fn ordered_projection_lookup<'a, E>(
+fn fingerprint_projection_lookup<'a, E>(
     rows: &'a [ProjectionRow<'a>],
+    fingerprint: u64,
     key: &NodeKey,
     identity: &CheckedNodeId,
-    compare_key: impl FnMut(&NodeKey, &NodeKey) -> Result<std::cmp::Ordering, E>,
+    mut admit_fingerprint_read: impl FnMut() -> Result<(), E>,
+    mut key_equal: impl FnMut(&NodeKey, &NodeKey) -> Result<bool, E>,
     compare_identity: impl FnMut(&CheckedNodeId, &CheckedNodeId) -> Result<std::cmp::Ordering, E>,
 ) -> Result<
     Option<
@@ -1545,14 +1522,26 @@ fn ordered_projection_lookup<'a, E>(
     >,
     E,
 > {
-    let (position, found) = projection_row_position(
-        rows,
-        key,
-        identity,
-        compare_key,
-        compare_identity,
-    )?;
-    Ok(found.then(|| rows[position].2))
+    let (mut low, mut high) = (0, rows.len());
+    while low < high {
+        let middle = low + (high - low) / 2;
+        admit_fingerprint_read()?;
+        if rows[middle].fingerprint < fingerprint {
+            low = middle + 1;
+        } else {
+            high = middle;
+        }
+    }
+    for row in &rows[low..] {
+        admit_fingerprint_read()?;
+        if row.fingerprint != fingerprint {
+            break;
+        }
+        if key_equal(&row.key, key)? && compare_identity(row.id, identity)?.is_eq() {
+            return Ok(Some(row.projection));
+        }
+    }
+    Ok(None)
 }
 
 #[implements("FR-630-AC-13")]
@@ -1571,16 +1560,29 @@ pub(crate) fn prepare_projection_rows<'a>(
     caller.work(count)?;
     for (id, projection) in projections.iter() {
         let key = caller.key(graph, id)?;
-        let (position, found) = projection_row_position(
-            &rows,
-            &key,
-            id,
-            |left, right| caller.compare_keys(left, right),
-            |left, right| caller.compare_ids(left, right),
-        )?;
-        let position = position + usize::from(found);
+        caller.work(std::mem::size_of::<u64>())?;
+        let fingerprint = crate::bare::population_key_fingerprint(&key);
+        let (mut low, mut high) = (0, rows.len());
+        while low < high {
+            caller.work(1)?;
+            let middle = low + (high - low) / 2;
+            if rows[middle].fingerprint <= fingerprint {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let position = low;
         caller.work(rows.len() - position)?;
-        rows.insert(position, (key, id, projection));
+        rows.insert(
+            position,
+            ProjectionRow {
+                fingerprint,
+                key,
+                id,
+                projection,
+            },
+        );
     }
     Ok(rows)
 }
@@ -1617,73 +1619,31 @@ fn prepare_projection_rows_native<'a>(
     admitted(native.work(count), native)?;
     for (id, projection) in projections.iter() {
         let key = admitted(native.key(graph, id), native)?;
-        let (position, found) = admitted(
-            projection_row_position(
-                &rows,
-                &key,
-                id,
-                |left, right| native.compare_keys(left, right),
-                |left, right| native.compare_ids(left, right),
-            ),
-            native,
-        )?;
-        let position = position + usize::from(found);
+        admitted(native.work(std::mem::size_of::<u64>()), native)?;
+        let fingerprint = crate::bare::population_key_fingerprint(&key);
+        let (mut low, mut high) = (0, rows.len());
+        while low < high {
+            admitted(native.work(1), native)?;
+            let middle = low + (high - low) / 2;
+            if rows[middle].fingerprint <= fingerprint {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        let position = low;
         admitted(native.work(rows.len() - position), native)?;
-        rows.insert(position, (key, id, projection));
+        rows.insert(
+            position,
+            ProjectionRow {
+                fingerprint,
+                key,
+                id,
+                projection,
+            },
+        );
     }
     Ok(rows)
-}
-
-#[cfg(test)]
-mod ordered_lookup_tests {
-    use super::projection_row_position;
-    use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-630-AC-13")]
-    fn indexed_projection_lookup_preserves_hits_misses_and_first_denial() {
-        let rows = [(1_u8, 1_u8, "one"), (3, 3, "three"), (5, 5, "five"), (7, 7, "seven")];
-        assert_eq!(
-            projection_row_position(
-                &rows,
-                &3,
-                3,
-                |left, right| Ok::<_, ()>(left.cmp(right)),
-                |left, right| Ok::<_, ()>(left.cmp(&right)),
-            ),
-            Ok((1, true))
-        );
-
-        assert_eq!(
-            projection_row_position(
-                &rows,
-                &4,
-                4,
-                |left, right| Ok::<_, ()>(left.cmp(right)),
-                |left, right| Ok::<_, ()>(left.cmp(&right)),
-            ),
-            Ok((2, false)),
-            "an absent identity remains absent"
-        );
-
-        let mut comparisons = 0;
-        let denied = projection_row_position(
-            &rows,
-            &3,
-            3,
-            |_, _| {
-                comparisons += 1;
-                Err::<std::cmp::Ordering, _>(())
-            },
-            |left, right| Ok::<_, ()>(left.cmp(&right)),
-        );
-        assert_eq!(
-            denied,
-            Err(()),
-            "the first unpaid native comparison is preserved"
-        );
-        assert_eq!(comparisons, 1);
-    }
 }
 
 /// Equality decisions admitted once under the caller's shared native allowance.
@@ -6559,11 +6519,17 @@ impl<'projection> TypeReader<'projection> {
             None if self.native_preparation.is_some() => {
                 if let (Some(rows), Some(native)) = (self.projection_rows, self.native_lookup) {
                     let key = native.key(self.graph, id).ok()?;
-                    return ordered_projection_lookup(
+                    native.work(std::mem::size_of::<u64>()).ok()?;
+                    let fingerprint = crate::bare::population_key_fingerprint(&key);
+                    return fingerprint_projection_lookup(
                         rows,
+                        fingerprint,
                         &key,
                         id,
-                        |left, right| native.compare_keys(left, right),
+                        || native.work(1),
+                        |left, right| {
+                            crate::bare::population_node_key_equal_native(left, right, native)
+                        },
                         |left, right| native.compare_ids(left, right),
                     )
                     .ok()?;
@@ -6580,11 +6546,17 @@ impl<'projection> TypeReader<'projection> {
             Some(caller) => match self.projection_rows {
                 Some(rows) => {
                     let key = caller.key(self.graph, id).ok()?;
-                    ordered_projection_lookup(
+                    caller.work(std::mem::size_of::<u64>()).ok()?;
+                    let fingerprint = crate::bare::population_key_fingerprint(&key);
+                    fingerprint_projection_lookup(
                         rows,
+                        fingerprint,
                         &key,
                         id,
-                        |left, right| caller.compare_keys(left, right),
+                        || caller.work(1),
+                        |left, right| {
+                            crate::bare::population_node_key_equal(left, right, caller)
+                        },
                         |left, right| caller.compare_ids(left, right),
                     )
                     .ok()?
