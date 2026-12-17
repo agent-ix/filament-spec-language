@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The operation after child evaluation, up to the Exact call and back.
 use super::super::{
-    rational::{apply, Operands},
-    Halt, NodeKind, Stop,
+    rational::{apply, Operands, Operation},
+    Stop,
 };
 use super::meter;
 use filament_exact::{
@@ -34,11 +34,13 @@ impl Stack {
 }
 
 impl Operands for Stack {
-    fn integer(&mut self) -> Result<Integer, Halt> {
+    type Error = Stop;
+
+    fn integer(&mut self) -> Result<Integer, Stop> {
         assert!(self.integers);
         Ok(self.pop().0.into())
     }
-    fn rational(&mut self) -> Result<Rational, Halt> {
+    fn rational(&mut self) -> Result<Rational, Stop> {
         assert!(!self.integers);
         let (n, d) = self.pop();
         Ok(Rational::kani_positive_pair(n, d))
@@ -108,7 +110,7 @@ fn input(integer: bool) -> Pair {
     (n.into(), d.into())
 }
 
-fn check(op: Option<ArithmeticOperator>, integers: bool) {
+fn check(op: Option<ArithmeticOperator>, integers: bool) -> bool {
     let [a, b, c, d]: [i128; 4] = kani::any();
     kani::assume(a <= b && c > 0 && c <= d);
     let domain = RationalDomain::new(
@@ -116,25 +118,11 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) {
         IntegerInterval::new(c.into(), d.into()).unwrap(),
     )
     .unwrap();
-    let node: ManuallyDrop<NodeKind<(), ()>> = ManuallyDrop::new(match op {
-        None => NodeKind::RationalNegate((), domain),
-        Some(_) if integers => NodeKind::Divide {
-            left: (),
-            right: (),
-            domain,
-        },
-        Some(operator) => NodeKind::Rational {
-            operator,
-            left: (),
-            right: (),
-            domain,
-        },
-    });
-    let target = match &*node {
-        NodeKind::RationalNegate(_, t)
-        | NodeKind::Divide { domain: t, .. }
-        | NodeKind::Rational { domain: t, .. } => t,
-        _ => unreachable!(),
+    let domain = ManuallyDrop::new(domain);
+    let kind = match op {
+        None => Operation::Negate,
+        Some(_) if integers => Operation::PromoteDivide,
+        Some(operator) => Operation::Binary(operator),
     };
     let mut stack = ManuallyDrop::new(Stack {
         left: input(integers),
@@ -154,22 +142,22 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) {
         left: stack.left,
         right: stack.right,
         meter: &stack.meter,
-        domain: target,
+        domain: &*domain,
         answer,
         reply,
     }));
-    let result = ManuallyDrop::new(apply(&node, &mut *stack));
+    let result = ManuallyDrop::new(apply(kind, &domain, &mut *stack));
     assert!(EXPECTED.get().is_none() && stack.remaining == 0);
     let agrees = match &*result {
         Ok(v) => reply == 0 && pair(v) == answer,
-        Err(Halt::Stop(Stop::Refused(Refusal::RationalOutOfDomain { target: t }))) => {
+        Err(Stop::Refused(Refusal::RationalOutOfDomain { target: t })) => {
             reply == 1
                 && coefficient(t.numerator().lower()) == Some(a)
                 && coefficient(t.numerator().upper()) == Some(b)
                 && coefficient(t.denominator().lower()) == Some(c)
                 && coefficient(t.denominator().upper()) == Some(d)
         }
-        Err(Halt::Stop(Stop::Undefined(Undefined::DivisionByZero))) => reply == 2,
+        Err(Stop::Undefined(Undefined::DivisionByZero)) => reply == 2,
         _ => false,
     };
     assert!(agrees);
@@ -177,26 +165,28 @@ fn check(op: Option<ArithmeticOperator>, integers: bool) {
     let zero = divides & (stack.right.0 == 0);
     kani::cover!(!zero & (reply == 0));
     kani::cover!(!zero & (reply == 1));
-    if divides {
-        kani::cover!(zero & (reply == 2));
-    }
+    zero & (reply == 2)
 }
 
 macro_rules! link {
-    ($name:ident,$op:expr,$integers:expr) => {
+    ($name:ident,$op:expr,$integers:expr $(,$zero:ident)?) => {
         #[trace("FSpec-FR-044-AC-10")]
         #[kani::proof]
+        // Only domain construction compares integers. The inline_compare
+        // proof in Exact covers every ordered pair of i128 endpoints.
+        #[kani::stub(filament_exact::Integer::compare_funded, filament_exact::Integer::inline_order)]
         #[kani::stub(filament_exact::evaluate_rational_arithmetic, observe)]
         fn $name() {
-            check($op, $integers);
+            let _zero_propagated = check($op, $integers);
+            $(let $zero = _zero_propagated; kani::cover!($zero);)?
         }
     };
 }
 link!(add, Some(ArithmeticOperator::Add), false);
 link!(subtract, Some(ArithmeticOperator::Subtract), false);
 link!(multiply, Some(ArithmeticOperator::Multiply), false);
-link!(divide, Some(ArithmeticOperator::Divide), false);
-link!(promote_divide, Some(ArithmeticOperator::Divide), true);
+link!(divide, Some(ArithmeticOperator::Divide), false, zero);
+link!(promote_divide, Some(ArithmeticOperator::Divide), true, zero);
 link!(negate, None, false);
 
 use super::super::{ordered_numbers, NativeFunding, OrderedKind};

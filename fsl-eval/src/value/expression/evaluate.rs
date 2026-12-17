@@ -4932,9 +4932,15 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 | ValueType::Reference(_)
                 | ValueType::Population(_) => return Err(invariant("numeric-value-expected")),
             },
-            kind @ (NodeKind::Divide { .. }
-            | NodeKind::Rational { .. }
-            | NodeKind::RationalNegate(..)) => Value::Rational(rational::apply(kind, self)?),
+            NodeKind::Divide { domain, .. } => {
+                Value::Rational(rational::apply(rational::Operation::PromoteDivide, domain, self)?)
+            }
+            NodeKind::Rational { operator, domain, .. } => {
+                Value::Rational(rational::apply(rational::Operation::Binary(*operator), domain, self)?)
+            }
+            NodeKind::RationalNegate(_, domain) => {
+                Value::Rational(rational::apply(rational::Operation::Negate, domain, self)?)
+            }
             NodeKind::Decimal {
                 operator, target, ..
             } => {
