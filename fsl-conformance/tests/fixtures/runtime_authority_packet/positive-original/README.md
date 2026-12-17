@@ -6,7 +6,7 @@
 
 `expected-observation.json` is the ORIGINAL-PROFILE-R6 oracle value (inputs independently authored; package byte-compared with the owner's and derived with owner-dumped doc-held nodes; counters owner-pinned) (`expected.value.r6.json` in `r6-correction/` of the off-repo packet, SHA256 `4a2d1c7863f78300b8151ee970864f64b40f1c7caed874330346da7729344be2`) with the specific changes documented below. It was authored off-repo without running the product and is never a system input.
 
-Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, currently 9,191,172 bytes with no trailing newline, SHA256 `b0d8c4947c4fdcab75f179de4bf6fa31af3ca8d1b71bd46d1c8b8d225c423c0a`; the R6 package of 9,189,759 bytes (SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`) plus the authored temporal interval retention and source-derived changes below) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
+Compared exactly against the oracle value: the package bytes (`payload.package_bytes`, currently 9,191,621 bytes with no trailing newline, SHA256 `bc58fdad4f7646c79a6a4c5c8f21cddf9c5f720c1f0458d6005ea631c7fbbd8f`; the R6 package of 9,189,759 bytes (SHA256 `4c27f59e2846ff8556db08d3c2b5640cb01de9bce174ea3e9a6a6a5460a5ffd2`) plus the authored temporal interval retention and source-derived changes below) and every non-counter field (association, progress, limits, owner, variant, first_unpaid and so on). The package bytes are carried inside `expected-observation.json`; no separate package file is stored.
 
 `expected-observation.json` is 10.8 MB because it carries the package inline. The largest previously tracked `fsl-conformance` file is about 94 KB, so there is no precedent for a fixture this size.
 
@@ -85,4 +85,4 @@ The narrow node's second path segment is the semantic_form `conversion`, not `co
 3. R7 to R14: read-storage and work derivations (see the table).
 4. QSL-4536: source-derived clause population rows and package-owner timed-root identity above; updated owner-observed work and read-storage pins.
 
-Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 b0d8c4947c4fdcab75f179de4bf6fa31af3ca8d1b71bd46d1c8b8d225c423c0a; `expected-observation.json` SHA256 f1d4dc02e96bf3bb7ef2608db3d0811e00752172a4acbdc8930b6aa148dcd21d.
+Current `fixture.json` SHA256 29ac03acc06bab940de20ce1b10491a70dfcd6050ae1110cad8a8e1b9112ca96; `progress.request.json` SHA256 2a974f354f48f7895e00e5c29828c2c50dbe5a277ac39f9fa102cd245ac6f27b; package SHA256 bc58fdad4f7646c79a6a4c5c8f21cddf9c5f720c1f0458d6005ea631c7fbbd8f; `expected-observation.json` SHA256 f1d4dc02e96bf3bb7ef2608db3d0811e00752172a4acbdc8930b6aa148dcd21d.
