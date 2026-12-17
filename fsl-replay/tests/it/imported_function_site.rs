@@ -230,7 +230,6 @@ fn an_imported_function_site_equals_the_standalone_library_site() {
 /// operand is an inline typed literal, under a library owner with a large
 /// unrelated function table. The zero-parameter caller has no captured
 /// inputs; a wrong-site selection still refuses against the same table.
-#[trace("FR-630-AC-13")]
 #[test]
 fn caller_funded_imported_inline_operand_uses_the_declaring_owner() {
     let unit = unit_source("test/units", INLINE_UNIT_BODY);

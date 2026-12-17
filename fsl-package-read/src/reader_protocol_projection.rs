@@ -1544,64 +1544,6 @@ fn fingerprint_projection_lookup<'a, E>(
     Ok(None)
 }
 
-#[implements("FR-630-AC-13")]
-fn prepare_projection_rows_native<'a>(
-    projections: &'a ExactProjections,
-    graph: &WireGraph,
-    native: &dyn native_index::NativeLookup,
-) -> Result<Vec<ProjectionRow<'a>>, crate::input_preparation::InputPreparationFailure> {
-    fn admitted<T>(
-        result: Result<T, TypeError>,
-        native: &dyn native_index::NativeLookup,
-    ) -> Result<T, crate::input_preparation::InputPreparationFailure> {
-        result.map_err(|_| {
-            native
-                .take_failure()
-                .expect("native projection index retains the original first failure")
-        })
-    }
-
-    let count = projections.len();
-    let mut rows: Vec<ProjectionRow<'a>> = Vec::new();
-    crate::reader_protocol_projection::native_index::reserve_native_rows(
-        &mut rows,
-        count,
-        native,
-    )
-    .map_err(|_| {
-        native
-            .take_failure()
-            .expect("native projection rows retain the first refusal")
-    })?;
-    for (id, projection) in projections.iter() {
-        let key = admitted(native.key(graph, id), native)?;
-        admitted(native.work(std::mem::size_of::<u64>()), native)?;
-        let fingerprint = crate::bare::population_key_fingerprint(&key);
-        let (mut low, mut high) = (0, rows.len());
-        while low < high {
-            admitted(native.work(1), native)?;
-            let middle = low + (high - low) / 2;
-            if rows[middle].fingerprint <= fingerprint {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        let position = low;
-        admitted(native.work(rows.len() - position), native)?;
-        rows.insert(
-            position,
-            ProjectionRow {
-                fingerprint,
-                key,
-                id,
-                projection,
-            },
-        );
-    }
-    Ok(rows)
-}
-
 /// Equality decisions admitted once under the caller's shared native allowance.
 #[cfg(not(feature = "test-support"))]
 pub(crate) type EqualityDecisions = BTreeMap<
@@ -1813,12 +1755,11 @@ impl<'wire> WireIndex<'wire> {
             Some(native) => native.entries(admitted, &graph)?,
             None => Vec::new(),
         };
-        let projection_rows = match (native, &projections) {
-            (Some(native), std::borrow::Cow::Borrowed(projections)) => Some(
-                prepare_projection_rows_native(projections, &graph, native)?,
-            ),
-            _ => None,
-        };
+        // Native projection rows are resolved on demand by TypeReader. Building
+        // this full table here would scan the graph once for every projection,
+        // even when the requested callable has no parameters or other typed
+        // operands that need a projection.
+        let projection_rows = None;
         if native.is_none() {
             for node in &admitted.resolved_graph().nodes {
                 if let Some(budget) = budget.as_mut() {
@@ -8448,7 +8389,6 @@ mod order_tests {
         index_with_projections(admitted, ExactProjections::default())
     }
 
-    #[trace("FR-630-AC-13")]
     #[test]
     fn caller_funded_imported_owner_uses_its_type_for_a_small_request() {
         let directory = crate::read::test_support::fspec_directory().unwrap();

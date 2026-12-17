@@ -194,7 +194,6 @@ fn native_lookup_miss_keeps_original_exact_boundary_and_observing_stop() {
     assert!(original.consumed().work >= 7 && original.consumed().work < required);
 }
 
-#[trace("FR-630-AC-13")]
 #[test]
 fn native_row_reservation_denial_precedes_vec_growth() {
     let mut rows = Vec::<u8>::new();

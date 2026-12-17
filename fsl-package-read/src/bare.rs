@@ -276,7 +276,6 @@ fn population_node_key_equal_with<E>(
 mod population_node_key_equality_tests {
     use super::*;
     use filament_exact::PathSegment;
-    use ix_trace_rs::trace;
 
     fn nested_key(depth: usize) -> NodeKey {
         let mut key =
@@ -287,7 +286,6 @@ mod population_node_key_equality_tests {
         key
     }
 
-    #[trace("FR-630-AC-13")]
     #[test]
     fn denied_caller_frame_reservation_stops_before_allocator() {
         let left = nested_key(4);
