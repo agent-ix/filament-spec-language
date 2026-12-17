@@ -79,7 +79,7 @@ a type that declares no such operation, and refuses as FR-304 states
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-305-AC-1 | A unit that binds the frame of an operation no clause or attempt names checks, and its checked relation holds that `FrameBinding` under the operation's `OperationKey` with `frame_nodes` `None`. | Test (TC-802) |
+| FR-305-AC-1 | A unit that binds the frame of an operation no clause or attempt names checks, and its checked relation holds that `FrameBinding` under the operation's `OperationKey` with the checked operation frame and anchor nodes. | Test (TC-802) |
 | FR-305-AC-2 | A unit that binds `attemptUpdate`'s frame and has a clause naming `attemptUpdate` checks, and the checked `FrameBinding`'s `frame_nodes` is `Some(FrameNodes { frame, anchor })` whose `frame` and `anchor` equal the `NodeKey`s of the `state`/`frame` and `state`/`operation_anchor` nodes of `attemptUpdate`'s `CheckedOperationFrame`. | Test (TC-802) |
 | FR-305-AC-3 | A frame binding keyed by `OperationKey { Sub, op }`, where `Sub` inherits `op` from `Base` without redeclaring it, refuses `missing_declaration`/`missing-name` naming the key; the same binding keyed by `OperationKey { Base, op }` checks. | Test (TC-803) |
 
