@@ -818,6 +818,76 @@ fn refinement_operation_contract_prove_options_match_on_source_and_package() {
         package.outcome.as_json(),
         "source and package prove routes produce the same document"
     );
+
+    let mut refused_source_request = source_request.clone();
+    refused_source_request["request"]["items"][0]["options"]["solver_limit"] = json!("10");
+    let mut refused_package_request = package_request.clone();
+    refused_package_request["request"]["items"][0]["options"]["solver_limit"] = json!("10");
+    let (refused_source, refused_source_calls) = run(
+        "prove-source-expanded-option-refusal.json",
+        &refused_source_request,
+    );
+    let (refused_package, refused_package_calls) = run(
+        "prove-package-expanded-option-refusal.json",
+        &refused_package_request,
+    );
+
+    for (route, result, calls) in [
+        ("source", &refused_source, &refused_source_calls),
+        ("package", &refused_package, &refused_package_calls),
+    ] {
+        let generated_second = &result.outcome.items()[1];
+        assert_eq!(
+            generated_second["request_index"],
+            1,
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            generated_second["request"]["options"]["solver_limit"],
+            "10",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(generated_second["category"], "refusal");
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["cause"],
+            "unknown-option",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["detail"]["option"],
+            "solver_limit",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["detail"]["pointer"],
+            "/request/items/0/options/solver_limit",
+            "expanded request_index 1 retains the original authored input pointer: {route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            result.outcome.items()[generated.len()]["record"]["result"],
+            "proved",
+            "the simple sibling remains dispatchable: {route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .expect("provider request recorder is available")
+                .as_slice(),
+            std::slice::from_ref(&expected_sibling_options),
+            "only the simple sibling reaches Kani: {route}"
+        );
+    }
+    assert_eq!(
+        refused_source.outcome.as_json(),
+        refused_package.outcome.as_json(),
+        "source and package option-refusal documents match"
+    );
 }
 
 /// A real initial mapping violation replays through the package's checked owner.
