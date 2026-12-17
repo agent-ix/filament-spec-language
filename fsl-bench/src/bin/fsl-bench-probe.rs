@@ -18,6 +18,8 @@
 //! fsl-bench-probe mc-marginal <axis> <small...> -- <large...>  # marginal bytes per state
 //! fsl-bench-probe package <emit|read|replay/request> <timed-model-count> # isolated package probe
 //! fsl-bench-probe timed-idle-tail <pieces> # one invariant flat-tail sample run
+//! fsl-bench-probe peak-rss prove
+//! fsl-bench-probe peak-rss <system> <case> <examples-root> <fsl-driver>
 //! ```
 //!
 //! `check` measures one input per process because peak RSS is process-wide
@@ -46,7 +48,7 @@ const VOLUME_SIZES: [usize; 6] = [100, 500, 1_000, 2_000, 3_000, 4_000];
 
 fn usage() -> ExitCode {
     eprintln!(
-        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
+        "usage: fsl-bench-probe parse | cst | check <chain|independent|self-recursive|text-cluster|deep-wide|deep-wide-chain> <N> | eval <N> | timed-idle-tail <pieces> | peak-rss prove | peak-rss <system> <case> <examples-root> <fsl-driver> | model <types> <depth> <members> | model-widening <normalize|assemble> <types> | mc <axis> <sizes...> | mc-engine-probe <safety|liveness> <objects> <values> | mc-marginal <axis> <sizes...> -- <sizes...> | package <emit|read|replay/request> <timed-model-count>"
     );
     ExitCode::from(2)
 }
@@ -822,6 +824,70 @@ fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     let parser = ParseSession::new();
     match arguments.first().map(String::as_str) {
+        Some("peak-rss") if arguments.get(1).map(String::as_str) == Some("prove") => {
+            let start = Instant::now();
+            let result = fsl_bench::prove::Case::new()
+                .and_then(|case| case.run().map(|elapsed| (case, elapsed)));
+            match result {
+                Ok((_case, elapsed)) => {
+                    match peak_rss_kib() {
+                        Some(kib) => {
+                            println!(
+                                "case=prove/source/certified wall_ms={:.3} peak_rss_kib={kib}",
+                                elapsed.as_secs_f64() * 1e3
+                            );
+                            ExitCode::SUCCESS
+                        }
+                        None => {
+                            eprintln!("case=prove/source/certified peak RSS is unavailable after {:.3} ms", start.elapsed().as_secs_f64() * 1e3);
+                            ExitCode::FAILURE
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("{error}");
+                    ExitCode::FAILURE
+                }
+            }
+        }
+        Some("peak-rss") => match (
+            arguments.get(1),
+            arguments.get(2),
+            arguments.get(3),
+            arguments.get(4),
+        ) {
+            (Some(system), Some(case), Some(root), Some(driver)) => {
+                let start = Instant::now();
+                match fsl_bench::external_examples::run(
+                    std::path::Path::new(root),
+                    std::path::Path::new(driver),
+                    system,
+                    case,
+                ) {
+                    Ok(elapsed) => match fsl_bench::external_examples::children_peak_rss_kib() {
+                        Some(kib) => {
+                            println!(
+                                "case={system}/{case} wall_ms={:.3} peak_rss_kib={kib}",
+                                elapsed.as_secs_f64() * 1e3
+                            );
+                            ExitCode::SUCCESS
+                        }
+                        None => {
+                            eprintln!(
+                                "case={system}/{case} peak RSS is unavailable after {:.3} ms",
+                                start.elapsed().as_secs_f64() * 1e3
+                            );
+                            ExitCode::FAILURE
+                        }
+                    },
+                    Err(error) => {
+                        eprintln!("{error}");
+                        ExitCode::FAILURE
+                    }
+                }
+            }
+            _ => usage(),
+        },
         Some("parse") => {
             probe_parse(&parser);
             ExitCode::SUCCESS

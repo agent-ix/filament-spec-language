@@ -23,7 +23,7 @@ no stored measurements or past results are comparison inputs.
 | Package emit/read and end-to-end replay request | `make bench-package` | `benches/package.rs` | `src/package.rs`, `src/world.rs` |
 | Counts, refusal boundaries, one-shot large inputs and peak RSS | `make bench-probe` | `src/bin/fsl-bench-probe.rs` | all of the above |
 
-`make bench` runs all thirteen criterion suites. Each target runs
+`make bench` runs all Criterion suites. Each target runs
 `cargo bench --locked -p fsl-bench --bench <axis>`, and criterion options go
 through `BENCH_ARGS`. Run benches with `-p fsl-bench`, never `--workspace`;
 other crates' dev-dependencies can enable `filament-exact/test-support` and make
@@ -108,6 +108,46 @@ request for replay; emit/read also print the 1→10→100 scaling exponent.
 axis. Parse-call counts are collected separately with the `counters` feature
 at the replay spine's parser boundary using a caller-owned counter, so timed
 Criterion replay does not include counter overhead.
+
+### End-to-end performance cases
+
+`make bench-performance_cases` runs named FSL commands from an explicitly
+provided, separately checked-out `filament-examples` tree. Pass both paths as
+Make arguments so the same examples checkout and the revision-specific FSL
+release driver can be used for both sides of an A/B run. This campaign excludes
+the JIT, per the QSL-4864 scope:
+
+```sh
+make bench-performance_cases \
+  BENCH_EXAMPLES_ROOT=/path/to/filament-examples \
+  BENCH_FSL_DRIVER=/path/to/fsl
+```
+
+The Criterion groups are `zone`, `exact_probability`, `analyze`, `prove`,
+`counterexample_replay`, and `examples`. The example-backed rows resolve
+commands and expected exit codes from `examples/<system>/example.toml` at
+runtime. `lock/analyze-served-weak-each` is explicitly documented as an
+analyze request that replays its counterexample before reporting; its timing
+covers the whole analyze request, including exploration and replay. The
+`examples/rover/safe-stop-in-time` row measures the rover tutorial request from
+FSL process start through the complete command result. The `prove/source/certified`
+row uses the public `fsl-command::prove` API and requires certification; it
+prepares its request and dependency documents before Criterion timing.
+
+For one-case wall time and child-process peak RSS, use a fresh probe process per
+case:
+
+```sh
+cargo run --release --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
+  peak-rss rover timed-zone-deadline-holds \
+  /path/to/filament-examples /path/to/fsl
+cargo run --release --locked -j 4 -p fsl-bench --bin fsl-bench-probe -- \
+  peak-rss prove
+```
+
+The probe reports the manifest case's expected outcome, elapsed milliseconds,
+and `RUSAGE_CHILDREN` peak RSS in KiB. A case the selected FSL driver cannot
+run returns an error; the A/B record must mark that revision unsupported.
 
 For a capped, one-input time and peak-RSS measurement, run the probe separately
 for each emission scale. Fixture setup is excluded from `wall_ms`; `peak_rss_kib`

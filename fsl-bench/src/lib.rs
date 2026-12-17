@@ -52,6 +52,7 @@ pub mod check;
 pub mod counters;
 pub mod deep_input;
 pub mod eval_checked;
+pub mod external_examples;
 pub mod format_idempotent;
 #[cfg(any(feature = "test-support", test))]
 pub mod grammar_generator;
@@ -68,6 +69,7 @@ pub mod prop;
 // protocol round-trip tests enable it through `test-support`.
 #[cfg(any(feature = "test-support", test))]
 pub mod protocol_source;
+pub mod prove;
 pub mod recursion;
 pub mod request_intake;
 pub mod rss;
