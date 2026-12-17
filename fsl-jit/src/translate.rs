@@ -1189,6 +1189,12 @@ impl<'a, 'm> Compiler<'a, 'm> {
             if !emitter.terminated && ty != result_ty {
                 let zero = emitter.builder.ins().iconst(types::I64, 0);
                 match (ty, result_ty) {
+                    (Ty::Int(..), Ty::Int(..)) => {
+                        // Integer ranges share the same register representation. The
+                        // checked body result already satisfies the declared result
+                        // type, so only its translator-side type tag needs updating.
+                        ty = result_ty;
+                    }
                     (Ty::Int(..), Ty::Opaque) => {
                         result = emitter.shim_call_typed(
                             body,

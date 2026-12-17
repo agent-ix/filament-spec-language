@@ -5,6 +5,7 @@
 use std::path::{Component, Path, PathBuf};
 #[cfg(feature = "test-support")]
 use std::sync::Arc;
+use std::time::Instant;
 
 use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
@@ -246,6 +247,33 @@ pub struct BackendReport {
     pub total_findings: u64,
 }
 
+/// Timing and compile-counter profile collected alongside a parity run.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct ParityProfile {
+    /// Interpreter preparation time summed over units.
+    pub reference_prepare_nanos: u128,
+    /// Interpreter first-call time summed over argument tuples.
+    pub reference_run_nanos: u128,
+    /// Supplied backends in the same order as the parity report.
+    pub backends: Vec<BackendProfile>,
+}
+
+/// Timing and compile counters for one supplied backend.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BackendProfile {
+    /// The supplied backend.
+    pub backend: ExecutionBackendChoice,
+    /// Preparation wall time summed over units.
+    pub prepare_nanos: u128,
+    /// First-call wall time summed over argument tuples. Repeat calls used
+    /// only for determinism checks are excluded.
+    pub run_nanos: u128,
+    /// Compile work units if every prepared unit exposed the counter.
+    pub compile_work_units: Option<u128>,
+    /// Generated code bytes if every prepared unit exposed the counter.
+    pub code_bytes: Option<u128>,
+}
+
 /// Why a selected corpus vector could not be built into a parity case.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum UnbuildableCause {
@@ -419,7 +447,45 @@ pub fn run_parity(
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
     let interpreter = Interpreter;
-    run_with_reference(&interpreter, backends, inputs, limits, cancel, None)
+    run_with_reference(&interpreter, backends, inputs, limits, cancel, None, None)
+}
+
+/// Run parity and collect summed preparation time, first-call time and
+/// backend compile counters alongside the ordinary report.
+///
+/// The profile does not change parity inputs, call ordering, findings or the
+/// returned verdict. Repeated calls used only for the determinism check are
+/// excluded from the run-time totals.
+pub fn run_parity_profiled(
+    backends: &[BackendEntry<'_>],
+    inputs: &ParityInputs,
+    limits: &ParityLimits,
+    cancel: &Cancel,
+) -> Result<(ParityReport, ParityProfile), ParityRefusal> {
+    let interpreter = Interpreter;
+    let mut profile = ParityProfile {
+        backends: backends
+            .iter()
+            .map(|(backend, _, _)| BackendProfile {
+                backend: *backend,
+                prepare_nanos: 0,
+                run_nanos: 0,
+                compile_work_units: Some(0),
+                code_bytes: Some(0),
+            })
+            .collect(),
+        ..ParityProfile::default()
+    };
+    let report = run_with_reference(
+        &interpreter,
+        backends,
+        inputs,
+        limits,
+        cancel,
+        None,
+        Some(&mut profile),
+    )?;
+    Ok((report, profile))
 }
 
 /// Test-only parity entry point that substitutes the reference evaluator.
@@ -431,7 +497,7 @@ pub fn run_parity_with_reference(
     limits: &ParityLimits,
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
-    run_with_reference(reference, backends, inputs, limits, cancel, None)
+    run_with_reference(reference, backends, inputs, limits, cancel, None, None)
 }
 
 #[implements("FR-563-AC-21")]
@@ -449,6 +515,7 @@ pub(crate) fn run_selected(
         limits,
         cancel,
         Some(selection),
+        None,
     )
 }
 
@@ -462,7 +529,15 @@ pub(crate) fn run_selected_with_reference(
     cancel: &Cancel,
     selection: &crate::qualification::ResolvedSelection,
 ) -> Result<ParityReport, ParityRefusal> {
-    run_with_reference(reference, backends, inputs, limits, cancel, Some(selection))
+    run_with_reference(
+        reference,
+        backends,
+        inputs,
+        limits,
+        cancel,
+        Some(selection),
+        None,
+    )
 }
 
 struct ParityFunction {
@@ -526,6 +601,7 @@ fn run_with_reference(
     limits: &ParityLimits,
     cancel: &Cancel,
     selection: Option<&crate::qualification::ResolvedSelection>,
+    mut profile: Option<&mut ParityProfile>,
 ) -> Result<ParityReport, ParityRefusal> {
     if backends.is_empty() {
         return Err(ParityRefusal::EmptyScope);
@@ -607,6 +683,7 @@ fn run_with_reference(
             limits,
             cancel,
             &mut reports,
+            profile.as_deref_mut(),
         )?;
     }
 
@@ -673,6 +750,7 @@ fn run_with_reference(
             limits,
             cancel,
             &mut reports,
+            profile.as_deref_mut(),
         )?;
         admitted = admitted.saturating_add(1);
     }
@@ -834,9 +912,11 @@ fn compare_unit(
     limits: &ParityLimits,
     cancel: &Cancel,
     reports: &mut [BackendReport],
+    mut profile: Option<&mut ParityProfile>,
 ) -> Result<(), ParityRefusal> {
     let package = unit.package.package();
     let selections = selected_entries(unit);
+    let reference_prepare_started = Instant::now();
     let reference_prepared =
         match reference.prepare_entries(package, &selections, &limits.prepare, cancel) {
             Ok(prepared) => prepared,
@@ -868,6 +948,11 @@ fn compare_unit(
                 return Ok(());
             }
         };
+    if let Some(profile) = profile.as_deref_mut() {
+        profile.reference_prepare_nanos = profile
+            .reference_prepare_nanos
+            .saturating_add(reference_prepare_started.elapsed().as_nanos());
+    }
     let call_limits = CallLimits {
         session: Default::default(),
     };
@@ -927,6 +1012,7 @@ fn compare_unit(
     for (slot, (choice, backend, coverage)) in backends.iter().enumerate() {
         check_cancel(cancel)?;
         let report = &mut reports[slot];
+        let prepare_started = Instant::now();
         let prepared = match backend.prepare_entries(package, &selections, &limits.prepare, cancel)
         {
             Ok(prepared) => prepared,
@@ -936,6 +1022,15 @@ fn compare_unit(
             Err(failure) => {
                 if cancel.cause().is_some() {
                     return Err(ParityRefusal::Cancelled);
+                }
+                if let Some(profile) = profile.as_deref_mut() {
+                    if let Some(backend_profile) = profile.backends.get_mut(slot) {
+                        backend_profile.prepare_nanos = backend_profile
+                            .prepare_nanos
+                            .saturating_add(prepare_started.elapsed().as_nanos());
+                        backend_profile.compile_work_units = None;
+                        backend_profile.code_bytes = None;
+                    }
                 }
                 let first = unit.functions.first();
                 let first_clause = unit.clauses.first();
@@ -964,6 +1059,24 @@ fn compare_unit(
                 continue;
             }
         };
+        if let Some(profile) = profile.as_deref_mut() {
+            if let Some(backend_profile) = profile.backends.get_mut(slot) {
+                backend_profile.prepare_nanos = backend_profile
+                    .prepare_nanos
+                    .saturating_add(prepare_started.elapsed().as_nanos());
+                if let Some(metrics) = prepared.prepare_metrics() {
+                    backend_profile.compile_work_units = backend_profile
+                        .compile_work_units
+                        .map(|value| value.saturating_add(u128::from(metrics.compile_work_units)));
+                    backend_profile.code_bytes = backend_profile
+                        .code_bytes
+                        .map(|value| value.saturating_add(u128::from(metrics.code_bytes)));
+                } else {
+                    backend_profile.compile_work_units = None;
+                    backend_profile.code_bytes = None;
+                }
+            }
+        }
         if cancel.cause().is_some() {
             return Err(ParityRefusal::Cancelled);
         }
@@ -1011,9 +1124,11 @@ fn compare_unit(
             limits,
             cancel,
             report,
+            slot,
             reference_faults: &reference_faults,
             call_limits: &call_limits,
             environment,
+            profile: profile.as_deref_mut(),
         })?;
         for (clause_index, clause) in unit.clauses.iter().enumerate() {
             let Some(name) = QualifiedName::unqualified(&clause.name).ok() else {
@@ -1047,6 +1162,7 @@ fn compare_unit(
                 continue;
             }
             check_cancel(cancel)?;
+            let expected_started = Instant::now();
             let expected = evaluate_clause(
                 reference_prepared.as_ref(),
                 &name,
@@ -1057,6 +1173,12 @@ fn compare_unit(
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.reference_run_nanos = profile
+                    .reference_run_nanos
+                    .saturating_add(expected_started.elapsed().as_nanos());
+            }
+            let first_started = Instant::now();
             let first = evaluate_clause(
                 prepared.as_ref(),
                 &name,
@@ -1066,6 +1188,13 @@ fn compare_unit(
             );
             if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
+            }
+            if let Some(profile) = profile.as_deref_mut() {
+                if let Some(backend_profile) = profile.backends.get_mut(slot) {
+                    backend_profile.run_nanos = backend_profile
+                        .run_nanos
+                        .saturating_add(first_started.elapsed().as_nanos());
+                }
             }
             let second = evaluate_clause(
                 prepared.as_ref(),
@@ -1148,6 +1277,8 @@ struct FunctionComparison<'a> {
     limits: &'a ParityLimits,
     cancel: &'a Cancel,
     report: &'a mut BackendReport,
+    slot: usize,
+    profile: Option<&'a mut ParityProfile>,
     reference_faults: &'a std::collections::BTreeMap<usize, (CallFailure, Vec<Value>)>,
     call_limits: &'a CallLimits,
     environment: &'a ObjectEnvironment,
@@ -1170,6 +1301,8 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
         limits,
         cancel,
         report,
+        slot,
+        mut profile,
         reference_faults,
         call_limits,
         environment,
@@ -1206,6 +1339,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             if unsupported {
                 continue;
             }
+            let expected_started = Instant::now();
             let expected = call(
                 reference_prepared,
                 &name,
@@ -1218,6 +1352,12 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
             }
+            if let Some(profile) = profile.as_deref_mut() {
+                profile.reference_run_nanos = profile
+                    .reference_run_nanos
+                    .saturating_add(expected_started.elapsed().as_nanos());
+            }
+            let first_started = Instant::now();
             let first = call(
                 prepared,
                 &name,
@@ -1229,6 +1369,13 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             );
             if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
                 return Err(ParityRefusal::Cancelled);
+            }
+            if let Some(profile) = profile.as_deref_mut() {
+                if let Some(backend_profile) = profile.backends.get_mut(slot) {
+                    backend_profile.run_nanos = backend_profile
+                        .run_nanos
+                        .saturating_add(first_started.elapsed().as_nanos());
+                }
             }
             let second = call(
                 prepared,
@@ -2622,6 +2769,7 @@ mod generator_tests {
                 &ParityLimits::default(),
                 &Cancel::new(),
                 &mut reports,
+                None,
             )
             .expect("parity comparison completes");
             assert_eq!(reports[0].compared, 1);

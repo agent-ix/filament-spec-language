@@ -86,6 +86,8 @@ pub struct PreparedJit<'p> {
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     ops: Vec<Op>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
+    compile_work_units: u64,
+    code_bytes: u64,
     // Declared last: it is dropped last, after nothing can call an entry.
     _machine: Option<Machine>,
 }
@@ -152,6 +154,8 @@ fn refused_prepared<'p>(
         compiled_clauses: BTreeMap::new(),
         ops: Vec::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
+        compile_work_units: 0,
+        code_bytes: 0,
         _machine: None,
     }
 }
@@ -341,6 +345,8 @@ impl Jit {
             compiled_clauses,
             ops,
             unsupported,
+            compile_work_units: meter.compile_work_units(),
+            code_bytes: meter.code_bytes(),
             _machine: Some(machine),
         })
     }
@@ -423,6 +429,13 @@ fn frame_occurrences(arguments: &[Value]) -> Integer {
 impl PreparedEntries for PreparedJit<'_> {
     fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)] {
         &self.unsupported
+    }
+
+    fn prepare_metrics(&self) -> Option<fsl_eval::execution::PrepareMetrics> {
+        Some(fsl_eval::execution::PrepareMetrics {
+            compile_work_units: self.compile_work_units,
+            code_bytes: self.code_bytes,
+        })
     }
 
     #[implements("NFR-130-AC-4", "NFR-130-AC-5")]
@@ -538,6 +551,18 @@ impl PreparedEntries for PreparedJit<'_> {
 }
 
 impl<'p> PreparedJit<'p> {
+    /// The compile work units charged while preparing this value.
+    #[must_use]
+    pub const fn compile_work_units(&self) -> u64 {
+        self.compile_work_units
+    }
+
+    /// The generated code bytes charged while preparing this value.
+    #[must_use]
+    pub const fn code_bytes(&self) -> u64 {
+        self.code_bytes
+    }
+
     /// The callable entry of the translated function `name`, borrowed from
     /// this value: the code it enters is freed when the value drops.
     #[must_use]

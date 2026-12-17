@@ -814,8 +814,8 @@ arch-lint: arch-lint-api-surface-fsl arch-lint-qualified-core arch-lint-trusted-
 # Not part of `ci:`
 # -- timing is not a pass/fail gate.
 BENCH_ARGS ?=
-BENCH_AXES := parser checker cst model evaluator evaluator_kernel text_cluster mc frame_candidates reach key en4 package performance_cases
-BENCH_GENERIC_AXES := $(filter-out evaluator_kernel package performance_cases,$(BENCH_AXES))
+BENCH_AXES := parser checker cst model evaluator evaluator_kernel evaluator_jit text_cluster mc frame_candidates reach key en4 package performance_cases
+BENCH_GENERIC_AXES := $(filter-out evaluator_kernel evaluator_jit package performance_cases,$(BENCH_AXES))
 BENCH_PACKAGE_FILTER := $(filter package/emit package/read replay/request,$(BENCH_ARGS))
 BENCH_PACKAGE_A_BENCH_TARGET ?= target/package-a-bench
 BENCH_PACKAGE_B_BENCH_TARGET ?= target/package-b-bench
@@ -830,7 +830,7 @@ else
 BENCH_PACKAGE_REPORT := report-axis $(BENCH_PACKAGE_FILTER)
 endif
 
-.PHONY: bench bench-probe bench-package-ab $(addprefix bench-,$(BENCH_AXES))
+.PHONY: bench bench-probe bench-package-ab bench-jit-parity $(addprefix bench-,$(BENCH_AXES))
 
 bench: $(addprefix bench-,$(BENCH_AXES))
 
@@ -856,6 +856,14 @@ bench-evaluator_kernel:
 	cargo run --locked -p fsl-bench --bin fsl-bench-kernel-report -- start
 	cargo bench --locked -p fsl-bench --bench evaluator_kernel -- $(BENCH_ARGS)
 	cargo run --locked -p fsl-bench --bin fsl-bench-kernel-report -- report -- $(BENCH_ARGS)
+
+bench-evaluator_jit:
+	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-jit-report -- start
+	cargo bench --locked -j 4 -p fsl-bench --bench evaluator_jit -- $(BENCH_ARGS)
+	cargo run --locked -j 4 -p fsl-bench --bin fsl-bench-jit-report -- report
+
+bench-jit-parity:
+	cargo run --release --locked -j 4 -p fsl-bench --features jit-parity --bin fsl-bench-jit-parity
 
 # One process per `check`/`eval` size: peak RSS is process-wide.
 BENCH_PROBE := cargo run --locked --release -q -p fsl-bench --bin fsl-bench-probe --

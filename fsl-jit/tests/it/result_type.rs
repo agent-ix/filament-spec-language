@@ -24,6 +24,24 @@ fn body_range_inside_declared_result_range_prepares() {
     }
 }
 
+#[trace("FR-560-AC-2")]
+#[test]
+fn integer_register_result_can_widen_to_declared_range() {
+    let package = package_of(
+        "function constant using v(n: Int[0, 9]): Int[-9, 9] pure { 1 }\n\
+         function through using v(n: Int[0, 9]): Int[-9, 9] pure { constant(n) }\n",
+    );
+    let prepared = prepare(&package, &["constant", "through"]);
+    assert!(unsupported_names(&prepared).is_empty());
+    for n in [0, 3, 9] {
+        let arguments = [int(n)];
+        let expected = interpreted(&package, "through", &arguments, UNLIMITED);
+        let actual = jitted(&prepared, "through", &arguments, UNLIMITED);
+        assert_eq!(actual.result, expected.result, "through({n})");
+        assert_eq!(actual.charges, expected.charges, "through({n})");
+    }
+}
+
 const CALLEE: &str = "function add using v(a: Int[0, 100], b: Int[0, 100]): Integer pure { a + b }\n\
                       function twice using v(a: Int[0, 9]): Integer pure { add(a, a) + add(a, 1) }\n";
 

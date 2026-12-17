@@ -14,6 +14,7 @@ no stored measurements or past results are comparison inputs.
 | Model layer on an N-type `DomainPackage` built through FR-154 intake | `make bench-model` | `benches/model.rs` | `src/model.rs` |
 | Evaluator cost per call frame | `make bench-evaluator` | `benches/evaluator.rs` | `src/check.rs` |
 | Evaluator kernels against plain Rust | `make bench-evaluator_kernel` | `benches/evaluator_kernel.rs` | `src/kernel.rs` |
+| Evaluator kernels against the JIT | `make bench-evaluator_jit` | `benches/evaluator_jit.rs` | `src/kernel.rs`, `fsl-jit` |
 | Checker: Text-reachable recursive cluster | `make bench-text_cluster` | `benches/text_cluster.rs` | `src/text_cluster.rs` |
 | Model check: `mc/state_graph` (plain and symmetric), `mc/safety` (invariant and deadlock), `mc/liveness`, `mc/frame_candidates`, `mc/observation` | `make bench-mc` | `benches/mc.rs` | `src/mc.rs`, `src/world.rs` |
 | Direct assignments: `mc/frame_candidates/assignments` (swap and step, solved and enumerated) | `make bench-frame_candidates` | `benches/frame_candidates.rs` | `src/mc/frame_candidates.rs` |
@@ -88,6 +89,55 @@ Each input is built through the layers' public API. A change behind that API
 needs no benchmark change; an API change requires updating its generator. Each
 generator has a smallest-size test so invalid inputs fail in `make ci` before
 benchmark time.
+
+The JIT suite uses the same `KernelCase` packages and sizes as
+`evaluator/kernel`. It verifies interpreter and supported JIT results against
+the plain-Rust reference before measuring. Preparation, interpreter calls and
+supported JIT calls are separate Criterion rows. The report includes the
+prepared code-byte counter and computes the call count where preparation cost
+is recovered from the per-call saving over the interpreter. A kernel that the
+current JIT reports unsupported is recorded as unsupported and has no JIT
+timing or break-even value. This suite measures those kernel shapes only; it
+does not stand in for the 10,000-unit FR-295 parity population or the CG-2
+cross-target measurements.
+
+`make bench-jit-parity` runs the default-seed FR-295 10,000-unit parity
+population against the interpreter and JIT. It prints summed preparation
+wall time, run time per compared call, generated code bytes, compile work
+units, parity totals, the break-even call count and the current host target.
+Break-even compares the added JIT preparation time with the per-call saving
+over the interpreter. The profile excludes repeated calls that the parity
+runner performs only to check determinism. It records wall time around backend
+preparation and function calls; it does not split a call into generated-code,
+shim, metering and entry components.
+
+#### QSL-1943 / ADR-035 CG-2 measurements
+
+Measurements below are from Titan, x86_64 Linux. The parity runner used seed
+`5860111297542706225` and completed 10,000 units with 1,263 discarded,
+194,420 compared calls, no findings and no unsupported entries.
+
+| Workload | JIT preparation | Interpreter preparation | JIT run | Interpreter run | JIT code bytes | Compile work units | Break-even calls |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| FR-295, 10,000 units | 6,526.604 ms | 2.053 ms | 199.756 ms | 365.255 ms | 10,730,750 | 363,790 | 7,664,719 |
+| `sum`, size 5 | 337.797 µs | 5.314 µs/call | 7.629 µs/call | 1,233 | — | 146 |
+| `sum`, size 10 | 333.937 µs | 10.140 µs/call | 13.978 µs/call | 1,233 | — | 88 |
+
+The parity result puts CG-3 condition 3 in the reopened state: summed JIT
+preparation and run time is 6,726.360 ms, versus 365.255 ms for interpreter
+calls. Break-even is a workload estimate, not a claim that this 10,000-unit
+run recovered its preparation cost.
+
+| Target | Clean `fsl-jit` build | Executable-memory unsafe sites | Result |
+| --- | ---: | ---: | --- |
+| x86_64 Linux | 1,104.24 s | 4 | Measured on Titan with an empty target directory |
+| aarch64 Linux | — | — | No aarch64 Linux host is configured |
+| aarch64 macOS | — | — | No Apple Silicon macOS host is configured |
+
+Titan denies access to hardware performance counters, so the profile does not
+separate generated-code execution, kernel shims, metering and entry overhead.
+Those target builds and component measurements remain outstanding; the x86_64
+results alone do not close CG-2.
 
 ### Package emit and read (NFR-141)
 

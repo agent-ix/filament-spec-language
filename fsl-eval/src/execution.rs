@@ -408,6 +408,12 @@ pub trait PreparedEntries {
     /// each with its cause.
     fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)];
 
+    /// Compile counters when this backend exposes them.
+    #[must_use]
+    fn prepare_metrics(&self) -> Option<PrepareMetrics> {
+        None
+    }
+
     /// Call the function `entry` with the contract of
     /// [`CheckedPackageEvaluation::call_supplied`] under the caller's existing
     /// supplied-value `run`, metered by the request's original `meter`
@@ -446,6 +452,15 @@ pub trait PreparedEntries {
         meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
+}
+
+/// Compile counters retained by a prepared execution backend.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct PrepareMetrics {
+    /// Compile work units charged during preparation.
+    pub compile_work_units: u64,
+    /// Generated code bytes charged during preparation.
+    pub code_bytes: u64,
 }
 
 /// An execution backend (ADR-029 EB-1).
@@ -567,6 +582,18 @@ impl<'a> PrepareMeter<'a> {
             work: 0,
             bytes: 0,
         }
+    }
+
+    /// The number of compile work units charged so far.
+    #[must_use]
+    pub const fn compile_work_units(&self) -> u64 {
+        self.work
+    }
+
+    /// The generated code bytes charged so far.
+    #[must_use]
+    pub const fn code_bytes(&self) -> u64 {
+        self.bytes
     }
 
     /// Charge one compile work unit.
