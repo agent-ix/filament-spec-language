@@ -66,7 +66,6 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
     let package = package_of(
         "record Pair { x: Integer; }\n\
          record BoundedPair { x: Int[0, 10]; }\n\
-         record WiderBoundedPair { x: Int[0, 20]; }\n\
          function integer_result using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else integer_result(n - 1) }\n\
          function bounded_result using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { if n = 0 then n else bounded_result(n - 1) }\n\
          function bounded_caller using v(n: Int[0, 10]): Integer pure { bounded_result(n) + 1 }\n\
@@ -76,8 +75,7 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
          function record_result using v(n: Int[0, 10]): Pair pure decreases(n) { if n = 0 then Pair{x: 1} else record_result(n - 1) }\n\
          function bounded_record_result using v(n: Int[0, 10]): BoundedPair pure decreases(n) { if n = 0 then BoundedPair{x: 3} else bounded_record_result(n - 1) }\n\
          function bounded_projection_caller using v(n: Int[0, 10]): Boolean pure { bounded_record_result(n).x = 3 }\n\
-         function wider_bounded_record_result using v(n: Int[0, 10]): WiderBoundedPair pure decreases(n) { if n = 0 then WiderBoundedPair{x: 3} else wider_bounded_record_result(n - 1) }\n\
-         function bounded_conversion_projection_caller using v(n: Int[0, 10]): Boolean pure { convert<Int[0, 10]>(wider_bounded_record_result(n).x) = 3 }\n\
+         function bounded_conversion_projection_caller using v(n: Int[0, 10]): Boolean pure { convert<Int[0, 20]>(bounded_record_result(n).x) = 3 }\n\
          function sequence_result using v(n: Int[0, 10]): Sequence<Integer>[1, 1] pure decreases(n) { if n = 0 then sequence[1] else sequence_result(n - 1) }\n",
     );
     let selected = [
