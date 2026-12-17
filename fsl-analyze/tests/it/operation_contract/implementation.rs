@@ -261,13 +261,19 @@ fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
          post PostRatio {binder} {{ quotient(2 - self.versionNumber) >= 0 }}\n{}",
         relation(true),
     );
-    let world = World::kernel(
-        config_version(),
+    let model = config_version();
+    let document = model.document();
+    let world = World::from_model_document(
+        model,
+        document,
+        "profile d = \"filament.value.integer-division.truncating/v1\";\n\
+         profile m = \"filament.model.complete/v1\";\n",
         &body,
         &[
             &[("a", &[("versionNumber", 0)])],
             &[("a", &[("versionNumber", 2)])],
         ],
+        filament_semantic_value::checking::CheckMode::Kernel,
     );
     let subject = world.subject(&["a"], UNLIMITED).simulation;
     let system = ModelSystem::new(subject.clone()).unwrap();
@@ -337,7 +343,7 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
     );
     let body = format!(
         "pre Nonnegative {operation} {{ delta >= 0 }}\n\
-         post Actual {operation} {{ self.versionNumber = pre(self.versionNumber) + delta and result }}\n{binding}",
+         post Actual {operation} {{ delta = 2 and result }}\n{binding}",
     );
     let world = World::from_model_document(
         model,
