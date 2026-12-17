@@ -1591,7 +1591,17 @@ fn prepare_projection_rows_native<'a>(
     graph: &WireGraph,
     native: &dyn native_index::NativeLookup,
 ) -> Result<Vec<ProjectionRow<'a>>, crate::input_preparation::InputPreparationFailure> {
-    use crate::input_preparation::InputPreparationFailure;
+    fn admitted<T>(
+        result: Result<T, TypeError>,
+        native: &dyn native_index::NativeLookup,
+    ) -> Result<T, crate::input_preparation::InputPreparationFailure> {
+        result.map_err(|_| {
+            native
+                .take_failure()
+                .expect("native projection index retains the original first failure")
+        })
+    }
+
     let count = projections.len();
     let bytes = count
         .checked_mul(std::mem::size_of::<ProjectionRow<'_>>())
@@ -1601,28 +1611,24 @@ fn prepare_projection_rows_native<'a>(
                 .take_failure()
                 .expect("native size overflow retains its stop")
         })?;
-    let admitted = |result: Result<(), TypeError>| {
-        result.map_err(|_| {
-            native
-                .take_failure()
-                .expect("native projection index retains the original first failure")
-        })
-    };
-    admitted(native.storage(1, bytes))?;
+    admitted(native.storage(1, bytes), native)?;
     let mut rows = Vec::new();
-    admitted(native.allocation(rows.try_reserve_exact(count)))?;
-    admitted(native.work(count))?;
+    admitted(native.allocation(rows.try_reserve_exact(count)), native)?;
+    admitted(native.work(count), native)?;
     for (id, projection) in projections.iter() {
-        let key = admitted(native.key(graph, id))?;
-        let (position, found) = projection_row_position(
-            &rows,
-            &key,
-            id,
-            |left, right| native.compare_keys(left, right),
-            |left, right| native.compare_ids(left, right),
+        let key = admitted(native.key(graph, id), native)?;
+        let (position, found) = admitted(
+            projection_row_position(
+                &rows,
+                &key,
+                id,
+                |left, right| native.compare_keys(left, right),
+                |left, right| native.compare_ids(left, right),
+            ),
+            native,
         )?;
         let position = position + usize::from(found);
-        admitted(native.work(rows.len() - position))?;
+        admitted(native.work(rows.len() - position), native)?;
         rows.insert(position, (key, id, projection));
     }
     Ok(rows)
