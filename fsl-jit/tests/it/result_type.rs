@@ -176,3 +176,28 @@ fn both_conditional_arms_can_suspend_recursive_calls() {
         }
     }
 }
+
+#[trace("FR-1056-AC-1")]
+#[test]
+fn suspending_conditional_result_feeds_an_enclosing_expression() {
+    let package = package_of(
+        "function nested_conditional using v(n: Int[0, 10], flip: Int[0, 1]): Integer pure decreases(n) { (if n = 0 then 0 else if flip = 0 then nested_conditional(n - 1, flip) + 1 else nested_conditional(n - 1, flip) + 2) + 5 }",
+    );
+    let prepared = prepare(&package, &["nested_conditional"]);
+    assert!(unsupported_names(&prepared).is_empty());
+    for depth in [0, 3, 9] {
+        for flip in [0, 1] {
+            let arguments = [int(depth), int(flip)];
+            let expected = interpreted(&package, "nested_conditional", &arguments, UNLIMITED);
+            let actual = jitted(&prepared, "nested_conditional", &arguments, UNLIMITED);
+            assert_eq!(
+                actual.result, expected.result,
+                "nested_conditional({depth}, {flip})"
+            );
+            assert_eq!(
+                actual.charges, expected.charges,
+                "nested_conditional({depth}, {flip}) charges"
+            );
+        }
+    }
+}

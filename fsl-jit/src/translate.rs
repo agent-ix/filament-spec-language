@@ -2481,13 +2481,18 @@ impl Emitter<'_, '_, '_> {
                 continue;
             }
             let mut saved_children = saved_by_frame[index].clone();
-            for skipped_index in index + 1..parent_frames.len() {
-                if active_branch_nodes.contains(&parent_frames[skipped_index].node) {
+            let next_child = parent_frames.get(index + 1).map(|next| next.node);
+            let resumes_skipped_arm =
+                next_child.is_some_and(|next| active_branch_nodes.contains(&next));
+            if resumes_skipped_arm {
+                for skipped_index in index + 1..parent_frames.len() {
+                    if !active_branch_nodes.contains(&parent_frames[skipped_index].node) {
+                        break;
+                    }
                     saved_children.extend(saved_by_frame[skipped_index].iter().copied());
                 }
             }
-            let next_child = parent_frames.get(index + 1).map(|next| next.node);
-            let child = if next_child.is_some_and(|next| active_branch_nodes.contains(&next)) {
+            let child = if resumes_skipped_arm {
                 node.id()
             } else {
                 next_child.unwrap_or_else(|| node.id())
@@ -2692,13 +2697,18 @@ impl Emitter<'_, '_, '_> {
                 continue;
             }
             let mut saved_children = saved_by_frame[index].clone();
-            for skipped_index in index + 1..parent_frames.len() {
-                if active_branch_nodes.contains(&parent_frames[skipped_index].node) {
+            let next_child = parent_frames.get(index + 1).map(|next| next.node);
+            let resumes_skipped_arm =
+                next_child.is_some_and(|next| active_branch_nodes.contains(&next));
+            if resumes_skipped_arm {
+                for skipped_index in index + 1..parent_frames.len() {
+                    if !active_branch_nodes.contains(&parent_frames[skipped_index].node) {
+                        break;
+                    }
                     saved_children.extend(saved_by_frame[skipped_index].iter().copied());
                 }
             }
-            let next_child = parent_frames.get(index + 1).map(|next| next.node);
-            let child = if next_child.is_some_and(|next| active_branch_nodes.contains(&next)) {
+            let child = if resumes_skipped_arm {
                 node.id()
             } else {
                 next_child.unwrap_or_else(|| node.id())
