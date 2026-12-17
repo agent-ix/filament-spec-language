@@ -213,7 +213,6 @@ impl<A> super::TerminalStorage<A> {
     #[implements(
         "FR-289-AC-12",
         "FR-1052-AC-4",
-        "FSpec-FR-331-AC-87",
         "FSpec-FR-331-AC-91"
     )]
     #[allow(
@@ -278,7 +277,7 @@ mod linked_basis_tests {
             BackendId::new("verus"),
             ProofBasis::Linked {
                 basis: Box::new(ProofBasis::Exhaustive),
-                scope: Vec::new(),
+                scope: std::sync::Arc::new(serde_json::Value::Array(Vec::new())),
             },
         );
         assert!(matches!(result, Err(PluginResultRefusal::CoreOnlyBasis)));

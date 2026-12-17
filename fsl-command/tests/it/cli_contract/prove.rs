@@ -147,8 +147,18 @@ impl fsl_analyze::provider::ExternalProvider for OptionsRecorder {
     }
 }
 
+#[derive(Clone, Copy, Debug)]
+enum KaniRange {
+    Checked,
+    WrongLocus,
+    WrongBound,
+    Extra,
+}
+
 #[derive(Debug)]
-struct FullKaniStage;
+struct FullKaniStage {
+    range: KaniRange,
+}
 
 impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
     fn settle(
@@ -157,10 +167,32 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
         _cancel: &Cancel,
         _output: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<Value, fsl_replay::ToolFailure> {
+        let graph = fsl_replay::WireGraph::read_package_bytes(request.package().bytes()).unwrap();
         let results = request
             .items()
             .iter()
-            .map(|item| {
+            .zip(request.targets())
+            .map(|(item, target)| {
+                let fsl_analyze::provider::ProviderTarget::Value(target) = target else {
+                    panic!("the Kani fixture selects a scalar value target");
+                };
+                let claim = || json!({"node": graph.wire_value(item.occurrence().node()).unwrap(),
+                           "occurrence": {"role": item.occurrence().origin().role().as_str(),
+                                          "ordinal": item.occurrence().origin().ordinal()}});
+                let parameter = || {
+                    json!({"node": graph.wire_value(&target.parameters()[0].node()).unwrap(),
+                           "occurrence": {"role": "expression", "ordinal": 0}})
+                };
+                let range = |locus: Value, upper: &str| {
+                    json!({"kind":"effective-range", "locus":locus, "lower":"0", "upper":upper})
+                };
+                let mut scope = match self.range {
+                    KaniRange::Checked => vec![range(parameter(), "3")],
+                    KaniRange::WrongLocus => vec![range(claim(), "3")],
+                    KaniRange::WrongBound => vec![range(parameter(), "4")],
+                    KaniRange::Extra => vec![range(parameter(), "3"), range(claim(), "3")],
+                };
+                scope.sort_by_cached_key(|entry| entry["locus"].to_string());
                 json!({
                     "request_index": item.index().get(),
                     "backend": "kani",
@@ -168,10 +200,7 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
                     "result": "proved",
                     "basis": {"type":"bounded-proof", "checks":17},
                     "certification": "uncertified",
-                    "scope": [
-                        {"kind":"effective-range", "locus":{"node":{"package":"pkg", "path":["0"]}}, "lower":"0", "upper":"3"},
-                        {"kind":"authored-precondition", "locus":{"node":{"package":"pkg", "path":["1"]}}}
-                    ]
+                    "scope": scope
                 })
             })
             .collect::<Vec<_>>();
@@ -221,12 +250,9 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullVerusStage {
                     "kind": "operation-contract",
                     "result": "proved",
                     "basis": {"type":"verus", "function":["Queue", "Counter", "inc"],
-                        "tool":{"name":"verus", "version":"0.2026.12.17", "options":["--rlimit", "400"]}},
+                        "tool":{"name":"verus", "version":"0.2026.12.17", "options":["--rlimit", "400", "--rlimit", "400"]}},
                     "certification": "uncertified",
-                    "scope": [
-                        {"kind":"effective-range", "locus":{"node":{"package":"pkg", "path":["0"]}}, "lower":"0", "upper":"2"},
-                        {"kind":"authored-precondition", "locus":{"node":{"package":"pkg", "path":["1"]}}}
-                    ]
+                    "scope": []
                 })
             })
             .collect::<Vec<_>>();
@@ -278,7 +304,9 @@ fn linked_verus_backend(proved: bool) -> fsl_analyze::analyze::Engine {
 }
 
 fn linked_kani_backend() -> fsl_analyze::analyze::Engine {
-    linked_kani_backend_with(Box::new(FullKaniStage))
+    linked_kani_backend_with(Box::new(FullKaniStage {
+        range: KaniRange::Checked,
+    }))
 }
 
 fn linked_kani_backend_with(
@@ -371,7 +399,6 @@ impl fsl_analyze::analyze::LinkedResultProvider for RefutedKaniStage {
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-95", "FSpec-FR-331-AC-96")]
 fn prove_linked_kani_complete_entries_survive_source_and_package() {
     let (case, _) = prepare_source_case();
     let compile = json!({"format":"native-compile/1","request":{
@@ -415,8 +442,45 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
         assert_eq!(item["record"]["certification"], "uncertified");
         assert_eq!(item["record"]["scope"][0]["lower"], "0");
         assert_eq!(item["record"]["scope"][0]["upper"], "3");
-        assert_eq!(item["record"]["scope"][1]["kind"], "authored-precondition");
+        assert_eq!(item["record"]["scope"].as_array().unwrap().len(), 1);
         assert_eq!(item["accounting"]["tool"]["version"], "0.67.0");
+
+        for range in [
+            KaniRange::WrongLocus,
+            KaniRange::WrongBound,
+            KaniRange::Extra,
+        ] {
+            let wrong = command::prove_with_providers_and_limits(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::prove(),
+                &crate::negotiation::Fr290,
+                vec![linked_kani_backend_with(Box::new(FullKaniStage { range }))],
+                &ProviderOptions {
+                    engine_set: fsl_analyze::provider::EngineSet::Empty,
+                    ..ProviderOptions::default()
+                },
+                &Cancel::new(),
+            )
+            .unwrap();
+            let wrong_item = &wrong.outcome.items()[0];
+            assert_eq!(
+                wrong_item["result"], "failed",
+                "{route} {range:?}: {wrong_item}"
+            );
+            assert!(
+                wrong.outcome.diagnostics().iter().any(|diagnostic| {
+                    diagnostic["code"] == "invalid_result"
+                        && diagnostic["cause"] == "invalid-value"
+                        && diagnostic.to_string().contains(match range {
+                            KaniRange::Extra => "/scope/",
+                            _ => "/scope/0",
+                        })
+                }),
+                "{route} {range:?}: {:?}",
+                wrong.outcome.diagnostics()
+            );
+        }
 
         request["request"]["require_certified"] = json!(true);
         let guarded_path = case.json(&format!("linked-kani-{route}-guarded.json"), &request);
@@ -456,12 +520,7 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
 }
 
 #[test]
-#[trace(
-    "FSpec-FR-331-AC-91",
-    "FSpec-FR-331-AC-92",
-    "FSpec-FR-331-AC-95",
-    "FSpec-FR-331-AC-96"
-)]
+#[trace("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-92")]
 fn prove_linked_verus_complete_entries_survive_source_and_package() {
     let (case, _) = prepare_source_case();
     let source = format!(
@@ -495,9 +554,9 @@ fn prove_linked_verus_complete_entries_survive_source_and_package() {
             "universes":[{"authority":"contracts","identity":"queue-start"}]
         });
         let path = case.json(&format!("linked-verus-{route}.json"), &request);
-        let prove = |proved| {
+        let prove = |path: &std::path::Path, proved| {
             command::prove_with_providers_and_limits(
-                &path,
+                path,
                 RunLimits::default(),
                 &CommandLimits::prove(),
                 &crate::negotiation::Fr290,
@@ -509,22 +568,42 @@ fn prove_linked_verus_complete_entries_survive_source_and_package() {
                 &Cancel::new(),
             )
         };
-        let result =
-            prove(true).unwrap_or_else(|error| panic!("{route} complete Verus result: {error:?}"));
+        let result = prove(&path, true)
+            .unwrap_or_else(|error| panic!("{route} complete Verus result: {error:?}"));
         let item = &result.outcome.as_json()["items"][0];
         assert_eq!(item["result"], "proved", "{route}: {item}");
-        assert_eq!(item["record"]["basis"]["type"], "verus");
         assert_eq!(
-            item["record"]["basis"]["function"],
-            json!(["Queue", "Counter", "inc"])
+            item["record"]["basis"],
+            json!({"type":"verus", "function":["Queue", "Counter", "inc"],
+                "tool":{"name":"verus", "version":"0.2026.12.17",
+                        "options":["--rlimit", "400", "--rlimit", "400"]}})
         );
         assert_eq!(item["record"]["certification"], "uncertified");
-        assert_eq!(item["record"]["scope"][0]["lower"], "0");
-        assert_eq!(item["record"]["scope"][0]["upper"], "2");
-        assert_eq!(item["record"]["scope"][1]["kind"], "authored-precondition");
+        assert_eq!(item["record"]["scope"], json!([]));
         assert_eq!(item["accounting"]["tool"]["version"], "0.2026.12.17");
-        let result =
-            prove(false).unwrap_or_else(|error| panic!("{route} unproved Verus result: {error:?}"));
+        request["request"]["require_certified"] = json!(true);
+        let guarded_path = case.json(&format!("linked-verus-{route}-guarded.json"), &request);
+        let guarded = prove(&guarded_path, true).unwrap();
+        let guarded_item = &guarded.outcome.items()[0];
+        assert_eq!(
+            guarded_item["record"]["cause"]["kind"],
+            "proof-not-certified"
+        );
+        assert_eq!(
+            guarded_item["record"]["cause"]["basis"],
+            item["record"]["basis"]
+        );
+        assert_eq!(
+            guarded_item["record"]["cause"]["certification"],
+            "uncertified"
+        );
+        assert_eq!(guarded_item["record"]["scope"], item["record"]["scope"]);
+        assert_eq!(
+            guarded_item["accounting"]["tool"]["version"],
+            "0.2026.12.17"
+        );
+        let result = prove(&path, false)
+            .unwrap_or_else(|error| panic!("{route} unproved Verus result: {error:?}"));
         let item = &result.outcome.items()[0];
         assert_eq!(item["result"], "inconclusive", "{route}: {item}");
         assert_eq!(

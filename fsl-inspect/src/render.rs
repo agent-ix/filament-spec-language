@@ -657,7 +657,6 @@ fn outcome_text(
     Ok(())
 }
 
-#[implements("FSpec-FR-331-AC-95")]
 fn proof_evidence_lines(item: &serde_json::Value) -> Vec<String> {
     let mut lines = Vec::new();
     if let Some(basis) = proof_member(item, "basis")

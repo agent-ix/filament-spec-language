@@ -4,6 +4,7 @@
 use filament_exact::Cancel;
 use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
 use fsl_replay_base::contract_check::vocabulary::{ContractClaim, ContractReplayRequest};
+use fsl_replay_base::outcome::counterexample::CounterexampleWireError;
 use fsl_replay_base::proof_result::certificate_locus::QueryPart;
 use fsl_replay_certificate_check::contract_check::ReproducedContractViolation;
 use ix_trace_rs::implements;
@@ -140,6 +141,25 @@ pub fn read_contract_record<'r, 'p>(
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
+    use fsl_replay_base::contract_check::vocabulary::ContractSubject;
+
+    if simulation.is_none() && request.claim.origin().role().as_str() == "claim" {
+        let selected = match request.subject.package {
+            SubjectPackage::Source { package, .. } => {
+                fsl_engine_kernel::contract_selection::select_contract(package, &request.claim)
+            }
+            SubjectPackage::Package(owner) => super::select_package_contract(owner, &request.claim),
+        }
+        .map_err(selection_refusal)?;
+        if selected.bound()
+            && matches!(
+                selected.subject(),
+                ContractSubject::Precondition { .. } | ContractSubject::Postcondition { .. }
+            )
+        {
+            return read_bound_record(request, selected, received, cancel);
+        }
+    }
     native_record(
         request,
         simulation,
@@ -148,6 +168,51 @@ pub fn read_contract_record<'r, 'p>(
         cancel,
         output,
     )
+}
+
+fn read_bound_record<'r, 'p>(
+    request: &'r ContractReplayRequest<'p>,
+    selected: ContractClaim,
+    received: &fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument,
+    cancel: &Cancel,
+) -> Result<ContractReport<'r, 'p>, ContractRefusal> {
+    use fsl_replay_certificate_check::contract_check::{
+        read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
+        ReadDocument,
+    };
+
+    let query = query_part(&selected)?;
+    let outcome = match read_implementation_contract(
+        request,
+        DriverContractReplay::from_authenticated_execution(received.clone()),
+        cancel,
+    ) {
+        Ok(ReadDocument::Reproduced(found)) => {
+            let unspelled =
+                || CounterexampleWireError::Unspelled("implementation contract counterexample");
+            let document = found
+                .implementation_document()
+                .ok_or_else(unspelled)
+                .and_then(|document| serde_json::to_value(document).map_err(|_| unspelled()));
+            Ok(ContractOutcome::Refuted(found, Box::new(document)))
+        }
+        Ok(ReadDocument::NotReproduced(_))
+        | Err(
+            ImplementationContractRefusal::Member(_)
+            | ImplementationContractRefusal::StateRecord { .. }
+            | ImplementationContractRefusal::Restore(_),
+        ) => Ok(ContractOutcome::ReplayParity),
+        Ok(ReadDocument::ReplayRefused) => Ok(ContractOutcome::ReplayRefused),
+        Err(ImplementationContractRefusal::Cancelled(cause)) => {
+            Ok(ContractOutcome::Cancelled(cause))
+        }
+        Err(
+            ImplementationContractRefusal::EvaluationUndecided(_)
+            | ImplementationContractRefusal::Evaluation(_),
+        ) => Ok(ContractOutcome::Undecided),
+        Err(ImplementationContractRefusal::Contract(refusal)) => Err(refusal),
+    };
+    Ok(ContractReport::new(outcome, request, selected, query))
 }
 
 #[implements("FR-289-AC-3", "FR-146-AC-8")]
@@ -164,34 +229,7 @@ fn native_record<'r, 'p>(
         let outcome = if let Some(received) = received {
             super::read_received_inner(&native, received, Some(request), |replay, candidate, wire| {
                 use fsl_replay_certificate_check::contract_check::ReadDocument;
-                let read = if candidate.bound {
-                    use fsl_replay_certificate_check::contract_check::{
-                        read_implementation_contract, DriverContractReplay,
-                        ImplementationContractRefusal,
-                    };
-                    match read_implementation_contract(
-                        replay,
-                        DriverContractReplay::from_authenticated_execution(candidate.clone()),
-                        cancel,
-                    ) {
-                        Ok(read) => Ok(read),
-                        Err(ImplementationContractRefusal::Contract(refusal)) => return Err(refusal),
-                        Err(ImplementationContractRefusal::Cancelled(cause)) => {
-                            return Ok(super::ReceivedContract::Cancelled(cause));
-                        }
-                        Err(ImplementationContractRefusal::EvaluationUndecided(_)
-                        | ImplementationContractRefusal::Evaluation(_)) => {
-                            return Ok(super::ReceivedContract::Undecided);
-                        }
-                        Err(ImplementationContractRefusal::Member(_)
-                        | ImplementationContractRefusal::StateRecord { .. }
-                        | ImplementationContractRefusal::Restore(_)) => {
-                            return Ok(super::ReceivedContract::NotReproduced);
-                        }
-                    }
-                } else {
-                    fsl_replay_certificate_check::contract_check::read_contract_counterexample_document(replay, candidate)
-                };
+                let read = fsl_replay_certificate_check::contract_check::read_contract_counterexample_document(replay, candidate);
                 read.map(|read| match read {
                     ReadDocument::Reproduced(found) => {
                         let document = wire(found.counterexample());

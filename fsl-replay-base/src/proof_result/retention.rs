@@ -239,14 +239,6 @@ impl TerminalValue {
                     ProofBasis::Checks { success_checks } => ProofBasis::Checks {
                         success_checks: *success_checks,
                     },
-                    ProofBasis::Verus { function, tool } => ProofBasis::Verus {
-                        function: function.clone(),
-                        tool: tool.clone(),
-                    },
-                    ProofBasis::Linked { basis, scope } => ProofBasis::Linked {
-                        basis: basis.clone(),
-                        scope: scope.clone(),
-                    },
                     ProofBasis::Exhaustive => ProofBasis::Exhaustive,
                     ProofBasis::ZoneCertified => ProofBasis::ZoneCertified,
                     ProofBasis::ClosedForm { analysis } => ProofBasis::ClosedForm {

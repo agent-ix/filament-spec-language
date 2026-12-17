@@ -3352,7 +3352,6 @@ struct ProjectedLinkedItem {
     cancelled: bool,
 }
 
-#[implements("FSpec-FR-331-AC-87", "FSpec-FR-331-AC-95", "FSpec-FR-331-AC-96")]
 fn project_linked_items(
     linked: &mut [LinkedDocumentItem],
     routes: &std::collections::BTreeMap<RequestIndex, ItemRoute>,
@@ -5027,7 +5026,6 @@ impl LinkedObservation {
         }
     }
 
-    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-331-AC-95", "FSpec-FR-331-AC-96")]
     fn outcome_item(
         &mut self,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,

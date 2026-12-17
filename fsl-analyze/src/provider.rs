@@ -2830,6 +2830,7 @@ pub(crate) fn settle_items(
         let mut routed = Vec::new();
         let mut targets = Vec::new();
         let mut indices = Vec::new();
+        let mut selections = Vec::new();
         for (index, work) in &members {
             match (&work.routed, work.selection.target()) {
                 (Some(item), Some(target)) => {
@@ -2841,6 +2842,7 @@ pub(crate) fn settle_items(
                     routed.push(local);
                     targets.push(target);
                     indices.push(*index);
+                    selections.push(&work.selection);
                 }
                 _ => {
                     settled.insert(
@@ -2928,6 +2930,8 @@ pub(crate) fn settle_items(
                     provider.settle(&request, cancel, output_admission),
                     &request,
                     engine.id(),
+                    &selections,
+                    source_read.as_ref().map(fsl_package::BarePackage::package),
                 )
             }
         };
@@ -3031,11 +3035,133 @@ pub(crate) fn settle_items(
     Ok(settled)
 }
 
-#[implements("FSpec-FR-331-AC-95", "FSpec-FR-331-AC-96")]
+fn linked_proof_scope(
+    selection: &ProviderSelection<'_>,
+    source: Option<&filament_contract_model::CheckedPackageV2>,
+    graph: &WireGraph,
+    backend: &BackendId,
+) -> Option<Vec<JsonValue>> {
+    use filament_checked::model::observation::Observation;
+    use filament_contract_model::{CheckedTerm, StateClauseKind};
+    use fsl_replay::contract_check::ContractSubject;
+    use fsl_replay::value_check::ParameterDomain;
+    use serde_json::json;
+
+    let locus = |node: &NodeKey, role: &str, ordinal: u64| {
+        Some(json!({"node": node_wire(graph, node).ok()?,
+                    "occurrence": {"role": role, "ordinal": ordinal}}))
+    };
+    let range = |locus: JsonValue, bounds: &filament_exact::IntegerInterval| {
+        json!({"kind": "effective-range", "locus": locus,
+               "lower": bounds.lower().to_string(), "upper": bounds.upper().to_string()})
+    };
+    let mut ranges = Vec::new();
+    let mut premises = Vec::new();
+    match selection {
+        ProviderSelection::Value(Ok(target)) => {
+            for parameter in target.parameters() {
+                if let ParameterDomain::Integers(Some(bounds)) = parameter.domain() {
+                    ranges.push(range(locus(&parameter.node(), "expression", 0)?, bounds));
+                }
+            }
+        }
+        ProviderSelection::Contract(Ok(request), _) if request.claim.bound() => {
+            let input = &request.subject.input;
+            let claim = request.claim.claim();
+            let clause = input
+                .state_clauses
+                .iter()
+                .find(|entry| &entry.identity == claim.node() && &entry.claim == claim.origin());
+            let operation = match request.claim.subject() {
+                ContractSubject::Postcondition { operation, .. } => Some(operation),
+                ContractSubject::Precondition { .. } => {
+                    clause.and_then(|entry| entry.operation.as_ref())
+                }
+                _ => None,
+            };
+            if let (Some((declaring, name)), Some(clause)) = (operation, clause) {
+                let operation = input
+                    .operations
+                    .declared_by(declaring.clone())
+                    .iter()
+                    .find(|operation| operation.name() == name)?;
+                let parameters = operation.parameters();
+                let has_ranges = parameters
+                    .iter()
+                    .any(|(_, ty)| matches!(ty, filament_exact::ValueType::Int(_)));
+                let uses_preconditions = backend.as_str() == "kani";
+                if has_ranges || uses_preconditions {
+                    let package = request.subject.admitted_package().or(source)?;
+                    let id = graph.wire_id(claim.node()).ok()?;
+                    let CheckedTerm::Application { arguments, .. } = package.term(&id)? else {
+                        return None;
+                    };
+                    let [CheckedTerm::Aggregate { members, .. }, CheckedTerm::Reference { target: anchor }, ..] =
+                        arguments.as_slice()
+                    else {
+                        return None;
+                    };
+                    // Clause entry binders follow self and, on a result-bearing postcondition,
+                    // the result binder. The latter is an exit value and contributes no range.
+                    let offset = 1 + usize::from(
+                        clause.observation == Observation::Post && operation.result().is_some(),
+                    );
+                    for (slot, (_, ty)) in parameters.iter().enumerate() {
+                        if let filament_exact::ValueType::Int(bounds) = ty {
+                            let CheckedTerm::Reference { target } = members.get(offset + slot)?
+                            else {
+                                return None;
+                            };
+                            let node = graph.key(target).ok()?;
+                            ranges.push(range(locus(&node, "expression", 0)?, bounds));
+                        }
+                    }
+                    if uses_preconditions {
+                        // The verifier assumes checked siblings on this exact anchor,
+                        // including requires clauses carried by a selected model.
+                        for node in &package.resolved_graph().nodes {
+                            let Some(CheckedTerm::Application {
+                                operation,
+                                arguments,
+                                ..
+                            }) = package.term(&node.node_id)
+                            else {
+                                continue;
+                            };
+                            if operation.state_clause_kind().ok().flatten()
+                                != Some(StateClauseKind::Precondition)
+                                || !matches!(arguments.get(1), Some(CheckedTerm::Reference { target }) if target == anchor)
+                            {
+                                continue;
+                            }
+                            let node_key = graph.key(&node.node_id).ok()?;
+                            for occurrence in &node.occurrences {
+                                if occurrence.role.as_wire() == "claim" {
+                                    premises.push(json!({"kind": "authored-precondition", "locus":
+                                        locus(&node_key, occurrence.role.as_wire(), occurrence.ordinal)?}));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        _ => {}
+    }
+    // The reader checks the same canonical ordering within each kind.
+    let canonical_locus = |entry: &JsonValue| entry["locus"].to_string();
+    ranges.sort_by_cached_key(canonical_locus);
+    premises.sort_by_cached_key(canonical_locus);
+    ranges.extend(premises);
+    Some(ranges)
+}
+
 fn linked_result_answers(
     stage: Result<JsonValue, ToolFailure>,
     request: &ProviderRequest<'_>,
     backend: &BackendId,
+    selections: &[&ProviderSelection<'_>],
+    source: Option<&filament_contract_model::CheckedPackageV2>,
 ) -> Vec<ProviderAnswer> {
     const CONTRACT_VERSION: &str = "filament.backend-provider/v1";
     const CAPABILITY_VOCABULARY: &str = "filament.capability-kind/v1";
@@ -3137,25 +3263,23 @@ fn linked_result_answers(
                 )
                 .expect("provider request indices fit accounting");
             };
+            let entry_refusal = |refusal| {
+                let received = entry
+                    .get("result")
+                    .and_then(JsonValue::as_str)
+                    .unwrap_or("invalid-result")
+                    .to_owned();
+                ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
+                    .expect("provider request indices fit accounting")
+                    .with_plugin_input(ProviderPluginInput::EntryRefusal { refusal, received })
+            };
             let read = match fsl_replay::planner::read_result_entry(
                 entry,
                 position,
                 ProviderParty::FirstParty,
             ) {
                 Ok(read) => read,
-                Err(refusal) => {
-                    let received = entry
-                        .get("result")
-                        .and_then(JsonValue::as_str)
-                        .unwrap_or("invalid-result")
-                        .to_owned();
-                    return ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
-                        .expect("provider request indices fit accounting")
-                        .with_plugin_input(ProviderPluginInput::EntryRefusal {
-                            refusal,
-                            received,
-                        });
-                }
+                Err(refusal) => return entry_refusal(refusal),
             };
             let failure = |cause| {
                 ProviderAnswer::new(local, kind, ProviderVerdict::ToolFailed { cause })
@@ -3166,6 +3290,26 @@ fn linked_result_answers(
             }
             if read.kind.as_str() != capability_wire(kind) {
                 return failure(ToolFailure::UnadvertisedKind);
+            }
+            if let Some(scope) = read.scope.as_deref().and_then(JsonValue::as_array) {
+                let Some(expected) =
+                    linked_proof_scope(selections[position], source, &request.graph, backend)
+                else {
+                    return failure(ToolFailure::UnroutedItem);
+                };
+                let common = scope
+                    .iter()
+                    .zip(&expected)
+                    .take_while(|(left, right)| left == right)
+                    .count();
+                if common != scope.len() || common != expected.len() {
+                    return entry_refusal(fsl_replay::planner::ResultEntryRefusal {
+                        item_index: position,
+                        pointer: format!("/scope/{common}"),
+                        cause: fsl_replay::planner::EntryCause::InvalidValue,
+                        original_inconclusive: None,
+                    });
+                }
             }
             let counterexample = if let Some(counterexample_index) = read.counterexample {
                 let Some(row) = usize::try_from(counterexample_index)
@@ -3351,6 +3495,7 @@ pub(crate) fn finish(
                     request,
                     universe_selectors,
                     &document,
+                    true,
                     cancel,
                     output,
                 )?
@@ -3739,6 +3884,7 @@ fn finish_supported(
                     request,
                     universe_selectors,
                     &counterexample,
+                    false,
                     cancel,
                     output,
                 )? {

@@ -202,7 +202,7 @@ pub struct ResultEntry {
     /// incomplete task-automaton result.
     pub task_search: Option<TaskSearchEvidence>,
     /// Kani or Verus assumptions, retained from the admitted FR-331 entry.
-    pub scope: Option<Value>,
+    pub scope: Option<std::sync::Arc<Value>>,
 }
 
 /// FR-331's typed bounded task-search evidence member.
@@ -811,7 +811,7 @@ fn read_entry(entry: &Value, origin: ProviderParty) -> Result<ResultEntry, Defec
                 return Err(Defect::unsupported(pointer, name));
             }
             "task_search" => rest.task_search = Some(read_task_search(value)?),
-            "scope" => rest.scope = Some(read_proof_scope(value, &pointer)?),
+            "scope" => rest.scope = Some(std::sync::Arc::new(read_proof_scope(value, &pointer)?)),
             // `basis`, `cause`, `certification` and `result` are read above.
             _ => {}
         }
@@ -991,7 +991,7 @@ struct Rest {
     request_index: Option<u64>,
     diagnostic: Option<Diagnostic>,
     task_search: Option<TaskSearchEvidence>,
-    scope: Option<Value>,
+    scope: Option<std::sync::Arc<Value>>,
 }
 
 struct Diagnostic {
@@ -1091,7 +1091,6 @@ fn read_basis(value: &Value, origin: ProviderParty) -> Result<ProofBasis, Defect
     Ok(read_plugin_basis(value)?)
 }
 
-#[implements("FSpec-FR-331-AC-95")]
 fn read_proof_scope(value: &Value, pointer: &str) -> Result<Value, Defect> {
     let entries = value
         .as_array()
@@ -1110,7 +1109,6 @@ fn read_proof_scope(value: &Value, pointer: &str) -> Result<Value, Defect> {
         let rank = match kind.as_str() {
             "effective-range" => 0,
             "authored-precondition" => 1,
-            "state-constraint" => 2,
             _ => return Err(Defect::invalid(format!("{entry_pointer}/kind"))),
         };
         if rank < previous_kind {
@@ -1122,7 +1120,7 @@ fn read_proof_scope(value: &Value, pointer: &str) -> Result<Value, Defect> {
         previous_kind = rank;
         let expected: &[&str] = match rank {
             0 => &["kind", "locus", "lower", "upper"],
-            1 | 2 => &["kind", "locus"],
+            1 => &["kind", "locus"],
             _ => unreachable!("rank comes from the scope-kind table"),
         };
         check_task_members(members, expected, &entry_pointer)?;
@@ -1992,10 +1990,7 @@ fn assemble(
                     basis: match rest.scope.as_ref() {
                         Some(scope) => ProofBasis::Linked {
                             basis: Box::new(basis),
-                            scope: scope
-                                .as_array()
-                                .expect("the proof scope reader admitted an array")
-                                .clone(),
+                            scope: std::sync::Arc::clone(scope),
                         },
                         None => basis,
                     },
@@ -2317,25 +2312,25 @@ mod linked_proof_entry_tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-331-AC-95", "FSpec-FR-331-AC-96")]
     fn linked_bounded_kani_basis_scope_and_uncertified_label_are_admitted() {
         let entry = kani_entry();
         let read = read_result_entry(&entry, 0, ProviderParty::FirstParty)
             .expect("bounded linked Kani entry is admitted");
         assert_eq!(read.certification, Some(Certification::Uncertified));
-        assert_eq!(read.scope.as_ref(), entry.get("scope"));
+        assert_eq!(read.scope.as_deref(), entry.get("scope"));
         assert!(matches!(
             read.record.value().proof_view().map(|(basis, _)| basis),
             Some(ProofBasis::Linked { basis, scope })
                 if matches!(basis.as_ref(), ProofBasis::Checks { success_checks: 17 })
-                    && scope == entry["scope"].as_array().expect("scope array")
+                    && scope.as_ref() == &entry["scope"]
         ));
     }
 
     #[test]
-    #[trace("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-95")]
+    #[trace("FSpec-FR-331-AC-91")]
     fn linked_verus_basis_and_scope_are_admitted_and_retained() {
-        let entry = verus_entry();
+        let mut entry = verus_entry();
+        entry["basis"]["tool"]["options"] = json!(["--rlimit", "400", "--rlimit", "800"]);
         let read = read_result_entry(&entry, 0, ProviderParty::FirstParty)
             .expect("linked Verus result is admitted by the result reader");
         assert_eq!(
@@ -2345,38 +2340,38 @@ mod linked_proof_entry_tests {
                 .map(|(_, certification)| certification),
             Some(Certification::Uncertified)
         );
-        assert_eq!(read.scope.as_ref(), entry.get("scope"));
+        assert_eq!(read.scope.as_deref(), entry.get("scope"));
         assert!(matches!(
             read.record.value().proof_view().map(|(basis, _)| basis),
             Some(ProofBasis::Linked { basis, scope })
                 if matches!(basis.as_ref(), ProofBasis::Verus { function, tool }
                     if function == &["store", "Version", "attempt_update"]
                         && tool.version == "0.2026.12.17"
-                        && tool.options == ["--rlimit", "400"])
-                    && scope == entry["scope"].as_array().expect("scope array")
+                        && tool.options == ["--rlimit", "400", "--rlimit", "800"])
+                    && scope.as_ref() == &entry["scope"]
         ));
     }
 
     #[test]
-    #[trace("FSpec-FR-331-AC-95")]
-    fn linked_proof_scope_reads_state_constraints_after_existing_scope_kinds() {
-        let mut entry = verus_entry();
+    fn linked_proof_scope_rejects_state_constraints_without_an_admitted_selector() {
+        let mut entry = kani_entry();
+        entry["kind"] = json!("operation-contract");
         entry["scope"].as_array_mut().unwrap().push(json!({
             "kind":"state-constraint",
             "locus":{"node":{"path":["2"], "package":"pkg"}}
         }));
-        let read = read_result_entry(&entry, 0, ProviderParty::FirstParty)
-            .expect("the next ordered scope kind is admitted");
-        assert_eq!(read.scope.as_ref(), entry.get("scope"));
-
-        entry["scope"].as_array_mut().unwrap().swap(1, 2);
         let refusal = read_result_entry(&entry, 0, ProviderParty::FirstParty)
-            .expect_err("state constraints cannot precede authored preconditions");
-        assert_eq!(refusal.pointer, "/scope/2");
+            .expect_err("this route has no admitted state constraint selector");
+        assert_eq!(refusal.pointer, "/scope/2/kind");
+
+        let mut verus = verus_entry();
+        verus["scope"] = entry["scope"].clone();
+        let refusal = read_result_entry(&verus, 0, ProviderParty::FirstParty)
+            .expect_err("Verus cannot report a state constraint");
+        assert_eq!(refusal.pointer, "/scope/2/kind");
     }
 
     #[test]
-    #[trace("FSpec-FR-331-AC-95")]
     fn linked_proof_scope_requires_canonical_order_and_inclusive_ranges() {
         let mut entry = verus_entry();
         entry["scope"][0]["lower"] = json!("01");
@@ -2407,6 +2402,7 @@ mod linked_proof_entry_tests {
         assert_eq!(refusal.pointer, "/basis/type");
 
         entry = verus_entry();
+        entry["certification"] = json!("trusted");
         let refusal = read_result_entry(&entry, 0, ProviderParty::ThirdParty)
             .expect_err("a process/plugin origin cannot claim linked Verus basis");
         assert_eq!(refusal.pointer, "/basis/type");
@@ -2439,6 +2435,58 @@ mod linked_proof_entry_tests {
         let refused = read_result_entry(&extra, 0, ProviderParty::FirstParty).unwrap_err();
         assert_eq!(refused.cause, EntryCause::UnknownMember);
         assert_eq!(refused.pointer, "/cause/detail");
+    }
+
+    #[test]
+    #[trace("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-92", "FSpec-FR-331-AC-94")]
+    fn linked_verus_rejects_foreign_basis_and_cause_forms() {
+        let mut entry = verus_entry();
+        entry["certification"] = json!("certified");
+        let refused = read_result_entry(&entry, 0, ProviderParty::FirstParty).unwrap_err();
+        assert!(matches!(
+            refused.cause,
+            EntryCause::CertificationMismatch { .. }
+        ));
+        assert_eq!(refused.pointer, "/certification");
+
+        entry = verus_entry();
+        entry["basis"].as_object_mut().unwrap().remove("function");
+        let refused = read_result_entry(&entry, 0, ProviderParty::FirstParty).unwrap_err();
+        assert_eq!(refused.cause, EntryCause::MissingMember);
+        assert_eq!(refused.pointer, "/basis/function");
+
+        entry = verus_entry();
+        entry["basis"]["extra"] = json!(true);
+        let refused = read_result_entry(&entry, 0, ProviderParty::FirstParty).unwrap_err();
+        assert_eq!(refused.cause, EntryCause::UnknownMember);
+        assert_eq!(refused.pointer, "/basis/extra");
+
+        entry = verus_entry();
+        entry["kind"] = json!("value-validity");
+        let refused = read_result_entry(&entry, 0, ProviderParty::FirstParty).unwrap_err();
+        assert_eq!(refused.cause, EntryCause::InvalidValue);
+        assert_eq!(refused.pointer, "/basis/type");
+
+        let mut proved = verus_entry();
+        proved["cause"] = json!({"type": "verus-obligation-unproved"});
+        let refused = read_result_entry(&proved, 0, ProviderParty::FirstParty).unwrap_err();
+        assert_eq!(refused.cause, EntryCause::UnknownMember);
+        assert_eq!(refused.pointer, "/cause");
+
+        let mut entry = json!({
+            "request_index":0, "backend":"kani", "kind":"operation-contract",
+            "result":"inconclusive", "cause":{"type":"verus-obligation-unproved"}
+        });
+        let refused = read_result_entry(&entry, 0, ProviderParty::FirstParty).unwrap_err();
+        assert_eq!(refused.cause, EntryCause::UnknownCause);
+        assert_eq!(refused.pointer, "/cause/type");
+
+        entry["backend"] = json!("verus");
+        entry["result"] = json!("refuted");
+        entry["counterexample"] = json!(0);
+        let refused = read_result_entry(&entry, 0, ProviderParty::FirstParty).unwrap_err();
+        assert_eq!(refused.cause, EntryCause::UnknownCause);
+        assert_eq!(refused.pointer, "/cause/type");
     }
 }
 

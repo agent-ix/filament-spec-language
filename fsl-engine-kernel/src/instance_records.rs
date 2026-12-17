@@ -318,7 +318,7 @@ mod tests {
         };
         let linked = ProofBasis::Linked {
             basis: Box::new(verus.clone()),
-            scope: Vec::new(),
+            scope: std::sync::Arc::new(serde_json::Value::Array(Vec::new())),
         };
         assert!(bound(&verus).is_none());
         assert!(bound(&linked).is_none());

@@ -164,7 +164,7 @@ pub enum ProofBasis {
         /// The underlying Kani or Verus basis.
         basis: Box<ProofBasis>,
         /// The admitted FR-331 proof-scope entries.
-        scope: Vec<serde_json::Value>,
+        scope: std::sync::Arc<serde_json::Value>,
     },
     /// Every reachable product state was explored.
     Exhaustive,
@@ -265,6 +265,14 @@ pub struct VerusProofTool {
 impl ProofBasis {
     /// The retained FR-331 proof scope for a linked Kani or Verus basis.
     pub fn linked_scope(&self) -> Option<&[serde_json::Value]> {
+        match self {
+            Self::Linked { scope, .. } => scope.as_array().map(Vec::as_slice),
+            _ => None,
+        }
+    }
+
+    /// Share the scope that the linked reader already admitted.
+    pub fn linked_scope_source(&self) -> Option<&std::sync::Arc<serde_json::Value>> {
         match self {
             Self::Linked { scope, .. } => Some(scope),
             _ => None,

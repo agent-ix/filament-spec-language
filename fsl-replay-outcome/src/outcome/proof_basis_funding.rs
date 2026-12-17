@@ -235,9 +235,13 @@ fn witness(
 /// Copy only the owned wire projection, admitting each operation beforehand.
 /// The original native proof and all its evidence remain borrowed and intact.
 pub(super) fn project(
-    source: &ProofBasis,
+    mut source: &ProofBasis,
     owner: &mut OutputAdmission,
 ) -> Result<ProofBasisOutput, CauseCodecError> {
+    while let ProofBasis::Linked { basis, .. } = source {
+        work(owner, 1)?;
+        source = basis;
+    }
     work(owner, 1)?;
     owner
         .admit_output_materialization(fsl_replay_base::proof_result::shared_storage_bytes::<
@@ -249,13 +253,14 @@ pub(super) fn project(
             success_checks: *success_checks,
         }),
         ProofBasis::Verus { function, tool } => FundedBasis::Native(ProofBasis::Verus {
-            function: function.clone(),
-            tool: tool.clone(),
+            function: vector(function, owner, |part, owner| text(part, owner))?,
+            tool: fsl_replay_base::proof_result::VerusProofTool {
+                name: text(&tool.name, owner)?,
+                version: text(&tool.version, owner)?,
+                options: vector(&tool.options, owner, |option, owner| text(option, owner))?,
+            },
         }),
-        ProofBasis::Linked { basis, scope } => FundedBasis::Native(ProofBasis::Linked {
-            basis: basis.clone(),
-            scope: scope.clone(),
-        }),
+        ProofBasis::Linked { .. } => unreachable!("the wire basis is the inner proof"),
         ProofBasis::Exhaustive => FundedBasis::Native(ProofBasis::Exhaustive),
         ProofBasis::BoundedComplete { depth } => {
             FundedBasis::Native(ProofBasis::BoundedComplete { depth: *depth })

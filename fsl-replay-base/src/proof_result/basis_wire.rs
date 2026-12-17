@@ -60,7 +60,7 @@ enum BasisWire<'a, E> {
 }
 
 impl Serialize for ProofBasis {
-    #[implements("FSpec-FR-331-AC-91", "FSpec-FR-331-AC-95")]
+    #[implements("FSpec-FR-331-AC-91")]
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         if let Self::Linked { basis, .. } = self {
             return basis.serialize(serializer);

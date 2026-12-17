@@ -610,6 +610,13 @@ enum BasisPreparation {
     Funded(Option<ProofBasisOutput>),
 }
 
+fn serialize_proof_scope<S: serde::Serializer>(
+    scope: &Option<std::sync::Arc<serde_json::Value>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    scope.as_deref().serialize(serializer)
+}
+
 impl BasisPreparation {
     #[implements("FR-529-AC-12", "FSpec-FR-492-AC-8")]
     fn for_record<A>(
@@ -1407,8 +1414,8 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     #[serde(skip_serializing_if = "Option::is_none")]
     basis: Option<ProofBasisOutput>,
     /// FSpec FR-331 assumptions retained by a linked Kani or Verus proof.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    scope: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_proof_scope")]
+    scope: Option<std::sync::Arc<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,
     /// A `proved` item's FSpec FR-331 `cross_check`: the SMT backend's
@@ -1625,7 +1632,7 @@ impl<D> OutcomeItem<D> {
     }
     /// The linked Kani or Verus proof assumptions, when this item carries them.
     pub fn scope(&self) -> Option<&serde_json::Value> {
-        self.scope.as_ref()
+        self.scope.as_deref()
     }
     /// The existing backend proof basis, when this storage carries one.
     pub fn backend_basis(&self) -> Option<&ReferenceOutput> {
@@ -4161,8 +4168,8 @@ impl OutcomeItem {
                 }) => basis.as_deref(),
                 _ => None,
             })
-            .and_then(ProofBasis::linked_scope)
-            .map(|scope| serde_json::Value::Array(scope.to_vec()));
+            .and_then(ProofBasis::linked_scope_source)
+            .map(std::sync::Arc::clone);
         let measured = match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),
             TerminalValue::Measured(verdict) => Some(measured(verdict).0),

@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[test]
-#[trace("FSpec-FR-331-AC-95")]
 fn proof_text_lines_keep_basis_scope_and_tool_version() {
     let scope = serde_json::json!([
         {"kind":"effective-range", "locus":{"kind":"occurrence", "occurrence":"claim/0"}, "lower":"0", "upper":"1000"},

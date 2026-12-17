@@ -126,6 +126,368 @@ fn on_both_routes(
     }
 }
 
+#[derive(Debug)]
+enum LinkedContractResult {
+    Refuted(serde_json::Value),
+    Proved(Vec<OccurrenceKey>),
+}
+
+#[derive(Debug)]
+struct LinkedContractStage {
+    result: LinkedContractResult,
+    calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+}
+
+impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<serde_json::Value, fsl_replay::ToolFailure> {
+        use serde_json::json;
+        use std::sync::atomic::Ordering;
+
+        self.calls.fetch_add(1, Ordering::Relaxed);
+        let [item] = request.items() else {
+            panic!("one linked item in this batch")
+        };
+        let [fsl_analyze::provider::ProviderTarget::Contract(claim)] = request.targets() else {
+            panic!("the linked item must carry the selected contract claim")
+        };
+        assert!(claim.bound());
+        assert_eq!(claim.claim(), item.occurrence());
+        assert_eq!(item.index(), RequestIndex::new(0));
+        let backend = request.backend().as_str();
+        let (result, counterexamples) = match &self.result {
+            LinkedContractResult::Refuted(body) => (
+                json!({"request_index":0,"backend":backend,"kind":"operation-contract",
+                       "result":"refuted","counterexample":0}),
+                vec![json!({"request_index":0,"backend":backend,"counterexample":body})],
+            ),
+            LinkedContractResult::Proved(premises) => {
+                let graph =
+                    fsl_replay::WireGraph::read_package_bytes(request.package().bytes()).unwrap();
+                let mut scope = premises.iter().map(|premise| {
+                    let locus = json!({"node": graph.wire_value(premise.node()).unwrap(), "occurrence": {
+                        "role": premise.origin().role().as_str(), "ordinal": premise.origin().ordinal()
+                    }});
+                    json!({"kind":"authored-precondition","locus":locus})
+                }).collect::<Vec<_>>();
+                scope.sort_by_cached_key(|entry| entry["locus"].to_string());
+                (
+                    json!({"request_index":0,"backend":backend,"kind":"operation-contract",
+                        "result":"proved","basis":{"type":"bounded-proof","checks":3},
+                        "certification":"uncertified",
+                        "scope":scope
+                    }),
+                    Vec::new(),
+                )
+            }
+        };
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":[], "artifacts":[],
+            "results":[result],
+            "counterexamples":counterexamples,
+            "accounting":[{"request_index":0,"settled_by":"result",
+                "tool":{"name":"contract-fixture","version":"1"}}]
+        }))
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-485-AC-13")]
+fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_package() {
+    use fsl_analyze::analyze::document::{
+        resolve_items, settle_prove_run, with_admitted_package_prove, AnalyzeRun, ItemSelection,
+        PackageRun, SubjectSelection,
+    };
+    use fsl_analyze::analyze::{AnalyzeLimits, BackendTool, DeadlineSupply, Engine};
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+    use serde_json::json;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let world = bound_world(&format!(
+        "{}bound History on Config::config_history [1]\n\
+          pre CanAdvance using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber >= 0 }}\n\
+          pre BelowLimit using v on Config::ConfigVersion::attemptUpdate {{ self.versionNumber < 3 }}\n",
+        relation(true)
+    ));
+    let claim = clause(&world, "Advance");
+    let mut premises = vec![clause(&world, "CanAdvance"), clause(&world, "BelowLimit")];
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let states: Vec<_> = system
+        .declared_states()
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+        .collect();
+    let state = |value| {
+        states
+            .iter()
+            .find(|state| version(state.state()) == value)
+            .unwrap()
+    };
+    let replay = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &claim,
+    );
+    let counterexample = |post| {
+        serde_json::to_value(implementation_document(
+            &system,
+            &replay,
+            ContractObligation::Postcondition,
+            state(0),
+            Some(state(post)),
+        ))
+        .unwrap()
+    };
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
+    let bytes = emission.package().bytes();
+    let wire_graph = fsl_replay::WireGraph::read_package_bytes(bytes).unwrap();
+    premises
+        .sort_by_cached_key(|premise| wire_graph.wire_value(premise.node()).unwrap().to_string());
+    let read_limits = fsl_package::V2ReadLimits::fixture();
+    let admitted =
+        fsl_package::admit_checked_package(bytes, world.packages(), read_limits).unwrap();
+    let mut budget = read_limits.native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
+    let identity_bytes = identities.to_bytes(&admitted).unwrap();
+    let equality_bytes = equality.to_bytes(&admitted).unwrap();
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let catalog = fsl_semantics::library::bundle::DefinitionCatalog::default();
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(fsl_foundation::BackendId::new("kani")),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [(Capability::OperationContract, Mode::Bounded)],
+        Some(std::collections::BTreeSet::from([
+            fsl_foundation::bound::DomainKind::Integer,
+            fsl_foundation::bound::DomainKind::Population,
+        ])),
+        None,
+    )
+    .unwrap()
+    .with_options([
+        ("crate".to_owned(), String::new()),
+        ("toolchain".to_owned(), String::new()),
+    ]);
+    let selections = [
+        ItemSelection {
+            claim: Some("Missing".to_owned()),
+            required: Some(false),
+            ..Default::default()
+        },
+        ItemSelection {
+            claim: Some("Advance".to_owned()),
+            kind: Some("operation-contract".to_owned()),
+            backend: Some("kani".to_owned()),
+            options: Some(std::collections::BTreeMap::from([
+                (
+                    "crate".to_owned(),
+                    format!("{}/Cargo.toml", env!("CARGO_MANIFEST_DIR")),
+                ),
+                ("toolchain".to_owned(), "/fixture/cargo-kani".to_owned()),
+            ])),
+            ..Default::default()
+        },
+    ];
+    for package_route in [false, true] {
+        let mut unbound = counterexample(2);
+        unbound["bound"] = json!(false);
+        for (stage_result, result, cause, scope_difference) in [
+            (
+                LinkedContractResult::Refuted(counterexample(2)),
+                "refuted",
+                None,
+                None,
+            ),
+            (
+                LinkedContractResult::Refuted(counterexample(1)),
+                "inconclusive",
+                Some("replay-parity"),
+                None,
+            ),
+            (
+                LinkedContractResult::Refuted(unbound),
+                "inconclusive",
+                Some("replay-refused"),
+                None,
+            ),
+            (
+                LinkedContractResult::Proved(premises.clone()),
+                "proved",
+                None,
+                None,
+            ),
+            (
+                LinkedContractResult::Proved(vec![premises[0].clone()]),
+                "failed",
+                None,
+                Some("/scope/1"),
+            ),
+            (
+                LinkedContractResult::Proved(vec![premises[1].clone()]),
+                "failed",
+                None,
+                Some("/scope/0"),
+            ),
+            (
+                LinkedContractResult::Proved(vec![claim.clone()]),
+                "failed",
+                None,
+                Some("/scope/0"),
+            ),
+        ] {
+            let calls = Arc::new(AtomicUsize::new(0));
+            let mut engines = Engines::fsl().unwrap();
+            engines
+                .with(
+                    Engine::linked_results(
+                        descriptor.clone(),
+                        BackendTool::new("contract-fixture", "1").unwrap(),
+                        Box::new(LinkedContractStage {
+                            result: stage_result,
+                            calls: Arc::clone(&calls),
+                        }),
+                    )
+                    .unwrap(),
+                )
+                .unwrap();
+            let limits = AnalyzeLimits::published(DeadlineSupply::Unbounded);
+            let binding = world.binding(&["a"]);
+            let subject = SubjectSelection::default();
+            let cancel = Cancel::new();
+            let negotiate = crate::analyze_cli_support::Fr290;
+            let run = if package_route {
+                with_admitted_package_prove(
+                    PackageRun {
+                        package: &bare,
+                        package_bytes: bytes,
+                        supply: fsl_replay::HandoffSupply {
+                            dependencies: &[],
+                            identities: &identity_bytes,
+                            equality: Some(&equality_bytes),
+                            definition_catalog: &catalog,
+                        },
+                        subject,
+                        binding,
+                        items: Some(&selections),
+                        engines: &engines,
+                        limits,
+                        budget: read_limits.native_join_budget(),
+                        certification: Default::default(),
+                        invocation: None,
+                        source_observation: None,
+                    },
+                    &negotiate,
+                    &cancel,
+                    |admitted| admitted.execute().map(|(_, settled)| settled),
+                )
+                .unwrap()
+                .unwrap()
+            } else {
+                let mut registry = fsl_route::Registry::new();
+                for registration in engines.registrations() {
+                    registry.register(registration.clone()).unwrap();
+                }
+                let items = resolve_items(
+                    &world.package,
+                    &subject,
+                    Some(&selections),
+                    &registry,
+                    &[world.package.checker_record().source().clone()],
+                    &binding,
+                    &limits,
+                );
+                settle_prove_run(
+                    AnalyzeRun {
+                        package: &world.package,
+                        binding,
+                        provision: world.source_provision(),
+                        items,
+                        engines: &engines,
+                        limits,
+                        certification: Default::default(),
+                        invocation: None,
+                        source_observation: None,
+                        selections: &selections,
+                    },
+                    &negotiate,
+                    &cancel,
+                )
+                .unwrap()
+            };
+            assert_eq!(
+                calls.load(Ordering::Relaxed),
+                1,
+                "one implementation stage invocation for package={package_route}: {}",
+                run.document
+            );
+            let item = &run.items[1];
+            assert_eq!(item["request_index"], 1, "{package_route} {item}");
+            assert_eq!(
+                item["accounting"]["request_index"], 1,
+                "{package_route} {item}"
+            );
+            assert_eq!(item["result"], result, "{package_route} {item}");
+            if result == "refuted" {
+                let [counterexample] = run.counterexamples.as_slice() else {
+                    panic!("the routed item owns the reproduced counterexample");
+                };
+                assert_eq!(counterexample.request_index, RequestIndex::new(1));
+                assert_eq!(counterexample.backend.as_str(), "kani");
+                let wire = counterexample.wire.as_ref().unwrap();
+                assert_eq!(wire["bound"], json!(true));
+                assert_eq!(
+                    wire["executions"][0]["concrete"]["post_state"],
+                    json!({"type":"integer","value":"2"})
+                );
+                assert_eq!(
+                    item["counterexample"]["executions"][0]["concrete"],
+                    wire["executions"][0]["concrete"]
+                );
+                assert_eq!(item["counterexample"]["violated"], item["request"]["claim"]);
+            } else {
+                if let Some(cause) = cause {
+                    assert_eq!(item["record"]["cause"]["kind"], cause, "{item}");
+                } else if result == "proved" {
+                    let scope = item["record"]["scope"].as_array().unwrap();
+                    assert_eq!(scope.len(), 2, "{item}");
+                    assert!(scope
+                        .iter()
+                        .all(|entry| entry["kind"] == "authored-precondition"));
+                } else {
+                    let wire = run.document.to_string();
+                    assert!(
+                        wire.contains("invalid-value") && wire.contains(scope_difference.unwrap()),
+                        "{wire}"
+                    );
+                }
+                assert!(run.counterexamples.is_empty());
+                assert!(item.get("counterexample").is_none());
+            }
+        }
+    }
+}
+
 #[test]
 #[trace("FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18")]
 fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
