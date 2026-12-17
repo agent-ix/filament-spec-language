@@ -5362,6 +5362,7 @@ impl<'a> Lowering<'a> {
     /// operand in its place; any other node builds its own type and member
     /// nodes, pushes its frame and descends into its first operand.
     #[deny(clippy::wildcard_enum_match_arm)]
+    #[implements("FR-680-AC-1")]
     #[implements("FR-093-AC-78", "FR-093-AC-79", "FR-531-AC-65", "FSpec-FR-322-AC-659")]
     #[implements("FSpec-FR-828-AC-1", "FSpec-FR-828-AC-9", "FSpec-FR-322-AC-482")]
     fn lower_node<'n>(
