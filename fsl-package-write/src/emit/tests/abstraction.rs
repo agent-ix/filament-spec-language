@@ -190,6 +190,35 @@ fn checked_with_abstraction_result_type(
                 set,
                 sequence,
             ]);
+        if abstraction.contains("ratio to") {
+            let constraint = |keyword: &str, value: i64| {
+                let identity = fixture::id(&format!("Ratio/constraints/{keyword}"));
+                json!({"identity":identity, "keyword":keyword, "operands":{"value":value},
+                    "appliesTo":fixture::id("Ratio"),"diagnosticCode":format!("rational.{keyword}"),
+                    "origin":fixture::base::origin("Ratio")})
+            };
+            let types = document_value["types"].as_array_mut().unwrap();
+            types
+                .iter_mut()
+                .find(|ty| ty["identity"] == fixture::id("ConfigVersion"))
+                .unwrap()["fields"]
+                .as_array_mut()
+                .unwrap()
+                .push(fixture::base::field(
+                    "ConfigVersion",
+                    "ratio",
+                    &fixture::id("Ratio"),
+                ));
+            types.push(fixture::base::declaration(
+                "Ratio",
+                "scalar",
+                json!({
+                    "scalar":"rational",
+                    "constraints":[constraint("minNumerator",-3),constraint("maxNumerator",7),
+                                   constraint("minDenominator",1),constraint("maxDenominator",12)]
+                }),
+            ));
+        }
         if abstraction.contains("M::Pair") {
             document_value["types"]
                 .as_array_mut()
@@ -1426,4 +1455,83 @@ fn a_binding_at_a_site_after_an_emission_emits_the_relation() {
     assert_eq!(crate::emitted_package_name(&refused), Some("pkg"));
     let kept = crate::remembered_emission(&refused).expect("the emission is kept");
     assert_eq!(relation_occurrences(&kept), Vec::<Value>::new());
+}
+
+#[trace("FSpec-FR-450-AC-10", "FSpec-FR-451-AC-10")]
+#[test]
+fn rational_record_view_has_two_integer_parts_in_the_admitted_package() {
+    let source = r#"abstraction RatioLink using v {
+        type M::ConfigVersion to "Version" {
+            ratio to "ratio" means M::Ratio { numerator to "n"; denominator to "d"; };
+        };
+        population M::configs to "state::configs";
+        operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
+            n to "n" means Integer, m to "m" means Integer
+        ) result means M::Metadata { member to "member"; other to "other"; };;
+    }"#;
+    for (mapping, expected) in [
+        (" { numerator to \"n\"; denominator to \"d\"; }", ["d", "n"]),
+        ("", ["denominator", "numerator"]),
+    ] {
+        let emitted = emit_source_abstraction_text(
+            &source.replace(" { numerator to \"n\"; denominator to \"d\"; }", mapping),
+        );
+        let admitted = match emitted.read() {
+            Read::Verified { admitted, .. } => admitted,
+            other => panic!("Rational record view refused: {other:#?}"),
+        };
+        let bindings = PackageAbstractionBindings::read(&admitted).unwrap();
+        let object: CheckedNodeId =
+            serde_json::from_value(emitted.object_type("ConfigVersion")["node_id"].clone())
+                .unwrap();
+        let fields = bindings.object_fields(&object).unwrap();
+        let parts = &fields["ratio"].view.members;
+        assert_eq!(parts.len(), 2);
+        for (part, (name, rust)) in parts
+            .iter()
+            .zip(["denominator", "numerator"].into_iter().zip(expected))
+        {
+            assert_eq!(part.name.as_ref(), name);
+            assert_eq!(part.rust_name.as_ref(), rust);
+            assert!(part.view.members.is_empty());
+            assert_eq!(part.view.type_id, parts[0].view.type_id);
+        }
+        let integer = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| node.node_id == parts[0].view.type_id)
+            .unwrap();
+        assert_eq!(integer.node_tag.as_ref(), "scalar_type");
+        assert_eq!(integer.semantic_form.as_ref(), "integer");
+        let items = emitted
+            .package
+            .checker_record()
+            .requirements()
+            .keys()
+            .cloned()
+            .collect::<Vec<_>>();
+        let exports = fsl_package_read::export::export_bindings(&emitted.package, &items);
+        let exported = exports
+            .iter()
+            .filter_map(|item| item.as_ref().ok())
+            .flat_map(|bound| bound.value_views.iter())
+            .find_map(|(key, views)| matches!(key, AbstractionKey::Object(_)).then_some(views))
+            .expect("exported object views");
+        let ratio = &exported.fields[&identifier("ratio")];
+        assert_eq!(ratio.members.len(), 2);
+        assert_eq!(ratio.members["denominator"].rust_name.as_str(), expected[0]);
+        assert_eq!(ratio.members["numerator"].rust_name.as_str(), expected[1]);
+    }
+    let missing = source.replace(
+        " means M::Ratio { numerator to \"n\"; denominator to \"d\"; }",
+        "",
+    );
+    let Err(refusals) = checked_with_abstraction(&missing) else {
+        panic!("missing Rational means accepted")
+    };
+    let refusal = &refusals[0];
+    assert_eq!(refusal.cause.code(), Code::InvalidModelBinding);
+    assert_eq!(refusal.cause.cause(), Some("unpreserved-model-meaning"));
+    assert!(format!("{refusal}").contains("means M::Ratio"), "{refusal}");
 }
