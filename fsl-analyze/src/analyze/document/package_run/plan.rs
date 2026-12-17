@@ -171,6 +171,7 @@ pub(crate) fn settle_plan_step(
             crate::provider::AdmittedProviderPackage {
                 name: input.package().package().name().to_owned(),
                 bytes: bytes.to_vec(),
+                checked: input.package().package(),
                 dependencies: supply
                     .dependencies
                     .iter()
