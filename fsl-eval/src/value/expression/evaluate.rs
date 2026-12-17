@@ -120,10 +120,7 @@ fn standalone_conversion(
         use filament_exact::CheckedInvariantCause;
         let numeric_source = matches!(
             source_type,
-            ValueType::Integer
-                | ValueType::Int(_)
-                | ValueType::Rational(_)
-                | ValueType::Decimal(_)
+            ValueType::Integer | ValueType::Int(_) | ValueType::Rational(_) | ValueType::Decimal(_)
         );
         let narrowing = numeric_source
             && !filament_semantic_value::declaration::admits_equality_conversion(
@@ -163,9 +160,9 @@ fn standalone_conversion(
     })
 }
 
-mod rational;
 #[cfg(kani)]
 mod agreement;
+mod rational;
 
 /// A witnessed or literal integer outside its declared range still
 /// compares by value. Apply the same operator as the checked Plan path.
@@ -294,12 +291,10 @@ fn native_scalar<T>(
     >,
 ) -> Result<T, Halt> {
     match funding.as_mut() {
-        Some(NativeFunding::Diagnostic { allocation, denied }) => {
-            funded(meter, &mut |request| {
-                super::diagnostic::reservation_request(&mut **allocation, *denied, request)
-            })
-            .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original)))
-        }
+        Some(NativeFunding::Diagnostic { allocation, denied }) => funded(meter, &mut |request| {
+            super::diagnostic::reservation_request(&mut **allocation, *denied, request)
+        })
+        .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original))),
         Some(NativeFunding::OrdinaryNoQuota(_) | NativeFunding::BorrowedOrdinary(_)) => {
             Ok(ordinary(meter))
         }
@@ -333,12 +328,9 @@ fn ordered_numbers(
         meter,
         |meter| order_numbers(operator, operands, meter),
         |meter, before| {
-            filament_exact::order_numbers_with_funding(
-                operator,
-                operands,
-                meter,
-                &mut |request| before(request),
-            )
+            filament_exact::order_numbers_with_funding(operator, operands, meter, &mut |request| {
+                before(request)
+            })
         },
     )?;
     outcome_into_stop(outcome).map_err(Into::into)
@@ -4932,12 +4924,18 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 | ValueType::Reference(_)
                 | ValueType::Population(_) => return Err(invariant("numeric-value-expected")),
             },
-            NodeKind::Divide { domain, .. } => {
-                Value::Rational(rational::apply(rational::Operation::PromoteDivide, domain, self)?)
-            }
-            NodeKind::Rational { operator, domain, .. } => {
-                Value::Rational(rational::apply(rational::Operation::Binary(*operator), domain, self)?)
-            }
+            NodeKind::Divide { domain, .. } => Value::Rational(rational::apply(
+                rational::Operation::PromoteDivide,
+                domain,
+                self,
+            )?),
+            NodeKind::Rational {
+                operator, domain, ..
+            } => Value::Rational(rational::apply(
+                rational::Operation::Binary(*operator),
+                domain,
+                self,
+            )?),
             NodeKind::RationalNegate(_, domain) => {
                 Value::Rational(rational::apply(rational::Operation::Negate, domain, self)?)
             }
@@ -7186,7 +7184,14 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
     ) -> Result<bool, Halt> {
         match (kind, left, right) {
             (OrderedKind::Integers | OrderedKind::Rationals | OrderedKind::Decimals, _, _) => {
-                ordered_numbers(&mut self.native_funding, self.meter, operator, kind, left, right)
+                ordered_numbers(
+                    &mut self.native_funding,
+                    self.meter,
+                    operator,
+                    kind,
+                    left,
+                    right,
+                )
             }
             (OrderedKind::Enums, Value::Enum(l), Value::Enum(r)) => {
                 let (Some(l), Some(r)) = (
@@ -7201,13 +7206,11 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
                 )
                 .map_err(Into::into)
             }
-            (OrderedKind::Texts, Value::Text(l), Value::Text(r)) => {
-                outcome_into_stop(
-                    compare_text(comparison(operator), l, r, self.meter)
-                        .map_err(|_| invariant("ordered-text-comparison-rejected"))?,
-                )
-                .map_err(Into::into)
-            }
+            (OrderedKind::Texts, Value::Text(l), Value::Text(r)) => outcome_into_stop(
+                compare_text(comparison(operator), l, r, self.meter)
+                    .map_err(|_| invariant("ordered-text-comparison-rejected"))?,
+            )
+            .map_err(Into::into),
             (OrderedKind::Quantities, Value::Quantity(l), Value::Quantity(r)) => {
                 let (Some(l), Some(r)) = (self.units.resolve(l), self.units.resolve(r)) else {
                     return Err(unresolved_unit());
