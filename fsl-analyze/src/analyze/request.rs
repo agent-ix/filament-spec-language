@@ -91,16 +91,25 @@ pub struct ItemOptions {
     /// The named backend's options (FSpec FR-196, FR-331 `options`),
     /// each one the backend publishes (FR-967); empty when none are given.
     pub backend_options: std::collections::BTreeMap<String, String>,
-    /// Authored prove options used to build exact refusal diagnostics and
-    /// restore the request echo on each resolved item, including expansions.
+    /// Prove-only authored input and request context used for diagnostics,
+    /// path resolution after routing, and request echoes.
     #[doc(hidden)]
-    pub prove_authored_options: Option<std::collections::BTreeMap<String, String>>,
+    pub prove_authored_options: Option<ProveOptionContext>,
     /// Input item index owning the authored prove options.
     #[doc(hidden)]
     pub prove_pointer_index: Option<usize>,
     /// Protocol-analysis request settings, for `local-projection` and
     /// `realizability` (FR-636).
     pub protocol_analysis: Option<ProtocolAnalysisSelection>,
+}
+
+/// Non-wire data owned by a prove request item and carried through expansion.
+#[derive(Clone, Debug, Default)]
+pub struct ProveOptionContext {
+    /// The exact authored map; `None` preserves an omitted request member.
+    pub authored_options: Option<std::collections::BTreeMap<String, String>>,
+    /// Directory against which a selected Kani or Verus path is resolved.
+    pub request_dir: Option<std::path::PathBuf>,
 }
 
 /// The request members of one local-projection or realizability item.

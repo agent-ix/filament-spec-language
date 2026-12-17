@@ -220,6 +220,10 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
     case.write("workspace-only/Cargo.toml", b"[workspace]\nmembers = []\n");
     case.write("malformed-crate/Cargo.toml", b"[package\nname = \"bad\"\n");
     case.write(
+        "malformed-crate/src/lib.rs",
+        b"pub fn misleading_target() {}\n",
+    );
+    case.write(
         "non-string-lib-path/Cargo.toml",
         b"[package]\nname = \"bad-lib-path\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = 42\n",
     );
@@ -310,27 +314,33 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
     }
 
     let opaque_options = json!({"crate":"crate-token", "toolchain":"opaque-token"});
-    let mut opaque_request = prove_request(false);
-    opaque_request["request"]["items"][0]["claim"] = json!("Positive");
-    opaque_request["request"]["items"][0]["kind"] = json!("value-validity");
-    opaque_request["request"]["items"][0]["backend"] = json!("opaque");
-    opaque_request["request"]["items"][0]["options"] = opaque_options.clone();
-    let opaque_path = case.json("prove-opaque-provider-options.json", &opaque_request);
-    let opaque_recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
-    command::prove_with_providers_and_limits(
-        &opaque_path,
-        RunLimits::default(),
-        &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
-        vec![proof_backend("opaque", Arc::clone(&opaque_recorded))],
-        &ProviderOptions::default(),
-        &Cancel::new(),
-    )
-    .expect("a third provider receives its opaque option values");
-    assert_eq!(
-        opaque_recorded.lock().unwrap().as_slice(),
-        &[opaque_options]
-    );
+    for route in ["source", "package"] {
+        let mut opaque_request = prove_request(route == "package");
+        opaque_request["request"]["items"][0]["claim"] = json!("Positive");
+        opaque_request["request"]["items"][0]["kind"] = json!("value-validity");
+        opaque_request["request"]["items"][0]["backend"] = json!("opaque");
+        opaque_request["request"]["items"][0]["options"] = opaque_options.clone();
+        let opaque_path = case.json(
+            &format!("prove-{route}-opaque-provider-options.json"),
+            &opaque_request,
+        );
+        let opaque_recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+        command::prove_with_providers_and_limits(
+            &opaque_path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![proof_backend("opaque", Arc::clone(&opaque_recorded))],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+        .expect("a third provider receives its opaque option values");
+        assert_eq!(
+            opaque_recorded.lock().unwrap().as_slice(),
+            &[opaque_options.clone()],
+            "{route} provider options remain authored"
+        );
+    }
 
     let mut refused = prove_request(false);
     refused["request"]["items"][0]["backend"] = json!("verus");
@@ -358,31 +368,39 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
     let detail = &result.outcome.items()[0]["record"]["diagnostic"]["detail"];
     assert_eq!(detail["backend"], "verus");
     assert_eq!(detail["option"], "solver_limit");
+    assert_eq!(detail["member"], "solver_limit");
     assert_eq!(detail["value"], "10");
     assert_eq!(detail["pointer"], "/request/items/0/options/solver_limit");
 
-    let mut no_crate_request = prove_request(false);
-    no_crate_request["request"]["items"][0]["backend"] = json!("no-crate");
-    no_crate_request["request"]["items"][0]["options"] = json!({
-        "crate":"relative-crate/Cargo.toml", "toolchain":"opaque-toolchain"
-    });
-    let no_crate_path = case.json("prove-unknown-relative-crate.json", &no_crate_request);
-    let no_crate_recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let no_crate_result = command::prove_with_providers_and_limits(
-        &no_crate_path,
-        RunLimits::default(),
-        &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
-        vec![proof_backend("no-crate", Arc::clone(&no_crate_recorded))],
-        &ProviderOptions::default(),
-        &Cancel::new(),
-    )
-    .expect("an unpublished authored option refuses before provider dispatch");
-    assert!(no_crate_recorded.lock().unwrap().is_empty());
-    let no_crate_detail = &no_crate_result.outcome.items()[0]["record"]["diagnostic"]["detail"];
-    assert_eq!(no_crate_detail["option"], "crate");
-    assert_eq!(no_crate_detail["value"], "relative-crate/Cargo.toml");
-    assert_eq!(no_crate_detail["pointer"], "/request/items/0/options/crate");
+    for route in ["source", "package"] {
+        let mut no_crate_request = prove_request(route == "package");
+        no_crate_request["request"]["items"][0]["backend"] = json!("no-crate");
+        no_crate_request["request"]["items"][0]["options"] = json!({
+            "crate":"relative-crate/Cargo.toml", "toolchain":"opaque-toolchain"
+        });
+        let no_crate_path = case.json(
+            &format!("prove-{route}-unknown-relative-crate.json"),
+            &no_crate_request,
+        );
+        let no_crate_recorded = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let no_crate_result = command::prove_with_providers_and_limits(
+            &no_crate_path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![proof_backend("no-crate", Arc::clone(&no_crate_recorded))],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+        .expect("an unpublished authored option refuses before provider dispatch");
+        assert!(no_crate_recorded.lock().unwrap().is_empty());
+        let no_crate_detail = &no_crate_result.outcome.items()[0]["record"]["diagnostic"]["detail"];
+        assert_eq!(no_crate_detail["backend"], "no-crate");
+        assert_eq!(no_crate_detail["option"], "crate");
+        assert_eq!(no_crate_detail["member"], "crate");
+        assert_eq!(no_crate_detail["value"], "relative-crate/Cargo.toml");
+        assert_eq!(no_crate_detail["pointer"], "/request/items/0/options/crate");
+    }
 
     let mut verus_unwind = prove_request(false);
     verus_unwind["request"]["items"][0]["backend"] = json!("verus");
@@ -415,62 +433,68 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
                 "missing-toolchain",
                 json!({"crate":crate_manifest.clone()}),
                 "missing-member",
-                "options.toolchain",
+                "toolchain",
+            ),
+            (
+                "unpublished-before-missing-member",
+                json!({"crate":crate_manifest.clone(), "solver_limit":"10"}),
+                "unknown-option",
+                "solver_limit",
             ),
             (
                 "invalid-memory",
                 json!({"crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy(), "memory_bytes":"0"}),
                 "invalid-option-value",
-                "options.memory_bytes",
+                "memory_bytes",
             ),
             (
                 "noncanonical-wall-clock",
                 json!({"crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy(), "wall_clock_ms":"01"}),
                 "invalid-option-value",
-                "options.wall_clock_ms",
+                "wall_clock_ms",
             ),
             (
                 "excessive-unwind",
                 json!({"crate":crate_manifest.clone(), "toolchain":kani_tool.to_string_lossy(), "unwind":"1025"}),
                 "invalid-option-value",
-                "options.unwind",
+                "unwind",
             ),
             (
                 "workspace-without-library",
                 json!({"crate":"workspace-only/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
                 "invalid-option-value",
-                "options.crate",
+                "crate",
             ),
             (
                 "malformed-cargo-manifest",
                 json!({"crate":"malformed-crate/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
                 "invalid-option-value",
-                "options.crate",
+                "crate",
             ),
             (
                 "non-string-lib-path",
                 json!({"crate":"non-string-lib-path/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
                 "invalid-option-value",
-                "options.crate",
+                "crate",
             ),
             (
                 "non-bool-autolib",
                 json!({"crate":"non-bool-autolib/Cargo.toml", "toolchain":kani_tool.to_string_lossy()}),
                 "invalid-option-value",
-                "options.crate",
+                "crate",
             ),
             (
                 "missing-toolchain-before-invalid-crate",
                 json!({"crate":"", "memory_bytes":"0"}),
                 "missing-member",
-                "options.toolchain",
+                "toolchain",
             ),
         ] {
             let mut request = prove_request(route == "package");
             request["request"]["items"][0]["claim"] = json!("Positive");
             request["request"]["items"][0]["kind"] = json!("value-validity");
             request["request"]["items"][0]["backend"] = json!("kani");
-            let value_member = expected_member.trim_start_matches("options.");
+            let value_member = expected_member;
             let expected_value = options.get(value_member).cloned().unwrap_or(Value::Null);
             request["request"]["items"][0]["options"] = options;
             let path = case.json(&format!("prove-{route}-{case_name}.json"), &request);
@@ -556,7 +580,7 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         let detail = &item["record"]["diagnostic"]["detail"];
         assert_eq!(detail["backend"], "kani");
         assert_eq!(detail["option"], "toolchain");
-        assert_eq!(detail["member"], "options.toolchain");
+        assert_eq!(detail["member"], "toolchain");
         assert_eq!(detail["value"], Value::Null);
         assert_eq!(detail["pointer"], "/request/items/0/options/toolchain");
         assert_eq!(item["request_index"], json!(0));
@@ -564,6 +588,8 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         let mut inapplicable = prove_request(route == "package");
         inapplicable["request"]["items"][0]["backend"] = json!("kani");
         inapplicable["request"]["items"][0]["kind"] = json!("value-validity");
+        inapplicable["request"]["items"][0]["options"] =
+            json!({"solver_limit":"10", "crate":"", "memory_bytes":"0"});
         let path = case.json(
             &format!("prove-{route}-inapplicable-before-options.json"),
             &inapplicable,
@@ -584,6 +610,35 @@ fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
         assert_eq!(
             result.outcome.items()[0]["record"]["diagnostic"]["cause"],
             "inapplicable-kind"
+        );
+
+        let mut unknown_kind = prove_request(route == "package");
+        unknown_kind["request"]["items"][0]["backend"] = json!("kani");
+        unknown_kind["request"]["items"][0]["kind"] = json!("future-kind");
+        unknown_kind["request"]["items"][0]["options"] =
+            json!({"solver_limit":"10", "crate":"", "memory_bytes":"0"});
+        let path = case.json(
+            &format!("prove-{route}-unknown-kind-before-options.json"),
+            &unknown_kind,
+        );
+        let result = command::prove_with_providers_and_limits(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![proof_backend(
+                "kani",
+                Arc::new(std::sync::Mutex::new(Vec::new())),
+            )],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+        .expect("unknown item kind precedes option checks");
+        assert_eq!(
+            result.outcome.items()[0]["record"]["diagnostic"]["cause"],
+            "unknown-kind",
+            "{}",
+            result.outcome.as_json()
         );
     }
 

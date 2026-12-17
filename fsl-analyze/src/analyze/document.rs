@@ -1167,11 +1167,11 @@ pub struct ItemSelection {
     pub check: Option<CheckSelection>,
     /// FSpec FR-331 `options`.
     pub options: Option<BTreeMap<String, String>>,
-    /// Private prove-run state populated by the FSL command boundary. This is
-    /// neither decoded from nor serialized to the request; `options` remains
-    /// the authored value used by request and result echoes.
+    /// Request directory used to resolve selected Kani and Verus paths after
+    /// backend routing. This is neither decoded from nor serialized to the
+    /// request.
     #[doc(hidden)]
-    pub prove_effective_options: Option<BTreeMap<String, String>>,
+    pub prove_request_dir: Option<std::path::PathBuf>,
     /// Original input item index for path diagnostics after item expansion.
     #[doc(hidden)]
     pub prove_pointer_index: Option<usize>,
@@ -1204,14 +1204,22 @@ pub struct ItemSelection {
 }
 
 impl ItemSelection {
-    /// Backend options used for execution. Prove keeps the authored map in
-    /// `options` and supplies its normalized map through the non-wire sidecar.
+    /// Backend options used for execution. Prove keeps authored values here
+    /// until the selected backend has been resolved.
     #[doc(hidden)]
     pub(crate) fn backend_options(&self) -> BTreeMap<String, String> {
-        self.prove_effective_options
-            .clone()
-            .or_else(|| self.options.clone())
-            .unwrap_or_default()
+        self.options.clone().unwrap_or_default()
+    }
+
+    /// Carry authored options and their path-resolution context with each
+    /// resolved occurrence instead of associating them by expanded index.
+    pub(crate) fn prove_option_context(&self) -> Option<super::request::ProveOptionContext> {
+        (self.options.is_some() || self.prove_request_dir.is_some()).then(|| {
+            super::request::ProveOptionContext {
+                authored_options: self.options.clone(),
+                request_dir: self.prove_request_dir.clone(),
+            }
+        })
     }
 
     /// Resolve scope only after the offending member is fixed. An unknown
@@ -1964,6 +1972,7 @@ fn unknown_option(
     detail.insert("request_index".to_owned(), json!(index.get()));
     detail.insert("backend".to_owned(), json!(backend.as_str()));
     detail.insert("option".to_owned(), json!(option));
+    detail.insert("member".to_owned(), json!(option));
     if let Some(pointer_index) = pointer_index {
         detail.insert("value".to_owned(), json!(options.get(option)));
         detail.insert(
@@ -1993,12 +2002,12 @@ fn prove_options_refusal(
     item: &mut ClaimItem,
     descriptor: &fsl_route::BackendDescriptor,
 ) -> Option<TerminalRecord> {
-    let authored = item
+    let context = item
         .options
         .prove_authored_options
-        .as_ref()
-        .cloned()
+        .clone()
         .unwrap_or_default();
+    let authored = context.authored_options.clone().unwrap_or_default();
     let backend = descriptor.id().as_str();
     let index = item.request_index;
     let pointer_index = item
@@ -2032,6 +2041,17 @@ fn prove_options_refusal(
             "missing-member",
         ));
     }
+    let mut effective = authored.clone();
+    if let Some(request_dir) = context.request_dir.as_deref() {
+        for member in ["crate", "toolchain"] {
+            if let Some(raw) = authored.get(member).filter(|raw| !raw.is_empty()) {
+                if let Some(path) = resolve_prove_path(raw, request_dir) {
+                    effective.insert(member.to_owned(), path.to_string_lossy().into_owned());
+                }
+            }
+        }
+    }
+    item.options.backend_options = effective;
     let crate_value = authored.get("crate").expect("required option checked");
     let resolved_crate = item.options.backend_options.get("crate");
     if crate_value.is_empty()
@@ -2120,7 +2140,7 @@ fn prove_option_record(
     detail.insert("request_index".to_owned(), json!(index.get()));
     detail.insert("backend".to_owned(), json!(backend));
     detail.insert("option".to_owned(), json!(option));
-    detail.insert("member".to_owned(), json!(format!("options.{option}")));
+    detail.insert("member".to_owned(), json!(option));
     detail.insert("value".to_owned(), json!(value));
     detail.insert(
         "pointer".to_owned(),
@@ -2176,6 +2196,35 @@ fn cargo_library_target(manifest: &std::path::Path) -> bool {
     manifest
         .parent()
         .is_some_and(|directory| directory.join(target).is_file())
+}
+
+/// Resolve a selected backend path only after its descriptor is known.
+fn resolve_prove_path(value: &str, request_dir: &std::path::Path) -> Option<std::path::PathBuf> {
+    let supplied = std::path::Path::new(value);
+    let path = if supplied.is_absolute() {
+        supplied.to_path_buf()
+    } else {
+        request_dir.join(supplied)
+    };
+    if let Ok(canonical) = path.canonicalize() {
+        return Some(canonical);
+    }
+    let path = if path.is_absolute() {
+        path
+    } else {
+        std::env::current_dir().ok()?.join(path)
+    };
+    let mut resolved = std::path::PathBuf::new();
+    for component in path.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                resolved.pop();
+            }
+            component => resolved.push(component.as_os_str()),
+        }
+    }
+    Some(resolved)
 }
 
 #[implements("FSpec-FR-833-AC-26", "FSpec-FR-833-AC-29")]
@@ -3130,7 +3179,7 @@ fn resolve_derived(
         assessment: None,
         backend_options,
         protocol_analysis: None,
-        prove_authored_options: selection.options.clone(),
+        prove_authored_options: selection.prove_option_context(),
         prove_pointer_index: selection.prove_pointer_index,
     };
     let mut form = temporal_item(package, &claim.item.claim, temporal);
@@ -3276,7 +3325,7 @@ fn resolve_schedule_claim(
                 assessment: selection.assessment,
                 backend_options,
                 protocol_analysis: None,
-                prove_authored_options: selection.options.clone(),
+                prove_authored_options: selection.prove_option_context(),
                 prove_pointer_index: selection.prove_pointer_index,
             },
             form: None,
@@ -3669,7 +3718,7 @@ fn resolve_protocol_freedom(
                 assessment: selection.assessment,
                 backend_options,
                 protocol_analysis: None,
-                prove_authored_options: selection.options.clone(),
+                prove_authored_options: selection.prove_option_context(),
                 prove_pointer_index: selection.prove_pointer_index,
             },
             form: Some(ItemForm::Temporal(form)),
@@ -6476,7 +6525,12 @@ fn negotiate_items(
             .map_err(|_| AnalyzeDocumentError::Fault)?;
         if reads.operation == fsl_replay::Operation::Prove {
             if let Some(request) = echo.as_object_mut() {
-                if let Some(authored) = item.options.prove_authored_options.as_ref() {
+                if let Some(authored) = item
+                    .options
+                    .prove_authored_options
+                    .as_ref()
+                    .and_then(|context| context.authored_options.as_ref())
+                {
                     request.insert("options".to_owned(), json!(authored));
                 } else {
                     request.remove("options");

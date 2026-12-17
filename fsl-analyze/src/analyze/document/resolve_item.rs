@@ -885,7 +885,7 @@ impl FinishState<'_, '_> {
                     selection.protocol = protocol.clone();
                     selection
                 }),
-                prove_authored_options: selection.options.clone(),
+                prove_authored_options: selection.prove_option_context(),
                 prove_pointer_index: selection.prove_pointer_index,
             },
             form,

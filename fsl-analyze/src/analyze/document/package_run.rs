@@ -3982,7 +3982,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 assessment: None,
                 backend_options,
                 protocol_analysis: None,
-                prove_authored_options: selection.options.clone(),
+                prove_authored_options: selection.prove_option_context(),
                 prove_pointer_index: selection.prove_pointer_index,
             },
             form: Some(ItemForm::Temporal(form)),
@@ -4048,7 +4048,7 @@ fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>)
         assessment: selection.assessment,
         backend_options,
         protocol_analysis: None,
-        prove_authored_options: selection.options.clone(),
+        prove_authored_options: selection.prove_option_context(),
         prove_pointer_index: selection.prove_pointer_index,
     }
 }

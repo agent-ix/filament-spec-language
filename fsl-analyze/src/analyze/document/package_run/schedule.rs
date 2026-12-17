@@ -281,7 +281,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 assessment: selection.assessment,
                 backend_options,
                 protocol_analysis: None,
-                prove_authored_options: selection.options.clone(),
+                prove_authored_options: selection.prove_option_context(),
                 prove_pointer_index: selection.prove_pointer_index,
             },
             form: None,

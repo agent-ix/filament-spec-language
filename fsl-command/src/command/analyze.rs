@@ -1935,47 +1935,8 @@ fn prepare_prove_options(items: Option<&mut Vec<ItemSelection>>, request_dir: &P
     let Some(items) = items else { return };
     for (index, item) in items.iter_mut().enumerate() {
         item.prove_pointer_index = Some(index);
-        let authored = item.options.clone().unwrap_or_default();
-        let mut effective = authored.clone();
-        for key in ["crate", "toolchain"] {
-            if let Some(raw) = authored.get(key).filter(|raw| !raw.is_empty()) {
-                if let Some(path) = resolve_prove_path(raw, request_dir) {
-                    effective.insert(key.to_owned(), path.to_string_lossy().into_owned());
-                }
-            }
-        }
-        item.prove_effective_options = Some(effective);
+        item.prove_request_dir = Some(request_dir.to_path_buf());
     }
-}
-
-/// Resolve a supplied path against the request directory without requiring
-/// the selected toolchain to be installed; FR-290 owns its later probe.
-fn resolve_prove_path(value: &str, request_dir: &Path) -> Option<std::path::PathBuf> {
-    let supplied = Path::new(value);
-    let path = if supplied.is_absolute() {
-        supplied.to_path_buf()
-    } else {
-        request_dir.join(supplied)
-    };
-    if let Ok(canonical) = path.canonicalize() {
-        return Some(canonical);
-    }
-    let path = if path.is_absolute() {
-        path
-    } else {
-        std::env::current_dir().ok()?.join(path)
-    };
-    let mut resolved = std::path::PathBuf::new();
-    for component in path.components() {
-        match component {
-            std::path::Component::CurDir => {}
-            std::path::Component::ParentDir => {
-                resolved.pop();
-            }
-            component => resolved.push(component.as_os_str()),
-        }
-    }
-    Some(resolved)
 }
 
 /// The run's registry: the engines `options.engine_set` selects with the
