@@ -235,6 +235,10 @@ struct Nodes {
     sites: Sites,
     clauses: ClauseNodes,
     claims: ClaimNodes,
+    abstraction_operation_frames: Vec<(
+        filament_checked::model::operation::ClauseOperation,
+        lowering::OperationBinding,
+    )>,
     lowered_temporal: Vec<Option<lowering::LoweredTemporalClause>>,
     lowered_relations: Vec<lowering::LoweredStepRelation>,
     lowered_terminals: Vec<LoweredTerminal>,
@@ -347,7 +351,7 @@ fn lower_all<'l>(
     let mut ordered = lower_in_order(lowering, work, function_edges, locations);
     lower_imported_operation_clauses(lowering, work)?;
     let sites = operation_sites(work);
-    let hyper_align = lower_anchors(lowering, work, &sites);
+    let (hyper_align, abstraction_operation_frames) = lower_anchors(lowering, work, &sites);
     let clauses = lower_clauses_and_attempts(lowering, work, &sites);
     let lowered_relations = lower_relations(lowering, work, &sites, &clauses)?;
     let attempt_nodes_written = lower_attempt_protocols(lowering, work, &clauses, &mut ordered)?;
@@ -359,6 +363,7 @@ fn lower_all<'l>(
         sites,
         clauses,
         claims,
+        abstraction_operation_frames,
         lowered_temporal: ordered.lowered_temporal,
         lowered_relations,
         lowered_terminals,
@@ -1149,14 +1154,21 @@ fn operation_sites(work: &Work<'_>) -> Sites {
     }
 }
 
-/// Register every operation's frame occurrence in source order, key the time
-/// sources' anchors and clock places, and return each hyper clause's
-/// `align skip` anchors.
+/// Register every named or abstraction-bound operation's frame occurrence,
+/// key the time sources' anchors and clock places, and return each hyper
+/// clause's `align skip` anchors.
+#[implements("FR-305-AC-1")]
 fn lower_anchors(
     lowering: &mut lowering::Lowering<'_>,
     work: &mut Work<'_>,
     sites: &Sites,
-) -> Vec<Vec<NodeKey>> {
+) -> (
+    Vec<Vec<NodeKey>>,
+    Vec<(
+        filament_checked::model::operation::ClauseOperation,
+        lowering::OperationBinding,
+    )>,
+) {
     let Work {
         unit,
         environment,
@@ -1256,6 +1268,7 @@ fn lower_anchors(
         .into_iter()
         .map(|(_, anchor)| anchor)
         .collect();
+
     for (checked, locations) in checked_protocols.iter().zip(template_locations.iter()) {
         for (template, location) in checked.obligations.compensations().iter().zip(locations) {
             anchors.push(lowering::AnchorInput {
@@ -1310,9 +1323,78 @@ fn lower_anchors(
             reference,
         });
     }
+    // A checked abstraction frame is also an operation link, even when no
+    // clause, attempt or template names the operation. Register those frames
+    // before constructing the checked abstraction relation so its
+    // FrameBinding retains the same frame and anchor nodes as named sites.
+    let mut abstraction_operations = Vec::new();
+    let mut named: BTreeSet<(filament_exact::EffectiveId, String)> = anchors
+        .iter()
+        .map(|anchor| (anchor.declaring.clone(), anchor.operation.name().to_owned()))
+        .collect();
+    for declaration in &unit.abstractions {
+        for (ordinal, binding) in declaration.bindings.iter().enumerate() {
+            let fsl_forms::AbstractionBindingForm::Frame(form) = binding else {
+                continue;
+            };
+            for model in models {
+                for key in model.tick_operation_keys(&form.operation) {
+                    let Some((declaring, name)) = model.operation_anchor_declaration(key) else {
+                        continue;
+                    };
+                    let Some(operation) = scope.operation_declaration(declaring.clone(), &name)
+                    else {
+                        continue;
+                    };
+                    if !named.insert((declaring.clone(), name)) {
+                        continue;
+                    }
+                    let location = root(Origin::TypeDeclaration {
+                        name: super::super::abstraction::frame_binding_origin(
+                            &declaration.name.name,
+                            ordinal,
+                        ),
+                    });
+                    abstraction_operations.push((declaring, operation.clone(), location));
+                }
+            }
+        }
+    }
+    for (declaring, operation, location) in &abstraction_operations {
+        anchors.push(lowering::AnchorInput {
+            declaring: declaring.clone(),
+            operation,
+            location,
+            reference: location,
+        });
+    }
     if let Err(refusal) = lowering.register_frame_occurrences(&anchors) {
         refusals.push(refusal);
     }
+    let abstraction_operation_frames = abstraction_operations
+        .iter()
+        .filter_map(|(declaring, operation, location)| {
+            let anchor = lowering::AnchorInput {
+                declaring: declaring.clone(),
+                operation,
+                location,
+                reference: location,
+            };
+            match lowering.abstraction_operation_anchor(&anchor, location) {
+                Ok(binding) => Some((
+                    filament_checked::construct::clause_operation(
+                        declaring.clone(),
+                        operation.clone(),
+                    ),
+                    binding,
+                )),
+                Err(refusal) => {
+                    refusals.push(refusal);
+                    None
+                }
+            }
+        })
+        .collect();
     for (index, declaring, operation, location, reference) in &timed_operations {
         let anchor = lowering::AnchorInput {
             declaring: declaring.clone(),
@@ -1374,7 +1456,7 @@ fn lower_anchors(
             });
         }
     }
-    hyper_align
+    (hyper_align, abstraction_operation_frames)
 }
 
 /// FR-104, FR-114: lower the state clauses, attempts and compensation
@@ -2513,6 +2595,7 @@ fn settle(
         sites,
         clauses: clause_nodes,
         claims,
+        abstraction_operation_frames,
         lowered_temporal,
         lowered_relations,
         lowered_terminals,
@@ -2596,8 +2679,15 @@ fn settle(
                     .zip(lowered)
                     .map(|(template, lowered)| (template.operation(), &lowered.binding))
             });
-    let operation_frames =
-        operation_frames(clause_frames.chain(attempt_frames).chain(template_frames));
+    let abstraction_frames = abstraction_operation_frames
+        .iter()
+        .map(|(operation, binding)| (operation, binding));
+    let operation_frames = operation_frames(
+        clause_frames
+            .chain(attempt_frames)
+            .chain(template_frames)
+            .chain(abstraction_frames),
+    );
     // FR-094: `check` is the model correspondence's only writer; it
     // holds exactly the model declaration nodes lowering keyed, and a
     // conflicting entry refused the lowering above (FR-303).

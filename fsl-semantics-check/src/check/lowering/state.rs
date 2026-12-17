@@ -553,6 +553,23 @@ impl Lowering<'_> {
         })
     }
 
+    /// Lower an operation link supplied by a checked abstraction binding,
+    /// recording the anchor at that authored binding as state-clause and
+    /// protocol callers do at their own source sites.
+    pub(crate) fn abstraction_operation_anchor(
+        &mut self,
+        anchor: &AnchorInput<'_>,
+        location: &Location,
+    ) -> Result<OperationBinding, SemanticCheckRefusal> {
+        let binding = self.operation_anchor(anchor, None, location)?;
+        self.record(
+            binding.anchor.clone(),
+            OccurrenceRole::Anchor,
+            location.clone(),
+        );
+        Ok(binding)
+    }
+
     /// `anchor`'s declaring object type node and its `frame` node: content-
     /// addressed over its `modifies`/`creates`/`deletes` and its declaring
     /// type (FR-105), so any clause naming this operation gets the same

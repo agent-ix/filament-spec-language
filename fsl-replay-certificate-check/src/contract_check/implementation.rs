@@ -101,7 +101,7 @@ impl ImplementationContractRefusal {
 ///
 /// # Errors
 /// A named input refusal, the original evaluation stop, or a checked fault.
-#[implements("FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18", "FR-1051-AC-4")]
+#[implements("FSpec-FR-485-AC-13", "FR-1051-AC-4", "FR-940-AC-34")]
 pub fn read_implementation_contract(
     request: &ContractReplayRequest<'_>,
     replay: DriverContractReplay,
@@ -120,12 +120,15 @@ pub fn read_implementation_contract(
         SubjectPackage::Package(owner) => (select_package_contract(owner, &request.claim), None),
     };
     let claim = claim.map_err(entry::selection)?;
-    if !claim.bound() || !document.bound {
+    let preservation = matches!(claim.subject(), Target::Invariant { .. })
+        && document.obligation == ContractObligation::Preservation;
+    if (!claim.bound() && !preservation) || !document.bound {
         return Ok(ReadDocument::ReplayRefused);
     }
     let obligation = match claim.subject() {
         Target::Precondition { .. } => ContractObligation::Definedness,
         Target::Postcondition { .. } => ContractObligation::Postcondition,
+        Target::Invariant { .. } if preservation => ContractObligation::Preservation,
         _ => return Ok(ReadDocument::ReplayRefused),
     };
     if document.obligation != obligation
@@ -183,11 +186,14 @@ fn read_invocation(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     clause: &StateClauseEntry,
     execution: &ContractExecutionDocument,
+    operation_override: Option<(&EffectiveId, &str)>,
     cancel: &Cancel,
 ) -> Result<Invocation, ImplementationContractRefusal> {
     let (declaring, operation) = clause
         .operation
         .as_ref()
+        .map(|(declaring, operation)| (declaring, operation.as_str()))
+        .or(operation_override)
         .ok_or_else(|| fault("the-bound-clause-has-an-operation"))?;
     let (anchor, bound) = input
         .contract_operation(declaring, operation)?
@@ -245,7 +251,7 @@ fn read_invocation(
         anchor,
         context,
         declaring: declaring.clone(),
-        operation: operation.clone(),
+        operation: operation.to_owned(),
         arguments,
         result,
     })
@@ -333,7 +339,7 @@ fn observe(
         .ok_or_else(|| fault("the-replay-observes-its-own-state").into())
 }
 
-#[implements("FSpec-FR-485-AC-18")]
+#[implements("FR-940-AC-34")]
 fn read_execution(
     target: &ContractTargetData<'_, '_>,
     execution: &ContractExecutionDocument,
@@ -348,7 +354,39 @@ fn read_execution(
         .iter()
         .find(|clause| &clause.identity == claim.node() && &clause.claim == claim.origin())
         .ok_or_else(|| fault("the-selected-clause-has-a-checked-body"))?;
-    let invocation = read_invocation(system, input, clause, execution, cancel)?;
+    let preservation = obligation == ContractObligation::Preservation;
+    let operation_override = if preservation {
+        let anchor = execution
+            .operation
+            .as_ref()
+            .ok_or_else(|| ImplementationContractRefusal::member("operation"))?;
+        let mut matched = None;
+        for (declaring, operation) in system.context_operations(clause.context.clone()) {
+            if let Some((candidate, bound)) = input.contract_operation(&declaring, &operation)? {
+                if candidate == anchor.0 {
+                    if !bound {
+                        return Err(ImplementationContractRefusal::member("operation"));
+                    }
+                    if matched.replace((declaring, operation)).is_some() {
+                        return Err(ImplementationContractRefusal::member("operation"));
+                    }
+                }
+            }
+        }
+        Some(matched.ok_or_else(|| ImplementationContractRefusal::member("operation"))?)
+    } else {
+        None
+    };
+    let invocation = read_invocation(
+        system,
+        input,
+        clause,
+        execution,
+        operation_override
+            .as_ref()
+            .map(|(declaring, operation)| (declaring, operation.as_str())),
+        cancel,
+    )?;
     let shape = system
         .contract_state_shape(&invocation.context)
         .ok_or_else(|| fault("a-context-has-a-state-record-shape"))?;
@@ -378,7 +416,7 @@ fn read_execution(
         })
         .transpose()?;
     let is_postcondition = obligation == ContractObligation::Postcondition;
-    if is_postcondition && post.is_none() {
+    if (is_postcondition || preservation) && post.is_none() {
         return Err(ImplementationContractRefusal::member("post_state"));
     }
     bail_cancel(cancel)?;
@@ -411,11 +449,12 @@ fn read_execution(
     if !premises {
         return Ok(ReadDocument::NotReproduced(None));
     }
-    if is_postcondition || root.is_some() {
+    if is_postcondition || preservation || root.is_some() {
         match system.contract_entry_outcome(
             &pre,
             root.as_ref(),
-            is_postcondition.then_some((&invocation.declaring, invocation.operation.as_str())),
+            (is_postcondition || preservation)
+                .then_some((&invocation.declaring, invocation.operation.as_str())),
             &clause.context,
             (&receiver, &invocation.arguments),
             cancel,
@@ -454,7 +493,11 @@ fn read_execution(
     let observations = AdmittedObservations {
         usage: Default::default(),
         clause: clause.identity.clone(),
-        current: None,
+        current: if preservation {
+            post_observation.clone()
+        } else {
+            None
+        },
         pre: Some(pre_observation),
         post: post_observation,
         self_object: receiver.clone(),
@@ -486,7 +529,7 @@ fn read_execution(
         evaluated.evaluation.outcome,
         evaluated.evaluation.location.as_ref(),
     ) {
-        ClauseEvaluationVerdict::False if is_postcondition => None,
+        ClauseEvaluationVerdict::False if is_postcondition || preservation => None,
         ClauseEvaluationVerdict::Undecided(outcome) => match outcome.undefined_cause() {
             Some(cause) => Some(cause),
             None => {

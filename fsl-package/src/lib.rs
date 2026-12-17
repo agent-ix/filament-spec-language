@@ -64,8 +64,7 @@ pub use fsl_package_read::analysis_view::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_synthesis::{
-    PlanSynthesisReadFailure,
-    is_plan_synthesis, BareSynthesis, BareSynthesisObjective,
+    is_plan_synthesis, BareSynthesis, BareSynthesisObjective, PlanSynthesisReadFailure,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_term::BareUseProjectionRefusal;
@@ -143,8 +142,6 @@ pub use fsl_package_read::bare_term::{
     BareFairnessRefusal, BareFrameOperation, BareStateClause, BareStateClauseDeclaration,
     ClauseBinder, DeclaredComposite, DeclaredShape,
 };
-#[cfg(all(feature = "std", feature = "test-support"))]
-pub use fsl_package_read::ImportedClauseFailure;
 #[cfg(feature = "std")]
 pub use fsl_package_read::bare_terminal::{
     BareTerminal, BareTerminalDeclaration, BareTerminalPredicate,
@@ -167,28 +164,35 @@ pub use fsl_package_read::evaluation_view::{
     TermHandle, ViewFailure,
 };
 #[cfg(feature = "std")]
-pub use fsl_package_read::export::{export_bindings, BoundItem, ExportRefusal, UnboundElement};
+pub use fsl_package_read::export::{
+    export_bindings, export_invariant_operation_bindings, BoundItem, ExportRefusal,
+    InvariantOperationBinding, UnboundElement,
+};
 #[cfg(feature = "std")]
 pub use fsl_package_read::refusal_text;
 #[cfg(feature = "std")]
 pub use fsl_package_read::source_read::{
     clause_roots, read_hybrids, read_terminal, read_terminals, resolve_clause_root,
     resolve_terminals, AdmittedPackageRead, ClauseRoot, EvaluationWitnessSupplier,
-    EvaluationWitnesses, HybridExpressionLocation, HybridExpressionOccurrence, HybridOccurrenceCount, HybridRead, HybridReadError, PackageHybridReader, PackageTerminal, PackageTerminalDeclaration,
-    ReadHybridClaim, ReadHybridModel, ReadTerminal, ReadTerminalDeclaration, SelectedHybrid, SelectedHybridReadError, SourceRead,
+    EvaluationWitnesses, HybridExpressionLocation, HybridExpressionOccurrence,
+    HybridOccurrenceCount, HybridRead, HybridReadError, PackageHybridReader, PackageTerminal,
+    PackageTerminalDeclaration, ReadHybridClaim, ReadHybridModel, ReadTerminal,
+    ReadTerminalDeclaration, SelectedHybrid, SelectedHybridReadError, SourceRead,
     SourceWitnessSupplier, TerminalResolveRefusal, WitnessSupplyFailure,
 };
+#[cfg(all(feature = "std", feature = "test-support"))]
+pub use fsl_package_read::ImportedClauseFailure;
 #[cfg(feature = "std")]
 pub use fsl_package_read::{
     checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
     resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
-    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClauseRootUnresolved,
-    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
-    HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
-    SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
-    TimedModelError, TimedModelNodes, TimedModelReadFailure, TimedNodeMetadata, UnsupportedWire,
-    UrgencyNode, V2ReadRefusal,
+    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind,
+    ClauseRootUnresolved, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep,
+    ClockResetNode, HyperRoot, HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep,
+    SchedulabilityRoot, SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode,
+    TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedModelReadFailure, TimedNodeMetadata,
+    UnsupportedWire, UrgencyNode, V2ReadRefusal,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::emit::emit;

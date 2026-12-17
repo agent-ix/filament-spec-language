@@ -485,6 +485,50 @@ fn malformed_ambiguous_and_unsafe_export_inputs_fail_closed() {
 
 #[test]
 #[trace("FR-350-AC-81")]
+fn invariant_operation_refusals_preserve_the_operation_link_reason() {
+    use fsl_package::ExportRefusal;
+
+    let item = OccurrenceKey::declaration(
+        filament_exact::NodeKey::new(
+            "example",
+            vec![filament_exact::PathSegment::Text("invariant".into())],
+            0,
+        )
+        .unwrap(),
+    );
+    for (refusal, expected_kind, expected_operation) in [
+        (
+            ExportRefusal::ForeignOperation {
+                item: item.clone(),
+                operation: "Foreign::Context::mutate".to_owned(),
+            },
+            "foreign-operation",
+            "Foreign::Context::mutate",
+        ),
+        (
+            ExportRefusal::MissingOperationFrame {
+                item: item.clone(),
+                operation: "Context::mutate".to_owned(),
+            },
+            "missing-operation-frame",
+            "Context::mutate",
+        ),
+    ] {
+        let result = Err(refusal);
+        let row = super::project(&result).unwrap();
+        let row = serde_json::to_value(row).unwrap();
+        assert_eq!(row["status"], "refused");
+        assert_eq!(row["item"], occurrence(&item));
+        assert_eq!(row["code"], "missing_declaration");
+        assert_eq!(row["cause"], "operation-link");
+        assert_eq!(row["kind"], expected_kind);
+        assert!(row["elements"].as_array().unwrap().is_empty());
+        assert_eq!(row["operation"], expected_operation);
+    }
+}
+
+#[test]
+#[trace("FR-350-AC-81")]
 fn effective_source_and_emission_limits_keep_the_original_stage_refusals() {
     let fixture = config_fixture(true);
     let inputs = Inputs::read(&fixture.vector, fixture.directory.path()).unwrap();
