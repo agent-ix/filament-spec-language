@@ -1056,7 +1056,7 @@ impl SourceCheckedGraph {
     ///
     /// An internal fault when a reference names a declaration the package
     /// does not hold.
-    #[implements("FR-307-AC-7")]
+    #[implements("FR-307-AC-5", "FR-307-AC-7")]
     pub fn item_elements(
         &self,
         item: &OccurrenceKey,
@@ -1136,7 +1136,7 @@ impl SourceCheckedGraph {
     /// are checked model nodes supplied by the operation census; this method
     /// resolves them through the retained checked graph rather than rebuilding
     /// declaration identities from names.
-    #[implements("FR-307-AC-5")]
+    #[implements("FR-307-AC-7")]
     pub fn operation_item_elements(
         &self,
         item: &OccurrenceKey,

@@ -393,7 +393,7 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
 }
 
 #[test]
-#[trace("FR-305-AC-1", "FR-307-AC-7")]
+#[trace("FR-105-AC-8", "FR-305-AC-1", "FR-307-AC-7")]
 fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
     let clauses = "invariant Versioned using v on M::Sub at current { self.f >= 0 }\n\
                    abstraction A using v {\n\
@@ -506,6 +506,28 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
                 })
         })
         .expect("the abstraction-owned anchor maps to the authored frame binding");
+    let frame_id = serde_json::to_value(fsl_package_base::wire_id::structural_id(&nodes.frame()))
+        .expect("the checked frame has a wire identity");
+    let emitted_frame = wire["semantic_graph"]["nodes"]
+        .as_array()
+        .expect("the package has checked nodes")
+        .iter()
+        .find(|node| node["node_id"] == frame_id)
+        .expect("the checked operation frame is emitted");
+    let frame_source = wire["source_map"]
+        .as_array()
+        .expect("the package has a source map")
+        .iter()
+        .find(|entry| {
+            entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated"
+        })
+        .expect("the operation frame has a generated source entry");
+    let frame_region = &frame_source["regions"][0];
+    assert_eq!(frame_region["start"], binding_start);
+    assert_eq!(
+        frame_region["end"],
+        binding_start + binding_text.len() as u64
+    );
     let source_region = &source_entry["regions"][0];
     assert_eq!(source_region["start"], binding_start);
     assert_eq!(
