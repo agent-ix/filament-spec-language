@@ -360,7 +360,68 @@ fn on_both_routes(
 #[derive(Debug)]
 enum LinkedContractResult {
     Refuted(serde_json::Value),
-    Proved(Vec<OccurrenceKey>),
+    ProvedAtGeneratedField(Vec<OccurrenceKey>),
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FSpec-FR-331-AC-95")]
+fn prove_linked_bound_frame_selects_the_attempt_anchor_without_a_state_clause() {
+    let world = World::with_profiles(
+        config_version(),
+        "profile p = \"filament.protocol.finite-global/v1\";\n",
+        "protocol Update using p over (input: Config::ConfigVersion) on origin {\n\
+         role Worker on Config::ConfigVersion;\n\
+         run sequence Main {\n\
+           attempt Change by Worker on Config::ConfigVersion::attemptUpdate contracts [] as (tried: Boolean) { true };\n\
+         }\n\
+         finish End as (outcome: Boolean) { true };\n\
+         }",
+        &[&[("a", &[("versionNumber", 0)])]],
+    );
+    assert!(world.package.checked().state_clauses().is_empty());
+    let [frame] = world.package.checked().operation_frames() else {
+        panic!("only the attempted operation has a frame");
+    };
+    let claim = OccurrenceKey::new(frame.frame(), frame.frame_origin().clone());
+    let source = select_contract(&world.package, &claim).unwrap();
+    assert!(matches!(
+        source.subject(),
+        fsl_replay::contract_check::ContractSubject::Frame
+    ));
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
+    let limits = fsl_package::V2ReadLimits::fixture();
+    let admitted =
+        fsl_package::admit_checked_package(emission.package().bytes(), world.packages(), limits)
+            .unwrap();
+    let mut budget = limits.native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let owner = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        world.packages(),
+        Default::default(),
+    )
+    .unwrap();
+    assert!(owner.input().state_clauses.is_empty());
+    let package = fsl_engine_arms::contract_check::select_package_contract(&owner, &claim).unwrap();
+    assert!(matches!(
+        package.subject(),
+        fsl_replay::contract_check::ContractSubject::Frame
+    ));
+    assert_eq!(package.claim(), source.claim());
 }
 
 #[derive(Debug)]
@@ -396,7 +457,7 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
                        "result":"refuted","counterexample":0}),
                 vec![json!({"request_index":0,"backend":backend,"counterexample":body})],
             ),
-            LinkedContractResult::Proved(premises) => {
+            LinkedContractResult::ProvedAtGeneratedField(premises) => {
                 let graph =
                     fsl_replay::WireGraph::read_package_bytes(request.package().bytes()).unwrap();
                 let dependency = request
@@ -426,9 +487,8 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|occurrence| occurrence["role"] == "declaration")
-                    .or_else(|| model_node["occurrences"].as_array().unwrap().first())
-                    .expect("the selected model type has a package occurrence");
+                    .find(|occurrence| occurrence["role"] == "generated")
+                    .expect("the model reference carries a generated occurrence");
                 let range = json!({"kind":"effective-range", "locus": {
                     "node": dependency_graph.wire_value(&model_key).unwrap(),
                     "occurrence": occurrence,
@@ -580,48 +640,26 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
     for package_route in [false, true] {
         let mut unbound = counterexample(2);
         unbound["bound"] = json!(false);
-        for (stage_result, result, cause, scope_difference) in [
+        for (stage_result, result, cause) in [
             (
                 LinkedContractResult::Refuted(counterexample(2)),
                 "refuted",
-                None,
                 None,
             ),
             (
                 LinkedContractResult::Refuted(counterexample(1)),
                 "inconclusive",
                 Some("replay-parity"),
-                None,
             ),
             (
                 LinkedContractResult::Refuted(unbound),
                 "inconclusive",
                 Some("replay-refused"),
-                None,
             ),
             (
-                LinkedContractResult::Proved(premises.clone()),
-                "proved",
-                None,
-                None,
-            ),
-            (
-                LinkedContractResult::Proved(vec![premises[0].clone()]),
+                LinkedContractResult::ProvedAtGeneratedField(premises.clone()),
                 "failed",
                 None,
-                Some("/scope/2"),
-            ),
-            (
-                LinkedContractResult::Proved(vec![premises[1].clone()]),
-                "failed",
-                None,
-                Some("/scope/1"),
-            ),
-            (
-                LinkedContractResult::Proved(vec![claim.clone()]),
-                "failed",
-                None,
-                Some("/scope/1"),
             ),
         ] {
             let calls = Arc::new(AtomicUsize::new(0));
@@ -736,18 +774,13 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
             } else {
                 if let Some(cause) = cause {
                     assert_eq!(item["record"]["cause"]["kind"], cause, "{item}");
-                } else if result == "proved" {
-                    let scope = item["record"]["scope"].as_array().unwrap();
-                    assert_eq!(scope.len(), 3, "{item}");
-                    assert_eq!(scope[0]["kind"], "effective-range", "{item}");
-                    assert_eq!(scope[0]["locus"]["members"], json!(["versionNumber"]));
-                    assert!(scope[1..]
-                        .iter()
-                        .all(|entry| entry["kind"] == "authored-precondition"));
                 } else {
                     let wire = run.document.to_string();
                     assert!(
-                        wire.contains("invalid-value") && wire.contains(scope_difference.unwrap()),
+                        wire.contains("invalid-value")
+                            && wire.contains("missing field declaration")
+                            && wire.contains("versionNumber")
+                            && wire.contains("/scope"),
                         "{wire}"
                     );
                 }

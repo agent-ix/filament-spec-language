@@ -5042,6 +5042,7 @@ pub struct LinkedObservation {
     counterexample: Option<serde_json::Value>,
     diagnostic: Option<serde_json::Value>,
     limit_reached: Option<fsl_replay::planner::LimitFacts>,
+    disposition: Option<fsl_replay::outcome::ItemDiagnostic>,
 }
 
 impl LinkedObservation {
@@ -5055,6 +5056,20 @@ impl LinkedObservation {
             counterexample,
             diagnostic: entry.diagnostic,
             limit_reached: entry.limit_reached,
+            disposition: None,
+        }
+    }
+
+    pub(crate) fn disposition(
+        record: fsl_replay_base::proof_result::TerminalRecord,
+        diagnostic: fsl_replay::outcome::ItemDiagnostic,
+    ) -> Self {
+        Self {
+            record: Box::new(record),
+            counterexample: None,
+            diagnostic: None,
+            limit_reached: None,
+            disposition: Some(diagnostic),
         }
     }
 
@@ -5062,6 +5077,13 @@ impl LinkedObservation {
         &mut self,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<OutcomeItem, OutcomeItemError> {
+        if let Some(diagnostic) = self.disposition.take() {
+            return OutcomeItem::from_linked_disposition_using(
+                &mut self.record,
+                diagnostic,
+                output_owner,
+            );
+        }
         OutcomeItem::from_analyze_using(
             &mut self.record,
             self.counterexample.take(),
@@ -5412,6 +5434,9 @@ impl AnalyzeRecord {
                 fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
             AnalysisSettlement::Terminal(record) if record.settled_by_disposition() => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            }
+            AnalysisSettlement::Linked(linked) if linked.record.settled_by_disposition() => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
             AnalysisSettlement::Terminal(_) | AnalysisSettlement::Linked(_) => {

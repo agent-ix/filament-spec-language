@@ -28,9 +28,14 @@ fn capture(
     previous: Result<ItemAccounting, AccountingError>,
     output_owner: &mut OutputAdmission,
 ) -> Result<ItemAccounting, AccountingError> {
-    if matches!(record.settlement, AnalysisSettlement::Linked(_)) {
+    if let AnalysisSettlement::Linked(linked) = &record.settlement {
         let accounting = previous?;
-        accounting.validate_identity(record.request_index, AccountingSettlement::Result)?;
+        let settled_by = if linked.record.settled_by_disposition() {
+            AccountingSettlement::Disposition
+        } else {
+            AccountingSettlement::Result
+        };
+        accounting.validate_identity(record.request_index, settled_by)?;
         return Ok(accounting);
     }
     let terminal = match &record.settlement {

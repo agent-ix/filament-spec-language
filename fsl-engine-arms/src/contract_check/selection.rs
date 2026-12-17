@@ -23,6 +23,33 @@ pub fn select_package_contract(
     use filament_contract_model::{CapabilityKind, RequirementRecord};
 
     let input = owner.input();
+    let package = owner.package();
+    let row = package
+        .package()
+        .requirement_items()
+        .iter()
+        .find(|row| {
+            row.kind == CapabilityKind::OperationContract
+                && row.occurrence.role.as_wire() == claim.origin().role().as_str()
+                && row.occurrence.ordinal == claim.origin().ordinal()
+                && package.node_key(&row.claim).as_ref() == Some(claim.node())
+        })
+        .ok_or(ContractSelection::NoForm)?;
+    let Some(RequirementRecord::OperationContract(record)) = &row.record else {
+        return Err(ContractSelection::MissingNode);
+    };
+    if row.occurrence.role == CheckedOccurrenceRole::Anchor
+        || (row.occurrence.role == CheckedOccurrenceRole::Generated
+            && package.package().node_kind(&row.claim)
+                == Some(filament_contract_model::CheckedNodeKind::State(
+                    filament_contract_model::StateForm::Frame,
+                )))
+    {
+        return select_package_frame(owner, claim, row, record);
+    }
+    if row.occurrence.role != CheckedOccurrenceRole::Claim {
+        return Err(ContractSelection::NoForm);
+    }
     let clause = input
         .state_clauses
         .iter()
@@ -46,22 +73,6 @@ pub fn select_package_contract(
             },
             _ => return Err(ContractSelection::NoForm),
         }
-    };
-    let package = owner.package();
-    let row = package
-        .package()
-        .requirement_items()
-        .iter()
-        .find(|row| {
-            row.kind == CapabilityKind::OperationContract
-                && row.occurrence.role == CheckedOccurrenceRole::Claim
-                && claim.origin().role().as_str() == CheckedOccurrenceRole::Claim.as_wire()
-                && row.occurrence.ordinal == claim.origin().ordinal()
-                && package.node_key(&row.claim).as_ref() == Some(claim.node())
-        })
-        .ok_or(ContractSelection::NoForm)?;
-    let Some(RequirementRecord::OperationContract(record)) = &row.record else {
-        return Err(ContractSelection::MissingNode);
     };
     if record.invariant != clause.invariant {
         return Err(ContractSelection::MissingNode);
@@ -96,6 +107,75 @@ pub fn select_package_contract(
             ContractForm::Clause
         },
         target,
+        bound,
+    })
+}
+
+#[implements("FR-940-AC-28", "FSpec-FR-331-AC-95")]
+fn select_package_frame(
+    owner: &fsl_eval::simulation::model::PackageModelInput<'_>,
+    claim: &OccurrenceKey,
+    row: &filament_contract_model::RequirementItemRow,
+    record: &filament_contract_model::OperationContractRecord,
+) -> Result<ContractClaim, ContractSelection> {
+    use filament_contract_model::CheckedTerm;
+
+    let package = owner.package();
+    let anchor = record
+        .operation
+        .as_ref()
+        .ok_or(ContractSelection::MissingNode)?;
+    if record.invariant {
+        return Err(ContractSelection::MissingNode);
+    }
+    match row.occurrence.role {
+        CheckedOccurrenceRole::Anchor if &row.claim == anchor && claim.origin().ordinal() == 0 => {}
+        CheckedOccurrenceRole::Generated => {
+            let Some(CheckedTerm::OperationAnchorBody(body)) = package.package().term(anchor)
+            else {
+                return Err(ContractSelection::NoForm);
+            };
+            let CheckedTerm::Binding { value, .. } = &body.members[2] else {
+                return Err(ContractSelection::NoForm);
+            };
+            if !matches!(value.as_ref(), CheckedTerm::Reference { target } if target == &row.claim)
+            {
+                return Err(ContractSelection::NoForm);
+            }
+        }
+        _ => return Err(ContractSelection::NoForm),
+    }
+    let operation = package
+        .protocol_operation(anchor)
+        .map_err(|_| ContractSelection::MissingNode)?;
+    let input = owner.input();
+    let declaration = input
+        .operations
+        .declared_by(operation.declaring)
+        .iter()
+        .find(|declaration| declaration.name() == operation.operation)
+        .ok_or(ContractSelection::MissingNode)?;
+    if declaration.effect().is_empty() {
+        return Err(ContractSelection::NoForm);
+    }
+    let (context, name) = package
+        .operation_anchor(anchor)
+        .ok_or(ContractSelection::MissingNode)?;
+    let bindings = package
+        .abstraction_bindings()
+        .map_err(|_| ContractSelection::MissingNode)?;
+    let bound = bindings.binds_frame(context, &name);
+    if bound && !bindings.binds_object(context) {
+        return Err(ContractSelection::Unbound(AbstractionKey::Object(
+            package
+                .object_declaration_key(context)
+                .ok_or(ContractSelection::MissingNode)?,
+        )));
+    }
+    Ok(ContractClaim {
+        claim: claim.clone(),
+        form: ContractForm::Frame,
+        target: Target::Frame,
         bound,
     })
 }

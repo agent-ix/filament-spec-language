@@ -4448,6 +4448,21 @@ impl OutcomeItem {
         Ok(Self::admit_terminal_item(item, record, owner)?)
     }
 
+    /// Project an admitted linked provider disposition with its original FR-272 diagnostic.
+    #[implements("FR-621-AC-37")]
+    pub fn from_linked_disposition_using<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
+        diagnostic: ItemDiagnostic,
+        owner: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Self, OutcomeItemError> {
+        let mut item = Self::terminal_item_using(record, owner)?;
+        if let Some(envelope) = &mut item.record {
+            envelope.diagnostic = Some(diagnostic.clone());
+        }
+        item.diagnostic = Some(diagnostic);
+        Ok(Self::admit_terminal_item(item, record, owner)?)
+    }
+
     /// Fund an analyze item's complete wire form while borrowing its original
     /// terminal evidence and diagnostic stream from the same request.
     #[implements("FR-286-AC-14", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
