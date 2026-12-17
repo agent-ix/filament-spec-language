@@ -3174,6 +3174,15 @@ impl<'a> Lowering<'a> {
         if model.alias() == Some("") && matches!(record, DomainPackageRecord::ObjectType(_)) {
             return self.source_object_node(declaration, &key, model, location);
         }
+        // External objects can reach one another through retained field and
+        // operation types. The keyed declaration and correspondence below
+        // mark this object before those types recurse; return the marked node
+        // when a self or mutual reference reaches it again.
+        if matches!(record, DomainPackageRecord::ObjectType(_))
+            && self.graph.node(key.clone()).is_some()
+        {
+            return Ok(key);
+        }
         // COMPILE GAP: add the keyed content to the graph; `insert_node`
         // mints content keys, so a keyed insert is owned by lowering.rs.
         self.insert_declared_node(
