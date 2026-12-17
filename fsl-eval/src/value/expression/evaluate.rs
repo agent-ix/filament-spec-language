@@ -276,10 +276,22 @@ pub fn refusal_record(
 }
 
 /// Run the same native scalar owner with this Machine's selected funding.
+// Scalar operations can only report an invalid input, a kernel stop or a
+// diagnostic denial. Machine retains the original cause in each case.
+trait ScalarFailure: From<Stop> + From<fsl_foundation::budget::DiagnosticStop> {
+    fn invalid(reason: &'static str) -> Self;
+}
+
+impl ScalarFailure for Halt {
+    fn invalid(reason: &'static str) -> Self {
+        invariant(reason)
+    }
+}
+
 /// The ordinary route retains its original policy; the diagnostic route
 /// forwards original events and moves the first native failure unchanged.
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
-fn native_scalar<T>(
+fn native_scalar<T, E: ScalarFailure>(
     funding: &mut Option<NativeFunding<'_>>,
     meter: &mut Meter,
     ordinary: impl FnOnce(&mut Meter) -> T,
@@ -292,30 +304,30 @@ fn native_scalar<T>(
         T,
         filament_exact::ValueFundingError<fsl_foundation::budget::DiagnosticStop>,
     >,
-) -> Result<T, Halt> {
+) -> Result<T, E> {
     match funding.as_mut() {
         Some(NativeFunding::Diagnostic { allocation, denied }) => {
             funded(meter, &mut |request| {
                 super::diagnostic::reservation_request(&mut **allocation, *denied, request)
             })
-            .map_err(|original| Halt::Diagnostic(super::diagnostic::funding_stop(original)))
+            .map_err(|original| E::from(super::diagnostic::funding_stop(original)))
         }
         Some(NativeFunding::OrdinaryNoQuota(_) | NativeFunding::BorrowedOrdinary(_)) => {
             Ok(ordinary(meter))
         }
-        None => Err(invariant("a-native-scalar-has-its-selected-funding-owner")),
+        None => Err(E::invalid("a-native-scalar-has-its-selected-funding-owner")),
     }
 }
 
 #[implements("FR-226-AC-13", "FR-226-AC-16")]
-fn ordered_numbers(
+fn ordered_numbers<E: ScalarFailure>(
     funding: &mut Option<NativeFunding<'_>>,
     meter: &mut Meter,
     operator: OrderingOperator,
     kind: OrderedKind,
     left: &Value,
     right: &Value,
-) -> Result<bool, Halt> {
+) -> Result<bool, E> {
     let operands = match (kind, left, right) {
         (OrderedKind::Integers, Value::Integer(l), Value::Integer(r)) => {
             OrderedOperands::Integers(l, r)
@@ -326,9 +338,9 @@ fn ordered_numbers(
         (OrderedKind::Decimals, Value::Decimal(l), Value::Decimal(r)) => {
             OrderedOperands::Decimals(l, r)
         }
-        _ => return Err(invariant("ordered-operand-kind-invalid")),
+        _ => return Err(E::invalid("ordered-operand-kind-invalid")),
     };
-    let outcome = native_scalar(
+    let outcome = native_scalar::<_, E>(
         funding,
         meter,
         |meter| order_numbers(operator, operands, meter),
@@ -1891,7 +1903,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn boolean(&mut self, connective: BooleanConnective) -> Result<bool, Halt> {
-        let outcome = native_scalar(
+        let outcome = native_scalar::<_, Halt>(
             &mut self.native_funding,
             self.meter,
             |meter| evaluate_boolean(connective, meter),
@@ -1906,7 +1918,7 @@ impl<'a, 'm, N: NodeSource<'a>> Machine<'a, 'm, N> {
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn retained_boolean(&mut self, value: bool) -> Result<bool, Halt> {
-        native_scalar(
+        native_scalar::<_, Halt>(
             &mut self.native_funding,
             self.meter,
             |meter| retain_boolean(value, meter),
