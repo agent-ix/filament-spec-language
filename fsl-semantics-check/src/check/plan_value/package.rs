@@ -100,6 +100,7 @@ impl<E> Admission<'_, E> {
         let bytes = source.len();
         self.work(bytes)?;
         self.charge(ValueFundingRequest::InitializePayload {
+            retention: filament_exact::ValueRetention::Kept,
             initialized_bytes: bytes,
         })?;
         let mut result = String::new();
@@ -140,6 +141,7 @@ impl<E> Admission<'_, E> {
 
     fn push<T>(&mut self, items: &mut Vec<T>, item: T) -> Result<(), ValueFundingError<E>> {
         self.charge(ValueFundingRequest::InitializePayload {
+            retention: filament_exact::ValueRetention::Kept,
             initialized_bytes: size_of::<T>(),
         })?;
         if items.len() == items.capacity() {
@@ -192,6 +194,7 @@ impl<E> Admission<'_, E> {
                 identity.compare_with_funding(existing, &mut self.fund)?;
             }
             self.charge(ValueFundingRequest::InitializePayload {
+                retention: filament_exact::ValueRetention::Kept,
                 initialized_bytes: bytes_per_entry,
             })?;
             // The original key and value were fallibly retained by state().
@@ -950,12 +953,16 @@ mod tests {
     use ix_trace_rs::trace;
 
     fn bindings() -> Vec<(EffectiveId, NodeKey)> {
-        ["First", "Second"].into_iter().map(|name| {
-            (
-                EffectiveId::new(None, OriginalDeclarationKey::new("fixture/plan", name)),
-                NodeKey::new("fixture/plan", vec![PathSegment::Text(name.to_owned())], 0).unwrap(),
-            )
-        }).collect()
+        ["First", "Second"]
+            .into_iter()
+            .map(|name| {
+                (
+                    EffectiveId::new(None, OriginalDeclarationKey::new("fixture/plan", name)),
+                    NodeKey::new("fixture/plan", vec![PathSegment::Text(name.to_owned())], 0)
+                        .unwrap(),
+                )
+            })
+            .collect()
     }
 
     /// The admitted entry charge precedes transfer into the original shape map.
@@ -968,15 +975,24 @@ mod tests {
             let mut remaining = allowance;
             let mut copied = Admission {
                 fund: &mut |event| {
-                    if let ValueFundingRequest::InitializePayload { initialized_bytes } = event {
-                        remaining = remaining.checked_sub(initialized_bytes).ok_or((allowance, initialized_bytes))?;
+                    if let ValueFundingRequest::InitializePayload {
+                        retention: filament_exact::ValueRetention::Kept,
+                        initialized_bytes,
+                    } = event
+                    {
+                        remaining = remaining
+                            .checked_sub(initialized_bytes)
+                            .ok_or((allowance, initialized_bytes))?;
                     }
                     Ok(())
                 },
             };
             let result = copied.snapshot_bindings(bindings());
             if allowance == needed {
-                assert_eq!(result.unwrap(), expected.iter().cloned().collect::<BTreeMap<_, _>>());
+                assert_eq!(
+                    result.unwrap(),
+                    expected.iter().cloned().collect::<BTreeMap<_, _>>()
+                );
                 assert_eq!(remaining, 0);
             } else {
                 assert_eq!(remaining, allowance - needed / 2);
@@ -1010,8 +1026,12 @@ mod tests {
                 }
                 Ok(())
             },
-        }.snapshot_bindings(bindings());
-        assert!(matches!(result, Err(ValueFundingError::Policy(CancelCause::Requested))));
+        }
+        .snapshot_bindings(bindings());
+        assert!(matches!(
+            result,
+            Err(ValueFundingError::Policy(CancelCause::Requested))
+        ));
         assert_eq!(charges, 1);
         assert_eq!(polls, 1);
     }

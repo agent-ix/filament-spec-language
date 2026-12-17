@@ -6463,8 +6463,16 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
                             native.admit_owned_storage(bytes as u128)
                         }
                         filament_exact::ValueFundingRequest::InitializePayload {
+                            retention,
                             initialized_bytes,
-                        } => native.admit_owned_storage(initialized_bytes as u128),
+                        } => match retention {
+                            filament_exact::ValueRetention::Temporary => {
+                                native.admit_work(initialized_bytes as u128)
+                            }
+                            filament_exact::ValueRetention::Kept => {
+                                native.admit_owned_storage(initialized_bytes as u128)
+                            }
+                        },
                         filament_exact::ValueFundingRequest::InitializeInteger {
                             previous_limbs32,
                             initialized_limbs32,
@@ -9719,12 +9727,18 @@ impl filament_exact::Reservation for RecordingClockReservation<'_, '_> {
     #[implements("FR-895-AC-52", "FR-895-AC-58")]
     fn initialize_payload(
         &mut self,
+        retention: filament_exact::ValueRetention,
         bytes: usize,
     ) -> Result<(), filament_exact::ReservationDenied> {
-        self.pay(
-            filament_contract_model::NativeJoinChargeKind::Storage,
-            bytes as u128,
-        )
+        let kind = match retention {
+            filament_exact::ValueRetention::Temporary => {
+                filament_contract_model::NativeJoinChargeKind::Work
+            }
+            filament_exact::ValueRetention::Kept => {
+                filament_contract_model::NativeJoinChargeKind::Storage
+            }
+        };
+        self.pay(kind, bytes as u128)
     }
 }
 
@@ -9773,7 +9787,13 @@ fn recording_clock_funding(
     match request {
         R::Work { units } => charge(K::Work, u128::from(units)),
         R::Reserve { bytes } => charge(K::Storage, bytes as u128),
-        R::InitializePayload { initialized_bytes } => charge(K::Storage, initialized_bytes as u128),
+        R::InitializePayload {
+            retention,
+            initialized_bytes,
+        } => match retention {
+            filament_exact::ValueRetention::Temporary => charge(K::Work, initialized_bytes as u128),
+            filament_exact::ValueRetention::Kept => charge(K::Storage, initialized_bytes as u128),
+        },
         R::InitializeInteger {
             previous_limbs32,
             initialized_limbs32,

@@ -764,8 +764,19 @@ impl ModelSystem<'_> {
                                                             });
                                                     }
                                                     ValueFundingRequest::InitializePayload {
+                                                        retention,
                                                         initialized_bytes,
-                                                    } => initialized_bytes,
+                                                    } => match retention {
+                                                        filament_exact::ValueRetention::Temporary => {
+                                                            let worked = admission.work(
+                                                                u64::try_from(initialized_bytes)
+                                                                    .map_err(|_| super::ModelKeyError::SizeOverflow)?,
+                                                            );
+                                                            admission.required(worked)?;
+                                                            return Ok(());
+                                                        }
+                                                        filament_exact::ValueRetention::Kept => initialized_bytes,
+                                                    },
                                                     ValueFundingRequest::InitializeInteger {
                                                         previous_limbs32,
                                                         initialized_limbs32,

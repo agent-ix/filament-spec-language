@@ -154,9 +154,10 @@ fn ordinary_request(
     match request {
         ValueFundingRequest::Work { units } => return charge_work(meter, units),
         ValueFundingRequest::Reserve { bytes } => allocation.reserve(bytes),
-        ValueFundingRequest::InitializePayload { initialized_bytes } => {
-            allocation.initialize_payload(initialized_bytes)
-        }
+        ValueFundingRequest::InitializePayload {
+            retention,
+            initialized_bytes,
+        } => allocation.initialize_payload(retention, initialized_bytes),
         ValueFundingRequest::InitializeInteger {
             previous_limbs32,
             initialized_limbs32,

@@ -465,7 +465,7 @@ pub(in super::super) fn sort<T: Copy>(
 }
 
 /// Compare the original keys through Exact's canonical funded machine.
-#[implements("FR-940-AC-67", "FR-940-AC-76")]
+#[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-76")]
 pub(in super::super) fn same_key(
     funding: &dyn Funding,
     left: &filament_exact::NodeKey,
@@ -481,10 +481,19 @@ pub(in super::super) fn same_key(
                 funding,
                 usize::try_from(units).map_err(|_| Stop::Allocation)?,
             ),
-            ValueFundingRequest::InitializePayload { initialized_bytes } => funding
-                .retain(initialized_bytes)
-                .then_some(())
-                .ok_or(Stop::Work),
+            ValueFundingRequest::InitializePayload {
+                retention,
+                initialized_bytes,
+            } => match retention {
+                filament_exact::ValueRetention::Temporary => spend(
+                    funding,
+                    usize::try_from(initialized_bytes).map_err(|_| Stop::Allocation)?,
+                ),
+                filament_exact::ValueRetention::Kept => funding
+                    .retain(initialized_bytes)
+                    .then_some(())
+                    .ok_or(Stop::Work),
+            },
             ValueFundingRequest::Reserve { .. } => Ok(()),
             ValueFundingRequest::InitializeInteger {
                 previous_limbs32,

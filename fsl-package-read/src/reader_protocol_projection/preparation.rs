@@ -13,14 +13,18 @@ pub(super) mod body;
 #[doc(hidden)]
 pub mod caller;
 pub(super) mod equality;
-pub(crate) mod native_expression;
 pub(super) mod map_funding;
+pub(crate) mod native_expression;
 pub(crate) mod native_type;
 pub(super) mod node_map;
 pub(super) mod protocol_rows;
 #[doc(hidden)]
 pub mod rational;
 pub(super) mod text;
+
+#[cfg(test)]
+#[path = "preparation/text_support.rs"]
+mod text_support;
 mod type_copy;
 pub(super) mod unit_copy;
 pub use type_copy::admit_exact_type_copy;

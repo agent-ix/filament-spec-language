@@ -50,7 +50,7 @@ fn locus() -> NativeJoinLocus {
 }
 
 impl<B: CheckedTraversalBudget + ?Sized> Native<'_, B> {
-    #[implements("FR-940-AC-67", "FR-940-AC-76")]
+    #[implements("FR-226-AC-13", "FR-940-AC-67", "FR-940-AC-76")]
     fn admit(
         &mut self,
         event: CheckedTraversalCharge,
@@ -86,9 +86,18 @@ impl<B: CheckedTraversalBudget + ?Sized> Native<'_, B> {
             use filament_exact::ValueFundingRequest;
             match request {
                 ValueFundingRequest::Work { units } => self.work_units(u128::from(units)),
-                ValueFundingRequest::InitializePayload { initialized_bytes } => {
-                    self.storage(initialized_bytes as u128, initialized_bytes as u128)
-                }
+                ValueFundingRequest::InitializePayload {
+                    retention,
+                    initialized_bytes,
+                } => match retention {
+                    filament_exact::ValueRetention::Temporary => self.work_units(
+                        u128::try_from(initialized_bytes)
+                            .map_err(|_| NativeWireGraphError::SizeOverflow)?,
+                    ),
+                    filament_exact::ValueRetention::Kept => {
+                        self.storage(initialized_bytes as u128, initialized_bytes as u128)
+                    }
+                },
                 ValueFundingRequest::Reserve { bytes } => self.allocation(bytes),
                 ValueFundingRequest::InitializeInteger {
                     previous_limbs32,

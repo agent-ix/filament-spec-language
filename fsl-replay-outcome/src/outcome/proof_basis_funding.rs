@@ -57,6 +57,7 @@ fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), CauseCodecError
 fn storage(owner: &mut OutputAdmission, bytes: usize) -> Result<(), CauseCodecError> {
     owner
         .admit_value_funding(ValueFundingRequest::InitializePayload {
+            retention: filament_exact::ValueRetention::Kept,
             initialized_bytes: bytes,
         })
         .map_err(CauseCodecError::OutputAdmission)?;

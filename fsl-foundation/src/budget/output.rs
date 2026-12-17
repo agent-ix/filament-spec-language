@@ -56,7 +56,7 @@ impl OutputAdmission {
     }
 
     /// Admit path traversal or canonical key encoding work before performing it.
-    #[implements("FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
+    #[implements("FR-226-AC-13", "FSpec-FR-331-AC-87", "FSpec-FR-145-AC-15")]
     pub fn admit_work(&mut self, units: u64) -> Result<(), OutputAdmissionFailure> {
         let next = self
             .work_units
@@ -135,10 +135,27 @@ impl OutputAdmission {
                     requested: u64::MAX,
                 })
                 .and_then(|bytes| self.admit_output_materialization(bytes)),
-            filament_exact::ValueFundingRequest::InitializePayload { initialized_bytes }
-            | filament_exact::ValueFundingRequest::Reserve {
-                bytes: initialized_bytes,
-            } => self.admit_output_materialization(initialized_bytes),
+            filament_exact::ValueFundingRequest::InitializePayload {
+                retention,
+                initialized_bytes,
+            } => match retention {
+                filament_exact::ValueRetention::Temporary => {
+                    let units = u64::try_from(initialized_bytes).map_err(|_| {
+                        OutputAdmissionFailure::Work {
+                            limit: self.limits.work_units,
+                            consumed: self.work_units,
+                            requested: u64::MAX,
+                        }
+                    })?;
+                    self.admit_work(units)
+                }
+                filament_exact::ValueRetention::Kept => {
+                    self.admit_output_materialization(initialized_bytes)
+                }
+            },
+            filament_exact::ValueFundingRequest::Reserve { bytes } => {
+                self.admit_output_materialization(bytes)
+            }
         }
     }
 
