@@ -1376,7 +1376,10 @@ pub struct ClausePopulationDraft {
 struct ClausePopulationAuthority {
     claim_record: usize,
     census: bool,
+    /// Populations whose bounds the clause evaluator checks.
     domains: Vec<ClausePopulationDraft>,
+    /// Complete census population set, when distinct from evaluator bounds.
+    census_domains: Option<Vec<ClausePopulationDraft>>,
 }
 
 /// Debug writes every node key under one [`scoped`] table, so each node of
@@ -2471,11 +2474,20 @@ impl SourceCheckedGraph {
             Option<(&filament_exact::NodeKey, &filament_exact::Origin)>,
             bool,
             &[ClausePopulationDraft],
+            &[ClausePopulationDraft],
         ),
     > {
         self.clause_populations.values().map(|authority| {
             let occurrence = self.use_captures.record::<()>(authority.claim_record).ok();
-            (occurrence, authority.census, authority.domains.as_slice())
+            (
+                occurrence,
+                authority.census,
+                authority.domains.as_slice(),
+                authority
+                    .census_domains
+                    .as_deref()
+                    .unwrap_or(authority.domains.as_slice()),
+            )
         })
     }
     /// Derive each `guarantee` declaration's facts against the relation the

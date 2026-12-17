@@ -4673,7 +4673,13 @@ fn checked_term_data(
     .then_some(term_data))
 }
 
-#[implements("FR-380-AC-6", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
+#[implements(
+    "FR-380-AC-6",
+    "FSpec-FR-322-AC-676",
+    "FSpec-FR-322-AC-677",
+    "FSpec-FR-322-AC-682",
+    "FSpec-FR-322-AC-683"
+)]
 fn retain_clause_population_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
@@ -4692,13 +4698,13 @@ fn retain_clause_population_rows(
         .map(|(node, key)| (&node.node_id, key))
         .collect();
     let mut rows = Vec::new();
-    for (authority, census, populations) in graph.clause_populations() {
+    for (authority, census, populations, census_populations) in graph.clause_populations() {
         let (key, origin) = authority.ok_or_else(invariant)?;
         let clause = emitted.get(key).ok_or_else(invariant)?;
         let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
         let mut domains = Vec::new();
         let mut finite = Vec::new();
-        for entry in populations {
+        for entry in census_populations {
             let model = entry.declaration.package.as_str();
             let population = entry.declaration.node.as_str();
             if census {
@@ -4711,6 +4717,10 @@ fn retain_clause_population_rows(
                         .map(|(_, maximum, _)| maximum.to_string().into()),
                 });
             }
+        }
+        for entry in populations {
+            let model = entry.declaration.package.as_str();
+            let population = entry.declaration.node.as_str();
             if let Some((_, _, bound)) = &entry.bound {
                 finite.push(CheckedClausePopulationBound {
                     model: model.into(),

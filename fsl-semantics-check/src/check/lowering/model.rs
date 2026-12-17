@@ -47,6 +47,7 @@ use crate::value::nominal_payload::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::population::PopulationDomain;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::QuantityUnit;
 use filament_semantic_value::unit::{NominalDeclaration, NominalUnitForm};
@@ -3693,16 +3694,31 @@ impl<'a> Lowering<'a> {
     }
 
     /// Retain the exact checked population identities for one claim site.
-    #[implements("FR-380-AC-6", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
+    #[implements(
+        "FR-380-AC-6",
+        "FSpec-FR-322-AC-676",
+        "FSpec-FR-322-AC-677",
+        "FSpec-FR-322-AC-682",
+        "FSpec-FR-322-AC-683"
+    )]
     pub(super) fn clause_population_domains(
         &mut self,
         location: &Location,
         claim_record: usize,
         census: bool,
-        domains: impl IntoIterator<Item = filament_checked::model::population::PopulationDomain>,
+        domains: impl IntoIterator<Item = PopulationDomain>,
+        census_domains: Option<Vec<PopulationDomain>>,
     ) -> Result<(), SemanticCheckRefusal> {
-        let mut populations = BTreeMap::new();
-        for domain in domains {
+        let domains: Vec<_> = domains.into_iter().collect();
+        let census_domains = census.then(|| census_domains.unwrap_or_else(|| domains.clone()));
+        let all_domains = domains
+            .iter()
+            .chain(census_domains.iter().flatten())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let mut drafts = BTreeMap::new();
+        let mut declarations = BTreeMap::new();
+        for domain in all_domains {
             let object = domain.object();
             let member = &object;
             let ordinal = domain.ordinal();
@@ -3726,7 +3742,8 @@ impl<'a> Lowering<'a> {
             {
                 return Err(fault(location, KeyFault::UnresolvedDraft));
             }
-            if populations.contains_key(&declaration) {
+            declarations.insert(domain.clone(), declaration.clone());
+            if drafts.contains_key(&declaration) {
                 continue;
             }
             let bound = authored
@@ -3735,21 +3752,51 @@ impl<'a> Lowering<'a> {
                         .map(|node| (bound.label, bound.maximum, node))
                 })
                 .transpose()?;
-            populations.insert(
+            drafts.insert(
                 declaration.clone(),
                 super::super::ClausePopulationDraft { declaration, bound },
             );
         }
-        let mut populations: Vec<_> = populations.into_values().collect();
+        let select = |domains: &[PopulationDomain]| {
+            let mut selected = BTreeMap::new();
+            for domain in domains {
+                let declaration = declarations
+                    .get(domain)
+                    .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
+                let draft = drafts
+                    .get(declaration)
+                    .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
+                selected
+                    .entry(declaration.clone())
+                    .or_insert_with(|| draft.clone());
+            }
+            Ok::<_, SemanticCheckRefusal>(selected.into_values().collect::<Vec<_>>())
+        };
+        let mut populations = select(&domains)?;
         populations.sort_by(|left, right| {
-            left.bound.as_ref().map(|(label, _, _)| label)
+            left.bound
+                .as_ref()
+                .map(|(label, _, _)| label)
                 .cmp(&right.bound.as_ref().map(|(label, _, _)| label))
         });
-        self.clause_populations.insert(location.clone(), super::super::ClausePopulationAuthority {
-            claim_record,
-            census,
-            domains: populations,
-        });
+        let mut census_populations = census_domains.as_deref().map(select).transpose()?;
+        if let Some(populations) = &mut census_populations {
+            populations.sort_by(|left, right| {
+                left.bound
+                    .as_ref()
+                    .map(|(label, _, _)| label)
+                    .cmp(&right.bound.as_ref().map(|(label, _, _)| label))
+            });
+        }
+        self.clause_populations.insert(
+            location.clone(),
+            super::super::ClausePopulationAuthority {
+                claim_record,
+                census,
+                domains: populations,
+                census_domains: census_populations,
+            },
+        );
         Ok(())
     }
 
