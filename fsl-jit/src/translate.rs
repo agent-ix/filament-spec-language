@@ -1390,6 +1390,13 @@ impl Emitter<'_, '_, '_> {
             } else {
                 checked
             }),
+            NodeKind::ConvertScalar(..) | NodeKind::ConvertText { .. } => {
+                Some(if matches!(checked, Ty::Int(..)) {
+                    Ty::Opaque
+                } else {
+                    checked
+                })
+            }
             NodeKind::Arithmetic(_, left, right) => {
                 let left = self.continuation_result_type(node.at(*left))?;
                 let right = self.continuation_result_type(node.at(*right))?;
@@ -2473,6 +2480,12 @@ impl Emitter<'_, '_, '_> {
             if active_branch_nodes.contains(&parent.node) {
                 continue;
             }
+            let mut saved_children = saved_by_frame[index].clone();
+            for skipped_index in index + 1..parent_frames.len() {
+                if active_branch_nodes.contains(&parent_frames[skipped_index].node) {
+                    saved_children.extend(saved_by_frame[skipped_index].iter().copied());
+                }
+            }
             let next_child = parent_frames.get(index + 1).map(|next| next.node);
             let child = if next_child.is_some_and(|next| active_branch_nodes.contains(&next)) {
                 node.id()
@@ -2510,7 +2523,7 @@ impl Emitter<'_, '_, '_> {
                     node.at(parent.node),
                     parent.tail_position,
                     EvaluationContinuation {
-                        saved_children: &saved_by_frame[index],
+                        saved_children: &saved_children,
                         current_child: child,
                         current_ty: child_ty,
                         captured_slots: &captured_slots,
@@ -2678,6 +2691,12 @@ impl Emitter<'_, '_, '_> {
             if active_branch_nodes.contains(&parent.node) {
                 continue;
             }
+            let mut saved_children = saved_by_frame[index].clone();
+            for skipped_index in index + 1..parent_frames.len() {
+                if active_branch_nodes.contains(&parent_frames[skipped_index].node) {
+                    saved_children.extend(saved_by_frame[skipped_index].iter().copied());
+                }
+            }
             let next_child = parent_frames.get(index + 1).map(|next| next.node);
             let child = if next_child.is_some_and(|next| active_branch_nodes.contains(&next)) {
                 node.id()
@@ -2719,7 +2738,7 @@ impl Emitter<'_, '_, '_> {
                     node.at(parent.node),
                     parent.tail_position,
                     EvaluationContinuation {
-                        saved_children: &saved_by_frame[index],
+                        saved_children: &saved_children,
                         current_child: child,
                         current_ty: child_ty,
                         captured_slots: &captured_slots,
