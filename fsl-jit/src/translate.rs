@@ -760,7 +760,13 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 Ok(ty) if !recursive || ty == frame.result_ty => {
                     self.state.insert(frame.index, State::Done(frame.id, ty));
                 }
-                Ok(_) => return Err(fault("jit-function-result-type-matches").into()),
+                Ok(ty) => {
+                    eprintln!(
+                        "recursive function {}: expected {:?}, emitted {:?}",
+                        frame.index, frame.result_ty, ty
+                    );
+                    return Err(fault("jit-function-result-type-matches").into());
+                }
                 Err(Failure::Unsupported(outside)) => {
                     self.define_stub(frame.id, recursive)?;
                     self.remember_unsupported(frame.index, outside);
