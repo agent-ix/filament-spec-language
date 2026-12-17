@@ -57,6 +57,7 @@ pub mod probability_certificate_wire;
 pub mod refinement;
 pub mod request;
 pub mod settlement_diagnostics;
+mod task_candidates;
 /// Read plugin evidence and the base result vocabulary.
 pub mod proof_result {
     pub(crate) use fsl_replay_base::proof_result::*;

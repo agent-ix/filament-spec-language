@@ -62,6 +62,7 @@ pub mod fault;
 pub mod heavy_test;
 pub mod id_text;
 pub mod identity;
+mod package_history;
 use identity::DefinitionSourceRef;
 pub mod limits;
 pub mod outcome;
@@ -313,8 +314,9 @@ pub mod refinement {
     }
     /// Refinement package-provision vocabulary.
     pub mod package {
-        mod history;
-        pub use history::{prepare_package_history, PreparedPackageHistory};
+        pub mod history;
+        pub use crate::package_history::prepare_package_history;
+        pub use history::PreparedPackageHistory;
         pub mod vocabulary;
     }
     /// Protocol refinement-system vocabulary.

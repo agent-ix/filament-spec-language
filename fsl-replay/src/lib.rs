@@ -556,6 +556,9 @@
 
 #![forbid(unsafe_code)]
 
+mod checker_exports;
+pub use checker_exports::*;
+
 #[cfg(test)]
 pub(crate) use fsl_replay_base::test_support;
 
@@ -994,7 +997,7 @@ pub use certificate::task_product::wire::{
 };
 pub use certificate::task_product::{
     task_product_closed_finite_product, task_product_closed_no_release_product,
-    task_product_matches_checked_task_set, task_product_no_release_from_plan,
+    task_product_no_release_from_plan,
     task_queue_bound_candidate_max_jobs, task_queue_bounds_from_evaluator_task_set,
     TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
     TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
@@ -1246,7 +1249,7 @@ pub use model_check::replay::{
     replay_checked_source_model_trace, replay_model_subject_from_package,
     replay_model_trace_from_package, replay_model_wire, replay_protocol_model_subject_from_package,
     replay_protocol_trace_from_model_subject_package, replay_protocol_trace_from_package,
-    replay_protocol_wire, replay_task_product_counterexample, with_native_protocol_prefix,
+    replay_protocol_wire, replay_task_product_counterexample,
     BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
     HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
     ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
@@ -1325,7 +1328,7 @@ pub use fsl_replay_base::refinement::read::vocabulary::{
 };
 pub use proof_result::refinement_values::RefinementTraceSettlement;
 pub use refinement::{
-    read_package_refinement, AbstractClass, AbstractInitial, AssumptionIdentity, AssumptionOrigin,
+    AbstractClass, AbstractInitial, AssumptionIdentity, AssumptionOrigin,
     AssumptionSelectedMember, AssumptionSide, AssumptionTarget, CandidateFairHop,
     CandidateFairState, CandidateFairStep, CandidateLivenessError, CandidateStep, ConcreteStep,
     EvalFailure, HiddenSlot, HistoryValues, LivenessHalf, MappedState, MappingFailure,

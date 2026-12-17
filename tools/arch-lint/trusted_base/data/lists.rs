@@ -239,7 +239,9 @@ pub(super) const B15_TYPE_ITEMS: &[&str] = &[
 ];
 
 pub(super) const B12: &[&str] = &[
-    "fsl_replay_engine::source_finite_subject::profile_reads",
+    // Retain the supplied byte ceiling, cancellation handle and typed key refusal.
+    "fsl_replay_base::reference_codec::ReferenceScopeExt::resource_identity",
+    "fsl_replay_base::reference_codec::ReferenceScopeExt::resource_key_error",
     "fsl_replay_base::proof_result::subject_universes::bind_universes",
     "fsl_replay_base::proof_result::subject_universes::check_universes",
     "fsl_replay_base::proof_result::subject_universes::unique_source_population",
@@ -330,8 +332,21 @@ pub(super) const B13_TYPE_ITEMS: &[&str] = &[
     "fsl_eval::value::expression::TemporalUseFailure",
 ];
 
-pub(super) const B14: &[&str] = &[];
-pub(super) const B14_TYPE_ITEMS: &[&str] = &["fsl_eval_kernel::key::StateKey"];
+pub(super) const B14: &[&str] = &[
+    // Empty containers, already encoded bytes and the supplied clock triple only.
+    "fsl_eval_kernel::key::IdentityMap::default",
+    "fsl_eval_kernel::key::IdentitySet::default",
+    "fsl_eval_kernel::key::StateKey::from_canonical_bytes",
+    "fsl_eval_kernel::timed::PlaceConstraint::new",
+];
+pub(super) const B14_TYPE_ITEMS: &[&str] = &[
+    "fsl_eval_kernel::key::StateKey",
+    "fsl_eval_kernel::key::IdentityMap",
+    "fsl_eval_kernel::key::IdentitySet",
+    "fsl_eval_kernel::key::StateKeySet",
+    "fsl_eval_kernel::timed::PlaceConstraint",
+    "fsl_eval_kernel::probabilistic::ProbabilisticKeyBudget",
+];
 
 /// The loop-proof types of `fsl_eval::simulation::protocol` (row S-9).
 pub(super) const LOOP_PROOF_TYPES: &[&str] = &[
@@ -360,6 +375,9 @@ pub(super) const SUBJECT_ROUTES: &[&str] = &[
 ];
 
 pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
+    ("fsl_replay_certificate_check::hybrid_replay::certificate::check_certificate_for", &["R-46"]),
+    ("fsl_replay_certificate_check::hybrid_replay::exact_replay_for", &["R-47"]),
+    ("fsl_replay_certificate_check::hybrid_replay::static_replay_for", &["R-48"]),
     ("fsl_replay_certificate_check::certificate::clock_selection::requires_checked_source_replay", &["R-49", "R-50"]),
     ("fsl_replay_certificate_check::model_check::hyper_replay::check_smt_product_binding", &["R-41", "R-55"]),
     ("fsl_replay_certificate_check::certificate::clock_selection::validate_retained_declaration", &["R-49", "R-50"]),
@@ -636,6 +654,23 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[
+    // Held transitions, a fixed case limit and catalog labels for existing refusals.
+    ("fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::application", "C-3"),
+    ("fsl_replay_base::certificate::simulation::vocabulary::ConcreteTransition::applied_application", "C-3"),
+    ("fsl_replay_base::contract_check::vocabulary::CONTRACT_DEFAULT_MAX_CASES", "C-4"),
+    ("fsl_replay_certificate_check::certificate::closed_form::task_set::refusal_code", "C-4"),
+    ("fsl_replay_certificate_check::certificate::closed_form::task_set::refusal_cause", "C-4"),
+    // These readers consume supplied identities and documents, without computing a verdict.
+    ("fsl_replay_base::certificate::task_product::vocabulary::TaskProductCertificate::ABSTRACTION", "C-1"),
+    ("fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate", "C-1"),
+    ("fsl_replay_certificate_check::model_check::replay::admit_handoff_package", "C-1"),
+    ("fsl_replay_certificate_check::certificate::task_product::wire::task_product_from_wire", "C-1"),
+    ("fsl_replay_certificate_check::certificate::task_product::wire::task_product_from_wire_with_references", "C-1"),
+    ("fsl_replay_certificate_check::certificate::task_product::wire::task_product_to_wire", "C-1"),
+    ("fsl_replay_certificate_check::certificate::task_product::wire::task_product_to_wire_with_references", "C-1"),
+    // Bind the already checked model and claim, preserving their original owner.
+    ("fsl_replay_certificate_check::hybrid_replay::HybridInput::source", "C-2"),
+    ("fsl_replay_certificate_check::hybrid_replay::HybridInput::package", "C-2"),
     ("fsl_replay_certificate_check::model_check::replay::poll_cancel", "C-4"),
     ("fsl_replay_base::model_check::subject_identity::SubjectIdentity::to_settlement_scope", "C-1"),
     ("fsl_replay_base::model_check::subject_identity::settlement_scope::project_settlement_scope", "C-1"),
