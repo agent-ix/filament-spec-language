@@ -425,13 +425,50 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
             LinkedContractResult::Proved(premises) => {
                 let graph =
                     fsl_replay::WireGraph::read_package_bytes(request.package().bytes()).unwrap();
-                let mut scope = premises.iter().map(|premise| {
+                let dependency = request
+                    .dependencies()
+                    .iter()
+                    .find(|dependency| dependency.identity == "test/config");
+                let model_bytes = dependency
+                    .map(|dependency| dependency.package.as_slice())
+                    .unwrap_or_else(|| request.package().bytes());
+                let model_document: serde_json::Value =
+                    serde_json::from_slice(model_bytes).unwrap();
+                let model_node = model_document["semantic_graph"]["nodes"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|node| {
+                        node["owner"]["identity"] == "test/config"
+                            && node["owner"]["node"] == "ix://test/config/ConfigVersion"
+                    })
+                    .expect("the model package retains its declaring type");
+                let model_id: filament_contract_model::CheckedNodeId =
+                    serde_json::from_value(model_node["node_id"].clone()).unwrap();
+                let dependency_graph =
+                    fsl_replay::WireGraph::read_package_bytes(model_bytes).unwrap();
+                let model_key = dependency_graph.key(&model_id).unwrap();
+                let occurrence = model_node["occurrences"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|occurrence| occurrence["role"] == "declaration")
+                    .or_else(|| model_node["occurrences"].as_array().unwrap().first())
+                    .expect("the selected model type has a package occurrence");
+                let range = json!({"kind":"effective-range", "locus": {
+                    "node": dependency_graph.wire_value(&model_key).unwrap(),
+                    "occurrence": occurrence,
+                    "members": ["versionNumber"]
+                }, "lower":"0", "upper":"3"});
+                let mut premise_scope = premises.iter().map(|premise| {
                     let locus = json!({"node": graph.wire_value(premise.node()).unwrap(), "occurrence": {
                         "role": premise.origin().role().as_str(), "ordinal": premise.origin().ordinal()
                     }});
                     json!({"kind":"authored-precondition","locus":locus})
                 }).collect::<Vec<_>>();
-                scope.sort_by_cached_key(|entry| entry["locus"].to_string());
+                premise_scope.sort_by_cached_key(|entry| entry["locus"].to_string());
+                let mut scope = vec![range];
+                scope.extend(premise_scope);
                 (
                     json!({"request_index":0,"backend":backend,"kind":"operation-contract",
                         "result":"proved","basis":{"type":"bounded-proof","checks":3},
@@ -598,19 +635,19 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                 LinkedContractResult::Proved(vec![premises[0].clone()]),
                 "failed",
                 None,
-                Some("/scope/1"),
+                Some("/scope/2"),
             ),
             (
                 LinkedContractResult::Proved(vec![premises[1].clone()]),
                 "failed",
                 None,
-                Some("/scope/0"),
+                Some("/scope/1"),
             ),
             (
                 LinkedContractResult::Proved(vec![claim.clone()]),
                 "failed",
                 None,
-                Some("/scope/0"),
+                Some("/scope/1"),
             ),
         ] {
             let calls = Arc::new(AtomicUsize::new(0));
@@ -727,8 +764,10 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                     assert_eq!(item["record"]["cause"]["kind"], cause, "{item}");
                 } else if result == "proved" {
                     let scope = item["record"]["scope"].as_array().unwrap();
-                    assert_eq!(scope.len(), 2, "{item}");
-                    assert!(scope
+                    assert_eq!(scope.len(), 3, "{item}");
+                    assert_eq!(scope[0]["kind"], "effective-range", "{item}");
+                    assert_eq!(scope[0]["locus"]["members"], json!(["versionNumber"]));
+                    assert!(scope[1..]
                         .iter()
                         .all(|entry| entry["kind"] == "authored-precondition"));
                 } else {

@@ -906,17 +906,17 @@ impl<'p> BarePackage<'p> {
             .iter()
             .map(|node| (&node.node_id, node))
             .collect();
-        let reader = TypeReader {
-            admitted: package,
+        let reader = TypeReader::new(
+            package,
             identities,
-            nodes: Some(&nodes),
-            graph: &graph,
-            projections: self.exact_type_projections(),
+            Some(&nodes),
+            &graph,
+            self.exact_type_projections(),
             source_object_ids,
-            process_model: None,
-            preparation: None,
-            native_preparation: None,
-        };
+            None,
+            None,
+            None,
+        );
         // A carrier's exact projection can be unavailable while its admitted
         // type declaration has a native reader (for example Text bounds or
         // Option<Integer>). Reuse that reader without widening its refusals.
@@ -1208,17 +1208,18 @@ impl<'p> BarePackage<'p> {
         } else {
             BTreeMap::new()
         };
-        let reader = TypeReader {
-            admitted: package,
+        let reader = TypeReader::new(
+            package,
             identities,
-            nodes: Some(&nodes),
+            Some(&nodes),
             graph,
-            projections: self.exact_type_projections(),
-            source_object_ids: None,
-            process_model: None,
-            preparation: admission.0,
-            native_preparation: None,
-        };
+            self.exact_type_projections(),
+            None,
+            None,
+            admission.0,
+            None,
+        )
+        .with_projection_rows(walker.index.projection_rows());
         let resolve = |descriptor: &ProtocolSlotDescriptor| {
             self.resolve_protocol_slot_using(descriptor, node, op, &reader, admission, checker)
         };

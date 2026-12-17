@@ -2324,6 +2324,7 @@ mod tests {
                 candidate: BackendId::new("test-a"),
                 modes: vec![Mode::Bounded],
                 bound: Some(Box::new(bound)),
+                operation_contract_bound: None,
             }
         );
     }
@@ -2367,6 +2368,7 @@ mod tests {
                 candidate: BackendId::new("test-a"),
                 modes: vec![Mode::Bounded],
                 bound: None,
+                operation_contract_bound: None,
             }
         );
 

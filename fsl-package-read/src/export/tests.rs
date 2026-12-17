@@ -518,7 +518,9 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         .as_array()
         .expect("the package has a source map")
         .iter()
-        .find(|entry| entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated")
+        .find(|entry| {
+            entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated"
+        })
         .expect("the operation frame has a generated source entry");
     let frame_region = &frame_source["regions"][0];
     assert_eq!(frame_region["start"], binding_start);

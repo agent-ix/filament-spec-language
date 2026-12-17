@@ -164,6 +164,7 @@ pub(crate) fn settle_plan_step(
         disposition,
         diagnostic,
     };
+    let operation_contract_type_aliases = BTreeMap::new();
     let work = WorkInputs {
         engines,
         admitted: Some(std::sync::Arc::new(
@@ -187,6 +188,7 @@ pub(crate) fn settle_plan_step(
         limits,
         family: &|_, _| Some(family),
         inputs: &BTreeMap::new(),
+        operation_contract_type_aliases: &operation_contract_type_aliases,
         composition_budget,
         invocation: None,
         source_observation: None,

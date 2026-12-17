@@ -43,6 +43,30 @@ impl BarePackage<'_> {
         }
         Ok(None)
     }
+
+    /// Resolve the authored alias selecting `model` to its source spelling.
+    ///
+    /// # Errors
+    /// The original native work or cancellation stop during the lookup.
+    #[implements("FR-1039-AC-19")]
+    pub fn alias_for_model(
+        &self,
+        model: &str,
+        preparation: &mut InputPreparation<'_>,
+    ) -> Result<Option<&str>, InputPreparationStop> {
+        preparation.work(1)?;
+        let Ok((supply, _)) = self.witness() else {
+            return Ok(None);
+        };
+        let mut selected: Option<&str> = None;
+        for row in &supply.identities.model_aliases {
+            preparation.work((row.model.len().min(model.len()) as u128) + 1)?;
+            if row.model == model && selected.is_none_or(|alias| row.alias.as_str() < alias) {
+                selected = Some(&row.alias);
+            }
+        }
+        Ok(selected)
+    }
 }
 
 impl ReadIdentityRows {
