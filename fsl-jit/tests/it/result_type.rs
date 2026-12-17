@@ -87,6 +87,7 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
         "sequence_result",
     ];
     for function in selected {
+        eprintln!("preparing {function}");
         let prepared = prepare(&package, &[function]);
         assert!(
             unsupported_names(&prepared).is_empty(),
