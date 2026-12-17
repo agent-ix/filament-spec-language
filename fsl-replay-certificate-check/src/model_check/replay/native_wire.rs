@@ -2235,10 +2235,14 @@ fn recording_protocol_witness_wire<M: MemoryModel, W>(
             filament_contract_model::NativeJoinChargeKind::Work,
             u128::from(units),
         ),
-        filament_exact::ValueFundingRequest::Reserve { bytes }
-        | filament_exact::ValueFundingRequest::InitializePayload {
+        filament_exact::ValueFundingRequest::Reserve { bytes } => scope.admit(bytes),
+        filament_exact::ValueFundingRequest::InitializePayload {
+            retention,
             initialized_bytes: bytes,
-        } => scope.admit(bytes),
+        } => match retention {
+            filament_exact::ValueRetention::Temporary => scope.work(bytes),
+            filament_exact::ValueRetention::Kept => scope.admit(bytes),
+        },
         filament_exact::ValueFundingRequest::InitializeInteger {
             initialized_limbs32,
             ..

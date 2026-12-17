@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 use filament_exact::{
     EffectiveId, Integer, IntegerDecimalBudget, NodeKey, NodeKeyConstructionError, ObjectReference,
-    ReservationDenied, UnitId, Value, ValueType,
+    ReservationDenied, UnitId, Value, ValueRetention, ValueType,
 };
 
 mod type_copy;
@@ -227,9 +227,16 @@ pub fn admit_value_funding_request_using<Error>(
     use filament_exact::ValueFundingRequest;
     match request {
         ValueFundingRequest::Work { units } => work(units),
-        ValueFundingRequest::InitializePayload { initialized_bytes } => {
-            initialize(initialized_bytes)
-        }
+        ValueFundingRequest::InitializePayload {
+            retention,
+            initialized_bytes,
+        } => match retention {
+            ValueRetention::Temporary => {
+                let units = u64::try_from(initialized_bytes).map_err(|_| overflow())?;
+                work(units)
+            }
+            ValueRetention::Kept => initialize(initialized_bytes),
+        },
         ValueFundingRequest::InitializeInteger {
             previous_limbs32,
             initialized_limbs32,

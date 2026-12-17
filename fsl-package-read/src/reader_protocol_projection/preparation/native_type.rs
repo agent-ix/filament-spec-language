@@ -350,6 +350,7 @@ impl<'a> NativeTypePreparation<'a> {
         self.apply(|_| Err(InputPreparationFailure::Codec(error)))
     }
 
+    #[implements("FR-226-AC-13")]
     pub(crate) fn value_funding(
         &self,
         request: filament_exact::ValueFundingRequest,
@@ -357,9 +358,17 @@ impl<'a> NativeTypePreparation<'a> {
         use filament_exact::ValueFundingRequest::*;
         match request {
             Work { units } => self.apply(|input| input.work(u128::from(units)).map_err(Into::into)),
-            InitializePayload { initialized_bytes } => {
-                self.storage(initialized_bytes, initialized_bytes)
-            }
+            InitializePayload {
+                retention,
+                initialized_bytes,
+            } => match retention {
+                filament_exact::ValueRetention::Temporary => {
+                    self.apply(|input| input.work(initialized_bytes as u128).map_err(Into::into))
+                }
+                filament_exact::ValueRetention::Kept => {
+                    self.storage(initialized_bytes, initialized_bytes)
+                }
+            },
             Reserve { bytes } => self.permit(bytes),
             InitializeInteger {
                 previous_limbs32,

@@ -72,7 +72,7 @@ fn funded_native_fold_preserves_actual_child_order_and_result() {
         .borrow()
         .iter()
         .any(|event| matches!(event, ValueFundingRequest::Reserve { bytes } if *bytes != 0)));
-    assert!(events.borrow().iter().any(|event| matches!(event, ValueFundingRequest::InitializePayload { initialized_bytes } if *initialized_bytes != 0)));
+    assert!(events.borrow().iter().any(|event| matches!(event, ValueFundingRequest::InitializePayload { retention: filament_exact::ValueRetention::Kept, initialized_bytes } if *initialized_bytes != 0)));
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]

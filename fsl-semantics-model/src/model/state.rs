@@ -2640,7 +2640,16 @@ impl StateModel {
         use filament_exact::ValueFundingRequest as Request;
         self.prepared_fields_with_funding(type_key, |event| match event {
             Request::Work { units } => budget.work(units),
-            Request::InitializePayload { initialized_bytes } => budget.reserve(initialized_bytes),
+            Request::InitializePayload {
+                retention,
+                initialized_bytes,
+            } => match retention {
+                filament_exact::ValueRetention::Temporary => budget.work(
+                    u64::try_from(initialized_bytes)
+                        .map_err(|_| filament_exact::ReservationDenied)?,
+                ),
+                filament_exact::ValueRetention::Kept => budget.reserve(initialized_bytes),
+            },
             Request::InitializeInteger { .. } | Request::Reserve { .. } => {
                 unreachable!("a prepared field Arc has only a work and outgoing reference charge")
             }
@@ -2691,6 +2700,7 @@ impl StateModel {
             work(1)?;
             if Self::reference_identity_equal_with_work(key, identity, &mut work)? {
                 before(Request::InitializePayload {
+                    retention: filament_exact::ValueRetention::Kept,
                     initialized_bytes: core::mem::size_of::<Arc<Vec<StateField>>>(),
                 })?;
                 before(Request::Work { units: 1 })?;

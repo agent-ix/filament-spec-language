@@ -1190,9 +1190,17 @@ pub(super) fn same_definition(
         filament_exact::ValueFundingRequest::Reserve { bytes } => {
             charge(ChargeKind::Storage, bytes as u128)
         }
-        filament_exact::ValueFundingRequest::InitializePayload { initialized_bytes } => {
-            charge(ChargeKind::Storage, initialized_bytes as u128)
-        }
+        filament_exact::ValueFundingRequest::InitializePayload {
+            retention,
+            initialized_bytes,
+        } => match retention {
+            filament_exact::ValueRetention::Temporary => {
+                charge(ChargeKind::Work, initialized_bytes as u128)
+            }
+            filament_exact::ValueRetention::Kept => {
+                charge(ChargeKind::Storage, initialized_bytes as u128)
+            }
+        },
         filament_exact::ValueFundingRequest::InitializeInteger {
             previous_limbs32,
             initialized_limbs32,

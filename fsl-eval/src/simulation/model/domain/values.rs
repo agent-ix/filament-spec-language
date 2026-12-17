@@ -1710,9 +1710,13 @@ impl filament_exact::Reservation for IntegerFunding<'_, '_> {
     #[implements("FR-226-AC-13")]
     fn initialize_payload(
         &mut self,
+        retention: filament_exact::ValueRetention,
         initialized_bytes: usize,
     ) -> Result<(), filament_exact::ReservationDenied> {
-        self.request(filament_exact::ValueFundingRequest::InitializePayload { initialized_bytes })
+        self.request(filament_exact::ValueFundingRequest::InitializePayload {
+            retention,
+            initialized_bytes,
+        })
     }
 }
 
@@ -1758,6 +1762,7 @@ impl filament_exact::Reservation for TextAllocation<'_, '_> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn initialize_payload(
         &mut self,
+        retention: filament_exact::ValueRetention,
         bytes: usize,
     ) -> Result<(), filament_exact::ReservationDenied> {
         if self.stopped.is_some() {
@@ -1769,8 +1774,11 @@ impl filament_exact::Reservation for TextAllocation<'_, '_> {
         })?;
         let work = self.budget.work(units);
         self.finish(work)?;
-        let result = self.budget.reserve(bytes);
-        self.finish(result)
+        if retention == filament_exact::ValueRetention::Kept {
+            let result = self.budget.reserve(bytes);
+            self.finish(result)?;
+        }
+        Ok(())
     }
 
     #[implements("FR-226-AC-13", "FR-226-AC-16")]

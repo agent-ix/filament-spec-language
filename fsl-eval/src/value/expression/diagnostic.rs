@@ -67,9 +67,13 @@ impl filament_exact::Reservation for Allocation<'_, '_> {
     #[implements("FR-226-AC-13", "FR-226-AC-16")]
     fn initialize_payload(
         &mut self,
+        retention: filament_exact::ValueRetention,
         initialized_bytes: usize,
     ) -> Result<(), filament_exact::ReservationDenied> {
-        self.request(filament_exact::ValueFundingRequest::InitializePayload { initialized_bytes })
+        self.request(filament_exact::ValueFundingRequest::InitializePayload {
+            retention,
+            initialized_bytes,
+        })
     }
 }
 
@@ -88,9 +92,10 @@ pub(super) fn reservation_request(
             previous_limbs32,
             initialized_limbs32,
         } => allocation.initialize_integer(previous_limbs32, initialized_limbs32),
-        ValueFundingRequest::InitializePayload { initialized_bytes } => {
-            allocation.initialize_payload(initialized_bytes)
-        }
+        ValueFundingRequest::InitializePayload {
+            retention,
+            initialized_bytes,
+        } => allocation.initialize_payload(retention, initialized_bytes),
         ValueFundingRequest::Reserve { bytes } => allocation.reserve(bytes),
     };
     admitted.map_err(|_| denied())
@@ -412,7 +417,7 @@ mod tests {
             .initialize_integer(2, 1)
             .expect("next logical digit");
         allocation
-            .initialize_payload(3)
+            .initialize_payload(filament_exact::ValueRetention::Kept, 3)
             .expect("ready native payload");
         let prefix = owner.usage();
         assert_eq!(prefix.work_units, 7);
@@ -439,7 +444,9 @@ mod tests {
         };
         allocation.mechanical_work(7).unwrap();
         allocation.initialize_integer(0, 3).unwrap();
-        assert!(allocation.initialize_payload(3).is_err());
+        assert!(allocation
+            .initialize_payload(filament_exact::ValueRetention::Kept, 3)
+            .is_err());
         let prefix = denied_owner.usage();
         denied_owner.cancel(CancelCause::Deadline);
         assert!(allocation.reserve(4096).is_err());
@@ -494,9 +501,10 @@ mod tests {
                             } => {
                                 allocation.initialize_integer(previous_limbs32, initialized_limbs32)
                             }
-                            ValueFundingRequest::InitializePayload { initialized_bytes } => {
-                                allocation.initialize_payload(initialized_bytes)
-                            }
+                            ValueFundingRequest::InitializePayload {
+                                retention,
+                                initialized_bytes,
+                            } => allocation.initialize_payload(retention, initialized_bytes),
                             ValueFundingRequest::Reserve { bytes } => allocation.reserve(bytes),
                         };
                         admitted.map_err(|_| allocation_stop(&stopped))

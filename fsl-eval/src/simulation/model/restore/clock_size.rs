@@ -102,6 +102,7 @@ impl<'s> Restore<'s, '_, '_> {
         }
     }
 
+    #[implements("FR-226-AC-13")]
     pub(super) fn clock_shape_funding(
         &mut self,
         request: ValueFundingRequest,
@@ -111,10 +112,18 @@ impl<'s> Restore<'s, '_, '_> {
                 self.tick(usize::try_from(units).map_err(|_| ModelKeyError::SizeOverflow)?)
             }
             ValueFundingRequest::Reserve { bytes } => self.retain(bytes),
-            ValueFundingRequest::InitializePayload { initialized_bytes } => self
-                .budget
-                .initialize_key_storage(initialized_bytes)
-                .map_err(|_| ModelKeyError::Denied.into()),
+            ValueFundingRequest::InitializePayload {
+                retention,
+                initialized_bytes,
+            } => match retention {
+                filament_exact::ValueRetention::Temporary => self.tick(
+                    usize::try_from(initialized_bytes).map_err(|_| ModelKeyError::SizeOverflow)?,
+                ),
+                filament_exact::ValueRetention::Kept => self
+                    .budget
+                    .initialize_key_storage(initialized_bytes)
+                    .map_err(|_| ModelKeyError::Denied.into()),
+            },
             ValueFundingRequest::InitializeInteger {
                 previous_limbs32,
                 initialized_limbs32,

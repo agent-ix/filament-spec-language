@@ -83,8 +83,16 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
                             charge(K::Storage, bytes as u128)
                         }
                         filament_exact::ValueFundingRequest::InitializePayload {
+                            retention,
                             initialized_bytes,
-                        } => charge(K::Storage, initialized_bytes as u128),
+                        } => match retention {
+                            filament_exact::ValueRetention::Temporary => {
+                                charge(K::Work, initialized_bytes as u128)
+                            }
+                            filament_exact::ValueRetention::Kept => {
+                                charge(K::Storage, initialized_bytes as u128)
+                            }
+                        },
                         // ObjectReference copies identifiers and structural-key handles;
                         // its original Exact owner never copies a numeric value buffer.
                         filament_exact::ValueFundingRequest::InitializeInteger { .. } => Err(

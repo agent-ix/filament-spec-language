@@ -260,7 +260,13 @@ pub(in crate::settle) fn component<'a, 'p>(
     }
 }
 
-#[implements("FR-289-AC-3", "FR-1051-AC-43", "FR-940-AC-64", "FSpec-FR-492-AC-13")]
+#[implements(
+    "FR-226-AC-13",
+    "FR-289-AC-3",
+    "FR-1051-AC-43",
+    "FR-940-AC-64",
+    "FSpec-FR-492-AC-13"
+)]
 fn read<'a, 'p>(
     root: &'a BarePackage<'p>,
     claim: &filament_semantic_value::provenance::OccurrenceKey,
@@ -545,8 +551,16 @@ fn read<'a, 'p>(
                                         * 8,
                                 ),
                                 filament_exact::ValueFundingRequest::InitializePayload {
+                                    retention,
                                     initialized_bytes,
-                                } => (NativeJoinChargeKind::Storage, initialized_bytes as u128),
+                                } => match retention {
+                                    filament_exact::ValueRetention::Temporary => {
+                                        (NativeJoinChargeKind::Work, initialized_bytes as u128)
+                                    }
+                                    filament_exact::ValueRetention::Kept => {
+                                        (NativeJoinChargeKind::Storage, initialized_bytes as u128)
+                                    }
+                                },
                                 filament_exact::ValueFundingRequest::Reserve { bytes } => {
                                     (NativeJoinChargeKind::Storage, bytes as u128)
                                 }

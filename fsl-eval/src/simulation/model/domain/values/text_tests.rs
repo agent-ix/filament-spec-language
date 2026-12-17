@@ -442,6 +442,7 @@ struct FactoryRun {
     original: Option<BudgetStop>,
     scalar: Option<fsl_foundation::budget::DiagnosticStop>,
     retained: u64,
+    work_units: u64,
     admission_count: u64,
     charge_points: Vec<ChargePoint>,
     physical_requests: usize,
@@ -502,6 +503,7 @@ fn construct_text(
         original: budget.stopped,
         scalar: scalar.into_inner(),
         retained: owner.usage().retained_bytes,
+        work_units: owner.usage().work_units,
         admission_count,
         charge_points,
         physical_requests: budget.physical_requests,
@@ -509,29 +511,10 @@ fn construct_text(
     }
 }
 
-// Native test-support records are retained data too. Keep their proof separate
-// from the tiny payload lengths; none of these payload fields has record size.
-fn metadata_bytes(points: &[ChargePoint]) -> u64 {
-    u64::try_from(points.len() * std::mem::size_of::<filament_exact::AdmittedCharge>())
-        .expect("finite native charge records")
-}
-
-fn metadata_capacity_bytes(points: &[ChargePoint]) -> u64 {
-    // Native Funding::push grows the admitted-record Vec to four, then eight
-    // records. These fixtures admit at most six; capacity is never logical debit.
-    assert!(points.len() <= 6);
-    let capacity_requests = match points.len() {
-        0 => 0,
-        1..=4 => 4,
-        _ => 4 + 8,
-    };
-    capacity_requests * std::mem::size_of::<filament_exact::AdmittedCharge>() as u64
-}
-
 fn assert_text_storage(run: &FactoryRun, points: &[ChargePoint], payload_bytes: u64) {
     assert_eq!(run.charge_points, points);
     assert_eq!(run.admission_count, points.len() as u64);
-    assert_eq!(run.retained, metadata_bytes(points) + payload_bytes);
+    assert_eq!(run.retained, payload_bytes);
 }
 
 fn text_charge_points(profile: TextProfile, normalized: Option<&str>) -> Vec<ChargePoint> {
@@ -556,7 +539,7 @@ fn native_text_factory_counts_actual_initialized_fields_not_capacity_or_moved_in
     ] {
         let kind = TextType::new(0, 100, profile).expect("native bounds");
         let points = text_charge_points(profile, expected_retained);
-        let grant = metadata_bytes(&points) + expected_bytes;
+        let grant = expected_bytes;
         let result = construct_text(input, &kind, grant, LIMITS, false, false);
         assert_text_storage(&result, &points, expected_bytes);
         let Some(Value::Text(text)) = result.value else {
@@ -566,16 +549,14 @@ fn native_text_factory_counts_actual_initialized_fields_not_capacity_or_moved_in
         assert!(result.original.is_none());
         assert!(result.scalar.is_none());
         assert!(result.physical_requests > 0);
-        assert_eq!(result.retained - metadata_bytes(&points), expected_bytes);
+        assert_eq!(result.retained, expected_bytes);
         assert_eq!(text.text_type(), &kind);
         assert_eq!(text.payload().as_str(), input);
         assert_eq!(text.payload().provenance(), &TextProvenance::Runtime);
         assert_eq!(text.retained_storage(), expected_retained);
         if profile == TextProfile::Nfd {
             assert!(
-                u64::try_from(result.physical_bytes).expect("finite native growth")
-                    - metadata_capacity_bytes(&points)
-                    > result.retained - metadata_bytes(&points),
+                result.physical_bytes as u64 > result.retained,
                 "native growth includes old prefix capacity but initialized logical lengths do not"
             );
         }
@@ -591,7 +572,7 @@ fn native_text_factory_keeps_first_owner_denial_and_original_scalar_outcomes() {
     // The second normalized scalar is charged before its two-byte payload
     // initialization. Capacity for that append must not follow the denial.
     let prefix = &points[..points.len() - 1];
-    let denial_bound = metadata_bytes(prefix) + 4;
+    let denial_bound = 4;
     let denied = construct_text("é", &kind, denial_bound, LIMITS, false, false);
     assert!(denied.value.is_none());
     assert!(matches!(
@@ -603,14 +584,15 @@ fn native_text_factory_keeps_first_owner_denial_and_original_scalar_outcomes() {
         Some(BudgetStop::Limit(LimitExceeded::new(
             Setting::AnalysisRetainedBytes,
             denial_bound,
-            u128::from(metadata_bytes(prefix) + 5)
+            5
         )))
     );
     assert_text_storage(&denied, prefix, 3);
-    assert_eq!(denied.physical_requests, 4);
-    assert_eq!(
-        denied.physical_bytes as u64,
-        metadata_capacity_bytes(prefix) + 3
+    let admitted = construct_text("é", &kind, 5, LIMITS, false, false);
+    assert!(admitted.value.is_some());
+    assert!(
+        denied.physical_requests < admitted.physical_requests,
+        "the denied append stops before its next native growth request"
     );
     assert!(
         denied.scalar.is_none(),
@@ -620,7 +602,7 @@ fn native_text_factory_keeps_first_owner_denial_and_original_scalar_outcomes() {
     let mut limits = LIMITS;
     limits.text_scalars = 0;
     let accounting_points = [ChargePoint::TextInputBytes];
-    let accounting_grant = metadata_bytes(&accounting_points) + 2;
+    let accounting_grant = 2;
     let accounting = construct_text("é", &kind, accounting_grant, limits, false, false);
     assert!(accounting.value.is_none());
     assert!(accounting.original.is_none());
@@ -631,7 +613,7 @@ fn native_text_factory_keeps_first_owner_denial_and_original_scalar_outcomes() {
             && record.charge_point == ChargePoint::TextDecodeScalars));
 
     let refused_kind = TextType::new(0, 0, TextProfile::Nfd).expect("native empty-length bound");
-    let refused_grant = metadata_bytes(prefix) + 5;
+    let refused_grant = 5;
     let refused = construct_text("é", &refused_kind, refused_grant, LIMITS, false, false);
     assert_text_storage(&refused, prefix, 5);
     assert!(refused.value.is_none());
@@ -650,6 +632,51 @@ fn native_text_factory_keeps_first_owner_denial_and_original_scalar_outcomes() {
         ))
     );
     assert!(cancelled.scalar.is_none());
+}
+
+#[test]
+fn native_text_factory_temporary_initialization_work_is_separate_from_retention_and_reservation() {
+    let kind = TextType::new(0, 100, TextProfile::Nfd).expect("native bounds");
+    let mut limits = LIMITS;
+    // Input scan (2) and owned source initialization (2) fit. The complete
+    // three-byte NFD temporary initialization is refused at work=5 before its
+    // native output growth request, while retained storage is ample.
+    limits.work_units = 5;
+    let denied = construct_text("é", &kind, 100, limits, false, false);
+
+    assert!(denied.value.is_none());
+    assert!(matches!(denied.original, Some(BudgetStop::Accounting(_))));
+    assert!(matches!(
+        denied.stopped,
+        Some(ModelKeyExpansionError::Key(ModelKeyError::Denied))
+    ));
+    assert!(
+        denied.scalar.is_none(),
+        "the owner work refusal precedes scalar evaluation"
+    );
+    assert_eq!(
+        denied.retained, 2,
+        "only the owned source payload is retained"
+    );
+    assert_eq!(denied.work_units, 4);
+    assert_eq!(
+        denied.physical_requests, 1,
+        "only the already-admitted source payload made a native growth request"
+    );
+    assert_eq!(denied.physical_bytes, 2);
+
+    // With work available, exact retained storage and actual native capacity
+    // permission are independent: the same source/output pair is admitted at
+    // its logical byte total even though physical growth is larger.
+    let admitted = construct_text("é", &kind, 5, LIMITS, false, false);
+    assert_text_storage(
+        &admitted,
+        &text_charge_points(TextProfile::Nfd, Some("e\u{301}")),
+        5,
+    );
+    assert!(admitted.value.is_some());
+    assert_eq!(admitted.retained, 5);
+    assert!(admitted.physical_bytes > admitted.retained as usize);
 }
 
 #[trace("FR-226-AC-13", "FR-226-AC-16")]
@@ -673,14 +700,7 @@ fn native_text_factory_preserves_actual_allocator_request_before_initialization(
     // Retain precedes physical capacity: the admitted payload debit survives
     // allocation failure, while no native meter record has yet been admitted.
     let points = text_charge_points(TextProfile::UnicodeScalars, None);
-    let retry = construct_text(
-        "é",
-        &kind,
-        metadata_bytes(&points) + 2,
-        LIMITS,
-        false,
-        false,
-    );
+    let retry = construct_text("é", &kind, 2, LIMITS, false, false);
     assert!(matches!(retry.value, Some(Value::Text(_))));
     assert_text_storage(&retry, &points, 2);
 }
