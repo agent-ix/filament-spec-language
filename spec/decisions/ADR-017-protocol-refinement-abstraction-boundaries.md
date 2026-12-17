@@ -671,7 +671,8 @@ There is no totality check.
   which is the static type even when a supertype declares the member,
   resolved to its `DeclarationKey`); the population of every extent domain
   (ADR-012 §15.7); and, when the record's node is a frame, precondition or
-  postcondition, the `OperationKey` of its operation.
+  postcondition, both the declaring object type of its operation and the
+  `OperationKey` of that operation.
 - **Refusals**, per item:
   - A requested occurrence key that names no requirement record refuses
     `missing_declaration`/`missing-name`, naming the key.

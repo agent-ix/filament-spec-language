@@ -495,7 +495,7 @@ fn the_export_references_the_receivers_static_type() {
 
 #[test]
 #[trace("TC-807", "FR-307-AC-5")]
-fn frame_and_postcondition_items_reference_the_operation_key() {
+fn frame_and_postcondition_items_reference_the_operation_and_its_object_type() {
     let with = bound(&[population(), config_object(), attempt_update()]);
     let items = |package: &CheckedPackage| [frame_item(package), clause_item(package, "Updated")];
     for result in export_bindings(&with, &items(&with)) {
@@ -505,14 +505,19 @@ fn frame_and_postcondition_items_reference_the_operation_key() {
             .iter()
             .any(|(key, binding)| key == &operation_key()
                 && matches!(binding, CheckedBinding::Frame(_))));
+        assert!(exported
+            .bindings
+            .iter()
+            .any(|(key, binding)| key == &config_key()
+                && matches!(binding, CheckedBinding::Object(_))));
     }
 
-    let without = bound(&[population(), config_object()]);
+    let without = bound(&[population(), attempt_update()]);
     for result in export_bindings(&without, &items(&without)) {
-        let refusal = result.expect_err("the frame is unbound");
+        let refusal = result.expect_err("the declaring object type is unbound");
         assert_eq!(
             unbound_keys(&refusal),
-            [(&operation_key(), fixture::PACKAGE)]
+            [(&config_key(), fixture::PACKAGE)]
         );
     }
 }
