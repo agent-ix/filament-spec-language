@@ -174,9 +174,11 @@ fn direct_integer_equality() {
         EqualityOperator::Equal
     };
     let actual = super::direct_integer_equality(operator, &left, &right);
-    assert!(actual == if negate { x != y } else { x == y });
-    kani::cover!(negate && x != y);
-    kani::cover!(negate && x == y);
-    kani::cover!(!negate && x != y);
-    kani::cover!(!negate && x == y);
+    let equal = x == y;
+    assert!(actual == (equal ^ negate));
+    // Keep each cover in the same basic block, without short-circuit edges.
+    kani::cover!(negate & !equal);
+    kani::cover!(negate & equal);
+    kani::cover!(!negate & !equal);
+    kani::cover!(!negate & equal);
 }
