@@ -170,44 +170,64 @@ fn a_constraint_census_adds_anchor_only_populations_without_evaluator_bounds() {
 
     let constraint = "constraint PopulationLinks using v on M::Order at current { \
                       forall(o in allInstances<M::Person>(M::people) : true) }\n";
+    // FR-322-AC-683 admits the context-only `orders` census entry without a
+    // bound link; this condition reads only the finite `people` population.
     let baseline = lower_over(
         base,
-        &format!(
-            "bound OrdersBound on M::orders [3]\nbound PeopleBound on M::people [2]\n{constraint}"
-        ),
+        &format!("bound PeopleBound on M::people [2]\n{constraint}"),
     );
     let lowered = lower_over(
         extended,
         &format!(
-            "bound OrdersBound on M::orders [3]\nbound PeopleBound on M::people [2]\n\
+            "bound PeopleBound on M::people [2]\n\
              bound RushesBound on M::rushes [4]\n{constraint}"
         ),
     );
-    assert!(baseline.verified, "baseline reader admitted the package");
     assert!(baseline.ir.is_ok(), "{:?}", baseline.ir.err());
-    assert!(lowered.verified, "updated reader admitted the package");
+    assert!(baseline.verified, "baseline reader admitted the package");
     assert!(lowered.ir.is_ok(), "{:?}", lowered.ir.err());
+    assert!(lowered.verified, "updated reader admitted the package");
 
-    let bounds = |wire: &Value| wire["checked_term_data"]["clause_population_bounds"].clone();
+    let bounds = |wire: &Value| {
+        let [row] = wire["checked_term_data"]["clause_population_bounds"]
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
+            panic!("one state-constraint evaluator-bound row");
+        };
+        row["bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|bound| {
+                let population_node = nodes(wire)
+                    .into_iter()
+                    .find(|node| node["node_id"] == bound["bound"])
+                    .expect("the bound node is emitted");
+                let maximum = population_node["body"]["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|member| member["name"] == "max")
+                    .expect("bounded population has a max member")["value"]["value"]
+                    .clone();
+                (bound["model"].clone(), bound["population"].clone(), maximum)
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         bounds(&baseline.wire),
         bounds(&lowered.wire),
-        "an anchor-only census population must not become an evaluator bound"
+        "adding an anchor-only census population must not widen evaluator bounds"
     );
-    let bound_rows = bounds(&lowered.wire);
-    let [bound_row] = bound_rows.as_array().unwrap().as_slice() else {
-        panic!("one state-constraint evaluator-bound row");
-    };
-    let mut bound_populations: Vec<_> = bound_row["bounds"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|bound| bound["population"].as_str().unwrap())
-        .collect();
-    bound_populations.sort_unstable();
     assert_eq!(
-        bound_populations,
-        ["ix://acme/orders/orders", "ix://acme/orders/people"]
+        bounds(&lowered.wire),
+        vec![(
+            json!("acme/orders"),
+            json!("ix://acme/orders/people"),
+            json!("2")
+        )]
     );
 
     let [census_row] = lowered.wire["checked_term_data"]["clause_population_domains"]
