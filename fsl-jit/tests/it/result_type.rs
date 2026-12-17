@@ -67,7 +67,7 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
         "record Pair { x: Integer; }\n\
          function integer_result using v(n: Int[0, 10]): Integer pure decreases(n) { if n = 0 then 1 else integer_result(n - 1) }\n\
          function bounded_result using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { if n = 0 then n else bounded_result(n - 1) }\n\
-         function bounded_non_tail using v(n: Int[0, 10]): Int[0, 10] pure decreases(n) { if n = 0 then n else bounded_non_tail(n - 1) + 0 }\n\
+         function bounded_non_tail using v(n: Int[0, 10], z: Int[0, 0]): Int[0, 10] pure decreases(n) { if n = 0 then n else bounded_non_tail(n - 1, z) + z }\n\
          function bounded_caller using v(n: Int[0, 10]): Integer pure { bounded_result(n) + 1 }\n\
          function boolean_even using v(n: Int[0, 10]): Boolean pure decreases(n) { if n = 0 then true else boolean_odd(n - 1) }\n\
          function boolean_odd using v(n: Int[0, 10]): Boolean pure decreases(n) { if n = 0 then false else boolean_even(n - 1) }\n\
@@ -94,7 +94,11 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
             "{function} is supported"
         );
         for depth in [0, 3, 9] {
-            let arguments = [int(depth)];
+            let arguments = if function == "bounded_non_tail" {
+                vec![int(depth), int(0)]
+            } else {
+                vec![int(depth)]
+            };
             let expected = interpreted(&package, function, &arguments, UNLIMITED);
             let actual = jitted(&prepared, function, &arguments, UNLIMITED);
             assert_eq!(actual.result, expected.result, "{function}({depth})");
