@@ -151,7 +151,8 @@ mod tests {
             assert!(matches!(
                 refusal,
                 fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { .. } | OutputAdmissionFailure::Work { .. }
+                    OutputAdmissionFailure::OutputBytes { .. }
+                        | OutputAdmissionFailure::Work { .. }
                 )
             ));
             let refusal = OutcomeItemError::CauseProjection(refusal);
@@ -2316,6 +2317,7 @@ mod tests {
                 candidate: BackendId::new("test-a"),
                 modes: vec![Mode::Bounded],
                 bound: Some(Box::new(bound)),
+                operation_contract_bound: None,
             }
         );
     }
@@ -2359,6 +2361,7 @@ mod tests {
                 candidate: BackendId::new("test-a"),
                 modes: vec![Mode::Bounded],
                 bound: None,
+                operation_contract_bound: None,
             }
         );
 
