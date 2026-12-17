@@ -159,7 +159,7 @@ fn rover_state_graph_queries_have_classified_results() {
         include_str!("../fixtures/qsl-4857/rover/start-driving.json"),
     )
     .unwrap();
-    let request = json!({
+    let mut request = json!({
         "format": "native-analyze/1",
         "request": {
             "models": [{
@@ -211,6 +211,25 @@ fn rover_state_graph_queries_have_classified_results() {
             assert!(cause.is_some(), "failed item has a cause: {item}");
         }
     }
+
+    request["request"]["items"] = json!([{"claim": "OneRouteToFailsafe"}]);
+    std::fs::write(directory.path().join("request.json"), request.to_string()).unwrap();
+    let unique_path_output = analyze_file(&directory.path().join("request.json"));
+    assert_eq!(
+        unique_path_output.status.code(),
+        Some(10),
+        "Rover's unique-path query must retain its expected violation rather than an internal failure; stdout: {}\nstderr: {}",
+        String::from_utf8_lossy(&unique_path_output.stdout),
+        String::from_utf8_lossy(&unique_path_output.stderr)
+    );
+    let unique_path_value: serde_json::Value =
+        serde_json::from_slice(&unique_path_output.stdout).unwrap();
+    assert_ne!(
+        unique_path_value["items"][0]["record"]["result"],
+        serde_json::Value::Null,
+        "unique-path result is present: {}",
+        unique_path_value["items"][0]
+    );
 }
 
 #[test]
