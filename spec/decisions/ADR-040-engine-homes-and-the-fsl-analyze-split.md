@@ -119,6 +119,8 @@ separated):
 | Certificate checker and replay | `fsl-replay-certificate-check` (ADR-039 rank 2) | Every file FR-1051 classes as checker code, including the replay checkers in `model_check`, `refinement` and `contract_check` (D-4). |
 | Settlement map | `fsl-replay-settle` (ADR-039 rank 4) | Every map from an engine outcome to an FSpec FR-331 terminal record, for every family (ADR-029). |
 
+Settlement may know the crate that issues a completion, for the completion type only; the two authorized exceptions are `fsl-replay-settle` to `fsl-engine-protocol` and `fsl-engine-arms`, whose algorithms settlement does not call.
+
 A producer and an independent checker share no decision code (ADR-026 CF-6,
 ADR-028 CE-7, FR-1051). The kernel crate is producer code: a checker never
 names it, and the checker keeps its own SCC and graph code.
