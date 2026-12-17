@@ -133,6 +133,8 @@ pub(crate) struct StateClauseInput<'a> {
     pub(crate) population_types: &'a [EffectiveId],
     /// Populations of the clause and its operation frame, before FR-825 ordering.
     pub(crate) claims: &'a [super::super::state_clause::ClauseClaim],
+    /// Complete state-constraint census, separate from evaluator bounds.
+    pub(crate) census_populations: Option<&'a [PopulationDomain]>,
     /// The accepted `ClauseBinding.execution_point` (FSpec FR-341/FR-342,
     /// FR-105-AC-12), or `None` for a clause with no accepted point. It
     /// enters the `state_clause` member and, for an operation clause, the
@@ -289,7 +291,9 @@ impl Lowering<'_> {
         "FR-105-AC-20",
         "FR-105-AC-21",
         "FSpec-FR-610-AC-5",
-        "FSpec-FR-804-AC-9"
+        "FSpec-FR-804-AC-9",
+        "FSpec-FR-322-AC-682",
+        "FSpec-FR-322-AC-683"
     )]
     pub(crate) fn state_clause(
         &mut self,
@@ -430,6 +434,7 @@ impl Lowering<'_> {
                     .claims
                     .iter()
                     .flat_map(|claim| claim.populations.iter().cloned()),
+                clause.census_populations.map(|domains| domains.to_vec()),
             )?;
         }
         let mut population_objects = Vec::with_capacity(clause.population_types.len());
