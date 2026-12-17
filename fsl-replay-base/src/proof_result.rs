@@ -1547,18 +1547,40 @@ pub struct StatedMemoryBound {
 /// The checked source locus at which a linked evaluator stopped (FSpec
 /// FR-331). The outer `locus` member distinguishes it from other FR-331
 /// evaluation locations.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct LinkedEvaluationWhere {
     /// The checked-package node and occurrence.
     pub locus: crate::contract_check::vocabulary::DocumentLocus,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct LinkedEvaluationWhereWire {
+    locus: crate::contract_check::vocabulary::DocumentLocus,
+}
+
+impl<'de> Deserialize<'de> for LinkedEvaluationWhere {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let where_ = LinkedEvaluationWhereWire::deserialize(decoder)?;
+        if filament_contract_model::CheckedOccurrenceRole::from_wire(&where_.locus.occurrence.role)
+            .is_none()
+        {
+            return Err(D::Error::custom("invalid FR-331 linked evaluation locus"));
+        }
+        Ok(Self {
+            locus: where_.locus,
+        })
+    }
+}
+
 /// The closed FR-331 payload for a linked evaluation stop. This represents a
 /// reached evaluator stop; process cancellation and stage limits use their
 /// own terminal causes.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "kebab-case")]
 pub enum LinkedEvaluationStop {
     /// A value-evaluation accounting meter reached its configured limit.
     Accounting {
@@ -1608,16 +1630,167 @@ pub enum LinkedEvaluationStop {
 }
 
 /// An FR-272 diagnostic retained by a linked evaluator stop.
-#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct LinkedEvaluationDiagnostic {
-    /// The diagnostic catalog code.
-    pub code: String,
-    /// The diagnostic cause slug.
-    pub cause: String,
-    /// The diagnostic's typed FR-272 payload, when present.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub detail: Option<serde_json::Map<String, serde_json::Value>>,
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct LinkedEvaluationDiagnostic(serde_json::Value);
+
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "kebab-case", deny_unknown_fields)]
+enum LinkedEvaluationStopWire {
+    Accounting {
+        limit: String,
+        value: String,
+        setting: String,
+        consumed: String,
+        next_charge: String,
+        charge_point: String,
+    },
+    LimitReached {
+        limit: String,
+        value: String,
+        setting: String,
+        attempted: String,
+    },
+    Capacity {
+        owner: crate::contract_check::vocabulary::DocumentLocus,
+        required: String,
+        available: String,
+    },
+    Refused {
+        diagnostic: LinkedEvaluationDiagnostic,
+    },
+    Fault {
+        diagnostic: LinkedEvaluationDiagnostic,
+    },
+}
+
+impl<'de> Deserialize<'de> for LinkedEvaluationStop {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let stop = LinkedEvaluationStopWire::deserialize(decoder)?;
+        let invalid = || D::Error::custom("invalid FR-331 linked evaluation stop");
+        match stop {
+            LinkedEvaluationStopWire::Accounting {
+                limit,
+                value,
+                setting,
+                consumed,
+                next_charge,
+                charge_point,
+            } => {
+                let expected_setting = if limit == "live_occurrences" {
+                    "evaluation.live_occurrences".to_owned()
+                } else if matches!(
+                    limit.as_str(),
+                    "integer_bits"
+                        | "decimal_digits"
+                        | "scale_expansion"
+                        | "text_input_bytes"
+                        | "text_scalars"
+                        | "normalized_scalars"
+                        | "unit_edges"
+                        | "value_occurrences"
+                        | "work_units"
+                        | "result_units"
+                        | "projection_bytes"
+                ) {
+                    format!("accounting.{limit}")
+                } else {
+                    return Err(invalid());
+                };
+                let valid_charge_point =
+                    filament_exact::ChargePoint::from_code(&charge_point).is_some();
+                if setting != expected_setting
+                    || !canonical_u64_string(&value)
+                    || !canonical_u64_string(&consumed)
+                    || !canonical_decimal(&next_charge)
+                    || !valid_charge_point
+                {
+                    return Err(invalid());
+                }
+                Ok(Self::Accounting {
+                    limit,
+                    value,
+                    setting,
+                    consumed,
+                    next_charge,
+                    charge_point,
+                })
+            }
+            LinkedEvaluationStopWire::LimitReached {
+                limit,
+                value,
+                setting,
+                attempted,
+            } => {
+                let expected_setting = match limit.as_str() {
+                    "max_candidates" => Some("expansion.max_candidates"),
+                    "retained_bytes" => Some("analysis.retained_bytes"),
+                    _ => None,
+                };
+                if expected_setting != Some(setting.as_str())
+                    || !canonical_u64_string(&value)
+                    || !canonical_decimal(&attempted)
+                {
+                    return Err(invalid());
+                }
+                Ok(Self::LimitReached {
+                    limit,
+                    value,
+                    setting,
+                    attempted,
+                })
+            }
+            LinkedEvaluationStopWire::Capacity {
+                owner,
+                required,
+                available,
+            } => {
+                if !canonical_u64_string(&required)
+                    || !canonical_u64_string(&available)
+                    || filament_contract_model::CheckedOccurrenceRole::from_wire(
+                        &owner.occurrence.role,
+                    )
+                    .is_none()
+                {
+                    return Err(invalid());
+                }
+                Ok(Self::Capacity {
+                    owner,
+                    required,
+                    available,
+                })
+            }
+            LinkedEvaluationStopWire::Refused { diagnostic } => Ok(Self::Refused { diagnostic }),
+            LinkedEvaluationStopWire::Fault { diagnostic } => Ok(Self::Fault { diagnostic }),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for LinkedEvaluationDiagnostic {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        use serde::de::Error;
+
+        let value = serde_json::Value::deserialize(decoder)?;
+        serde_json::from_value::<
+            fsl_foundation::budget::diagnostic::DiagnosticCause<serde_json::Value>,
+        >(value.clone())
+        .map_err(|error| D::Error::custom(error.to_string()))?;
+        Ok(Self(value))
+    }
+}
+
+fn canonical_u64_string(value: &str) -> bool {
+    value
+        .parse::<u64>()
+        .is_ok_and(|parsed| parsed.to_string() == value)
+}
+
+fn canonical_decimal(value: &str) -> bool {
+    matches!(value.as_bytes().first(), Some(b'0'..=b'9'))
+        && value.bytes().all(|byte| byte.is_ascii_digit())
+        && (value == "0" || !value.starts_with('0'))
 }
 
 impl InconclusiveCause {

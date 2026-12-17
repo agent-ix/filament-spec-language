@@ -1414,9 +1414,10 @@ fn read_inconclusive(value: &Value, origin: ProviderParty) -> Result<Inconclusiv
                 const EVALUATION_STOPPED: Table =
                     &[("evaluation-stopped", &["where", "stop"], &[])];
                 let members = typed_object(value, "cause", EVALUATION_STOPPED)?;
-                let where_ = serde_json::from_value(member_of(members, "where", "/cause")?.clone())
-                    .map_err(|_| Defect::invalid("/cause/where".to_owned()))?;
-                let stop = serde_json::from_value(member_of(members, "stop", "/cause")?.clone())
+                let where_ =
+                    serde_json::from_value(member_of(members.0, "where", "/cause")?.clone())
+                        .map_err(|_| Defect::invalid("/cause/where".to_owned()))?;
+                let stop = serde_json::from_value(member_of(members.0, "stop", "/cause")?.clone())
                     .map_err(|_| Defect::invalid("/cause/stop".to_owned()))?;
                 return Ok(InconclusiveCause::EvaluationStopped { where_, stop });
             }
@@ -2683,6 +2684,57 @@ mod linked_evaluation_stopped_tests {
                 ..
             })
         ));
+
+        for (name, stop) in [
+            (
+                "unknown accounting setting",
+                json!({"type":"accounting", "limit":"work_units", "value":"8",
+                    "setting":"accounting.result_units", "consumed":"8", "next_charge":"1",
+                    "charge_point":"ordering.arithmetic"}),
+            ),
+            (
+                "unknown accounting charge point",
+                json!({"type":"accounting", "limit":"work_units", "value":"8",
+                    "setting":"accounting.work_units", "consumed":"8", "next_charge":"1",
+                    "charge_point":"ordering.arithmetics"}),
+            ),
+            (
+                "noncanonical configured limit",
+                json!({"type":"accounting", "limit":"work_units", "value":"08",
+                    "setting":"accounting.work_units", "consumed":"8", "next_charge":"1",
+                    "charge_point":"ordering.arithmetic"}),
+            ),
+            (
+                "noncanonical attempted charge",
+                json!({"type":"accounting", "limit":"work_units", "value":"8",
+                    "setting":"accounting.work_units", "consumed":"8", "next_charge":"01",
+                    "charge_point":"ordering.arithmetic"}),
+            ),
+            (
+                "mismatched diagnostic limit setting",
+                json!({"type":"limit-reached", "limit":"max_candidates", "value":"8",
+                    "setting":"analysis.retained_bytes", "attempted":"9"}),
+            ),
+            (
+                "noncanonical diagnostic attempted total",
+                json!({"type":"limit-reached", "limit":"max_candidates", "value":"8",
+                    "setting":"expansion.max_candidates", "attempted":"09"}),
+            ),
+        ] {
+            let mut malformed = result(&vectors, "linked-kani-evaluation-accounting-stop");
+            malformed["cause"]["stop"] = stop;
+            let refusal =
+                read_result_entry(&malformed, 0, ProviderParty::FirstParty).expect_err(name);
+            assert_eq!(refusal.pointer, "/cause/stop", "{name}");
+            assert_eq!(refusal.cause.as_str(), "invalid-value", "{name}");
+        }
+
+        let mut malformed_diagnostic = result(&vectors, "linked-kani-evaluation-refused");
+        malformed_diagnostic["cause"]["stop"]["diagnostic"]["cause"] = json!("Not-A-Slug");
+        let refusal = read_result_entry(&malformed_diagnostic, 0, ProviderParty::FirstParty)
+            .expect_err("typed FR-272 diagnostic rejects malformed cause spellings");
+        assert_eq!(refusal.pointer, "/cause/stop", "diagnostic shape");
+        assert_eq!(refusal.cause.as_str(), "invalid-value", "diagnostic shape");
     }
 
     #[test]
