@@ -2988,6 +2988,29 @@ fn a_route_owner_in_the_wrong_crate_is_named() {
     assert!(has(&differences, "route rule owner: the data has model-trace:fsl_replay_certificate_check::model_check::replay::settle, FR-1051 does not"));
 }
 
+#[trace("FR-1051-AC-9", "FR-1051-AC-20")]
+#[test]
+fn a_route_owner_must_be_unique() {
+    let requirement = read(REQUIREMENT);
+    let row = requirement
+        .lines()
+        .find(|line| line.trim_start().starts_with("| model-trace |"))
+        .unwrap();
+    let owner = "`fsl_replay_certificate_check::model_check::replay::settle`";
+    for replacement in [
+        String::new(),
+        format!("{owner}, `z_producer::settle`"),
+        format!("{owner}, {owner}"),
+    ] {
+        let changed = requirement.replace(row, &row.replace(owner, &replacement));
+        let differences = spec::differences(&changed, &data::FSL);
+        assert!(has(&differences, "route rule model-trace: expected exactly one owner"));
+    }
+    let duplicate = requirement.replace(row, &format!("{row}\n{row}"));
+    let differences = spec::differences(&duplicate, &data::FSL);
+    assert!(has(&differences, "route rule model-trace: duplicate owner row"));
+}
+
 #[trace("FR-1051-AC-9")]
 #[test]
 fn checked_settlement_entries_match_the_requirement_and_detect_omissions() {

@@ -451,17 +451,25 @@ pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
         .find("| Rule | Canonical owner |")
         .map(|start| parity[start..].split("\n\n").next().unwrap_or_default())
         .unwrap_or_default();
-    let rule_owners: BTreeSet<String> = rows(owner_table)
-        .iter()
-        .filter_map(|row| {
-            let [id, owner, _] = row.as_slice() else {
-                return None;
-            };
-            let names = names(owner);
-            let name = names.iter().next()?;
-            Some(format!("{id}:{name}"))
-        })
-        .collect();
+    let mut rule_owners = BTreeSet::new();
+    let mut seen_rules = BTreeSet::new();
+    for row in rows(owner_table) {
+        let [id, owner, _] = row.as_slice() else {
+            differences.push(format!("malformed route rule row: {row:?}"));
+            continue;
+        };
+        if !seen_rules.insert(*id) {
+            differences.push(format!("route rule {id}: duplicate owner row"));
+        }
+        // Count before deduplication so a repeated path also fails.
+        let path = owner.strip_prefix('`').and_then(|cell| cell.split_once('`'));
+        match path {
+            Some((name, "" | " (B-12)")) if !name.trim().is_empty() => {
+                rule_owners.insert(format!("{id}:{name}"));
+            }
+            _ => differences.push(format!("route rule {id}: expected exactly one owner")),
+        }
+    }
     let recorded: BTreeSet<String> = policy
         .route_rules
         .iter()
