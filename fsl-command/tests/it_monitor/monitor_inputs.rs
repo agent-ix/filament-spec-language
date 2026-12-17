@@ -23,10 +23,12 @@ use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::{ClockConfiguration, TemporalClockSelection};
 use fsl_replay::spine::{
     self, run_package_temporal, CallOutcome, CallRefusal, ClauseDisposition, DependencyInput,
-    OverObject, PackageTemporalRequest, ParseRequest, SpineLimits, StateClauseExecutionPoints,
+    OverObject, ParseRequest, SpineLimits, StateClauseExecutionPoints,
     TemporalIndeterminateReason, TemporalVerdict, TimestampedMissingValuation,
-    TimestampedObservation, TimestampedWindow, TraceInput,
+    TimestampedObservation,
 };
+use fsl_replay_spine::spine::{TimestampedWindow, TraceInput};
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
 use fsl_replay::ItemLabel;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::{AdmissionFailure, DocumentRef, ObservationLimits};

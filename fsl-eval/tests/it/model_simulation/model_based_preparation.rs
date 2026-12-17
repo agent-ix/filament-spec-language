@@ -205,7 +205,7 @@ fn classification_limit(error: ModelBasedTestError) -> fsl_foundation::diagnosti
     let ModelBasedTestError::PackageClause { failure, .. } = error else {
         panic!("the original package clause owns the position limit: {error:?}");
     };
-    let PendingClauseForm::Build(fsl_semantics::check::PackageClauseRefusal::Domains(
+    let PendingClauseForm::Build(fsl_semantics::source::PackageClauseRefusal::Domains(
         fsl_semantics::family::ClassifyFailure::Limit(limit),
     )) = *failure
     else {

@@ -8,9 +8,9 @@ use filament_eval::{
 use filament_exact::{DecimalType, Integer, NodeKey, PathSegment, RoundingMode, ValueType};
 use filament_semantic_value::location::{ExpressionLocation, ExpressionOwner};
 use fsl_replay::{
-    write_clause_run_result, ClauseDisposition, ClauseRunReport, ClauseRunUsage, RunRefusal,
-    SettlementBasis,
+    write_clause_run_result, ClauseDisposition, ClauseRunUsage, RunRefusal, SettlementBasis,
 };
+use fsl_replay_clause::spine::clause::ClauseRunReport;
 
 fn location() -> ExpressionLocation {
     ExpressionLocation::at(

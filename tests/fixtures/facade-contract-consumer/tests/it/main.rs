@@ -664,7 +664,8 @@ mod driver {
     #[test]
     #[trace("TC-1340", "FR-535-AC-1")]
     fn cf_dr_02_01_driver_writer_and_bounded_reader_round_trip() {
-        use fsl_replay::{ClauseDisposition, ClauseRunReport, NativeRunLimits, NativeRunResult};
+        use fsl_replay::{ClauseDisposition, NativeRunLimits, NativeRunResult};
+        use fsl_replay_clause::spine::clause::ClauseRunReport;
         let report = ClauseRunReport {
             binding: None,
             disposition: ClauseDisposition::MissingName {

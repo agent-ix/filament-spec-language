@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
 use crate::support::config_version_spine::{spine, Case};
-use fsl_replay::spine::{run_clause, ClauseRunSelection, ClauseRunSource, ClauseRunStage};
+use fsl_replay::spine::{run_clause, ClauseRunSource, ClauseRunStage};
+use fsl_replay_spine::spine::ClauseRunSelection;
 use ix_trace_rs::trace;
 
-fn custom_post(case: Case, body: &str) -> fsl_replay::ClauseRunReport {
+fn custom_post(case: Case, body: &str) -> fsl_replay_clause::spine::clause::ClauseRunReport {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), case).unwrap();
     let mut request = spine::request(directory.path(), case).unwrap();

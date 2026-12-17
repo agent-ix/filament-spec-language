@@ -280,12 +280,10 @@ fn typed_sample(level: i64) -> fsl_replay::DocumentRef {
 fn typed_timestamped(
     stamped: &[(u64, i64)],
     missing: &[(u64, u64)],
-) -> fsl_replay::spine::ClauseRunSelection {
+) -> fsl_replay_spine::spine::ClauseRunSelection {
     use fsl_foundation::progress::{ProgressAssertion, ProgressClosure, ProgressCompleteness};
-    use fsl_replay::spine::{
-        ClauseRunSelection, TimestampedMissingValuation, TimestampedObservation, TimestampedWindow,
-        TraceInput,
-    };
+    use fsl_replay::spine::{TimestampedMissingValuation, TimestampedObservation};
+    use fsl_replay_spine::spine::{ClauseRunSelection, TimestampedWindow, TraceInput};
     ClauseRunSelection::SampledTemporal {
         name: "T".to_owned(),
         trace: TraceInput::Timestamped {

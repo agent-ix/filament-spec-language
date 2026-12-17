@@ -15,9 +15,10 @@ use filament_contract_model::{
 };
 use filament_exact::{Integer, NodeKey, Rational, ValueType};
 use fsl_semantics::check::{
-    package_clause_operation, package_predicate_node, ModelTimeSource, StateModelAssembly,
+    package_clause_operation, package_predicate_node, StateModelAssembly,
 };
 use fsl_semantics::model::state::StateModel;
+use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::source::{
     package_alternative, package_constraint, package_guard, package_invariant,
     package_parameter_constraint, package_parameter_reset, package_part, package_predicate,

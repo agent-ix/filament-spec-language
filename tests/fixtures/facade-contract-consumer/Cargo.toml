@@ -9,6 +9,7 @@ description = "Compile fixture: an external consumer that checks what the FSL fa
 [dependencies]
 fsl-package = { path = "../../../fsl-package" }
 fsl-replay = { path = "../../../fsl-replay" }
+fsl-replay-clause = { path = "../../../fsl-replay-clause" }
 fsl-analyze = { path = "../../../fsl-analyze" }
 fsl-semantics = { path = "../../../fsl-semantics" }
 fsl-forms = { path = "../../../fsl-forms" }

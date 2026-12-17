@@ -3,7 +3,8 @@
 //! case result. A pure function of the two classes, their stages and the
 //! case's selection kind.
 
-use fsl_replay::spine::{ClauseRunSelection, ClauseRunStage, RefinementClass};
+use fsl_replay::spine::{ClauseRunStage, RefinementClass};
+use fsl_replay_spine::spine::ClauseRunSelection;
 use serde::Serialize;
 
 /// The kind of selection a case makes (FR-109, FR-115).

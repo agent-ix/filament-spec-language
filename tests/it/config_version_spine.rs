@@ -65,7 +65,7 @@ fn expected(case: Case) -> Expected {
 /// FR-108-AC-1: `report.disposition` against `expected(case)` -- stage,
 /// category, truth and exit code, all through the disposition's own typed
 /// accessors (`report.disposition.category().exit_code()`'s "one total match, no `_` arm").
-fn assert_expected(case: Case, report: &fsl_replay::ClauseRunReport) {
+fn assert_expected(case: Case, report: &fsl_replay_clause::spine::clause::ClauseRunReport) {
     let disposition = &report.disposition;
     match expected(case) {
         Expected::Success => {
@@ -197,7 +197,7 @@ fn maybe_disposition_code(disposition: &ClauseDisposition) -> Option<Code> {
     }
 }
 
-fn run_case(directory: &Path, case: Case) -> fsl_replay::ClauseRunReport {
+fn run_case(directory: &Path, case: Case) -> fsl_replay_clause::spine::clause::ClauseRunReport {
     std::fs::create_dir_all(directory).unwrap();
     let request = build(directory, case);
     run_clause(request).expect("a well-formed FR-108 request always reports")
@@ -387,7 +387,7 @@ fn clause_run_command_uses_explicit_current_self_and_anchor() {
         let decoded =
             fsl_command::command::read_clause_run_request(&path.join("request.json")).unwrap();
         let expected_path = parent_order_decision_path(&decoded);
-        let fsl_replay::spine::ClauseRunSelection::ClauseWithPath {
+        let fsl_replay_spine::spine::ClauseRunSelection::ClauseWithPath {
             selection,
             snapshot_path,
         } = &decoded.selection
@@ -846,7 +846,7 @@ fn clause_run_reader_keeps_parameter_beyond_128_levels() {
     std::fs::write(path.join("request.json"), text).unwrap();
     let decoded = fsl_command::command::read_clause_run_request(&path.join("request.json"))
         .expect("deep typed parameter must read without a parser depth cap");
-    let fsl_replay::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
+    let fsl_replay_spine::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
         panic!("expected clause selection");
     };
     let fsl_semantics::model::observation::ClauseSelectionInput::PreCall { parameters, .. } =
@@ -994,7 +994,7 @@ fn clause_run_command_routes_function_and_frame() {
     let path = directory.path().join(Case::Unchanged.id());
     let mut in_process = build(&path, Case::Unchanged);
     let invocation = match &in_process.selection {
-        fsl_replay::spine::ClauseRunSelection::Clause(clause) => match &clause.input {
+        fsl_replay_spine::spine::ClauseRunSelection::Clause(clause) => match &clause.input {
             fsl_semantics::model::observation::ClauseSelectionInput::Invocation { invocation } => {
                 invocation.clone()
             }
@@ -1002,7 +1002,7 @@ fn clause_run_command_routes_function_and_frame() {
         },
         _ => panic!("update fixture selects a clause"),
     };
-    in_process.selection = fsl_replay::spine::ClauseRunSelection::Frame {
+    in_process.selection = fsl_replay_spine::spine::ClauseRunSelection::Frame {
         operation: fsl_replay::spine::OperationName {
             model: filament_exact::Identifier::new("Config").unwrap(),
             object: filament_exact::Identifier::new("ConfigVersion").unwrap(),
@@ -1090,7 +1090,7 @@ fn function_claim_reports_missing_first_parameter_before_population_conflict() {
 
     let mut request = spine::request(&path, Case::Healthy).unwrap();
     let snapshot = match &request.selection {
-        fsl_replay::spine::ClauseRunSelection::Clause(clause) => match &clause.input {
+        fsl_replay_spine::spine::ClauseRunSelection::Clause(clause) => match &clause.input {
             fsl_semantics::model::observation::ClauseSelectionInput::Current {
                 snapshot, ..
             } => snapshot.clone(),
@@ -1099,7 +1099,7 @@ fn function_claim_reports_missing_first_parameter_before_population_conflict() {
         _ => panic!("healthy spine selection is a clause"),
     };
     let population = format!("ix://{}/config_history", spine::PACKAGE_IDENTITY);
-    request.selection = fsl_replay::spine::ClauseRunSelection::Function {
+    request.selection = fsl_replay_spine::spine::ClauseRunSelection::Function {
         name: "needsFlag".to_owned(),
         arguments: vec![
             fsl_replay::spine::ClauseArgument {
@@ -1150,7 +1150,7 @@ fn function_claim_reports_missing_last_parameter_before_population_conflict() {
 
     let mut request = spine::request(&path, Case::Healthy).unwrap();
     let snapshot = match &request.selection {
-        fsl_replay::spine::ClauseRunSelection::Clause(clause) => match &clause.input {
+        fsl_replay_spine::spine::ClauseRunSelection::Clause(clause) => match &clause.input {
             fsl_semantics::model::observation::ClauseSelectionInput::Current {
                 snapshot, ..
             } => snapshot.clone(),
@@ -1159,7 +1159,7 @@ fn function_claim_reports_missing_last_parameter_before_population_conflict() {
         _ => panic!("healthy spine selection is a clause"),
     };
     let population = format!("ix://{}/config_history", spine::PACKAGE_IDENTITY);
-    request.selection = fsl_replay::spine::ClauseRunSelection::Function {
+    request.selection = fsl_replay_spine::spine::ClauseRunSelection::Function {
         name: "needsFlagLast".to_owned(),
         arguments: vec![
             fsl_replay::spine::ClauseArgument {
@@ -1214,7 +1214,7 @@ fn clause_run_reader_distinguishes_pre_and_invocation_roles() {
     );
     let decoded =
         fsl_command::command::read_clause_run_request(&path.join("request.json")).unwrap();
-    let fsl_replay::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
+    let fsl_replay_spine::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
         panic!("expected a clause selection");
     };
     assert!(matches!(
@@ -1230,7 +1230,7 @@ fn clause_run_reader_distinguishes_pre_and_invocation_roles() {
     run_clause_file(&path, &request);
     let decoded =
         fsl_command::command::read_clause_run_request(&path.join("request.json")).unwrap();
-    let fsl_replay::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
+    let fsl_replay_spine::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
         panic!("expected a clause selection");
     };
     let fsl_semantics::model::observation::ClauseSelectionInput::PreCall {

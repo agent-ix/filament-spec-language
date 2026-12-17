@@ -23,8 +23,9 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use filament_semantic_value::selection::DefinitionRef;
 use fsl_semantics::check::{
     package_probabilistic_predicate, package_temporal_formula, PackageFormulaNode,
-    PackageProbabilityClaimBody, PackageProbabilityClaimForm, TimedConstruct,
+    PackageProbabilityClaimBody, TimedConstruct,
 };
+use fsl_semantics::source::PackageProbabilityClaimForm;
 use std::collections::BTreeMap;
 
 use crate::bare_slot::BareSelectionFailure;

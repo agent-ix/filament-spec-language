@@ -286,7 +286,7 @@ pub enum PackageRunError {
         /// The selected clause node.
         node: CheckedNodeId,
         /// The builder's original refusal, including any reached limit.
-        refusal: Box<fsl_semantics::check::PackageClauseRefusal>,
+        refusal: Box<fsl_semantics::source::PackageClauseRefusal>,
     },
     /// A composition the default items select (FR-1044) could not be read
     /// from its admitted facts: the original projection refusal, a denied

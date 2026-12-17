@@ -176,7 +176,7 @@ fn finite_replay_refutation_report(
 #[implements("FR-941-AC-4", "FR-850-AC-2")]
 fn package_clause_failure(error: fsl_eval::simulation::model::PendingClauseForm) -> EngineReport {
     use fsl_eval::simulation::model::PendingClauseForm;
-    use fsl_semantics::check::PackageClauseRefusal;
+    use fsl_semantics::source::PackageClauseRefusal;
     match error {
         PendingClauseForm::Use(error) => EngineReport::Refused(Refusal::ReferenceOutput(Box::new(
             fsl_replay::ReferenceOutputError::UseForm(Box::new(error)),

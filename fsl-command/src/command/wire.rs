@@ -451,7 +451,7 @@ fn from_object_opt<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>
 #[serde(deny_unknown_fields)]
 pub(super) struct ClauseRun {
     #[serde(deserialize_with = "from_object")]
-    pub selection: fsl_replay::spine::ClauseRunSelectionWire,
+    pub selection: fsl_replay_spine::spine::ClauseRunSelectionWire,
     #[serde(deserialize_with = "from_object")]
     pub observations: std::collections::BTreeMap<String, String>,
     /// FR-312: optional clause-run accounting limits, using FR-100's closed

@@ -10,9 +10,10 @@ use fsl_eval::simulation::{StateKey, TransitionSystem};
 use fsl_foundation::SourceIdentity;
 use fsl_replay::spine::{
     read_native_run_result, run_clause, write_clause_run_result, write_clause_run_result_for,
-    ClauseDisposition, ClauseRunRequest, ClauseRunSelection, NativeRunResult, OverObject,
-    TemporalRecord, TemporalUndefinedCause, TemporalVerdict, TraceInput,
+    ClauseDisposition, ClauseRunRequest, NativeRunResult, OverObject,
+    TemporalRecord, TemporalUndefinedCause, TemporalVerdict,
 };
+use fsl_replay_spine::spine::{ClauseRunSelection, TraceInput};
 use fsl_replay::{ClauseRunCounterexample, CounterexampleKind, ModelStep, UndefinedLocus};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use ix_trace_rs::trace;
@@ -846,7 +847,7 @@ fn package_result(fixture: &Fixture) -> Value {
         panic!("a temporal selection")
     };
     let report =
-        fsl_replay::spine::run_package_temporal(&fsl_replay::spine::PackageTemporalRequest {
+        fsl_replay::spine::run_package_temporal(&fsl_replay_clause::spine::clause::PackageTemporalRequest {
             bounds: Default::default(),
             package: checked.package(),
             packages: &request.packages,

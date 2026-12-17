@@ -17,7 +17,7 @@ use ix_trace_rs::implements;
 
 #[implements("FR-850-AC-18")]
 pub(crate) fn from_checked_time_source(
-    source: &fsl_semantics::check::ModelTimeSource,
+    source: &fsl_semantics::source::ModelTimeSource,
     source_id: CheckedNodeId,
     root_id: CheckedNodeId,
     owner: CheckedNodeOwner,

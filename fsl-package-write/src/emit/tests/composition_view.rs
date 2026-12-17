@@ -999,7 +999,7 @@ fn fair_clause_readback_preserves_constraints_and_key_fairness() {
     assert!(
         matches!(
             fsl_semantics::source::package_run_clause(bounded, world.types(), 1_000_000),
-            Err(fsl_semantics::check::PackageClauseRefusal::Profile(
+            Err(fsl_semantics::source::PackageClauseRefusal::Profile(
                 filament_checked::model::temporal::TemporalProfile::EventPositionFalseExtension
             ))
         ),

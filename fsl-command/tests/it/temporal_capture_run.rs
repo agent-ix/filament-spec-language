@@ -462,7 +462,7 @@ fn guarded_routes(level: i64, stopped: bool) -> Vec<Value> {
         },
         &Default::default(),
         &Default::default(),
-        &fsl_replay::spine::TraceInput::Lasso {
+        &fsl_replay_spine::spine::TraceInput::Lasso {
             prefix: vec![],
             repeat: vec![fsl_replay::spine::sample_position(
                 &sample(level, stopped)["sample"].to_string(),
@@ -479,7 +479,7 @@ fn package_run(
     unit: &fsl_replay::spine::ParseRequest<'_>,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     snapshots: &fsl_semantics::model::observation::DocumentProvision,
-    trace: &fsl_replay::spine::TraceInput,
+    trace: &fsl_replay_spine::spine::TraceInput,
     over: Option<&fsl_replay::spine::OverObject>,
     name: &str,
 ) -> Value {
@@ -504,7 +504,7 @@ fn package_run(
     )
     .unwrap()
     .into_value();
-    let report = spine::run_package_temporal(&spine::PackageTemporalRequest {
+    let report = spine::run_package_temporal(&fsl_replay_clause::spine::clause::PackageTemporalRequest {
         bounds: Default::default(),
         package: checked.package(),
         packages,
@@ -691,7 +691,7 @@ fn the_canonical_false_guard_capture_example_is_inactive() {
         },
         &packages,
         &snapshots,
-        &fsl_replay::spine::TraceInput::Lasso {
+        &fsl_replay_spine::spine::TraceInput::Lasso {
             prefix: vec![],
             repeat: vec![label],
         },

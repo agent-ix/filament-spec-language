@@ -76,6 +76,12 @@ use crate::error::{Code, Error, Result};
 use crate::typestate_scan::{shipped_files, S3_CONSTRUCTOR, S3_ENTRY_NAMES};
 use crate::walk::has_cfg_test;
 
+#[path = "checked_input_dispositions.rs"]
+mod checked_input_dispositions;
+use checked_input_dispositions::disposition;
+#[cfg(test)]
+use checked_input_dispositions::FINDING_DISPOSITIONS;
+
 /// The pre-check crates (ADR-011 layers I3, 1 and 2): source directory and
 /// the crate name as a path spells it.
 const PRE_CHECK_CRATES: [(&str, &str); 3] = [
@@ -1281,21 +1287,33 @@ pub fn run(root: &Path) -> Result<String> {
             error
         }
     })?;
-    if findings.is_empty() {
-        return Ok(
-            "checked-input: no stage entry takes, and no stage crate rebuilds, a pre-check \
-             representation.\n"
-                .to_owned(),
-        );
+    let mut output = String::new();
+    let mut undisposed = Vec::new();
+    let mut dispositions = 0;
+    for finding in findings {
+        if let Some(reason) = disposition(&finding) {
+            dispositions += 1;
+            output.push_str(&format!(
+                "checked-input: allowed {} `{}` naming `{}`: {reason}\n",
+                finding.rule, finding.function, finding.named
+            ));
+        } else {
+            undisposed.push(finding);
+        }
     }
-    Err(Error::new(
-        Code::CheckedInput,
-        findings
+    if undisposed.is_empty() {
+        output.push_str(&format!(
+            "checked-input: {dispositions} findings have exact name-and-reason dispositions; no undisposed stage entry takes or rebuilds a pre-check representation.\n"
+        ));
+        Ok(output)
+    } else {
+        output.push_str(&undisposed
             .iter()
             .map(ToString::to_string)
             .collect::<Vec<_>>()
-            .join("\n"),
-    ))
+            .join("\n"));
+        Err(Error::new(Code::CheckedInput, output))
+    }
 }
 
 #[cfg(test)]
@@ -1365,6 +1383,62 @@ mod tests {
         })
     }
 
+    #[test]
+    #[trace("FR-270-AC-4")]
+    fn only_exact_named_checked_input_findings_are_disposed() {
+        let listed = finding(
+            "fsl-replay-settle/src/model_check/graph_settle.rs",
+            129,
+            Rule::Reconstruction,
+            "settle_timed_graph_completion",
+            "PackageDeclarations::check",
+        );
+        assert_eq!(
+            disposition(&listed),
+            Some("settlement independently rechecks the timed graph model")
+        );
+
+        let different_function = finding(
+            "fsl-replay-settle/src/model_check/graph_settle.rs",
+            129,
+            Rule::Reconstruction,
+            "settle_other_route",
+            "PackageDeclarations::check",
+        );
+        assert_eq!(disposition(&different_function), None);
+
+        let different_file = finding(
+            "fsl-replay-settle/src/model_check/other.rs",
+            129,
+            Rule::Reconstruction,
+            "settle_timed_graph_completion",
+            "PackageDeclarations::check",
+        );
+        assert_eq!(disposition(&different_file), None);
+
+        let different_name = finding(
+            "fsl-replay-settle/src/model_check/graph_settle.rs",
+            129,
+            Rule::Reconstruction,
+            "settle_timed_graph_completion",
+            "other::PackageDeclarations::check",
+        );
+        assert_eq!(disposition(&different_name), None);
+    }
+
+    #[test]
+    #[trace("FR-270-AC-4")]
+    fn every_checked_input_baseline_finding_has_an_explicit_disposition() {
+        let findings = scan(&workspace_root()).expect("workspace scan runs");
+        assert_eq!(findings.len(), FINDING_DISPOSITIONS.len());
+        for finding in findings {
+            assert!(
+                disposition(&finding).is_some(),
+                "undisposed checked-input finding: {finding}"
+            );
+        }
+    }
+
     fn scan_planted(plants: &[(&str, &str)]) -> Vec<Finding> {
         let baseline = baseline_findings();
         scan(planted_copy(plants).path())
@@ -1380,6 +1454,7 @@ mod tests {
             })
             .collect()
     }
+
 
     fn finding(file: &str, line: usize, rule: Rule, function: &str, named: &str) -> Finding {
         Finding {

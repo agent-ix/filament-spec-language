@@ -1138,9 +1138,9 @@ fn package_disposition(node: &VerificationPlanNode, request_index: RequestIndex,
                     .map_or(Category::InternalFailure, |code| code.category()),
                 PackageRunError::Input(PendingPackageForm::Preparation(original)) => original.catalog().0.category(),
                 PackageRunError::ClauseBuild { refusal, .. } => match refusal.as_ref() {
-                    fsl_semantics::check::PackageClauseRefusal::Profile(_) => Category::Unsupported,
-                    fsl_semantics::check::PackageClauseRefusal::Horizon(_)
-                    | fsl_semantics::check::PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(_)) => Category::Incomplete,
+                    fsl_semantics::source::PackageClauseRefusal::Profile(_) => Category::Unsupported,
+                    fsl_semantics::source::PackageClauseRefusal::Horizon(_)
+                    | fsl_semantics::source::PackageClauseRefusal::Domains(fsl_semantics::family::ClassifyFailure::Limit(_)) => Category::Incomplete,
                     _ => Category::InternalFailure,
                 },
                 PackageRunError::Pending(_) | PackageRunError::Input(PendingPackageForm::Form { .. }) => Category::Unsupported,

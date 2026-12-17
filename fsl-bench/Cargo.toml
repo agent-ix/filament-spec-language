@@ -10,10 +10,10 @@ description = "The committed performance benchmarks (parser, checker, CST identi
 # A benchmark-only crate: no workspace crate depends on it in `[dependencies]`.
 # `fsl-replay`'s tests name it, as a dev-dependency, for the `unit` and `near_miss`
 # generators, and the root integration tests for the `deep_input` generator. It
-# reaches the layer crates through their public API only, so an internal rewrite
-# behind that API needs no bench change; a change to the API itself does (for
-# example a change to `intake::admit`'s return type). Every model-intake call goes
-# through `src/model.rs` so such a change is one edit there.
+# uses the public replay spine and clause APIs directly for layer-owned types
+# and operations, so changes to those boundaries can require bench updates.
+# Every model-intake call goes through `src/model.rs` so an intake change is one
+# edit there.
 [dependencies]
 fsl-cst = { path = "../fsl-cst" }
 fsl-foundation = { path = "../fsl-foundation" }
@@ -24,6 +24,8 @@ fsl-package-base = { path = "../fsl-package-base" }
 fsl-eval = { path = "../fsl-eval" }
 # `deep_input`: the S1-to-S4 spine compile the deep-input fuzz target drives.
 fsl-replay = { path = "../fsl-replay" }
+fsl-replay-clause = { workspace = true }
+fsl-replay-spine = { workspace = true }
 # The model-check, state-graph, statistical and protocol axes (`src/mc.rs`).
 fsl-analyze = { path = "../fsl-analyze" }
 # The engine-probe counters are owned by the explicit engine (`engine-probe`).

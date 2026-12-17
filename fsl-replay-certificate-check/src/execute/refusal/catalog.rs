@@ -107,7 +107,7 @@ fn native_clause_catalog(
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_eval::simulation::model::PendingClauseForm as Pending;
     use fsl_package_read::BareClauseFormRefusal as Form;
-    use fsl_semantics::check::PackageClauseRefusal as Build;
+    use fsl_semantics::source::PackageClauseRefusal as Build;
     match original {
         Pending::Use(Form::Use(error)) => error.catalog_code(),
         Pending::Use(Form::Native(error)) => {

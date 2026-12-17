@@ -18,12 +18,12 @@ use super::timed_regions::PlanZones;
 type Stop = PlanRegionFailure;
 
 #[derive(Debug)]
-pub(super) enum Bound {
+pub(super) enum PlanClockBound {
     Finite { value: Integer, strict: bool },
     Infinite,
 }
 
-impl Bound {
+impl PlanClockBound {
     pub(super) fn closed(value: Integer) -> Self {
         Self::Finite {
             value,
@@ -84,7 +84,7 @@ impl Bound {
 #[derive(Debug)]
 pub(super) struct Matrix {
     size: usize,
-    bounds: Vec<Bound>,
+    bounds: Vec<PlanClockBound>,
     empty: bool,
 }
 
@@ -107,11 +107,11 @@ impl Matrix {
         let entries = size.checked_mul(size).ok_or_else(invalid)?;
         owner.reserve(&mut bounds, entries)?;
         owner.visit_units(entries)?;
-        bounds.resize_with(entries, || Bound::Infinite);
+        bounds.resize_with(entries, || PlanClockBound::Infinite);
         for index in 0..size {
             owner.visit_units(2)?;
-            bounds[index] = Bound::closed(Integer::zero());
-            bounds[index * size + index] = Bound::closed(Integer::zero());
+            bounds[index] = PlanClockBound::closed(Integer::zero());
+            bounds[index * size + index] = PlanClockBound::closed(Integer::zero());
         }
         Ok(Self {
             size,
@@ -128,7 +128,7 @@ impl Matrix {
         self.empty
     }
 
-    pub(super) fn bound(&self, row: usize, column: usize) -> Result<&Bound, Stop> {
+    pub(super) fn bound(&self, row: usize, column: usize) -> Result<&PlanClockBound, Stop> {
         if row >= self.size || column >= self.size {
             return Err(invalid());
         }
@@ -168,8 +168,8 @@ impl Matrix {
         for left in 0..size {
             for right in 0..size {
                 bounds.push(match owner.witness_bound(zone, left, right, false)? {
-                    Some((value, strict)) => Bound::Finite { value, strict },
-                    None => Bound::Infinite,
+                    Some((value, strict)) => PlanClockBound::Finite { value, strict },
+                    None => PlanClockBound::Infinite,
                 });
             }
         }
@@ -183,7 +183,7 @@ impl Matrix {
     pub(super) fn elapse(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
         for index in 1..self.size {
             owner.visit_units(1)?;
-            self.bounds[index * self.size] = Bound::Infinite;
+            self.bounds[index * self.size] = PlanClockBound::Infinite;
         }
         Ok(())
     }
@@ -193,7 +193,7 @@ impl Matrix {
         owner: &PlanZones<'_, '_>,
         row: usize,
         column: usize,
-        bound: &Bound,
+        bound: &PlanClockBound,
     ) -> Result<(), Stop> {
         match self.classify(owner, row, column, bound)? {
             Restriction::Implied => Ok(()),
@@ -210,7 +210,7 @@ impl Matrix {
         owner: &mut PlanZones<'_, '_>,
         row: usize,
         column: usize,
-        bound: &Bound,
+        bound: &PlanClockBound,
     ) -> Result<Option<Self>, Stop> {
         match self.classify(owner, row, column, bound)? {
             Restriction::Impossible => Ok(None),
@@ -228,7 +228,7 @@ impl Matrix {
         owner: &PlanZones<'_, '_>,
         row: usize,
         column: usize,
-        bound: &Bound,
+        bound: &PlanClockBound,
     ) -> Result<Restriction, Stop> {
         if self.empty {
             return Ok(Restriction::Impossible);
@@ -238,7 +238,7 @@ impl Matrix {
         }
         let reverse = self.bound(column, row)?;
         let cycle = bound.plus(owner, reverse)?;
-        if cycle.order(owner, &Bound::closed(Integer::zero()))?.is_lt() {
+        if cycle.order(owner, &PlanClockBound::closed(Integer::zero()))?.is_lt() {
             return Ok(Restriction::Impossible);
         }
         Ok(Restriction::Tightens)
@@ -249,7 +249,7 @@ impl Matrix {
         owner: &PlanZones<'_, '_>,
         row: usize,
         column: usize,
-        bound: &Bound,
+        bound: &PlanClockBound,
     ) -> Result<(), Stop> {
         self.bounds[row * self.size + column] = bound.owned(owner)?;
         for endpoint in [row, column] {
@@ -270,7 +270,7 @@ impl Matrix {
     pub(super) fn double(&mut self, owner: &PlanZones<'_, '_>) -> Result<(), Stop> {
         for bound in &mut self.bounds {
             owner.visit_units(1)?;
-            if let Bound::Finite { value, .. } = bound {
+            if let PlanClockBound::Finite { value, .. } = bound {
                 *value = owner.sum(value, value)?;
             }
         }
@@ -335,8 +335,8 @@ impl PlanZones<'_, '_> {
                 self.visit()?;
                 let bound = zone.bound(left, right)?.owned(self)?;
                 cell.push(match bound {
-                    Bound::Finite { value, strict } => Some((value, strict)),
-                    Bound::Infinite => None,
+                    PlanClockBound::Finite { value, strict } => Some((value, strict)),
+                    PlanClockBound::Infinite => None,
                 });
             }
         }
@@ -380,7 +380,7 @@ impl PlanZones<'_, '_> {
         let value = if open {
             let grid = self.sum(&low, &Integer::one())?;
             let high = match zone.bound(later, earlier)? {
-                Bound::Finite { value, .. } if self.order(value, &grid)?.is_lt() => value,
+                PlanClockBound::Finite { value, .. } if self.order(value, &grid)?.is_lt() => value,
                 _ => &grid,
             };
             let sum = self.sum(&low, high)?;
@@ -398,8 +398,8 @@ impl PlanZones<'_, '_> {
         };
         let negative = self.difference(&Integer::zero(), &value)?;
         let exact = self.ratio(&value, scale)?;
-        zone.narrow(self, later, earlier, &Bound::closed(value))?;
-        zone.narrow(self, earlier, later, &Bound::closed(negative))?;
+        zone.narrow(self, later, earlier, &PlanClockBound::closed(value))?;
+        zone.narrow(self, earlier, later, &PlanClockBound::closed(negative))?;
         if zone.is_empty() {
             return Err(invalid());
         }
@@ -413,10 +413,10 @@ impl PlanZones<'_, '_> {
         later: usize,
     ) -> Result<(Integer, bool), PlanRegionFailure> {
         match zone.bound(earlier, later)? {
-            Bound::Finite { value, strict } => {
+            PlanClockBound::Finite { value, strict } => {
                 Ok((self.difference(&Integer::zero(), value)?, *strict))
             }
-            Bound::Infinite => Err(invalid()),
+            PlanClockBound::Infinite => Err(invalid()),
         }
     }
     pub(super) fn intersect_dense(
@@ -435,6 +435,6 @@ impl PlanZones<'_, '_> {
         } else {
             (left, right, value)
         };
-        zone.restricted(self, left, right, &Bound::Finite { value, strict })
+        zone.restricted(self, left, right, &PlanClockBound::Finite { value, strict })
     }
 }

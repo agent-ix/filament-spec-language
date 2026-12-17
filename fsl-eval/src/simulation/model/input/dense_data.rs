@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use filament_contract_model::NativeJoinBudget;
 use filament_exact::{Cancel, UnitId};
 use fsl_package_read::{BareSelectionFailure, BareStateObjectFailure, BareWorld};
-use fsl_semantics::check::ModelTimeSource;
+use fsl_semantics::source::ModelTimeSource;
 use fsl_semantics::model::state::StateModel;
 use ix_trace_rs::implements;
 

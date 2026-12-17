@@ -200,7 +200,7 @@ pub(super) fn run_bytes(
             serde_json::from_value::<super::wire::Call>(decoded)
                 .map_err(|error| refused("selections", error.to_string()))?;
         } else if kind != "value_invariants" {
-            serde_json::from_value::<fsl_replay::spine::ClauseRunSelectionWire>(
+            serde_json::from_value::<fsl_replay_spine::spine::ClauseRunSelectionWire>(
                 json!({kind: decoded}),
             )
             .map_err(|error| refused("selections", error.to_string()))?;
@@ -457,7 +457,7 @@ pub(super) fn run_bytes(
                     if let (Some(parameter), Some(object)) =
                         (population_parameters.get(&index), object.as_ref())
                     {
-                        let fsl_replay::spine::ClauseRunSelection::CanonicalFunction {
+                        let fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction {
                             arguments,
                             ..
                         } = &mut request.selection

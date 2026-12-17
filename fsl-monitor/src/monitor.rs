@@ -17,14 +17,17 @@ use fsl_foundation::source::Source;
 use fsl_foundation::{Setting, SourceIdentity};
 use fsl_package::{CheckedPackage, TemporalClockSelection};
 use fsl_replay::spine::{
-    authenticate_emission, authenticate_package_trace, run_package_temporal,
+    authenticate_emission, authenticate_package_trace,
     run_package_trace_subject, AuthenticationFailure, CarriedClauseLimits, ClauseDisposition,
-    ClauseRunStage, OverObject, PackageAuthentication, PackageTemporalRequest,
+    ClauseRunStage, OverObject, PackageAuthentication,
     PackageTraceSubjectRequest, PackagesStage, ProgressRefusal, RunRefusal, SpineLimits,
     TemporalBounds, TemporalIndeterminateReason, TemporalTraceRefusal, TemporalUndefinedCause,
-    TemporalVerdict, TraceInput, TraceRefusal,
+    TemporalVerdict, TraceRefusal,
 };
-use fsl_replay::ClauseRunReport;
+use fsl_replay_spine::spine::TraceInput;
+use fsl_replay_clause::spine::clause::PackageTemporalRequest;
+use fsl_replay_clause::spine::clause::run_package_temporal;
+use fsl_replay_clause::spine::clause::ClauseRunReport;
 use fsl_replay::{
     ClauseRunNotAnItem, Operation, OutcomeDiagnostic, OutcomeDocument, OutcomeItem, OutcomeStage,
 };

@@ -16,9 +16,13 @@ use fsl_foundation::source::provenance::SourceRegion;
 use fsl_foundation::{Source, SourceIdentity};
 use fsl_package::ClockConfiguration;
 use fsl_replay::spine::{
-    self, ClauseDisposition, DependencyInput, ParseRequest, SpineLimits,
-    StateClauseExecutionPoints, TemporalVerdict, TraceInput,
+    ClauseDisposition, DependencyInput, ParseRequest, SpineLimits, StateClauseExecutionPoints,
+    TemporalVerdict,
 };
+use fsl_replay_clause::spine::clause::{
+    render_clause_atom, run_package_temporal, PackageTemporalRequest, RenderedClauseAtom,
+};
+use fsl_replay_spine::spine::{self, TimestampedWindow, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::observation::ObservationLimits;
 use ix_trace_rs::trace;
@@ -89,7 +93,7 @@ fn compile(documents: &ModelDocuments, text: &str, clock: ClockConfiguration) ->
         declaration.span(),
         clock,
     )];
-    let unit = spine::check(
+    let unit = spine::check::<fsl_package::UseEmissionBudget>(
         fsl_replay::spine::CheckSubject {
             parsed: &parsed,
             execution_points: Some(&StateClauseExecutionPoints::new()),
@@ -129,7 +133,7 @@ fn authored_uses(
     compiled: &Compiled,
     expected_uses: usize,
     spellings: &[&str],
-) -> Vec<(usize, spine::RenderedClauseAtom)> {
+) -> Vec<(usize, RenderedClauseAtom)> {
     let graph = compiled.unit.package().checker_record();
     let (node, facts) = graph
         .checked()
@@ -164,7 +168,7 @@ fn authored_uses(
                 expected
                     .insert(
                         (start, end),
-                        spine::RenderedClauseAtom {
+                        RenderedClauseAtom {
                             name: (*spelling).to_owned(),
                             region,
                         }
@@ -211,10 +215,10 @@ fn authored_uses(
     uses
 }
 
-fn assert_rendered_uses(compiled: &Compiled, uses: &[(usize, spine::RenderedClauseAtom)]) {
+fn assert_rendered_uses(compiled: &Compiled, uses: &[(usize, RenderedClauseAtom)]) {
     for (atom, expected) in uses {
         let rendered =
-            spine::render_clause_atom(compiled.unit.package(), &compiled.sources, "Window", *atom)
+            render_clause_atom(compiled.unit.package(), &compiled.sources, "Window", *atom)
                 .expect("the actual checked aggregate is rendered");
         assert_eq!(
             rendered, *expected,
@@ -280,7 +284,7 @@ fn monitor_samples(
 fn assert_shortage(
     outcome: &MonitorOutcome,
     expected_atom: usize,
-    expected: &spine::RenderedClauseAtom,
+    expected: &RenderedClauseAtom,
     count: u64,
     min_count: u64,
 ) {
@@ -464,7 +468,7 @@ fn aggregate_names_never_replace_missing_or_invalid_selected_caller_sources() {
             .unwrap_or_else(|refusal| panic!("caller bytes are UTF-8: {}", refusal.error.message))
     };
     let render_missing = |atom, sources: &[Source]| {
-        let refusal = spine::render_clause_atom(compiled.unit.package(), sources, "Window", atom)
+        let refusal = render_clause_atom(compiled.unit.package(), sources, "Window", atom)
             .expect_err("the explicitly selected caller region is unavailable");
         let spine::RunRefusal::SourceNotSupplied { reference, clause } = *refusal else {
             panic!("the original source refusal is retained");
@@ -558,7 +562,7 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
             late: Default::default(),
         }),
     };
-    let report = spine::run_package_temporal(&spine::PackageTemporalRequest {
+    let report = run_package_temporal(&PackageTemporalRequest {
         bounds: Default::default(),
         package: compiled.unit.package(),
         packages: &documents.packages,
@@ -609,8 +613,7 @@ fn timestamped_duration_aggregate_retains_its_actual_shortage_and_locus() {
         Some(&expected.region),
         "the result retains the exact selected aggregate use's expression locus",
     );
-    let rendered =
-        spine::render_clause_atom(compiled.unit.package(), &compiled.sources, "Window", *atom)
-            .expect("the result's actual aggregate is rendered");
+    let rendered = render_clause_atom(compiled.unit.package(), &compiled.sources, "Window", *atom)
+        .expect("the result's actual aggregate is rendered");
     assert_eq!(rendered, *expected);
 }

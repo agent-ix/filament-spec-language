@@ -179,7 +179,7 @@ impl<'a, 'p> Selection<'a, 'p> {
         label: Label,
         mode: &Mode<'_, E>,
         budget: &mut normal::Budget<'_>,
-    ) -> Result<(usize, normal::Slot, Option<StepRead>), E> {
+    ) -> Result<(usize, normal::HyperNormalSlot, Option<StepRead>), E> {
         let bad = || malformed(self.claim);
         let mut known = None;
         for (index, q) in self.quantifiers.iter().enumerate() {
@@ -191,7 +191,7 @@ impl<'a, 'p> Selection<'a, 'p> {
         let index = known.ok_or_else(bad)?;
         let (slot, read) = match label {
             Label::Operation => (
-                normal::Slot::Ordinary(0, index),
+                normal::HyperNormalSlot::Ordinary(0, index),
                 Some(StepRead::Operation { trace }),
             ),
             Label::Receiver => {
@@ -200,7 +200,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                 };
                 budget.effective(object)?;
                 (
-                    normal::Slot::Ordinary(1, index),
+                    normal::HyperNormalSlot::Ordinary(1, index),
                     Some(StepRead::Receiver {
                         trace,
                         object: object.clone(),
@@ -245,7 +245,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                     }
                 };
                 (
-                    normal::Slot::Argument {
+                    normal::HyperNormalSlot::Argument {
                         trace: index,
                         object,
                         operation,
@@ -302,7 +302,7 @@ impl<'a, 'p> Selection<'a, 'p> {
                     budget.node(id)?;
                     budget.charge(
                         1,
-                        size_of::<normal::Slot>()
+                        size_of::<normal::HyperNormalSlot>()
                             + size_of::<StepRead>()
                             + size_of::<NodeKey>()
                             + size_of::<CheckedNodeId>(),
@@ -340,11 +340,11 @@ impl<'a, 'p> Selection<'a, 'p> {
 /// resolve to the same inherited declaration.
 #[implements("FR-940-AC-84")]
 fn same_label(
-    left: &normal::Slot,
-    right: &normal::Slot,
+    left: &normal::HyperNormalSlot,
+    right: &normal::HyperNormalSlot,
     budget: &mut normal::Budget<'_>,
 ) -> Result<bool, BareClauseRefusal> {
-    use normal::Slot::{Argument, Ordinary};
+    use normal::HyperNormalSlot::{Argument, Ordinary};
     budget.charge(1, 0)?;
     match (left, right) {
         (Ordinary(kind, a), Ordinary(other, b)) => Ok(kind == other && a == b),

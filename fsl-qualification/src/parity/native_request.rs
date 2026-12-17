@@ -233,7 +233,7 @@ pub(super) fn build(
     }
     if let Some(clause) = request.get("clause") {
         let clause = clause.as_object().ok_or_else(invalid)?;
-        fsl_replay::spine::ClauseRunSelectionWire::deserialize(
+        fsl_replay_spine::spine::ClauseRunSelectionWire::deserialize(
             clause.get("selection").ok_or_else(invalid)?,
         )
         .map_err(|_| invalid())?;

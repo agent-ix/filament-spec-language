@@ -504,6 +504,31 @@ impl CheckedPackage {
         &self.graph
     }
 
+    /// Bounded population facts for one checked temporal clause occurrence.
+    ///
+    /// This keeps consumers on the package contract: they receive only the
+    /// model, population and admitted maximum needed for evaluation, not the
+    /// checker record that stores those facts.
+    #[implements("FR-060-AC-14")]
+    pub fn temporal_clause_populations(
+        &self,
+        clause: &filament_exact::NodeKey,
+        claim: &filament_exact::Origin,
+    ) -> Option<impl Iterator<Item = (&str, &str, u64)> + '_> {
+        self.graph
+            .temporal_clause_populations(clause, claim)
+            .map(|domains| {
+                domains.iter().filter_map(|domain| {
+                    let (_, maximum, _) = domain.bound.as_ref()?;
+                    Some((
+                        domain.declaration.package.as_str(),
+                        domain.declaration.node.as_str(),
+                        *maximum,
+                    ))
+                })
+            })
+    }
+
     /// Whether both original expression bodies belong to one plan of this package.
     #[implements("FR-060-AC-14", "FSpec-FR-802-AC-7")]
     pub fn owns_source_plan_terms(

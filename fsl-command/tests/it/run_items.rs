@@ -656,7 +656,7 @@ fn parameters_member_accepted_for_pre_snapshot() {
     let decoded =
         fsl_command::command::read_clause_run_request(&directory.path().join("request.json"))
             .expect("parameters are admitted for a pre snapshot");
-    let fsl_replay::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
+    let fsl_replay_spine::spine::ClauseRunSelection::Clause(clause) = decoded.selection else {
         panic!("the request selects one clause");
     };
     assert!(matches!(
@@ -1442,7 +1442,7 @@ fn canonical_function_selection_retains_the_prepared_cancellation_handle() {
         panic!("a clause request");
     };
     let request = *prepared.into_request();
-    let fsl_replay::spine::ClauseRunSelection::CanonicalFunction { cancel, .. } =
+    let fsl_replay_spine::spine::ClauseRunSelection::CanonicalFunction { cancel, .. } =
         &request.selection
     else {
         panic!("a canonical function selection");

@@ -69,10 +69,35 @@ const fn paired_source_metadata(item: &'static str, sites: usize) -> Allowance {
     }
 }
 
+const fn current_admission(item: &'static str, sites: usize) -> Allowance {
+    Allowance {
+        item,
+        class: Class::PackageAdmission,
+        owner: "QSL-4845",
+        sites,
+        expires: (2027, 3, 31),
+    }
+}
+
 /// The package-admission items shipped `fsl-eval` reaches (FR-060 T12-H).
-const ALLOWED: [Allowance; 14] = [
+const ALLOWED: [Allowance; 20] = [
     admission("check::assemble::refusal::AssemblyRefusal", 1),
-    admission("check::hyper_clause::package_hyper_clause", 2),
+    current_admission("check::hyper_clause::package_hyper_clause", 1),
+    current_admission(
+        "check::hyper_clause::PackageHyperForm",
+        2,
+    ),
+    current_admission(
+        "check::probabilistic::claim::PackageProbabilityClaimForm",
+        2,
+    ),
+    current_admission(
+        "check::source_facts::probabilistic::ProbabilisticModelFacts",
+        1,
+    ),
+    current_admission("check::source_facts::hyper::HyperClauseFacts", 1),
+    current_admission("check::temporal_clause::timed::ModelTimeSource", 1),
+    current_admission("check::graph_facts::ClaimRef", 3),
     admission(
         "check::probabilistic::model::package::PackageProbabilistic",
         1,
@@ -87,8 +112,8 @@ const ALLOWED: [Allowance; 14] = [
     ),
     admission("check::state_graph_claim::PackageStateGraphForm", 2),
     admission("check::state_graph_claim::package_state_graph_claim", 1),
-    admission("check::temporal_clause::ClauseCheck", 2),
-    admission("check::temporal_clause::PackageClauseRefusal", 1),
+    current_admission("check::temporal_clause::ClauseCheck", 3),
+    current_admission("check::temporal_clause::PackageClauseRefusal", 11),
     admission("check::temporal_clause::package::model_time_binding", 1),
     admission("check::temporal_clause::package::package_clause", 1),
     admission(
@@ -943,15 +968,15 @@ mod tests {
 
     #[trace("FR-400-AC-80")]
     #[test]
-    fn the_allowance_list_has_thirteen_admission_rows_and_one_paired_metadata_row() {
-        assert_eq!(ALLOWED.len(), 14);
-        assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 17);
+    fn the_allowance_list_names_exact_admission_and_metadata_sites() {
+        assert_eq!(ALLOWED.len(), 20);
+        assert_eq!(ALLOWED.iter().map(|entry| entry.sites).sum::<usize>(), 37);
         assert_eq!(
             ALLOWED
                 .iter()
                 .filter(|entry| entry.class == Class::PackageAdmission)
                 .count(),
-            13
+            19
         );
         assert!(ALLOWED.iter().any(|entry| {
             entry.item == "source::hyper_clause_metadata"
@@ -959,12 +984,75 @@ mod tests {
                 && entry.sites == 1
         }));
         for entry in &ALLOWED {
+            let expected_owner = match entry.item {
+                "check::hyper_clause::package_hyper_clause"
+                | "check::hyper_clause::PackageHyperForm"
+                | "check::probabilistic::claim::PackageProbabilityClaimForm"
+                | "check::source_facts::probabilistic::ProbabilisticModelFacts"
+                | "check::source_facts::hyper::HyperClauseFacts"
+                | "check::temporal_clause::timed::ModelTimeSource"
+                | "check::graph_facts::ClaimRef"
+                | "check::temporal_clause::ClauseCheck"
+                | "check::temporal_clause::PackageClauseRefusal" => "QSL-4845",
+                _ => "QSL-4442",
+            };
             assert_eq!(
                 (entry.owner, entry.expires),
-                ("QSL-4442", (2027, 3, 31)),
+                (expected_owner, (2027, 3, 31)),
                 "{}",
                 entry.item
             );
+        }
+        for (item, sites, class) in [
+            (
+                "check::temporal_clause::ClauseCheck",
+                3,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::temporal_clause::PackageClauseRefusal",
+                11,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::hyper_clause::package_hyper_clause",
+                1,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::hyper_clause::PackageHyperForm",
+                2,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::probabilistic::claim::PackageProbabilityClaimForm",
+                2,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::source_facts::hyper::HyperClauseFacts",
+                1,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::source_facts::probabilistic::ProbabilisticModelFacts",
+                1,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::temporal_clause::timed::ModelTimeSource",
+                1,
+                Class::PackageAdmission,
+            ),
+            (
+                "check::graph_facts::ClaimRef",
+                3,
+                Class::PackageAdmission,
+            ),
+        ] {
+            assert!(ALLOWED.iter().any(|entry| {
+                entry.item == item && entry.sites == sites && entry.class == class
+            }), "missing exact allowance for {item}");
         }
     }
 
