@@ -1300,10 +1300,15 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
         sequence_request["request"]["items"] =
             json!([operation("AppendOne"), operation("AppendNonnegative")]);
         let sequence_path = case.json(&format!("linked-kani-{route}-bp98.json"), &sequence_request);
+        let mut vacuous_accounting = vacuous["accounting"][0].clone();
+        vacuous_accounting
+            .as_object_mut()
+            .unwrap()
+            .remove("failure_detail");
         let stage = LinkedResultSequenceStage {
             results: vec![vacuous["results"][0].clone(), stopped["results"][0].clone()],
             accounting: vec![
-                vacuous["accounting"][0].clone(),
+                vacuous_accounting,
                 stopped["accounting"][0].clone(),
             ],
         };
@@ -1323,7 +1328,11 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
         let [first, second] = sequence.outcome.items() else {
             panic!("BP-98 settles both operation-contract members in request order");
         };
-        assert_eq!(first["cause"]["kind"], "kani-vacuous-proof");
+        assert_eq!(
+            first["cause"]["kind"],
+            "kani-vacuous-proof",
+            "BP-98 first item: {first}"
+        );
         assert_eq!(second["cause"]["kind"], "evaluation-stopped");
         assert_eq!(
             second["cause"]["stop"],
