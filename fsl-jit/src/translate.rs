@@ -4926,16 +4926,11 @@ impl Emitter<'_, '_, '_> {
                 if self.recursive_group.contains_key(function) {
                     let same_group = self.is_recursive_call(*function);
                     if same_group && !tail_position {
-                        let recursive_result_ty = if matches!(result_ty, Ty::Int(..)) {
-                            Ty::Opaque
-                        } else {
-                            result_ty
-                        };
                         return self.emit_suspended_recursive_call(
                             node,
                             callee,
                             arguments_builder,
-                            recursive_result_ty,
+                            result_ty,
                         );
                     }
                     let same_group_tail = same_group && tail_position;
@@ -4974,14 +4969,7 @@ impl Emitter<'_, '_, '_> {
                     let result = self.builder.inst_results(call)[0];
                     self.leave_on_failure();
                     let _ = self.shim_call(node, OpKind::FrameLeave, arguments_builder, zero);
-                    return Ok((
-                        result,
-                        if matches!(result_ty, Ty::Int(..)) {
-                            Ty::Opaque
-                        } else {
-                            result_ty
-                        },
-                    ));
+                    return Ok((result, result_ty));
                 }
                 if tail_position && self.is_recursive_call(*function) {
                     let _ = self.shim_call(node, OpKind::FrameEnter, arguments_builder, zero);
