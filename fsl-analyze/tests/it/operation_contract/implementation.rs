@@ -386,6 +386,7 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
         let [fsl_analyze::provider::ProviderTarget::Contract(claim)] = request.targets() else {
             panic!("the linked item must carry the selected contract claim")
         };
+        assert_eq!(request.contract(0), Some(claim));
         assert!(claim.bound());
         assert_eq!(claim.claim(), item.occurrence());
         assert_eq!(item.index(), RequestIndex::new(0));
