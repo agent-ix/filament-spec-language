@@ -3,14 +3,15 @@
 //! `claim_names` rows, without source recompilation.
 
 use filament_contract_model::{
-    BoundedDomainForm, CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedTerm, ClaimForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedTerm, ClaimForm,
 };
-use filament_exact::{EffectiveId, Integer, IntegerInterval, NodeKey, ValueType};
+use filament_exact::{EffectiveId, IntegerInterval, NodeKey, ValueType};
+use filament_semantic_value::location::ExpressionOwner;
+use ix_trace_rs::implements;
+use std::collections::BTreeMap;
 
 mod plan;
 pub use plan::PlanSynthesisReadFailure;
-use filament_semantic_value::location::ExpressionOwner;
-use ix_trace_rs::implements;
 
 use crate::bare::BarePackage;
 use crate::bare_slot::BareSelectionFailure;
@@ -58,11 +59,12 @@ impl BareSynthesisObjective {
     }
 }
 
-/// A value synthesis declaration read from checked package terms.
-pub struct BareSynthesis {
+/// A synthesis declaration read from checked package terms. Plan synthesis
+/// uses an integer interval of lengths; value synthesis uses a declared type.
+pub struct BareSynthesis<Domain = IntegerInterval> {
     candidate: NodeKey,
     candidate_slot: usize,
-    domain: IntegerInterval,
+    domain: Domain,
     satisfies: ReaderProtocolProjection,
     objective: Option<BareSynthesisObjective>,
     owner: std::sync::Arc<()>,
@@ -71,7 +73,7 @@ pub struct BareSynthesis {
     population_bounds: Vec<(filament_checked::key::DeclarationKey, u64)>,
 }
 
-impl BareSynthesis {
+impl<Domain> BareSynthesis<Domain> {
     /// Authored bounds in the selected plan's original author-label order.
     #[implements("FR-1013-AC-2", "FSpec-FR-806-AC-4")]
     pub fn population_bounds(&self) -> &[(filament_checked::key::DeclarationKey, u64)] {
@@ -104,8 +106,8 @@ impl BareSynthesis {
         self.candidate_slot
     }
 
-    /// The finite integer domain admitted for the candidate.
-    pub fn domain(&self) -> &IntegerInterval {
+    /// The candidate domain or the interval of admitted plan lengths.
+    pub fn domain(&self) -> &Domain {
         &self.domain
     }
 
@@ -121,17 +123,39 @@ impl BareSynthesis {
 }
 
 impl BarePackage<'_> {
+    /// The effective declaration order of model record fields. Source record
+    /// slots already follow declaration order.
+    pub fn model_record_field_orders(&self) -> BTreeMap<NodeKey, Vec<String>> {
+        self.exact_type_projections()
+            .iter()
+            .filter_map(|(node, projection)| {
+                let projection = projection.as_ref().ok()?;
+                if projection.type_node() != node {
+                    return None;
+                }
+                let record = projection.record_view()?;
+                let names = record
+                    .fields()
+                    .iter()
+                    .map(|field| field.name().to_owned())
+                    .collect();
+                Some((record.record_key().clone(), names))
+            })
+            .collect()
+    }
+
     /// Read and project a value `synthesis_request` node from this admitted
     /// package. `declaration` must be selected through this package's
     /// `claim_names` rows by the caller.
+    #[implements("FSpec-FR-194-AC-9")]
     #[ix_trace_rs::string_edge]
     pub fn project_value_synthesis(
         &self,
         declaration: &CheckedNodeId,
-    ) -> Result<BareSynthesis, BareSelectionFailure> {
+    ) -> Result<BareSynthesis<ValueType>, BareSelectionFailure> {
         let package = self.package();
         let graph = wire_graph(package).map_err(|_| fault("bare-package-has-structural-keys"))?;
-        let nodes: std::collections::BTreeMap<_, _> = package
+        let nodes: BTreeMap<_, _> = package
             .resolved_graph()
             .nodes
             .iter()
@@ -149,6 +173,9 @@ impl BarePackage<'_> {
             binding(&node.body, "domain").ok_or_else(|| malformed(package, declaration))?,
         )
         .ok_or_else(|| malformed(package, declaration))?;
+        let grammar_id = binding(&node.body, "grammar")
+            .and_then(reference)
+            .ok_or_else(|| malformed(package, declaration))?;
         let candidate_id = reference(
             binding(&node.body, "candidate").ok_or_else(|| malformed(package, declaration))?,
         )
@@ -160,22 +187,9 @@ impl BarePackage<'_> {
         let candidate = graph
             .key(candidate_id)
             .map_err(|_| fault("bare-package-has-structural-keys"))?;
-        let domain = nodes
-            .get(domain_id)
-            .copied()
-            .filter(|node| {
-                package.node_kind(&node.node_id)
-                    == Some(CheckedNodeKind::BoundedDomain(
-                        BoundedDomainForm::IntegerRange,
-                    ))
-            })
-            .ok_or_else(|| malformed(package, declaration))?;
-        let lower =
-            integer_binding(&domain.body, "min").ok_or_else(|| malformed(package, declaration))?;
-        let upper =
-            integer_binding(&domain.body, "max").ok_or_else(|| malformed(package, declaration))?;
-        let domain =
-            IntegerInterval::new(lower, upper).map_err(|_| malformed(package, declaration))?;
+        if nodes.get(candidate_id).map(|node| &node.semantic_type) != Some(domain_id) {
+            return Err(malformed(package, declaration));
+        }
         let satisfies_key = graph
             .key(satisfies_id)
             .map_err(|_| fault("bare-package-has-structural-keys"))?;
@@ -189,6 +203,9 @@ impl BarePackage<'_> {
             self.dependency_views(),
         )
         .map_err(SlotSelectionFailure::Fault)?;
+        let domain = walker
+            .declared_type(domain_id)
+            .map_err(|_| malformed(package, declaration))?;
         let owner = ExpressionOwner::Expression;
         let satisfies = walker
             .project_term(
@@ -201,6 +218,12 @@ impl BarePackage<'_> {
             .local_slot(&candidate)
             .ok_or_else(|| malformed(package, declaration))?;
         let world = self.world()?;
+        let grammar = walker
+            .declared_type(grammar_id)
+            .map_err(|_| malformed(package, declaration))?;
+        if !fsl_semantics::check::synthesis_domain_converts(world.types(), &domain, &grammar) {
+            return Err(malformed(package, declaration));
+        }
         if satisfies.has_unrepresented_types(world.types()) {
             return Err(BareSelectionFailure::Unsupported(Box::new(
                 crate::reader_protocol_projection::UnsupportedView::missing_type(
@@ -280,15 +303,6 @@ fn is_plan_grammar(node_tag: &str, semantic_form: &str) -> bool {
                 | CheckedNodeKind::Hybrid(HybridForm::Model)
         )
     )
-}
-
-fn integer_binding(term: &CheckedTerm, name: &str) -> Option<Integer> {
-    binding(term, name)?
-        .literal_read()
-        .and_then(|literal| match literal.value {
-            filament_contract_model::CheckedLiteralValue::Integer(value) => Some(value),
-            _ => None,
-        })
 }
 
 fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {

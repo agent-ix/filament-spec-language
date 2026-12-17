@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-754: bounded candidate enumeration for value synthesis.
 
-use filament_exact::{Integer, IntegerInterval, ValueType};
+use filament_exact::{Integer, IntegerInterval, NodeKey, Value as ExactValue, ValueType};
+use filament_semantic_value::{declaration::TypeEnvironment, enumeration::EnumMemberIndex};
 use fsl_foundation::Code;
 use ix_trace_rs::implements;
 use serde::Serialize;
 use serde_json::Value;
+use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::{Duration, Instant};
 
@@ -14,7 +17,7 @@ use super::overrides::{admit, effective_limits, refuse_request_clocks, RequestLi
 const DEFAULT_MAX_CANDIDATES: u64 = 10_000_000;
 const DEFAULT_MAX_WORK: u64 = 100_000_000;
 
-/// The two independent limits applied while enumerating a bounded integer
+/// The two independent limits applied while enumerating a bounded candidate
 /// domain. Each candidate consumes one unit from each counter.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct SearchLimits {
@@ -110,23 +113,32 @@ impl From<super::RunCause> for Halt {
     }
 }
 
-/// The disposition of a bounded integer search.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) enum SearchDisposition {
-    /// The first candidate accepted by the checked satisfaction expression.
-    Candidate(Integer),
+impl From<filament_exact::Incomplete> for Halt {
+    fn from(incomplete: filament_exact::Incomplete) -> Self {
+        Self::Stop(StopCause::Accounting {
+            limit: incomplete.limit_kind.as_str(),
+            value: incomplete.limit,
+        })
+    }
+}
+
+/// The disposition of a bounded value search.
+#[derive(Debug)]
+enum SearchDisposition {
+    /// The first satisfying candidate and its precomputed objective, if any.
+    Candidate(ExactValue, Option<Integer>),
     /// Every value in the finite domain was visited without a match.
     NoCandidate,
     /// A request limit stopped the search before its finite domain was done.
     Incomplete(StopCause),
 }
 
-/// One bounded integer search result, including the number of visited values.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct SearchResult {
-    pub(super) disposition: SearchDisposition,
-    pub(super) visited: u64,
-    pub(super) work: u64,
+/// One bounded value search result, including the number of visited values.
+#[derive(Debug)]
+struct SearchResult {
+    disposition: SearchDisposition,
+    visited: u64,
+    work: u64,
 }
 
 /// The synthesis outcome's always-present `explored` object (FSpec FR-823).
@@ -294,47 +306,87 @@ pub(super) struct ObjectiveSpec<'a> {
     /// Whether the objective is the candidate itself, so the candidate's own
     /// value order is the cost order and no objective is evaluated to rank.
     pub(super) is_candidate: bool,
+    /// A required bounded integer field read directly from the candidate.
+    field: Option<&'a str>,
+}
+
+impl<'a> ObjectiveSpec<'a> {
+    fn read(projected: &'a fsl_package::BareSynthesis<ValueType>) -> super::Result<Option<Self>> {
+        use filament_checked::node::NodeKind;
+
+        let Some(objective) = projected.objective() else {
+            return Ok(None);
+        };
+        let direction = Direction::parse(objective.direction())
+            .ok_or_else(|| refused("/request/synthesis/objective", "unknown direction"))?;
+        let expr = objective.expression();
+        let root = expr.root();
+        let field = match expr.kind(root) {
+            Some(NodeKind::Field {
+                operand,
+                field,
+                optional: false,
+            }) if matches!(expr.value_type(root), Some(ValueType::Int(_)))
+                && matches!(expr.kind(*operand), Some(NodeKind::Local(slot))
+                        if Some(*slot) == expr.local_slot(projected.candidate())) =>
+            {
+                Some(field.name())
+            }
+            _ => None,
+        };
+        Ok(Some(Self {
+            direction,
+            text: objective.text(),
+            is_candidate: objective.is_candidate(),
+            field,
+        }))
+    }
+
+    fn needs_ranking(&self) -> bool {
+        !self.is_candidate && self.field.is_none()
+    }
 }
 
 /// The two evaluations of a checked value synthesis on one candidate.
 pub(super) trait CandidateEvaluator {
     /// The `satisfies` block's value.
-    fn block(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt>;
+    fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt>;
     /// The objective expression's value.
-    fn objective(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt>;
+    fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt>;
 }
 
 /// The domain values in ascending order.
-fn ascending(domain: &IntegerInterval) -> Box<dyn Iterator<Item = Integer> + '_> {
+fn ascending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
     let upper = domain.upper().clone();
-    Box::new(
-        std::iter::successors(Some(domain.lower().clone()), move |value| {
-            Some(value.add(&Integer::one()))
-        })
-        .take_while(move |value| *value <= upper),
-    )
+    std::iter::successors(Some(domain.lower().clone()), |value| {
+        Some(value.add(&Integer::one()))
+    })
+    .take_while(move |value| *value <= upper)
+    .map(ExactValue::Integer)
 }
 
 /// The domain values in descending order.
-fn descending(domain: &IntegerInterval) -> Box<dyn Iterator<Item = Integer> + '_> {
+fn descending(domain: &IntegerInterval) -> impl Iterator<Item = ExactValue> {
     let lower = domain.lower().clone();
-    Box::new(
-        std::iter::successors(Some(domain.upper().clone()), move |value| {
-            Some(value.sub(&Integer::one()))
-        })
-        .take_while(move |value| *value >= lower),
-    )
+    std::iter::successors(Some(domain.upper().clone()), |value| {
+        Some(value.sub(&Integer::one()))
+    })
+    .take_while(move |value| *value >= lower)
+    .map(ExactValue::Integer)
 }
 
 /// Visit `order` and evaluate each value once, stopping at the first value the
 /// caller's native checked-expression path accepts. `spent` is the work already
 /// consumed before the first candidate. Limits stop before the next candidate
 /// is evaluated.
-pub(super) fn search_integer_domain(
-    order: impl IntoIterator<Item = Integer>,
+type Candidate = Result<(ExactValue, Option<Integer>), Halt>;
+type CandidateOrder<'a> = Box<dyn Iterator<Item = Candidate> + 'a>;
+
+fn search_domain(
+    mut order: impl Iterator<Item = Candidate>,
     limits: SearchLimits,
     spent: u64,
-    mut satisfies: impl FnMut(&Integer) -> Result<bool, Halt>,
+    mut satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
 ) -> Result<SearchResult, super::RunCause> {
     let mut visited = 0_u64;
     let result = |disposition, visited: u64| -> Result<SearchResult, super::RunCause> {
@@ -344,9 +396,24 @@ pub(super) fn search_integer_domain(
             work: spent.saturating_add(visited),
         })
     };
-    for candidate in order {
-        if let Some(cause) = limits.stop_before(visited, spent.saturating_add(visited)) {
+    loop {
+        let stop = limits.stop_before(visited, spent.saturating_add(visited));
+        if let Some(cause) = stop.as_ref().filter(|_| order.size_hint().0 > 0) {
+            return result(SearchDisposition::Incomplete(cause.clone()), visited);
+        }
+        let Some(candidate) = order.next() else {
+            break;
+        };
+        if let Some(cause) = stop {
             return result(SearchDisposition::Incomplete(cause), visited);
+        }
+        let (candidate, objective) = match candidate {
+            Ok(candidate) => candidate,
+            Err(Halt::Stop(cause)) => return result(SearchDisposition::Incomplete(cause), visited),
+            Err(Halt::Refuse(refusal)) => return Err(*refusal),
+        };
+        if limits.deadline_passed() {
+            return result(SearchDisposition::Incomplete(StopCause::Deadline), visited);
         }
         visited = visited.saturating_add(1);
         let accepted = match satisfies(&candidate) {
@@ -358,7 +425,7 @@ pub(super) fn search_integer_domain(
             return result(SearchDisposition::Incomplete(StopCause::Deadline), visited);
         }
         if accepted {
-            return result(SearchDisposition::Candidate(candidate), visited);
+            return result(SearchDisposition::Candidate(candidate, objective), visited);
         }
     }
     result(SearchDisposition::NoCandidate, visited)
@@ -366,7 +433,7 @@ pub(super) fn search_integer_domain(
 
 /// A domain value with the objective value that ranks it.
 struct Ranked {
-    candidate: Integer,
+    candidate: ExactValue,
     key: Integer,
 }
 
@@ -382,16 +449,37 @@ enum Ranking {
 /// canonical value order. Each evaluation is one unit of work and one
 /// enumerated candidate.
 fn rank_by_objective(
-    domain: &IntegerInterval,
+    mut domain: impl Iterator<Item = Candidate>,
     direction: Direction,
     limits: SearchLimits,
     evaluator: &mut impl CandidateEvaluator,
 ) -> Result<Ranking, super::RunCause> {
     let mut ranked = Vec::new();
-    for candidate in ascending(domain) {
+    loop {
         let done = u64::try_from(ranked.len()).unwrap_or(u64::MAX);
-        if let Some(cause) = limits.stop_before(done, done) {
+        let stop = limits.stop_before(done, done);
+        if let Some(cause) = stop.as_ref().filter(|_| domain.size_hint().0 > 0) {
+            return Ok(Ranking::Stopped {
+                cause: cause.clone(),
+                work: done,
+            });
+        }
+        let Some(candidate) = domain.next() else {
+            break;
+        };
+        if let Some(cause) = stop {
             return Ok(Ranking::Stopped { cause, work: done });
+        }
+        let (candidate, _) = match candidate {
+            Ok(candidate) => candidate,
+            Err(Halt::Stop(cause)) => return Ok(Ranking::Stopped { cause, work: done }),
+            Err(Halt::Refuse(refusal)) => return Err(*refusal),
+        };
+        if limits.deadline_passed() {
+            return Ok(Ranking::Stopped {
+                cause: StopCause::Deadline,
+                work: done,
+            });
         }
         match evaluator.objective(&candidate) {
             Ok(filament_exact::Value::Integer(key)) => ranked.push(Ranked { candidate, key }),
@@ -424,9 +512,66 @@ pub(super) struct ValueRun<'a> {
     pub(super) package: &'a str,
     pub(super) declaration: &'a str,
     pub(super) node: Value,
-    pub(super) domain: &'a IntegerInterval,
+    pub(super) domain: &'a ValueType,
+    pub(super) types: &'a TypeEnvironment,
+    pub(super) enum_members: &'a EnumMemberIndex,
+    pub(super) record_field_orders: &'a dyn Fn() -> BTreeMap<NodeKey, Vec<String>>,
+    pub(super) meter: &'a RefCell<filament_exact::Meter>,
     pub(super) limits: SearchLimits,
     pub(super) objective: Option<ObjectiveSpec<'a>>,
+}
+
+impl<'a> ValueRun<'a> {
+    fn candidates(&self) -> Result<CandidateOrder<'a>, Halt> {
+        if let ValueType::Int(interval) = self.domain {
+            return match &self.objective {
+                Some(objective)
+                    if objective.is_candidate && objective.direction == Direction::Maximize =>
+                {
+                    Ok(Box::new(
+                        descending(interval).map(|value| Ok((value, None))),
+                    ))
+                }
+                _ => Ok(Box::new(ascending(interval).map(|value| Ok((value, None))))),
+            };
+        }
+        if !matches!(self.domain, ValueType::Composite(_)) {
+            return Err(refused(
+                "/request/synthesis/declaration",
+                "the value synthesis runner requires a finite integer domain or a supported finite record domain",
+            ).into());
+        }
+        let objective = self.objective.as_ref().and_then(|objective| {
+            objective
+                .field
+                .map(|field| (field, objective.direction == Direction::Maximize))
+        });
+        let mut domain = fsl_eval::simulation::model::finite_record_domain(
+            self.domain,
+            self.types,
+            &(self.record_field_orders)(),
+            objective,
+            &mut self.meter.borrow_mut(),
+        )?
+        .ok_or_else(|| {
+            not_routed(
+                "/request/synthesis/declaration",
+                "record value synthesis currently supports bounded integer, Boolean, enum and bounded Text fields",
+            )
+        })?;
+        let meter = self.meter;
+        let order = (0..domain.count()).map(move |index| {
+            let candidate = domain.candidate(index, &mut meter.borrow_mut())?;
+            candidate.ok_or_else(|| {
+                refused(
+                    "/request/synthesis",
+                    "failed to construct an in-domain record candidate",
+                )
+                .into()
+            })
+        });
+        Ok(Box::new(order))
+    }
 }
 
 /// An `incomplete` best candidate whose independent check did not run.
@@ -449,7 +594,8 @@ fn unchecked(
 /// route, so it is a second strict read of the node with its own meter, a
 /// re-read and re-evaluation check. A candidate is `validated` only when the
 /// two evaluations agree on it.
-pub(super) fn run_value_synthesis(
+#[implements("FSpec-FR-194-AC-4", "FSpec-FR-194-AC-5")]
+fn run_value_synthesis(
     run: ValueRun<'_>,
     searcher: &mut impl CandidateEvaluator,
     checker: &mut impl CandidateEvaluator,
@@ -464,10 +610,28 @@ pub(super) fn run_value_synthesis(
         limits.max_candidates.unwrap_or(DEFAULT_MAX_CANDIDATES),
         limits.max_work.unwrap_or(DEFAULT_MAX_WORK),
     );
-    let ranked = match &run.objective {
-        Some(objective) if !objective.is_candidate => {
-            match rank_by_objective(run.domain, objective.direction, limits, searcher)? {
-                Ranking::Ordered(ranked) => ranked,
+    if let Some(cause) = limits.stop_before(0, 0) {
+        document.status = "incomplete".to_owned();
+        return Ok((document.with_cause(cause.into_value()), 22));
+    }
+    let candidates = match run.candidates() {
+        Ok(candidates) => candidates,
+        Err(Halt::Stop(cause)) => {
+            document.status = "incomplete".to_owned();
+            return Ok((document.with_cause(cause.into_value()), 22));
+        }
+        Err(Halt::Refuse(refusal)) => return Err(*refusal),
+    };
+    let (order, spent): (CandidateOrder<'_>, _) = match &run.objective {
+        Some(objective) if objective.needs_ranking() => {
+            match rank_by_objective(candidates, objective.direction, limits, searcher)? {
+                Ranking::Ordered(ranked) => {
+                    let spent = u64::try_from(ranked.len()).unwrap_or(u64::MAX);
+                    let order = ranked
+                        .into_iter()
+                        .map(|entry| Ok((entry.candidate, Some(entry.key))));
+                    (Box::new(order), spent)
+                }
                 Ranking::Stopped { cause, work } => {
                     document.explored.work = work;
                     document.status = "incomplete".to_owned();
@@ -476,20 +640,9 @@ pub(super) fn run_value_synthesis(
                 }
             }
         }
-        _ => Vec::new(),
+        _ => (candidates, 0),
     };
-    let spent = u64::try_from(ranked.len()).unwrap_or(u64::MAX);
-    let order: Box<dyn Iterator<Item = Integer> + '_> = match &run.objective {
-        Some(objective) if !objective.is_candidate => {
-            Box::new(ranked.iter().map(|entry| entry.candidate.clone()))
-        }
-        Some(ObjectiveSpec {
-            direction: Direction::Maximize,
-            ..
-        }) => descending(run.domain),
-        _ => ascending(run.domain),
-    };
-    let result = search_integer_domain(order, limits, spent, |candidate| {
+    let result = search_domain(order, limits, spent, |candidate| {
         match searcher.block(candidate)? {
             filament_exact::Value::Boolean(holds) => Ok(holds),
             other => Err(Halt::from(refused(
@@ -500,7 +653,7 @@ pub(super) fn run_value_synthesis(
     })?;
     document.explored.visited = result.visited;
     document.explored.work = result.work;
-    let value = match result.disposition {
+    let (value, ranked_key) = match result.disposition {
         SearchDisposition::NoCandidate => {
             document.status = "no-candidate".to_owned();
             return Ok((document, 10));
@@ -510,10 +663,18 @@ pub(super) fn run_value_synthesis(
             document = document.with_cause(cause.into_value());
             return Ok((document, 22));
         }
-        SearchDisposition::Candidate(value) => value,
+        SearchDisposition::Candidate(value, ranked_key) => (value, ranked_key),
     };
     document.status = "candidate".to_owned();
-    document.candidate = Some(integer_value(&value));
+    document.candidate = Some(
+        fsl_eval::simulation::model::package_value_json(&value, run.types, run.enum_members)
+            .ok_or_else(|| {
+                refused(
+                    "/request/synthesis",
+                    "candidate has no typed value encoding",
+                )
+            })?,
+    );
     document.lineage = Some(Lineage {
         node: run.node,
         index: result.visited.saturating_sub(1),
@@ -521,13 +682,20 @@ pub(super) fn run_value_synthesis(
         synthesizer: "filament.synthesis.enumerate/v1",
         checker: "filament.native.value-validity/v1",
     });
-    let searched_objective = run.objective.as_ref().map(|_| {
-        ranked
-            .iter()
-            .find(|entry| entry.candidate == value)
-            .map_or_else(|| value.clone(), |entry| entry.key.clone())
-    });
-    if let (Some(objective), Some(key)) = (&run.objective, &searched_objective) {
+    let searched_objective = match &run.objective {
+        Some(objective) if objective.is_candidate => match &value {
+            ExactValue::Integer(key) => Some(key),
+            _ => {
+                return Err(refused(
+                    "/request/synthesis/objective",
+                    "expected an integer",
+                ))
+            }
+        },
+        Some(_) => ranked_key.as_ref(),
+        None => None,
+    };
+    if let (Some(objective), Some(key)) = (&run.objective, searched_objective) {
         document = document.with_objective(serde_json::json!({
             "direction": objective.direction.as_str(),
             "expression": objective.text,
@@ -537,7 +705,7 @@ pub(super) fn run_value_synthesis(
     if limits.deadline_passed() {
         return Ok(unchecked(document, StopCause::Deadline));
     }
-    let verdict = match check_candidate(checker, &value, searched_objective.as_ref()) {
+    let verdict = match check_candidate(checker, &value, searched_objective) {
         Ok(verdict) => verdict,
         Err(cause) => return Ok(unchecked(document, cause)),
     };
@@ -574,7 +742,7 @@ enum Verdict {
 /// failing checker evaluation is a disagreement with the search's defined one.
 fn check_candidate(
     checker: &mut impl CandidateEvaluator,
-    candidate: &Integer,
+    candidate: &ExactValue,
     searched_objective: Option<&Integer>,
 ) -> Result<Verdict, StopCause> {
     let defined = |evaluated: Result<filament_exact::Value, Halt>| match evaluated {
@@ -634,10 +802,7 @@ fn completed(
         }
         Ok(filament_eval::FamilyOutcome::Evaluated(filament_exact::Outcome::Incomplete(
             incomplete,
-        ))) => Err(Halt::Stop(StopCause::Accounting {
-            limit: incomplete.limit_kind.as_str(),
-            value: incomplete.limit,
-        })),
+        ))) => Err(incomplete.into()),
         Ok(outcome) => Err(Halt::from(refused(
             "/request/synthesis",
             format!("checked synthesis expression did not complete: {outcome:?}"),
@@ -1020,12 +1185,6 @@ pub(super) fn run_bytes(
     )?
     .accounting
     .0;
-    let ValueType::Int(domain) = checked.domain() else {
-        return Err(refused(
-            "/request/synthesis/declaration",
-            "the value synthesis runner currently requires a finite integer domain",
-        ));
-    };
     if checked.slot_names().len() != 1 {
         return Err(refused(
             "/request/synthesis/declaration",
@@ -1033,15 +1192,6 @@ pub(super) fn run_bytes(
         ));
     }
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
-    let objective = match checked.objective_direction() {
-        None => None,
-        Some(name) => Some(ObjectiveSpec {
-            direction: Direction::parse(name)
-                .ok_or_else(|| refused("/request/synthesis/objective", "unknown direction"))?,
-            text: checked.objective_source().unwrap_or(""),
-            is_candidate: checked.objective_is_candidate(),
-        }),
-    };
     let emission = compiled.emitted.emission();
     let identities = fsl_package::identity_rows(emission, &admitted, &mut budget)
         .map_err(|failure| refused("/request/synthesis", format!("identity rows: {failure:?}")))?;
@@ -1063,22 +1213,29 @@ pub(super) fn run_bytes(
             )
         })?;
     let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
+    let objective = ObjectiveSpec::read(&check_projected)?;
+    let meter = RefCell::new(filament_exact::Meter::new(accounting));
+    let check_meter = RefCell::new(filament_exact::Meter::new(accounting));
     let mut searcher = SourceEvaluator {
         package: compiled.checked.package(),
         checked,
-        meter: filament_exact::Meter::new(accounting),
+        meter: &meter,
     };
     let mut checker = PackageEvaluator {
         world: &check_world,
         projected: &check_projected,
-        meter: filament_exact::Meter::new(accounting),
+        meter: &check_meter,
     };
     let (outcome, exit_code) = run_value_synthesis(
         ValueRun {
             package: &package_name,
             declaration: claim.name.as_ref(),
             node,
-            domain,
+            domain: check_projected.domain(),
+            types: check_world.types(),
+            enum_members: check_world.enum_members(),
+            record_field_orders: &|| bare.model_record_field_orders(),
+            meter: &meter,
             limits: selection.limits,
             objective,
         },
@@ -1100,22 +1257,22 @@ pub(super) fn run_bytes(
 struct SourceEvaluator<'a> {
     package: &'a fsl_package::CheckedPackage,
     checked: &'a fsl_semantics::check::CheckedSynthesis,
-    meter: filament_exact::Meter,
+    meter: &'a RefCell<filament_exact::Meter>,
 }
 
 impl SourceEvaluator<'_> {
     fn evaluate(
         &mut self,
         body: &filament_checked::CheckedBody,
-        candidate: &Integer,
-    ) -> Result<filament_exact::Value, Halt> {
+        candidate: &ExactValue,
+    ) -> Result<ExactValue, Halt> {
         completed(
             fsl_eval::value::evaluate_protocol_slot(
                 self.package,
                 body,
-                vec![Some(filament_exact::Value::Integer(candidate.clone()))],
+                vec![Some(candidate.clone())],
                 &fsl_semantics::model::object_environment::ObjectEnvironment::default(),
-                &mut self.meter,
+                &mut self.meter.borrow_mut(),
             )
             .map(|evaluation| evaluation.outcome)
             .map_err(ExpressionFault),
@@ -1124,12 +1281,12 @@ impl SourceEvaluator<'_> {
 }
 
 impl CandidateEvaluator for SourceEvaluator<'_> {
-    fn block(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt> {
+    fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
         let body = self.checked.satisfies();
         self.evaluate(body, candidate)
     }
 
-    fn objective(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt> {
+    fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
         let body = self
             .checked
             .objective()
@@ -1205,8 +1362,15 @@ fn run_package_synthesis(
     let claim = select_claim(&admitted.package, requested.declaration.as_deref())?;
     if fsl_package::is_plan_synthesis(&admitted.package, &claim.declaration) {
         let (exit_code, document) = super::plan_synthesis::run_package(
-            &bare, claim, &requested.member, &admitted.packages, budget, &mut intake,
-            overrides, requested.started, cancel,
+            &bare,
+            claim,
+            &requested.member,
+            &admitted.packages,
+            budget,
+            &mut intake,
+            overrides,
+            requested.started,
+            cancel,
             #[cfg(feature = "test-support")]
             plan_fault,
         )?;
@@ -1232,24 +1396,18 @@ fn run_package_synthesis(
     let (check_world, check_projected) = read_value_synthesis(&bare, &claim.declaration)?;
     let package_name = admitted.package.name().to_owned();
     let node = serde_json::to_value(&claim.declaration).map_err(super::RunCause::Output)?;
-    let objective = match projected.objective() {
-        None => None,
-        Some(objective) => Some(ObjectiveSpec {
-            direction: Direction::parse(objective.direction())
-                .ok_or_else(|| refused("/request/synthesis/objective", "unknown direction"))?,
-            text: objective.text(),
-            is_candidate: objective.is_candidate(),
-        }),
-    };
+    let objective = ObjectiveSpec::read(&projected)?;
+    let meter = RefCell::new(filament_exact::Meter::new(accounting));
+    let check_meter = RefCell::new(filament_exact::Meter::new(accounting));
     let mut searcher = PackageEvaluator {
         world: &world,
         projected: &projected,
-        meter: filament_exact::Meter::new(accounting),
+        meter: &meter,
     };
     let mut checker = PackageEvaluator {
         world: &check_world,
         projected: &check_projected,
-        meter: filament_exact::Meter::new(accounting),
+        meter: &check_meter,
     };
     let (outcome, exit_code) = run_value_synthesis(
         ValueRun {
@@ -1257,6 +1415,10 @@ fn run_package_synthesis(
             declaration: claim.name.as_ref(),
             node,
             domain: projected.domain(),
+            types: world.types(),
+            enum_members: world.enum_members(),
+            record_field_orders: &|| bare.model_record_field_orders(),
+            meter: &meter,
             limits: selection.limits,
             objective,
         },
@@ -1278,7 +1440,10 @@ fn run_package_synthesis(
 fn read_value_synthesis(
     bare: &fsl_package::BarePackage<'_>,
     declaration: &filament_contract_model::CheckedNodeId,
-) -> super::Result<(fsl_package::BareWorld, fsl_package::BareSynthesis)> {
+) -> super::Result<(
+    fsl_package::BareWorld,
+    fsl_package::BareSynthesis<ValueType>,
+)> {
     let projected = bare
         .project_value_synthesis(declaration)
         .map_err(|failure| {
@@ -1296,25 +1461,25 @@ fn read_value_synthesis(
 /// The package route's evaluations over the admitted package's world.
 struct PackageEvaluator<'a> {
     world: &'a fsl_package::BareWorld,
-    projected: &'a fsl_package::BareSynthesis,
-    meter: filament_exact::Meter,
+    projected: &'a fsl_package::BareSynthesis<ValueType>,
+    meter: &'a RefCell<filament_exact::Meter>,
 }
 
 impl PackageEvaluator<'_> {
     fn evaluate(
         &mut self,
         expression: &fsl_package::ReaderProtocolProjection,
-        candidate: &Integer,
-    ) -> Result<filament_exact::Value, Halt> {
+        candidate: &ExactValue,
+    ) -> Result<ExactValue, Halt> {
         let slot = self.projected.candidate_slot();
         let mut frame = vec![None; expression.frame_slots().max(slot.saturating_add(1))];
-        frame[slot] = Some(filament_exact::Value::Integer(candidate.clone()));
+        frame[slot] = Some(candidate.clone());
         completed(
             fsl_eval::bare::evaluate_bare_expression(
                 self.world,
                 expression,
                 frame,
-                &mut self.meter,
+                &mut self.meter.borrow_mut(),
             )
             .map(|evaluation| evaluation.outcome)
             .map_err(ExpressionFault),
@@ -1323,12 +1488,12 @@ impl PackageEvaluator<'_> {
 }
 
 impl CandidateEvaluator for PackageEvaluator<'_> {
-    fn block(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt> {
+    fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
         let projected = self.projected;
         self.evaluate(projected.satisfies(), candidate)
     }
 
-    fn objective(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt> {
+    fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
         let projected = self.projected;
         let objective = projected
             .objective()
@@ -1627,13 +1792,14 @@ fn names_one_value_synthesis(
 #[cfg(test)]
 mod tests {
     use super::{
-        ascending, run_value_synthesis, search_integer_domain, select_claim_rows,
-        CandidateEvaluator, Direction, Halt, ObjectiveSpec, SearchDisposition, SearchLimits,
-        SearchResult, StopCause, SynthesisOutcomeDocument, ValueRun,
+        ascending, run_value_synthesis, search_domain, select_claim_rows, CandidateEvaluator,
+        Direction, Halt, ObjectiveSpec, SearchDisposition, SearchLimits, SearchResult, StopCause,
+        SynthesisOutcomeDocument, ValueRun,
     };
-    use filament_exact::{Integer, IntegerInterval};
+    use filament_exact::{Integer, IntegerInterval, Value as ExactValue, ValueType};
     use ix_trace_rs::trace;
     use serde_json::Value;
+    use std::cell::RefCell;
 
     #[test]
     fn expression_fault_displays_the_fault_it_wraps() {
@@ -1695,22 +1861,23 @@ mod tests {
 
     fn search(
         limits: SearchLimits,
-        satisfies: impl FnMut(&Integer) -> Result<bool, Halt>,
+        satisfies: impl FnMut(&ExactValue) -> Result<bool, Halt>,
     ) -> SearchResult {
-        search_integer_domain(ascending(&digit_domain()), limits, 0, satisfies)
-            .expect("the search is not refused")
+        let order = ascending(&digit_domain()).map(|value| Ok((value, None)));
+        search_domain(order, limits, 0, satisfies).expect("the search is not refused")
     }
 
     #[test]
     #[trace("TC-2104", "FR-754-AC-3")]
     fn visits_values_through_the_first_satisfying_integer() {
         let result = search(SearchLimits::default(), |value| {
-            Ok(value == &Integer::from(7_i64))
+            Ok(matches!(value, ExactValue::Integer(value) if *value == Integer::from(7_i64)))
         });
-        assert_eq!(
+        assert!(matches!(
             result.disposition,
-            SearchDisposition::Candidate(Integer::from(7_i64))
-        );
+            SearchDisposition::Candidate(ExactValue::Integer(value), None)
+                if value == Integer::from(7_i64)
+        ));
         assert_eq!(result.visited, 8);
     }
 
@@ -1718,7 +1885,7 @@ mod tests {
     #[trace("TC-2104", "FR-754-AC-3")]
     fn exhausts_a_finite_integer_domain_before_reporting_no_candidate() {
         let result = search(SearchLimits::default(), |_| Ok(false));
-        assert_eq!(result.disposition, SearchDisposition::NoCandidate);
+        assert!(matches!(result.disposition, SearchDisposition::NoCandidate));
         assert_eq!(result.visited, 10);
     }
 
@@ -1733,10 +1900,10 @@ mod tests {
             },
             |_| Ok(false),
         );
-        assert_eq!(
+        assert!(matches!(
             result.disposition,
             SearchDisposition::Incomplete(StopCause::Candidates(3))
-        );
+        ));
         assert_eq!(result.visited, 3);
     }
 
@@ -1752,10 +1919,10 @@ mod tests {
             },
             |_| panic!("no candidate is evaluated after the deadline"),
         );
-        assert_eq!(
+        assert!(matches!(
             result.disposition,
             SearchDisposition::Incomplete(StopCause::Deadline)
-        );
+        ));
         assert_eq!(result.visited, 0);
         assert_eq!(result.work, 0);
     }
@@ -1775,10 +1942,10 @@ mod tests {
                 Ok(true)
             },
         );
-        assert_eq!(
+        assert!(matches!(
             result.disposition,
             SearchDisposition::Incomplete(StopCause::Deadline)
-        );
+        ));
         assert_eq!(result.visited, 1);
         assert_eq!(result.work, 1);
     }
@@ -1792,12 +1959,15 @@ mod tests {
         meter_stop_at: Option<i64>,
     }
 
-    fn number(candidate: &Integer) -> i64 {
+    fn number(candidate: &ExactValue) -> i64 {
+        let ExactValue::Integer(candidate) = candidate else {
+            panic!("expected an integer candidate");
+        };
         candidate.to_string().parse().expect("a small integer")
     }
 
     impl CandidateEvaluator for Fake {
-        fn block(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt> {
+        fn block(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
             if self.meter_stop_at == Some(number(candidate)) {
                 return Err(Halt::Stop(StopCause::Accounting {
                     limit: "work_units",
@@ -1808,7 +1978,7 @@ mod tests {
             Ok(filament_exact::Value::Boolean(block(number(candidate))))
         }
 
-        fn objective(&mut self, candidate: &Integer) -> Result<filament_exact::Value, Halt> {
+        fn objective(&mut self, candidate: &ExactValue) -> Result<ExactValue, Halt> {
             let objective = self.objective;
             Ok(filament_exact::Value::Integer(Integer::from(objective(
                 number(candidate),
@@ -1831,18 +2001,25 @@ mod tests {
         searcher: &mut Fake,
         checker: &mut Fake,
     ) -> (Value, u8) {
-        let domain = digit_domain();
+        let domain = ValueType::Int(digit_domain());
         let (document, exit) = run_value_synthesis(
             ValueRun {
                 package: "pkg",
                 declaration: "Pick",
                 node: serde_json::json!({"package": "pkg", "path": ["Pick"], "ordinal": 0}),
                 domain: &domain,
+                types: &Default::default(),
+                enum_members: &Default::default(),
+                record_field_orders: &Default::default,
+                meter: &RefCell::new(filament_exact::Meter::new(
+                    fsl_replay::AccountingLimits::default().0,
+                )),
                 limits,
                 objective: direction.map(|(direction, is_candidate)| ObjectiveSpec {
                     direction,
                     text: "Pick",
                     is_candidate,
+                    field: None,
                 }),
             },
             searcher,

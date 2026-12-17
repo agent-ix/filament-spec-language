@@ -2162,6 +2162,11 @@ pub struct BareWalker<'wire> {
 }
 
 impl<'wire> BareWalker<'wire> {
+    /// Read the selected type node's own bounds and witnessed identity.
+    pub(crate) fn declared_type(&self, id: &CheckedNodeId) -> Result<ValueType, TypeError> {
+        declared_value_type(&self.index.types(), id)
+    }
+
     #[implements("FR-752-AC-26", "FR-753-AC-11")]
     pub(crate) fn function_parameters(
         &self,
