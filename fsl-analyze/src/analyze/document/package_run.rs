@@ -2260,7 +2260,11 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let (claim, simulation) = input.into_parts();
         let claim = claim.map_err(|_| fault())?;
         if role == Some(filament_contract_model::CheckedOccurrenceRole::Declaration)
-            && fsl_replay::contract_check::contract_claim_refusal(&claim).is_none()
+            && (claim.bound
+                || !matches!(
+                    claim.target,
+                    fsl_replay::contract_check::ContractSubject::NotStepSimulable
+                ))
         {
             return Err(fault());
         }

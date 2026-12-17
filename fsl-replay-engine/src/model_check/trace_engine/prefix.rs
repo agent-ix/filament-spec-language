@@ -12,7 +12,6 @@ use fsl_eval::simulation::protocol::{
 };
 use fsl_eval::simulation::{Expansion, ExpansionStop, StateKey, SubjectSystem, TransitionSystem};
 use fsl_replay_base::model_check::counterexample::TemporalCounterexample;
-use fsl_replay_base::model_check::replay::vocabulary::same_typed_protocol_step;
 use fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal;
 use ix_trace_rs::implements;
 
@@ -80,7 +79,8 @@ pub(super) const PROTOCOL_STEPS: StepRules<ProtocolTransition, ProtocolStop> = S
         fsl_eval::simulation::model::ModelSystem::finite_replay_denial(findings)
             .map(ProtocolStop::Accounting)
     },
-    same_identity: same_typed_protocol_step,
+    // Transition equality omits the actor, which the typed prefix also supplies.
+    same_identity: |actual, supplied| actual.actor() == supplied.actor() && actual == supplied,
     not_enabled: protocol_not_enabled,
     result: protocol_result,
 };

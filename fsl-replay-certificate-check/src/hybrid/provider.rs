@@ -1424,31 +1424,67 @@ fn read_unsupported(
             .ok_or(HybridEntryRefusal::UnknownModel(claim.model))?;
         super::locus::hybrid_locus_site(graph, wire, position, mode, variable, locus)
     } else {
-        use crate::hybrid_replay::ExpressionSite;
-        input
-            .package_selection()
-            .and_then(|selection| {
-                crate::hybrid_replay::counterexample::selected_expression_locus(
-                    selection, wire, locus,
-                )
-            })
-            .filter(|found| match found.site {
-                ExpressionSite::Initial { entry } => {
-                    variable.is_none()
-                        && model
-                            .initial
-                            .get(entry)
-                            .is_some_and(|initial| initial.mode.get() == mode)
+        use crate::hybrid_replay::{ExpressionLocus, ExpressionSite, TermLocus};
+        use fsl_semantics::check::HybridTermHome as Home;
+        input.package_selection().and_then(|selection| {
+            let (node, ordinal) =
+                fsl_replay_base::hybrid_replay::counterexample::expression_locus_coordinate(
+                    wire, locus,
+                )?;
+            let (home, path) = selection.expression_path(&node, ordinal)?;
+            // Match the diagnostic against its declared mode and variable here.
+            // The counterexample reader resolves its own (broader) set of sites.
+            let site = match (home, variable) {
+                (Home::Initial { entry, .. }, None)
+                    if model.initial.get(entry)?.mode.get() == mode =>
+                {
+                    ExpressionSite::Initial { entry }
                 }
-                ExpressionSite::Invariant { mode: at }
-                | ExpressionSite::Guard { mode: at, .. }
-                | ExpressionSite::Reset { mode: at, .. } => mode == at && variable.is_none(),
-                ExpressionSite::Rate {
-                    mode: at,
+                (Home::Invariant { mode: at, .. }, None) if at == mode => {
+                    ExpressionSite::Invariant { mode }
+                }
+                (
+                    Home::Guard {
+                        mode: at,
+                        transition,
+                        ..
+                    },
+                    None,
+                ) if at == mode => ExpressionSite::Guard { mode, transition },
+                (
+                    Home::Reset {
+                        mode: at,
+                        transition,
+                        constraint,
+                        ..
+                    },
+                    None,
+                ) if at == mode => ExpressionSite::Reset {
+                    mode,
+                    transition,
+                    constraint,
+                },
+                (
+                    Home::Rate {
+                        mode: at,
+                        variable: rate,
+                        ..
+                    },
+                    Some(index),
+                ) if at == mode && rate == index => ExpressionSite::Rate {
+                    mode,
                     variable: rate,
-                } => mode == at && variable == Some(rate),
-                _ => false,
+                },
+                _ => return None,
+            };
+            Some(ExpressionLocus {
+                site,
+                term: TermLocus {
+                    term: path.to_vec(),
+                    body: Vec::new(),
+                },
             })
+        })
     }
     .ok_or_else(|| invalid("locus", ValueFault::InvalidValue))?;
     Ok(Some(UnsupportedConstruct {

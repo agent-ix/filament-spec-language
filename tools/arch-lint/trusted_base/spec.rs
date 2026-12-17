@@ -195,23 +195,36 @@ fn base_differences(differences: &mut Vec<String>, text: &str, policy: &Policy) 
         };
         compare(differences, subject, &names(&rows), &owned(types));
     }
-    let plan_evaluator_items = policy
-        .base
-        .iter()
-        .find(|row| row.id == "B-13")
-        .map(|row| row.recorded)
-        .unwrap_or_default();
-    let plan_evaluator_rows = section(text, "#### Plan certificate evaluation functions (B-13)")
-        .lines()
-        .filter(|line| line.starts_with("- "))
-        .collect::<Vec<_>>()
-        .join("\n");
-    compare(
-        differences,
-        "B-13 plan certificate evaluator function items",
-        &names(&plan_evaluator_rows),
-        &owned(plan_evaluator_items),
-    );
+    for (id, heading, subject) in [
+        (
+            "B-13",
+            "#### Plan certificate evaluation functions (B-13)",
+            "B-13 plan certificate evaluator function items",
+        ),
+        (
+            "B-14",
+            "#### Kernel data constructors (B-14)",
+            "B-14 kernel data constructors",
+        ),
+        (
+            "B-16",
+            "#### Temporal profile vocabulary (B-16)",
+            "B-16 temporal profile vocabulary",
+        ),
+    ] {
+        let items = policy
+            .base
+            .iter()
+            .find(|row| row.id == id)
+            .map(|row| row.recorded)
+            .unwrap_or_default();
+        let listed = section(text, heading)
+            .lines()
+            .filter(|line| line.starts_with("- "))
+            .flat_map(names)
+            .collect();
+        compare(differences, subject, &listed, &owned(items));
+    }
     let mut seen = BTreeSet::new();
     for row in rows(section(text, "### Trusted base")) {
         let [id, _, modules, extent] = row.as_slice() else {
@@ -393,10 +406,15 @@ fn exception_differences(differences: &mut Vec<String>, text: &str, policy: &Pol
 #[implements("FR-1051-AC-9")]
 pub(super) fn settlement_entry_differences(text: &str, policy: &Policy) -> Vec<String> {
     let mut differences = Vec::new();
+    // Contract prose can quote operands. Only the entry column names a boundary.
+    let entries = rows(section(text, "### Checked settlement entries"))
+        .iter()
+        .flat_map(|row| names(row[0]))
+        .collect();
     compare(
         &mut differences,
         "checked settlement entry",
-        &names(section(text, "### Checked settlement entries")),
+        &entries,
         &owned(policy.settlement_entries),
     );
     differences
@@ -426,17 +444,32 @@ pub(super) fn differences(text: &str, policy: &Policy) -> Vec<String> {
     class_differences(&mut differences, text, policy);
     base_differences(&mut differences, text, policy);
     exception_differences(&mut differences, text, policy);
-    let rule_owners: BTreeSet<String> = rows(section(text, "### Route parity and admission"))
-        .iter()
-        .filter_map(|row| {
-            let [id, owner, _] = row.as_slice() else {
-                return None;
-            };
-            let names = names(owner);
-            let name = names.iter().next()?;
-            Some(format!("{id}:fsl_replay::{name}"))
-        })
-        .collect();
+    // This section also contains preflight and entry tables. Only the
+    // canonical-owner table declares rules, with their defining crate.
+    let parity = section(text, "### Route parity and admission");
+    let owner_table = parity
+        .find("| Rule | Canonical owner |")
+        .map(|start| parity[start..].split("\n\n").next().unwrap_or_default())
+        .unwrap_or_default();
+    let mut rule_owners = BTreeSet::new();
+    let mut seen_rules = BTreeSet::new();
+    for row in rows(owner_table) {
+        let [id, owner, _] = row.as_slice() else {
+            differences.push(format!("malformed route rule row: {row:?}"));
+            continue;
+        };
+        if !seen_rules.insert(*id) {
+            differences.push(format!("route rule {id}: duplicate owner row"));
+        }
+        // Count before deduplication so a repeated path also fails.
+        let path = owner.strip_prefix('`').and_then(|cell| cell.split_once('`'));
+        match path {
+            Some((name, "" | " (B-12)")) if !name.trim().is_empty() => {
+                rule_owners.insert(format!("{id}:{name}"));
+            }
+            _ => differences.push(format!("route rule {id}: expected exactly one owner")),
+        }
+    }
     let recorded: BTreeSet<String> = policy
         .route_rules
         .iter()

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Admit the original history operands once for producer and replay consumers.
+//! Checker reconstruction of history operands from admitted rows.
 
 use super::vocabulary::{
     Expression, PackageHistory, PackageHistoryUpdate, PackageRefinementRefusal,
