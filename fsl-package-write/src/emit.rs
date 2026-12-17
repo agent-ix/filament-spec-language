@@ -37,8 +37,7 @@ use filament_contract_model::{
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
     CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
     ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm, ScalarTypeForm, StateForm,
-    TimedModelForm,
-    ValueForm,
+    TimedModelForm, ValueForm,
 };
 
 use crate::wire_id::{StructuralIds, StructuralKeys};
@@ -60,10 +59,10 @@ use fsl_package_base::internal::checked_package as checked_data;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
-    AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
-    FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
-    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner,
-    SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm, FrameDeletesScoped,
+    FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue,
+    MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner, SemanticNode, SuppliesEntry,
+    TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
 use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -73,14 +72,14 @@ use fsl_semantics::value::{
 };
 use ix_trace_rs::string_edge;
 
-pub(crate) use super::TemporalClockSelection;
 use super::CheckedPackage;
+pub(crate) use super::TemporalClockSelection;
 use crate::checked::Import;
 use crate::operation_rows::{operation_body_rows, operation_effect_rows};
 use crate::read::{
-    AdmittedPackages, CheckedConstraintTarget, CheckedGuardPart,
-    CheckedResetTarget, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode,
-    ImportViewRefusal, TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
+    AdmittedPackages, CheckedConstraintTarget, CheckedGuardPart, CheckedResetTarget,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockResetNode, ImportViewRefusal,
+    TimeInvariantNode, TimedModelNodes, TimedNodeMetadata, UrgencyNode,
 };
 use crate::refinement_body::refinement_body;
 #[cfg(feature = "test-support")]
@@ -186,7 +185,9 @@ pub fn link_with(
                     (
                         identity.clone(),
                         checked_data::via_selection(&import, resolved),
-                        dependency_emission(&import.package, identity).cloned().map(Arc::new),
+                        dependency_emission(&import.package, identity)
+                            .cloned()
+                            .map(Arc::new),
                     )
                 });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
@@ -4585,7 +4586,13 @@ fn checked_term_data(
     .then_some(term_data))
 }
 
-#[implements("FR-380-AC-6", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
+#[implements(
+    "FR-380-AC-6",
+    "FSpec-FR-322-AC-676",
+    "FSpec-FR-322-AC-677",
+    "FSpec-FR-322-AC-682",
+    "FSpec-FR-322-AC-683"
+)]
 fn retain_clause_population_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
@@ -4604,13 +4611,13 @@ fn retain_clause_population_rows(
         .map(|(node, key)| (&node.node_id, key))
         .collect();
     let mut rows = Vec::new();
-    for (authority, census, populations) in graph.clause_populations() {
+    for (authority, census, populations, census_populations) in graph.clause_populations() {
         let (key, origin) = authority.ok_or_else(invariant)?;
         let clause = emitted.get(key).ok_or_else(invariant)?;
         let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
         let mut domains = Vec::new();
         let mut finite = Vec::new();
-        for entry in populations {
+        for entry in census_populations {
             let model = entry.declaration.package.as_str();
             let population = entry.declaration.node.as_str();
             if census {
@@ -4623,6 +4630,10 @@ fn retain_clause_population_rows(
                         .map(|(_, maximum, _)| maximum.to_string().into()),
                 });
             }
+        }
+        for entry in populations {
+            let model = entry.declaration.package.as_str();
+            let population = entry.declaration.node.as_str();
             if let Some((_, _, bound)) = &entry.bound {
                 finite.push(CheckedClausePopulationBound {
                     model: model.into(),
@@ -4631,7 +4642,9 @@ fn retain_clause_population_rows(
                 });
             }
         }
-        domains.sort_by(|left, right| (&left.model, &left.population).cmp(&(&right.model, &right.population)));
+        domains.sort_by(|left, right| {
+            (&left.model, &left.population).cmp(&(&right.model, &right.population))
+        });
         let bounds = CheckedClausePopulationBounds {
             clause: clause.clone(),
             occurrence: occurrence.clone(),
@@ -6343,8 +6356,12 @@ fn write_clauses(
                 predicate: node_id(ids, &part.predicate),
                 binders: part.binders.iter().map(|key| node_id(ids, key)).collect(),
                 quantifier: part.quantifier.map(|quantifier| match quantifier {
-                    fsl_semantics::check::QuantifierKind::Forall => crate::read::CheckedGuardQuantifier::Each,
-                    fsl_semantics::check::QuantifierKind::Exists => crate::read::CheckedGuardQuantifier::Some,
+                    fsl_semantics::check::QuantifierKind::Forall => {
+                        crate::read::CheckedGuardQuantifier::Each
+                    }
+                    fsl_semantics::check::QuantifierKind::Exists => {
+                        crate::read::CheckedGuardQuantifier::Some
+                    }
                 }),
                 families: Vec::new(),
                 constraints,
@@ -7614,7 +7631,12 @@ impl<'g> TimedModelRef<'g> {
 /// Derived timed-node identities are recomputed from their written bodies, dependent
 /// timed references and source-map entries are updated, and the package
 /// identity is recomputed before the IR encoder writes the package.
-#[implements("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120", "FSpec-FR-415-AC-17")]
+#[implements(
+    "FR-093-CON-2",
+    "FSpec-FR-322-AC-21",
+    "FSpec-FR-322-AC-120",
+    "FSpec-FR-415-AC-17"
+)]
 #[implements("FSpec-FR-322-AC-568", "FSpec-FR-322-AC-570")]
 pub fn emit_timed_models(
     base: &CheckedPackageV2,
@@ -13676,26 +13698,26 @@ pub(crate) mod equality_reader;
 /// IR's `requires-bound` at the pinned IR revision.
 #[cfg(test)]
 mod extent_agreement;
+pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub use fsl_package_base::{
     clock_configuration_invalid_field, clock_kind, is_model_binding_name, profile_clock_kind,
 };
-pub(crate) use fsl_package_base::internal::{IdentityRowSelection, RetainedNodes};
 pub(crate) use fsl_package_base::{
     Emission, EqualityFactWitness, EqualityFactWitnessRow, EqualityOperandTypeRole,
-    EqualityProducerEmissionRow, EqualityUnitRole,
-    SelectedModelEnumShapeRow, SelectedSourceCollectionRow, SelectedSourceRecordMemberRow,
-    SelectedSourceRecordRow, TemporalBindingRows, TemporalClauseRef, TemporalRows,
+    EqualityProducerEmissionRow, EqualityUnitRole, SelectedModelEnumShapeRow,
+    SelectedSourceCollectionRow, SelectedSourceRecordMemberRow, SelectedSourceRecordRow,
+    TemporalBindingRows, TemporalClauseRef, TemporalRows,
 };
 pub(crate) use fsl_package_base::{EmitRefusal, OmissionCause, OmittedNode};
 pub(crate) mod body_locations;
 mod id_map;
 pub(crate) mod identity_rows;
 mod location_paths;
+mod model_aliases;
 mod original_roots;
 mod source_operation;
 mod timed_model;
 mod use_budget;
-mod model_aliases;
 pub use use_budget::UseEmissionBudget;
 
 /// Supply only the immutable dependency snapshots selected at link time.
@@ -13897,12 +13919,12 @@ pub(crate) mod protocol_locations;
 pub use monitor_plan::{declaration_less_function_id, emit_monitor_plan_over, MonitorPlanWire};
 mod request;
 pub use request::{
-    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency, EmitPurpose,
-    EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
+    dependency_emission, emit, emitted_package_name, remembered_emission, Analysis, Dependency,
+    EmitPurpose, EmitRequest, Linked, Package, ProtocolResults, RegionResolver,
 };
 use request::{emit_placed, purpose};
-mod reference_sets;
 mod protocol_requirements;
+mod reference_sets;
 mod time_source_lookup;
 mod time_source_nodes;
 mod timed_order;

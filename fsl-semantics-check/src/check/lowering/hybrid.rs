@@ -439,7 +439,7 @@ impl Lowering<'_> {
         self.capture_owner(claim_record, use_roots, Some(formula_capture), &at)?;
         // A hybrid model's local state context has an empty population census.
         self.charge(1, &at)?;
-        self.clause_population_domains(&at, claim_record, true, std::iter::empty())?;
+        self.clause_population_domains(&at, claim_record, true, std::iter::empty(), None)?;
         Ok(LoweredHybridClaim { key, boolean })
     }
 

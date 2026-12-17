@@ -4,6 +4,7 @@
 //! `population` node per declared population read, as operand 0 of the
 //! `all_instances` application, and IR's v2 reader admits the package.
 
+use super::population_bound;
 use super::population_bound::document;
 use super::reachability::{applications, lower_over, node_of, Lowered};
 use super::*;
@@ -148,6 +149,81 @@ fn a_population_bound_leaves_the_reference_node_unchanged() {
         bounded.verified,
         "IR's v2 reader admits the bounded package"
     );
+}
+
+/// A `Rush` population overlaps an `Order` constraint anchor without being
+/// the anchor population. Adding it expands the constraint census, while the
+/// evaluator's context/read bound links remain byte-for-byte unchanged.
+#[trace("FSpec-FR-322-AC-682", "FSpec-FR-322-AC-683")]
+#[test]
+fn a_constraint_census_adds_anchor_only_populations_without_evaluator_bounds() {
+    let base = population_bound::document();
+    let mut extended: Value = serde_json::from_slice(&base).unwrap();
+    let mut rushes = extended["populations"][0].clone();
+    rushes["identity"] = json!("ix://acme/orders/rushes");
+    rushes["displayName"] = json!("ix://acme/orders/rushes");
+    rushes["members"] = json!(["ix://acme/orders/Rush"]);
+    rushes["origin"]["generated"]["generatorIdentity"] = json!("ix://acme/orders/rushes");
+    rushes["origin"]["generated"]["inputIdentities"] = json!(["ix://acme/orders/rushes"]);
+    extended["populations"].as_array_mut().unwrap().push(rushes);
+    let extended = crate::emit::tests::wire_bytes(&extended).unwrap();
+
+    let constraint = "constraint PopulationLinks using v on M::Order at current { \
+                      forall(o in allInstances<M::Person>(M::people) : true) }\n";
+    let baseline = lower_over(
+        base,
+        &format!(
+            "bound OrdersBound on M::orders [3]\nbound PeopleBound on M::people [2]\n{constraint}"
+        ),
+    );
+    let lowered = lower_over(
+        extended,
+        &format!(
+            "bound OrdersBound on M::orders [3]\nbound PeopleBound on M::people [2]\n\
+             bound RushesBound on M::rushes [4]\n{constraint}"
+        ),
+    );
+    assert!(baseline.verified, "baseline reader admitted the package");
+    assert!(baseline.ir.is_ok(), "{:?}", baseline.ir.err());
+    assert!(lowered.verified, "updated reader admitted the package");
+    assert!(lowered.ir.is_ok(), "{:?}", lowered.ir.err());
+
+    let bounds = |wire: &Value| wire["checked_term_data"]["clause_population_bounds"].clone();
+    assert_eq!(
+        bounds(&baseline.wire),
+        bounds(&lowered.wire),
+        "an anchor-only census population must not become an evaluator bound"
+    );
+    let bound_rows = bounds(&lowered.wire);
+    let [bound_row] = bound_rows.as_array().unwrap().as_slice() else {
+        panic!("one state-constraint evaluator-bound row");
+    };
+    let mut bound_populations: Vec<_> = bound_row["bounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|bound| bound["population"].as_str().unwrap())
+        .collect();
+    bound_populations.sort_unstable();
+    assert_eq!(
+        bound_populations,
+        ["ix://acme/orders/orders", "ix://acme/orders/people"]
+    );
+
+    let [census_row] = lowered.wire["checked_term_data"]["clause_population_domains"]
+        .as_array()
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("one state-constraint census row");
+    };
+    let rush = census_row["domains"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|domain| domain["population"] == "ix://acme/orders/rushes")
+        .expect("the anchor-overlapping Rush population is in the census");
+    assert_eq!(rush["maximum"], "4");
 }
 
 #[path = "../../../../fsl-semantics/tests/support/named_population.rs"]

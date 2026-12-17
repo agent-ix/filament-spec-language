@@ -560,12 +560,14 @@ impl Lowering<'_> {
             ),
             _ => Vec::new(),
         };
-        self.clause_population_domains(&claim, claim_record, true, populations)?;
+        self.clause_population_domains(&claim, claim_record, true, populations, None)?;
         if self.scope.authoring.is_some() {
             let declaration = |slot| match (slot, clause.trigger().is_some()) {
                 (0, _) => at(TemporalSite::Over),
                 (1, true) => at(TemporalSite::Trigger),
-                (slot, has_trigger) => at(TemporalSite::Capture(slot - 1 - usize::from(has_trigger))),
+                (slot, has_trigger) => {
+                    at(TemporalSite::Capture(slot - 1 - usize::from(has_trigger)))
+                }
             };
             for (slot, node) in parameters.iter().enumerate() {
                 self.authoring_formal(&declaration(slot), slot, node, claim_record);

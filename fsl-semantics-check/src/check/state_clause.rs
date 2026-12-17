@@ -549,6 +549,10 @@ pub struct TypedStateClause {
     /// context's first.
     pub(crate) population_types: Vec<EffectiveId>,
     pub(crate) claims: Vec<ClauseClaim>,
+    /// The complete census for a state constraint: every population whose
+    /// declared member type overlaps its anchor, plus the condition reads.
+    /// `None` for clauses whose evaluator population authority is unchanged.
+    pub(crate) census_populations: Option<Vec<PopulationDomain>>,
     /// Whether slot 1 is `result` (FR-104 "Behavior": a postcondition of an
     /// operation with a result binds it there; nothing else does). Carried
     /// as its own typed field, not re-derived by name from `parameters` at
@@ -862,6 +866,7 @@ fn check_clause_in(
     })
 }
 
+#[implements("FSpec-FR-322-AC-682", "FSpec-FR-322-AC-683")]
 fn check_clause_typed(
     form: &ClauseView<'_>,
     input: &ClauseDeclarations<'_>,
@@ -1040,6 +1045,30 @@ fn check_clause_typed(
         .collect();
     bounds.sort_by(|left, right| left.label.cmp(&right.label));
     bounds.dedup();
+    let census_populations = if form.kind == StateClauseKind::Constraint {
+        let context = form.context.as_ref().ok_or_else(|| SemanticCheckRefusal {
+            location: location.clone(),
+            cause: Box::new(CheckCause::InternalFault(Box::new(
+                filament_semantic_value::catalog::InternalFault::new(
+                    "check.state-clause",
+                    "constraint-context-missing",
+                ),
+            ))),
+        })?;
+        let mut populations: BTreeSet<_> = claims
+            .iter()
+            .filter(|claim| claim.subject == ClaimSubject::Clause)
+            .flat_map(|claim| claim.populations.iter().cloned())
+            .collect();
+        populations.extend(populations_overlapping(
+            input.models,
+            context.clone(),
+            input.scope.types(),
+        ));
+        Some(populations.into_iter().collect())
+    } else {
+        None
+    };
     let population_types = claims
         .iter()
         .flat_map(|claim| {
@@ -1063,6 +1092,7 @@ fn check_clause_typed(
         nodes_used: nodes,
         population_types,
         claims,
+        census_populations,
         has_result,
         bounds,
     })
