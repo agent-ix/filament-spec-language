@@ -2255,7 +2255,9 @@ impl Emitter<'_, '_, '_> {
                     .declare_func_in_func(identity, self.builder.func);
                 self.builder.ins().func_addr(pointer, identity)
             }
-            (None, None) => return Err(fault("jit-identity-continuation-present")),
+            (None, None) => {
+                return Err(fault("jit-identity-continuation-present").into());
+            }
         };
         let parent_data = self
             .return_data
