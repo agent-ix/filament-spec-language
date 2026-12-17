@@ -28,7 +28,7 @@ Tag the tests `#[trace("TC-1391", "FR-564-AC-4")]`.
 
 ## Expected Results
 
-`proved` exit 0; `refuted` exit 10;
+`proved` exit 0; `refuted` exit 10 with the item's `ItemCounterexample`;
 `StageFailure::Refused(AnalyzeRefusal::Binding)` exit 20; `unsupported`
 exit 21; `incomplete` with `cancelled{source: deadline}` and with
 `cancelled{source: requested}`, exit 22; `incomplete` with

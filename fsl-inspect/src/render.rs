@@ -2136,6 +2136,48 @@ mod tests {
             .into_value()
     }
 
+    /// FR-297-AC-4: the typed view is exactly the retained simulation graph.
+    #[trace("TC-782", "FR-297-AC-4")]
+    #[test]
+    fn state_graph_view_preserves_retained_states_and_transitions() {
+        let exploration = explore_chain(3);
+        let view = graph_view(&exploration);
+        let View::StateGraph(view) = view else {
+            panic!("a retained simulation graph gives a state-graph view");
+        };
+        assert_eq!(
+            view.states
+                .iter()
+                .map(|state| state.key.map(<[u8]>::to_vec))
+                .collect::<Vec<_>>(),
+            [
+                Some(b"0".to_vec()),
+                Some(b"1".to_vec()),
+                Some(b"2".to_vec())
+            ]
+        );
+        assert_eq!(
+            view.states
+                .iter()
+                .map(|state| state.depth)
+                .collect::<Vec<_>>(),
+            [0, 1, 2]
+        );
+        assert_eq!(view.transitions.len(), 2);
+        assert_eq!(
+            view.transitions
+                .iter()
+                .map(|edge| (edge.source.index(), edge.target.index()))
+                .collect::<Vec<_>>(),
+            [(0, 1), (1, 2)]
+        );
+        assert!(view
+            .transitions
+            .iter()
+            .all(|edge| view.transition_identities[edge.transition] == "step"));
+        assert!(!view.partial);
+    }
+
     fn proved_document() -> OutcomeDocument {
         use fsl_replay::{OutcomeItem, RequestIndex, TerminalRecord};
         let backend = || fsl_foundation::backend::BackendId::new("plugin");

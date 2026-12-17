@@ -31,7 +31,7 @@ Tag the tests `#[trace("TC-1393", "FR-564-AC-6")]`.
 
 ## Expected Results
 
-`proved` exit 0; `refuted` exit 10; the binding refusal exit 20;
+`proved` exit 0; `refuted` exit 10 with the item's counterexample; the binding refusal exit 20;
 `unsupported` with `unsupported_projection`/`unbounded-extent` exit 21; `incomplete` `timed-out` and `incomplete` cancelled,
 exit 22; `incomplete` with `LimitReached{max_states}`, exit 22; `failed` with
 `tool-failure{crash}`, exit 30.
