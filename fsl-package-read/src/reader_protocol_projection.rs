@@ -1779,6 +1779,7 @@ pub fn admit_equality_decisions(
 pub struct WireIndex<'wire> {
     dependencies: Vec<WireIndex<'wire>>,
     populations: Option<&'wire crate::bare::BarePackage<'wire>>,
+    population_lookup: Option<crate::bare::PopulationLookup<'wire>>,
     equality: std::borrow::Cow<'wire, EqualityDecisions>,
     projections: std::borrow::Cow<'wire, ExactProjections>,
     projection_rows: Option<Vec<ProjectionRow<'wire>>>,
@@ -1931,6 +1932,7 @@ impl<'wire> WireIndex<'wire> {
         Ok(Self {
             dependencies: Vec::new(),
             populations: None,
+            population_lookup: None,
             equality,
             projections,
             projection_rows,
@@ -2503,16 +2505,24 @@ impl<'wire> BareWalker<'wire> {
     }
 
     /// Finish native population setup before a projection request can own copies.
-    #[implements("FR-940-AC-67", "FR-940-AC-39")]
+    #[implements("FR-940-AC-67", "FR-940-AC-39", "FR-630-AC-13")]
     pub(crate) fn with_populations_prepared(
         self,
         package: &'wire crate::bare::BarePackage<'wire>,
     ) -> Result<Self, crate::input_preparation::InputPreparationFailure> {
-        let walker = self.with_populations(package);
-        match walker.index.native.and_then(|native| native.take_failure()) {
-            Some(original) => Err(original),
-            None => Ok(walker),
+        let mut walker = self.with_populations(package);
+        if let Some(native) = walker.index.native {
+            if let Some(original) = native.take_failure() {
+                return Err(original);
+            }
+            walker.index.population_lookup =
+                Some(package.population_lookup_index(native).map_err(|_| {
+                    native
+                        .take_failure()
+                        .expect("native population index retains its first refusal")
+                })?);
         }
+        Ok(walker)
     }
 
     /// Resolve source-object reference types only for a route whose package
@@ -4525,6 +4535,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
     #[implements("FR-940-AC-30", "FR-940-AC-29")]
     #[implements("FR-226-AC-13", "FR-380-AC-7")]
     #[implements("FR-752-AC-26")]
+    #[implements("FR-630-AC-13")]
     fn project_fresh(
         &mut self,
         id: &CheckedNodeId,
@@ -4538,9 +4549,11 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
         if let Some(package) = self.index.populations {
             let key = self.key(id)?;
             let selected = match self.preparation {
-                Some(caller) => package
-                    .population_types_with(&key, caller)
-                    .map_err(BuildError::from)?,
+                Some(caller) => match self.index.population_lookup.as_ref() {
+                    Some(index) => package.population_types_with_index(&key, index, caller),
+                    None => package.population_types_with(&key, caller),
+                }
+                .map_err(BuildError::from)?,
                 None => package.population_types(&key),
             };
             if let Some((population, members)) = selected {

@@ -116,6 +116,111 @@ pub struct BarePackage<'p> {
 /// The declaration and member types of one selected population.
 pub(crate) type PopulationMembers = (filament_checked::key::DeclarationKey, Vec<EffectiveId>);
 
+/// Borrowed population rows ordered by their cached structural fingerprint.
+pub(crate) struct PopulationLookup<'a> {
+    rows: Vec<PopulationLookupRow<'a>>,
+}
+
+struct PopulationLookupRow<'a> {
+    fingerprint: u64,
+    key: &'a NodeKey,
+    declaration: &'a filament_checked::key::DeclarationKey,
+    members: &'a [EffectiveId],
+}
+
+struct PopulationKeyFrame<'a> {
+    left: filament_exact::NodePathIter<'a>,
+    right: filament_exact::NodePathIter<'a>,
+}
+
+#[implements("FR-630-AC-13")]
+fn population_key_fingerprint(key: &NodeKey) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[implements("FR-630-AC-13")]
+fn population_text_equal(
+    left: &str,
+    right: &str,
+    caller: &dyn crate::reader_protocol_projection::ReaderProvision,
+) -> Result<bool, crate::reader_protocol_projection::AdmissionStopped> {
+    caller.work(1)?;
+    if left.len() != right.len() {
+        return Ok(false);
+    }
+    for (left, right) in left.bytes().zip(right.bytes()) {
+        caller.work(1)?;
+        if left != right {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+#[implements("FR-630-AC-13")]
+fn population_node_header_equal(
+    left: filament_exact::NodeKeyView<'_>,
+    right: filament_exact::NodeKeyView<'_>,
+    caller: &dyn crate::reader_protocol_projection::ReaderProvision,
+) -> Result<bool, crate::reader_protocol_projection::AdmissionStopped> {
+    caller.work(std::mem::size_of::<u64>())?;
+    Ok(left.ordinal() == right.ordinal()
+        && population_text_equal(left.package(), right.package(), caller)?)
+}
+
+#[implements("FR-630-AC-13")]
+fn population_node_key_equal(
+    left: &NodeKey,
+    right: &NodeKey,
+    caller: &dyn crate::reader_protocol_projection::ReaderProvision,
+) -> Result<bool, crate::reader_protocol_projection::AdmissionStopped> {
+    use filament_exact::PathSegmentView;
+    let left_view = left.view();
+    let right_view = right.view();
+    if !population_node_header_equal(left_view, right_view, caller)? {
+        return Ok(false);
+    }
+    let (mut left_path, mut right_path) = (left_view.path(), right_view.path());
+    let mut parents: Vec<PopulationKeyFrame<'_>> = Vec::new();
+    loop {
+        caller.work(1)?;
+        match (left_path.next(), right_path.next()) {
+            (Some(PathSegmentView::Text(left)), Some(PathSegmentView::Text(right))) => {
+                if !population_text_equal(left, right, caller)? {
+                    return Ok(false);
+                }
+            }
+            (Some(PathSegmentView::Node(left)), Some(PathSegmentView::Node(right))) => {
+                if !population_node_header_equal(left, right, caller)? {
+                    return Ok(false);
+                }
+                caller.work(1)?;
+                caller.storage(std::mem::size_of::<PopulationKeyFrame<'_>>())?;
+                if parents.len() == parents.capacity() {
+                    caller.allocation(parents.try_reserve(1))?;
+                }
+                parents.push(PopulationKeyFrame {
+                    left: left_path,
+                    right: right_path,
+                });
+                left_path = left.path();
+                right_path = right.path();
+            }
+            (None, None) => match parents.pop() {
+                Some(parent) => {
+                    left_path = parent.left;
+                    right_path = parent.right;
+                }
+                None => return Ok(true),
+            },
+            _ => return Ok(false),
+        }
+    }
+}
+
 /// What a protocol-slot call reads beside the package (FR-531).
 #[derive(Clone, Copy, Debug)]
 pub struct BareSupply<'p> {
@@ -373,6 +478,87 @@ impl<'p> BarePackage<'p> {
             caller.work(1)?;
             if caller.compare_keys(key, node)?.is_eq() {
                 return Ok(Some((declaration, members.as_slice())));
+            }
+        }
+        Ok(None)
+    }
+
+    #[implements("FR-630-AC-13")]
+    pub(crate) fn population_lookup_index(
+        &self,
+        native: &dyn crate::reader_protocol_projection::native_index::NativeLookup,
+    ) -> Result<PopulationLookup<'_>, crate::reader_protocol_projection::TypeError> {
+        let mut rows: Vec<PopulationLookupRow<'_>> = Vec::new();
+        let Ok(populations) = self.populations.as_ref() else {
+            return Ok(PopulationLookup { rows });
+        };
+        for (key, (declaration, members)) in populations {
+            native.work(std::mem::size_of::<u64>())?;
+            let fingerprint = population_key_fingerprint(key);
+            native.storage(1, std::mem::size_of::<PopulationLookupRow<'_>>())?;
+            native.allocation(rows.try_reserve(1))?;
+            let mut low = 0;
+            let mut high = rows.len();
+            while low < high {
+                native.work(1)?;
+                let middle = low + (high - low) / 2;
+                if rows[middle].fingerprint <= fingerprint {
+                    low = middle + 1;
+                } else {
+                    high = middle;
+                }
+            }
+            native.work(rows.len() - low)?;
+            rows.insert(
+                low,
+                PopulationLookupRow {
+                    fingerprint,
+                    key,
+                    declaration,
+                    members,
+                },
+            );
+        }
+        Ok(PopulationLookup { rows })
+    }
+
+    #[implements("FR-630-AC-13")]
+    pub(crate) fn population_types_with_index<'rows>(
+        &self,
+        node: &NodeKey,
+        index: &PopulationLookup<'rows>,
+        caller: &dyn crate::reader_protocol_projection::ReaderProvision,
+    ) -> Result<
+        Option<(
+            &'rows filament_checked::key::DeclarationKey,
+            &'rows [EffectiveId],
+        )>,
+        crate::reader_protocol_projection::AdmissionStopped,
+    > {
+        if self.populations.is_err() {
+            return Ok(None);
+        }
+        caller.work(std::mem::size_of::<u64>())?;
+        let fingerprint = population_key_fingerprint(node);
+        let rows = &index.rows;
+        let (mut low, mut high) = (0, rows.len());
+        while low < high {
+            caller.work(1)?;
+            let middle = low + (high - low) / 2;
+            if rows[middle].fingerprint < fingerprint {
+                low = middle + 1;
+            } else {
+                high = middle;
+            }
+        }
+        for row in &rows[low..] {
+            caller.work(1)?;
+            if row.fingerprint != fingerprint {
+                break;
+            }
+            caller.work(1)?;
+            if population_node_key_equal(row.key, node, caller)? {
+                return Ok(Some((row.declaration, row.members)));
             }
         }
         Ok(None)
