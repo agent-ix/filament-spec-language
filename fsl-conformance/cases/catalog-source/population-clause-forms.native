@@ -22,3 +22,7 @@ invariant Only using v on Config::ConfigVersion at current {
     only(version in Config::config_history: version.versionNumber) >= 0
 }
 
+invariant RangeSeq using v on Config::ConfigVersion at current {
+    size(seq(index in 0 .. 1: index)) = 2
+}
+
