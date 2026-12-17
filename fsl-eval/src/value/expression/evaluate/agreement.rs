@@ -29,7 +29,7 @@ enum Halt {
     Undefined,
 }
 
-#[trace("FR-390-AC-7")]
+#[trace("FSpec-FR-006-AC-1")]
 #[kani::proof]
 fn connectives() {
     let left: bool = kani::any();

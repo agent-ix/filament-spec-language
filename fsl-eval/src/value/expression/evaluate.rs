@@ -110,7 +110,7 @@ mod agreement;
 
 /// A decided left operand skips the right expression. Otherwise its value
 /// is the right expression's result, including any stop.
-#[implements("FR-390-AC-7")]
+#[implements("FSpec-FR-006-AC-1")]
 fn short_circuit(connective: &Connective, left: bool) -> Option<bool> {
     match connective {
         Connective::And => (!left).then_some(false),
