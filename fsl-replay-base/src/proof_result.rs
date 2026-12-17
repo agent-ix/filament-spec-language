@@ -1773,8 +1773,9 @@ impl<'de> Deserialize<'de> for LinkedEvaluationDiagnostic {
         use serde::de::Error;
 
         let value = serde_json::Value::deserialize(decoder)?;
+        let framed = serde_json::json!({"type":"refused", "diagnostic":value});
         serde_json::from_value::<fsl_foundation::budget::DiagnosticCause<serde_json::Value>>(
-            value.clone(),
+            framed,
         )
         .map_err(|error| D::Error::custom(error.to_string()))?;
         Ok(Self(value))
