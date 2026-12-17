@@ -302,7 +302,7 @@ impl<'a> TransitionNodeIndex<'a> {
         package: &'a BarePackage<'_>,
         budget: &mut InputPreparation<'_>,
     ) -> Result<Self, ImportedClauseFailure> {
-        let mut rows = Vec::new();
+        let mut rows: Vec<(&'a CheckedNodeId, &'a CheckedSemanticNodeV2)> = Vec::new();
         for node in &package.package().resolved_graph().nodes {
             crate::reader_protocol_projection::native_index::room_at(
                 &mut rows,
