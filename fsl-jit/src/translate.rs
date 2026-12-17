@@ -760,13 +760,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
                 Ok(ty) if !recursive || ty == frame.result_ty => {
                     self.state.insert(frame.index, State::Done(frame.id, ty));
                 }
-                Ok(ty) => {
-                    eprintln!(
-                        "recursive function {}: expected {:?}, emitted {:?}",
-                        frame.index, frame.result_ty, ty
-                    );
-                    return Err(fault("jit-function-result-type-matches").into());
-                }
+                Ok(_) => return Err(fault("jit-function-result-type-matches").into()),
                 Err(Failure::Unsupported(outside)) => {
                     self.define_stub(frame.id, recursive)?;
                     self.remember_unsupported(frame.index, outside);
@@ -3780,9 +3774,6 @@ impl Emitter<'_, '_, '_> {
                 }
                 let (a, left_ty) = self.emit(node.at(*left), depth + 1)?;
                 let (b, right_ty) = self.emit(node.at(*right), depth + 1)?;
-                if self.current_recursive && self.current_function == 2 {
-                    eprintln!("arithmetic: {left_ty:?} + {right_ty:?}");
-                }
                 let (Ty::Int(al, ah), Ty::Int(bl, bh)) = (left_ty, right_ty) else {
                     let result = self.shim_call_typed(
                         node,
@@ -5109,9 +5100,6 @@ impl Emitter<'_, '_, '_> {
             (Ty::Int(..) | Ty::Opaque, Ty::Int(..) | Ty::Opaque) => Ty::Opaque,
             _ => return Err(self.unsupported(node)),
         };
-        if self.current_recursive && self.current_function == 2 {
-            eprintln!("if: {then_ty:?} else {else_ty:?} -> {ty:?}");
-        }
         if then_terminated {
             self.builder.switch_to_block(then_exit);
             let zero = self.builder.ins().iconst(types::I64, 0);
