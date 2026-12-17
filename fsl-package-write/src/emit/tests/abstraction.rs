@@ -11,8 +11,8 @@ use filament_checked::model::operation::OperationKey;
 use filament_exact::Identifier;
 use filament_semantic_value::checking::CheckMode;
 use fsl_semantics::check::{
-    AuthoredBinding, FrameBinding, ObjectBinding, PopulationBinding, RustField, RustParameter,
-    RustPath, RustReceiver,
+    AbstractionKey, AuthoredBinding, FrameBinding, ObjectBinding,
+    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
 };
 
 use super::*;
@@ -23,6 +23,10 @@ use super::*;
     reason = "the export tests load the same fixture"
 )]
 pub(super) mod fixture;
+
+#[path = "../../../../fsl-semantics/tests/support/variant_fields.rs"]
+#[allow(clippy::duplicate_mod, reason = "the fixture's shared package builder is reused")]
+mod variant_fixture;
 
 /// The unit: the `attemptUpdate` postcondition names `ConfigVersion`'s
 /// operation, so the package holds its object type, frame and anchor nodes.
@@ -92,14 +96,169 @@ fn three_bindings(version_field: &str) -> Vec<AuthoredBinding> {
 /// The fixture package: the document the unit is checked against
 /// and the linked package.
 fn linked() -> (Vec<u8>, CheckedPackage) {
-    let document =
-        crate::emit::tests::wire_bytes(&fixture::document()).expect("the fixture serializes");
+    linked_with_abstraction("")
+}
+
+fn linked_with_abstraction(abstraction: &str) -> (Vec<u8>, CheckedPackage) {
+    checked_with_abstraction(abstraction)
+        .unwrap_or_else(|refusal| panic!("the package checks: {refusal}"))
+}
+
+fn checked_with_abstraction(
+    abstraction: &str,
+) -> Result<(Vec<u8>, CheckedPackage), String> {
+    let mut document_value = fixture::document();
+    if !abstraction.is_empty() {
+        // Make ConfigVersion.note a nested object reference so this acceptance
+        // path exercises recursive member identities and renames.
+        let config = document_value["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == fixture::id("ConfigVersion"))
+            .expect("ConfigVersion is in the fixture");
+        let note = config["fields"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|field| field["name"] == "note")
+            .expect("ConfigVersion.note is in the fixture");
+        note["typeRef"] = fixture::id("Metadata").into();
+        let link = fixture::base::field(
+            "ConfigVersion",
+            "link",
+            &fixture::id("Base"),
+        );
+        let mut bounded = fixture::base::declaration("Digit", "bounded", json!({}));
+        bounded["scalar"] = json!("integer");
+        bounded["constraints"] = json!([
+            {"identity": fixture::id("constraint/Digit/min"), "keyword": "min", "operands": {"value": "0"}, "appliesTo": fixture::id("Digit"), "diagnosticCode": "digit.min", "origin": fixture::base::origin("Digit")},
+            {"identity": fixture::id("constraint/Digit/max"), "keyword": "max", "operands": {"value": "9"}, "appliesTo": fixture::id("Digit"), "diagnosticCode": "digit.max", "origin": fixture::base::origin("Digit")}
+        ]);
+        let title = fixture::base::declaration("Title", "scalar", json!({
+            "scalar": "string",
+            "constraints": [
+                {"identity": fixture::id("constraint/Title/minLength"), "keyword": "minLength", "operands": {"value": 1}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.min", "origin": fixture::base::origin("Title")},
+                {"identity": fixture::id("constraint/Title/maxLength"), "keyword": "maxLength", "operands": {"value": 8}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.max", "origin": fixture::base::origin("Title")},
+                {"identity": fixture::id("constraint/Title/format"), "keyword": "format", "operands": {"name": "text-profile:nfc"}, "appliesTo": fixture::id("Title"), "diagnosticCode": "title.format", "origin": fixture::base::origin("Title")}
+            ]
+        }));
+        let mut amount = fixture::base::field(
+            "ConfigVersion",
+            "amount",
+            "ix://filament/native/Decimal",
+        );
+        amount["decimal"] = json!({"precision": 5, "scale": 2});
+        let mut set = fixture::base::field(
+            "ConfigVersion",
+            "members",
+            "ix://filament/native/Integer",
+        );
+        set["multiplicity"] = json!({"lower": 0, "upper": 8, "ordered": false, "unique": true});
+        let mut sequence = fixture::base::field(
+            "ConfigVersion",
+            "history",
+            "ix://filament/native/Integer",
+        );
+        sequence["multiplicity"] = json!({"lower": 0, "upper": 8, "ordered": true, "unique": false});
+        document_value["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == fixture::id("ConfigVersion"))
+            .and_then(|ty| ty["fields"].as_array_mut())
+            .expect("ConfigVersion has fields")
+            .extend([
+                link,
+                fixture::base::field("ConfigVersion", "ready", "ix://filament/native/Boolean"),
+                fixture::base::field("ConfigVersion", "status", &fixture::id("Status")),
+                fixture::base::field("ConfigVersion", "bounded", &fixture::id("Digit")),
+                amount,
+                fixture::base::field("ConfigVersion", "measure", "ix://filament/unit/ms"),
+                fixture::base::field("ConfigVersion", "title", &fixture::id("Title")),
+                set,
+                sequence,
+            ]);
+        document_value["types"].as_array_mut().unwrap().push(
+            fixture::base::declaration(
+                "Metadata",
+                "money",
+                json!({
+                    "supertypes": [],
+                    "fields": [fixture::base::field("Metadata", "member", "ix://filament/native/Integer")],
+                }),
+            ),
+        );
+        document_value["constructs"].as_array_mut().unwrap().push(
+            fixture::base::construct("money", fsl_semantics::model::intake::meaning::RECORD_VALUE_TYPE),
+        );
+        document_value["types"].as_array_mut().unwrap().extend([
+            bounded,
+            title,
+            variant_fixture::variant_type("Status", &["ready", "inactive"]),
+        ]);
+        document_value["constructs"].as_array_mut().unwrap().extend([
+            json!({
+                "kind": {"module": fixture::base::BUSINESS, "name": "bounded"},
+                "moduleVersion": "1.0.0",
+                "construct": {
+                    "identity": "none", "shape": "record", "members": {},
+                    "meaning": fsl_semantics::model::intake::meaning::VALUE_TYPE,
+                },
+            }),
+            json!({
+                "kind": {"module": fixture::base::BUSINESS, "name": "scalar"},
+                "moduleVersion": "1.0.0",
+                "construct": {
+                    "identity": "none", "shape": "record", "members": {},
+                    "meaning": fsl_semantics::model::intake::meaning::VALUE_TYPE,
+                },
+            }),
+            json!({
+                "kind": {"module": fixture::base::BUSINESS, "name": "tier"},
+                "moduleVersion": "1.0.0",
+                "construct": {
+                    "identity": "none", "shape": "enumeration", "members": {"variants": "required"},
+                    "meaning": fsl_semantics::model::intake::meaning::VARIANT_TYPE,
+                },
+            }),
+        ]);
+        let operation = document_value["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == fixture::id("ConfigVersion"))
+            .and_then(|ty| ty["operations"].as_array_mut())
+            .and_then(|operations| {
+                operations
+                    .iter_mut()
+                    .find(|operation| operation["name"] == "attemptUpdate")
+            })
+            .expect("attemptUpdate is in the fixture");
+        operation["returns"] = json!({
+            "typeRef": fixture::id("Metadata"),
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "nullable": false,
+        });
+    }
+    let document = crate::emit::tests::wire_bytes(&document_value).expect("the fixture serializes");
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
+    let profile = if abstraction.is_empty() {
+        "filament.value.complete/v1"
+    } else {
+        "filament.model.complete/v1"
+    };
+    let units = if abstraction.is_empty() {
+        ""
+    } else {
+        "dimension Time;\nunit ms : Time = rational(1, 1);\n"
+    };
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
-         profile v = \"filament.value.complete/v1\";\n\
+         profile v = \"{profile}\";\n\
          model M = {package:?};\n\
-         {CLAUSES}",
+         {units}\
+         {CLAUSES}\n{abstraction}",
         package = fixture::PACKAGE,
     );
     let graph = assemble_with_models(unit.as_bytes(), &packages)
@@ -109,14 +268,15 @@ fn linked() -> (Vec<u8>, CheckedPackage) {
             CheckingLimits::default(),
             &fsl_semantics::check::test_support::ZeroRewardEvaluator,
         )
-        .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
-    (document, CheckedPackage::link(graph))
+        .map_err(|refusals| format!("{refusals:?}"))?;
+    Ok((document, CheckedPackage::link(graph)))
 }
 
 struct Emitted {
     emission: Emission,
     wire: Value,
     evidence: CheckedPackageEvidence,
+    package: CheckedPackage,
 }
 
 /// The fixture package with `bindings` bound (none when `None`), emitted.
@@ -152,7 +312,49 @@ fn emit_with(bindings: Option<&[AuthoredBinding]>) -> Emitted {
         emission,
         wire,
         evidence,
+        package,
     }
+}
+
+fn emit_source_abstraction() -> Emitted {
+    let source = r#"abstraction RustLink using v {
+        type M::ConfigVersion to "ConfigVersion" {
+            version to "version_field" means Integer;
+            note to "note" means M::Metadata { member to "base_field"; };
+            link to "link" means Reference<M::Base>;
+            ready to "ready" means Boolean;
+            status to "status" means M::Status { ready to "active"; inactive to "inactive_rust"; };
+            bounded to "bounded" means Int[0, 9];
+            amount to "amount" means Decimal[-99999, 99999; 2, 2; exact];
+            measure to "measure" means Quantity<ms>;
+            title to "title" means Text[1, 8; nfc];
+            members to "members" means Set<Integer>[0, 8];
+            history to "history" means Sequence<Integer>[0, 8];
+        };
+        population M::configs to "state::configs";
+        operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
+            n to "count" means Integer,
+            m to "limit" means Integer
+        ) result means M::Metadata { member to "base_field"; };;
+    }"#;
+    let (document, package) = linked_with_abstraction(source);
+    let graph = package.checker_record();
+    let source_ref = graph.source().clone();
+    let emission = emit_package(&package, |location| {
+        graph.region(location).or_else(|| {
+            Some(SourceRegion::new(source_ref.clone(), 0, 1).expect("a nonempty region"))
+        })
+    })
+    .expect("the source relation emits");
+    let wire = wire(&emission);
+    let mut evidence = CheckedPackageEvidence::new();
+    for feature in wire["lock"]["required_features"].as_array().unwrap() {
+        evidence.support_feature(feature.as_str().unwrap());
+    }
+    evidence
+        .insert_domain_package_document(package_identity(&document), document.as_slice())
+        .expect("a fresh evidence key");
+    Emitted { emission, wire, evidence, package }
 }
 
 impl Emitted {
@@ -246,6 +448,116 @@ fn the_relation_is_written_as_one_node_holding_the_three_bindings() {
         "{:?}",
         emitted.read()
     );
+}
+
+/// FR-450/451/307: source meanings survive strict package admission and the
+/// per-item export carries the identical complete identity/rename map.
+#[trace("FR-450", "FR-451", "FR-307")]
+#[test]
+fn source_value_views_round_trip_through_strict_read_and_item_export() {
+    let emitted = emit_source_abstraction();
+    let read = emitted.read();
+    assert!(
+        matches!(read, Read::Verified { .. }),
+        "{read:#?}\nfields={:#?}\ndependencies={:#?}",
+        emitted.relation()["body"]["objects"][0]["fields"],
+        emitted.relation()["dependencies"]
+    );
+    let items = emitted
+        .package
+        .checker_record()
+        .requirements()
+        .keys()
+        .cloned()
+        .collect::<Vec<_>>();
+    let results = fsl_package_read::export::export_bindings(&emitted.package, &items);
+    let mut object_view = None;
+    let mut frame_view = None;
+    for result in &results {
+        let Ok(bound) = result else { continue };
+        for (key, views) in &bound.value_views {
+            match key {
+                AbstractionKey::Object(_) => object_view = Some(views),
+                AbstractionKey::Frame(_) => frame_view = Some(views),
+                AbstractionKey::Population(_) => {}
+            }
+        }
+    }
+    let views = object_view.expect("an item exports the object view");
+    let fields = &views.fields;
+    assert_eq!(fields.len(), 11);
+    assert_eq!(fields[&identifier("note")].members.len(), 1);
+    assert_eq!(
+        fields[&identifier("note")].members[&identifier("member")]
+            .rust_name
+            .as_str(),
+        "base_field"
+    );
+    assert!(views.fields[&identifier("link")].members.is_empty());
+    assert!(views.fields[&identifier("version")].members.is_empty());
+    assert!(views.fields[&identifier("ready")].members.is_empty());
+    assert!(views.fields[&identifier("bounded")].members.is_empty());
+    assert!(views.fields[&identifier("amount")].members.is_empty());
+    assert!(views.fields[&identifier("measure")].members.is_empty());
+    assert!(views.fields[&identifier("title")].members.is_empty());
+    assert!(views.fields[&identifier("members")].members.is_empty());
+    assert!(views.fields[&identifier("history")].members.is_empty());
+    assert_eq!(views.fields[&identifier("status")].members.len(), 2);
+    assert_eq!(
+        views.fields[&identifier("status")].members[&identifier("ready")]
+            .rust_name
+            .as_str(),
+        "active"
+    );
+    assert_eq!(
+        views.fields[&identifier("status")].members[&identifier("inactive")]
+            .rust_name
+            .as_str(),
+        "inactive_rust"
+    );
+    let result = frame_view
+        .and_then(|views| views.result.as_ref())
+        .expect("the frame result view is exported");
+    assert_eq!(result.members[&identifier("member")].rust_name.as_str(), "base_field");
+}
+
+/// FR-353/FR-450: absent required views and incompatible or unstable pointer
+/// meanings refuse with source-directed correction text.
+#[trace("FR-353", "FR-450")]
+#[test]
+fn source_value_view_required_wrong_and_unstable_pointer_meanings_refuse_with_corrections() {
+    let cases = [
+        (
+            "missing required record meaning",
+            r#"abstraction Bad using v { type M::ConfigVersion to "Version" { note to "note"; }; }"#,
+            "MissingRequiredValueView",
+            "add `means <FSL type>` to this field binding",
+        ),
+        (
+            "wrong record meaning",
+            r#"abstraction Bad using v { type M::ConfigVersion to "Version" { note to "note" means Integer; }; }"#,
+            "ValueViewTypeMismatch",
+            "use `means` with the field, parameter, or result's declared FSL type",
+        ),
+        (
+            "bounded integer is not an unbounded integer",
+            r#"abstraction Bad using v { type M::ConfigVersion to "Version" { version to "version" means Int[0, 9]; }; }"#,
+            "ValueViewTypeMismatch",
+            "use `means` with the field, parameter, or result's declared FSL type",
+        ),
+        (
+            "pointer without stable object identity",
+            r#"abstraction Bad using v { type M::ConfigVersion to "Version" { link to "link" means Reference<M::Metadata>; }; }"#,
+            "ValueViewTypeMismatch",
+            "use `means` with the field, parameter, or result's declared FSL type",
+        ),
+    ];
+    for (case, source, refusal, correction) in cases {
+        let detail = checked_with_abstraction(source)
+            .expect_err(case);
+        assert!(detail.contains(refusal), "{case}: {detail}");
+        assert!(detail.contains(correction), "{case}: {detail}");
+    }
 }
 
 /// FSpec FR-451: a relation read from two `abstraction` declarations is one

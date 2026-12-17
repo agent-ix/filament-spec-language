@@ -3667,7 +3667,10 @@ fn abstraction(g: &mut Grammar) {
             x(";"),
         ]),
     );
-    g.insert(P::FieldBinding, s(vec![member(), x("to"), text(), x(";")]));
+    g.insert(
+        P::FieldBinding,
+        s(vec![member(), x("to"), text(), opt(r(P::ValueView)), x(";")]),
+    );
     g.insert(
         P::PopulationBinding,
         s(vec![
@@ -3690,10 +3693,33 @@ fn abstraction(g: &mut Grammar) {
             x("("),
             opt(list(|| r(P::ParameterBinding))),
             x(")"),
+            opt(r(P::ResultView)),
             x(";"),
         ]),
     );
-    g.insert(P::ParameterBinding, s(vec![member(), x("to"), text()]));
+    g.insert(
+        P::ParameterBinding,
+        s(vec![member(), x("to"), text(), opt(r(P::ValueView))]),
+    );
+    g.insert(
+        P::ValueView,
+        s(vec![
+            x("means"),
+            r(P::TypeReference),
+            opt(s(vec![x("{"), plus(r(P::ValueViewMember)), x("}")])),
+        ]),
+    );
+    g.insert(
+        P::ValueViewMember,
+        s(vec![
+            member(),
+            x("to"),
+            text(),
+            opt(r(P::ValueView)),
+            x(";"),
+        ]),
+    );
+    g.insert(P::ResultView, s(vec![x("result"), r(P::ValueView), x(";")]));
     guarantee(g);
     induction(g);
     composition(g);

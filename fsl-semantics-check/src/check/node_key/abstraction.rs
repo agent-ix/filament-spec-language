@@ -37,6 +37,75 @@ filament_semantic_value::debug_with_struct!(ObjectEntry, "ObjectEntry" { ty: wit
 struct FieldEntry {
     name: String,
     rust_field: String,
+    view: ValueViewEntry,
+}
+
+/// One recursive value view carried by the checked abstraction relation.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct ValueViewEntry {
+    type_node: NodeRef,
+    members: Vec<ValueViewMemberEntry>,
+}
+
+/// One FSL member identity/rename with its nested value view.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+struct ValueViewMemberEntry {
+    name: String,
+    rust_name: String,
+    view: ValueViewEntry,
+}
+
+impl ValueViewEntry {
+    /// A value type and its complete member mapping.
+    pub(crate) fn new(
+        type_node: NodeKey,
+        members: Vec<(String, String, ValueViewEntry)>,
+    ) -> Self {
+        Self {
+            type_node: NodeRef::Admitted(type_node),
+            members: members
+                .into_iter()
+                .map(|(name, rust_name, view)| ValueViewMemberEntry {
+                    name,
+                    rust_name,
+                    view,
+                })
+                .collect(),
+        }
+    }
+
+    /// The checked package type node.
+    pub fn type_node(&self) -> &NodeRef {
+        &self.type_node
+    }
+
+    /// Each FSL member, Rust spelling and nested value view.
+    pub fn members(&self) -> impl Iterator<Item = (&str, &str, &ValueViewEntry)> {
+        self.members.iter().map(|member| {
+            (member.name.as_str(), member.rust_name.as_str(), &member.view)
+        })
+    }
+
+    fn for_each_ref(&self, visit: &mut impl FnMut(&NodeRef)) {
+        visit(&self.type_node);
+        for member in &self.members {
+            member.view.for_each_ref(visit);
+        }
+    }
+
+    fn map_refs(&self, map: &mut impl FnMut(&NodeRef) -> NodeRef) -> Self {
+        Self {
+            type_node: map(&self.type_node),
+            members: self
+                .members
+                .iter()
+                .map(|member| ValueViewMemberEntry {
+                    view: member.view.map_refs(map),
+                    ..member.clone()
+                })
+                .collect(),
+        }
+    }
 }
 
 /// One population binding: `{population, collection}`.
@@ -57,15 +126,17 @@ pub struct FrameEntry {
     function: Vec<String>,
     receiver: String,
     parameters: Vec<ParameterEntry>,
+    result_view: Option<ValueViewEntry>,
 }
 
-filament_semantic_value::debug_with_struct!(FrameEntry, "FrameEntry" { context: with, operation: plain, function: plain, receiver: plain, parameters: plain });
+filament_semantic_value::debug_with_struct!(FrameEntry, "FrameEntry" { context: with, operation: plain, function: plain, receiver: plain, parameters: plain, result_view: plain });
 
 /// One parameter binding: `{name, rust_parameter}`.
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]
 struct ParameterEntry {
     name: String,
     rust_parameter: String,
+    view: ValueViewEntry,
 }
 
 impl ObjectEntry {
@@ -86,20 +157,40 @@ impl ObjectEntry {
             .map(|field| (field.name.as_str(), field.rust_field.as_str()))
     }
 
+    /// The checked value type of one field.
+    pub fn field_type(&self, name: &str) -> Option<&NodeRef> {
+        self.fields
+            .iter()
+            .find(|field| field.name == name)
+            .map(|field| &field.view.type_node)
+    }
+
+    /// The complete recursive view of a field's implementation value.
+    pub fn field_view(&self, name: &str) -> Option<&ValueViewEntry> {
+        self.fields
+            .iter()
+            .find(|field| field.name == name)
+            .map(|field| &field.view)
+    }
+
     /// The binding of the object type `ty`, with each `(field, rust_field)`
     /// pair; the pairs are sorted by field name as UTF-8 bytes.
     pub(crate) fn new(
         ty: NodeKey,
         rust_type: Vec<String>,
-        mut fields: Vec<(String, String)>,
+        mut fields: Vec<(String, String, ValueViewEntry)>,
     ) -> Self {
-        fields.sort();
+        fields.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         Self {
             ty: NodeRef::Admitted(ty),
             rust_type,
             fields: fields
                 .into_iter()
-                .map(|(name, rust_field)| FieldEntry { name, rust_field })
+                .map(|(name, rust_field, view)| FieldEntry {
+                    name,
+                    rust_field,
+                    view,
+                })
                 .collect(),
         }
     }
@@ -153,6 +244,27 @@ impl FrameEntry {
             .map(|parameter| (parameter.name.as_str(), parameter.rust_parameter.as_str()))
     }
 
+    /// The checked value type of one operation parameter.
+    pub fn parameter_type(&self, name: &str) -> Option<&NodeRef> {
+        self.parameters
+            .iter()
+            .find(|parameter| parameter.name == name)
+            .map(|parameter| &parameter.view.type_node)
+    }
+
+    /// The complete recursive view of an operation parameter.
+    pub fn parameter_view(&self, name: &str) -> Option<&ValueViewEntry> {
+        self.parameters
+            .iter()
+            .find(|parameter| parameter.name == name)
+            .map(|parameter| &parameter.view)
+    }
+
+    /// The operation result's recursive view, when it returns a value.
+    pub fn result_view(&self) -> Option<&ValueViewEntry> {
+        self.result_view.as_ref()
+    }
+
     /// The binding of `operation` of the object type `context`, with each
     /// `(parameter, rust_parameter)` pair; the pairs are sorted by parameter
     /// name as UTF-8 bytes.
@@ -161,9 +273,10 @@ impl FrameEntry {
         operation: String,
         function: Vec<String>,
         receiver: String,
-        mut parameters: Vec<(String, String)>,
+        mut parameters: Vec<(String, String, ValueViewEntry)>,
+        result_view: Option<ValueViewEntry>,
     ) -> Self {
-        parameters.sort();
+        parameters.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
         Self {
             context: NodeRef::Admitted(context),
             operation,
@@ -171,11 +284,13 @@ impl FrameEntry {
             receiver,
             parameters: parameters
                 .into_iter()
-                .map(|(name, rust_parameter)| ParameterEntry {
+                .map(|(name, rust_parameter, view)| ParameterEntry {
                     name,
                     rust_parameter,
+                    view,
                 })
                 .collect(),
+            result_view,
         }
     }
 }
@@ -220,11 +335,9 @@ impl AbstractionTerm {
     /// Every admitted `type`, `population` and `context` target in structural
     /// order. A pending target is a lowering fault and cannot be emitted.
     pub fn targets(&self) -> Result<BTreeSet<NodeKey>, NodeKeyRefusal> {
-        self.objects
-            .iter()
-            .map(|entry| &entry.ty)
-            .chain(self.populations.iter().map(|entry| &entry.population))
-            .chain(self.frames.iter().map(|entry| &entry.context))
+        let mut refs = Vec::new();
+        self.for_each_ref(&mut |reference| refs.push(reference.clone()));
+        refs.into_iter()
             .map(|reference| {
                 reference
                     .admitted()
@@ -238,12 +351,21 @@ impl AbstractionTerm {
     pub(crate) fn for_each_ref(&self, visit: &mut impl FnMut(&NodeRef)) {
         for entry in &self.objects {
             visit(&entry.ty);
+            for field in &entry.fields {
+                field.view.for_each_ref(visit);
+            }
         }
         for entry in &self.populations {
             visit(&entry.population);
         }
         for entry in &self.frames {
             visit(&entry.context);
+            for parameter in &entry.parameters {
+                parameter.view.for_each_ref(visit);
+            }
+            if let Some(result_view) = &entry.result_view {
+                result_view.for_each_ref(visit);
+            }
         }
     }
 
@@ -254,6 +376,14 @@ impl AbstractionTerm {
             .iter()
             .map(|entry| ObjectEntry {
                 ty: map(&entry.ty),
+                fields: entry
+                    .fields
+                    .iter()
+                    .map(|field| FieldEntry {
+                        view: field.view.map_refs(map),
+                        ..field.clone()
+                    })
+                    .collect(),
                 ..entry.clone()
             })
             .collect();
@@ -270,6 +400,18 @@ impl AbstractionTerm {
             .iter()
             .map(|entry| FrameEntry {
                 context: map(&entry.context),
+                parameters: entry
+                    .parameters
+                    .iter()
+                    .map(|parameter| ParameterEntry {
+                        view: parameter.view.map_refs(map),
+                        ..parameter.clone()
+                    })
+                    .collect(),
+                result_view: entry
+                    .result_view
+                    .as_ref()
+                    .map(|view| view.map_refs(map)),
                 ..entry.clone()
             })
             .collect();

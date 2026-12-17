@@ -116,9 +116,10 @@ mod scc;
 mod type_environment_owner;
 pub use abstraction::{
     AbstractionKey, AbstractionRefusal, AuthoredBinding, CheckedAbstractionRelation,
-    CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,
+    BindingValueViews, CheckedBinding, CheckedFrameBinding, CheckedOperationContractReferences,
     CheckedOperationPopulation, FrameBinding, FrameNodes, MalformedEntry, ObjectBinding,
-    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
+    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver, ValueView,
+    ValueViewMember,
 };
 pub use abstraction::{AbstractionNodeRefusal, AbstractionNodes};
 pub use clock_order::{clock_part_order, ClockConstraintOrder, ClockStepOrder, SlotMaximum};
@@ -502,7 +503,7 @@ pub use model_gate::{ModelFamily, ModelGateRefusal, OwnerKind};
 pub use node_key::quantity_spelling;
 pub use node_key::{
     AbstractionTerm, ExtensionClauseTerm, ExtensionTerm, FrameEntry, ObjectEntry, PopulationEntry,
-    StepReadTerm,
+    StepReadTerm, ValueViewEntry,
 };
 pub use node_key::{
     AggregateTerm, ApplicationTerm, Binding, BindingValue, BodyTerm, FrameDeletesScoped,
@@ -1259,6 +1260,9 @@ pub struct SourceCheckedGraph {
     /// type's node.
     source_parameter_nodes:
         BTreeMap<(filament_exact::NodeKey, String, String), filament_exact::NodeKey>,
+    source_value_member_nodes:
+        BTreeMap<(filament_exact::NodeKey, String), filament_exact::NodeKey>,
+    source_result_nodes: BTreeMap<(filament_exact::NodeKey, String), filament_exact::NodeKey>,
     clock_declaration_table: crate::model::clock_reference::normalization::ClockDeclarationTable,
     /// The FSL-only facts of each checked refinement, index-aligned with
     /// `refinements`.
@@ -1430,6 +1434,8 @@ impl DebugWith for SourceCheckedGraph {
             timed_model_facts: _,
             source_clock_members,
             source_parameter_nodes,
+            source_value_member_nodes,
+            source_result_nodes,
             clock_declaration_table,
             refinement_facts: _,
             abstractions,
@@ -1541,6 +1547,8 @@ impl DebugWith for SourceCheckedGraph {
             .field("time_sources", &Seq(time_sources, table))
             .field("time_units", &With(time_units, table))
             .field("source_parameter_nodes", &source_parameter_nodes.len())
+            .field("source_value_member_nodes", &source_value_member_nodes.len())
+            .field("source_result_nodes", &source_result_nodes.len())
             .field(
                 "source_clock_members",
                 &source_clock_members
@@ -3889,6 +3897,41 @@ impl SourceCheckedGraph {
             operation.to_owned(),
             parameter.to_owned(),
         ))
+    }
+
+    /// FR-450: the exact checked value type of an effective selected-model
+    /// field or recursive record member.
+    pub fn source_value_member_node(
+        &self,
+        owner: &filament_exact::NodeKey,
+        member: &str,
+    ) -> Option<&filament_exact::NodeKey> {
+        self.source_value_member_nodes
+            .get(&(owner.clone(), member.to_owned()))
+    }
+
+    /// The retained effective record members for one selected model value.
+    pub fn source_value_members(
+        &self,
+        owner: &filament_exact::NodeKey,
+    ) -> Option<Vec<(String, filament_exact::NodeKey)>> {
+        let members = self
+            .source_value_member_nodes
+            .iter()
+            .filter(|((held, _), _)| held == owner)
+            .map(|((_, name), node)| (name.clone(), node.clone()))
+            .collect::<Vec<_>>();
+        (!members.is_empty()).then_some(members)
+    }
+
+    /// FR-451: the checked type node of a non-unit source operation result.
+    pub fn source_result_node(
+        &self,
+        object: &filament_exact::NodeKey,
+        operation: &str,
+    ) -> Option<&filament_exact::NodeKey> {
+        self.source_result_nodes
+            .get(&(object.clone(), operation.to_owned()))
     }
 
     /// FR-367 "Member entries": the authored members of the source record,

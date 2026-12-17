@@ -3187,7 +3187,56 @@ impl<'a> Lowering<'a> {
             declaration.clone(),
         )
         .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
+        if matches!(record, DomainPackageRecord::ObjectType(_)) {
+            self.retain_object_value_nodes(&key, declaration, model, location)?;
+        }
         Ok(key)
+    }
+
+    /// Retain the effective members and operation slot types of an external
+    /// selected object, whose FR-322 declaration body intentionally stays
+    /// empty.
+    fn retain_object_value_nodes(
+        &mut self,
+        key: &NodeKey,
+        declaration: &DeclarationKey,
+        model: &AdmittedModel,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let effective = model
+            .object_type_id(declaration)
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        let attributes = self
+            .scope
+            .types()
+            .attributes(effective.clone())
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        for attribute in attributes.iter() {
+            let field = attribute.field();
+            let value_node = self.type_node(field.value_type(), location)?;
+            self.source_value_member_nodes
+                .insert((key.clone(), field.name().to_owned()), value_node);
+        }
+        let operations = self
+            .scope
+            .operations()
+            .declared_by(effective)
+            .to_vec();
+        for operation in &operations {
+            for (parameter, value_type) in operation.parameters() {
+                let value_node = self.type_node(value_type, location)?;
+                self.source_parameter_nodes.insert(
+                    (key.clone(), operation.name().to_owned(), parameter.clone()),
+                    value_node,
+                );
+            }
+            if let Some(value_type) = operation.result() {
+                let value_node = self.type_node(value_type, location)?;
+                self.source_result_nodes
+                    .insert((key.clone(), operation.name().to_owned()), value_node);
+            }
+        }
+        Ok(())
     }
 
     /// Root one checked object in the unit's source model. The placeholder is
@@ -3301,6 +3350,12 @@ impl<'a> Lowering<'a> {
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     node,
                 );
+            }
+            if let Some(value_type) = operation.result() {
+                let node = self.type_node(value_type, location)?;
+                self.record(node.clone(), OccurrenceRole::Generated, location.clone());
+                self.source_result_nodes
+                    .insert((key.clone(), operation.name().to_owned()), node);
             }
         }
         Ok(key.clone())
