@@ -2674,9 +2674,10 @@ pub enum GenerateSelection {
 pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
     contract: Option<fsl_replay::contract_check::ContractClaim>,
+    obligation: Result<fsl_package::ObligationIdentity, fsl_package::ObligationIdentityError>,
     bound_item:
         Option<Result<fsl_package::BoundItem, fsl_analyze::provider::ProviderBoundItemRefusal>>,
-    entry_values: Option<fsl_analyze::provider::EntryValues>,
+    reads_user_code: bool,
 }
 
 impl GenerateClaimContext {
@@ -2700,7 +2701,8 @@ impl GenerateClaimContext {
         self.contract.as_ref()
     }
 
-    /// The exact FR-307 result retained by preparation for this item.
+    /// The direct FR-307 source result retained by preparation for this item.
+    /// Invariant operation links are available through [`Self::proof_job`].
     #[implements("FSpec-FR-834-AC-5")]
     pub fn bound_item(
         &self,
@@ -2710,26 +2712,83 @@ impl GenerateClaimContext {
             &fsl_analyze::provider::ProviderBoundItemRefusal,
         >,
     > {
-        if let Some(bound) = self.bound_item.as_ref() {
-            return Some(match bound {
-                Ok(bound) => Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound)),
-                Err(refusal) => Err(refusal),
-            });
-        }
-        let operations = self.entry_values.as_ref()?.preservation();
-        (!operations.is_empty()).then_some(Ok(
-            fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
-                fsl_package::ProviderBoundItem::InvariantOperations(operations),
-            ),
-        ))
+        self.bound_item.as_ref().map(|bound| match bound {
+            Ok(bound) => Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound)),
+            Err(refusal) => Err(refusal),
+        })
     }
 
-    /// The canonical typed declaration values read by this selected item.
-    /// An empty `values()` slice means the item reads no declarations; `None`
-    /// means preparation did not retain an admitted projection.
+    /// Borrow the core proof job for this selected request position from its
+    /// prepared owner. The job does not retain or clone package facts.
     #[implements("FSpec-FR-834-AC-5")]
-    pub fn entry_values(&self) -> Option<&fsl_analyze::provider::EntryValues> {
-        self.entry_values.as_ref()
+    pub fn proof_job<'a, P: GeneratePrepared>(
+        &'a self,
+        prepared: &'a P,
+        request_index: usize,
+        kind: filament_checked::model::capability::Capability,
+    ) -> Option<Result<fsl_package::ProofJob<'a>, GenerateProofJobRefusal<'a>>> {
+        let facts = prepared.claim_facts(request_index)?;
+        if facts.contract.claim() != &self.occurrence
+            || !std::ptr::eq(prepared.checked_package(), facts.package)
+        {
+            return Some(Err(GenerateProofJobRefusal::ClaimMismatch));
+        }
+        if let Some(error) = facts.proof_input_error {
+            return Some(Err(GenerateProofJobRefusal::Input(error)));
+        }
+        let contract = self.contract.as_ref()?;
+        match contract.subject() {
+            fsl_replay::contract_check::ContractSubject::Postcondition { .. }
+            | fsl_replay::contract_check::ContractSubject::Frame => match facts.bound_item {
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound)))
+                    if bound.item == self.occurrence => {}
+                Some(Err(refusal)) => {
+                    return Some(Err(GenerateProofJobRefusal::BoundItem(refusal)));
+                }
+                _ => return Some(Err(GenerateProofJobRefusal::MissingBoundItem)),
+            },
+            fsl_replay::contract_check::ContractSubject::Invariant { .. }
+                if !facts.entry_values.preservation().is_empty() =>
+            {
+                match facts.bound_item {
+                    Some(Ok(
+                        fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
+                            fsl_package::ProviderBoundItem::InvariantOperations(links),
+                        ),
+                    )) if std::ptr::eq(links, facts.entry_values.preservation()) => {}
+                    Some(Err(refusal)) => {
+                        return Some(Err(GenerateProofJobRefusal::BoundItem(refusal)));
+                    }
+                    _ => return Some(Err(GenerateProofJobRefusal::MissingBoundItem)),
+                }
+            }
+            _ => {}
+        }
+        let obligation = match &self.obligation {
+            Ok(obligation) => obligation,
+            Err(error) => return Some(Err(GenerateProofJobRefusal::Identity(*error))),
+        };
+        if let Some(Err(refusal)) = facts.bound_item.as_ref() {
+            return Some(Err(GenerateProofJobRefusal::BoundItem(refusal)));
+        }
+        let binding = match facts.bound_item {
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
+                binding,
+            ))) => Some(binding),
+            _ => None,
+        };
+        Some(Ok(fsl_package::ProofJob::new(
+            facts.package,
+            &self.occurrence,
+            kind,
+            obligation,
+            facts.entry_values,
+            binding,
+            facts.constraint,
+            facts.premises,
+            facts.dependencies,
+            facts.initial_cases,
+        )))
     }
 
     fn requires_user_crate(&self) -> bool {
@@ -2739,10 +2798,7 @@ impl GenerateClaimContext {
         match contract.subject() {
             fsl_replay::contract_check::ContractSubject::Postcondition { .. }
             | fsl_replay::contract_check::ContractSubject::Frame => true,
-            fsl_replay::contract_check::ContractSubject::Invariant { .. } => self
-                .entry_values
-                .as_ref()
-                .is_some_and(|values| !values.preservation().is_empty()),
+            fsl_replay::contract_check::ContractSubject::Invariant { .. } => self.reads_user_code,
             fsl_replay::contract_check::ContractSubject::Precondition { .. }
             | fsl_replay::contract_check::ContractSubject::NotStepSimulable
             | fsl_replay::contract_check::ContractSubject::StepRelation
@@ -2752,10 +2808,11 @@ impl GenerateClaimContext {
 
     fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
         Self {
+            obligation: fsl_package::ObligationIdentity::from_claim_occurrence(&occurrence),
             occurrence,
             contract: None,
             bound_item: None,
-            entry_values: None,
+            reads_user_code: false,
         }
     }
 
@@ -2818,7 +2875,14 @@ impl GenerateClaimContext {
             Some(Err(refusal)) => Some(Err(refusal.clone())),
             None => None,
         };
-        self.entry_values = Some(facts.entry_values);
+        self.reads_user_code = matches!(
+            facts.contract.subject(),
+            fsl_replay::contract_check::ContractSubject::Postcondition { .. }
+                | fsl_replay::contract_check::ContractSubject::Frame
+        ) || matches!(
+            facts.contract.subject(),
+            fsl_replay::contract_check::ContractSubject::Invariant { .. }
+        ) && !facts.entry_values.preservation().is_empty();
         Ok(self)
     }
 }
@@ -2826,7 +2890,10 @@ impl GenerateClaimContext {
 /// Typed facts the driver retains from the same admitted item selection.
 /// FSL owns the EntryValues projection and retains these facts without
 /// reconstructing a target from its occurrence.
+#[derive(Clone, Copy)]
 pub struct GeneratePreparedClaimFacts<'a> {
+    /// The exact checked package retained by this prepared owner.
+    pub package: &'a filament_contract_model::CheckedPackageV2,
     /// Existing source/package contract selection for this item.
     pub contract: &'a fsl_replay::contract_check::ContractClaim,
     /// The exact export result computed from the admitted package.
@@ -2837,7 +2904,32 @@ pub struct GeneratePreparedClaimFacts<'a> {
         >,
     >,
     /// FSL's canonical typed projection from the admitted checked package.
-    pub entry_values: fsl_analyze::provider::EntryValues,
+    pub entry_values: &'a fsl_analyze::provider::EntryValues,
+    /// The optional checked state constraint selected for the proof.
+    pub constraint: Option<&'a semantic_value::provenance::OccurrenceKey>,
+    /// The checked rule premises prepared for this item.
+    pub premises: &'a [fsl_package::RulePremise],
+    /// The admitted initial cases in their selected order.
+    pub initial_cases: &'a [fsl_package::InitialCase],
+    /// The admitted checked dependency closure in dependency order.
+    pub dependencies: &'a [&'a filament_contract_model::CheckedPackageV2],
+    /// A typed refusal while preparing the proof inputs, if one occurred.
+    pub proof_input_error: Option<&'a fsl_package::ProofInputError>,
+}
+
+/// Why a generate item's borrowed proof job could not be provided.
+#[derive(Debug)]
+pub enum GenerateProofJobRefusal<'a> {
+    /// The prepared facts do not describe this context's exact claim/package.
+    ClaimMismatch,
+    /// The selected contract requires an FR-307 result that was not prepared.
+    MissingBoundItem,
+    /// The shared entry/premise preparation refused.
+    Input(&'a fsl_package::ProofInputError),
+    /// The claim occurrence could not form an obligation identity.
+    Identity(fsl_package::ObligationIdentityError),
+    /// The exact FR-307 result refused.
+    BoundItem(&'a fsl_analyze::provider::ProviderBoundItemRefusal),
 }
 
 impl GenerateSelection {
@@ -3207,10 +3299,11 @@ pub trait GeneratePrepared {
     /// The exact checked package returned by FSL's strict read in preparation.
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
 
-    /// Typed facts retained from the same source/package admission for the
-    /// request item at `request_index`. `None` is appropriate for items with
-    /// no contract selection; a contract is never synthesized from the claim
-    /// occurrence by FSL.
+    /// Typed facts borrowed from the same source/package admission for the
+    /// request item at `request_index`: exact package, claim, entry values,
+    /// premises, initial cases and dependency closure. `None` is appropriate
+    /// for items with no contract selection; a contract is never synthesized
+    /// from the claim occurrence by FSL.
     fn claim_facts(&self, _request_index: usize) -> Option<GeneratePreparedClaimFacts<'_>> {
         None
     }

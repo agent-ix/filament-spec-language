@@ -56,6 +56,21 @@ impl GeneratePrepared for Prepared {
     }
 }
 
+struct PreparedClaimFacts<'a> {
+    package: &'a filament_contract_model::CheckedPackageV2,
+    facts: GeneratePreparedClaimFacts<'a>,
+}
+
+impl GeneratePrepared for PreparedClaimFacts<'_> {
+    fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
+        self.package
+    }
+
+    fn claim_facts(&self, _request_index: usize) -> Option<GeneratePreparedClaimFacts<'_>> {
+        Some(self.facts)
+    }
+}
+
 /// Resolves each item as the driver does, then selects backend `kani`.
 #[derive(Default)]
 struct Recorder {
@@ -1269,9 +1284,15 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
         ));
         assert!(version.read());
         let facts = GeneratePreparedClaimFacts {
+            package,
             contract: &contract,
             bound_item: None,
-            entry_values,
+            entry_values: &entry_values,
+            constraint: None,
+            premises: &[],
+            initial_cases: &[],
+            dependencies: &[],
+            proof_input_error: None,
         };
         let selected_occurrence = context.occurrence().clone();
         assert!(matches!(
@@ -1281,6 +1302,47 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
                 ..
             })
         ));
+        let direct_binding = fsl_package::BoundItem {
+            item: contract.claim().clone(),
+            bindings: Vec::new(),
+        };
+        let premises = Vec::new();
+        let initial_cases = vec![fsl_package::InitialCase {
+            context_object: None,
+            state: json!({"versionNumber": 0}),
+        }];
+        let prepared_facts = GeneratePreparedClaimFacts {
+            package,
+            contract: &contract,
+            bound_item: Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(
+                &direct_binding,
+            ))),
+            entry_values: &entry_values,
+            constraint: None,
+            premises: &premises,
+            initial_cases: &initial_cases,
+            dependencies: &[],
+            proof_input_error: None,
+        };
+        let prepared = PreparedClaimFacts {
+            package,
+            facts: prepared_facts,
+        };
+        let claim = GenerateClaimContext::from_occurrence(selected_occurrence.clone())
+            .with_prepared_facts(prepared_facts, row_index)
+            .expect("the selected direct FR-307 binding is retained");
+        let proof_job = claim
+            .proof_job(&prepared, row_index, Capability::OperationContract)
+            .expect("the prepared request exposes its proof job")
+            .expect("the typed selected facts form a proof job");
+        assert!(std::ptr::eq(proof_job.entries(), &entry_values));
+        assert!(std::ptr::eq(proof_job.premises(), premises.as_slice()));
+        assert!(std::ptr::eq(proof_job.initial(), initial_cases.as_slice()));
+        assert!(proof_job.binding().is_none());
+        assert!(matches!(
+            claim.bound_item(),
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_)))
+        ));
         let mismatched =
             GenerateClaimContext::from_occurrence(semantic_value::provenance::OccurrenceKey::new(
                 selected_occurrence.node().clone(),
@@ -1289,19 +1351,26 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
                     selected_occurrence.origin().ordinal() + 1,
                 ),
             ));
+        let mismatch_entry_values = fsl_analyze::provider::contract_entry_values(
+            contract.claim(),
+            contract.subject(),
+            &model_input.input(),
+            package,
+            &graph,
+            &dependencies,
+            inputs.limits.read.work,
+        )
+        .expect("the canonical projection can be rebuilt from the same admitted view");
         let mismatch_facts = GeneratePreparedClaimFacts {
+            package,
             contract: &contract,
             bound_item: None,
-            entry_values: fsl_analyze::provider::contract_entry_values(
-                contract.claim(),
-                contract.subject(),
-                &model_input.input(),
-                package,
-                &graph,
-                &dependencies,
-                inputs.limits.read.work,
-            )
-            .expect("the canonical projection can be rebuilt from the same admitted view"),
+            entry_values: &mismatch_entry_values,
+            constraint: None,
+            premises: &[],
+            initial_cases: &[],
+            dependencies: &[],
+            proof_input_error: None,
         };
         assert!(matches!(
             mismatched.with_prepared_facts(mismatch_facts, row_index),

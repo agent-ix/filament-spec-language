@@ -24,10 +24,12 @@ use ix_trace_rs::implements;
 use crate::CheckedPackage;
 
 mod entry_values;
+mod proof_job;
 pub use entry_values::{
-    EntryValue, EntryValueDomain, EntryValueSlot, EntryValues, PreservationEntryValues,
-    ProviderBoundItem,
+    EntryDeclaration, EntryDeclarationRefusal, EntryValue, EntryValueDomain, EntryValueSlot,
+    EntryValues, PremiseTarget, PreservationEntryValues, ProviderBoundItem, RulePremise,
 };
+pub use proof_job::{InitialCase, ProofInputError, ProofJob};
 
 /// An item with every binding it references, in ascending key order.
 #[derive(Clone, Debug, Eq, PartialEq)]

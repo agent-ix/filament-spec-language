@@ -52,6 +52,7 @@ protocol Update using p over (input: Lamp) on origin {
 #[derive(Debug)]
 struct FrameStage {
     wrong_parameter: bool,
+    missing_formal: bool,
     sent: Arc<Mutex<Option<JsonValue>>>,
 }
 
@@ -71,8 +72,50 @@ impl crate::analyze::LinkedResultProvider for FrameStage {
         assert_eq!(claim.claim(), item.occurrence());
         assert_eq!(item.extent(), ExtentClassification::Bounded);
         assert!(matches!(claim.subject(), ContractSubject::Frame));
-
+        use fsl_package::{EntryDeclarationRefusal, EntryValue, EntryValueSlot, ProofInputError};
+        let admitted = request.admitted_package().unwrap();
         let graph = WireGraph::read_package_bytes(request.package().bytes()).unwrap();
+        if self.missing_formal {
+            assert!(request.entry_values(0).is_none());
+            assert!(
+                matches!(request.proof_input_error(0), Some(ProofInputError::MissingDeclaration {
+                owner, members
+            }) if owner == &graph.wire_id(claim.claim().node()).unwrap() && members == &["n"])
+            );
+        } else {
+            let parameter = request
+                .entry_values(0)
+                .unwrap_or_else(|| {
+                    panic!(
+                        "frame entries unavailable: {:?}",
+                        request.proof_input_error(0)
+                    )
+                })
+                .values()
+                .iter()
+                .find(|value| matches!(value.slot(), EntryValueSlot::Parameter { .. }))
+                .unwrap();
+            assert!(request
+                .rule_premises(0)
+                .is_some_and(|premises| premises.is_empty()));
+            assert_eq!(
+                parameter.declaration(admitted).unwrap().package.name(),
+                admitted.name()
+            );
+            let wrong_owner = EntryValue::new(
+                parameter.slot().clone(),
+                parameter.members().to_vec(),
+                parameter.domain().clone(),
+                parameter.read(),
+                "unrelated-package",
+                parameter.occurrence().clone(),
+            );
+            assert_eq!(
+                wrong_owner.declaration(admitted).err(),
+                Some(EntryDeclarationRefusal::WrongOwner)
+            );
+        }
+
         let document: JsonValue = serde_json::from_slice(request.package().bytes()).unwrap();
         let object = document["semantic_graph"]["nodes"]
             .as_array()
@@ -223,6 +266,15 @@ fn prove_linked_bound_frame_settles_with_its_source_and_package_entry_loci() {
         fsl_package::emit(&package, &fsl_package::EmitRequest::new(emit_limits)).unwrap();
     let bytes = emission.package().bytes();
     let admitted = fsl_package::admit_checked_package(bytes, &packages, read_limits).unwrap();
+    let mut duplicate: JsonValue = serde_json::from_slice(bytes).unwrap();
+    let source_map = duplicate["source_map"].as_array_mut().unwrap();
+    source_map.push(source_map[0].clone());
+    assert!(fsl_package::admit_checked_package(
+        &serde_json::to_vec(&duplicate).unwrap(),
+        &packages,
+        read_limits
+    )
+    .is_err());
     let mut budget = read_limits.native_join_budget();
     let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
     let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
@@ -326,6 +378,7 @@ fn prove_linked_bound_frame_settles_with_its_source_and_package_entry_loci() {
                         BackendTool::new("cargo-kani", "1").unwrap(),
                         Box::new(FrameStage {
                             wrong_parameter,
+                            missing_formal,
                             sent: Arc::clone(&sent),
                         }),
                     )
@@ -430,9 +483,23 @@ fn prove_linked_bound_frame_settles_with_its_source_and_package_entry_loci() {
                 &mut output,
             )
             .unwrap();
-            let record = records
-                .pop()
-                .unwrap()
+            let analyzed = records.pop().unwrap();
+            if missing_formal {
+                let diagnostic = analyzed
+                    .provider_diagnostic
+                    .as_deref()
+                    .expect("the named declaration refusal carries its provider diagnostic");
+                assert_eq!(diagnostic.code(), "invalid_result");
+                assert_eq!(diagnostic.cause(), Some("invalid-value"));
+                assert!(
+                    diagnostic.message().contains("`/scope`")
+                        && diagnostic.message().contains("missing declaration")
+                        && diagnostic.message().contains("setLevel"),
+                    "{}",
+                    diagnostic.message()
+                );
+            }
+            let record = analyzed
                 .outcome_item(&package, &mut output)
                 .unwrap()
                 .unwrap();
@@ -449,13 +516,6 @@ fn prove_linked_bound_frame_settles_with_its_source_and_package_entry_loci() {
                     serde_json::to_value(&record).unwrap()
                 );
                 assert!(record.scope().is_none());
-                if missing_formal {
-                    let record = serde_json::to_string(&record).unwrap();
-                    assert!(
-                        record.contains("missing parameter declaration setLevel.n"),
-                        "{record}"
-                    );
-                }
             } else {
                 assert_eq!(
                     record.result(),
