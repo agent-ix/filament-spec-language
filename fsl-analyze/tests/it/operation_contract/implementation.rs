@@ -211,6 +211,30 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             read(&broken).unwrap(),
             ReadDocument::Reproduced(_)
         ));
+        let read_record = |document: &ContractCounterexampleDocument| {
+            let mut output = fsl_foundation::budget::OutputAdmission::new(
+                fsl_foundation::budget::OutputAdmissionLimits {
+                    work_units: u64::MAX,
+                    output_bytes: u64::MAX,
+                },
+            );
+            fsl_engine_arms::contract_check::read_contract_record(
+                request,
+                None,
+                document,
+                std::num::NonZeroU64::new(10).unwrap(),
+                &Cancel::new(),
+                &mut output,
+            )
+        };
+        let report = read_record(&broken)
+            .expect("linked invariant preservation uses the implementation reader");
+        assert!(matches!(
+            report.outcome(),
+            Ok(fsl_engine_arms::contract_check::ContractOutcome::Refuted(
+                ..
+            ))
+        ));
         let mut err = broken.clone();
         err.executions[0].concrete.as_mut().unwrap().result = Some(json!({"Err": 1}));
         assert!(matches!(read(&err).unwrap(), ReadDocument::Reproduced(_)));
@@ -275,6 +299,10 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             read(&foreign),
             Err(ImplementationContractRefusal::Member(ref member)) if member == "operation"
         ));
+        assert!(matches!(
+            read_record(&foreign).unwrap().outcome(),
+            Ok(fsl_engine_arms::contract_check::ContractOutcome::ReplayParity)
+        ));
         let mut missing_post = broken.clone();
         missing_post.executions[0].post_state = None;
         assert!(matches!(
@@ -286,6 +314,10 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
         assert!(matches!(
             read(&initial_state).unwrap(),
             ReadDocument::ReplayRefused
+        ));
+        assert!(matches!(
+            read_record(&initial_state).unwrap().outcome(),
+            Ok(fsl_engine_arms::contract_check::ContractOutcome::ReplayRefused)
         ));
     });
 
@@ -367,6 +399,7 @@ enum LinkedContractResult {
 struct LinkedContractStage {
     result: LinkedContractResult,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    package_route: bool,
 }
 
 impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
@@ -389,7 +422,19 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
         assert!(claim.bound());
         assert_eq!(claim.claim(), item.occurrence());
         assert_eq!(item.index(), RequestIndex::new(0));
-        if matches!(
+        if self.package_route {
+            let refusal = request
+                .bound_item(0)
+                .expect("the package request retains a selected FR-307 item")
+                .expect_err("the package route must not invent an FR-307 binding");
+            assert_eq!(
+                refusal,
+                &fsl_analyze::provider::ProviderBoundItemRefusal::AdmittedPackageBindingUnavailable {
+                    item: claim.claim().clone(),
+                },
+                "the admitted-package route names the exact unavailable claim"
+            );
+        } else if matches!(
             claim.subject(),
             fsl_replay::contract_check::ContractSubject::Invariant { .. }
         ) && request.checked_package().is_some()
@@ -405,6 +450,23 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
             assert!(links
                 .iter()
                 .all(|link| link.bound.item == item.occurrence().clone()));
+            let context = request
+                .model_context(0)
+                .expect("the invariant request retains its model context")
+                .expect("the selected package admits its model context");
+            assert!(std::ptr::eq(
+                context.replay_request(),
+                request
+                    .contract_replay_request(0)
+                    .expect("the same replay request is exposed directly")
+            ));
+            assert_eq!(context.operations().len(), links.len());
+            assert!(!context.receiver_state().is_null());
+            assert!(!context.state_shape().types.is_empty());
+            assert!(context
+                .operations()
+                .iter()
+                .all(|operation| !operation.parameters.is_empty()));
         } else if claim.bound() {
             let bound = request
                 .bound_item(0)
@@ -660,6 +722,7 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                         Box::new(LinkedContractStage {
                             result: stage_result,
                             calls: Arc::clone(&calls),
+                            package_route,
                         }),
                     )
                     .unwrap(),

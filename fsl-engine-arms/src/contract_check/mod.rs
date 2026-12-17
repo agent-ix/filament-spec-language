@@ -28,7 +28,9 @@ mod bound_output;
 mod derive;
 mod report;
 mod selection;
-pub use report::{check_contract_record, read_contract_record, ContractReport};
+pub use report::{
+    check_contract_record, read_contract_record, routes_to_implementation_contract, ContractReport,
+};
 pub mod manifest;
 mod refinement_arguments;
 pub use derive::ContractTarget;
@@ -659,4 +661,15 @@ fn replay_request<'a>(
             abstract_initial,
         },
     )
+}
+
+/// Prepare the exact checked replay subject for a selected contract item.
+/// Provider request construction uses this same boundary to expose the
+/// already-admitted subject alongside its typed model context.
+#[implements("FR-940-AC-28")]
+pub fn prepared_replay_request<'a>(
+    request: &ContractRequest<'a>,
+) -> Result<fsl_replay_base::contract_check::vocabulary::ContractReplayRequest<'a>, ContractRefusal>
+{
+    replay_request(request)
 }

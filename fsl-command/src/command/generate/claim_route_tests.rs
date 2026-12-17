@@ -46,8 +46,7 @@ fn operation_contract_models() -> Value {
         "document":"ConfigVersion","formal_revision":1}}])
 }
 
-const KANI: &str =
-    r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1}"#;
+const KANI: &str = r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","crate":"src/main.rs","unwind":1}"#;
 
 struct Prepared(filament_contract_model::CheckedPackageV2);
 
@@ -1253,18 +1252,22 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
         let facts = GeneratePreparedClaimFacts {
             contract: &contract,
             bound_item: Ok(&bound),
-        };
-        let context = context
-            .with_prepared_facts(
-                facts,
+            entry_values: fsl_analyze::provider::contract_entry_values(
+                contract.claim(),
+                contract.subject(),
+                &model_input.input(),
                 package,
-                &model_input,
                 &graph,
                 &dependencies,
-                row_index,
+                Some(&bound),
             )
+            .expect("the typed declared-value projection is available"),
+        };
+        let context = context
+            .with_prepared_facts(facts.clone(), row_index)
             .expect("the selected row retains its exact prepared facts");
         assert_eq!(context.contract(), Some(&contract));
+        assert_eq!(context.claim_locus(), context.occurrence());
         assert_eq!(context.bound_item(), Some(Ok(&bound)));
         let values = context
             .entry_values()
@@ -1296,14 +1299,7 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
                 ),
             ));
         assert!(matches!(
-            mismatched.with_prepared_facts(
-                facts,
-                package,
-                &model_input,
-                &graph,
-                &dependencies,
-                row_index,
-            ),
+            mismatched.with_prepared_facts(facts, row_index),
             Err(GeneratePackageItemError::RouteContextRefused {
                 field: "prepared contract identity",
                 ..

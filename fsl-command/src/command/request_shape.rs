@@ -455,7 +455,8 @@ const GENERATE: &[Entry] = &[
             required("memory_bytes", Shape::Leaf("1048576")),
             required("wall_clock_ms", Shape::Leaf("0")),
             required("subject_path", Shape::Leaf("\"crate::subject\"")),
-            required("unwind", Shape::Leaf("1")),
+            Entry::Optional(field("crate", Shape::Leaf("\"src/main.rs\""))),
+            Entry::Optional(field("unwind", Shape::Leaf("1"))),
         ]),
     )),
 ];

@@ -13,6 +13,25 @@ use super::bound_output::{Admission as BoundAdmission, Stop as BoundStop};
 use super::{ContractOutcome, ContractRefusal};
 use fsl_replay_base::contract_check::vocabulary::ContractSimulationData;
 
+/// Whether a linked provider document for `claim` must be read by the
+/// implementation-contract reader. Invariant preservation is a bound
+/// operation execution even though the invariant claim itself is unbound;
+/// invariant initial-state documents also go through that reader so it can
+/// return its named refusal.
+pub fn routes_to_implementation_contract(
+    claim: &ContractClaim,
+    document: &fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument,
+) -> bool {
+    matches!(
+        claim.subject(),
+        fsl_replay_base::contract_check::vocabulary::ContractSubject::Invariant { .. }
+    ) && matches!(
+        document.obligation,
+        fsl_replay_base::contract_check::vocabulary::ContractObligation::Preservation
+            | fsl_replay_base::contract_check::vocabulary::ContractObligation::InitialState
+    )
+}
+
 /// One execution of an original checked operation-contract request. Result
 /// data alone cannot construct or relabel this record.
 ///
@@ -152,11 +171,12 @@ pub fn read_contract_record<'r, 'p>(
             SubjectPackage::Package(owner) => super::select_package_contract(owner, &request.claim),
         }
         .map_err(selection_refusal)?;
-        if selected.bound()
+        if (selected.bound()
             && matches!(
                 selected.subject(),
                 ContractSubject::Precondition { .. } | ContractSubject::Postcondition { .. }
-            )
+            ))
+            || routes_to_implementation_contract(&selected, received)
         {
             return read_bound_record(request, selected, received, cancel, output);
         }

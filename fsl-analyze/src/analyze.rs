@@ -63,7 +63,9 @@ mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
 pub(crate) mod package_input;
-pub(crate) use operation_contract_item::read_item as read_contract_item;
+pub(crate) use operation_contract_item::{
+    prepare_replay_request as prepare_contract_replay_request, read_item as read_contract_item,
+};
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
@@ -3363,11 +3365,22 @@ fn project_linked_items(
         .map(|item| {
             let record = &item.observation.record;
             let index = record.request_index();
-            let stage = item_stage(record, &[], routes.get(&index).copied(), false);
-            let cancelled = matches!(
-                record.value().incomplete_cause(),
-                Some(IncompleteCause::Cancelled { .. })
-            );
+            let (stage, cancelled) = match &item.observation.terminal_override {
+                Some(override_record) => (
+                    item_stage(override_record, &[], routes.get(&index).copied(), false),
+                    matches!(
+                        override_record.value().incomplete_cause(),
+                        Some(IncompleteCause::Cancelled { .. })
+                    ),
+                ),
+                None => (
+                    item_stage(record, &[], routes.get(&index).copied(), false),
+                    matches!(
+                        record.value().incomplete_cause(),
+                        Some(IncompleteCause::Cancelled { .. })
+                    ),
+                ),
+            };
             let outcome = item
                 .observation
                 .outcome_item(output_admission)?
@@ -5039,6 +5052,7 @@ pub enum AnalysisSettlement<Record = Box<TerminalRecord>> {
 #[derive(Debug)]
 pub struct LinkedObservation {
     record: Box<fsl_replay_base::proof_result::TerminalRecord>,
+    terminal_override: Option<Box<fsl_replay::TerminalRecord>>,
     counterexample: Option<serde_json::Value>,
     diagnostic: Option<serde_json::Value>,
     limit_reached: Option<fsl_replay::planner::LimitFacts>,
@@ -5050,11 +5064,39 @@ impl LinkedObservation {
         request_index: RequestIndex,
         counterexample: Option<serde_json::Value>,
     ) -> Self {
+        let fsl_replay::planner::ResultEntry {
+            record,
+            diagnostic,
+            limit_reached,
+            ..
+        } = entry;
         Self {
-            record: Box::new(entry.record.for_observed_item(request_index)),
+            record: Box::new(record.for_observed_item(request_index)),
+            terminal_override: None,
             counterexample,
-            diagnostic: entry.diagnostic,
-            limit_reached: entry.limit_reached,
+            diagnostic,
+            limit_reached,
+        }
+    }
+
+    pub(crate) fn with_terminal(
+        entry: fsl_replay::planner::ResultEntry,
+        request_index: RequestIndex,
+        record: fsl_replay::TerminalRecord,
+        counterexample: Option<serde_json::Value>,
+    ) -> Self {
+        let fsl_replay::planner::ResultEntry {
+            record: observed,
+            diagnostic,
+            limit_reached,
+            ..
+        } = entry;
+        Self {
+            record: Box::new(observed.for_observed_item(request_index)),
+            terminal_override: Some(Box::new(record)),
+            counterexample,
+            diagnostic,
+            limit_reached,
         }
     }
 
@@ -5062,12 +5104,20 @@ impl LinkedObservation {
         &mut self,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<OutcomeItem, OutcomeItemError> {
-        OutcomeItem::from_analyze_using(
-            &mut self.record,
-            self.counterexample.take(),
-            None,
-            output_owner,
-        )
+        match &mut self.terminal_override {
+            Some(record) => OutcomeItem::from_analyze_using(
+                record,
+                self.counterexample.take(),
+                None,
+                output_owner,
+            ),
+            None => OutcomeItem::from_analyze_using(
+                &mut self.record,
+                self.counterexample.take(),
+                None,
+                output_owner,
+            ),
+        }
     }
 }
 

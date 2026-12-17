@@ -32,20 +32,47 @@ struct CompleteRequest {
 /// The FR-331 members of `request`: the admitted package bytes, the routed
 /// items' request indexes, the negotiated manifest entry and the deadline.
 fn complete(request: &fsl_analyze::provider::ProviderRequest<'_>) -> Option<CompleteRequest> {
-    let checked_package = request.checked_package()?;
-    let claim = request.targets().first()?.claim();
+    let checked_package = request
+        .checked_package()
+        .expect("the source route retains the checked package");
+    let target = request
+        .targets()
+        .first()
+        .expect("the provider request retains its selected target");
+    let claim = target.claim();
     // `Even` is a function claim with no requirement row, so FR-307 has no
     // item to export. That per-item refusal does not make the FR-331 request
     // incomplete.
-    if !matches!(
-        request.bound_item(0),
-        Some(Err(fsl_package::ExportRefusal::UnknownItem { item })) if item == claim
-    ) || checked_package.name() != request.package().name()
-    {
-        return None;
-    }
+    let bound_item = request
+        .bound_item(0)
+        .expect("the source route retains the FR-307 result for request position 0");
+    assert!(
+        matches!(
+            bound_item,
+            Err(fsl_analyze::provider::ProviderBoundItemRefusal::Export(
+                fsl_package::ExportRefusal::UnknownItem { item }
+            )) if item == claim
+        ),
+        "the function claim keeps its typed FR-307 UnknownItem refusal"
+    );
+    let claim_locus = request
+        .claim_locus(0)
+        .expect("the source route retains the claim locus for request position 0");
+    assert_eq!(
+        claim_locus, claim,
+        "the claim locus names the selected target"
+    );
+    assert_eq!(
+        checked_package.name(),
+        request.package().name(),
+        "the checked package is the source of the request package bytes"
+    );
+    let entry_values = request
+        .entry_values(0)
+        .expect("the checked source route projects entry values for position 0");
+    let package = request.package();
     Some(CompleteRequest {
-        package: request.package().bytes().to_vec(),
+        package: package.bytes().to_vec(),
         request_indexes: request
             .items()
             .iter()
@@ -53,7 +80,7 @@ fn complete(request: &fsl_analyze::provider::ProviderRequest<'_>) -> Option<Comp
             .collect(),
         manifest_backend: request.backend().as_str().to_owned(),
         deadline_ms: request.deadline_ms(),
-        entry_values: request.entry_values(0)?.to_vec(),
+        entry_values: entry_values.to_vec(),
     })
 }
 
@@ -147,11 +174,18 @@ fn the_provider_receives_the_complete_request_analyze_built() {
     let [entry] = complete.entry_values.as_slice() else {
         panic!("the value claim has one typed declared parameter")
     };
-    assert!(matches!(
-        entry.slot(),
-        fsl_analyze::provider::EntryValueSlot::Parameter { name, .. }
-            if name == "parameter:0"
-    ));
+    let fsl_analyze::provider::EntryValueSlot::Parameter { name, .. } = entry.slot() else {
+        panic!(
+            "the value entry is a declared parameter: {:?}",
+            entry.slot()
+        );
+    };
+    assert_eq!(
+        name,
+        "n",
+        "the entry preserves its source declaration name; slot: {:?}",
+        entry.slot()
+    );
     assert!(matches!(
         entry.domain(),
         fsl_analyze::provider::EntryValueDomain::Integer { .. }
