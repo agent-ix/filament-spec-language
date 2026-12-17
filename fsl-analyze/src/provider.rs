@@ -531,10 +531,10 @@ impl<'r> ProviderRequest<'r> {
         self.entries.get(position)?.values.as_ref()
     }
 
-    /// The typed declaration refusal when the checked entry projection is unavailable.
+    /// The typed refusal when the checked entry projection is unavailable.
     #[implements("FSpec-FR-331-AC-95")]
     pub fn proof_input_error(&self, position: usize) -> Option<&ProofInputError> {
-        self.entries.get(position)?.missing_declaration.as_ref()
+        self.entries.get(position)?.projection_error.as_ref()
     }
 
     /// The rule-defined premises of the selected item, by checked occurrence and target.
@@ -3178,7 +3178,7 @@ pub(crate) fn settle_items(
 
 struct PreparedEntryValues {
     values: Option<EntryValues>,
-    missing_declaration: Option<ProofInputError>,
+    projection_error: Option<ProofInputError>,
     rule_premises: Option<Vec<RulePremise>>,
 }
 
@@ -3207,9 +3207,18 @@ impl PreparedEntryValues {
         let rule_premises = package.zip(values.as_ref()).and_then(|(package, values)| {
             rule_premises(selection, package, graph, values, premise_budget, cancel)
         });
+        let projection_error = missing_declaration.or_else(|| {
+            if values.is_some() {
+                return None;
+            }
+            let target = selection.target()?;
+            Some(ProofInputError::ProjectionUnavailable(
+                target.claim().clone(),
+            ))
+        });
         Self {
             values,
-            missing_declaration,
+            projection_error,
             rule_premises,
         }
     }
@@ -3299,7 +3308,10 @@ fn linked_proof_scope(
     Some(ranges)
 }
 
-fn parameter_domain(domain: &fsl_replay::value_check::ParameterDomain) -> EntryValueDomain {
+fn parameter_domain(
+    domain: &fsl_replay::value_check::ParameterDomain,
+    checked_type: &CheckedId,
+) -> EntryValueDomain {
     use fsl_replay::value_check::ParameterDomain;
 
     match domain {
@@ -3310,15 +3322,15 @@ fn parameter_domain(domain: &fsl_replay::value_check::ParameterDomain) -> EntryV
         ParameterDomain::Unbounded => EntryValueDomain::Integer { bounds: None },
         ParameterDomain::Values(_) => EntryValueDomain::Other {
             type_name: "finite-values".to_owned(),
-            type_node: None,
+            type_node: checked_type.clone(),
         },
         ParameterDomain::Union(_) => EntryValueDomain::Other {
             type_name: "union".to_owned(),
-            type_node: None,
+            type_node: checked_type.clone(),
         },
         ParameterDomain::Unsupported(_) => EntryValueDomain::Other {
             type_name: "unsupported".to_owned(),
-            type_node: None,
+            type_node: checked_type.clone(),
         },
     }
 }
@@ -3383,13 +3395,8 @@ fn entry_values(
                 });
                 return None;
             };
-            let domain = parameter_domain(parameter.domain());
-            let record = &package
-                .resolved_graph()
-                .nodes
-                .iter()
-                .find(|candidate| candidate.node_id == node)?
-                .semantic_type;
+            let record = checked_entry_type(package, &node)?;
+            let domain = parameter_domain(parameter.domain(), record);
             append_parameter_values(
                 package,
                 &node,
@@ -3486,7 +3493,7 @@ fn entry_values(
                 Some((
                     field.declaring_node_id().clone(),
                     field.name().to_owned(),
-                    checked_member_domain(field.member_type()?, graph)?,
+                    checked_member_domain(field.member_type()?)?,
                 ))
             })
             .collect::<Option<_>>()?,
@@ -3496,10 +3503,12 @@ fn entry_values(
             .iter()
             .map(|attribute| {
                 let field = attribute.field();
+                let declaring = type_node(&attribute.owner())?;
+                let checked_type = source_field_type(package, &declaring, field.name());
                 Some((
-                    type_node(&attribute.owner())?,
+                    declaring,
                     field.name().to_owned(),
-                    value_type_domain(field.value_type(), graph),
+                    value_type_domain(field.value_type(), graph, checked_type)?,
                 ))
             })
             .collect::<Option<_>>()?,
@@ -3576,7 +3585,8 @@ fn entry_values(
                 continue;
             }
             let parameter_name = declaration.name.as_ref();
-            let domain = value_type_domain(&parameter.1, graph);
+            let domain =
+                value_type_domain(&parameter.1, graph, checked_entry_type(package, target))?;
             let record = match &parameter.1 {
                 filament_exact::ValueType::Composite(record) => Some(graph.wire_id(record).ok()?),
                 _ => None,
@@ -3862,7 +3872,7 @@ fn operation_entry_parameters(
                 },
                 locus,
             ),
-            value_type_domain(parameter_type, graph),
+            value_type_domain(parameter_type, graph, checked_entry_type(package, binder))?,
             record.as_ref(),
             None,
             &mut values,
@@ -4014,6 +4024,19 @@ fn append_parameter_values(
 }
 
 type CheckedId = filament_contract_model::CheckedNodeId;
+
+#[implements("FSpec-FR-331-AC-95")]
+fn checked_entry_type<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    node: &CheckedId,
+) -> Option<&'a CheckedId> {
+    package
+        .resolved_graph()
+        .nodes
+        .iter()
+        .find(|candidate| &candidate.node_id == node)
+        .map(|candidate| &candidate.semantic_type)
+}
 
 #[derive(Default)]
 struct EntryReads {
@@ -4226,7 +4249,6 @@ fn effective_range(value: &EntryValue) -> Option<JsonValue> {
 
 fn checked_member_domain(
     member_type: &filament_contract_model::CheckedMemberType,
-    graph: &WireGraph,
 ) -> Option<EntryValueDomain> {
     use filament_contract_model::CheckedMemberType;
 
@@ -4243,29 +4265,26 @@ fn checked_member_domain(
         } => EntryValueDomain::Sequence {
             lower: bounds.map(|(lower, _)| lower),
             upper: bounds.map(|(_, upper)| upper),
-            element: Box::new(checked_member_domain(element, graph)?),
+            element: Box::new(checked_member_domain(element)?),
         },
-        other => EntryValueDomain::Other {
-            type_name: format!("{other:?}"),
-            type_node: match other {
-                CheckedMemberType::Record(node)
-                | CheckedMemberType::Tuple(node)
-                | CheckedMemberType::Variant(node)
-                | CheckedMemberType::Reference(node)
-                | CheckedMemberType::Quantity(node) => {
-                    let key = graph.key(node).ok()?;
-                    Some(graph.wire_value(&key).ok()?)
-                }
-                _ => None,
-            },
+        CheckedMemberType::Record(node)
+        | CheckedMemberType::Tuple(node)
+        | CheckedMemberType::Variant(node) => EntryValueDomain::Other {
+            type_name: format!("{member_type:?}"),
+            type_node: node.clone(),
         },
+        _ => return None,
     })
 }
 
-fn value_type_domain(ty: &filament_exact::ValueType, graph: &WireGraph) -> EntryValueDomain {
+fn value_type_domain(
+    ty: &filament_exact::ValueType,
+    graph: &WireGraph,
+    checked_type: Option<&CheckedId>,
+) -> Option<EntryValueDomain> {
     use filament_exact::ValueType;
 
-    match ty {
+    Some(match ty {
         ValueType::Boolean => EntryValueDomain::Boolean,
         ValueType::Int(bounds) => EntryValueDomain::Integer {
             bounds: Some(bounds.clone()),
@@ -4276,17 +4295,52 @@ fn value_type_domain(ty: &filament_exact::ValueType, graph: &WireGraph) -> Entry
             EntryValueDomain::Sequence {
                 lower: bound.map(|bound| bound.minimum()),
                 upper: bound.map(|bound| bound.maximum()),
-                element: Box::new(value_type_domain(collection.element(), graph)),
+                element: Box::new(value_type_domain(collection.element(), graph, None)?),
             }
         }
         ValueType::Composite(node) => EntryValueDomain::Other {
             type_name: "Composite".to_owned(),
-            type_node: graph.wire_value(node).ok(),
+            type_node: graph.wire_id(node).ok()?,
         },
         other => EntryValueDomain::Other {
             type_name: format!("{other:?}"),
-            type_node: None,
+            type_node: checked_type?.clone(),
         },
+    })
+}
+
+/// Read the original type reference of a source-owned object's field.
+#[implements("FSpec-FR-331-AC-95")]
+fn source_field_type<'a>(
+    package: &'a filament_contract_model::CheckedPackageV2,
+    owner: &CheckedId,
+    field: &str,
+) -> Option<&'a CheckedId> {
+    use filament_contract_model::CheckedTerm;
+
+    let CheckedTerm::Aggregate { members, .. } = package.term(owner)? else {
+        return None;
+    };
+    let mut bindings = members.iter().filter_map(|member| match member {
+        CheckedTerm::Binding { name, value, .. } if name.as_ref() == field => Some(value.as_ref()),
+        _ => None,
+    });
+    let binding = bindings.next()?;
+    if bindings.next().is_some() {
+        return None;
+    }
+    match binding {
+        CheckedTerm::Reference { target } => Some(target),
+        CheckedTerm::Aggregate { members, .. } => match members.as_slice() {
+            [CheckedTerm::Binding { name, value, .. }] if name.as_ref() == "optional" => {
+                match value.as_ref() {
+                    CheckedTerm::Reference { target } => Some(target),
+                    _ => None,
+                }
+            }
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -4747,7 +4801,7 @@ fn linked_result_answers(
                 let expected = prepared
                     .values
                     .as_ref()
-                    .filter(|_| prepared.missing_declaration.is_none())
+                    .filter(|_| prepared.projection_error.is_none())
                     .zip(source)
                     .and_then(|(values, package)| {
                         linked_proof_scope(
@@ -4769,7 +4823,7 @@ fn linked_result_answers(
                         .expect("provider request indices fit accounting")
                         .with_plugin_input(ProviderPluginInput::EntryRefusal {
                             refusal,
-                            received: prepared.missing_declaration.as_ref().map_or_else(
+                            received: prepared.projection_error.as_ref().map_or_else(
                                 || "unresolved checked entry values".to_owned(),
                                 ToString::to_string,
                             ),

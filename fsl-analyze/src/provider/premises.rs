@@ -94,9 +94,14 @@ pub(super) fn rule_premises(
         }
     }
     let mut funded = CheckedNativeTraversalBudget::new(budget, cancel);
-    let invariants = package
-        .type_invariant_forms_with_budget(&mut funded)
-        .ok()??;
+    let invariants = match package.type_invariant_forms_with_budget(&mut funded).ok()? {
+        Some(invariants) => invariants,
+        // The writer has no type-invariant table in a source-only package.
+        None if package.selected_model_packages().len() == 0 => {
+            return Some(premises.into_iter().collect());
+        }
+        None => return None,
+    };
     if invariants.is_empty() {
         return Some(premises.into_iter().collect());
     }

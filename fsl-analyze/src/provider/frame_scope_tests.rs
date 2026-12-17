@@ -83,16 +83,21 @@ impl crate::analyze::LinkedResultProvider for FrameStage {
             }) if owner == &graph.wire_id(claim.claim().node()).unwrap() && members == &["n"])
             );
         } else {
-            assert!(request
-                .rule_premises(0)
-                .is_some_and(|premises| premises.is_empty()));
             let parameter = request
                 .entry_values(0)
-                .unwrap()
+                .unwrap_or_else(|| {
+                    panic!(
+                        "frame entries unavailable: {:?}",
+                        request.proof_input_error(0)
+                    )
+                })
                 .values()
                 .iter()
                 .find(|value| matches!(value.slot(), EntryValueSlot::Parameter { .. }))
                 .unwrap();
+            assert!(request
+                .rule_premises(0)
+                .is_some_and(|premises| premises.is_empty()));
             assert_eq!(
                 parameter.declaration(admitted).unwrap().package.name(),
                 admitted.name()

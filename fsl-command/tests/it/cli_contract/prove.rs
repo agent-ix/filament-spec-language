@@ -717,6 +717,13 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
             assert!(matches!(details.slot(), EntryValueSlot::Parameter {
                 name, position: 1, anchor: Some(anchor), ..
             } if name == "details" && anchor == &operation.anchor));
+            let declared = details
+                .declaration(admitted)
+                .expect("the checked record parameter");
+            assert!(
+                matches!(details.domain(), EntryValueDomain::Other { type_node, .. }
+                if type_node == &declared.node.semantic_type)
+            );
         }
         let bytes = request.package().bytes();
         let document: Value = serde_json::from_slice(bytes).unwrap();

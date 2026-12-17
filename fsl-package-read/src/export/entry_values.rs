@@ -7,7 +7,6 @@ use filament_contract_model::{
 use filament_exact::IntegerInterval;
 use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
-use serde_json::Value;
 
 /// The checked declaration owning an entry value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -55,8 +54,8 @@ pub enum EntryValueDomain {
     Other {
         /// The checked type category.
         type_name: String,
-        /// The selected type node when available.
-        type_node: Option<Value>,
+        /// The original checked type node.
+        type_node: CheckedNodeId,
     },
 }
 
