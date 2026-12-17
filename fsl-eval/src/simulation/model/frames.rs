@@ -1435,7 +1435,7 @@ fn clone_value_origins(
 /// `self` and the arguments by declared name (FR-120 "Frame and observation
 /// seam").
 #[implements("FR-226-AC-13")]
-fn pre_observations(
+pub(super) fn pre_observations(
     walk: &Walk<'_, '_>,
     clause: &ClauseInfo,
     row: &Row,

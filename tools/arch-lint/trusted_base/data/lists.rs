@@ -651,6 +651,14 @@ pub(super) const CHECK_ENTRIES: &[(&str, &[&str])] = &[
     ),
     ("fsl_replay_certificate_check::contract_check::entry::replay_contract_counterexample", &["R-62"]),
     ("fsl_replay_certificate_check::contract_check::entry::read_contract_counterexample_document", &["R-62"]),
+    (
+        "fsl_replay_certificate_check::contract_check::implementation::DriverContractReplay::from_authenticated_execution",
+        &["R-62"],
+    ),
+    (
+        "fsl_replay_certificate_check::contract_check::implementation::read_implementation_contract",
+        &["R-62"],
+    ),
 ];
 
 pub(super) const CODEC: &[(&str, &str)] = &[

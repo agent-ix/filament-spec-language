@@ -51,14 +51,18 @@ use fsl_semantics::model::state::ModelState;
 use ix_trace_rs::implements;
 
 mod entry;
+mod implementation;
 mod package;
 use package::select_package_contract;
 pub mod state_read;
 pub use entry::{read_contract_counterexample_document, replay_contract_counterexample};
+pub use implementation::{
+    read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
+};
 use fsl_replay_base::contract_check::vocabulary;
 pub use vocabulary::{
-    CaseVerdict, ContractCase, ContractClaim, ContractCounterexample,
-    ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
+    CaseVerdict, ConcreteContractExecutionDocument, ContractCase, ContractClaim,
+    ContractCounterexample, ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
     ContractExecutionDocument, ContractObligation, ContractOperationIdentity, ContractRefusal,
     ContractReplayRequest, ContractSelection, ContractSimulationData, ContractSubject,
     ContractTargetData, DocumentArgument, DocumentLocus, DocumentOccurrence,
@@ -403,12 +407,20 @@ type Failing = (Option<UndefinedCause>, ObjectReference);
 #[derive(Clone, Debug)]
 pub struct ReproducedContractViolation {
     counterexample: ContractCounterexample,
+    implementation_document: Option<Box<ContractCounterexampleDocument>>,
 }
 
 impl ReproducedContractViolation {
     /// The reproduced counterexample.
     pub fn counterexample(&self) -> &ContractCounterexample {
         &self.counterexample
+    }
+
+    /// The Driver's exact FR-485 images and concrete execution, for a
+    /// violation reproduced on the implementation route.
+    #[implements("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-11")]
+    pub fn implementation_document(&self) -> Option<&ContractCounterexampleDocument> {
+        self.implementation_document.as_deref()
     }
 }
 
@@ -664,6 +676,7 @@ fn contract_target_document(
                 arguments: document_arguments(parts.arguments),
                 result: parts.result,
                 post_state: parts.post_state,
+                concrete: None,
                 abstract_arguments: parts.abstract_arguments.map(document_arguments),
             })
         })
@@ -724,6 +737,7 @@ fn contract_target_replay(
         return Ok(None);
     };
     let case = match counterexample.obligation {
+        ContractObligation::Postcondition => return Ok(None),
         ContractObligation::InitialState | ContractObligation::SimulationInitial => {
             let Some(index) = contract_target_initial_index(target, &execution.pre_state)? else {
                 return Ok(None);
@@ -757,6 +771,7 @@ fn contract_target_replay(
         if contract_target_same(target, &found, counterexample)? {
             return Ok(Some(ReproducedContractViolation {
                 counterexample: found,
+                implementation_document: None,
             }));
         }
     }
@@ -791,9 +806,6 @@ fn contract_target_read_document(
     target: &ContractTargetData<'_, '_>,
     document: &ContractCounterexampleDocument,
 ) -> Result<ReadDocument, ContractCheckError> {
-    if document.bound {
-        return Ok(ReadDocument::ReplayRefused);
-    }
     let violated = &target.claim.claim;
     if document.violated != DocumentLocus::new(violated.node(), violated.origin()) {
         return Ok(ReadDocument::NotReproduced(None));
@@ -801,6 +813,9 @@ fn contract_target_read_document(
     let [recorded] = document.executions.as_slice() else {
         return Ok(ReadDocument::NotReproduced(None));
     };
+    if recorded.concrete.is_some() {
+        return Ok(ReadDocument::NotReproduced(None));
+    }
     let Some(context) = contract_target_document_context(target, document.obligation)? else {
         return Ok(ReadDocument::NotReproduced(None));
     };
@@ -818,6 +833,7 @@ fn contract_target_read_document(
         return Ok(ReadDocument::NotReproduced(None));
     };
     let case = match document.obligation {
+        ContractObligation::Postcondition => return Ok(ReadDocument::NotReproduced(None)),
         ContractObligation::InitialState | ContractObligation::SimulationInitial => {
             // A premise: the recorded state is an initial state of the
             // subject, compared by the record the subject's state writes.
@@ -902,6 +918,7 @@ fn contract_target_read_document(
             return Ok(ReadDocument::Reproduced(Box::new(
                 ReproducedContractViolation {
                     counterexample: found,
+                    implementation_document: None,
                 },
             )));
         }
@@ -1203,8 +1220,31 @@ fn contract_target_premises(
     state: &ModelSimState,
     holds_for: impl Fn(&ContractClause) -> bool,
 ) -> Result<Option<bool>, ContractCheckError> {
+    Ok(match contract_target_premise_outcome(target, state, holds_for)? {
+        ContractPremiseOutcome::Holds => Some(true),
+        ContractPremiseOutcome::DoesNotHold => Some(false),
+        ContractPremiseOutcome::Undecided(_) => None,
+    })
+}
+
+/// The common FR-485 premises with the exact evaluator outcome retained for
+/// consumers that must report a typed stop instead of a completed mismatch.
+pub(super) enum ContractPremiseOutcome {
+    /// Every applicable invariant and unit bound holds.
+    Holds,
+    /// An applicable invariant or unit bound is complete and false.
+    DoesNotHold,
+    /// An applicable invariant did not decide.
+    Undecided(std::sync::Arc<ClauseOutcome>),
+}
+
+pub(super) fn contract_target_premise_outcome(
+    target: &ContractTargetData<'_, '_>,
+    state: &ModelSimState,
+    holds_for: impl Fn(&ContractClause) -> bool,
+) -> Result<ContractPremiseOutcome, ContractCheckError> {
     let clauses = target.concrete.contract_clauses();
-    let mut open = false;
+    let mut undecided = None;
     for finding in target.concrete.invariant_findings_at(state)? {
         let (name, outcome) = match &finding {
             ModelFinding::InvariantViolated { clause, .. } => (clause, None),
@@ -1222,12 +1262,19 @@ fn contract_target_premises(
             continue;
         }
         match outcome {
-            None => return Ok(Some(false)),
-            Some(outcome) if undefined_of(outcome).is_some() => return Ok(Some(false)),
-            Some(_) => open = true,
+            None => return Ok(ContractPremiseOutcome::DoesNotHold),
+            Some(outcome) if undefined_of(outcome).is_some() => {
+                return Ok(ContractPremiseOutcome::DoesNotHold)
+            }
+            Some(outcome) => {
+                undecided.get_or_insert_with(|| std::sync::Arc::clone(outcome));
+            }
         }
     }
-    Ok(if open { None } else { Some(true) })
+    Ok(match undecided {
+        Some(evaluation) => ContractPremiseOutcome::Undecided(evaluation),
+        None => ContractPremiseOutcome::Holds,
+    })
 }
 
 fn contract_target_context_key(

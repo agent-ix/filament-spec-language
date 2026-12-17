@@ -555,6 +555,109 @@ impl<'a> ModelSystem<'a> {
         self.operation_cases_of(state, declaring, name, receiver, Some(bound), select)
     }
 
+    /// Check the effective precondition of a supplied, typed operation
+    /// invocation without constructing any candidate post-state. A root
+    /// record also supplies the observation used by its entry invariants.
+    ///
+    /// # Errors
+    /// The existing application evaluator's stop.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_entry_outcome(
+        &self,
+        state: &ModelSimState,
+        root: Option<&super::ContractRootObservation>,
+        operation: Option<(&EffectiveId, &str)>,
+        context: &EffectiveId,
+        (receiver, arguments): (&ObjectReference, &[(String, Value)]),
+        cancel: &filament_exact::Cancel,
+    ) -> Result<super::ContractEntryOutcome, ExpansionStop> {
+        let mut walk = match root {
+            Some(root) => {
+                let mut walk = super::walk::walk_with_observation(
+                    self, state, std::borrow::Cow::Borrowed(&root.observation), None,
+                )?;
+                walk.rows.push(super::walk::Row {
+                    population: root.context.clone(),
+                    key: root.receiver.object().as_str().to_owned(),
+                    reference: root.receiver.clone(),
+                    type_key: root.context.clone(),
+                });
+                walk
+            }
+            None => walk_of(self, state, None)?,
+        };
+        walk.cancel = Some(cancel.clone());
+        if let Some(root) = root {
+            if !root.bounds_hold {
+                return Ok(super::ContractEntryOutcome::DoesNotHold);
+            }
+            let findings = super::contracts::invariants(&walk)?;
+            if findings.iter().any(|finding| {
+                matches!(finding, super::ModelFinding::InvariantViolated { .. })
+            }) {
+                return Ok(super::ContractEntryOutcome::DoesNotHold);
+            }
+            if let Some(evaluation) = findings.into_iter().find_map(|finding| match finding {
+                super::ModelFinding::InvariantUndetermined { evaluation, .. } => Some(evaluation),
+                _ => None,
+            }) {
+                return Ok(super::ContractEntryOutcome::Undecided(evaluation));
+            }
+        }
+        let Some((declaring, name)) = operation else {
+            return Ok(super::ContractEntryOutcome::Holds);
+        };
+        let operation = OperationRef {
+            declaring: declaring.clone(),
+            name,
+            receiver: context.clone(),
+        };
+        for row in &walk.rows {
+            if &row.reference != receiver {
+                continue;
+            }
+            let Some(application) = self.application_at(row, &operation) else {
+                continue;
+            };
+            let clauses = walk.model_selected(row, application, |_| true);
+            let ordinary = super::contracts::conjunction(
+                &walk,
+                &clauses.preconditions,
+                |info| Ok(frames::pre_observations(&walk, info, row, arguments)),
+            )?;
+            let population = walk.observation.environment.population_node(
+                &fsl_semantics::model::key::PopulationKey::from_declaration(&row.population),
+            );
+            let verdict = super::contracts::requires(
+                &walk,
+                &clauses.operation_preconditions,
+                row,
+                arguments,
+                population,
+                Default::default(),
+                ordinary,
+            )?;
+            return Ok(match verdict {
+                super::contracts::Conjunction::True => super::ContractEntryOutcome::Holds,
+                super::contracts::Conjunction::False(_) => {
+                    super::ContractEntryOutcome::DoesNotHold
+                }
+                super::contracts::Conjunction::Undecided(outcomes) => outcomes
+                    .first()
+                    .map(|(_, evaluation)| {
+                        super::ContractEntryOutcome::Undecided(std::sync::Arc::clone(
+                            evaluation,
+                        ))
+                    })
+                    .ok_or_else(broken)?,
+                super::contracts::Conjunction::DiagnosticUndecided(_) => {
+                    return Err(broken());
+                }
+            });
+        }
+        Ok(super::ContractEntryOutcome::DoesNotHold)
+    }
+
     fn operation_cases_of(
         &self,
         state: &ModelSimState,

@@ -215,6 +215,8 @@ pub enum ContractObligation {
     Preservation,
     /// A clause undefined under its premises.
     Definedness,
+    /// A bound implementation's outcome violates the selected postcondition.
+    Postcondition,
     /// A refinement's initial-state rule.
     SimulationInitial,
     /// A refinement's step-row rule.
@@ -228,6 +230,7 @@ impl ContractObligation {
             Self::InitialState => "initial-state",
             Self::Preservation => "preservation",
             Self::Definedness => "definedness",
+            Self::Postcondition => "postcondition",
             Self::SimulationInitial => "simulation-initial",
             Self::SimulationStep => "simulation-step",
         }
@@ -306,10 +309,45 @@ pub struct ContractExecutionDocument {
     /// The post-state's typed `record`; `null` when the obligation reads none.
     #[serde(deserialize_with = "required_nullable")]
     pub post_state: Option<serde_json::Value>,
+    /// The actual implementation execution, present for a bound item only.
+    #[serde(
+        default,
+        deserialize_with = "read_concrete_execution",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub concrete: Option<Box<ConcreteContractExecutionDocument>>,
     /// A `simulation-step` execution's abstract operation arguments, in
     /// declaration order; absent for every other obligation.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub abstract_arguments: Option<Vec<DocumentArgument>>,
+}
+
+/// The FSpec FR-485 implementation-side values, beside their model images.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ConcreteContractExecutionDocument {
+    /// The implementation receiver value, or `null` for a receiverless operation.
+    #[serde(deserialize_with = "required_nullable")]
+    pub receiver: Option<serde_json::Value>,
+    /// The supplied implementation pre-state.
+    pub pre_state: serde_json::Value,
+    /// The supplied implementation arguments in declaration order.
+    pub arguments: Vec<DocumentArgument>,
+    /// The returned implementation result, or `null`.
+    #[serde(deserialize_with = "required_nullable")]
+    pub result: Option<serde_json::Value>,
+    /// The returned implementation post-state, or `null`.
+    #[serde(deserialize_with = "required_nullable")]
+    pub post_state: Option<serde_json::Value>,
+}
+
+fn read_concrete_execution<'de, D>(
+    deserializer: D,
+) -> Result<Option<Box<ConcreteContractExecutionDocument>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Box::deserialize(deserializer).map(Some)
 }
 
 /// The FSpec FR-485 `contract-counterexample` document: the one declared type

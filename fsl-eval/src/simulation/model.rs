@@ -27,7 +27,7 @@ mod constraint;
 mod contract;
 mod contract_state;
 pub use contract_state::{
-    population_name, respell_references, ContractExecutionParts, ContractExecutionSource,
+    population_name, respell_references, ContractExecutionParts, ContractExecutionSource, ContractRootObservation,
     ContractStateError, ObjectShape, PopulationShape, ReadLink, ReadStateRecord, StateRecordShape,
 };
 mod contracts;
@@ -1008,6 +1008,19 @@ pub enum ModelFinding {
         /// Why it was not decided.
         evaluation: SharedClauseOutcome,
     },
+}
+
+/// Result of checking the state premises for one supplied implementation
+/// invocation. An undecided premise retains its original typed evaluation
+/// outcome so a replay caller cannot report it as a completed mismatch.
+#[derive(Debug)]
+pub enum ContractEntryOutcome {
+    /// Every required entry premise holds.
+    Holds,
+    /// A completed premise is false or the root violates a declared bound.
+    DoesNotHold,
+    /// A premise was evaluated but did not decide.
+    Undecided(std::sync::Arc<ClauseOutcome>),
 }
 
 /// A funded comparison could not completely verify model findings.
