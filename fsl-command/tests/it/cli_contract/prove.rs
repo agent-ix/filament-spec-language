@@ -613,11 +613,15 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
             claim.subject(),
             fsl_replay::contract_check::ContractSubject::Invariant { .. }
         ));
+        use fsl_analyze::provider::ProviderBoundItemView;
         use fsl_package::{EntryValueDomain, EntryValueSlot, EntryValues, ProviderBoundItem};
         let values: &EntryValues = request
             .entry_values(0)
             .expect("the routed invariant's entry values");
-        let Some(ProviderBoundItem::InvariantOperations(operations)) = request.bound_item(0) else {
+        let Some(Ok(ProviderBoundItemView::InvariantOperations(
+            ProviderBoundItem::InvariantOperations(operations),
+        ))) = request.bound_item(0)
+        else {
             panic!("the invariant carries its bound operation groups");
         };
         assert!(std::ptr::eq(operations, values.preservation()));
