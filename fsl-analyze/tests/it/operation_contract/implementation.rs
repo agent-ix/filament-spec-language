@@ -562,6 +562,73 @@ fn implementation_replay_preserves_evaluation_stops_and_cancellation_during_rest
 }
 
 #[test]
+#[trace("FSpec-FR-485-AC-18")]
+fn implementation_replay_preserves_invariant_stops_and_completed_false_premises() {
+    use fsl_eval::simulation::model::{ClauseOutcome, ModelSystem};
+    use fsl_replay::contract_check::{
+        read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
+    };
+
+    let world = bound_world(&format!(
+        "invariant Negative using v on Config::ConfigVersion at current {{ self.versionNumber < 0 }}\n{}",
+        relation(true),
+    ));
+    let selected = clause(&world, "Advance");
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let pre = system
+        .declared_states()
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+        .find(|state| version(state.state()) == 0)
+        .unwrap();
+    let request = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &selected,
+    );
+    let document = implementation_document(
+        &system,
+        &request,
+        ContractObligation::Postcondition,
+        &pre,
+        Some(&pre),
+    );
+
+    let mut limited_subject = subject.clone();
+    limited_subject.limits.meter.work_units = 0;
+    let limited_request = replay_request(
+        &fsl_replay::checked_subject(&limited_subject, Vec::new()).unwrap(),
+        &selected,
+    );
+    on_both_routes(&world, &limited_request, |request| {
+        let result = read_implementation_contract(
+            request,
+            DriverContractReplay::from_authenticated_execution(document.clone()),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(result, Err(ImplementationContractRefusal::EvaluationUndecided(ref outcome))
+                if matches!(outcome.as_ref(), ClauseOutcome::Incomplete(_) | ClauseOutcome::FamilyIncomplete(_))
+            ),
+            "an invariant budget stop must remain typed, got {result:?}"
+        );
+    });
+
+    on_both_routes(&world, &request, |request| {
+        let result = read_implementation_contract(
+            request,
+            DriverContractReplay::from_authenticated_execution(document.clone()),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(result, Ok(ReadDocument::NotReproduced(None))),
+            "a completed false invariant must remain a completed nonviolation, got {result:?}"
+        );
+    });
+}
+
+#[test]
 #[trace("FSpec-FR-485-AC-16", "FSpec-FR-485-AC-18", "FSpec-FR-485-AC-19")]
 fn implementation_replay_binds_the_unpopulated_root_on_both_routes() {
     use fsl_foundation::node_wire::WireNodeId;

@@ -392,9 +392,21 @@ fn read_execution(
             .ok_or_else(|| ImplementationContractRefusal::member("context_object"))?,
     };
     let pre = system.pre_state(state, system.declared_anchor());
-    let premises = root.is_some()
-        || contract_target_premises(target, &pre, |premise| premise.context == clause.context)?
-            == Some(true);
+    let premises = if root.is_some() {
+        true
+    } else {
+        match super::contract_target_premise_outcome(target, &pre, |premise| {
+            premise.context == clause.context
+        })? {
+            super::ContractPremiseOutcome::Holds => true,
+            super::ContractPremiseOutcome::DoesNotHold => false,
+            super::ContractPremiseOutcome::Undecided(evaluation) => {
+                return Err(ImplementationContractRefusal::EvaluationUndecided(
+                    evaluation,
+                ));
+            }
+        }
+    };
     bail_cancel(cancel)?;
     if !premises {
         return Ok(ReadDocument::NotReproduced(None));

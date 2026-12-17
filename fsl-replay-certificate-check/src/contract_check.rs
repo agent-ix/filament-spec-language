@@ -1220,8 +1220,31 @@ fn contract_target_premises(
     state: &ModelSimState,
     holds_for: impl Fn(&ContractClause) -> bool,
 ) -> Result<Option<bool>, ContractCheckError> {
+    Ok(match contract_target_premise_outcome(target, state, holds_for)? {
+        ContractPremiseOutcome::Holds => Some(true),
+        ContractPremiseOutcome::DoesNotHold => Some(false),
+        ContractPremiseOutcome::Undecided(_) => None,
+    })
+}
+
+/// The common FR-485 premises with the exact evaluator outcome retained for
+/// consumers that must report a typed stop instead of a completed mismatch.
+pub(super) enum ContractPremiseOutcome {
+    /// Every applicable invariant and unit bound holds.
+    Holds,
+    /// An applicable invariant or unit bound is complete and false.
+    DoesNotHold,
+    /// An applicable invariant did not decide.
+    Undecided(std::sync::Arc<ClauseOutcome>),
+}
+
+pub(super) fn contract_target_premise_outcome(
+    target: &ContractTargetData<'_, '_>,
+    state: &ModelSimState,
+    holds_for: impl Fn(&ContractClause) -> bool,
+) -> Result<ContractPremiseOutcome, ContractCheckError> {
     let clauses = target.concrete.contract_clauses();
-    let mut open = false;
+    let mut undecided = None;
     for finding in target.concrete.invariant_findings_at(state)? {
         let (name, outcome) = match &finding {
             ModelFinding::InvariantViolated { clause, .. } => (clause, None),
@@ -1239,12 +1262,19 @@ fn contract_target_premises(
             continue;
         }
         match outcome {
-            None => return Ok(Some(false)),
-            Some(outcome) if undefined_of(outcome).is_some() => return Ok(Some(false)),
-            Some(_) => open = true,
+            None => return Ok(ContractPremiseOutcome::DoesNotHold),
+            Some(outcome) if undefined_of(outcome).is_some() => {
+                return Ok(ContractPremiseOutcome::DoesNotHold)
+            }
+            Some(outcome) => {
+                undecided.get_or_insert_with(|| std::sync::Arc::clone(outcome));
+            }
         }
     }
-    Ok(if open { None } else { Some(true) })
+    Ok(match undecided {
+        Some(evaluation) => ContractPremiseOutcome::Undecided(evaluation),
+        None => ContractPremiseOutcome::Holds,
+    })
 }
 
 fn contract_target_context_key(
