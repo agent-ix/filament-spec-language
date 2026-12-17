@@ -1080,6 +1080,11 @@ pub(crate) struct Lowered {
     /// Each data parameter of each source object operation, by the object's
     /// node, the operation name and the parameter name: its type's node.
     pub(crate) source_parameter_nodes: BTreeMap<(NodeKey, String, String), NodeKey>,
+    /// Each selected object or composite member and its exact value type node.
+    pub(crate) source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
+    /// Each non-unit result type of a source object operation, by object and
+    /// operation name.
+    pub(crate) source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     /// Each `bounded_domain`/`model_population` node lowering built (FR-094,
     /// FR-380), whose `Type` occurrences take their ordinals in ascending
     /// source order.
@@ -1214,6 +1219,9 @@ pub(crate) struct Lowering<'a> {
     /// Each data parameter of each source object operation, by the object's
     /// node, the operation name and the parameter name: its type's node.
     source_parameter_nodes: BTreeMap<(NodeKey, String, String), NodeKey>,
+    source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
+    retained_record_value_nodes: BTreeSet<NodeKey>,
+    source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     /// The checking stage's work meter (`CheckingLimits::work_budget`):
     /// each node built and each group keyed charges it.
     meter: &'a mut Meter,
@@ -2406,6 +2414,9 @@ impl<'a> Lowering<'a> {
             peeked_declarations: BTreeMap::new(),
             parameter_spans: BTreeMap::new(),
             source_parameter_nodes: BTreeMap::new(),
+            source_value_member_nodes: BTreeMap::new(),
+            retained_record_value_nodes: BTreeSet::new(),
+            source_result_nodes: BTreeMap::new(),
             meter,
             node_limit: u64::MAX,
             node_budget: u64::MAX,
@@ -2596,6 +2607,8 @@ impl<'a> Lowering<'a> {
             binders: self.binders,
             parameter_spans,
             source_parameter_nodes: self.source_parameter_nodes,
+            source_value_member_nodes: self.source_value_member_nodes,
+            source_result_nodes: self.source_result_nodes,
             population_nodes: self.population_nodes,
             // Ranked first, so collecting compares each key with one neighbour.
             composites,
@@ -3697,6 +3710,17 @@ impl<'a> Lowering<'a> {
             let model_node_key = key.clone();
             let key = NodeRef::Admitted(key);
             self.composites.insert(declaration.clone(), key.clone());
+            if let Some(composite) = self.scope.types().composite(declaration.clone()) {
+                if let CompositeShape::Record(fields) = composite.shape() {
+                    for field in fields {
+                        let value_node = self.type_node(field.value_type(), location)?;
+                        self.source_value_member_nodes.insert(
+                            (model_node_key.clone(), field.name().to_owned()),
+                            value_node,
+                        );
+                    }
+                }
+            }
             self.model_union_payloads(
                 &model_record,
                 &declaration,

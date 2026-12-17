@@ -47,6 +47,7 @@ use crate::value::nominal_payload::{
 };
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::domain_package::DomainPackageRef;
+use filament_checked::model::population::PopulationDomain;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::quantity::QuantityUnit;
 use filament_semantic_value::unit::{NominalDeclaration, NominalUnitForm};
@@ -3130,6 +3131,7 @@ impl<'a> Lowering<'a> {
 
     /// The model declaration node of `declaration`, recorded in the model
     /// correspondence.
+    #[implements("FSpec-FR-451-AC-1")]
     pub(super) fn model_node(
         &mut self,
         declaration: &DeclarationKey,
@@ -3174,6 +3176,25 @@ impl<'a> Lowering<'a> {
         if model.alias() == Some("") && matches!(record, DomainPackageRecord::ObjectType(_)) {
             return self.source_object_node(declaration, &key, model, location);
         }
+        // External objects can reach one another through retained field and
+        // operation types. The keyed declaration and correspondence below
+        // mark this object before those types recurse; return the marked node
+        // when a self or mutual reference reaches it again.
+        if matches!(
+            record,
+            DomainPackageRecord::ObjectType(_)
+                | DomainPackageRecord::RecordValueType(_)
+                | DomainPackageRecord::TupleValueType(_)
+        )
+            && self.graph.node(key.clone()).is_some()
+        {
+            if matches!(record, DomainPackageRecord::RecordValueType(_))
+                && self.retained_record_value_nodes.insert(key.clone())
+            {
+                self.retain_record_value_nodes(&key, declaration, location)?;
+            }
+            return Ok(key);
+        }
         // COMPILE GAP: add the keyed content to the graph; `insert_node`
         // mints content keys, so a keyed insert is owned by lowering.rs.
         self.insert_declared_node(
@@ -3187,7 +3208,117 @@ impl<'a> Lowering<'a> {
             declaration.clone(),
         )
         .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
+        if matches!(record, DomainPackageRecord::ObjectType(_)) {
+            self.retain_object_value_nodes(&key, declaration, model, location)?;
+        } else if matches!(record, DomainPackageRecord::RecordValueType(_)) {
+            if self.retained_record_value_nodes.insert(key.clone()) {
+                self.retain_record_value_nodes(&key, declaration, location)?;
+            }
+        } else if matches!(record, DomainPackageRecord::TupleValueType(_)) {
+            self.retain_tuple_value_nodes(&key, declaration, location)?;
+        }
         Ok(key)
+    }
+
+    /// Retain each external record member's exact checked value type under its
+    /// name; the admitted declaration body itself is intentionally empty.
+    #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
+    fn retain_record_value_nodes(
+        &mut self,
+        key: &NodeKey,
+        declaration: &DeclarationKey,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let fields = self
+            .scope
+            .types()
+            .composite(key.clone())
+            .and_then(|composite| match composite.shape() {
+                filament_semantic_value::declaration::CompositeShape::Record(fields) => {
+                    Some(fields.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        for field in &fields {
+            let type_node = self.type_node(field.value_type(), location)?;
+            self.source_value_member_nodes
+                .insert((key.clone(), field.name().to_owned()), type_node);
+        }
+        Ok(())
+    }
+
+    /// Retain every tuple position's exact checked type under its canonical
+    /// decimal position name, so recursive value views can map positions.
+    fn retain_tuple_value_nodes(
+        &mut self,
+        key: &NodeKey,
+        declaration: &DeclarationKey,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let positions = self
+            .scope
+            .types()
+            .composite(key.clone())
+            .and_then(|composite| match composite.shape() {
+                filament_semantic_value::declaration::CompositeShape::Tuple(positions) => {
+                    Some(positions.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        for (position, value_type) in positions.iter().enumerate() {
+            let type_node = self.type_node(value_type, location)?;
+            self.source_value_member_nodes
+                .insert((key.clone(), position.to_string()), type_node);
+        }
+        Ok(())
+    }
+
+    /// Retain the effective members and operation slot types of an external
+    /// selected object, whose FR-322 declaration body intentionally stays
+    /// empty.
+    fn retain_object_value_nodes(
+        &mut self,
+        key: &NodeKey,
+        declaration: &DeclarationKey,
+        model: &AdmittedModel,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let effective = model
+            .object_type_id(declaration)
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        let attributes = self
+            .scope
+            .types()
+            .attributes(effective.clone())
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        for attribute in attributes.iter() {
+            let field = attribute.field();
+            let value_node = self.type_node(field.value_type(), location)?;
+            self.source_value_member_nodes
+                .insert((key.clone(), field.name().to_owned()), value_node);
+        }
+        let operations = self
+            .scope
+            .operations()
+            .declared_by(effective)
+            .to_vec();
+        for operation in &operations {
+            for (parameter, value_type) in operation.parameters() {
+                let value_node = self.type_node(value_type, location)?;
+                self.source_parameter_nodes.insert(
+                    (key.clone(), operation.name().to_owned(), parameter.clone()),
+                    value_node,
+                );
+            }
+            if let Some(value_type) = operation.result() {
+                let value_node = self.type_node(value_type, location)?;
+                self.source_result_nodes
+                    .insert((key.clone(), operation.name().to_owned()), value_node);
+            }
+        }
+        Ok(())
     }
 
     /// Root one checked object in the unit's source model. The placeholder is
@@ -3301,6 +3432,12 @@ impl<'a> Lowering<'a> {
                     (key.clone(), operation.name().to_owned(), parameter.clone()),
                     node,
                 );
+            }
+            if let Some(value_type) = operation.result() {
+                let node = self.type_node(value_type, location)?;
+                self.record(node.clone(), OccurrenceRole::Generated, location.clone());
+                self.source_result_nodes
+                    .insert((key.clone(), operation.name().to_owned()), node);
             }
         }
         Ok(key.clone())
@@ -3638,16 +3775,31 @@ impl<'a> Lowering<'a> {
     }
 
     /// Retain the exact checked population identities for one claim site.
-    #[implements("FR-380-AC-6", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
+    #[implements(
+        "FR-380-AC-6",
+        "FSpec-FR-322-AC-676",
+        "FSpec-FR-322-AC-677",
+        "FSpec-FR-322-AC-682",
+        "FSpec-FR-322-AC-683"
+    )]
     pub(super) fn clause_population_domains(
         &mut self,
         location: &Location,
         claim_record: usize,
         census: bool,
-        domains: impl IntoIterator<Item = filament_checked::model::population::PopulationDomain>,
+        domains: impl IntoIterator<Item = PopulationDomain>,
+        census_domains: Option<Vec<PopulationDomain>>,
     ) -> Result<(), SemanticCheckRefusal> {
-        let mut populations = BTreeMap::new();
-        for domain in domains {
+        let domains: Vec<_> = domains.into_iter().collect();
+        let census_domains = census.then(|| census_domains.unwrap_or_else(|| domains.clone()));
+        let all_domains = domains
+            .iter()
+            .chain(census_domains.iter().flatten())
+            .cloned()
+            .collect::<BTreeSet<_>>();
+        let mut drafts = BTreeMap::new();
+        let mut declarations = BTreeMap::new();
+        for domain in all_domains {
             let object = domain.object();
             let member = &object;
             let ordinal = domain.ordinal();
@@ -3671,7 +3823,8 @@ impl<'a> Lowering<'a> {
             {
                 return Err(fault(location, KeyFault::UnresolvedDraft));
             }
-            if populations.contains_key(&declaration) {
+            declarations.insert(domain.clone(), declaration.clone());
+            if drafts.contains_key(&declaration) {
                 continue;
             }
             let bound = authored
@@ -3680,21 +3833,51 @@ impl<'a> Lowering<'a> {
                         .map(|node| (bound.label, bound.maximum, node))
                 })
                 .transpose()?;
-            populations.insert(
+            drafts.insert(
                 declaration.clone(),
                 super::super::ClausePopulationDraft { declaration, bound },
             );
         }
-        let mut populations: Vec<_> = populations.into_values().collect();
+        let select = |domains: &[PopulationDomain]| {
+            let mut selected = BTreeMap::new();
+            for domain in domains {
+                let declaration = declarations
+                    .get(domain)
+                    .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
+                let draft = drafts
+                    .get(declaration)
+                    .ok_or_else(|| fault(location, KeyFault::UnresolvedDraft))?;
+                selected
+                    .entry(declaration.clone())
+                    .or_insert_with(|| draft.clone());
+            }
+            Ok::<_, SemanticCheckRefusal>(selected.into_values().collect::<Vec<_>>())
+        };
+        let mut populations = select(&domains)?;
         populations.sort_by(|left, right| {
-            left.bound.as_ref().map(|(label, _, _)| label)
+            left.bound
+                .as_ref()
+                .map(|(label, _, _)| label)
                 .cmp(&right.bound.as_ref().map(|(label, _, _)| label))
         });
-        self.clause_populations.insert(location.clone(), super::super::ClausePopulationAuthority {
-            claim_record,
-            census,
-            domains: populations,
-        });
+        let mut census_populations = census_domains.as_deref().map(select).transpose()?;
+        if let Some(populations) = &mut census_populations {
+            populations.sort_by(|left, right| {
+                left.bound
+                    .as_ref()
+                    .map(|(label, _, _)| label)
+                    .cmp(&right.bound.as_ref().map(|(label, _, _)| label))
+            });
+        }
+        self.clause_populations.insert(
+            location.clone(),
+            super::super::ClausePopulationAuthority {
+                claim_record,
+                census,
+                domains: populations,
+                census_domains: census_populations,
+            },
+        );
         Ok(())
     }
 

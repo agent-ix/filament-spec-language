@@ -3778,7 +3778,7 @@ struct SourceObjectTypeContext<'a> {
     authoring: Option<&'a super::AuthoringObservation>,
 }
 
-#[implements("FR-096-AC-1", "FR-569-AC-6")]
+#[implements("FR-096-AC-1", "FR-569-AC-6", "FSpec-FR-450-AC-8")]
 fn resolve_source_object_members(
     context: SourceObjectTypeContext<'_>,
     models: &mut [SelectedModel],
@@ -3984,36 +3984,33 @@ fn resolve_source_object_members(
             construct::declare_operations(operations, key, resolved_operations);
         }
     }
-    if !normalized_fields.is_empty() || !normalized_operations.is_empty() {
-        let source_spellings: BTreeMap<String, Arc<crate::model::spelling::SourceSpellings>> =
-            models
-                .iter()
-                .filter(|model| model.alias.is_empty())
-                .map(|model| {
-                    (
-                        model.view.domain_package().model_selection.identity.clone(),
-                        Arc::new(source_spellings::build(
-                            unit,
-                            names,
-                            spellings,
-                            source_owners,
-                            model,
-                            models,
-                        )),
-                    )
-                })
-                .collect();
-        for model in models.iter_mut().filter(|model| model.alias.is_empty()) {
-            model.view = model.view.with_resolved_source_member_types(
-                &normalized_fields,
-                &normalized_operations,
-                reference_models.clone(),
-                source_spellings
-                    .get(&model.view.domain_package().model_selection.identity)
-                    .cloned()
-                    .unwrap_or_default(),
-            );
-        }
+    let source_spellings: BTreeMap<String, Arc<crate::model::spelling::SourceSpellings>> = models
+        .iter()
+        .filter(|model| model.alias.is_empty())
+        .map(|model| {
+            (
+                model.view.domain_package().model_selection.identity.clone(),
+                Arc::new(source_spellings::build(
+                    unit,
+                    names,
+                    spellings,
+                    source_owners,
+                    model,
+                    models,
+                )),
+            )
+        })
+        .collect();
+    for model in models.iter_mut().filter(|model| model.alias.is_empty()) {
+        model.view = model.view.with_resolved_source_member_types(
+            &normalized_fields,
+            &normalized_operations,
+            reference_models.clone(),
+            source_spellings
+                .get(&model.view.domain_package().model_selection.identity)
+                .cloned()
+                .unwrap_or_default(),
+        );
     }
     operation_spans
 }

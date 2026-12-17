@@ -3,8 +3,9 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_exact::ValueType;
+use filament_exact::{EffectiveId, OriginalDeclarationKey, ValueType};
 use fsl_forms::{BuiltinType, ObjectMemberForm, TypeForm, TypeFormHead};
+use ix_trace_rs::implements;
 
 use super::{
     source_member_declaration_key, ModelSpellings, Names, RawSourceRef, SelectedModel, Unit,
@@ -14,6 +15,7 @@ use crate::model::domain_package::DomainPackageRecord;
 use crate::model::intake::type_identity_segment;
 use crate::model::spelling::{AliasNode, AliasTree, MemberSlot, SourceSpellings, TypeView};
 
+#[implements("FSpec-FR-450-AC-8")]
 pub(super) fn build(
     unit: &Unit,
     all_names: &Names,
@@ -92,6 +94,17 @@ pub(super) fn build(
                     }
                     if let Some(key) = names.object_type_named(&name) {
                         result.name_object(key, name);
+                    } else if let DomainPackageRecord::ObjectType(object) = record {
+                        result.name_object(
+                            EffectiveId::new(
+                                None,
+                                OriginalDeclarationKey::new(
+                                    object.key.package.clone(),
+                                    object.key.node.clone(),
+                                ),
+                            ),
+                            name,
+                        );
                     }
                 }
                 DomainPackageRecord::AliasType(_) => {

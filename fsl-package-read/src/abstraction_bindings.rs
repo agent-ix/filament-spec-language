@@ -1,17 +1,19 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-940: typed abstraction bindings admitted with a checked package.
 
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, CheckedTerm};
+use filament_contract_model::{
+    CheckedAbstractionField, CheckedAbstractionFrame, CheckedNodeId, CheckedPackageV2, CheckedTerm,
+};
 use ix_trace_rs::implements;
 
 /// The typed frame, object and population bindings in one admitted package.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct PackageAbstractionBindings {
-    objects: BTreeSet<CheckedNodeId>,
-    populations: BTreeSet<CheckedNodeId>,
-    frames: BTreeSet<(CheckedNodeId, Box<str>)>,
+    objects: BTreeMap<CheckedNodeId, BTreeMap<Box<str>, CheckedAbstractionField>>,
+    populations: BTreeMap<CheckedNodeId, Box<str>>,
+    frames: BTreeMap<(CheckedNodeId, Box<str>), CheckedAbstractionFrame>,
 }
 
 impl PackageAbstractionBindings {
@@ -35,19 +37,26 @@ impl PackageAbstractionBindings {
                     node.node_id.clone(),
                 ));
             };
-            bindings
-                .objects
-                .extend(objects.iter().map(|object| object.type_id.clone()));
-            bindings.populations.extend(
-                populations
-                    .iter()
-                    .map(|population| population.population.clone()),
-            );
-            bindings.frames.extend(
-                frames
-                    .iter()
-                    .map(|frame| (frame.context.clone(), frame.operation.clone())),
-            );
+            for object in objects {
+                bindings.objects.insert(
+                    object.type_id.clone(),
+                    object
+                        .fields
+                        .iter()
+                        .cloned()
+                        .map(|field| (field.name.clone(), field))
+                        .collect(),
+                );
+            }
+            for population in populations {
+                bindings
+                    .populations
+                    .insert(population.population.clone(), population.collection.join("::").into());
+            }
+            for frame in frames {
+                let key = (frame.context.clone(), frame.operation.clone());
+                bindings.frames.insert(key, frame.clone());
+            }
         }
         Ok(bindings)
     }
@@ -55,19 +64,52 @@ impl PackageAbstractionBindings {
     /// Whether an abstraction row binds this object type.
     #[implements("FR-940-AC-53")]
     pub fn binds_object(&self, object: &CheckedNodeId) -> bool {
-        self.objects.contains(object)
+        self.objects.contains_key(object)
     }
 
     /// Whether an abstraction row binds this population.
     #[implements("FR-940-AC-53")]
     pub fn binds_population(&self, population: &CheckedNodeId) -> bool {
-        self.populations.contains(population)
+        self.populations.contains_key(population)
     }
 
     /// Whether an abstraction row binds this operation frame.
     #[implements("FR-940-AC-53")]
     pub fn binds_frame(&self, context: &CheckedNodeId, operation: &str) -> bool {
-        self.frames.contains(&(context.clone(), operation.into()))
+        self.frames.contains_key(&(context.clone(), operation.into()))
+    }
+
+    /// The complete identity and rename member mapping for an object value.
+    #[implements("FR-940-AC-53")]
+    pub fn object_fields(
+        &self,
+        object: &CheckedNodeId,
+    ) -> Option<&BTreeMap<Box<str>, CheckedAbstractionField>> {
+        self.objects.get(object)
+    }
+
+    /// The complete identity and rename parameter mapping for an operation.
+    #[implements("FR-940-AC-53")]
+    pub fn frame_parameters(
+        &self,
+        context: &CheckedNodeId,
+        operation: &str,
+    ) -> Option<&[filament_contract_model::CheckedAbstractionParameter]> {
+        self.frames
+            .get(&(context.clone(), operation.into()))
+            .map(|frame| frame.parameters.as_slice())
+    }
+
+    /// The complete checked operation binding, including its parameter and
+    /// result value views.
+    #[implements("FR-940-AC-53")]
+    pub fn frame(
+        &self,
+        context: &CheckedNodeId,
+        operation: &str,
+    ) -> Option<&CheckedAbstractionFrame> {
+        self.frames
+            .get(&(context.clone(), operation.into()))
     }
 }
 

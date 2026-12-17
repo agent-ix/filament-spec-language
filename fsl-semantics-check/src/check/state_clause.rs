@@ -56,6 +56,7 @@ use filament_semantic_value::checking::CheckingLimits;
 use filament_semantic_value::declaration::TypeEnvironment;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use fsl_foundation::bound::DomainKind;
+use ix_trace_rs::implements;
 
 /// The observation a clause of `kind` reads (FR-104, FR-107): `current`
 /// for an invariant or constraint, `pre` for a precondition, `post` for a
@@ -549,6 +550,14 @@ pub struct TypedStateClause {
     /// context's first.
     pub(crate) population_types: Vec<EffectiveId>,
     pub(crate) claims: Vec<ClauseClaim>,
+    /// The complete census for a state constraint: every population whose
+    /// declared member type overlaps its anchor, plus the condition reads.
+    /// `None` for clauses whose evaluator population authority is unchanged.
+    pub(crate) census_populations: Option<Vec<PopulationDomain>>,
+    /// Populations walked or named by a state-constraint condition. The
+    /// package bound projection uses this set; its context-only population
+    /// remains represented by the census maximum instead.
+    pub(crate) bound_populations: Option<Vec<PopulationDomain>>,
     /// Whether slot 1 is `result` (FR-104 "Behavior": a postcondition of an
     /// operation with a result binds it there; nothing else does). Carried
     /// as its own typed field, not re-derived by name from `parameters` at
@@ -862,6 +871,7 @@ fn check_clause_in(
     })
 }
 
+#[implements("FSpec-FR-322-AC-682", "FSpec-FR-322-AC-683")]
 fn check_clause_typed(
     form: &ClauseView<'_>,
     input: &ClauseDeclarations<'_>,
@@ -980,6 +990,7 @@ fn check_clause_typed(
     // a population with an authored bound (FR-380), to be linked to that
     // bound below.
     let mut linked = Vec::new();
+    let mut bound_populations = BTreeSet::new();
     for node in body.root().descendants() {
         if let Some(object) = walked_object(node, input.scope) {
             let end_form = matches!(node.kind(), NodeKind::ReachesEnd { .. });
@@ -1003,6 +1014,7 @@ fn check_clause_typed(
                 let bound = walked_bound(input.models, object, input.scope.types());
                 linked.extend(bound.map(|bound| (node.id(), bound)));
             }
+            bound_populations.extend(walked.clone());
             clause_populations.extend(walked);
         }
     }
@@ -1012,6 +1024,7 @@ fn check_clause_typed(
     let mut named_only = BTreeSet::new();
     if let Some(named) = &named {
         for (domain, bound) in named_domains(body.root(), named) {
+            bound_populations.insert(domain.clone());
             if clause_populations.insert(domain.clone()) {
                 named_only.insert(domain);
             }
@@ -1040,6 +1053,27 @@ fn check_clause_typed(
         .collect();
     bounds.sort_by(|left, right| left.label.cmp(&right.label));
     bounds.dedup();
+    let census_populations = if form.kind == StateClauseKind::Constraint {
+        let context = form.context.as_ref().ok_or_else(|| SemanticCheckRefusal {
+            location: location.clone(),
+            cause: Box::new(CheckCause::InternalFault(Box::new(
+                KeyFault::UnresolvedDraft,
+            ))),
+        })?;
+        let mut populations: BTreeSet<_> = claims
+            .iter()
+            .filter(|claim| claim.subject == ClaimSubject::Clause)
+            .flat_map(|claim| claim.populations.iter().cloned())
+            .collect();
+        populations.extend(populations_overlapping(
+            input.models,
+            context.clone(),
+            input.scope.types(),
+        ));
+        Some(populations.into_iter().collect())
+    } else {
+        None
+    };
     let population_types = claims
         .iter()
         .flat_map(|claim| {
@@ -1063,6 +1097,9 @@ fn check_clause_typed(
         nodes_used: nodes,
         population_types,
         claims,
+        census_populations,
+        bound_populations: (form.kind == StateClauseKind::Constraint)
+            .then(|| bound_populations.into_iter().collect()),
         has_result,
         bounds,
     })

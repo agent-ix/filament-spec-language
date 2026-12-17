@@ -7,6 +7,7 @@ use filament_checked::key::DeclarationKey;
 use filament_exact::{
     CollectionKind, EffectiveId, IeeeWidth, NodeKey, QuantityCarrier, UnitDomain, UnitId, ValueType,
 };
+use ix_trace_rs::implements;
 
 use super::domain_package::ValueTypeRef;
 
@@ -113,6 +114,13 @@ pub fn fsl_spelling(
         ),
         _ => value_type.to_string(),
     }
+}
+
+/// The source-facing FSL spelling of one checked value type, using retained
+/// selected-model names for nominal declarations and units.
+#[implements("FSpec-FR-450-AC-8")]
+pub fn resolved_fsl_spelling(value_type: &ValueType, spellings: &SourceSpellings) -> String {
+    render(value_type, Some(spellings), None)
 }
 
 /// A checked type's internal identity text. It is never a user-facing spelling.
