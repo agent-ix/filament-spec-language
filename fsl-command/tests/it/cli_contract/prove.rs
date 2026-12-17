@@ -1329,13 +1329,13 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
             panic!("BP-98 settles both operation-contract members in request order");
         };
         assert_eq!(
-            first["cause"]["kind"],
+            first["record"]["cause"]["kind"],
             "kani-vacuous-proof",
             "BP-98 first item: {first}"
         );
-        assert_eq!(second["cause"]["kind"], "evaluation-stopped");
+        assert_eq!(second["record"]["cause"]["kind"], "evaluation-stopped");
         assert_eq!(
-            second["cause"]["stop"],
+            second["record"]["cause"]["stop"],
             stopped["results"][0]["cause"]["stop"]
         );
 
