@@ -18,11 +18,17 @@ Scope: FR-307-AC-4, FR-307-AC-5.
    type `Sub`. Request its item with only `Base` bound, then with `Sub`
    bound.
 2. Request the frame item and a postcondition item of `attemptUpdate` with
-   its frame bound, then without it.
+   both the `ConfigVersion` object type and `OperationKey { ConfigVersion,
+   attemptUpdate }` bound. Repeat with the operation frame still bound and
+   the `ConfigVersion` object type unbound.
 
 ## Expected Results
 
 1. With only `Base` bound the item refuses naming `Sub`; with `Sub` bound
    it returns `Sub`'s binding.
-2. With the frame bound both items return the `FrameBinding`; without it
-   both refuse naming `OperationKey { ConfigVersion, attemptUpdate }`.
+2. With both bindings, each item returns the `ObjectBinding` for
+   `ConfigVersion` and the `FrameBinding` for
+   `OperationKey { ConfigVersion, attemptUpdate }`. With the frame still
+   bound but the object type unbound, each item refuses
+   `missing_declaration`/`missing-name`, naming the `ConfigVersion` object
+   type key and returning no bindings.
