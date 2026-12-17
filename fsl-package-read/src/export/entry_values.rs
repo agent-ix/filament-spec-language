@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use filament_contract_model::{CheckedAbstractionFrame, CheckedAbstractionObject, CheckedNodeId};
+use filament_contract_model::{
+    CheckedAbstractionFrame, CheckedAbstractionObject, CheckedNodeId, CheckedOccurrence,
+    CheckedPackageV2, CheckedSemanticNodeV2, CheckedSourceMapEntry,
+};
 use filament_exact::IntegerInterval;
+use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 use serde_json::Value;
 
@@ -14,15 +18,17 @@ pub enum EntryValueSlot {
         name: String,
         /// Zero-based signature position, excluding the implicit receiver and result.
         position: usize,
-        /// The checked declaration locus, or null when unavailable.
-        locus: Value,
+        /// The exact checked operation anchor, when the entry is an operation parameter.
+        anchor: Option<CheckedNodeId>,
+        /// The parameter declaration node in its admitted document.
+        declaration: CheckedNodeId,
     },
     /// A receiver field and the occurrence of its declaring type.
     Field {
         /// The name in the declaring type.
         name: String,
-        /// The checked declaration locus, or null when unavailable.
-        locus: Value,
+        /// The type that declares the field in its admitted document.
+        declaring_type: CheckedNodeId,
     },
 }
 
@@ -61,6 +67,8 @@ pub struct EntryValue {
     members: Vec<String>,
     domain: EntryValueDomain,
     read: bool,
+    declaration_owner: Box<str>,
+    occurrence: CheckedOccurrence,
 }
 
 impl EntryValue {
@@ -71,12 +79,16 @@ impl EntryValue {
         members: Vec<String>,
         domain: EntryValueDomain,
         read: bool,
+        declaration_owner: &str,
+        occurrence: CheckedOccurrence,
     ) -> Self {
         Self {
             slot,
             members,
             domain,
             read,
+            declaration_owner: declaration_owner.into(),
+            occurrence,
         }
     }
 
@@ -99,6 +111,138 @@ impl EntryValue {
     pub fn read(&self) -> bool {
         self.read
     }
+
+    /// The selected declaration's original checked role and ordinal.
+    pub fn occurrence(&self) -> &CheckedOccurrence {
+        &self.occurrence
+    }
+
+    /// Resolve the original declaration in its owning admitted document.
+    ///
+    /// Indexed operands in the checked node belong to this document. When it
+    /// is a dependency, the root package must retain that admitted dependency.
+    ///
+    /// # Errors
+    ///
+    /// The declaration, its occurrence or its unique admitted owner did not read.
+    #[implements("FSpec-FR-331-AC-95")]
+    pub fn declaration<'a>(
+        &self,
+        admitted: &'a CheckedPackageV2,
+    ) -> Result<EntryDeclaration<'a>, EntryDeclarationRefusal> {
+        use filament_contract_model::{
+            CheckedNodeKind, CheckedNodeOwner, CheckedOccurrenceRole, ValueForm,
+        };
+
+        let node_id = match &self.slot {
+            EntryValueSlot::Parameter { declaration, .. } => declaration,
+            EntryValueSlot::Field { declaring_type, .. } => declaring_type,
+        };
+        let occurrence = self.occurrence();
+        let mut pending = vec![admitted];
+        let mut visited = std::collections::BTreeSet::new();
+        let mut owner = None;
+        while let Some(package) = pending.pop() {
+            if !visited.insert(std::ptr::from_ref(package)) {
+                continue;
+            }
+            if package.name() == self.declaration_owner.as_ref() && owner.replace(package).is_some()
+            {
+                return Err(EntryDeclarationRefusal::WrongOwner);
+            }
+            pending.extend(package.direct_dependencies());
+        }
+        let package = owner.ok_or(EntryDeclarationRefusal::WrongOwner)?;
+        let node = package
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find(|node| &node.node_id == node_id && node.occurrences.contains(occurrence))
+            .ok_or(EntryDeclarationRefusal::MissingLocus)?;
+        let declaration_role = match self.slot() {
+            EntryValueSlot::Parameter { .. }
+                if package.node_kind(node_id)
+                    == Some(CheckedNodeKind::Value(ValueForm::Parameter)) =>
+            {
+                Some(CheckedOccurrenceRole::Expression)
+            }
+            EntryValueSlot::Field { .. } => match &node.owner {
+                Some(CheckedNodeOwner::Source { .. }) => Some(CheckedOccurrenceRole::Declaration),
+                Some(CheckedNodeOwner::Model { .. })
+                    if occurrence.ordinal == 0 && node.occurrences.len() == 1 =>
+                {
+                    Some(CheckedOccurrenceRole::Generated)
+                }
+                _ => None,
+            },
+            _ => None,
+        };
+        if declaration_role.as_ref() != Some(&occurrence.role) {
+            return Err(EntryDeclarationRefusal::MissingLocus);
+        }
+        let mut sites = package.source_map().iter().filter(|entry| {
+            &entry.node_id == node_id
+                && entry.role == occurrence.role
+                && entry.ordinal == occurrence.ordinal
+        });
+        let source = sites.next().ok_or(EntryDeclarationRefusal::MissingLocus)?;
+        if sites.next().is_some() {
+            return Err(EntryDeclarationRefusal::MissingLocus);
+        }
+        Ok(EntryDeclaration {
+            package,
+            node,
+            source,
+        })
+    }
+}
+
+/// The checked declaration and its occurrence, borrowed from the owner.
+pub struct EntryDeclaration<'a> {
+    /// The admitted package whose document holds the declaration.
+    pub package: &'a CheckedPackageV2,
+    /// The checked declaring node.
+    pub node: &'a CheckedSemanticNodeV2,
+    /// The exact occurrence and its checked source regions.
+    pub source: &'a CheckedSourceMapEntry,
+}
+
+/// Why the checked entry declaration did not resolve.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum EntryDeclarationRefusal {
+    /// The root and its admitted dependencies held no unique matching owner.
+    #[error("entry declaration owner does not match the admitted packages")]
+    WrongOwner,
+    /// The entry has no exact declaration occurrence in that owner.
+    #[error("entry declaration locus is missing")]
+    MissingLocus,
+}
+
+/// One checked rule-defined premise by original occurrence and target.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct RulePremise {
+    /// The original checked predicate occurrence.
+    pub occurrence: OccurrenceKey,
+    /// The part of the pre-state or input to which it applies.
+    pub target: PremiseTarget,
+}
+
+/// The typed target of a checked rule-defined premise.
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub enum PremiseTarget {
+    /// An invariant of the operation's pre-state context.
+    Context,
+    /// A type invariant of the checked receiver.
+    Receiver,
+    /// A type invariant of a checked argument or one of its members.
+    Argument {
+        /// The operation anchor that fixes the argument signature.
+        anchor: CheckedNodeId,
+        /// Zero-based signature position, excluding the implicit receiver and result.
+        position: usize,
+        /// The member path within the argument, empty for its root type.
+        members: Vec<String>,
+    },
 }
 
 /// Checked entry values relative to one routed request item.
@@ -160,7 +304,10 @@ impl PreservationEntryValues {
 }
 
 /// An available linked item's FR-307 binding view.
+#[derive(Clone, Copy)]
 pub enum ProviderBoundItem<'a> {
+    /// The ordinary FR-307 bindings of the item.
+    Bound(&'a super::BoundItem),
     /// The bound operation links of an invariant, in checked census order.
     InvariantOperations(&'a [PreservationEntryValues]),
 }

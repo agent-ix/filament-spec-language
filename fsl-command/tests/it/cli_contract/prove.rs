@@ -540,8 +540,8 @@ const PRESERVATION_SOURCE: &str = r#"language "ix:native" edition "1-draft";
 profile values = "filament.model.complete/v1";
 model Queue = "test/counter";
 bound Scope on Queue::counters [1]
-body Increment using values on Queue::Counter::inc(n) { n >= 0 }
-body Store using values on Queue::Counter::set(n) { n >= 0 }
+body Increment using values on Queue::Counter::inc(n, details) { n >= 0 and details.inner.flag }
+body Store using values on Queue::Counter::set(n, details) { n >= 0 and details.inner.flag }
 pre IncAllowed using values on Queue::Counter::inc { n >= 0 }
 pre SetAllowed using values on Queue::Counter::set { n >= 0 }
 pre SkipAllowed using values on Queue::Counter::skip { true }
@@ -549,13 +549,29 @@ invariant Held using values on Queue::Counter at current { self.value }
 invariant HeldWithSpare using values on Queue::Counter at current { self.value and self.spare >= 0 }
 abstraction CounterImpl using values {
   type Queue::Counter to "implementation::Counter" { value to "value"; spare to "spare"; };
-  operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" (n to "n");
-  operation Queue::Counter::set to "implementation::Counter::set" receiver "self" (n to "n");
+  operation Queue::Counter::inc to "implementation::Counter::inc" receiver "self" (n to "n", details to "details");
+  operation Queue::Counter::set to "implementation::Counter::set" receiver "self" (n to "n", details to "details");
 }
 "#;
 
 fn preservation_model() -> Value {
     let mut model: Value = serde_json::from_slice(MODEL).unwrap();
+    model["constructs"].as_array_mut().unwrap().push(json!({
+        "kind":{"module":"test/counter","name":"record_value_type"},
+        "moduleVersion":"1.0.0",
+        "construct":{"identity":"none","shape":"record","members":{},
+            "meaning":"filament.meaning.model.record-value-type/v1"}
+    }));
+    let origin = |id: &str| {
+        json!({"generated":{"generatorIdentity":id,
+            "generatorVersion":"1.0.0", "inputIdentities":[id]}})
+    };
+    let multiplicity = json!({"lower":1,"upper":1,"ordered":false,"unique":true});
+    let member = |id: &str, name: &str, ty: &str| {
+        json!({"identity":id,"name":name,"typeRef":ty,"presence":"required",
+            "nullable":false,"defaultKind":"none","multiplicity":multiplicity,
+            "origin":origin(id)})
+    };
     let types = model["types"].as_array_mut().unwrap();
     let wide = types[0].to_string().replace("Level", "Wide");
     let mut wide: Value = serde_json::from_str(&wide).unwrap();
@@ -567,19 +583,19 @@ fn preservation_model() -> Value {
     let mut spare: Value = serde_json::from_str(&spare).unwrap();
     spare["typeRef"] = json!("ix://test/counter/Level");
     counter["fields"].as_array_mut().unwrap().push(spare);
+    let invariant = "ix://test/counter/Counter/SpareWithinCapacity";
+    counter["clauses"] = json!([{
+        "identity":invariant, "language":"filament", "clauseId":"SpareWithinCapacity",
+        "text":"self.spare <= 3",
+        "origin":origin(invariant)
+    }]);
     let operation = |name: &str, domain: &str| {
         let id = format!("ix://test/counter/Counter/{name}");
         let parameter = format!("{id}/n");
-        let origin = |id: &str| {
-            json!({"generated":{"generatorIdentity":id,
-            "generatorVersion":"1.0.0", "inputIdentities":[id]}})
-        };
-        let multiplicity = json!({"lower":1,"upper":1,"ordered":false,"unique":true});
-        json!({"identity":id,"name":name,"params":[{
-            "identity":parameter,"name":"n","typeRef":domain,"presence":"required",
-            "nullable":false,"defaultKind":"none","multiplicity":multiplicity,
-            "origin":origin(&parameter)
-        }],"pre":[],"post":[],"origin":origin(&id),
+        json!({"identity":id,"name":name,"params":[
+            member(&parameter, "n", domain),
+            member(&format!("{id}/details"), "details", "ix://test/counter/Details")
+        ],"pre":[],"post":[],"origin":origin(&id),
           "returns":{"typeRef":boolean,"multiplicity":multiplicity,"nullable":false},
           "frame":{"modifies":["ix://test/counter/Counter/value"],"creates":[],"deletes":[]}})
     };
@@ -589,6 +605,29 @@ fn preservation_model() -> Value {
         operation("skip", "ix://test/counter/Wide"),
     ]);
     types.push(wide);
+    let record = |name: &str, field: Value| {
+        let identity = format!("ix://test/counter/{name}");
+        json!({"identity":identity,"displayName":name,
+            "kind":{"module":"test/counter","name":"record_value_type"},
+            "roles":[],"origin":origin(&identity),"constraints":[],"extensions":[],
+            "unknownPolicy":"reject","fields":[field],"supertypes":[]})
+    };
+    types.push(record(
+        "Details",
+        member(
+            "ix://test/counter/Details/inner",
+            "inner",
+            "ix://test/counter/Inner",
+        ),
+    ));
+    let mut inner = record(
+        "Inner",
+        member("ix://test/counter/Inner/flag", "flag", boolean),
+    );
+    let invariant = "ix://test/counter/Inner/FlagHolds";
+    inner["clauses"] = json!([{"identity":invariant, "language":"filament",
+        "clauseId":"FlagHolds","text":"self.flag","origin":origin(invariant)}]);
+    types.push(inner);
     model
 }
 
@@ -597,6 +636,7 @@ struct PreservationStage {
     omit_premise: bool,
     wrong_field_role: bool,
     omit_field: bool,
+    extra_premise: bool,
 }
 
 impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
@@ -613,7 +653,12 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
             claim.subject(),
             fsl_replay::contract_check::ContractSubject::Invariant { .. }
         ));
-        use fsl_package::{EntryValueDomain, EntryValueSlot, EntryValues, ProviderBoundItem};
+        use fsl_package::{
+            EntryValueDomain, EntryValueSlot, EntryValues, PremiseTarget, ProviderBoundItem,
+        };
+        let admitted = request
+            .admitted_package()
+            .expect("the declaration owner is admitted");
         let values: &EntryValues = request
             .entry_values(0)
             .expect("the routed invariant's entry values");
@@ -631,18 +676,29 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
                 "ix://test/counter/Counter/set"
             ]
         );
-        assert!(values.values().iter().any(|value| value.read()
-            && matches!(
-                value.slot(), EntryValueSlot::Field { name, .. } if name == "spare"
-            )));
+        let spare = values
+            .values()
+            .iter()
+            .find(|value| {
+                value.read()
+                    && matches!(value.slot(), EntryValueSlot::Field { name, .. } if name == "spare")
+            })
+            .expect("the drawn receiver field");
+        let field_declaration = spare
+            .declaration(admitted)
+            .expect("the checked field declaration");
+        assert_eq!(field_declaration.package.name(), admitted.name());
+        assert_eq!(field_declaration.source.role.as_wire(), "generated");
+        assert_eq!(field_declaration.source.ordinal, 0);
+        assert!(
+            matches!(spare.slot(), EntryValueSlot::Field { declaring_type, .. }
+            if declaring_type == &field_declaration.node.node_id)
+        );
         for (operation, upper) in operations.iter().zip([3_i64, 5]) {
-            let [parameter] = operation.parameters() else {
-                panic!("one parameter per operation")
+            let [parameter, details] = operation.parameters() else {
+                panic!("two parameters per operation")
             };
             assert!(parameter.read() && parameter.members().is_empty());
-            assert!(
-                matches!(parameter.slot(), EntryValueSlot::Parameter { name, position: 0, locus } if name == "n" && locus.is_object())
-            );
             let EntryValueDomain::Integer {
                 bounds: Some(bounds),
             } = parameter.domain()
@@ -651,16 +707,79 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
             };
             assert_eq!(bounds.lower(), &filament_exact::Integer::from(0_i64));
             assert_eq!(bounds.upper(), &filament_exact::Integer::from(upper));
+            let declaration = parameter
+                .declaration(admitted)
+                .expect("the checked parameter declaration");
+            assert_eq!(declaration.source.role.as_wire(), "expression");
+            assert!(matches!(parameter.slot(), EntryValueSlot::Parameter {
+                name, position: 0, anchor: Some(anchor), declaration: node
+            } if name == "n" && anchor == &operation.anchor && node == &declaration.node.node_id));
+            assert!(matches!(details.slot(), EntryValueSlot::Parameter {
+                name, position: 1, anchor: Some(anchor), ..
+            } if name == "details" && anchor == &operation.anchor));
         }
         let bytes = request.package().bytes();
         let document: Value = serde_json::from_slice(bytes).unwrap();
         let graph = fsl_replay::WireGraph::read_package_bytes(bytes).unwrap();
+        let rule_premises = request.rule_premises(0).expect("the checked premises");
+        assert_eq!(rule_premises.len(), 5);
+        for name in ["Held", "HeldWithSpare"] {
+            let row = document["claim_names"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["name"] == name)
+                .unwrap();
+            assert!(
+                rule_premises.iter().any(|premise| {
+                    premise.target == PremiseTarget::Context
+                        && premise.occurrence.node()
+                            == &graph.key_of_value(&row["declaration"]).unwrap()
+                        && Some(premise.occurrence.origin().ordinal())
+                            == row["occurrence"]["ordinal"].as_u64()
+                }),
+                "{name} missing from {rule_premises:?}"
+            );
+        }
+        let invariant = |name: &str| {
+            document["type_invariant_forms"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|row| row["clause"] == name)
+                .unwrap()
+        };
+        assert!(
+            rule_premises.iter().any(|premise| {
+                premise.target == PremiseTarget::Receiver
+                    && premise.occurrence.node()
+                        == &graph
+                            .key_of_value(&invariant("SpareWithinCapacity")["body"])
+                            .unwrap()
+            }),
+            "receiver type invariant missing from {rule_premises:?}"
+        );
+        for operation in operations {
+            assert!(
+                rule_premises.iter().any(|premise| {
+                    premise.target
+                        == PremiseTarget::Argument {
+                            anchor: operation.anchor.clone(),
+                            position: 1,
+                            members: vec!["inner".into()],
+                        }
+                        && premise.occurrence.node()
+                            == &graph.key_of_value(&invariant("FlagHolds")["body"]).unwrap()
+                }),
+                "record member type invariant missing from {rule_premises:?}"
+            );
+        }
         let wire = |id: &Value| {
             let id = serde_json::from_value(id.clone()).unwrap();
             graph.wire_value(&graph.key(&id).unwrap()).unwrap()
         };
         let range = |operation: &str, upper| {
-            let header = format!("::{operation}(n)");
+            let header = format!("::{operation}(n, details)");
             let start = PRESERVATION_SOURCE.find(&header).unwrap() + header.find('(').unwrap() + 1;
             let binder =
                 document["source_map"]
@@ -722,6 +841,10 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
         if self.omit_premise {
             premises.pop();
         }
+        if self.extra_premise {
+            premises.push(premise("Held"));
+            sort(&mut premises);
+        }
         scope.extend(premises);
         Ok(json!({
             "contract_version":"filament.backend-provider/v1",
@@ -737,7 +860,7 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-95", "FSpec-FR-196-AC-7")]
+#[trace("FSpec-FR-331-AC-95", "FSpec-FR-196-AC-7", "FSpec-FR-485-AC-2")]
 fn prove_linked_invariant_preservation_covers_every_bound_operation() {
     {
         let (case, _) = prepare_source_case();
@@ -771,11 +894,12 @@ fn prove_linked_invariant_preservation_covers_every_bound_operation() {
             request["request"]["items"] = json!([{"claim":claim, "kind":"operation-contract",
                 "backend":"kani", "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani"}}]);
             let path = case.json("prove-preservation.json", &request);
-            for (omit_premise, wrong_field_role, omit_field) in [
-                (false, false, false),
-                (true, false, false),
-                (false, true, false),
-                (false, false, true),
+            for (omit_premise, wrong_field_role, omit_field, extra_premise) in [
+                (false, false, false, false),
+                (true, false, false, false),
+                (false, true, false, false),
+                (false, false, true, false),
+                (false, false, false, true),
             ] {
                 let result = command::prove_with_providers_and_limits(
                     &path,
@@ -786,6 +910,7 @@ fn prove_linked_invariant_preservation_covers_every_bound_operation() {
                         omit_premise,
                         wrong_field_role,
                         omit_field,
+                        extra_premise,
                     }))],
                     &ProviderOptions {
                         engine_set: fsl_analyze::provider::EngineSet::Empty,
@@ -795,7 +920,7 @@ fn prove_linked_invariant_preservation_covers_every_bound_operation() {
                 )
                 .unwrap();
                 let item = &result.outcome.items()[0];
-                if omit_premise || wrong_field_role || omit_field {
+                if omit_premise || wrong_field_role || omit_field || extra_premise {
                     assert_eq!(item["result"], "failed", "package={package}: {item}");
                     let expected = if omit_premise {
                         "/scope/4/locus"
