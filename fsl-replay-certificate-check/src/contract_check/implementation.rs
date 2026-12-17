@@ -101,7 +101,7 @@ impl ImplementationContractRefusal {
 ///
 /// # Errors
 /// A named input refusal, the original evaluation stop, or a checked fault.
-#[implements("FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18", "FR-1051-AC-4")]
+#[implements("FSpec-FR-485-AC-13", "FR-1051-AC-4", "FR-940-AC-34")]
 pub fn read_implementation_contract(
     request: &ContractReplayRequest<'_>,
     replay: DriverContractReplay,
@@ -339,7 +339,7 @@ fn observe(
         .ok_or_else(|| fault("the-replay-observes-its-own-state").into())
 }
 
-#[implements("FSpec-FR-485-AC-18")]
+#[implements("FR-940-AC-34")]
 fn read_execution(
     target: &ContractTargetData<'_, '_>,
     execution: &ContractExecutionDocument,
