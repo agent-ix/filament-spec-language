@@ -252,7 +252,7 @@ pub enum ProofBasis {
 }
 
 /// The verifier details retained by a linked Verus proof basis.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 pub struct VerusProofTool {
     /// The tool name, fixed to `verus` by the result reader.
     pub name: String,
@@ -1232,6 +1232,8 @@ pub enum InconclusiveCause {
     /// `replay_parity`: the counterexample's E9 replay settled
     /// `inconclusive`, so the reason travels with the cause.
     ReplayParity(DisagreementCause),
+    /// A first-party linked entry reported replay disagreement without details.
+    ObservedReplayParity,
     /// The original refinement replay disagreement shared with its native report.
     RetainedRefinementReplayParity(RetainedRefinementReplayParity),
     /// `replay_refused`: the counterexample's E9 replay refused (an
@@ -1240,6 +1242,10 @@ pub enum InconclusiveCause {
     /// (`ReplayRefusal::code`). A fault is never this cause: it settles
     /// [`TerminalValue::Failed`].
     ReplayRefused(Code),
+    /// A first-party linked entry reported replay refusal without details.
+    ObservedReplayRefusal,
+    /// A linked Verus verifier left an operation-contract obligation undischarged.
+    VerusObligationUnproved,
     /// `replay_refused` for a replay read refused by the run's
     /// `replay.input_bytes` bound: the refusal's code
     /// (`stage_limit_exceeded`), its cause (`input-bytes-exceeded`) and the
@@ -1530,6 +1536,7 @@ impl InconclusiveCause {
             Self::CrossCheckDisagreement { .. } => "cross-check-disagreement",
             Self::OpenHistory => "open-history",
             Self::KaniVacuousProof => KANI_VACUOUS_PROOF_KIND,
+            Self::VerusObligationUnproved => "verus-obligation-unproved",
             Self::BoundReached { .. } => "bound-reached",
             Self::InductionNotClosed { .. } => "induction-not-closed",
             Self::HypothesesNotEstablished { .. } => "hypotheses-not-established",
@@ -1546,8 +1553,11 @@ impl InconclusiveCause {
             Self::MappingUndetermined => "mapping-undetermined",
             Self::ProtocolAssumptionNotEstablished(_) => "protocol-assumption-not-established",
             Self::CertificateRejected { .. } => "certificate-rejected",
-            Self::ReplayParity(_) | Self::RetainedRefinementReplayParity(_) => REPLAY_PARITY_KIND,
+            Self::ObservedReplayParity
+            | Self::ReplayParity(_)
+            | Self::RetainedRefinementReplayParity(_) => REPLAY_PARITY_KIND,
             Self::ReplayRefused(_)
+            | Self::ObservedReplayRefusal
             | Self::ReplayRefusedAtBound { .. }
             | Self::ReplayRefusedAtLimit { .. } => REPLAY_REFUSED_KIND,
             Self::StaleDependency { .. } => "stale-dependency",
@@ -1616,6 +1626,9 @@ impl InconclusiveCause {
             | Self::ProviderAnswerUnconfirmed { .. }
             | Self::ProofNotCertified { .. }
             | Self::RetainedProofNotCertified(_)
+            | Self::ObservedReplayParity
+            | Self::ObservedReplayRefusal
+            | Self::VerusObligationUnproved
             | Self::ProtocolAnalysis(_) => 0,
             Self::SymmetryBroken { population, cause } => {
                 let SymmetryBrokenCause::InitialStatesNotClosed { generator, .. } = cause;
@@ -2384,6 +2397,15 @@ impl RecordingObservationStorage {
 }
 
 impl TerminalStorage<std::convert::Infallible> {
+    /// Associate an observation with its request index after joining a routed
+    /// provider batch. Its observed value and evidence remain intact.
+    #[must_use]
+    #[implements("FR-289-AC-3", "FR-968-AC-3")]
+    pub fn for_observed_item(mut self, index: RequestIndex) -> Self {
+        self.request_index = index;
+        self
+    }
+
     test_support_public!(pub(crate),
     /// Build fixture observations without granting settlement authority.
     #[implements("FR-289-AC-3")]

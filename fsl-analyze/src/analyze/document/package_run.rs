@@ -15,8 +15,8 @@
 //!
 //! Authored operation-contract items select their exact admitted requirement
 //! row and execute through the same model-system contract adapter as source.
-//! Unbounded items retain negotiation's `requires_bound` result. External
-//! operation-contract providers retain their explicit unsupported boundary.
+//! Unbounded items retain negotiation's `requires_bound` result. Linked
+//! verifiers receive authored operation contracts over the admitted package.
 
 use fsl_semantics::check::{
     capability_applies_to_declaration, capability_from_wire, capability_wire, ALL_CAPABILITIES,
@@ -1286,13 +1286,23 @@ fn with_package_settlement<R>(
             // A provider's request over the package carries the admitted bytes
             // and their dependency closure, read once for every item it decides.
             let provider_decides = |item: &NegotiatedItem| {
-                (matches!(routes.get(&item.item.request_index), Some(Route::Value(_)))
-                    || matches!(&item.item.form, Some(ItemForm::Composition(_))))
-                    && item.disposition.target().is_some_and(|backend| {
-                        engines
-                            .get(backend.id())
-                            .is_some_and(|engine| engine.provider().is_some())
-                    })
+                let Some(engine) = item
+                    .disposition
+                    .target()
+                    .and_then(|backend| engines.get(backend.id()))
+                else {
+                    return false;
+                };
+                match (item.item.kind, routes.get(&item.item.request_index)) {
+                    (Capability::ValueValidity, Some(Route::Value(_))) => {
+                        engine.dispatches_provider()
+                    }
+                    (Capability::OperationContract, Some(Route::StateClause)) => {
+                        engine.linked_result_provider().is_some()
+                    }
+                    (Capability::Composition, _) => engine.provider().is_some(),
+                    _ => false,
+                }
             };
             let admitted = negotiated.iter().any(provider_decides).then(|| {
                 std::sync::Arc::new(crate::provider::AdmittedProviderPackage {
@@ -1406,6 +1416,7 @@ fn with_package_settlement<R>(
         } else {
             Vec::new()
         };
+        let linked = super::super::extract_linked_items(&mut records);
         let (mut records, counterexamples, recording_settlements, precomputed_outcomes) =
             super::super::split_records_over_retaining_with_precomputed(records, None);
         super::gate_compositions(&mut records, &gates);
@@ -1464,6 +1475,7 @@ fn with_package_settlement<R>(
                 recording_settlements,
                 shared_recording_outputs,
                 records,
+                linked,
                 diagnostic_items,
                 counterexamples,
                 details,
@@ -4155,6 +4167,71 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         )
     }
 
+    #[implements("FR-940-AC-28", "FSpec-FR-331-AC-91")]
+    fn linked_contract_item(
+        &self,
+        negotiated: &'w NegotiatedItem,
+        backend: &BackendId,
+        admitted: &std::sync::Arc<crate::provider::AdmittedProviderPackage>,
+    ) -> AnalyzeItem<'w> {
+        let item = &negotiated.item;
+        let package = self.input.package();
+        let routed = (|| {
+            let (record, extent) =
+                package
+                    .package()
+                    .requirement_items()
+                    .iter()
+                    .find_map(|row| {
+                        if row.occurrence.role.as_wire() != item.claim.origin().role().as_str()
+                            || row.occurrence.ordinal != item.claim.origin().ordinal()
+                            || package.node_key(&row.claim).as_ref() != Some(item.claim.node())
+                        {
+                            return None;
+                        }
+                        super::package_value::operation_contract_record(package, row)
+                    })?;
+            let mut registry = Registry::new();
+            for descriptor in self.engines.registrations() {
+                registry.register(descriptor.clone()).ok()?;
+            }
+            Some(
+                fsl_route::request::RequirementItem::operation_contract_clause(
+                    item.request_index,
+                    item.claim.clone(),
+                    &extent,
+                    package.node_key(&record.result_bound)?,
+                    registry.candidates(Capability::OperationContract, item.backend.as_ref()),
+                )
+                .with_options(item.options.backend_options.clone()),
+            )
+        })();
+        let selection =
+            fsl_engine_arms::contract_check::select_package_contract(self.input, &item.claim).map(
+                |claim| crate::contract_check::ContractRequest {
+                    package: None,
+                    input: None,
+                    claim,
+                    subject: super::super::request::simulation(
+                        &self.input.input(),
+                        self.binding,
+                        &self.limits,
+                    ),
+                    abstract_subject: None,
+                    max_cases: item.options.max_cases,
+                },
+            );
+        crate::provider::package_contract_provider_item(
+            item.request_index,
+            backend,
+            std::sync::Arc::clone(admitted),
+            (routed, self.limits.subject.emit, self.limits.read),
+            self.binding.packages,
+            selection,
+            &self.binding.universe_selectors,
+        )
+    }
+
     #[implements("FR-940-AC-76", "FR-632-AC-1")]
     #[ix_trace_rs::string_edge]
     fn schedule_item(
@@ -4221,6 +4298,17 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
         let item = &negotiated.item;
         let operation_contract_route = matches!(route.as_ref(), Some(Route::OperationContract(_)));
         let time_lock_route = matches!(route.as_ref(), Some(Route::TimeLock(_)));
+        let linked_contract = negotiated
+            .disposition
+            .target()
+            .filter(|backend| {
+                item.kind == Capability::OperationContract
+                    && self
+                        .engines
+                        .get(backend.id())
+                        .is_some_and(|engine| engine.linked_result_provider().is_some())
+            })
+            .zip(self.admitted.as_ref());
         let temporal_kind = item.temporal_kind();
         let family = (self.family)(temporal_kind, &item.claim);
         if matches!(&route, Some(Route::Value(value)) if value.target.induction().is_some()) {
@@ -4499,6 +4587,9 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             (_, Some(Route::StateClause)) if Self::uses_authored_contract_checker(negotiated) => {
                 self.carried_contract_item(negotiated)
             }
+            (_, Some(Route::StateClause)) if let Some((backend, admitted)) = linked_contract => {
+                self.linked_contract_item(negotiated, backend.id(), admitted)
+            }
             (_, Some(Route::StateClause))
                 if item.kind == Capability::OperationContract
                     && negotiated.disposition.target().is_some_and(|backend| {
@@ -4535,7 +4626,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                 let backend = negotiated.disposition.target().filter(|backend| {
                     self.engines
                         .get(backend.id())
-                        .is_some_and(|engine| engine.provider().is_some())
+                        .is_some_and(|engine| engine.dispatches_provider())
                 });
                 if let (Some(backend), Some(admitted)) = (backend, &self.admitted) {
                     // FR-644-AC-8: the provider is sent the request the
@@ -4581,6 +4672,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             _ => AnalyzeItem::unadapted(item.request_index, item.kind, family),
         };
         let expected = match &item.form {
+            _ if matches!(built.work, Some(super::super::ItemWork::Provider(_))) => None,
             _ if operation_contract_route => Some(crate::contract_check::manifest::BACKEND_ID),
             _ if time_lock_route => Some(crate::zone_check::manifest::BACKEND_ID),
             _ if matches!(

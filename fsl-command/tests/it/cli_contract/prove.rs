@@ -192,6 +192,91 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
     }
 }
 
+#[derive(Debug)]
+struct FullVerusStage {
+    proved: bool,
+}
+
+impl fsl_analyze::analyze::LinkedResultProvider for FullVerusStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        let results = request
+            .items()
+            .iter()
+            .map(|item| {
+                if !self.proved {
+                    return json!({
+                        "request_index": item.index().get(), "backend": "verus",
+                        "kind":"operation-contract", "result":"inconclusive",
+                        "cause":{"type":"verus-obligation-unproved"}
+                    });
+                }
+                json!({
+                    "request_index": item.index().get(),
+                    "backend": "verus",
+                    "kind": "operation-contract",
+                    "result": "proved",
+                    "basis": {"type":"verus", "function":["Queue", "Counter", "inc"],
+                        "tool":{"name":"verus", "version":"0.2026.12.17", "options":["--rlimit", "400"]}},
+                    "certification": "uncertified",
+                    "scope": [
+                        {"kind":"effective-range", "locus":{"node":{"package":"pkg", "path":["0"]}}, "lower":"0", "upper":"2"},
+                        {"kind":"authored-precondition", "locus":{"node":{"package":"pkg", "path":["1"]}}}
+                    ]
+                })
+            })
+            .collect::<Vec<_>>();
+        let accounting = request
+            .items()
+            .iter()
+            .map(|item| {
+                json!({"request_index":item.index().get(), "settled_by":"result",
+                    "tool":{"name":"verus", "version":"0.2026.12.17"}})
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":[], "artifacts":[], "results":results,
+            "counterexamples":[], "accounting":accounting
+        }))
+    }
+}
+
+fn linked_verus_backend(proved: bool) -> fsl_analyze::analyze::Engine {
+    use filament_checked::model::capability::Capability;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(fsl_foundation::BackendId::new("verus")),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [
+            (Capability::OperationContract, Mode::Bounded),
+            (Capability::OperationContract, Mode::Unbounded),
+        ],
+        Some(std::collections::BTreeSet::from([DomainKind::Population])),
+        None,
+    )
+    .expect("the linked Verus descriptor is valid")
+    .with_options(
+        ["crate", "toolchain", "rlimit"]
+            .into_iter()
+            .map(|member| (member.to_owned(), String::new())),
+    );
+    fsl_analyze::analyze::Engine::linked_results(
+        descriptor,
+        fsl_analyze::analyze::BackendTool::new("verus-driver", "test-build")
+            .expect("the linked Verus tool identity is valid"),
+        Box::new(FullVerusStage { proved }),
+    )
+    .expect("a linked first-party Verus result route registers")
+}
+
 fn linked_kani_backend() -> fsl_analyze::analyze::Engine {
     linked_kani_backend_with(Box::new(FullKaniStage))
 }
@@ -233,7 +318,9 @@ fn linked_kani_backend_with(
 }
 
 #[derive(Debug)]
-struct RefutedKaniStage;
+struct RefutedKaniStage {
+    replay_mismatch: bool,
+}
 
 impl fsl_analyze::analyze::LinkedResultProvider for RefutedKaniStage {
     fn settle(
@@ -246,16 +333,24 @@ impl fsl_analyze::analyze::LinkedResultProvider for RefutedKaniStage {
             .items()
             .iter()
             .map(|item| {
-                json!({"request_index":item.index().get(), "backend":"kani",
-                    "kind":"value-validity", "result":"refuted", "counterexample":0})
+                if self.replay_mismatch {
+                    json!({"request_index":item.index().get(), "backend":"kani",
+                        "kind":"value-validity", "result":"inconclusive",
+                        "cause":{"type":"replay-parity"}})
+                } else {
+                    json!({"request_index":item.index().get(), "backend":"kani",
+                        "kind":"value-validity", "result":"refuted",
+                        "counterexample":item.index().get()})
+                }
             })
             .collect::<Vec<_>>();
         let counterexamples = request
             .items()
             .iter()
+            .filter(|_| !self.replay_mismatch)
             .map(|item| {
                 json!({"request_index":item.index().get(), "backend":"kani",
-                    "counterexample":{"assignments":[]}})
+                    "counterexample":{"type":"assignments","values":[]}})
             })
             .collect::<Vec<_>>();
         let accounting = request
@@ -293,12 +388,6 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
     case.write("bin/cargo-kani", b"tool\n");
     for route in ["source", "package"] {
         let mut request = prove_request(route == "package");
-        if route == "package" {
-            request["request"]
-                .as_object_mut()
-                .expect("the prove request is an object")
-                .remove("models");
-        }
         request["request"]["items"][0] = json!({
             "claim":"Positive", "kind":"value-validity", "backend":"kani",
             "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
@@ -319,11 +408,14 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
         .unwrap_or_else(|error| panic!("{route} complete Kani result: {error:?}"));
         let item = &result.outcome.as_json()["items"][0];
         assert_eq!(item["result"], "proved", "{route}: {item}");
-        assert_eq!(item["basis"], json!({"type":"bounded-proof", "checks":17}));
-        assert_eq!(item["certification"], "uncertified");
-        assert_eq!(item["scope"][0]["lower"], "0");
-        assert_eq!(item["scope"][0]["upper"], "3");
-        assert_eq!(item["scope"][1]["kind"], "authored-precondition");
+        assert_eq!(
+            item["record"]["basis"],
+            json!({"type":"bounded-proof", "checks":17})
+        );
+        assert_eq!(item["record"]["certification"], "uncertified");
+        assert_eq!(item["record"]["scope"][0]["lower"], "0");
+        assert_eq!(item["record"]["scope"][0]["upper"], "3");
+        assert_eq!(item["record"]["scope"][1]["kind"], "authored-precondition");
         assert_eq!(item["accounting"]["tool"]["version"], "0.67.0");
 
         request["request"]["require_certified"] = json!(true);
@@ -342,12 +434,104 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
         )
         .unwrap_or_else(|error| panic!("{route} guarded Kani result: {error:?}"));
         let guarded_item = &guarded.outcome.as_json()["items"][0];
-        assert_eq!(guarded_item["result"], "inconclusive", "{route}: {guarded_item}");
-        assert_eq!(guarded_item["cause"]["kind"], "proof-not-certified");
-        assert_eq!(guarded_item["cause"]["basis"], json!({"type":"bounded-proof", "checks":17}));
-        assert_eq!(guarded_item["cause"]["certification"], "uncertified");
-        assert_eq!(guarded_item["scope"], item["scope"]);
+        assert_eq!(
+            guarded_item["result"], "inconclusive",
+            "{route}: {guarded_item}"
+        );
+        assert_eq!(
+            guarded_item["record"]["cause"]["kind"],
+            "proof-not-certified"
+        );
+        assert_eq!(
+            guarded_item["record"]["cause"]["basis"],
+            json!({"type":"bounded-proof", "checks":17})
+        );
+        assert_eq!(
+            guarded_item["record"]["cause"]["certification"],
+            "uncertified"
+        );
+        assert_eq!(guarded_item["record"]["scope"], item["record"]["scope"]);
         assert_eq!(guarded_item["accounting"]["tool"]["version"], "0.67.0");
+    }
+}
+
+#[test]
+#[trace(
+    "FSpec-FR-331-AC-91",
+    "FSpec-FR-331-AC-92",
+    "FSpec-FR-331-AC-95",
+    "FSpec-FR-331-AC-96"
+)]
+fn prove_linked_verus_complete_entries_survive_source_and_package() {
+    let (case, _) = prepare_source_case();
+    let source = format!(
+        "{SOURCE}post AppendOne using values on Queue::Counter::inc {{ self.value - pre(self.value) = 1 }}\n"
+    );
+    case.write("workflow.fsl", source.as_bytes());
+    case.write(
+        "proof-crate/Cargo.toml",
+        b"[package]\nname=\"proof-crate\"\n",
+    );
+    case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+    case.write("bin/verus", b"tool\n");
+    let compile = json!({"format":"native-compile/1","request":{
+        "models":[model_selection()], "program":{"source":source_selection()},
+        "output":{"package":"package.json"},
+        "handoff":{"directory":"handoff", "package_name":"linked-verus-result",
+            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+    }});
+    let compile_path = case.json("compile-linked-verus.json", &compile);
+    command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .expect("source emits the package consumed by the package route");
+
+    for route in ["source", "package"] {
+        let mut request = prove_request(route == "package");
+        request["request"]["items"][0] = json!({
+            "claim":"AppendOne", "kind":"operation-contract", "backend":"verus",
+            "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/verus", "rlimit":"400"}
+        });
+        request["request"]["subject"] = json!({
+            "initial_states":[{"authority":"contracts","identity":"queue-start"}],
+            "universes":[{"authority":"contracts","identity":"queue-start"}]
+        });
+        let path = case.json(&format!("linked-verus-{route}.json"), &request);
+        let prove = |proved| {
+            command::prove_with_providers_and_limits(
+                &path,
+                RunLimits::default(),
+                &CommandLimits::prove(),
+                &crate::negotiation::Fr290,
+                vec![linked_verus_backend(proved)],
+                &ProviderOptions {
+                    engine_set: fsl_analyze::provider::EngineSet::Empty,
+                    ..ProviderOptions::default()
+                },
+                &Cancel::new(),
+            )
+        };
+        let result =
+            prove(true).unwrap_or_else(|error| panic!("{route} complete Verus result: {error:?}"));
+        let item = &result.outcome.as_json()["items"][0];
+        assert_eq!(item["result"], "proved", "{route}: {item}");
+        assert_eq!(item["record"]["basis"]["type"], "verus");
+        assert_eq!(
+            item["record"]["basis"]["function"],
+            json!(["Queue", "Counter", "inc"])
+        );
+        assert_eq!(item["record"]["certification"], "uncertified");
+        assert_eq!(item["record"]["scope"][0]["lower"], "0");
+        assert_eq!(item["record"]["scope"][0]["upper"], "2");
+        assert_eq!(item["record"]["scope"][1]["kind"], "authored-precondition");
+        assert_eq!(item["accounting"]["tool"]["version"], "0.2026.12.17");
+        let result =
+            prove(false).unwrap_or_else(|error| panic!("{route} unproved Verus result: {error:?}"));
+        let item = &result.outcome.items()[0];
+        assert_eq!(item["result"], "inconclusive", "{route}: {item}");
+        assert_eq!(
+            item["record"]["cause"],
+            json!({"kind":"verus-obligation-unproved"})
+        );
+        assert!(item["record"].get("basis").is_none() && item.get("counterexample").is_none());
     }
 }
 
@@ -356,29 +540,49 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
 fn prove_linked_refutation_is_admitted_without_a_second_replay() {
     let (case, _) = prepare_source_case();
     let mut request = prove_request(false);
-    request["request"]["items"][0] = json!({
-        "claim":"Positive", "kind":"value-validity", "backend":"kani",
-        "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
-    });
+    request["request"]["items"] = json!([
+        {"claim":"Positive", "kind":"value-validity", "backend":"value-checker"},
+        {"claim":"Positive", "kind":"value-validity", "backend":"kani",
+            "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}}
+    ]);
     case.write("proof-crate/Cargo.toml", b"[package]\nname=\"proof-crate\"\nversion=\"0.1.0\"\nedition=\"2024\"\n[lib]\npath=\"src/lib.rs\"\n");
     case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
     case.write("bin/cargo-kani", b"tool\n");
     let path = case.json("linked-kani-refuted.json", &request);
-    let result = command::prove_with_providers_and_limits(
-        &path,
-        RunLimits::default(),
-        &CommandLimits::prove(),
-        &crate::negotiation::Fr290,
-        vec![linked_kani_backend_with(Box::new(RefutedKaniStage))],
-        &ProviderOptions {
-            engine_set: fsl_analyze::provider::EngineSet::Empty,
-            ..ProviderOptions::default()
-        },
-        &Cancel::new(),
-    )
-    .expect("the full linked refutation is read and settled directly");
-    assert_eq!(result.outcome.items()[0]["result"], "refuted");
-    assert_eq!(result.outcome.items()[0]["accounting"]["tool"]["version"], "0.67.0");
+    let prove = |replay_mismatch| {
+        command::prove_with_providers_and_limits(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![linked_kani_backend_with(Box::new(RefutedKaniStage {
+                replay_mismatch,
+            }))],
+            &ProviderOptions::default(),
+            &Cancel::new(),
+        )
+    };
+    let result = prove(false).expect("the full linked refutation is read and settled directly");
+    assert_eq!(result.outcome.items()[0]["result"], "proved");
+    let linked = &result.outcome.items()[1];
+    assert_eq!(linked["request_index"], 1);
+    assert_eq!(linked["accounting"]["request_index"], 1);
+    assert_eq!(linked["result"], "refuted");
+    assert_eq!(
+        linked["counterexample"],
+        json!({"type":"assignments","values":[]})
+    );
+    assert!(linked.get("replay").is_none());
+    assert_eq!(result.exit_code, 10);
+    assert_eq!(result.outcome.category(), "violation");
+    assert_eq!(linked["accounting"]["tool"]["version"], "0.67.0");
+
+    let result = prove(true).expect("the replay mismatch is retained as a typed cause");
+    let linked = &result.outcome.items()[1];
+    assert_eq!(linked["result"], "inconclusive");
+    assert_eq!(linked["record"]["cause"], json!({"kind":"replay-parity"}));
+    assert!(linked.get("counterexample").is_none());
+    assert_eq!(result.exit_code, 22);
 }
 
 fn proof_backend(

@@ -126,7 +126,12 @@ pub fn check_contract_record<'r, 'p>(
 
 /// Read one supplied contract counterexample through the same native selected
 /// query and original subject. The caller supplies data, never replay behavior.
-#[implements("FR-289-AC-3", "FR-968-AC-3", "FSpec-FR-483-AC-3")]
+#[implements(
+    "FR-289-AC-3",
+    "FR-968-AC-3",
+    "FSpec-FR-483-AC-3",
+    "FSpec-FR-485-AC-13"
+)]
 pub fn read_contract_record<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
     simulation: Option<ContractSimulationData<'_>>,
@@ -159,19 +164,48 @@ fn native_record<'r, 'p>(
         let outcome = if let Some(received) = received {
             super::read_received_inner(&native, received, Some(request), |replay, candidate, wire| {
                 use fsl_replay_certificate_check::contract_check::ReadDocument;
-                fsl_replay_certificate_check::contract_check::read_contract_counterexample_document(replay, candidate)
-                    .map(|read| match read {
-                        ReadDocument::Reproduced(found) => {
-                            let document = wire(found.counterexample());
-                            super::ReceivedContract::Reproduced(found, Box::new(document))
-                        },
-                        ReadDocument::NotReproduced(_) => super::ReceivedContract::NotReproduced,
-                        ReadDocument::ReplayRefused => super::ReceivedContract::ReplayRefused,
-                    })
+                let read = if candidate.bound {
+                    use fsl_replay_certificate_check::contract_check::{
+                        read_implementation_contract, DriverContractReplay,
+                        ImplementationContractRefusal,
+                    };
+                    match read_implementation_contract(
+                        replay,
+                        DriverContractReplay::from_authenticated_execution(candidate.clone()),
+                        cancel,
+                    ) {
+                        Ok(read) => Ok(read),
+                        Err(ImplementationContractRefusal::Contract(refusal)) => return Err(refusal),
+                        Err(ImplementationContractRefusal::Cancelled(cause)) => {
+                            return Ok(super::ReceivedContract::Cancelled(cause));
+                        }
+                        Err(ImplementationContractRefusal::EvaluationUndecided(_)
+                        | ImplementationContractRefusal::Evaluation(_)) => {
+                            return Ok(super::ReceivedContract::Undecided);
+                        }
+                        Err(ImplementationContractRefusal::Member(_)
+                        | ImplementationContractRefusal::StateRecord { .. }
+                        | ImplementationContractRefusal::Restore(_)) => {
+                            return Ok(super::ReceivedContract::NotReproduced);
+                        }
+                    }
+                } else {
+                    fsl_replay_certificate_check::contract_check::read_contract_counterexample_document(replay, candidate)
+                };
+                read.map(|read| match read {
+                    ReadDocument::Reproduced(found) => {
+                        let document = wire(found.counterexample());
+                        super::ReceivedContract::Reproduced(found, Box::new(document))
+                    }
+                    ReadDocument::NotReproduced(_) => super::ReceivedContract::NotReproduced,
+                    ReadDocument::ReplayRefused => super::ReceivedContract::ReplayRefused,
+                })
             }).map(|read| match read {
                 super::ReceivedContract::Reproduced(found, wire) => ContractOutcome::Refuted(found, wire),
                 super::ReceivedContract::NotReproduced => ContractOutcome::ReplayParity,
                 super::ReceivedContract::ReplayRefused => ContractOutcome::ReplayRefused,
+                super::ReceivedContract::Undecided => ContractOutcome::Undecided,
+                super::ReceivedContract::Cancelled(cause) => ContractOutcome::Cancelled(cause),
             })
         } else {
             super::evaluate_contract(&native, cancel, Some(request), |replay, candidate, wire| {

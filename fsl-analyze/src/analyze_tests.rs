@@ -49,6 +49,7 @@ mod tests {
         let mut owner = output_admission(AnalyzeLimits::published(DeadlineSupply::Unbounded));
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
+                linked: Vec::new(),
                 records: &mut records,
                 counterexamples: &counterexamples,
                 routes: &Default::default(),
@@ -118,6 +119,7 @@ mod tests {
             split_records_over_retaining_with_precomputed(vec![record], None);
         let document = analyze_document_routed_with_precomputed(
             RoutedRecordViews {
+                linked: Vec::new(),
                 records: &mut records,
                 counterexamples: &counterexamples,
                 routes: &Default::default(),
@@ -151,7 +153,8 @@ mod tests {
             assert!(matches!(
                 refusal,
                 fsl_replay::CauseCodecError::OutputAdmission(
-                    OutputAdmissionFailure::OutputBytes { .. } | OutputAdmissionFailure::Work { .. }
+                    OutputAdmissionFailure::OutputBytes { .. }
+                        | OutputAdmissionFailure::Work { .. }
                 )
             ));
             let refusal = OutcomeItemError::CauseProjection(refusal);
@@ -162,6 +165,7 @@ mod tests {
                 split_records_over_retaining_with_precomputed(vec![record], None);
             let returned = analyze_document_routed_with_precomputed(
                 RoutedRecordViews {
+                    linked: Vec::new(),
                     records: &mut records,
                     counterexamples: &counterexamples,
                     routes: &Default::default(),
@@ -423,7 +427,7 @@ mod tests {
                 .expect("the original allocation source is only forwarded");
                 let terminal = match &mut record.settlement {
                     AnalysisSettlement::Terminal(terminal) => terminal.as_mut(),
-                    AnalysisSettlement::Disposed(_) => {
+                    AnalysisSettlement::Disposed(_) | AnalysisSettlement::Linked(_) => {
                         panic!("allocation must settle its actual item")
                     }
                 };
@@ -887,6 +891,7 @@ mod tests {
         let mut records = [*settled];
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
+                linked: Vec::new(),
                 records: &mut records,
                 counterexamples: &[],
                 routes: &std::collections::BTreeMap::new(),
@@ -969,6 +974,7 @@ mod tests {
         );
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
+                linked: Vec::new(),
                 records: &mut [terminal],
                 counterexamples: &[],
                 routes: &std::collections::BTreeMap::new(),
@@ -1014,6 +1020,7 @@ mod tests {
         );
         let document = analyze_document_routed_with_conformance(
             RoutedRecordViews {
+                linked: Vec::new(),
                 records: &mut [terminal],
                 counterexamples: &[],
                 routes: &std::collections::BTreeMap::new(),
@@ -1548,6 +1555,7 @@ mod tests {
             AnalysisSettlement::Terminal(terminal) => {
                 panic!("expected a disposition: {terminal:?}")
             }
+            AnalysisSettlement::Linked(linked) => panic!("expected a disposition: {linked:?}"),
         }
     }
 

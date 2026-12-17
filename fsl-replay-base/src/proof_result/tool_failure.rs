@@ -87,8 +87,18 @@ impl ToolFailure {
     /// `limit` or `value` on a byte-limit defect, or any other member.
     #[ix_trace_rs::string_edge]
     pub fn read_cause(cause: &Value) -> Option<Self> {
+        Self::read_named_cause(cause, "kind")
+    }
+
+    /// Read the same typed cause from an FR-331 provider-stage entry.
+    pub fn read_stage_cause(cause: &Value) -> Option<Self> {
+        Self::read_named_cause(cause, "type")
+    }
+
+    #[ix_trace_rs::string_edge]
+    fn read_named_cause(cause: &Value, name: &str) -> Option<Self> {
         let members = cause.as_object()?;
-        if members.get("kind")?.as_str()? != "tool-failure" {
+        if members.get(name)?.as_str()? != "tool-failure" {
             return None;
         }
         let defect = members.get("defect")?.as_str()?;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Data-only refusal vocabulary shared by result readers.
 
-/// A cause settled by FSL's own replay or Kani mapping, never by a provider.
+/// A cause that process providers cannot report.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum FslOnlyCause {
     /// `replay-parity`.
@@ -10,6 +10,8 @@ pub enum FslOnlyCause {
     ReplayRefused,
     /// `kani_vacuous_proof`.
     KaniVacuousProof,
+    /// `verus-obligation-unproved` is reserved for the linked Verus backend.
+    VerusObligationUnproved,
     /// `premise-unproved`.
     PremiseUnproved,
     /// `transfer-not-preserving`.

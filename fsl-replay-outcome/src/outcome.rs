@@ -908,6 +908,9 @@ impl ItemCause {
                 | InconclusiveCause::TemporalPending
                 | InconclusiveCause::TemporalIndeterminate
                 | InconclusiveCause::KaniVacuousProof
+                | InconclusiveCause::ObservedReplayParity
+                | InconclusiveCause::ObservedReplayRefusal
+                | InconclusiveCause::VerusObligationUnproved
                 | InconclusiveCause::RefutedIgnoringConstraints
                 | InconclusiveCause::MatchUndetermined
                 | InconclusiveCause::VacuousMatch
@@ -4148,7 +4151,17 @@ impl OutcomeItem {
         };
         let scope = value
             .proof_view()
-            .and_then(|(basis, _)| basis.linked_scope())
+            .map(|(basis, _)| basis)
+            .or_else(|| match value {
+                TerminalValue::Inconclusive(InconclusiveCause::RetainedProofNotCertified(
+                    proof,
+                )) => Some(proof.basis()),
+                TerminalValue::Inconclusive(InconclusiveCause::ProofNotCertified {
+                    basis, ..
+                }) => basis.as_deref(),
+                _ => None,
+            })
+            .and_then(ProofBasis::linked_scope)
             .map(|scope| serde_json::Value::Array(scope.to_vec()));
         let measured = match value {
             TerminalValue::Shared(_) => unreachable!("record.value resolves shared storage"),

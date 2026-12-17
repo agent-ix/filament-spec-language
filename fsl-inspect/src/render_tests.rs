@@ -4,7 +4,8 @@
 fn proof_text_lines_keep_basis_scope_and_tool_version() {
     let scope = serde_json::json!([
         {"kind":"effective-range", "locus":{"kind":"occurrence", "occurrence":"claim/0"}, "lower":"0", "upper":"1000"},
-        {"kind":"authored-precondition", "locus":{"kind":"occurrence", "occurrence":"claim/1"}}
+        {"kind":"authored-precondition", "locus":{"kind":"occurrence", "occurrence":"claim/1"}},
+        {"kind":"state-constraint", "locus":{"kind":"occurrence", "occurrence":"claim/2"}}
     ]);
     for (basis, tool_name, version) in [
         (
@@ -20,8 +21,7 @@ fn proof_text_lines_keep_basis_scope_and_tool_version() {
         ),
     ] {
         let item = serde_json::json!({
-            "basis":basis,
-            "scope":scope,
+            "record":{"basis":basis, "scope":scope},
             "accounting":{"tool":{"name":tool_name,"version":version}}
         });
         let lines = proof_evidence_lines(&item).concat();
@@ -38,6 +38,9 @@ fn proof_text_lines_keep_basis_scope_and_tool_version() {
             ),
             "{lines}"
         );
+        assert!(lines.contains(
+            "proof holds only where the state constraint at {\"kind\":\"occurrence\",\"occurrence\":\"claim/2\"} holds"
+        ), "{lines}");
         assert!(
             lines.contains(&format!("tool: {tool_name} {version}")),
             "{lines}"

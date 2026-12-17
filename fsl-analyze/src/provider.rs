@@ -46,7 +46,7 @@ use fsl_route::{BackendDescriptor, CandidateOutcome, ProviderParty, Registry};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
-use serde_json::Value;
+use serde_json::Value as JsonValue;
 
 use crate::analyze::{AnalyzeItem, Engine, EngineReport, Refusal};
 use crate::claim_family::claim_family;
@@ -1754,9 +1754,6 @@ impl ProviderResultArrayOffset {
 /// FSL selects the terminal and associates it with the routed native item.
 #[derive(Debug)]
 pub enum ProviderPluginInput {
-    /// A complete first-party FR-331 entry admitted by the shared result
-    /// reader. It is settled directly; refuted entries are never replayed.
-    LinkedResult(Box<fsl_replay::planner::ResultEntry>),
     /// An owner-validated plugin terminal and its owner diagnostic, when one is present.
     Terminal {
         /// The shared typed terminal value; no wire `Value` is reinterpreted here.
@@ -1789,6 +1786,13 @@ pub enum ProviderPluginInput {
     },
 }
 
+/// An FR-331 row joined to its counterexample in the actual linked dispatch.
+#[derive(Debug)]
+struct LinkedResult {
+    entry: fsl_replay::planner::ResultEntry,
+    counterexample: Option<JsonValue>,
+}
+
 /// One provider answer in provider-local request order, carrying the existing
 /// verdict, typed plugin input and shared accounting core together.
 #[derive(Debug)]
@@ -1797,6 +1801,7 @@ pub struct ProviderAnswer {
     kind: Capability,
     verdict: ProviderVerdict,
     plugin: Option<ProviderPluginInput>,
+    linked: Option<Box<LinkedResult>>,
     cross_check: Option<fsl_replay::CrossCheckRun>,
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
 }
@@ -1815,6 +1820,7 @@ impl ProviderAnswer {
             verdict,
             induction: None,
             plugin: None,
+            linked: None,
             cross_check: None,
             accounting: fsl_replay::outcome::accounting::AccountingRecord::new(
                 local_request_index,
@@ -2541,6 +2547,45 @@ pub(crate) fn contract_provider_item_over<'a>(
     )
 }
 
+/// An operation-contract provider item over the original admitted package bytes.
+#[allow(
+    clippy::too_many_arguments,
+    reason = "retain the negotiated item and admitted subject"
+)]
+#[implements("FR-940-AC-28", "FSpec-FR-331-AC-91")]
+pub(crate) fn package_contract_provider_item<'a>(
+    index: RequestIndex,
+    backend: &BackendId,
+    admitted: std::sync::Arc<AdmittedProviderPackage>,
+    (routed, emit, read): (
+        Option<RequirementItem>,
+        EmitLimits,
+        fsl_package_base::V2ReadLimits,
+    ),
+    packages: &'a ModelPackageInput,
+    selection: Result<
+        crate::contract_check::ContractRequest<'a>,
+        fsl_replay::contract_check::ContractSelection,
+    >,
+    universe_selectors: &'a [fsl_semantics::model::observation::DocumentRef],
+) -> AnalyzeItem<'a> {
+    AnalyzeItem::new_with_provider(
+        index,
+        Some(filament_checked::model::capability::DeclarationFamily::StateModel),
+        Capability::OperationContract,
+        backend.as_str(),
+        ProviderWork {
+            package: WorkPackage::Admitted(admitted),
+            shared: None,
+            packages,
+            routed,
+            emit,
+            read,
+            selection: ProviderSelection::Contract(selection.map(Box::new), universe_selectors),
+        },
+    )
+}
+
 /// The `composition` item at `target` for an external provider (FSpec
 /// FR-348-AC-3). The provider request is emitted only after negotiation, and
 /// carries the derived `premises` and the item's `options`.
@@ -2779,7 +2824,7 @@ pub(crate) fn settle_items(
         }
     }
     for (engine, package, members) in groups {
-        if engine.provider().is_none() && engine.linked_result_provider().is_none() {
+        if !engine.dispatches_provider() {
             continue;
         }
         let mut routed = Vec::new();
@@ -2947,7 +2992,6 @@ pub(crate) fn settle_items(
                 Some(ProviderPluginInput::EntryRefusal { refusal, .. }) => Some(refusal.item_index),
                 Some(
                     ProviderPluginInput::Terminal { .. }
-                    | ProviderPluginInput::LinkedResult(_)
                     | ProviderPluginInput::ResultRefusal { .. }
                     | ProviderPluginInput::Diagnostic(_)
                     | ProviderPluginInput::ScalarSmtInconclusive(_),
@@ -2987,8 +3031,9 @@ pub(crate) fn settle_items(
     Ok(settled)
 }
 
+#[implements("FSpec-FR-331-AC-95", "FSpec-FR-331-AC-96")]
 fn linked_result_answers(
-    stage: Result<Value, ToolFailure>,
+    stage: Result<JsonValue, ToolFailure>,
     request: &ProviderRequest<'_>,
     backend: &BackendId,
 ) -> Vec<ProviderAnswer> {
@@ -3028,9 +3073,9 @@ fn linked_result_answers(
         && STAGE_MEMBERS
             .iter()
             .all(|member| members.contains_key(*member))
-        && members.get("contract_version") == Some(&Value::String(CONTRACT_VERSION.to_owned()))
+        && members.get("contract_version") == Some(&JsonValue::String(CONTRACT_VERSION.to_owned()))
         && members.get("capability_vocabulary")
-            == Some(&Value::String(CAPABILITY_VOCABULARY.to_owned()))
+            == Some(&JsonValue::String(CAPABILITY_VOCABULARY.to_owned()))
         && [
             "dispositions",
             "artifacts",
@@ -3039,7 +3084,7 @@ fn linked_result_answers(
             "accounting",
         ]
         .iter()
-        .all(|name| members.get(*name).is_some_and(Value::is_array));
+        .all(|name| members.get(*name).is_some_and(JsonValue::is_array));
     if !valid_stage {
         return failures(ToolFailure::MalformedBody);
     }
@@ -3050,7 +3095,7 @@ fn linked_result_answers(
     let accounting = members["accounting"].as_array().expect("array checked");
     let mut indexed = BTreeMap::new();
     for entry in results {
-        let Some(position) = entry.get("request_index").and_then(Value::as_u64) else {
+        let Some(position) = entry.get("request_index").and_then(JsonValue::as_u64) else {
             return failures(ToolFailure::MalformedBody);
         };
         let Ok(position) = usize::try_from(position) else {
@@ -3062,7 +3107,7 @@ fn linked_result_answers(
     }
     let mut accounting_indices = BTreeSet::new();
     for record in accounting {
-        let Some(position) = record.get("request_index").and_then(Value::as_u64) else {
+        let Some(position) = record.get("request_index").and_then(JsonValue::as_u64) else {
             return failures(ToolFailure::MalformedBody);
         };
         let Ok(position) = usize::try_from(position) else {
@@ -3092,67 +3137,6 @@ fn linked_result_answers(
                 )
                 .expect("provider request indices fit accounting");
             };
-            if entry.get("backend").and_then(Value::as_str) != Some(backend.as_str()) {
-                return ProviderAnswer::new(
-                    local,
-                    kind,
-                    ProviderVerdict::ToolFailed {
-                        cause: ToolFailure::UnroutedItem,
-                    },
-                )
-                .expect("provider request indices fit accounting");
-            }
-            let result_kind = entry.get("kind").and_then(Value::as_str);
-            if result_kind != Some(capability_wire(kind)) {
-                return ProviderAnswer::new(
-                    local,
-                    kind,
-                    ProviderVerdict::ToolFailed {
-                        cause: ToolFailure::UnadvertisedKind,
-                    },
-                )
-                .expect("provider request indices fit accounting");
-            }
-            if entry.get("result").and_then(Value::as_str) == Some("refuted") {
-                let Some(counterexample_index) = entry
-                    .get("counterexample")
-                    .and_then(Value::as_u64)
-                    .and_then(|index| usize::try_from(index).ok())
-                else {
-                    return ProviderAnswer::new(
-                        local,
-                        kind,
-                        ProviderVerdict::ToolFailed {
-                            cause: ToolFailure::MalformedBody,
-                        },
-                    )
-                    .expect("provider request indices fit accounting");
-                };
-                let Some(counterexample) = counterexamples.get(counterexample_index) else {
-                    return ProviderAnswer::new(
-                        local,
-                        kind,
-                        ProviderVerdict::ToolFailed {
-                            cause: ToolFailure::UnroutedItem,
-                        },
-                    )
-                    .expect("provider request indices fit accounting");
-                };
-                if counterexample.get("request_index").and_then(Value::as_u64)
-                    != Some(u64::try_from(position).unwrap_or(u64::MAX))
-                    || counterexample.get("backend").and_then(Value::as_str)
-                        != Some(backend.as_str())
-                {
-                    return ProviderAnswer::new(
-                        local,
-                        kind,
-                        ProviderVerdict::ToolFailed {
-                            cause: ToolFailure::UnroutedItem,
-                        },
-                    )
-                    .expect("provider request indices fit accounting");
-                }
-            }
             let read = match fsl_replay::planner::read_result_entry(
                 entry,
                 position,
@@ -3162,7 +3146,7 @@ fn linked_result_answers(
                 Err(refusal) => {
                     let received = entry
                         .get("result")
-                        .and_then(Value::as_str)
+                        .and_then(JsonValue::as_str)
                         .unwrap_or("invalid-result")
                         .to_owned();
                     return ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
@@ -3173,10 +3157,44 @@ fn linked_result_answers(
                         });
                 }
             };
+            let failure = |cause| {
+                ProviderAnswer::new(local, kind, ProviderVerdict::ToolFailed { cause })
+                    .expect("provider request indices fit accounting")
+            };
+            if read.backend != *backend || usize::try_from(read.request_index) != Ok(position) {
+                return failure(ToolFailure::UnroutedItem);
+            }
+            if read.kind.as_str() != capability_wire(kind) {
+                return failure(ToolFailure::UnadvertisedKind);
+            }
+            let counterexample = if let Some(counterexample_index) = read.counterexample {
+                let Some(row) = usize::try_from(counterexample_index)
+                    .ok()
+                    .and_then(|index| counterexamples.get(index))
+                else {
+                    return failure(ToolFailure::UnroutedItem);
+                };
+                if row.get("request_index").and_then(JsonValue::as_u64) != Some(read.request_index)
+                    || row.get("backend").and_then(JsonValue::as_str) != Some(backend.as_str())
+                {
+                    return failure(ToolFailure::UnroutedItem);
+                }
+                let Some(body) = row.get("counterexample").filter(|body| body.is_object()) else {
+                    return failure(ToolFailure::MalformedBody);
+                };
+                if kind == Capability::ValueValidity
+                    && fsl_replay::read_plugin_assignments(row).is_err()
+                {
+                    return failure(ToolFailure::MalformedBody);
+                }
+                Some(body.clone())
+            } else {
+                None
+            };
             let matching_accounting = accounting
                 .iter()
                 .filter(|record| {
-                    record.get("request_index").and_then(Value::as_u64)
+                    record.get("request_index").and_then(JsonValue::as_u64)
                         == Some(u64::try_from(position).unwrap_or(u64::MAX))
                 })
                 .collect::<Vec<_>>();
@@ -3190,11 +3208,9 @@ fn linked_result_answers(
                 )
                 .expect("provider request indices fit accounting");
             };
-            let Ok(mut accounting_record) = fsl_replay::outcome::accounting::AccountingRecord::<
+            let Ok(accounting_record) = fsl_replay::outcome::accounting::AccountingRecord::<
                 fsl_replay::RecordedWarning,
-            >::read_provider(
-                (**accounting_value).clone()
-            ) else {
+            >::read_provider((**accounting_value).clone()) else {
                 return ProviderAnswer::new(
                     local,
                     kind,
@@ -3221,10 +3237,14 @@ fn linked_result_answers(
                 )
                 .expect("provider request indices fit accounting");
             }
-            ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
+            let mut answer = ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
                 .expect("provider request indices fit accounting")
-                .with_accounting(accounting_record)
-                .with_plugin_input(ProviderPluginInput::LinkedResult(Box::new(read)))
+                .with_accounting(accounting_record);
+            answer.linked = Some(Box::new(LinkedResult {
+                entry: read,
+                counterexample,
+            }));
+            answer
         })
         .collect()
 }
@@ -3232,7 +3252,7 @@ fn linked_result_answers(
 /// Settle a provider item from its answer: a refusal of its target first,
 /// then the refusal its request settled, then the verdict, whose
 /// counterexample is replayed before it is anything but a candidate.
-#[implements("FR-1044-AC-14", "FR-281-AC-27")]
+#[implements("FR-1044-AC-14", "FR-281-AC-27", "FSpec-FR-485-AC-13")]
 pub(crate) fn finish(
     work: ProviderWork<'_>,
     settled: Option<Result<ProviderAnswer, Refusal>>,
@@ -3312,16 +3332,48 @@ pub(crate) fn finish(
     let verdict = (answer.verdict, answer.induction);
     let accounting = answer.accounting;
     let cross_check = answer.cross_check;
-    if let Some(plugin) = answer.plugin {
-        return Ok(match plugin {
-            ProviderPluginInput::LinkedResult(entry) => {
-                let record = TerminalRecord::decoded_observation(
+    if let Some(linked) = answer.linked {
+        let LinkedResult {
+            entry,
+            counterexample,
+        } = *linked;
+        if let (Some(request), Some(counterexample)) = (contract, counterexample.as_ref()) {
+            let Ok(document) = serde_json::from_value(counterexample.clone()) else {
+                return Ok(account_report(
+                    ProviderReport::Failed(ToolFailure::MalformedBody),
+                    accounting,
+                ));
+            };
+            if request.claim.bound() {
+                return Ok(crate::analyze::read_contract_item(
                     index,
                     engine.id().clone(),
-                    entry.record.into_value(),
-                );
-                account_report(admitted_owner_result(record, None), accounting)
+                    request,
+                    universe_selectors,
+                    &document,
+                    cancel,
+                    output,
+                )?
+                .with_accounting(Ok(accounting)));
             }
+            if document.bound {
+                return Ok(account_report(
+                    ProviderReport::Failed(ToolFailure::MalformedBody),
+                    accounting,
+                ));
+            }
+        }
+        return Ok(
+            EngineReport::Linked(Box::new(crate::analyze::LinkedObservation::new(
+                entry,
+                index,
+                counterexample,
+            )))
+            .with_accounting(Ok(accounting)),
+        );
+    }
+    if let Some(plugin) = answer.plugin {
+        return Ok(match plugin {
             ProviderPluginInput::Terminal { value, diagnostic } => {
                 match settle_plugin_terminal(
                     *value,
@@ -3558,7 +3610,6 @@ fn settle_plugin_input(
             Ok(plugin_entry_refusal(refusal, index, backend, &received))
         }
         ProviderPluginInput::Terminal { .. }
-        | ProviderPluginInput::LinkedResult(_)
         | ProviderPluginInput::Diagnostic(_)
         | ProviderPluginInput::ScalarSmtInconclusive(_) => {
             unreachable!(

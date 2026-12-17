@@ -306,6 +306,10 @@ pub enum ReceivedContract<E> {
     NotReproduced,
     /// It is bound, and this reader holds no implementation engine.
     ReplayRefused,
+    /// The implementation reader could not decide the supplied execution.
+    Undecided,
+    /// Cancellation stopped reading the supplied execution.
+    Cancelled(filament_exact::CancelCause),
 }
 
 /// Read `received`, the `contract-counterexample` document a provider

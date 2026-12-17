@@ -182,6 +182,27 @@ fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
             fsl_replay::contract_check::read_contract_counterexample_document(request, &decoded),
             Ok(ReadDocument::ReplayRefused)
         ));
+        let mut output = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
+        let report = fsl_engine_arms::contract_check::read_contract_record(
+            request,
+            None,
+            &decoded,
+            std::num::NonZeroU64::new(10).unwrap(),
+            &Cancel::new(),
+            &mut output,
+        )
+        .expect("the operation-contract reader selects the bound execution reader");
+        assert!(matches!(
+            report.outcome(),
+            Ok(fsl_engine_arms::contract_check::ContractOutcome::Refuted(
+                ..
+            ))
+        ));
         let ReadDocument::Reproduced(found) = read(&decoded).expect("driver execution admits")
         else {
             panic!("the supplied post-state violates Advance")

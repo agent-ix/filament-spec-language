@@ -576,7 +576,7 @@ fn outcome_text(
             .get("items")
             .and_then(|items| items.get(index))
             .ok_or_else(|| fault("outcome item serialization failed"))?;
-        if let Some(cause) = item_wire.get("cause").filter(|cause| !cause.is_null()) {
+        if let Some(cause) = proof_member(item_wire, "cause") {
             let kind = cause
                 .get("kind")
                 .and_then(serde_json::Value::as_str)
@@ -657,12 +657,15 @@ fn outcome_text(
     Ok(())
 }
 
+#[implements("FSpec-FR-331-AC-95")]
 fn proof_evidence_lines(item: &serde_json::Value) -> Vec<String> {
     let mut lines = Vec::new();
-    if let Some(basis) = item.get("basis").filter(|basis| !basis.is_null()) {
+    if let Some(basis) = proof_member(item, "basis")
+        .or_else(|| proof_member(item, "cause").and_then(|cause| cause.get("basis")))
+    {
         lines.push(format!("  basis: {}\n", canonical_json(basis)));
     }
-    if let Some(scope) = item.get("scope").filter(|scope| !scope.is_null()) {
+    if let Some(scope) = proof_member(item, "scope") {
         if let Some(entries) = scope.as_array() {
             for entry in entries {
                 let kind = entry.get("kind").and_then(serde_json::Value::as_str);
@@ -685,6 +688,11 @@ fn proof_evidence_lines(item: &serde_json::Value) -> Vec<String> {
                     Some("authored-precondition") => {
                         lines.push(format!("  authored premise at {locus}\n"));
                     }
+                    Some("state-constraint") => {
+                        lines.push(format!(
+                            "  proof holds only where the state constraint at {locus} holds\n"
+                        ));
+                    }
                     _ => lines.push(format!("  scope: {}\n", canonical_json(entry))),
                 }
             }
@@ -705,6 +713,13 @@ fn proof_evidence_lines(item: &serde_json::Value) -> Vec<String> {
         }
     }
     lines
+}
+
+fn proof_member<'a>(item: &'a serde_json::Value, name: &str) -> Option<&'a serde_json::Value> {
+    item.get("record")
+        .and_then(|record| record.get(name))
+        .or_else(|| item.get(name))
+        .filter(|value| !value.is_null())
 }
 
 /// Project plain replay outcome data into the inspection edge's ordered JSON shape.
