@@ -47,7 +47,7 @@ use fsl_foundation::diagnostic::Code;
 use fsl_foundation::{BackendId, ReductionKind, RequestIndex};
 use fsl_semantics::family::UnsupportedItem;
 use ix_trace_rs::implements;
-use serde::{Serialize, Serializer};
+use serde::{Deserialize, Serialize, Serializer};
 use std::collections::BTreeSet;
 
 pub mod assumption_witness;
@@ -1574,6 +1574,17 @@ pub enum LinkedEvaluationStop {
         next_charge: String,
         /// The operation that requested the charge.
         charge_point: String,
+    },
+    /// A diagnostic candidate or retention limit was reached.
+    LimitReached {
+        /// The diagnostic limit name.
+        limit: String,
+        /// The configured limit, as a decimal string.
+        value: String,
+        /// The setting that owns the limit.
+        setting: String,
+        /// The exact attempted total, as a decimal string.
+        attempted: String,
     },
     /// The evaluator could not allocate the capacity required at this locus.
     Capacity {

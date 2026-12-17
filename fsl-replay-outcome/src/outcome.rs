@@ -1428,7 +1428,10 @@ pub struct OutcomeItem<D = RecordedDiagnosticStream> {
     #[serde(skip_serializing_if = "Option::is_none")]
     basis: Option<ProofBasisOutput>,
     /// FSpec FR-331 assumptions retained by a linked Kani or Verus proof.
-    #[serde(skip_serializing_if = "Option::is_none", serialize_with = "serialize_proof_scope")]
+    #[serde(
+        skip_serializing_if = "Option::is_none",
+        serialize_with = "serialize_proof_scope"
+    )]
     scope: Option<std::sync::Arc<serde_json::Value>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     certification: Option<Certification>,

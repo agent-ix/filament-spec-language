@@ -2541,6 +2541,42 @@ mod linked_evaluation_stopped_tests {
             .clone()
     }
 
+    fn refusal_result(vectors: &Value, name: &str) -> Value {
+        let refusal = vectors["reader_refusals"]
+            .as_array()
+            .expect("reader refusals")
+            .iter()
+            .find(|vector| vector["name"] == name)
+            .unwrap_or_else(|| panic!("missing reader refusal vector {name}"));
+        let mut row = result(vectors, refusal["base"].as_str().expect("base vector name"));
+        for patch in refusal["patch"].as_array().expect("vector patch") {
+            let path = patch["path"].as_str().expect("patch path");
+            let path = path
+                .strip_prefix("/results/0")
+                .expect("result vector patch applies to its result row");
+            let (parent, member) = path.rsplit_once('/').expect("patch member path");
+            let target = if parent.is_empty() {
+                &mut row
+            } else {
+                row.pointer_mut(parent).expect("patch parent exists")
+            };
+            match patch["op"].as_str().expect("patch operation") {
+                "remove" => {
+                    target
+                        .as_object_mut()
+                        .expect("remove target parent object")
+                        .remove(member)
+                        .expect("removed vector member exists");
+                }
+                "add" | "replace" => {
+                    target[member] = patch["value"].clone();
+                }
+                operation => panic!("unsupported provider vector patch {operation}"),
+            }
+        }
+        row
+    }
+
     #[test]
     #[trace("FSpec-FR-331-AC-99")]
     fn linked_operation_contract_evaluation_stop_vectors_retain_closed_payloads() {
@@ -2578,9 +2614,9 @@ mod linked_evaluation_stopped_tests {
         assert_eq!(refusal.pointer, "/cause/type");
         assert_eq!(refusal.cause.code(), "invalid_result");
         assert_eq!(refusal.cause.as_str(), "unknown-cause");
-        let process_refusal = fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause(
-            &process_result["cause"],
-        )
+        let mut process_result = result(&vectors, "linked-kani-evaluation-accounting-stop");
+        process_result["backend"] = json!("external");
+        let process_refusal = fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause(&process_result["cause"])
         .expect_err("the process-provider cause reader stays closed");
         assert!(matches!(
             process_refusal,
@@ -2588,13 +2624,65 @@ mod linked_evaluation_stopped_tests {
                 if pointer == "/cause/type"
         ));
 
-        let mut process_result = result(&vectors, "linked-kani-evaluation-accounting-stop");
-        process_result["backend"] = json!("external");
         let refusal = read_result_entry(&process_result, 0, ProviderParty::ThirdParty)
             .expect_err("process providers cannot report this first-party stop");
         assert_eq!(refusal.pointer, "/cause/type");
         assert_eq!(refusal.cause.code(), "invalid_result");
         assert_eq!(refusal.cause.as_str(), "unknown-cause");
+
+        for (name, pointer, cause) in [
+            (
+                "linked-evaluation-stop-without-locus",
+                "/cause/where",
+                "missing-member",
+            ),
+            (
+                "linked-evaluation-stop-without-attempted-charge",
+                "/cause/stop",
+                "invalid-value",
+            ),
+            (
+                "linked-evaluation-stop-with-cancellation",
+                "/cause/stop",
+                "invalid-value",
+            ),
+            (
+                "linked-evaluation-stop-on-value-validity",
+                "/cause/type",
+                "unknown-cause",
+            ),
+            (
+                "linked-evaluation-capacity-without-owner",
+                "/cause/stop",
+                "invalid-value",
+            ),
+            (
+                "linked-evaluation-fault-without-diagnostic",
+                "/cause/stop",
+                "invalid-value",
+            ),
+        ] {
+            let row = refusal_result(&vectors, name);
+            let refusal = read_result_entry(&row, 0, ProviderParty::FirstParty)
+                .expect_err("adverse stop vector is refused");
+            assert_eq!(refusal.pointer, pointer, "{name}");
+            assert_eq!(refusal.cause.as_str(), cause, "{name}");
+        }
+
+        let mut limit = result(&vectors, "linked-kani-evaluation-accounting-stop");
+        limit["cause"]["stop"] = json!({
+            "type":"limit-reached", "limit":"max_candidates", "value":"8",
+            "setting":"expansion.max_candidates", "attempted":"9"
+        });
+        let read = read_result_entry(&limit, 0, ProviderParty::FirstParty)
+            .expect("closed diagnostic limit stop is admitted");
+        assert!(matches!(
+            read.record.value(),
+            TerminalValue::Inconclusive(InconclusiveCause::EvaluationStopped {
+                stop: LinkedEvaluationStop::LimitReached { .. },
+                ..
+            })
+        ));
     }
 
     #[test]
@@ -2607,19 +2695,13 @@ mod linked_evaluation_stopped_tests {
             .iter()
             .find(|vector| vector["id"] == "vacuous-first-later-evaluation-stop")
             .expect("BP-98 vector");
-        let members = bp98["members"].as_array().expect("BP-98 members");
-        assert_eq!(members[0]["outcome"], "vacuous");
-        assert_eq!(members[1]["outcome"], "evaluation-stopped");
-        let outcome = result(&vectors, "linked-kani-evaluation-accounting-stop");
-        let read = read_result_entry(&outcome, 0, ProviderParty::FirstParty)
-            .expect("the later operation's evaluation stop is retained");
-        assert!(matches!(
-            read.record.value(),
-            TerminalValue::Inconclusive(InconclusiveCause::EvaluationStopped {
-                stop: LinkedEvaluationStop::Accounting { .. },
-                ..
-            })
-        ));
+        assert_eq!(
+            bp98["members"],
+            json!([
+                {"operation":"hold", "outcome":"vacuous"},
+                {"operation":"deposit", "outcome":"evaluation-stopped"}
+            ])
+        );
     }
 }
 
