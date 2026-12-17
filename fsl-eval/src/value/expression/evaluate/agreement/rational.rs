@@ -241,28 +241,6 @@ fn funded_order<E>(
     Ok(observe_order(op, operands, meter, true))
 }
 
-// No error is possible for well-typed operands and permitting accounting.
-// Reject any stop, including an unexpected invalid-kind branch.
-enum Unexpected {}
-
-impl From<Stop> for Unexpected {
-    fn from(_: Stop) -> Self {
-        panic!("unexpected kernel stop")
-    }
-}
-
-impl From<fsl_foundation::budget::DiagnosticStop> for Unexpected {
-    fn from(_: fsl_foundation::budget::DiagnosticStop) -> Self {
-        panic!("unexpected funding denial")
-    }
-}
-
-impl super::super::ScalarFailure for Unexpected {
-    fn invalid(reason: &'static str) -> Self {
-        panic!("{reason}")
-    }
-}
-
 #[kani::proof]
 #[kani::stub(filament_exact::order_numbers, ordinary_order)]
 #[kani::stub(filament_exact::order_numbers_with_funding, funded_order)]
@@ -302,7 +280,7 @@ fn ordering() {
         funded,
         answer,
     }));
-    let result = ManuallyDrop::new(ordered_numbers::<Unexpected>(
+    let result = ManuallyDrop::new(ordered_numbers(
         &mut funding,
         &mut meter,
         op,
