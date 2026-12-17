@@ -26,6 +26,21 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function Negate using v(n: Int[0, 9]): Int[0, 9] pure { n }\n\
     function Always using v(n: Int[0, 9]): Boolean pure { true }\n";
 
+const OPERATION_CONTRACT_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile v = \"filament.model.complete/v1\";\n\
+    model Config = \"example/config-version\";\n\
+    post VersionAdvances using v on Config::ConfigVersion::attemptUpdate {\n\
+      result implies self.versionNumber = pre(self.versionNumber) + 1\n\
+    }\n";
+const OPERATION_CONTRACT_MODEL: &str =
+    include_str!("../../../../examples/config-version/model.semantic-ir.json");
+
+fn operation_contract_models() -> Value {
+    json!([{"format":"semantic-ir/2.0.0","source":{"file":"model.json",
+        "authority":"agent-ix","identity":"example/config-version",
+        "document":"ConfigVersion","formal_revision":1}}])
+}
+
 const KANI: &str =
     r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1}"#;
 
@@ -1172,8 +1187,18 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
     use filament_checked::model::capability::Capability;
 
     let directory = tempfile::tempdir().unwrap();
-    compile_switch(directory.path(), "");
-    with_inputs(directory.path(), switch_models(), |inputs| {
+    std::fs::write(
+        directory.path().join("model.json"),
+        OPERATION_CONTRACT_MODEL,
+    )
+    .unwrap();
+    let models = operation_contract_models();
+    compile(
+        directory.path(),
+        OPERATION_CONTRACT_UNIT,
+        json!({"models": models}),
+    );
+    with_inputs(directory.path(), models, |inputs| {
         let package = &inputs.package;
         let identity_rows = &inputs.identity_rows;
         let equality_rows = inputs.equality_rows.as_ref();
@@ -1194,7 +1219,7 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
         let rows =
             GeneratePackageRequirementRows::with_supply(package, identity_rows, equality_rows);
         let row_index = rows
-            .row_index_for_claim("Q1", Capability::OperationContract)
+            .row_index_for_claim("VersionAdvances", Capability::OperationContract)
             .unwrap();
         let context = rows.claim_context_for_row(row_index).unwrap();
         let contract = fsl_analyze::contract_check::select_package_contract(
@@ -1278,14 +1303,24 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
 #[trace("FSpec-FR-834-AC-5")]
 fn a_selected_operation_contract_without_prepared_facts_is_not_dispatched() {
     let directory = tempfile::tempdir().unwrap();
-    compile_switch(directory.path(), "");
+    std::fs::write(
+        directory.path().join("model.json"),
+        OPERATION_CONTRACT_MODEL,
+    )
+    .unwrap();
+    let models = operation_contract_models();
+    compile(
+        directory.path(),
+        OPERATION_CONTRACT_UNIT,
+        json!({"models": models}),
+    );
     let mut request = package_items(json!([{
-        "claim": "Q1",
+        "claim": "VersionAdvances",
         "kind": "operation-contract",
         "backend": "kani",
         "target": "proof-harness"
     }]));
-    request["models"] = switch_models();
+    request["models"] = models;
     let path = write_request(directory.path(), request);
     let mut executor = Recorder::default();
     let result = generate_from_path(
