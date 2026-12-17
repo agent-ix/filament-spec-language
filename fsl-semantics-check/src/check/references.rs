@@ -6,9 +6,10 @@
 //! An item references the static object type of every model member it reads
 //! (even when a supertype declares the member), the population of each of
 //! its extent domains, and, for a frame, precondition or postcondition, the
-//! operation it is about. This module holds those references in the checked
-//! form `check` has at keying time (effective identities and population
-//! domains); [`SourceCheckedGraph::item_elements`](super::SourceCheckedGraph::item_elements)
+//! operation it is about and the operation's declaring object type. This
+//! module holds those references in the checked form `check` has at keying
+//! time (effective identities and population domains);
+//! [`SourceCheckedGraph::item_elements`](super::SourceCheckedGraph::item_elements)
 //! resolves them to declaration keys.
 
 use crate::check::node_walk::NodeWalk;
