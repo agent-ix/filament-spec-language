@@ -515,10 +515,7 @@ fn frame_and_postcondition_items_reference_the_operation_and_its_object_type() {
     let without = bound(&[population(), attempt_update()]);
     for result in export_bindings(&without, &items(&without)) {
         let refusal = result.expect_err("the declaring object type is unbound");
-        assert_eq!(
-            unbound_keys(&refusal),
-            [(&config_key(), fixture::PACKAGE)]
-        );
+        assert_eq!(unbound_keys(&refusal), [(&config_key(), fixture::PACKAGE)]);
     }
 }
 
