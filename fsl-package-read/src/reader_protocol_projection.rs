@@ -2105,6 +2105,7 @@ impl<'wire> WireIndex<'wire> {
             None,
             native,
         )
+        .with_native_lookup(self.native)
         .with_projection_rows(self.projection_rows.as_deref())
     }
 
@@ -3842,6 +3843,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
                 native as &dyn preparation::native_type::NativeTypeProvision
             }),
         )
+        .with_native_lookup(self.index.native)
         .with_projection_rows(
             self.index
                 .projection_rows
@@ -6149,6 +6151,7 @@ pub(crate) struct TypeReader<'a> {
         Option<(&'a StateModel, &'a dyn preparation::native_type::NativeTypeProvision)>,
     pub(crate) preparation: Option<&'a dyn preparation::caller::ReaderProvision>,
     pub(crate) native_preparation: Option<&'a dyn preparation::native_type::NativeTypeProvision>,
+    native_lookup: Option<&'a dyn native_index::NativeLookup>,
     projection_rows: Option<&'a [ProjectionRow<'a>]>,
 }
 
@@ -6177,8 +6180,17 @@ impl<'projection> TypeReader<'projection> {
             process_model,
             preparation,
             native_preparation,
+            native_lookup: None,
             projection_rows: None,
         }
+    }
+
+    pub(crate) fn with_native_lookup(
+        mut self,
+        native_lookup: Option<&'projection dyn native_index::NativeLookup>,
+    ) -> Self {
+        self.native_lookup = native_lookup;
+        self
     }
 
     pub(crate) fn with_projection_rows(
@@ -6532,6 +6544,17 @@ impl<'projection> TypeReader<'projection> {
     > {
         match self.preparation {
             None if self.native_preparation.is_some() => {
+                if let (Some(rows), Some(native)) = (self.projection_rows, self.native_lookup) {
+                    let key = native.key(self.graph, id).ok()?;
+                    return ordered_projection_lookup(
+                        rows,
+                        &key,
+                        id,
+                        |left, right| native.compare_keys(left, right),
+                        |left, right| native.compare_ids(left, right),
+                    )
+                    .ok()?;
+                }
                 for (candidate, projection) in self.projections {
                     self.work(1).ok()?;
                     if self.same_id(candidate, id)? {
