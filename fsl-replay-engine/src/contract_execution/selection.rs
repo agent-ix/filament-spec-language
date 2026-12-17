@@ -107,10 +107,11 @@ pub fn select_contract(
     };
     match (role, node.as_ref()) {
         (CheckedOccurrenceRole::Declaration, None) => {
-            let (_, facts) = refinement.ok_or(ContractSelection::NoForm)?;
-            if facts.proof_eligible() {
-                return Err(ContractSelection::NoForm);
-            }
+            // A declaration-owned refinement item names the hidden contract,
+            // not one of the generated simulation obligations. The source
+            // route cannot read that contract at contract level, regardless
+            // of whether the refinement itself is proof-eligible.
+            let _ = refinement.ok_or(ContractSelection::NoForm)?;
             Ok(selected(
                 ContractForm::Simulation,
                 Target::NotStepSimulable,
