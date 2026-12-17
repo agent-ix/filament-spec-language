@@ -2041,6 +2041,8 @@ fn a_mathematical_integer_division_counterexample_replays_to_the_violation() {
 struct Fake {
     verdict: ProviderVerdict,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
+    expected_native_join:
+        Option<std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>>,
 }
 
 impl ExternalProvider for Fake {
@@ -2053,6 +2055,12 @@ impl ExternalProvider for Fake {
         Vec<fsl_analyze::provider::ProviderAnswer>,
         fsl_foundation::budget::OutputAdmissionFailure,
     > {
+        if let Some(expected) = &self.expected_native_join {
+            assert!(std::ptr::eq(
+                request.native_join(),
+                std::sync::Arc::as_ref(expected)
+            ));
+        }
         Ok({
             let verdict = {
                 self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
@@ -2111,6 +2119,7 @@ fn fake(verdict: ProviderVerdict) -> (Fake, std::sync::Arc<std::sync::atomic::At
     let fake = Fake {
         verdict,
         calls: calls.clone(),
+        expected_native_join: None,
     };
     (fake, calls)
 }
@@ -2141,10 +2150,49 @@ fn engines_under(
     (engines, calls)
 }
 
+fn engines_with_native_join(
+    native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+) -> (Engines, std::sync::Arc<std::sync::atomic::AtomicUsize>) {
+    let calls = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let provider = Fake {
+        verdict: ProviderVerdict::Proved,
+        calls: std::sync::Arc::clone(&calls),
+        expected_native_join: Some(native_join),
+    };
+    let mut engines = Engines::fsl().unwrap();
+    engines
+        .with(
+            Engine::external(
+                smt_descriptor(Mode::Unbounded),
+                fsl_analyze::analyze::BackendTool::new("test-provider", "1").expect("a tool"),
+                Box::new(provider),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    (engines, calls)
+}
+
+fn native_join_ledger(
+) -> std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>> {
+    std::sync::Arc::new(std::sync::Mutex::new(
+        filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+    ))
+}
+
 fn provider_run(
     engines: &Engines,
     package: &CheckedPackage,
     key: &OccurrenceKey,
+) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
+    provider_run_with_ledger(engines, package, key, native_join_ledger())
+}
+
+fn provider_run_with_ledger(
+    engines: &Engines,
+    package: &CheckedPackage,
+    key: &OccurrenceKey,
+    native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
 ) -> (AnalyzeRecord, fsl_foundation::budget::OutputAdmission) {
     let target = ValueTarget::select(package, "q", key);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -2159,6 +2207,7 @@ fn provider_run(
             &fsl_foundation::BackendId::new(SMT),
             fsl_analyze::provider::ProviderItemInput {
                 package,
+                native_join,
                 packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: key,
                 routed: fsl_analyze::provider::routed_item(
@@ -2180,6 +2229,18 @@ fn provider_run(
     .expect("the explicit analysis request admits its output")
     .remove(0);
     (record, output_admission)
+}
+
+#[test]
+#[trace("FR-940-AC-28")]
+fn provider_request_borrows_the_existing_native_join_mutex() {
+    let package = package_of(GUARDED);
+    let key = only_scalar_key(&package, "q");
+    let native_join = native_join_ledger();
+    let (engines, calls) = engines_with_native_join(std::sync::Arc::clone(&native_join));
+    let (record, _) = provider_run_with_ledger(&engines, &package, &key, native_join);
+    assert_eq!(calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+    assert!(record.terminal().is_some(), "the provider settled the item");
 }
 
 /// FSpec FR-331-AC-33: a provider item whose checked package does not emit
@@ -2205,6 +2266,7 @@ fn a_provider_item_over_a_package_that_does_not_emit_settles_unsupported() {
             &backend,
             fsl_analyze::provider::ProviderItemInput {
                 package: &package,
+                native_join: native_join_ledger(),
                 packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: &key,
                 routed: fsl_analyze::provider::routed_item(
@@ -2354,6 +2416,7 @@ fn an_unnamed_single_candidate_item_is_sent_without_backend_at_its_request_posit
             &backend,
             fsl_analyze::provider::ProviderItemInput {
                 package: &package,
+                native_join: native_join_ledger(),
                 packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: &key,
                 routed: fsl_analyze::provider::routed_item(
@@ -2669,6 +2732,7 @@ fn a_provider_item_stopped_by_the_case_budget_or_cancellation_is_incomplete() {
             &fsl_foundation::BackendId::new(SMT),
             fsl_analyze::provider::ProviderItemInput {
                 package: &package,
+                native_join: native_join_ledger(),
                 packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: &key,
                 routed: fsl_analyze::provider::routed_item(

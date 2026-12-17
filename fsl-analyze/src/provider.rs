@@ -466,6 +466,7 @@ pub struct ProviderRequest<'r> {
     induction: induction::Bindings,
     package: PackageBytes<'r>,
     checked_package: Option<&'r fsl_package::CheckedPackageV2>,
+    native_join: &'r std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     items: Vec<RequirementItem>,
     targets: Vec<ProviderTarget<'r>>,
     bound_items: Option<Vec<Result<ProviderBoundItem, fsl_package::ExportRefusal>>>,
@@ -488,6 +489,13 @@ impl<'r> ProviderRequest<'r> {
     #[implements("FR-940-AC-28")]
     pub fn checked_package(&self) -> Option<&'r fsl_package::CheckedPackageV2> {
         self.checked_package
+    }
+
+    /// The command's original native-join ledger. This is the same mutex used
+    /// by package admission and preparation, borrowed without copying its
+    /// budget or deriving a replacement from provider/read limits.
+    pub fn native_join(&self) -> &std::sync::Mutex<filament_contract_model::NativeJoinBudget> {
+        self.native_join
     }
 
     /// The package's dependency closure by identity with each package's v2
@@ -2444,6 +2452,8 @@ pub struct ProviderItemInput<'a> {
     pub emit: EmitLimits,
     /// The strict reader's ceilings on the package read back.
     pub read: fsl_package_base::V2ReadLimits,
+    /// The command's shared native-join ledger.
+    pub native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     /// The claim's target.
     pub selection: Result<ValueTarget<'a>, ValueCheckSelection>,
 }
@@ -2452,6 +2462,7 @@ pub struct ProviderItemInput<'a> {
 /// [`settle_items`] sends its request.
 pub(crate) struct ProviderWork<'a> {
     package: WorkPackage<'a>,
+    native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     shared: Option<Shared<'a>>,
     packages: &'a ModelPackageInput,
     routed: Option<RequirementItem>,
@@ -2532,6 +2543,7 @@ pub(crate) fn provider_item_over<'a>(
         backend.as_str(),
         ProviderWork {
             package: WorkPackage::Checked(input.package),
+            native_join: input.native_join,
             shared,
             packages: input.packages,
             routed: input.routed,
@@ -2560,6 +2572,7 @@ pub(crate) fn package_provider_item<'a>(
         backend.as_str(),
         ProviderWork {
             package: WorkPackage::Admitted(admitted),
+            native_join: input.native_join,
             shared: None,
             packages: input.packages,
             routed: input.routed,
@@ -2587,6 +2600,7 @@ pub(crate) fn package_composition_provider_item<'a>(
         backend.as_str(),
         ProviderWork {
             package: WorkPackage::Admitted(admitted),
+            native_join: std::sync::Arc::clone(&input.budget),
             shared: None,
             packages: input.packages,
             routed: input.routed,
@@ -2622,6 +2636,8 @@ pub(crate) struct PackageProviderInput<'a> {
     pub(crate) routed: Option<RequirementItem>,
     pub(crate) emit: EmitLimits,
     pub(crate) read: fsl_package_base::V2ReadLimits,
+    pub(crate) native_join:
+        std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     pub(crate) target: ValueTarget<'a>,
 }
 
@@ -2635,6 +2651,7 @@ pub(crate) fn contract_provider_item_over<'a>(
     index: RequestIndex,
     backend: &BackendId,
     package: &'a CheckedPackage,
+    native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     packages: &'a ModelPackageInput,
     routed: Option<RequirementItem>,
     (emit, read): (EmitLimits, fsl_package_base::V2ReadLimits),
@@ -2654,6 +2671,7 @@ pub(crate) fn contract_provider_item_over<'a>(
         backend.as_str(),
         ProviderWork {
             package: WorkPackage::Checked(package),
+            native_join,
             shared,
             packages,
             routed,
@@ -2674,6 +2692,7 @@ pub(crate) fn package_contract_provider_item<'a>(
     index: RequestIndex,
     backend: &BackendId,
     admitted: std::sync::Arc<AdmittedProviderPackage>,
+    native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     (routed, emit, read): (
         Option<RequirementItem>,
         EmitLimits,
@@ -2693,6 +2712,7 @@ pub(crate) fn package_contract_provider_item<'a>(
         backend.as_str(),
         ProviderWork {
             package: WorkPackage::Admitted(admitted),
+            native_join,
             shared: None,
             packages,
             routed,
@@ -2710,6 +2730,7 @@ pub(crate) fn composition_provider_item_over<'a>(
     index: RequestIndex,
     backend: &BackendId,
     package: &'a CheckedPackage,
+    native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     packages: &'a ModelPackageInput,
     (routed, emit, read): (
         Option<RequirementItem>,
@@ -2727,6 +2748,7 @@ pub(crate) fn composition_provider_item_over<'a>(
         backend.as_str(),
         ProviderWork {
             package: WorkPackage::Checked(package),
+            native_join,
             shared,
             packages,
             routed,
@@ -2908,6 +2930,7 @@ impl<'r> Shared<'r> {
 type Group<'g, 'w> = (
     &'g Engine,
     &'g WorkPackage<'w>,
+    &'g std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     Vec<(RequestIndex, &'g ProviderWork<'w>)>,
 );
 
@@ -2932,15 +2955,27 @@ pub(crate) fn settle_items(
         if work.selection.is_err() {
             continue;
         }
-        let same = |group: &&mut (&Engine, &WorkPackage<'_>, _)| {
-            group.0.id() == engine.id() && group.1.same(&work.package)
+        let same = |group: &&mut (
+            &Engine,
+            &WorkPackage<'_>,
+            &std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
+            _,
+        )| {
+            group.0.id() == engine.id()
+                && group.1.same(&work.package)
+                && std::sync::Arc::ptr_eq(group.2, &work.native_join)
         };
         match groups.iter_mut().find(same) {
-            Some(group) => group.2.push((index, work)),
-            None => groups.push((engine, &work.package, vec![(index, work)])),
+            Some(group) => group.3.push((index, work)),
+            None => groups.push((
+                engine,
+                &work.package,
+                &work.native_join,
+                vec![(index, work)],
+            )),
         }
     }
-    for (engine, package, members) in groups {
+    for (engine, package, native_join, members) in groups {
         if !engine.dispatches_provider() {
             continue;
         }
@@ -3042,6 +3077,7 @@ pub(crate) fn settle_items(
             graph,
             package: bytes,
             checked_package,
+            native_join,
             items: routed,
             targets,
             bound_items,
