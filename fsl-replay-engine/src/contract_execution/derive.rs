@@ -270,6 +270,7 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                     arguments: document_arguments(parts.arguments),
                     result: parts.result,
                     post_state: parts.post_state,
+                    concrete: None,
                     abstract_arguments: parts.abstract_arguments.map(document_arguments),
                 })
             })

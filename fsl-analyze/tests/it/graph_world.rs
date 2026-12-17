@@ -268,6 +268,17 @@ impl World {
         mode: CheckMode,
     ) -> Self {
         let document = model.document();
+        Self::from_model_document(model, document, profiles, body, starts, mode)
+    }
+
+    pub(crate) fn from_model_document(
+        model: Model,
+        document: Vec<u8>,
+        profiles: &str,
+        body: &str,
+        starts: &[&[Object<'_>]],
+        mode: CheckMode,
+    ) -> Self {
         let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
         let text = format!(
             "language \"ix:native\" edition \"1-draft\";\n\

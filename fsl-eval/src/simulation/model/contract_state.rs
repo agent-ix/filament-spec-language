@@ -10,7 +10,7 @@
 //! or relationship the state does not list is written empty, never left out.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, ObjectReference};
+use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use fsl_foundation::ident::PopulationName;
 use fsl_semantics::model::state::{ModelState, StateModelMembers, StateObject};
 use ix_trace_rs::implements;
@@ -588,6 +588,26 @@ pub struct ReadStateRecord {
     pub links: Vec<Vec<ReadLink>>,
 }
 
+/// An admitted FR-485 root kept outside the model's population state.
+pub struct ContractRootObservation {
+    pub(super) receiver: ObjectReference,
+    pub(super) observation: fsl_semantics::model::observation::Observation,
+    pub(super) context: DeclarationKey,
+    pub(super) bounds_hold: bool,
+}
+
+impl ContractRootObservation {
+    /// The private evaluator binding for the root's `self`.
+    pub fn receiver(&self) -> &ObjectReference {
+        &self.receiver
+    }
+
+    /// Move the root's admitted observation into the checked invocation.
+    pub fn into_observation(self) -> fsl_semantics::model::observation::Observation {
+        self.observation
+    }
+}
+
 impl<'a> ModelSystem<'a> {
     /// The object an FR-181 `reference` of a state record names, its identity
     /// read back from the hexadecimal FR-181-AC-21 spells it in.
@@ -627,11 +647,124 @@ impl<'a> ModelSystem<'a> {
                 if identity != parameter {
                     return None;
                 }
-                let mut value = (*value).clone();
-                unspell_references(&mut value).ok()?;
-                self.restore_typed_value(&value, value_type).ok()
+                self.contract_value_of(value, value_type).ok()
             })
             .collect()
+    }
+
+    /// Restore one FR-485 image value at its checked declaration type.
+    ///
+    /// # Errors
+    /// The existing model typed-value reader's refusal or resource stop.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_value_of(
+        &self,
+        value: &Json,
+        expected: &ValueType,
+    ) -> Result<Value, ModelRestoreError> {
+        self.contract_value_of_with_cancel(value, expected, &filament_exact::Cancel::new())
+    }
+
+    /// Restore one FR-485 image value while polling the replay's original
+    /// cancellation token throughout the typed walk.
+    ///
+    /// # Errors
+    /// The existing typed-value refusal, resource stop or cancellation.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_value_of_with_cancel(
+        &self,
+        value: &Json,
+        expected: &ValueType,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Value, ModelRestoreError> {
+        if let Some(cause) = cancel.cause() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
+        let mut value = value.clone();
+        unspell_references(&mut value).map_err(|_| malformed_contract_state())?;
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
+        self.restore_typed_value(&value, expected, cancel)
+    }
+
+    /// Admit the fields before the relationship members of an FR-485
+    /// state record with no population. The internal receiver key never
+    /// names a population member and is absent from replay evidence.
+    ///
+    /// # Errors
+    /// The original typed-value refusal, or malformed root fields.
+    #[implements("FSpec-FR-485-AC-16", "FSpec-FR-485-AC-18")]
+    pub fn contract_root_observation(
+        &self,
+        state: &ModelState,
+        context: &DeclarationKey,
+        fields: &[Json],
+        cancel: &filament_exact::Cancel,
+        mut refused_field: impl FnMut(&str),
+    ) -> Result<ContractRootObservation, ModelRestoreError> {
+        use filament_exact::FieldValue;
+        use filament_semantic_value::object_closure::ObjectClosure;
+        use fsl_semantics::model::object_environment::ObjectEnvironment;
+
+        if !state.populations.is_empty()
+            || self.model.is_abstract(context)
+            || !self.model.members_declaring(context).is_some_and(|members| members.populations.is_empty())
+        {
+            return Err(malformed_contract_state());
+        }
+        let declared = self.fields_of(context).ok_or_else(malformed_contract_state)?;
+        if fields.len() != declared.len() {
+            if let Some(missing) = declared.get(fields.len()) {
+                refused_field(&missing.name);
+            }
+            return Err(malformed_contract_state());
+        }
+        let mut bounds_hold = true;
+        let mut slots = Vec::with_capacity(declared.len());
+        for (row, field) in fields.iter().zip(declared) {
+            cancel.poll();
+            if let Some(cause) = cancel.tripped() {
+                return Err(super::ModelKeyError::Cancelled(cause).into());
+            }
+            let value = row.get("value")
+                .filter(|_| row.get("name").and_then(Json::as_str) == Some(&field.name))
+                .ok_or_else(|| {
+                    refused_field(&field.name);
+                    malformed_contract_state()
+                })?;
+            let slot = if value.is_null() && field.optional {
+                FieldValue::Absent
+            } else {
+                let value = self.contract_value_of_with_cancel(value, &field.value_type, cancel)
+                    .inspect_err(|_| refused_field(&field.name))?;
+                bounds_hold &= self.member_bounds.iter()
+                    .filter(|bound| bound.member == field.key)
+                    .all(|bound| bound.violation(&value, self.types).is_none());
+                FieldValue::Present(value)
+            };
+            slots.push((field.name.as_str(), slot));
+        }
+        let receiver = self.object_reference(context, "$contract-replay-root")
+            .map_err(|_| malformed_contract_state())?;
+        let closure = ObjectClosure::new(self.types, [(receiver.clone(), slots)], &[])
+            .map_err(|_| malformed_contract_state())?;
+        let original = self.model.observation(state, super::state_document())
+            .map_err(|_| malformed_contract_state())?;
+        let mut environment = ObjectEnvironment::new(closure);
+        if let Some(extents) = original.environment.extents() {
+            environment = environment.with_extents(extents.clone());
+        }
+        Ok(ContractRootObservation {
+            receiver,
+            observation: fsl_semantics::model::observation::Observation {
+                environment,
+                ..original
+            },
+            context: context.clone(),
+            bounds_hold,
+        })
     }
 
     /// FSpec FR-485 "Replay": the model state the members of `read` hold,
@@ -653,11 +786,51 @@ impl<'a> ModelSystem<'a> {
         read: &ReadStateRecord,
         context: &DeclarationKey,
     ) -> Result<ModelState, ModelRestoreError> {
+        self.contract_state_of_record_with(read, context, |_| {})
+    }
+
+    /// Restore a record with the strict reader, reporting the declared field
+    /// name if a field value is refused.
+    ///
+    /// # Errors
+    /// As with contract_state_of_record.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_state_of_record_with(
+        &self,
+        read: &ReadStateRecord,
+        context: &DeclarationKey,
+        refused_field: impl FnMut(&str),
+    ) -> Result<ModelState, ModelRestoreError> {
+        self.contract_state_of_record_with_cancel(
+            read,
+            context,
+            &filament_exact::Cancel::new(),
+            refused_field,
+        )
+    }
+
+    /// Restore a strict state record while polling the replay's original
+    /// cancellation token throughout every typed field walk.
+    ///
+    /// # Errors
+    /// As with [`Self::contract_state_of_record_with`], including cancellation.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_state_of_record_with_cancel(
+        &self,
+        read: &ReadStateRecord,
+        context: &DeclarationKey,
+        cancel: &filament_exact::Cancel,
+        mut refused_field: impl FnMut(&str),
+    ) -> Result<ModelState, ModelRestoreError> {
         use filament_semantic_value::relationship_extent::{
             RelationshipExtent, RelationshipInstance, RelationshipPositions,
         };
         use std::collections::BTreeMap;
         use std::sync::Arc;
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
         let members = self
             .model
             .members_declaring(context)
@@ -672,6 +845,10 @@ impl<'a> ModelSystem<'a> {
             let universe = self.universes.get(&population.key);
             let mut objects = BTreeMap::new();
             for (key, record) in entries {
+                cancel.poll();
+                if let Some(cause) = cancel.tripped() {
+                    return Err(super::ModelKeyError::Cancelled(cause).into());
+                }
                 let reference = self
                     .contract_reference_of(key)
                     .ok_or_else(malformed_contract_state)?;
@@ -706,12 +883,10 @@ impl<'a> ModelSystem<'a> {
                     if value.is_null() && field.optional {
                         continue;
                     }
-                    let mut value = value.clone();
-                    unspell_references(&mut value).map_err(|_| malformed_contract_state())?;
-                    fields.insert(
-                        field.key.clone(),
-                        self.restore_typed_value(&value, &field.value_type)?,
-                    );
+                    let value = self
+                        .contract_value_of_with_cancel(value, &field.value_type, cancel)
+                        .inspect_err(|_| refused_field(&field.name))?;
+                    fields.insert(field.key.clone(), value);
                 }
                 let held = Arc::new(StateObject {
                     type_identity: object_type,
@@ -750,6 +925,10 @@ impl<'a> ModelSystem<'a> {
             populations,
             extents,
         };
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(super::ModelKeyError::Cancelled(cause).into());
+        }
         self.model
             .observation(&state, super::state_document())
             .map_err(|_| malformed_contract_state())?;
