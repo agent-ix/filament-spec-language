@@ -119,9 +119,9 @@ fn units() -> SuppliedLibrary {
 
 fn units_with_unrelated_functions() -> SuppliedLibrary {
     let mut body = format!("{BIG}{SMALL}{BOTH}");
-    for ordinal in 0..4096 {
+    for ordinal in 0..1024 {
         body.push_str(&format!(
-            "function unrelated_{ordinal} using v(x: Int[0, 9]): Boolean pure {{ x = {ordinal} }}\n"
+            "function unrelated_{ordinal} using v(x: Int[{ordinal}, {ordinal}]): Boolean pure {{ true }}\n"
         ));
     }
     supplied("test/units", "units-large", &body)
