@@ -405,6 +405,15 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
             assert!(links
                 .iter()
                 .all(|link| link.bound.item == item.occurrence().clone()));
+        } else if claim.bound() {
+            let bound = request
+                .bound_item(0)
+                .expect("the source request retains the FR-307 result")
+                .expect("the selected contract item's bindings export");
+            let fsl_analyze::provider::ProviderBoundItem::Bound(bound) = bound else {
+                panic!("non-invariant contract items expose their direct FR-307 binding");
+            };
+            assert_eq!(bound.item, item.occurrence().clone());
         }
         let backend = request.backend().as_str();
         let (result, counterexamples) = match &self.result {

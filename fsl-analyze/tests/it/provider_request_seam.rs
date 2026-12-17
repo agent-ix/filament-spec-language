@@ -32,13 +32,14 @@ struct CompleteRequest {
 /// items' request indexes, the negotiated manifest entry and the deadline.
 fn complete(request: &fsl_analyze::provider::ProviderRequest<'_>) -> Option<CompleteRequest> {
     let checked_package = request.checked_package()?;
-    let Some(Ok(fsl_analyze::provider::ProviderBoundItem::Bound(bound_item))) =
-        request.bound_item(0)
-    else {
-        return None;
-    };
-    if bound_item.item != request.targets().first()?.claim().clone()
-        || checked_package.name() != request.package().name()
+    let claim = request.targets().first()?.claim();
+    // `Even` is a function claim with no requirement row, so FR-307 has no
+    // item to export. That per-item refusal does not make the FR-331 request
+    // incomplete.
+    if !matches!(
+        request.bound_item(0),
+        Some(Err(fsl_package::ExportRefusal::UnknownItem { item })) if item == claim
+    ) || checked_package.name() != request.package().name()
     {
         return None;
     }

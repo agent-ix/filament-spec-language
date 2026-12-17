@@ -1080,11 +1080,17 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             kind,
             filament_checked::model::capability::Capability::Refinement
                 | filament_checked::model::capability::Capability::Realizability
-        ) || (kind == filament_checked::model::capability::Capability::TemporalSatisfaction
+        ) || (kind == filament_checked::model::capability::Capability::OperationContract
             && matches!(
-                self.package.term(&row.claim),
-                Some(filament_contract_model::CheckedTerm::Refinement { .. })
-            )))
+                row.record.as_ref(),
+                Some(filament_contract_model::RequirementRecord::OperationContract(record))
+                    if !record.invariant
+            ))
+            || (kind == filament_checked::model::capability::Capability::TemporalSatisfaction
+                && matches!(
+                    self.package.term(&row.claim),
+                    Some(filament_contract_model::CheckedTerm::Refinement { .. })
+                )))
     }
 
     /// Whether deriving this row's temporal candidate constraints needs the
@@ -1634,10 +1640,27 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             if record.invariant {
                 requirements = requirements.of_invariant_clause();
             } else if kind == filament_checked::model::capability::Capability::OperationContract {
-                return Err(GeneratePackageItemError::RouteContextUnavailable {
-                    row_index,
-                    field: "operation-contract kind classification",
-                });
+                let owner =
+                    model_input.ok_or(GeneratePackageItemError::RouteContextUnavailable {
+                        row_index,
+                        field: "admitted package model input for operation-contract selection",
+                    })?;
+                let occurrence = self.claim_context_for_row(row_index)?.occurrence().clone();
+                match fsl_analyze::contract_check::select_package_contract(owner, &occurrence) {
+                    Ok(claim) if claim.bound() => {}
+                    Ok(_) | Err(fsl_replay::contract_check::ContractSelection::Unbound(_)) => {
+                        return Err(GeneratePackageItemError::RouteContextUnavailable {
+                            row_index,
+                            field: "unbound operation-contract items are not generated",
+                        });
+                    }
+                    Err(_) => {
+                        return Err(GeneratePackageItemError::RouteContextRefused {
+                            row_index,
+                            field: "operation-contract selection",
+                        });
+                    }
+                }
             }
         } else if kind == filament_checked::model::capability::Capability::OperationContract {
             return Err(GeneratePackageItemError::RouteContextUnavailable {
