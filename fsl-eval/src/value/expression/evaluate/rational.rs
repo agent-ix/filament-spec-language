@@ -2,16 +2,20 @@
 //! Rational operation selection after evaluation of the child expressions.
 use super::{
     evaluate_rational_arithmetic, invariant, outcome_into_stop, ArithmeticOperator, Halt, Integer,
-    Machine, Meter, NodeKind, NodeSource, Rational, RationalArithmetic, Value,
+    Machine, Meter, NodeSource, Rational, RationalArithmetic, Stop, Value,
 };
 
 pub(super) trait Operands {
-    fn integer(&mut self) -> Result<Integer, Halt>;
-    fn rational(&mut self) -> Result<Rational, Halt>;
+    type Error: From<Stop>;
+
+    fn integer(&mut self) -> Result<Integer, Self::Error>;
+    fn rational(&mut self) -> Result<Rational, Self::Error>;
     fn meter(&mut self) -> &mut Meter;
 }
 
 impl<'a, N: NodeSource<'a>> Operands for Machine<'a, '_, N> {
+    type Error = Halt;
+
     fn integer(&mut self) -> Result<Integer, Halt> {
         self.pop_integer()
     }
@@ -28,35 +32,38 @@ impl<'a, N: NodeSource<'a>> Operands for Machine<'a, '_, N> {
     }
 }
 
-pub(super) fn apply<C, L>(
-    kind: &NodeKind<C, L>,
-    operands: &mut impl Operands,
-) -> Result<Rational, Halt> {
+pub(super) enum Operation {
+    PromoteDivide,
+    Binary(ArithmeticOperator),
+    Negate,
+}
+
+pub(super) fn apply<S: Operands>(
+    kind: Operation,
+    domain: &filament_exact::RationalDomain,
+    operands: &mut S,
+) -> Result<Rational, S::Error> {
     let (left, right);
-    let (operation, domain) = match kind {
-        NodeKind::Divide { domain, .. } => {
+    let operation = match kind {
+        Operation::PromoteDivide => {
             right = Rational::from_integer(operands.integer()?);
             left = Rational::from_integer(operands.integer()?);
-            (RationalArithmetic::Divide(&left, &right), domain)
+            RationalArithmetic::Divide(&left, &right)
         }
-        NodeKind::Rational {
-            operator, domain, ..
-        } => {
+        Operation::Binary(operator) => {
             right = operands.rational()?;
             left = operands.rational()?;
-            let operation = match operator {
+            match operator {
                 ArithmeticOperator::Add => RationalArithmetic::Add(&left, &right),
                 ArithmeticOperator::Subtract => RationalArithmetic::Subtract(&left, &right),
                 ArithmeticOperator::Multiply => RationalArithmetic::Multiply(&left, &right),
                 ArithmeticOperator::Divide => RationalArithmetic::Divide(&left, &right),
-            };
-            (operation, domain)
+            }
         }
-        NodeKind::RationalNegate(_, domain) => {
+        Operation::Negate => {
             left = operands.rational()?;
-            (RationalArithmetic::Negate(&left), domain)
+            RationalArithmetic::Negate(&left)
         }
-        _ => return Err(invariant("rational-operation-expected")),
     };
     outcome_into_stop(evaluate_rational_arithmetic(
         operation,
