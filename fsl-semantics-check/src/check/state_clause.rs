@@ -554,6 +554,10 @@ pub struct TypedStateClause {
     /// declared member type overlaps its anchor, plus the condition reads.
     /// `None` for clauses whose evaluator population authority is unchanged.
     pub(crate) census_populations: Option<Vec<PopulationDomain>>,
+    /// Populations walked or named by a state-constraint condition. The
+    /// package bound projection uses this set; its context-only population
+    /// remains represented by the census maximum instead.
+    pub(crate) bound_populations: Option<Vec<PopulationDomain>>,
     /// Whether slot 1 is `result` (FR-104 "Behavior": a postcondition of an
     /// operation with a result binds it there; nothing else does). Carried
     /// as its own typed field, not re-derived by name from `parameters` at
@@ -986,6 +990,7 @@ fn check_clause_typed(
     // a population with an authored bound (FR-380), to be linked to that
     // bound below.
     let mut linked = Vec::new();
+    let mut bound_populations = BTreeSet::new();
     for node in body.root().descendants() {
         if let Some(object) = walked_object(node, input.scope) {
             let end_form = matches!(node.kind(), NodeKind::ReachesEnd { .. });
@@ -1009,6 +1014,7 @@ fn check_clause_typed(
                 let bound = walked_bound(input.models, object, input.scope.types());
                 linked.extend(bound.map(|bound| (node.id(), bound)));
             }
+            bound_populations.extend(walked.clone());
             clause_populations.extend(walked);
         }
     }
@@ -1018,6 +1024,7 @@ fn check_clause_typed(
     let mut named_only = BTreeSet::new();
     if let Some(named) = &named {
         for (domain, bound) in named_domains(body.root(), named) {
+            bound_populations.insert(domain.clone());
             if clause_populations.insert(domain.clone()) {
                 named_only.insert(domain);
             }
@@ -1091,6 +1098,8 @@ fn check_clause_typed(
         population_types,
         claims,
         census_populations,
+        bound_populations: (form.kind == StateClauseKind::Constraint)
+            .then(|| bound_populations.into_iter().collect()),
         has_result,
         bounds,
     })

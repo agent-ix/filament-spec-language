@@ -153,7 +153,7 @@ fn a_population_bound_leaves_the_reference_node_unchanged() {
 
 /// A `Rush` population overlaps an `Order` constraint anchor without being
 /// the anchor population. Adding it expands the constraint census, while the
-/// evaluator's context/read bound links remain byte-for-byte unchanged.
+/// evaluator's body-read bound links remain unchanged.
 #[trace("FSpec-FR-322-AC-682", "FSpec-FR-322-AC-683")]
 #[test]
 fn a_constraint_census_adds_anchor_only_populations_without_evaluator_bounds() {
@@ -183,39 +183,74 @@ fn a_constraint_census_adds_anchor_only_populations_without_evaluator_bounds() {
              bound RushesBound on M::rushes [4]\n{constraint}"
         ),
     );
-    assert!(baseline.verified, "baseline reader admitted the package");
     assert!(baseline.ir.is_ok(), "{:?}", baseline.ir.err());
-    assert!(lowered.verified, "updated reader admitted the package");
+    assert!(baseline.verified, "baseline reader admitted the package");
     assert!(lowered.ir.is_ok(), "{:?}", lowered.ir.err());
+    assert!(lowered.verified, "updated reader admitted the package");
 
-    let bounds = |wire: &Value| wire["checked_term_data"]["clause_population_bounds"].clone();
+    let bounds = |wire: &Value| {
+        let [row] = wire["checked_term_data"]["clause_population_bounds"]
+            .as_array()
+            .unwrap()
+            .as_slice()
+        else {
+            panic!("one state-constraint evaluator-bound row");
+        };
+        row["bounds"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|bound| {
+                let population_node = nodes(wire)
+                    .into_iter()
+                    .find(|node| node["node_id"] == bound["bound"])
+                    .expect("the bound node is emitted");
+                let maximum = population_node["body"]["members"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .find(|member| member["name"] == "max")
+                    .expect("bounded population has a max member")["value"]["value"]
+                    .clone();
+                (bound["model"].clone(), bound["population"].clone(), maximum)
+            })
+            .collect::<Vec<_>>()
+    };
     assert_eq!(
         bounds(&baseline.wire),
         bounds(&lowered.wire),
-        "an anchor-only census population must not become an evaluator bound"
+        "adding an anchor-only census population must not widen evaluator bounds"
     );
-    let bound_rows = bounds(&lowered.wire);
-    let [bound_row] = bound_rows.as_array().unwrap().as_slice() else {
-        panic!("one state-constraint evaluator-bound row");
+    assert_eq!(
+        bounds(&lowered.wire),
+        vec![(
+            json!("acme/orders"),
+            json!("ix://acme/orders/people"),
+            json!("2")
+        )]
+    );
+
+    let [census_row] = baseline.wire["checked_term_data"]["clause_population_domains"]
+        .as_array()
+        .unwrap()
+        .as_slice()
+    else {
+        panic!("one baseline state-constraint census row");
     };
-    let mut bound_populations: Vec<_> = bound_row["bounds"]
+    let orders = census_row["domains"]
         .as_array()
         .unwrap()
         .iter()
-        .map(|bound| bound["population"].as_str().unwrap())
-        .collect();
-    bound_populations.sort_unstable();
-    assert_eq!(
-        bound_populations,
-        ["ix://acme/orders/orders", "ix://acme/orders/people"]
-    );
+        .find(|domain| domain["population"] == "ix://acme/orders/orders")
+        .expect("the context population is in the census");
+    assert_eq!(orders["maximum"], "3");
 
     let [census_row] = lowered.wire["checked_term_data"]["clause_population_domains"]
         .as_array()
         .unwrap()
         .as_slice()
     else {
-        panic!("one state-constraint census row");
+        panic!("one extended state-constraint census row");
     };
     let rush = census_row["domains"]
         .as_array()
@@ -224,6 +259,66 @@ fn a_constraint_census_adds_anchor_only_populations_without_evaluator_bounds() {
         .find(|domain| domain["population"] == "ix://acme/orders/rushes")
         .expect("the anchor-overlapping Rush population is in the census");
     assert_eq!(rush["maximum"], "4");
+}
+
+/// A state constraint emits its context bound only when its condition reads
+/// that population, both when the context is its member type and when the
+/// population member type is a supertype of the context.
+#[trace("FSpec-FR-322-AC-683")]
+#[test]
+fn a_constraint_context_bound_is_projected_only_when_the_condition_reads_it() {
+    let document = population_bound::document();
+    for (context, context_label) in [("Order", "own"), ("Rush", "supertype")] {
+        for (reads_orders, expected_bound_count) in [(false, 0), (true, 1)] {
+            let body = if reads_orders {
+                "forall(o in allInstances<M::Order>(M::orders) : true)"
+            } else {
+                "forall(p in allInstances<M::Person>(M::people) : true)"
+            };
+            let source = format!(
+                "bound OrdersBound on M::orders [3]\n\
+                 constraint ContextBound using v on M::{context} at current {{ {body} }}\n"
+            );
+            let lowered = lower_over(document.clone(), &source);
+            assert!(
+                lowered.ir.is_ok(),
+                "{context_label} context, reads_orders={reads_orders}: {:?}",
+                lowered.ir.err()
+            );
+            assert!(
+                lowered.verified,
+                "{context_label} context, reads_orders={reads_orders}: strict reader admits"
+            );
+
+            let [row] = lowered.wire["checked_term_data"]["clause_population_bounds"]
+                .as_array()
+                .unwrap()
+                .as_slice()
+            else {
+                panic!("one state-constraint bound row");
+            };
+            let bounds = row["bounds"].as_array().unwrap();
+            assert_eq!(bounds.len(), expected_bound_count);
+            if reads_orders {
+                assert_eq!(bounds[0]["population"], "ix://acme/orders/orders");
+            }
+
+            let [census] = lowered.wire["checked_term_data"]["clause_population_domains"]
+                .as_array()
+                .unwrap()
+                .as_slice()
+            else {
+                panic!("one state-constraint census row");
+            };
+            let context_population = census["domains"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|domain| domain["population"] == "ix://acme/orders/orders")
+                .expect("the context population remains in the census");
+            assert_eq!(context_population["maximum"], "3");
+        }
+    }
 }
 
 /// A state clause body and its operation frame can name the same population;

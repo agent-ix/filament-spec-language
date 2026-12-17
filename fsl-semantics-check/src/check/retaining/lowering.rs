@@ -414,6 +414,7 @@ fn lower_imported_operation_clauses(
             population_types: &facts.population_types,
             claims: &[],
             census_populations: None,
+            bound_populations: None,
             execution_point: None,
             imported_operation_position: Some(position),
         };
@@ -1589,6 +1590,7 @@ fn lower_clauses_and_attempts(
                     population_types: &typed.population_types,
                     claims: &typed.claims,
                     census_populations: typed.census_populations.as_deref(),
+                    bound_populations: typed.bound_populations.as_deref(),
                     execution_point: form.execution_point.clone(),
                     imported_operation_position: None,
                 };
