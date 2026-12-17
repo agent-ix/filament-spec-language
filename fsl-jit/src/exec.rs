@@ -33,6 +33,236 @@ use crate::invariant::JitInvariant;
 use crate::kernel::{self, Halt as KernelHalt, KernelState};
 use crate::translate::Op;
 
+/// One Cranelift relocation captured from a generated block for integration tests.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelocationForTest {
+    /// Function ID of the block that owns the relocation.
+    pub block: u32,
+    /// Relocation offset within the block.
+    pub offset: u32,
+    /// Cranelift relocation kind.
+    pub kind: String,
+    /// User function ID when the relocation names a function in this module.
+    pub target_function: Option<(u32, u32)>,
+    /// Whether the relocation is a local label rather than an external target.
+    pub local_label: bool,
+    /// Human-readable target for non-function targets and diagnostics.
+    pub target: String,
+}
+
+/// Relocation records captured from a prepared JIT value for tests.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct RelocationsForTest {
+    /// ID of the imported kernel shim.
+    pub kernel_shim: u32,
+    /// Relocations grouped by generated function ID.
+    pub blocks: Vec<GeneratedBlockForTest>,
+}
+
+/// Aggregate relocation result for a run that prepares many generated units.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct RelocationRunForTest {
+    /// Number of generated blocks inspected.
+    pub blocks: usize,
+    /// Number of relocation records that target the kernel shim.
+    pub kernel_shim_targets: usize,
+    /// Number of compiled entries whose recorded signatures were checked.
+    pub entry_signatures: usize,
+    /// Number of compiled entries whose recorded signature was not the ABI entry signature.
+    pub bad_entry_signatures: usize,
+    /// Unexpected targets or indirect calls, with block attribution.
+    pub findings: Vec<String>,
+}
+
+/// A generated block and the relocations and indirect calls it contains.
+#[cfg(feature = "test-support")]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GeneratedBlockForTest {
+    /// Cranelift function ID.
+    pub function: u32,
+    /// Relocations emitted by Cranelift for this function.
+    pub relocations: Vec<RelocationForTest>,
+    /// Indirect calls whose callee was not produced by `func_addr`.
+    pub indirect_calls_without_function_relocation: usize,
+}
+
+#[cfg(feature = "test-support")]
+impl RelocationsForTest {
+    /// Return unexpected external targets and indirect calls for this prepared value.
+    #[must_use]
+    pub fn unexpected_call_targets(&self) -> Vec<String> {
+        let prepared = self
+            .blocks
+            .iter()
+            .map(|block| block.function)
+            .collect::<std::collections::BTreeSet<_>>();
+        let mut findings = Vec::new();
+        for block in &self.blocks {
+            for relocation in &block.relocations {
+                if relocation.local_label {
+                    continue;
+                }
+                match relocation.target_function {
+                    Some((0, index)) if index == self.kernel_shim || prepared.contains(&index) => {}
+                    _ => findings.push(format!(
+                        "block u0:{} relocates to {}",
+                        block.function, relocation.target
+                    )),
+                }
+            }
+            if block.indirect_calls_without_function_relocation > 0 {
+                findings.push(format!(
+                    "block u0:{} has {} indirect call(s) without a function relocation",
+                    block.function, block.indirect_calls_without_function_relocation
+                ));
+            }
+        }
+        findings
+    }
+}
+
+#[cfg(feature = "test-support")]
+std::thread_local! {
+    static TEST_RELOCATIONS: std::cell::RefCell<Vec<GeneratedBlockForTest>> = const { std::cell::RefCell::new(Vec::new()) };
+    static TEST_KERNEL_SHIM: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+    static TEST_RELOCATION_RUN: std::cell::RefCell<Option<RelocationRunForTest>> = const { std::cell::RefCell::new(None) };
+}
+
+#[cfg(feature = "test-support")]
+/// Begin collecting generated block relocations and entry signatures for a
+/// parity run.
+pub fn begin_relocation_run_for_test() {
+    TEST_RELOCATION_RUN.with(|run| *run.borrow_mut() = Some(RelocationRunForTest::default()));
+}
+
+#[cfg(feature = "test-support")]
+/// Finish collecting generated block relocations and entry signatures.
+///
+/// Returns an empty summary when collection was not started on this thread.
+pub fn finish_relocation_run_for_test() -> RelocationRunForTest {
+    TEST_RELOCATION_RUN.with(|run| run.borrow_mut().take().unwrap_or_default())
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn record_entry_signatures_for_test(total: usize, bad: usize) {
+    TEST_RELOCATION_RUN.with(|run| {
+        if let Some(run) = run.borrow_mut().as_mut() {
+            run.entry_signatures += total;
+            run.bad_entry_signatures += bad;
+        }
+    });
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn clear_relocations_for_test() {
+    TEST_RELOCATIONS.with(|records| records.borrow_mut().clear());
+    TEST_KERNEL_SHIM.with(|shim| shim.set(None));
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn set_kernel_shim_for_test(shim: cranelift_module::FuncId) {
+    TEST_KERNEL_SHIM.with(|recorded| recorded.set(Some(shim.as_u32())));
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn record_relocations_for_test(
+    function: cranelift_module::FuncId,
+    context: &cranelift_codegen::Context,
+) {
+    use cranelift_codegen::ir::ExternalName;
+    use cranelift_codegen::RelocTarget;
+
+    let relocations = context
+        .compiled_code()
+        .map(|code| {
+            code.buffer
+                .relocs()
+                .iter()
+                .map(|relocation| {
+                    let (target_function, target) = match &relocation.target {
+                        RelocTarget::ExternalName(ExternalName::User(reference)) => {
+                            let name = &context.func.params.user_named_funcs()[*reference];
+                            (
+                                Some((name.namespace, name.index)),
+                                format!("u{}:{}", name.namespace, name.index),
+                            )
+                        }
+                        RelocTarget::ExternalName(name) => (None, name.display(None).to_string()),
+                        RelocTarget::Label(label) => (None, format!("func+{label}")),
+                    };
+                    RelocationForTest {
+                        block: function.as_u32(),
+                        offset: relocation.offset,
+                        kind: format!("{:?}", relocation.kind),
+                        target_function,
+                        local_label: matches!(&relocation.target, RelocTarget::Label(_)),
+                        target,
+                    }
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut indirect_calls_without_function_relocation = 0;
+    for block in context.func.layout.blocks() {
+        for instruction in context.func.layout.block_insts(block) {
+            use cranelift_codegen::ir::Opcode;
+            let data = &context.func.dfg.insts[instruction];
+            if !matches!(
+                data.opcode(),
+                Opcode::CallIndirect | Opcode::ReturnCallIndirect
+            ) {
+                continue;
+            }
+            let function_address = context
+                .func
+                .dfg
+                .inst_args(instruction)
+                .first()
+                .copied()
+                .and_then(|callee| context.func.dfg.value_def(callee).inst())
+                .is_some_and(|definition| {
+                    context.func.dfg.insts[definition].opcode() == Opcode::FuncAddr
+                });
+            if !function_address {
+                indirect_calls_without_function_relocation += 1;
+            }
+        }
+    }
+    TEST_RELOCATIONS.with(|all| {
+        all.borrow_mut().push(GeneratedBlockForTest {
+            function: function.as_u32(),
+            relocations,
+            indirect_calls_without_function_relocation,
+        })
+    });
+}
+
+#[cfg(feature = "test-support")]
+pub(crate) fn take_relocations_for_test() -> RelocationsForTest {
+    let blocks = TEST_RELOCATIONS.with(|records| std::mem::take(&mut *records.borrow_mut()));
+    let kernel_shim = TEST_KERNEL_SHIM.with(|shim| shim.get().unwrap_or(u32::MAX));
+    let snapshot = RelocationsForTest {
+        kernel_shim,
+        blocks,
+    };
+    TEST_RELOCATION_RUN.with(|run| {
+        if let Some(run) = run.borrow_mut().as_mut() {
+            run.blocks += snapshot.blocks.len();
+            run.kernel_shim_targets += snapshot
+                .blocks
+                .iter()
+                .flat_map(|block| &block.relocations)
+                .filter(|relocation| relocation.target_function == Some((0, snapshot.kernel_shim)))
+                .count();
+            run.findings.extend(snapshot.unexpected_call_targets());
+        }
+    });
+    snapshot
+}
+
 /// Why the backend stopped a run.
 pub(crate) enum Halt {
     /// A kernel stop, at the node that made the call.
@@ -367,6 +597,14 @@ impl Signature {
     pub(crate) const fn shape(self) -> (u8, bool) {
         (self.parameters, self.returns_u32)
     }
+
+    /// Whether this signature matches `extern "C" fn(*const EntryFrame) -> u32`.
+    #[cfg(feature = "test-support")]
+    pub(crate) const fn is_entry_signature(self) -> bool {
+        self.parameters == ENTRY_SIGNATURE.parameters
+            && self.first_is_pointer == ENTRY_SIGNATURE.first_is_pointer
+            && self.returns_u32 == ENTRY_SIGNATURE.returns_u32
+    }
 }
 
 /// How an entry stopped, in the closed status type.
@@ -472,6 +710,50 @@ mod exit_tests {
     use fsl_eval::value::S6aRewardEvaluator;
     use fsl_semantics::check::PackageDeclarations;
     use ix_trace_rs::trace;
+
+    #[trace("FR-561-AC-4", "FR-568-AC-5")]
+    #[test]
+    fn entry_frame_fields_do_not_contain_function_pointers_or_kernel_table() {
+        fn assert_field_type<T: ?Sized>(_: &T) {
+            let name = std::any::type_name::<T>();
+            assert!(
+                !name.contains("fn("),
+                "unexpected function pointer field: {name}"
+            );
+            assert!(
+                !name.contains("KernelTable"),
+                "unexpected table field: {name}"
+            );
+        }
+
+        // New fields require a corresponding explicit type check here.
+        let declaration = include_str!("exec.rs")
+            .split("pub(crate) struct EntryFrame")
+            .nth(1)
+            .expect("the frame declaration exists")
+            .split_once("\n}")
+            .expect("the frame declaration closes")
+            .0;
+        let field_count = declaration
+            .lines()
+            .filter(|line| {
+                let line = line.trim();
+                !line.is_empty() && !line.starts_with("///") && line.contains(':')
+            })
+            .count();
+        assert_eq!(field_count, 7, "review new EntryFrame fields explicitly");
+
+        let package = package();
+        let mut meter = Meter::new(ScalarLimits::default());
+        let frame = EntryFrame::new(&mut meter, &[], package.checker_record(), None, 0, 16);
+        assert_field_type(&frame.failed);
+        assert_field_type(&frame.arguments);
+        assert_field_type(&frame.result);
+        assert_field_type(&frame.state);
+        assert_field_type(&frame.ops);
+        assert_field_type(&frame.halt);
+        assert_field_type(&frame.exit_frame_depth);
+    }
 
     fn package() -> fsl_package::CheckedPackage {
         let context = fsl_cst::ParserContext::new();

@@ -86,6 +86,9 @@ pub struct PreparedJit<'p> {
     compiled_clauses: BTreeMap<QualifiedName, Compiled>,
     ops: Vec<Op>,
     unsupported: Vec<(EntrySelection, UnsupportedEntry)>,
+    /// Cranelift relocation records retained for integration tests only.
+    #[cfg(feature = "test-support")]
+    relocations_for_test: crate::exec::RelocationsForTest,
     // Declared last: it is dropped last, after nothing can call an entry.
     _machine: Option<Machine>,
 }
@@ -152,6 +155,8 @@ fn refused_prepared<'p>(
         compiled_clauses: BTreeMap::new(),
         ops: Vec::new(),
         unsupported: entries.iter().map(executable_memory_refusal).collect(),
+        #[cfg(feature = "test-support")]
+        relocations_for_test: crate::exec::take_relocations_for_test(),
         _machine: None,
     }
 }
@@ -166,6 +171,8 @@ impl Jit {
         cancel: &Cancel,
         executable_memory_permitted: impl FnOnce() -> bool,
     ) -> Result<PreparedJit<'p>, PrepareFailure> {
+        #[cfg(feature = "test-support")]
+        crate::exec::clear_relocations_for_test();
         if let Some(cause) = cancel.cause() {
             return Err(PrepareFailure::Cancelled(cause));
         }
@@ -341,6 +348,8 @@ impl Jit {
             compiled_clauses,
             ops,
             unsupported,
+            #[cfg(feature = "test-support")]
+            relocations_for_test: crate::exec::take_relocations_for_test(),
             _machine: Some(machine),
         })
     }
@@ -538,6 +547,14 @@ impl PreparedEntries for PreparedJit<'_> {
 }
 
 impl<'p> PreparedJit<'p> {
+    /// Relocations captured from this prepared value's generated blocks.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    #[must_use]
+    pub fn relocations_for_test(&self) -> &crate::RelocationsForTest {
+        &self.relocations_for_test
+    }
+
     /// The callable entry of the translated function `name`, borrowed from
     /// this value: the code it enters is freed when the value drops.
     #[must_use]

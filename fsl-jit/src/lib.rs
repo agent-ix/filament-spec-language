@@ -29,4 +29,11 @@ pub use coverage::coverage;
 pub use prepared::{CallableEntry, Jit, PreparedJit};
 
 #[cfg(feature = "test-support")]
+#[doc(hidden)]
+pub use exec::{
+    begin_relocation_run_for_test, finish_relocation_run_for_test, GeneratedBlockForTest,
+    RelocationForTest, RelocationRunForTest, RelocationsForTest,
+};
+
+#[cfg(feature = "test-support")]
 pub use kernel::take_integer_arithmetic_calls_for_test;

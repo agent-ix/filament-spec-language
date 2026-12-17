@@ -10,7 +10,7 @@ use filament_eval::{
     CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, UnsupportedCause,
 };
 use filament_exact::{
-    planned_equality, Cancel, Decimal, Integer, Meter, Outcome, ScalarLimits, Value,
+    planned_equality, Cancel, Decimal, Integer, LimitKind, Meter, Outcome, ScalarLimits, Value,
 };
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::checking::CheckMode;
@@ -419,7 +419,28 @@ pub fn run_parity(
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
     let interpreter = Interpreter;
-    run_with_reference(&interpreter, backends, inputs, limits, cancel, None)
+    run_with_reference(&interpreter, backends, inputs, limits, cancel, None, None)
+}
+
+/// Test-support parity run that draws a deterministic work bound for every
+/// generated call from the run's seed and the interpreter's measured spend.
+#[cfg(feature = "test-support")]
+pub fn run_parity_with_seeded_work_budgets(
+    backends: &[BackendEntry<'_>],
+    inputs: &ParityInputs,
+    limits: &ParityLimits,
+    cancel: &Cancel,
+) -> Result<ParityReport, ParityRefusal> {
+    let interpreter = Interpreter;
+    run_with_reference(
+        &interpreter,
+        backends,
+        inputs,
+        limits,
+        cancel,
+        None,
+        Some(inputs.seed),
+    )
 }
 
 /// Test-only parity entry point that substitutes the reference evaluator.
@@ -431,7 +452,7 @@ pub fn run_parity_with_reference(
     limits: &ParityLimits,
     cancel: &Cancel,
 ) -> Result<ParityReport, ParityRefusal> {
-    run_with_reference(reference, backends, inputs, limits, cancel, None)
+    run_with_reference(reference, backends, inputs, limits, cancel, None, None)
 }
 
 #[implements("FR-563-AC-21")]
@@ -449,6 +470,7 @@ pub(crate) fn run_selected(
         limits,
         cancel,
         Some(selection),
+        None,
     )
 }
 
@@ -462,7 +484,15 @@ pub(crate) fn run_selected_with_reference(
     cancel: &Cancel,
     selection: &crate::qualification::ResolvedSelection,
 ) -> Result<ParityReport, ParityRefusal> {
-    run_with_reference(reference, backends, inputs, limits, cancel, Some(selection))
+    run_with_reference(
+        reference,
+        backends,
+        inputs,
+        limits,
+        cancel,
+        Some(selection),
+        None,
+    )
 }
 
 struct ParityFunction {
@@ -509,6 +539,37 @@ impl ParityUnit {
             source_files: self.source_files.clone(),
         }
     }
+
+    fn generated_index(&self) -> Option<u64> {
+        let path = &self.source_files.first()?.path;
+        path.strip_prefix("generated-")?
+            .strip_suffix(".native")?
+            .parse()
+            .ok()
+    }
+}
+
+/// Deterministic per-call draw stream, isolated by generated unit so each
+/// backend compares the same calls under the same bounds.
+struct WorkBudgetDraw {
+    generator: ProgramGenerator,
+}
+
+impl WorkBudgetDraw {
+    fn new(seed: u64, unit_index: u64) -> Self {
+        Self {
+            generator: ProgramGenerator::new(seed ^ unit_index.wrapping_mul(0x9e37_79b9_7f4a_7c15)),
+        }
+    }
+
+    fn draw(&mut self, measured_spend: u64) -> u64 {
+        let value = self.generator.next();
+        if measured_spend == u64::MAX {
+            value
+        } else {
+            value % measured_spend.saturating_add(1)
+        }
+    }
 }
 
 struct CompiledSources {
@@ -526,6 +587,7 @@ fn run_with_reference(
     limits: &ParityLimits,
     cancel: &Cancel,
     selection: Option<&crate::qualification::ResolvedSelection>,
+    work_budget_seed: Option<u64>,
 ) -> Result<ParityReport, ParityRefusal> {
     if backends.is_empty() {
         return Err(ParityRefusal::EmptyScope);
@@ -607,6 +669,7 @@ fn run_with_reference(
             limits,
             cancel,
             &mut reports,
+            work_budget_seed,
         )?;
     }
 
@@ -673,6 +736,7 @@ fn run_with_reference(
             limits,
             cancel,
             &mut reports,
+            work_budget_seed,
         )?;
         admitted = admitted.saturating_add(1);
     }
@@ -834,6 +898,7 @@ fn compare_unit(
     limits: &ParityLimits,
     cancel: &Cancel,
     reports: &mut [BackendReport],
+    work_budget_seed: Option<u64>,
 ) -> Result<(), ParityRefusal> {
     let package = unit.package.package();
     let selections = selected_entries(unit);
@@ -1014,6 +1079,7 @@ fn compare_unit(
             reference_faults: &reference_faults,
             call_limits: &call_limits,
             environment,
+            work_budget_seed,
         })?;
         for (clause_index, clause) in unit.clauses.iter().enumerate() {
             let Some(name) = QualifiedName::unqualified(&clause.name).ok() else {
@@ -1151,6 +1217,7 @@ struct FunctionComparison<'a> {
     reference_faults: &'a std::collections::BTreeMap<usize, (CallFailure, Vec<Value>)>,
     call_limits: &'a CallLimits,
     environment: &'a ObjectEnvironment,
+    work_budget_seed: Option<u64>,
 }
 
 #[implements(
@@ -1173,7 +1240,13 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
         reference_faults,
         call_limits,
         environment,
+        work_budget_seed,
     } = request;
+    let generated_index = unit.generated_index();
+    let mut work_budget_draw = match (work_budget_seed, generated_index) {
+        (Some(seed), Some(index)) => Some(WorkBudgetDraw::new(seed, index)),
+        _ => None,
+    };
     for (function_index, function) in unit.functions.iter().enumerate() {
         let Some(name) = QualifiedName::unqualified(&function.name).ok() else {
             continue;
@@ -1206,13 +1279,26 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
             if unsupported {
                 continue;
             }
+            let mut call_accounting = limits.accounting;
+            if let Some(draw) = &mut work_budget_draw {
+                let (_, measured_spend) = call_with_spend(
+                    reference_prepared,
+                    &name,
+                    arguments,
+                    environment,
+                    call_limits,
+                    UNMETERED,
+                    cancel,
+                );
+                call_accounting.work_units = draw.draw(measured_spend);
+            }
             let expected = call(
                 reference_prepared,
                 &name,
                 arguments,
                 environment,
                 call_limits,
-                limits.accounting,
+                call_accounting,
                 cancel,
             );
             if matches!(expected, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -1224,7 +1310,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 arguments,
                 environment,
                 call_limits,
-                limits.accounting,
+                call_accounting,
                 cancel,
             );
             if matches!(first, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -1236,7 +1322,7 @@ fn compare_functions(request: FunctionComparison<'_>) -> Result<(), ParityRefusa
                 arguments,
                 environment,
                 call_limits,
-                limits.accounting,
+                call_accounting,
                 cancel,
             );
             if matches!(second, Err(CallFailure::Cancelled(_))) || cancel.cause().is_some() {
@@ -1302,10 +1388,33 @@ fn call(
     accounting: ScalarLimits,
     cancel: &Cancel,
 ) -> Result<Evaluation, CallFailure> {
-    let mut run = SuppliedRun::new(SuppliedLimits::default(), cancel.clone())
-        .map_err(CallFailure::Supplied)?;
+    call_with_spend(
+        prepared,
+        entry,
+        arguments,
+        environment,
+        limits,
+        accounting,
+        cancel,
+    )
+    .0
+}
+
+fn call_with_spend(
+    prepared: &dyn PreparedEntries,
+    entry: &QualifiedName,
+    arguments: &[Value],
+    environment: &ObjectEnvironment,
+    limits: &CallLimits,
+    accounting: ScalarLimits,
+    cancel: &Cancel,
+) -> (Result<Evaluation, CallFailure>, u64) {
+    let mut run = match SuppliedRun::new(SuppliedLimits::default(), cancel.clone()) {
+        Ok(run) => run,
+        Err(error) => return (Err(CallFailure::Supplied(error)), 0),
+    };
     let mut meter = filament_exact::Meter::new(accounting).with_cancel(cancel.clone());
-    prepared.call(fsl_eval::execution::PreparedCall {
+    let result = prepared.call(fsl_eval::execution::PreparedCall {
         entry,
         arguments,
         environment,
@@ -1313,7 +1422,8 @@ fn call(
         meter: &mut meter,
         run: &mut run,
         cancel,
-    })
+    });
+    (result, meter.consumed(LimitKind::WorkUnits))
 }
 
 fn evaluate_clause(

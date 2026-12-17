@@ -106,6 +106,34 @@ fn the_published_coverage_lists_the_value_floor() {
     }
 }
 
+/// A checked form outside the translator is listed by the shared coverage
+/// classifier; preparing it does not prevent other selected entries from
+/// compiling.
+#[trace("TC-1381")]
+#[test]
+fn an_unlisted_case_form_is_reported_without_running_generated_code() {
+    let package = package_of(
+        "union Shape { Empty, Number(Integer), }\n\
+         function area using v(): Integer pure { case Shape::Number(3) { Shape::Number(n): n; Shape::Empty: 0; } }\n\
+         function seven using v(): Integer pure { 7 }\n",
+    );
+    let prepared = prepare(&package, &["area", "seven"]);
+    assert_eq!(unsupported_names(&prepared), vec!["area".to_owned()]);
+    let (_, unsupported) = &prepared.unsupported()[0];
+    assert!(matches!(
+        &unsupported.cause,
+        UnsupportedCause::Untranslatable {
+            construct: UntranslatableConstruct::ExpressionForm(form),
+            ..
+        } if form == "case"
+    ));
+    assert!(matches!(
+        jitted_call(&prepared, "area", &[]),
+        Err(CallFailure::Unsupported(_))
+    ));
+    assert!(jitted_call(&prepared, "seven", &[]).is_ok());
+}
+
 #[trace("TC-1380", "FR-295-AC-1", "FR-560-AC-2")]
 #[test]
 fn covered_floor_values_and_the_rational_example_use_exact_value_handles() {

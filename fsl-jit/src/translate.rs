@@ -521,6 +521,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         ops: &'a mut Vec<Op>,
         meter: &'a mut PrepareMeter<'m>,
     ) -> Self {
+        #[cfg(feature = "test-support")]
+        crate::exec::set_kernel_shim_for_test(shim.id());
         Self {
             module,
             shim: shim.id(),
@@ -585,6 +587,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-identity-continuation"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         module.clear_context(&mut context);
         self.identity_continuation = Some(id);
         Ok(id)
@@ -647,6 +651,11 @@ impl<'a, 'm> Compiler<'a, 'm> {
         let frontend = self.module.target_config();
         let mut context = self.module.make_context();
         let recorded = Signature::of(&signature, pointer);
+        #[cfg(feature = "test-support")]
+        crate::exec::record_entry_signatures_for_test(
+            1,
+            usize::from(!recorded.is_entry_signature()),
+        );
         context.func.signature = signature;
         let mut builder_context = FunctionBuilderContext::new();
         {
@@ -682,6 +691,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         self.module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-entry"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         self.module.clear_context(&mut context);
         Ok(Translated {
             id,
@@ -1087,6 +1098,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-function"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         module.clear_context(&mut context);
         Ok(())
     }
@@ -1244,6 +1257,8 @@ impl<'a, 'm> Compiler<'a, 'm> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-function"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = match context.compiled_code() {
             Some(code) => {
                 u64::try_from(code.code_buffer().len()).map_err(|_| fault("jit-code-size"))?
@@ -1831,6 +1846,8 @@ impl Emitter<'_, '_, '_> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-evaluation-continuation"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = context
             .compiled_code()
             .map(|code| code.code_buffer().len())
@@ -1954,6 +1971,8 @@ impl Emitter<'_, '_, '_> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-continuation-cleanup"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = context
             .compiled_code()
             .map(|code| code.code_buffer().len())
@@ -2118,6 +2137,8 @@ impl Emitter<'_, '_, '_> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-iteration-step-continuation"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = context
             .compiled_code()
             .map(|code| code.code_buffer().len())
@@ -2366,6 +2387,8 @@ impl Emitter<'_, '_, '_> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-iteration-driver"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = context
             .compiled_code()
             .map(|code| code.code_buffer().len())
@@ -3168,6 +3191,8 @@ impl Emitter<'_, '_, '_> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-recursive-pair-continuation"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = context
             .compiled_code()
             .map(|code| code.code_buffer().len())
@@ -3319,6 +3344,8 @@ impl Emitter<'_, '_, '_> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-arithmetic-continuation"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = context
             .compiled_code()
             .map(|code| code.code_buffer().len())
@@ -3609,6 +3636,8 @@ impl Emitter<'_, '_, '_> {
         module
             .define_function(id, &mut context)
             .map_err(|_| fault("jit-define-arithmetic-continuation"))?;
+        #[cfg(feature = "test-support")]
+        crate::exec::record_relocations_for_test(id, &context);
         let code_bytes = context
             .compiled_code()
             .map(|code| code.code_buffer().len())
