@@ -439,6 +439,12 @@ pub(crate) fn check_forms(
                     })?;
             }
         }
+        if plan.is_none() && !synthesis_domain_converts(scope.types(), &domain, &grammar) {
+            return Err(vec![SemanticCheckRefusal::ill_typed(
+                &location,
+                IllTypedCause::TypeMismatch,
+            )]);
+        }
         let candidate_type = match &plan {
             Some((plan, _)) => ValueType::Composite(plan.shape().plan().clone()),
             None => domain.clone(),
@@ -496,6 +502,16 @@ pub(crate) fn check_forms(
         });
     }
     Ok((checked, nodes_used))
+}
+
+/// Whether every candidate of the declared domain also fits the grammar type.
+#[implements("FSpec-FR-194-AC-9")]
+pub fn synthesis_domain_converts(
+    types: &TypeEnvironment,
+    domain: &ValueType,
+    grammar: &ValueType,
+) -> bool {
+    super::refinement::conforms(types, domain, grammar)
 }
 
 /// Resolve source random declarations to operation parameter positions before

@@ -83,7 +83,7 @@ fn compile(directory: &Path, unit: &str) {
     compile_named(directory, unit, "package-run-unit");
 }
 
-fn compile_named(directory: &Path, unit: &str, package_name: &str) {
+pub(super) fn compile_named(directory: &Path, unit: &str, package_name: &str) {
     std::fs::write(directory.join("unit.native"), unit).unwrap();
     let request = json!({"models": [], "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
@@ -139,7 +139,7 @@ fn compile_temporal_package(directory: &Path) -> Value {
 
 /// Runs `request` as a `native-run/1` request in `directory`: the exit code
 /// and the result or refusal document.
-fn run(directory: &Path, request: Value) -> (u8, Value) {
+pub(super) fn run(directory: &Path, request: Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(
         &path,
@@ -267,7 +267,7 @@ fn assert_read_storage_bound_results(
     expect_admitted(exit, &value);
 }
 
-fn names(value: &Value, text: &str) {
+pub(super) fn names(value: &Value, text: &str) {
     assert!(value.to_string().contains(text), "names {text}: {value}");
 }
 

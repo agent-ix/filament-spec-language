@@ -44,6 +44,9 @@ use combinations_impl::combinations;
 use combinations_impl::small_binomial;
 
 mod exact_rank;
+mod synthesis;
+mod synthesis_text;
+pub use synthesis::{finite_record_domain, FiniteRecordDomain};
 mod tester_quantity;
 pub(super) use tester_quantity::{finite_tester_domain, supports_carried_quantity};
 #[cfg(test)]
