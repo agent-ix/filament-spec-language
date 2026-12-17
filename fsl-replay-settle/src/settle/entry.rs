@@ -2616,7 +2616,6 @@ mod linked_evaluation_stopped_tests {
         assert_eq!(refusal.cause.code(), "invalid_result");
         assert_eq!(refusal.cause.as_str(), "unknown-cause");
         let mut process_result = result(&vectors, "linked-kani-evaluation-accounting-stop");
-        process_result["backend"] = json!("external");
         let process_refusal = fsl_replay_certificate_check::proof_result::plugin_read::read_plugin_inconclusive_cause(&process_result["cause"])
         .expect_err("the process-provider cause reader stays closed");
         assert!(matches!(
