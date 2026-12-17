@@ -8,6 +8,7 @@
 //! four values.
 
 mod false_claim;
+mod implementation;
 
 use std::num::NonZeroU64;
 

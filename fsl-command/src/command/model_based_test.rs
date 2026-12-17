@@ -415,6 +415,7 @@ fn contract_counterexample_record(
                 .collect(),
             result: contract.result.clone(),
             post_state: contract.post_state.clone(),
+            concrete: None,
             abstract_arguments: None,
         }],
     }))

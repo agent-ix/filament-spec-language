@@ -10,7 +10,7 @@
 //! or relationship the state does not list is written empty, never left out.
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{EffectiveId, ObjectReference};
+use filament_exact::{EffectiveId, ObjectReference, Value, ValueType};
 use fsl_foundation::ident::PopulationName;
 use fsl_semantics::model::state::{ModelState, StateModelMembers, StateObject};
 use ix_trace_rs::implements;
@@ -627,11 +627,24 @@ impl<'a> ModelSystem<'a> {
                 if identity != parameter {
                     return None;
                 }
-                let mut value = (*value).clone();
-                unspell_references(&mut value).ok()?;
-                self.restore_typed_value(&value, value_type).ok()
+                self.contract_value_of(value, value_type).ok()
             })
             .collect()
+    }
+
+    /// Restore one FR-485 image value at its checked declaration type.
+    ///
+    /// # Errors
+    /// The existing model typed-value reader's refusal or resource stop.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_value_of(
+        &self,
+        value: &Json,
+        expected: &ValueType,
+    ) -> Result<Value, ModelRestoreError> {
+        let mut value = value.clone();
+        unspell_references(&mut value).map_err(|_| malformed_contract_state())?;
+        self.restore_typed_value(&value, expected)
     }
 
     /// FSpec FR-485 "Replay": the model state the members of `read` hold,
@@ -652,6 +665,21 @@ impl<'a> ModelSystem<'a> {
         &self,
         read: &ReadStateRecord,
         context: &DeclarationKey,
+    ) -> Result<ModelState, ModelRestoreError> {
+        self.contract_state_of_record_with(read, context, |_| {})
+    }
+
+    /// Restore a record with the strict reader, reporting the declared field
+    /// name if a field value is refused.
+    ///
+    /// # Errors
+    /// As with contract_state_of_record.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_state_of_record_with(
+        &self,
+        read: &ReadStateRecord,
+        context: &DeclarationKey,
+        mut refused_field: impl FnMut(&str),
     ) -> Result<ModelState, ModelRestoreError> {
         use filament_semantic_value::relationship_extent::{
             RelationshipExtent, RelationshipInstance, RelationshipPositions,
@@ -706,12 +734,10 @@ impl<'a> ModelSystem<'a> {
                     if value.is_null() && field.optional {
                         continue;
                     }
-                    let mut value = value.clone();
-                    unspell_references(&mut value).map_err(|_| malformed_contract_state())?;
-                    fields.insert(
-                        field.key.clone(),
-                        self.restore_typed_value(&value, &field.value_type)?,
-                    );
+                    let value = self
+                        .contract_value_of(value, &field.value_type)
+                        .inspect_err(|_| refused_field(&field.name))?;
+                    fields.insert(field.key.clone(), value);
                 }
                 let held = Arc::new(StateObject {
                     type_identity: object_type,

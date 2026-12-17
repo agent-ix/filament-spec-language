@@ -92,8 +92,18 @@ impl ModelSystem<'_> {
         &self,
         observation: &'observation StateObservation,
     ) -> Option<&'observation fsl_semantics::model::object_environment::ObjectEnvironment> {
-        std::sync::Arc::ptr_eq(&self.shared_meter, &observation.1)
-            .then_some(observation.environment())
+        self.admitted_state_observation(observation)
+            .map(|observation| &observation.environment)
+    }
+
+    /// Lend the original typed observation to a checked state clause, only
+    /// when this system built it.
+    #[implements("FR-940-AC-61")]
+    pub fn admitted_state_observation<'observation>(
+        &self,
+        observation: &'observation StateObservation,
+    ) -> Option<&'observation fsl_semantics::model::observation::Observation> {
+        std::sync::Arc::ptr_eq(&self.shared_meter, &observation.1).then_some(&observation.0)
     }
 
     /// The identity of the one domain package this system is over; `None`

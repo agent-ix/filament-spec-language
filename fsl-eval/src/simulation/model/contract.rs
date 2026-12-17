@@ -555,6 +555,57 @@ impl<'a> ModelSystem<'a> {
         self.operation_cases_of(state, declaring, name, receiver, Some(bound), select)
     }
 
+    /// Check the effective precondition of a supplied, typed operation
+    /// invocation without constructing any candidate post-state.
+    ///
+    /// # Errors
+    /// The existing application evaluator's stop.
+    #[implements("FSpec-FR-485-AC-18")]
+    pub fn contract_entry_holds(
+        &self,
+        state: &ModelSimState,
+        operation: (&EffectiveId, &str),
+        context: &EffectiveId,
+        (receiver, arguments): (&ObjectReference, &[(String, Value)]),
+        cancel: &filament_exact::Cancel,
+    ) -> Result<bool, ExpansionStop> {
+        let operation = OperationRef {
+            declaring: operation.0.clone(),
+            name: operation.1,
+            receiver: context.clone(),
+        };
+        let mut walk = walk_of(self, state, None)?;
+        walk.cancel = Some(cancel.clone());
+        for row in &walk.rows {
+            if &row.reference != receiver {
+                continue;
+            }
+            let Some(application) = self.application_at(row, &operation) else {
+                continue;
+            };
+            let clauses = walk.selected(row, application, |_| true);
+            let ordinary = super::contracts::conjunction(
+                &walk,
+                &clauses.preconditions,
+                |info| Ok(frames::pre_observations(&walk, info, row, arguments)),
+            )?;
+            let population = walk.observation.environment.population_node(
+                &fsl_semantics::model::key::PopulationKey::from_declaration(&row.population),
+            );
+            let verdict = super::contracts::requires(
+                &walk,
+                &clauses.operation_preconditions,
+                row,
+                arguments,
+                population,
+                Default::default(),
+                ordinary,
+            )?;
+            return Ok(matches!(verdict, super::contracts::Conjunction::True));
+        }
+        Ok(false)
+    }
+
     fn operation_cases_of(
         &self,
         state: &ModelSimState,

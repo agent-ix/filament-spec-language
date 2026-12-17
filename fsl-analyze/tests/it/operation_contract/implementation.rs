@@ -1,0 +1,427 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+//! The Driver's actual before/after state, arguments and result.
+
+use super::*;
+fn implementation_document(
+    system: &ModelSystem<'_>,
+    request: &fsl_replay::contract_check::ContractReplayRequest<'_>,
+    obligation: ContractObligation,
+    pre: &fsl_eval::simulation::model::ModelSimState,
+    post: Option<&fsl_eval::simulation::model::ModelSimState>,
+) -> ContractCounterexampleDocument {
+    use fsl_eval::simulation::model::ContractExecutionSource;
+    use fsl_foundation::node_wire::WireNodeId;
+    use fsl_replay::contract_check::{
+        ConcreteContractExecutionDocument, ContractCounterexampleTag, ContractExecutionDocument,
+        DocumentLocus,
+    };
+    use serde_json::json;
+
+    let input = system.input();
+    let selected = input
+        .state_clauses
+        .iter()
+        .find(|clause| {
+            &clause.identity == request.claim.node() && &clause.claim == request.claim.origin()
+        })
+        .unwrap();
+    let (declaring, operation) = selected.operation.as_ref().unwrap();
+    let (anchor, bound) = input
+        .contract_operation(declaring, operation)
+        .unwrap()
+        .unwrap();
+    assert!(bound);
+    let context = system.declaration_key_of_type(&selected.context).unwrap();
+    let [receiver]: [_; 1] = system.objects_of(pre).unwrap().try_into().unwrap();
+    let parts = system
+        .contract_execution(ContractExecutionSource {
+            context: &context,
+            receiver: Some(&receiver),
+            pre_state: pre.state(),
+            post_state: post.map(|state| state.state()),
+            arguments: Vec::new(),
+            result: None,
+            abstract_arguments: None,
+            reads: &[],
+        })
+        .unwrap();
+
+    ContractCounterexampleDocument {
+        kind: ContractCounterexampleTag::ContractCounterexample,
+        obligation,
+        violated: DocumentLocus::new(request.claim.node(), request.claim.origin()),
+        bound: true,
+        executions: vec![ContractExecutionDocument {
+            operation: Some(WireNodeId(anchor)),
+            context_object: parts.context_object,
+            pre_state: parts.pre_state,
+            arguments: parts
+                .arguments
+                .into_iter()
+                .map(
+                    |(parameter, value)| fsl_replay::contract_check::DocumentArgument {
+                        parameter,
+                        value,
+                    },
+                )
+                .collect(),
+            result: parts.result,
+            post_state: parts.post_state,
+            concrete: Some(Box::new(ConcreteContractExecutionDocument {
+                receiver: Some(json!({"type":"integer","value":version(pre.state()).to_string()})),
+                pre_state: json!({"type":"integer","value":version(pre.state()).to_string()}),
+                arguments: Vec::new(),
+                result: None,
+                post_state: post.map(
+                    |state| json!({"type":"integer","value":version(state.state()).to_string()}),
+                ),
+            })),
+            abstract_arguments: None,
+        }],
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-13", "FSpec-FR-485-AC-18")]
+fn implementation_replay_reads_the_actual_post_state_on_both_routes() {
+    use fsl_replay::contract_check::{
+        read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
+    };
+
+    let world = bound_world(&relation(true));
+    let selected = clause(&world, "Advance");
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let states: Vec<_> = system
+        .declared_states()
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+        .collect();
+    let state = |value| {
+        states
+            .iter()
+            .find(|state| version(state.state()) == value)
+            .unwrap()
+    };
+    let request = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &selected,
+    );
+    let violating = implementation_document(
+        &system,
+        &request,
+        ContractObligation::Postcondition,
+        state(0),
+        Some(state(2)),
+    );
+    let holding = implementation_document(
+        &system,
+        &request,
+        ContractObligation::Postcondition,
+        state(0),
+        Some(state(1)),
+    );
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
+    let limits = fsl_package::V2ReadLimits::fixture();
+    let admitted = fsl_package::admit_checked_package(
+        emission.package().bytes(),
+        &world.documents.packages,
+        limits,
+    )
+    .unwrap();
+    let mut preparation = limits.native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut preparation).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut preparation).unwrap();
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut preparation,
+        )
+        .unwrap();
+    let owner = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        &world.documents.packages,
+        Default::default(),
+    )
+    .unwrap();
+    for package in [
+        request.subject.package,
+        fsl_replay::SubjectPackage::Package(&owner),
+    ] {
+        let mut request = replay_request(&request.subject, &selected);
+        request.subject.package = package;
+        let read = |document: &ContractCounterexampleDocument| {
+            read_implementation_contract(
+                &request,
+                DriverContractReplay::from_authenticated_execution(document.clone()),
+                &Cancel::new(),
+            )
+        };
+        // The actual post-state 2 is not a successor of the model at 0.
+        let wire = serde_json::to_vec(&violating).unwrap();
+        let decoded: ContractCounterexampleDocument = serde_json::from_slice(&wire).unwrap();
+        assert!(matches!(
+            fsl_replay::contract_check::read_contract_counterexample_document(&request, &decoded),
+            Ok(ReadDocument::ReplayRefused)
+        ));
+        let ReadDocument::Reproduced(found) = read(&decoded).expect("driver execution admits")
+        else {
+            panic!("the supplied post-state violates Advance")
+        };
+        assert_eq!(found.implementation_document(), Some(&decoded));
+        let evidence = found.counterexample();
+        assert!(evidence.bound);
+        assert_eq!(evidence.obligation, ContractObligation::Postcondition);
+        assert_eq!(
+            version(evidence.executions[0].post_state.as_ref().unwrap()),
+            2
+        );
+        assert!(matches!(
+            read(&holding).unwrap().inconclusive_cause(),
+            Some(InconclusiveCause::ReplayParity(_))
+        ));
+
+        let mut bad = violating.clone();
+        let execution = &mut bad.executions[0];
+        let field = serde_json::json!({"type":"boolean","value":false});
+        let post = execution.post_state.as_mut().unwrap();
+        post["fields"][0]["value"] = field.clone();
+        post["fields"][1]["value"]["entries"][0]["value"]["fields"][0]["value"] = field;
+        assert!(
+            matches!(read(&bad), Err(ImplementationContractRefusal::Member(name)) if name == "versionNumber")
+        );
+        bad = violating.clone();
+        bad.executions[0].result = Some(serde_json::json!({"type":"boolean","value":false}));
+        assert!(
+            matches!(read(&bad), Err(ImplementationContractRefusal::Member(name)) if name == "result")
+        );
+        bad = violating.clone();
+        bad.executions[0].concrete = None;
+        assert!(
+            matches!(read(&bad), Err(ImplementationContractRefusal::Member(name)) if name == "concrete")
+        );
+        bad = violating.clone();
+        bad.executions[0].operation = None;
+        assert!(
+            matches!(read(&bad), Err(ImplementationContractRefusal::Member(name)) if name == "operation")
+        );
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18")]
+fn implementation_replay_a_defined_false_precondition_is_not_a_violation() {
+    use fsl_replay::contract_check::{read_implementation_contract, DriverContractReplay};
+    let rule =
+        "pre Nonzero using v on Config::ConfigVersion::attemptUpdate { self.versionNumber > 0 }\n";
+    let world = bound_world(&format!("{rule}{}", relation(true)));
+    let selected = clause(&world, "Nonzero");
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let request = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &selected,
+    );
+    let pre = system.initial_states().unwrap();
+    let doc = implementation_document(
+        &system,
+        &request,
+        ContractObligation::Definedness,
+        &pre[0],
+        None,
+    );
+    let read = read_implementation_contract(
+        &request,
+        DriverContractReplay::from_authenticated_execution(doc),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert!(matches!(
+        read.inconclusive_cause(),
+        Some(InconclusiveCause::ReplayParity(_))
+    ));
+}
+
+#[test]
+#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18")]
+fn implementation_replay_refutes_undefinedness_at_the_selected_observation() {
+    use fsl_replay::contract_check::{read_implementation_contract, DriverContractReplay};
+    let binder = "using v on Config::ConfigVersion::attemptUpdate";
+    let body = format!(
+        "function quotient using v(divisor: Integer): Integer pure {{ 2 div divisor }}\n\
+         pre PreRatio {binder} {{ quotient(2 - self.versionNumber) >= 0 }}\n\
+         post PostRatio {binder} {{ quotient(2 - self.versionNumber) >= 0 }}\n{}",
+        relation(true),
+    );
+    let world = World::kernel(
+        config_version(),
+        &body,
+        &[
+            &[("a", &[("versionNumber", 0)])],
+            &[("a", &[("versionNumber", 2)])],
+        ],
+    );
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let original = fsl_replay::checked_subject(&subject, Vec::new()).unwrap();
+    let states = system.initial_states().unwrap();
+    let zero = states
+        .iter()
+        .find(|state| version(state.state()) == 0)
+        .unwrap();
+    let two = states
+        .iter()
+        .find(|state| version(state.state()) == 2)
+        .unwrap();
+    for (name, obligation, pre, post) in [
+        ("PreRatio", ContractObligation::Definedness, two, None),
+        (
+            "PostRatio",
+            ContractObligation::Postcondition,
+            zero,
+            Some(two),
+        ),
+    ] {
+        let request = replay_request(&original, &clause(&world, name));
+        let document = implementation_document(&system, &request, obligation, pre, post);
+        let replay = DriverContractReplay::from_authenticated_execution(document);
+        let read = read_implementation_contract(&request, replay, &Cancel::new()).unwrap();
+        let ReadDocument::Reproduced(found) = read else {
+            panic!("undefined {name} must refute")
+        };
+        assert_eq!(found.counterexample().obligation, obligation);
+        assert!(found.counterexample().undefined.is_some());
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-485-AC-10", "FSpec-FR-485-AC-18")]
+fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
+    use fsl_replay::contract_check::{
+        read_implementation_contract, DocumentArgument, DriverContractReplay,
+        ImplementationContractRefusal,
+    };
+    use serde_json::{json, Value as Json};
+
+    let model = config_version();
+    let mut domain: Json = serde_json::from_slice(&model.document()).unwrap();
+    let operation = &mut domain["types"]
+        .as_array_mut()
+        .unwrap()
+        .iter_mut()
+        .find(|ty| ty["identity"] == "ix://test/config/ConfigVersion")
+        .unwrap()["operations"][0];
+    let identity = "ix://test/config/ConfigVersion/attemptUpdate/delta";
+    let one = json!({"lower":1,"upper":1,"ordered":false,"unique":true});
+    operation["params"] = json!([{
+        "identity": identity, "name":"delta", "typeRef":"ix://filament/native/Integer",
+        "presence":"required", "nullable":false, "defaultKind":"none",
+        "multiplicity": one,
+        "origin":{"generated":{"generatorIdentity":identity,"generatorVersion":"1.0.0","inputIdentities":[identity]}}
+    }]);
+    operation["returns"] = json!({
+        "typeRef":"ix://filament/native/Boolean", "nullable":false, "multiplicity":one,
+    });
+    let operation = "using v on Config::ConfigVersion::attemptUpdate";
+    let binding = relation(true).replace(
+        "receiver \"self\" ()",
+        "receiver \"self\" (delta to \"delta\")",
+    );
+    let body = format!(
+        "pre Nonnegative {operation} {{ delta >= 0 }}\n\
+         post Actual {operation} {{ self.versionNumber = pre(self.versionNumber) + delta and result }}\n{binding}",
+    );
+    let world = World::from_model_document(
+        model,
+        serde_json::to_vec(&domain).unwrap(),
+        "profile m = \"filament.model.complete/v1\";\n",
+        &body,
+        &[
+            &[("a", &[("versionNumber", 0)])],
+            &[("a", &[("versionNumber", 2)])],
+        ],
+        filament_semantic_value::checking::CheckMode::Linked,
+    );
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let claim = clause(&world, "Actual");
+    let request = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &claim,
+    );
+    let states = system.initial_states().unwrap();
+    let zero = states
+        .iter()
+        .find(|state| version(state.state()) == 0)
+        .unwrap();
+    let two = states
+        .iter()
+        .find(|state| version(state.state()) == 2)
+        .unwrap();
+    let mut document = implementation_document(
+        &system,
+        &request,
+        ContractObligation::Postcondition,
+        zero,
+        Some(two),
+    );
+    let input = system.input();
+    let selected = input
+        .state_clauses
+        .iter()
+        .find(|item| item.identity == *claim.node())
+        .unwrap();
+    let (declaring, name) = selected.operation.as_ref().unwrap();
+    let parameters = system
+        .operation_parameter_identities(declaring, name)
+        .unwrap();
+    let mut supply = |argument: Json, result: Json| {
+        let execution = &mut document.executions[0];
+        execution.arguments = vec![DocumentArgument {
+            parameter: parameters[0].clone(),
+            value: argument,
+        }];
+        execution.result = Some(result);
+        let concrete = execution.concrete.as_mut().unwrap();
+        concrete.arguments.clone_from(&execution.arguments);
+        concrete.result.clone_from(&execution.result);
+        read_implementation_contract(
+            &request,
+            DriverContractReplay::from_authenticated_execution(document.clone()),
+            &Cancel::new(),
+        )
+    };
+    let number = |value: i32| json!({"type":"integer","value":value.to_string()});
+    let boolean = |value| json!({"type":"boolean","value":value});
+    assert!(matches!(
+        supply(number(2), boolean(true)).unwrap(),
+        ReadDocument::NotReproduced(_)
+    ));
+    assert!(matches!(
+        supply(number(2), boolean(false)).unwrap(),
+        ReadDocument::Reproduced(_)
+    ));
+    assert!(matches!(
+        supply(number(1), boolean(true)).unwrap(),
+        ReadDocument::Reproduced(_)
+    ));
+    // A real run outside the checked entry premise cannot refute the rule.
+    assert!(matches!(
+        supply(number(-1), boolean(false)).unwrap(),
+        ReadDocument::NotReproduced(_)
+    ));
+    assert!(
+        matches!(supply(boolean(true), boolean(true)), Err(ImplementationContractRefusal::Member(name)) if name == "delta")
+    );
+    assert!(
+        matches!(supply(number(2), number(0)), Err(ImplementationContractRefusal::Member(name)) if name == "result")
+    );
+}
