@@ -84,12 +84,15 @@ fn recursive_results_of_each_supported_kind_match_the_interpreter() {
         "record_result",
         "sequence_result",
     ];
-    let prepared = prepare(&package, &selected);
-    assert!(unsupported_names(&prepared).is_empty());
-
-    for depth in [0, 3, 9] {
-        let arguments = [int(depth)];
-        for function in selected {
+    for function in selected {
+        eprintln!("preparing {function}");
+        let prepared = prepare(&package, &[function]);
+        assert!(
+            unsupported_names(&prepared).is_empty(),
+            "{function} is supported"
+        );
+        for depth in [0, 3, 9] {
+            let arguments = [int(depth)];
             let expected = interpreted(&package, function, &arguments, UNLIMITED);
             let actual = jitted(&prepared, function, &arguments, UNLIMITED);
             assert_eq!(actual.result, expected.result, "{function}({depth})");
