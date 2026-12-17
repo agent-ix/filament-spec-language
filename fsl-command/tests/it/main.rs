@@ -24,6 +24,7 @@ mod examples;
 mod export_selection;
 mod extension_input_locus;
 mod extraction_request_refusals;
+mod finite_record_synthesis;
 mod fr311_s3_forms;
 mod generate_public;
 mod inspect_handoff_locus;

@@ -41,6 +41,7 @@ mod finite_replay;
 pub mod finite_replay_probe;
 pub use finite_replay::FiniteReplayAdmissionError;
 mod domain;
+pub use domain::finite_record_values;
 #[cfg(test)]
 mod environment_owner_tests;
 #[cfg(test)]

@@ -61,6 +61,7 @@ pub(super) struct ReferenceDomains<'a> {
     clocks: &'a [ClockPlaceReference],
     populations: Option<&'a [NodeKey]>,
     clock_populations: Option<&'a [NodeKey]>,
+    state_references: bool,
     tester_quantities: bool,
     fund: Option<&'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>>,
     stopped: RefCell<Option<ModelKeyExpansionError>>,
@@ -74,6 +75,7 @@ impl<'a> ReferenceDomains<'a> {
             clocks,
             populations: None,
             clock_populations: None,
+            state_references: true,
             tester_quantities: false,
             fund: None,
             stopped: RefCell::new(None),
@@ -94,6 +96,7 @@ impl<'a> ReferenceDomains<'a> {
             clocks,
             populations: Some(populations),
             clock_populations: Some(clock_populations),
+            state_references: true,
             tester_quantities: false,
             fund: Some(fund),
             stopped: RefCell::new(None),
@@ -1393,6 +1396,11 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                 kids.try_push(Want::Space(value_type))
                     .map_err(|_| NoDomain)?;
                 Ok(Entered::Open(Building::Space))
+            }
+            ValueType::Reference(_) | ValueType::ClockReference
+                if !self.references.state_references =>
+            {
+                Err(NoDomain)
             }
             ValueType::Reference(target) => {
                 if self.references.is_clock_type(target).ok_or(NoDomain)? {
@@ -2821,6 +2829,40 @@ pub(crate) fn enumerable_in(value_type: &ValueType, types: &TypeEnvironment) -> 
     }
 }
 
+/// Iterate the supported values of a finite record in declaration order.
+/// `declared` supplies the field names for records whose slots use key order.
+/// Returns `None` for a non-record type or a record with unsupported fields.
+#[implements("FSpec-FR-194-AC-4")]
+pub fn finite_record_values(
+    value_type: &ValueType,
+    types: &TypeEnvironment,
+    declared: &BTreeMap<NodeKey, Vec<String>>,
+) -> Option<impl Iterator<Item = Value>> {
+    let ValueType::Composite(key) = value_type else {
+        return None;
+    };
+    if !matches!(types.composite(key.clone())?.shape(), CompositeShape::Record(_)) {
+        return None;
+    }
+    let references = ReferenceDomains {
+        state_references: false,
+        ..ReferenceDomains::plain(&[], &[])
+    };
+    let domain = Domain::of_references(
+        value_type,
+        &references,
+        types,
+        &record_orders(types, declared),
+    )?;
+    let mut cache = TextCache::default();
+    let mut index = 0;
+    Some(std::iter::from_fn(move || {
+        let value = domain.nth_with_cache(index, &mut cache)?;
+        index = index.checked_add(1)?;
+        Some(value)
+    }))
+}
+
 /// The child-index paths (the classifier's: record field, tuple position,
 /// flattened union payload position, each from 0) of the leaves of
 /// `value_type` this module cannot enumerate; the type's own path when no
@@ -3184,6 +3226,7 @@ impl Domain {
                 clocks: references.clocks,
                 populations: references.populations,
                 clock_populations: references.clock_populations,
+                state_references: references.state_references,
                 tester_quantities: references.tester_quantities,
                 fund: references.fund,
                 stopped: RefCell::new(None),
