@@ -38,7 +38,7 @@ pub use fsl_replay::outcome::{
 };
 
 /// One native-generate request item after FSL has admitted its shape.
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct GenerateRequestItem {
     /// The requested claim name.
     pub claim: String,
@@ -2671,7 +2671,6 @@ pub enum GenerateSelection {
 }
 
 /// Authenticated source identity for one selected generate item.
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
     contract: Option<fsl_replay::contract_check::ContractClaim>,
@@ -2827,7 +2826,6 @@ impl GenerateClaimContext {
 /// Typed facts the driver retains from the same admitted item selection.
 /// FSL owns the EntryValues projection and retains these facts without
 /// reconstructing a target from its occurrence.
-#[derive(Clone)]
 pub struct GeneratePreparedClaimFacts<'a> {
     /// Existing source/package contract selection for this item.
     pub contract: &'a fsl_replay::contract_check::ContractClaim,

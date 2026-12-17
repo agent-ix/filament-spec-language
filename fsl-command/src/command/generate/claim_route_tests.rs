@@ -1273,10 +1273,9 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
             bound_item: None,
             entry_values,
         };
+        let selected_occurrence = context.occurrence().clone();
         assert!(matches!(
-            context
-                .clone()
-                .with_prepared_facts(facts.clone(), row_index),
+            context.with_prepared_facts(facts, row_index),
             Err(GeneratePackageItemError::RouteContextUnavailable {
                 field: "bound FR-307 operation for linked proof",
                 ..
@@ -1284,14 +1283,28 @@ fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_ref
         ));
         let mismatched =
             GenerateClaimContext::from_occurrence(semantic_value::provenance::OccurrenceKey::new(
-                context.occurrence().node().clone(),
+                selected_occurrence.node().clone(),
                 filament_exact::Origin::new(
                     filament_exact::Role::new("claim"),
-                    context.occurrence().origin().ordinal() + 1,
+                    selected_occurrence.origin().ordinal() + 1,
                 ),
             ));
+        let mismatch_facts = GeneratePreparedClaimFacts {
+            contract: &contract,
+            bound_item: None,
+            entry_values: fsl_analyze::provider::contract_entry_values(
+                contract.claim(),
+                contract.subject(),
+                &model_input.input(),
+                package,
+                &graph,
+                &dependencies,
+                inputs.limits.read.work,
+            )
+            .expect("the canonical projection can be rebuilt from the same admitted view"),
+        };
         assert!(matches!(
-            mismatched.with_prepared_facts(facts, row_index),
+            mismatched.with_prepared_facts(mismatch_facts, row_index),
             Err(GeneratePackageItemError::RouteContextRefused {
                 field: "prepared contract identity",
                 ..
