@@ -3321,6 +3321,7 @@ fn entry_values_for_selection(
         }
         ProviderSelection::Composition(_, _)
         | ProviderSelection::Value(Err(_))
+        | ProviderSelection::Contract(Ok(_), _)
         | ProviderSelection::Contract(Err(_), _) => {}
     }
     Some(values)
