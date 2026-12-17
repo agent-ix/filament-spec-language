@@ -20,6 +20,7 @@
 
 use super::PackageTable;
 use filament_checked::model::operation::OperationKey;
+use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
@@ -61,6 +62,10 @@ pub struct RustField(String);
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RustParameter(String);
 
+/// A Rust identifier used by record, enum, and union members.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct RustIdentifier(String);
+
 macro_rules! lexical_key {
     ($($name:ident),*) => {$(
         impl $name {
@@ -76,7 +81,27 @@ macro_rules! lexical_key {
         }
     )*};
 }
-lexical_key!(RustPath, RustField, RustParameter);
+lexical_key!(RustPath, RustField, RustParameter, RustIdentifier);
+
+/// A Rust target for a member of a value view: ordinary variants and named
+/// fields are identifiers; tuple positions are Rust field indices.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum RustMemberName {
+    /// A named record field, enum case, or union variant.
+    Identifier(RustIdentifier),
+    /// A positional tuple field.
+    TupleField(RustField),
+}
+
+impl RustMemberName {
+    /// The spelling used in the Rust value type.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Identifier(name) => name.as_str(),
+            Self::TupleField(name) => name.as_str(),
+        }
+    }
+}
 
 /// A frame binding's receiver (FSpec FR-450 `rust-receiver`): the function's
 /// method receiver `self`, or one parameter that carries the context object.
@@ -121,14 +146,14 @@ pub struct ValueView {
     /// The selected FSL value type's node in the checked package.
     pub type_node: NodeKey,
     /// The complete FSL-member-to-Rust-member map, in FSL member order.
-    pub members: BTreeMap<Identifier, ValueViewMember>,
+    pub members: BTreeMap<String, ValueViewMember>,
 }
 
 /// One member and its recursively typed Rust correspondence.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ValueViewMember {
     /// Rust member name.
-    pub rust_name: RustField,
+    pub rust_name: RustMemberName,
     /// The nested member's meaning.
     pub view: Box<ValueView>,
 }
@@ -419,6 +444,10 @@ pub enum MalformedEntry {
     UnknownValueMember(Identifier),
     /// A recursive value view maps one member more than once.
     DuplicateValueMember(Identifier),
+    /// A tuple-position map repeats one positional name.
+    DuplicateTuplePosition(String),
+    /// A recursive value view names a tuple position the selected tuple does not declare.
+    UnknownTuplePosition(String),
     /// A result view was written for an operation whose result is unit.
     ResultViewForUnit,
 }
@@ -498,6 +527,21 @@ pub enum AbstractionRefusal {
         /// The span of the second field binding.
         second_span: Span,
     },
+    /// Two members in one recursive view target the same Rust member.
+    ConflictingValueMember {
+        /// The binding that owns the value view.
+        key: AbstractionKey,
+        /// The first FSL member mapped to the Rust spelling.
+        first: String,
+        /// The later FSL member mapped to the Rust spelling.
+        second: String,
+        /// The shared Rust member spelling.
+        rust_name: String,
+        /// The first mapping's source span, or the enclosing view when synthesized.
+        first_span: Span,
+        /// The later mapping's source span, or the enclosing view when synthesized.
+        second_span: Span,
+    },
     /// A name written in an `abstraction` declaration that names no
     /// declaration of its model's domain package: no key can be formed for it
     /// (FSpec FR-450 rule 1).
@@ -544,6 +588,7 @@ impl AbstractionRefusal {
             }
             Self::ConflictingBinding { .. }
             | Self::ConflictingField { .. }
+            | Self::ConflictingValueMember { .. }
             | Self::MalformedDeclaration { .. }
             | Self::InvalidRustSpelling { .. }
             | Self::MissingRequiredValueView { .. }
@@ -560,14 +605,16 @@ impl AbstractionRefusal {
     pub fn cause(&self) -> &'static str {
         match self {
             Self::MissingDeclaration { .. } | Self::UnresolvedName { .. } => "missing-name",
-            Self::ConflictingBinding { .. } | Self::ConflictingField { .. } => {
+            Self::ConflictingBinding { .. }
+            | Self::ConflictingField { .. }
+            | Self::ConflictingValueMember { .. } => {
                 "conflicting-binding"
             }
             Self::MalformedDeclaration { .. }
             | Self::InvalidRustSpelling { .. }
-            | Self::MissingRequiredValueView { .. }
             | Self::ValueViewTypeMismatch { .. }
             | Self::RelationNodes(_) => "malformed-declaration",
+            Self::MissingRequiredValueView { .. } => "unpreserved-model-meaning",
             Self::Internal(_) => "established-invariant-broken",
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
@@ -649,22 +696,36 @@ fn receiver_of(spelling: &str) -> RustReceiver {
     }
 }
 
-fn value_view_required(value_type: &ValueType) -> bool {
+#[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
+fn value_view_required(value_type: &ValueType, renamed: bool) -> bool {
+    if renamed {
+        return true;
+    }
     match value_type {
         ValueType::Decimal(_)
+        | ValueType::Int(_)
         | ValueType::Quantity(_)
         | ValueType::CarriedQuantity(_)
         | ValueType::BoundedQuantity(_)
         | ValueType::Text(_)
         | ValueType::String
-        | ValueType::Enum(_)
-        | ValueType::Composite(_)
         | ValueType::Collection(_)
         | ValueType::Map(_)
         | ValueType::Reference(_) => true,
-        ValueType::Option(inner) => value_view_required(inner),
+        ValueType::Option(inner) => value_view_required(inner, false),
         _ => false,
     }
+}
+
+fn view_alias(spelling: &str) -> &str {
+    spelling.split("::").next().unwrap_or(spelling)
+}
+
+fn canonical_tuple_position(name: &str) -> bool {
+    name == "0"
+        || (!name.is_empty()
+            && !name.starts_with('0')
+            && name.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
 /// The parts of `name`, a `::`-separated model name, when it has `count`.
@@ -679,9 +740,49 @@ pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier
 }
 
 impl SourceCheckedGraph {
+    #[implements("FSpec-FR-353-AC-7", "FSpec-FR-450-AC-8")]
+    fn exact_value_type_spelling(&self, alias: &str, value_type: &ValueType) -> String {
+        if let ValueType::Reference(identity) = value_type {
+            let original = identity.original();
+            if let Some(name) = self.selected_model_views().iter().find_map(|(model_alias, view)| {
+                view.domain_package().records.iter().find_map(|record| {
+                    let DomainPackageRecord::ObjectType(object) = record else {
+                        return None;
+                    };
+                    (object.key.package == original.package()
+                        && object.key.node == original.node())
+                    .then(|| {
+                        crate::model::intake::type_identity_segment(
+                            &object.key.package,
+                            &object.key.node,
+                        )
+                        .map(|member| format!("{model_alias}::{member}"))
+                    })
+                    .flatten()
+                })
+            }) {
+                return format!("Reference<{name}>");
+            }
+        }
+        let view = self
+            .selected_model_views()
+            .get(alias)
+            .or_else(|| self.selected_model_views().values().next());
+        view.map_or_else(
+            || format!("{value_type:?}"),
+            |view| {
+                crate::model::spelling::resolved_fsl_spelling(
+                    value_type,
+                    view.model_index().source_spellings(),
+                )
+            },
+        )
+    }
+
     /// Build the complete checked member map for one value-view type. Every
     /// admitted record member defaults to its FSL spelling; explicit entries
     /// replace that identity and may carry a recursively authored view.
+    #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
     fn value_view_entry(
         &self,
         type_node: &NodeKey,
@@ -695,15 +796,26 @@ impl SourceCheckedGraph {
             .semantic_graph
             .node(type_node.clone())
             .and_then(SemanticNode::record_member_nodes)
-            .or_else(|| self.enum_members(type_node))
+            .map(|members| {
+                members
+                    .into_iter()
+                    .map(|(name, node)| (name.to_owned(), node))
+                    .collect()
+            })
+            .or_else(|| self.source_value_members(type_node))
+            .or_else(|| {
+                self.enum_members(type_node).map(|members| {
+                    members
+                        .into_iter()
+                        .map(|(name, node)| (name.to_owned(), node))
+                        .collect()
+                })
+            })
             .unwrap_or_default();
         let members = model_members
             .into_iter()
             .map(|(name, child_type)| {
-                let identifier = Identifier::new(name).ok();
-                let authored_member = identifier
-                    .as_ref()
-                    .and_then(|identifier| authored.and_then(|view| view.members.get(identifier)));
+                let authored_member = authored.and_then(|view| view.members.get(&name));
                 let rust_name = authored_member
                     .map(|member| member.rust_name.as_str().to_owned())
                     .unwrap_or_else(|| name.to_owned());
@@ -782,6 +894,7 @@ impl SourceCheckedGraph {
         Ok(Some(relation.with_sites(sites)))
     }
 
+    #[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1", "FSpec-FR-353-AC-7")]
     fn authored_value_view(
         &self,
         type_node: &NodeKey,
@@ -827,25 +940,45 @@ impl SourceCheckedGraph {
                     })
             })
             .unwrap_or_default();
+        let tuple_members = matches!(
+            expected_type,
+            ValueType::Composite(key)
+                if self.scope.types().composite(key.clone()).is_some_and(|declaration| {
+                    matches!(declaration.shape(), CompositeShape::Tuple(_))
+                })
+        );
         let mut members = BTreeMap::new();
         let mut consumed = BTreeSet::new();
         let mut authored_names = BTreeSet::new();
+        let mut rust_targets: BTreeMap<String, (String, Span)> = BTreeMap::new();
         if let Some(form) = form {
             for member in &form.members {
-                let identifier = Identifier::new(&member.member.name).map_err(|_| {
-                    Box::new(AbstractionRefusal::UnresolvedName {
+                let name = &member.member.name;
+                if (tuple_members && !canonical_tuple_position(name))
+                    || (!tuple_members && Identifier::new(name).is_err())
+                {
+                    return Err(Box::new(AbstractionRefusal::UnresolvedName {
                         package: None,
-                        name: member.member.name.clone(),
+                        name: name.clone(),
                         span: member.member.span,
-                    })
-                })?;
-                if !authored_names.insert(identifier.clone()) {
-                    return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
-                        key: key.clone(),
-                        entry: MalformedEntry::DuplicateValueMember(identifier),
                     }));
                 }
-                if let Some(defect) = super::field_defect(&member.rust_name.text) {
+                if !authored_names.insert(name.clone()) {
+                    let entry = Identifier::new(name).map_or_else(
+                        |_| MalformedEntry::DuplicateTuplePosition(name.clone()),
+                        MalformedEntry::DuplicateValueMember,
+                    );
+                    return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                        key: key.clone(),
+                        entry,
+                    }));
+                }
+                let defect = if tuple_members {
+                    super::field_defect(&member.rust_name.text)
+                } else {
+                    super::identifier_defect(&member.rust_name.text)
+                };
+                if let Some(defect) = defect {
                     let start = member.rust_name.span.start + 1 + defect.offset;
                     return Err(Box::new(AbstractionRefusal::InvalidRustSpelling {
                         key: key.clone(),
@@ -859,18 +992,42 @@ impl SourceCheckedGraph {
             }
         }
         for (name, child_type) in declared {
-            let identifier = Identifier::new(&name).map_err(|_| {
-                Box::new(AbstractionRefusal::Internal(InternalFault::new(
+            if (tuple_members && !canonical_tuple_position(&name))
+                || (!tuple_members && Identifier::new(&name).is_err())
+            {
+                return Err(Box::new(AbstractionRefusal::Internal(InternalFault::new(
                     "check.abstraction",
-                    "value-view-member-is-an-identifier",
-                )))
-            })?;
-            consumed.insert(identifier.clone());
+                    "value-view-member-name-matches-its-composite-kind",
+                ))));
+            }
+            consumed.insert(name.clone());
             let explicit = form
                 .and_then(|form| form.members.iter().find(|member| member.member.name == name));
-            let rust_name = explicit
-                .map(|member| RustField::new(&member.rust_name.text))
-                .unwrap_or_else(|| RustField::new(&name));
+            let rust_spelling = explicit
+                .map(|member| member.rust_name.text.as_str())
+                .unwrap_or(name.as_str());
+            let rust_name = if tuple_members {
+                RustMemberName::TupleField(RustField::new(rust_spelling))
+            } else {
+                RustMemberName::Identifier(RustIdentifier::new(rust_spelling))
+            };
+            let source_span = explicit
+                .map(|member| member.span)
+                .or_else(|| form.map(|form| form.span))
+                .unwrap_or(Span { start: 0, end: 0 });
+            if let Some((first, first_span)) = rust_targets.insert(
+                rust_name.as_str().to_owned(),
+                (name.clone(), source_span),
+            ) {
+                return Err(Box::new(AbstractionRefusal::ConflictingValueMember {
+                    key: key.clone(),
+                    first,
+                    second: name,
+                    rust_name: rust_name.as_str().to_owned(),
+                    first_span,
+                    second_span: source_span,
+                }));
+            }
             let nested_form = explicit.and_then(|member| member.view.as_ref());
             let child_value_type = self.composite_member_type(expected_type, &name).ok_or_else(|| {
                 Box::new(AbstractionRefusal::Internal(InternalFault::new(
@@ -886,7 +1043,7 @@ impl SourceCheckedGraph {
                 seen,
             )?;
             members.insert(
-                identifier,
+                name,
                 ValueViewMember {
                     rust_name,
                     view: Box::new(nested),
@@ -895,17 +1052,15 @@ impl SourceCheckedGraph {
         }
         if let Some(form) = form {
             for member in &form.members {
-                let identifier = Identifier::new(&member.member.name).map_err(|_| {
-                    Box::new(AbstractionRefusal::UnresolvedName {
-                        package: None,
-                        name: member.member.name.clone(),
-                        span: member.member.span,
-                    })
-                })?;
-                if !consumed.contains(&identifier) {
+                let name = &member.member.name;
+                if !consumed.contains(name) {
+                    let entry = Identifier::new(name).map_or_else(
+                        |_| MalformedEntry::UnknownTuplePosition(name.clone()),
+                        MalformedEntry::UnknownValueMember,
+                    );
                     return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
                         key: key.clone(),
-                        entry: MalformedEntry::UnknownValueMember(identifier),
+                        entry,
                     }));
                 }
             }
@@ -923,20 +1078,23 @@ impl SourceCheckedGraph {
             ValueType::Enum(_) => Some(value_type.clone()),
             ValueType::Composite(declaration) => {
                 let composite = self.scope.types().composite(declaration.clone())?;
-                let filament_semantic_value::declaration::CompositeShape::Record(fields) =
-                    composite.shape()
-                else {
-                    return None;
-                };
-                fields
-                    .iter()
-                    .find(|field| field.name() == member)
-                    .map(|field| field.value_type().clone())
+                match composite.shape() {
+                    CompositeShape::Record(fields) => fields
+                        .iter()
+                        .find(|field| field.name() == member)
+                        .map(|field| field.value_type().clone()),
+                    CompositeShape::Tuple(positions) => member
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|position| positions.get(position).cloned()),
+                    CompositeShape::Union(_) => None,
+                }
             }
             _ => None,
         }
     }
 
+    #[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
     fn value_view_type_matches(&self, expected: &ValueType, form: &fsl_forms::TypeForm) -> bool {
         let location = Location::root(Origin::TypeDeclaration {
             name: "abstraction value view".to_owned(),
@@ -948,7 +1106,7 @@ impl SourceCheckedGraph {
     /// One written binding as an [`AuthoredBinding`], its names resolved.
     /// A name resolves to a declaration of any kind; whether that kind is the
     /// binding's is the check's (FSpec FR-450 rule 2).
-    #[implements("FR-304-AC-6")]
+    #[implements("FR-304-AC-6", "FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
     fn authored_binding(
         &self,
         binding: &AbstractionBindingForm,
@@ -1081,12 +1239,18 @@ impl SourceCheckedGraph {
                                 entry: MalformedEntry::UnknownField(name.clone()),
                             })
                         })?;
-                    if value_view_required(value_type) && field.view.is_none() {
+                    if value_view_required(value_type, name.as_str() != field.rust_field.text)
+                        && field.view.is_none()
+                    {
+                        let spelling = self.exact_value_type_spelling(
+                            view_alias(&form.model_type.name),
+                            value_type,
+                        );
                         return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
                             key: abstraction_key.clone(),
                             member: name,
-                            span: field.span,
-                            correction: "add `means <FSL type>` to this field binding".to_owned(),
+                            span: field.field.span,
+                            correction: format!("insert `means {spelling}` at this field"),
                         }));
                     }
                 }
@@ -1239,13 +1403,20 @@ impl SourceCheckedGraph {
                                     entry: MalformedEntry::UnknownParameter(name.clone()),
                                 })
                             })?;
-                        if value_view_required(value_type) && parameter.view.is_none() {
+                        if value_view_required(
+                            value_type,
+                            name.as_str() != parameter.rust_parameter.text,
+                        ) && parameter.view.is_none()
+                        {
+                            let spelling = self.exact_value_type_spelling(
+                                view_alias(&form.operation.name),
+                                value_type,
+                            );
                             return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
                                 key: abstraction_key.clone(),
                                 member: name.clone(),
-                                span: parameter.span,
-                                correction: "add `means <FSL type>` to this parameter binding"
-                                    .to_owned(),
+                                span: parameter.parameter.span,
+                                correction: format!("insert `means {spelling}` at this parameter"),
                             }));
                         }
                         let type_node = self
@@ -1274,7 +1445,11 @@ impl SourceCheckedGraph {
                     .collect::<Result<BTreeMap<_, _>, Box<AbstractionRefusal>>>()?;
                 let result = match operation_decl.result() {
                     Some(value_type) => {
-                        if value_view_required(value_type) && form.result_view.is_none() {
+                        if value_view_required(value_type, false) && form.result_view.is_none() {
+                            let spelling = self.exact_value_type_spelling(
+                                view_alias(&form.operation.name),
+                                value_type,
+                            );
                             return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
                                 key: abstraction_key.clone(),
                                 member: Identifier::new("result").map_err(|_| {
@@ -1284,8 +1459,9 @@ impl SourceCheckedGraph {
                                     )))
                                 })?,
                                 span: form.span,
-                                correction: "add a `result means <FSL type>` view to this operation"
-                                    .to_owned(),
+                                correction: format!(
+                                    "insert `result means {spelling}` in this operation"
+                                ),
                             }));
                         }
                         let type_node = self
@@ -2046,6 +2222,7 @@ impl SourceCheckedGraph {
     ///
     /// An [`AbstractionNodeRefusal`] when a binding names no object type node
     /// or a Rust path has no segments.
+    #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
     pub fn abstraction_nodes(
         &self,
         relation: &CheckedAbstractionRelation,
@@ -2120,25 +2297,25 @@ impl SourceCheckedGraph {
                     let context = self.object_target(&operation.declaring, &mut support)?;
                     let authored_views = relation
                         .value_views(&AbstractionKey::Frame(operation.clone()));
-                    let result_view = authored_views
-                        .and_then(|views| views.result.as_ref())
-                        .map(|authored| -> Result<ValueViewEntry, AbstractionNodeRefusal> {
-                            let type_node = self
-                                .source_result_node(&context, operation.operation.as_str())
-                                .cloned()
-                                .ok_or_else(|| {
-                                    AbstractionNodeRefusal::Internal(Box::new(InternalFault::new(
-                                        "check.abstraction",
-                                        "non-unit-operation-result-has-value-type",
-                                    )))
-                                })?;
-                            Ok(self.value_view_entry(
-                                &type_node,
-                                Some(authored),
-                                &mut BTreeSet::new(),
-                            ))
-                        })
-                        .transpose()?;
+                    let result_type_node =
+                        self.source_result_node(&context, operation.operation.as_str());
+                    let result_authored = authored_views.and_then(|views| views.result.as_ref());
+                    let result_view = match (result_type_node, result_authored) {
+                        (Some(type_node), authored) => Some(self.value_view_entry(
+                            type_node,
+                            authored,
+                            &mut BTreeSet::new(),
+                        )),
+                        (None, None) => None,
+                        (None, Some(_)) => {
+                            return Err(AbstractionNodeRefusal::Internal(Box::new(
+                                InternalFault::new(
+                                    "check.abstraction",
+                                    "unit-operation-has-no-result-view",
+                                ),
+                            )));
+                        }
+                    };
                     frames.push(FrameEntry::new(
                         context.clone(),
                         operation.operation.as_str().to_owned(),

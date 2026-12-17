@@ -1220,6 +1220,7 @@ pub(crate) struct Lowering<'a> {
     /// node, the operation name and the parameter name: its type's node.
     source_parameter_nodes: BTreeMap<(NodeKey, String, String), NodeKey>,
     source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
+    retained_record_value_nodes: BTreeSet<NodeKey>,
     source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     /// The checking stage's work meter (`CheckingLimits::work_budget`):
     /// each node built and each group keyed charges it.
@@ -2414,6 +2415,7 @@ impl<'a> Lowering<'a> {
             parameter_spans: BTreeMap::new(),
             source_parameter_nodes: BTreeMap::new(),
             source_value_member_nodes: BTreeMap::new(),
+            retained_record_value_nodes: BTreeSet::new(),
             source_result_nodes: BTreeMap::new(),
             meter,
             node_limit: u64::MAX,

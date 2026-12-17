@@ -3639,6 +3639,7 @@ fn probabilistic(g: &mut Grammar) {
 /// FSpec FR-450's `abstraction-decl`. The four Rust positions are quoted
 /// strings, so a Rust spelling never meets this edition's lexical contract;
 /// `population`, `operation` and `receiver` are contextual words.
+#[implements("FSpec-FR-450-AC-8")]
 fn abstraction(g: &mut Grammar) {
     g.insert(
         P::AbstractionDeclaration,
@@ -3712,7 +3713,7 @@ fn abstraction(g: &mut Grammar) {
     g.insert(
         P::ValueViewMember,
         s(vec![
-            member(),
+            c(vec![member(), uint()]),
             x("to"),
             text(),
             opt(r(P::ValueView)),

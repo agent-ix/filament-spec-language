@@ -9,6 +9,7 @@ use fsl_forms::{
     build_unit, AbstractionBindingForm, AbstractionDeclarationForm, DeclarationForm, ParsedUnit,
 };
 use fsl_foundation::{SourceIdentity, Span};
+use ix_trace_rs::trace;
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile t = \"filament.value.complete/v1\";\n\
@@ -48,6 +49,7 @@ fn slice(text: &str, span: Span) -> &str {
 /// fields, a population and an operation with two parameters builds its name,
 /// `using` alias and three bindings in source order, each name and Rust
 /// spelling with a span that slices to its text.
+#[trace("TC-811", "FSpec-FR-450-AC-8")]
 #[test]
 fn a_declaration_builds_its_three_binding_forms() {
     let declaration = r#"abstraction Link using t {
@@ -129,7 +131,7 @@ fn value_views_parse_recursive_member_maps_and_results() {
     let (_, unit) = build(
         r#"abstraction Link using t {
             type Config::ConfigVersion to "store::Version" {
-                metadata to "meta" means Config::Metadata { member to "details"; };
+                metadata to "meta" means Config::Metadata { member to "details"; 0 to "first"; };
             };
             operation Config::ConfigVersion::attemptUpdate to "update" receiver "self" (n to "count" means Integer) result means Boolean;;
         }"#,
@@ -143,6 +145,8 @@ fn value_views_parse_recursive_member_maps_and_results() {
     let view = object.fields[0].view.as_ref().expect("record view");
     assert_eq!(view.members[0].member.name, "member");
     assert_eq!(view.members[0].rust_name.text, "details");
+    assert_eq!(view.members[1].member.name, "0");
+    assert_eq!(view.members[1].rust_name.text, "first");
     assert!(frame.parameters[0].view.is_some());
     assert!(frame.result_view.is_some());
 }

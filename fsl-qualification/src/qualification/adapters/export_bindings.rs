@@ -296,10 +296,10 @@ fn key(key: &AbstractionKey) -> Key<'_> {
 }
 
 #[implements("FR-350-AC-81")]
-fn binding(
-    (key, binding): &(AbstractionKey, CheckedBinding),
-    value_views: &[(AbstractionKey, BindingValueViews)],
-) -> Result<Binding<'_>, Failure> {
+fn binding<'a>(
+    (key, binding): &'a (AbstractionKey, CheckedBinding),
+    value_views: &'a [(AbstractionKey, BindingValueViews)],
+) -> Result<Binding<'a>, Failure> {
     let views = value_views
         .iter()
         .find(|(view_key, _)| view_key == key)

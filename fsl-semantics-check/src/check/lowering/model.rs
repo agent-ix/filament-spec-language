@@ -3131,6 +3131,7 @@ impl<'a> Lowering<'a> {
 
     /// The model declaration node of `declaration`, recorded in the model
     /// correspondence.
+    #[implements("FSpec-FR-451-AC-1")]
     pub(super) fn model_node(
         &mut self,
         declaration: &DeclarationKey,
@@ -3179,9 +3180,19 @@ impl<'a> Lowering<'a> {
         // operation types. The keyed declaration and correspondence below
         // mark this object before those types recurse; return the marked node
         // when a self or mutual reference reaches it again.
-        if matches!(record, DomainPackageRecord::ObjectType(_))
+        if matches!(
+            record,
+            DomainPackageRecord::ObjectType(_)
+                | DomainPackageRecord::RecordValueType(_)
+                | DomainPackageRecord::TupleValueType(_)
+        )
             && self.graph.node(key.clone()).is_some()
         {
+            if matches!(record, DomainPackageRecord::RecordValueType(_))
+                && self.retained_record_value_nodes.insert(key.clone())
+            {
+                self.retain_record_value_nodes(&key, declaration, location)?;
+            }
             return Ok(key);
         }
         // COMPILE GAP: add the keyed content to the graph; `insert_node`
@@ -3199,8 +3210,69 @@ impl<'a> Lowering<'a> {
         .map_err(|conflict| fault(location, KeyFault::CorrespondenceConflict(conflict)))?;
         if matches!(record, DomainPackageRecord::ObjectType(_)) {
             self.retain_object_value_nodes(&key, declaration, model, location)?;
+        } else if matches!(record, DomainPackageRecord::RecordValueType(_)) {
+            if self.retained_record_value_nodes.insert(key.clone()) {
+                self.retain_record_value_nodes(&key, declaration, location)?;
+            }
+        } else if matches!(record, DomainPackageRecord::TupleValueType(_)) {
+            self.retain_tuple_value_nodes(&key, declaration, location)?;
         }
         Ok(key)
+    }
+
+    /// Retain each external record member's exact checked value type under its
+    /// name; the admitted declaration body itself is intentionally empty.
+    #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
+    fn retain_record_value_nodes(
+        &mut self,
+        key: &NodeKey,
+        declaration: &DeclarationKey,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let fields = self
+            .scope
+            .types()
+            .composite(key.clone())
+            .and_then(|composite| match composite.shape() {
+                filament_semantic_value::declaration::CompositeShape::Record(fields) => {
+                    Some(fields.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        for field in &fields {
+            let type_node = self.type_node(field.value_type(), location)?;
+            self.source_value_member_nodes
+                .insert((key.clone(), field.name().to_owned()), type_node);
+        }
+        Ok(())
+    }
+
+    /// Retain every tuple position's exact checked type under its canonical
+    /// decimal position name, so recursive value views can map positions.
+    fn retain_tuple_value_nodes(
+        &mut self,
+        key: &NodeKey,
+        declaration: &DeclarationKey,
+        location: &Location,
+    ) -> Result<(), SemanticCheckRefusal> {
+        let positions = self
+            .scope
+            .types()
+            .composite(key.clone())
+            .and_then(|composite| match composite.shape() {
+                filament_semantic_value::declaration::CompositeShape::Tuple(positions) => {
+                    Some(positions.clone())
+                }
+                _ => None,
+            })
+            .ok_or_else(|| fault(location, KeyFault::UnknownDeclaration(declaration.clone())))?;
+        for (position, value_type) in positions.iter().enumerate() {
+            let type_node = self.type_node(value_type, location)?;
+            self.source_value_member_nodes
+                .insert((key.clone(), position.to_string()), type_node);
+        }
+        Ok(())
     }
 
     /// Retain the effective members and operation slot types of an external
