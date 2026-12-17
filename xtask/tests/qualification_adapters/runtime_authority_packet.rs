@@ -168,7 +168,9 @@ fn positive_vector(report: &Value) -> &Value {
 /// four budget counters are owner-observed regression pins, not independently
 /// derived (QSL-4221). The package and the work and read-storage pins carry the
 /// authored temporal interval retention of FR-322-AC-662 (QSL-4284); the
-/// residuals recorded in the fixture README are for the R6 package.
+/// Contract IR #1337 validates FSL #6235's retained clause-population census;
+/// the resulting owner observation is 328,871 work and 85,115,630 read-storage
+/// bytes. The fixture README residuals are for the R6 package.
 #[test]
 #[trace("FR-1060-AC-1")]
 fn independent_original_positive_corpus_matches_whole_expected_value() {
