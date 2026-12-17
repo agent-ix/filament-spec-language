@@ -828,6 +828,140 @@ impl SourceCheckedGraph {
         ValueViewEntry::new(type_node.clone(), members)
     }
 
+    #[implements("FSpec-FR-451-AC-1")]
+    fn value_view_member_types(&self, type_node: &NodeKey) -> BTreeMap<String, NodeKey> {
+        self.semantic_graph
+            .node(type_node.clone())
+            .and_then(SemanticNode::record_member_nodes)
+            .map(|members| {
+                members
+                    .into_iter()
+                    .map(|(name, node)| (name.to_owned(), node))
+                    .collect()
+            })
+            .or_else(|| self.source_value_members(type_node))
+            .or_else(|| {
+                self.enum_members(type_node).map(|members| {
+                    members
+                        .into_iter()
+                        .map(|(name, node)| (name.to_owned(), node))
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    }
+
+    #[implements("FSpec-FR-451-AC-1")]
+    fn validate_value_view(
+        &self,
+        key: &AbstractionKey,
+        expected_type: &NodeKey,
+        view: &ValueView,
+    ) -> Result<(), Box<AbstractionRefusal>> {
+        if expected_type != &view.type_node {
+            return Err(Box::new(AbstractionRefusal::ValueViewTypeMismatch {
+                key: key.clone(),
+                span: Span { start: 0, end: 0 },
+                correction: "use the checked FSL type of the bound field, parameter, or result"
+                    .to_owned(),
+            }));
+        }
+        let declared = self.value_view_member_types(expected_type);
+        for (name, member) in &view.members {
+            let Some(member_type) = declared.get(name) else {
+                let entry = Identifier::new(name).map_or_else(
+                    |_| MalformedEntry::UnknownTuplePosition(name.clone()),
+                    MalformedEntry::UnknownValueMember,
+                );
+                return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                    key: key.clone(),
+                    entry,
+                }));
+            };
+            self.validate_value_view(key, member_type, &member.view)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FSpec-FR-451-AC-1")]
+    fn validate_binding_value_views(
+        &self,
+        binding: &AuthoredBinding,
+    ) -> Result<(), Box<AbstractionRefusal>> {
+        let type_node = |object: &NodeKey, member: &str| {
+            self.source_value_member_node(object, member)
+                .cloned()
+                .or_else(|| {
+                    self.semantic_graph
+                        .node(object.clone())
+                        .and_then(SemanticNode::source_object_member_nodes)
+                        .and_then(|members| {
+                            members
+                                .into_iter()
+                                .find(|(name, _, _)| *name == member)
+                                .map(|(_, node, _)| node)
+                        })
+                })
+        };
+        let internal = |invariant| {
+            Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                "check.abstraction",
+                invariant,
+            )))
+        };
+        match binding {
+            AuthoredBinding::ObjectWithViews { key, views, .. } => {
+                let object = self.checked.object_nodes().get(key).ok_or_else(|| {
+                    internal("value-view-object-has-checked-model-node")
+                })?;
+                for (field, view) in views {
+                    let expected = type_node(object, field.as_str()).ok_or_else(|| {
+                        Box::new(AbstractionRefusal::MalformedDeclaration {
+                            key: binding.key(),
+                            entry: MalformedEntry::UnknownField(field.clone()),
+                        })
+                    })?;
+                    self.validate_value_view(&binding.key(), &expected, view)?;
+                }
+                Ok(())
+            }
+            AuthoredBinding::FrameWithViews { key, views, .. } => {
+                let object = self
+                    .checked
+                    .object_nodes()
+                    .get(&key.declaring)
+                    .ok_or_else(|| internal("value-view-frame-has-checked-model-node"))?;
+                for (parameter, view) in &views.parameters {
+                    let expected = self
+                        .source_parameter_node(object, key.operation.as_str(), parameter.as_str())
+                        .cloned()
+                        .ok_or_else(|| {
+                            Box::new(AbstractionRefusal::MalformedDeclaration {
+                                key: binding.key(),
+                                entry: MalformedEntry::UnknownParameter(parameter.clone()),
+                            })
+                        })?;
+                    self.validate_value_view(&binding.key(), &expected, view)?;
+                }
+                if let Some(view) = &views.result {
+                    let expected = self
+                        .source_result_node(object, key.operation.as_str())
+                        .ok_or_else(|| {
+                            Box::new(AbstractionRefusal::MalformedDeclaration {
+                                key: binding.key(),
+                                entry: MalformedEntry::ResultViewForUnit,
+                            })
+                        })?;
+                    self.validate_value_view(&binding.key(), expected, view)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn enum_members<'a>(&'a self, type_node: &NodeKey) -> Option<Vec<(&'a str, NodeKey)>> {
         self.scope
             .variant_types()
@@ -1512,6 +1646,7 @@ impl SourceCheckedGraph {
     /// # Errors
     ///
     /// Every [`AbstractionRefusal`] of the bindings.
+    #[implements("FSpec-FR-451-AC-1")]
     pub fn check_abstraction(
         &self,
         bindings: &[AuthoredBinding],
@@ -1527,6 +1662,7 @@ impl SourceCheckedGraph {
     /// As [`Self::check_abstraction`] over bindings whose names may have
     /// failed to resolve, each tagged with where it was written: refusals
     /// come in the order of `items`, each with its binding's tag.
+    #[implements("FSpec-FR-451-AC-1")]
     fn check_resolved<T: Copy>(
         &self,
         items: Vec<(T, Result<AuthoredBinding, Box<AbstractionRefusal>>)>,
@@ -1542,6 +1678,10 @@ impl SourceCheckedGraph {
                 }
             };
             if let Err(refusal) = self.admit_binding(&binding) {
+                refusals.push((tag, *refusal));
+                continue;
+            }
+            if let Err(refusal) = self.validate_binding_value_views(&binding) {
                 refusals.push((tag, *refusal));
                 continue;
             }

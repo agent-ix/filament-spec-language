@@ -8,12 +8,12 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::operation::OperationKey;
-use filament_exact::Identifier;
+use filament_exact::{Identifier, NodeKey, PathSegment};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
     AbstractionKey, AuthoredBinding, BindingValueViews, CheckCause, FrameBinding, ObjectBinding,
-    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver,
+    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver, ValueView,
     SemanticCheckRefusal,
 };
 use filament_contract_model::CheckedNodeId;
@@ -899,6 +899,183 @@ fn programmatic_frame_bindings_emit_default_nonunit_result_views() {
         assert!(matches!(read, Read::Verified { .. }), "{read:#?}");
         assert!(!emitted.relation()["body"]["frames"][0]["result_view"].is_null());
     }
+}
+
+/// Public typed bindings are checked against the same retained field,
+/// parameter, result, and recursive member types as source-authored views.
+#[trace("FSpec-FR-451-AC-1", "FR-306-AC-1")]
+#[test]
+fn public_value_views_validate_selected_types_and_members() {
+    let (_, package) = linked();
+    let graph = package.checker_record();
+    let object_node = package
+        .checked()
+        .object_nodes()
+        .get(&declaration("ConfigVersion"))
+        .expect("the fixture object node is checked");
+    let field_type = graph
+        .source_value_member_node(object_node, "version")
+        .expect("the fixture field type is retained")
+        .clone();
+    let object_binding = || AuthoredBinding::ObjectWithViews {
+        key: declaration("ConfigVersion"),
+        value: ObjectBinding {
+            rust_type: RustPath::new("ConfigVersion"),
+            fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
+        },
+        views: BTreeMap::from([(
+            identifier("version"),
+            ValueView {
+                type_node: field_type.clone(),
+                members: BTreeMap::new(),
+            },
+        )]),
+    };
+    let checked = graph
+        .check_abstraction(&[object_binding()])
+        .expect("a view with the selected field type is accepted");
+    assert_eq!(
+        checked
+            .value_views(&AbstractionKey::Object(declaration("ConfigVersion")))
+            .expect("the typed field view is retained")
+            .fields[&identifier("version")]
+            .type_node,
+        field_type
+    );
+
+    let wrong_type = NodeKey::new(
+        "wrong-package",
+        vec![PathSegment::Text("wrong-type".to_owned())],
+        0,
+    )
+    .expect("a structurally valid but unselected type id");
+    let wrong_field = AuthoredBinding::ObjectWithViews {
+        key: declaration("ConfigVersion"),
+        value: ObjectBinding {
+            rust_type: RustPath::new("ConfigVersion"),
+            fields: BTreeMap::from([(identifier("version"), RustField::new("version"))]),
+        },
+        views: BTreeMap::from([(
+            identifier("version"),
+            ValueView {
+                type_node: wrong_type.clone(),
+                members: BTreeMap::new(),
+            },
+        )]),
+    };
+    assert!(matches!(
+        graph.check_abstraction(&[wrong_field]),
+        Err(refusals) if matches!(refusals.as_slice(), [fsl_semantics::check::AbstractionRefusal::ValueViewTypeMismatch { .. }])
+    ));
+
+    let (_, result_package) = checked_with_abstraction_result_type(
+        "",
+        Some("ix://filament/native/Integer"),
+    )
+    .expect("the fixture has a non-unit operation result");
+    let result_graph = result_package.checker_record();
+    let result_frame = result_package
+        .checked()
+        .object_nodes()
+        .get(&declaration("ConfigVersion"))
+        .and_then(|object| result_graph.source_result_node(object, "attemptUpdate"))
+        .expect("the operation result type is retained");
+    assert_ne!(result_frame, &wrong_type);
+    let AuthoredBinding::Frame { key, value } = attempt_update("update") else {
+        unreachable!("the helper constructs a legacy Frame")
+    };
+    let wrong_result = AuthoredBinding::FrameWithViews {
+        key,
+        value,
+        views: BindingValueViews {
+            result: Some(ValueView {
+                type_node: wrong_type,
+                members: BTreeMap::new(),
+            }),
+            ..BindingValueViews::default()
+        },
+    };
+    assert!(matches!(
+        result_graph.check_abstraction(&[wrong_result]),
+        Err(refusals) if matches!(refusals.as_slice(), [fsl_semantics::check::AbstractionRefusal::ValueViewTypeMismatch { .. }])
+    ));
+
+    let emitted = emit_source_abstraction();
+    let package = emitted.package;
+    let object_key = AbstractionKey::Object(declaration("ConfigVersion"));
+    let mut note = package
+        .abstraction()
+        .and_then(|relation| relation.value_views(&object_key))
+        .expect("source views include the nested record")
+        .fields[&identifier("note")]
+        .clone();
+    let matching_nested = AuthoredBinding::ObjectWithViews {
+        key: declaration("ConfigVersion"),
+        value: ObjectBinding {
+            rust_type: RustPath::new("ConfigVersion"),
+            fields: BTreeMap::from([
+                (identifier("version"), RustField::new("version_field")),
+                (identifier("note"), RustField::new("note")),
+            ]),
+        },
+        views: BTreeMap::from([(identifier("note"), note.clone())]),
+    };
+    package
+        .checker_record()
+        .check_abstraction(&[matching_nested])
+        .expect("a matching nested record/member map is accepted");
+    let copied = note.members["member"].clone();
+    note.members.insert("missingMember".to_owned(), copied);
+    let unknown_nested = AuthoredBinding::ObjectWithViews {
+        key: declaration("ConfigVersion"),
+        value: ObjectBinding {
+            rust_type: RustPath::new("ConfigVersion"),
+            fields: BTreeMap::from([
+                (identifier("version"), RustField::new("version_field")),
+                (identifier("note"), RustField::new("note")),
+            ]),
+        },
+        views: BTreeMap::from([(identifier("note"), note)]),
+    };
+    assert!(matches!(
+        package.checker_record().check_abstraction(&[unknown_nested]),
+        Err(refusals) if matches!(
+            refusals.as_slice(),
+            [fsl_semantics::check::AbstractionRefusal::MalformedDeclaration {
+                entry: fsl_semantics::check::MalformedEntry::UnknownValueMember(member),
+                ..
+            }] if member.as_str() == "missingMember"
+        )
+    ));
+
+    let mut status = package
+        .abstraction()
+        .and_then(|relation| relation.value_views(&object_key))
+        .expect("source views include the nested enum")
+        .fields[&identifier("status")]
+        .clone();
+    let copied_case = status.members.values().next().unwrap().clone();
+    status
+        .members
+        .insert("missingCase".to_owned(), copied_case);
+    let unknown_enum = AuthoredBinding::ObjectWithViews {
+        key: declaration("ConfigVersion"),
+        value: ObjectBinding {
+            rust_type: RustPath::new("ConfigVersion"),
+            fields: BTreeMap::from([(identifier("status"), RustField::new("status"))]),
+        },
+        views: BTreeMap::from([(identifier("status"), status)]),
+    };
+    assert!(matches!(
+        package.checker_record().check_abstraction(&[unknown_enum]),
+        Err(refusals) if matches!(
+            refusals.as_slice(),
+            [fsl_semantics::check::AbstractionRefusal::MalformedDeclaration {
+                entry: fsl_semantics::check::MalformedEntry::UnknownValueMember(member),
+                ..
+            }] if member.as_str() == "missingCase"
+        )
+    ));
 }
 
 /// An explicit rename cannot collide with a synthesized identity member.
