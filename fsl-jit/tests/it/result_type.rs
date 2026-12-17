@@ -60,6 +60,73 @@ fn contained_body_range_callee_result_feeds_caller_arithmetic() {
     }
 }
 
+#[trace("FR-295-AC-2", "TC-780")]
+#[test]
+fn narrower_integer_body_uses_declared_result_type_without_changing_charges() {
+    let package = package_of(
+        "function narrow using v(a: Int[0, 9]): Int[0, 100] pure { a + a }\n\
+         function caller using v(a: Int[0, 9]): Int[0, 100] pure { narrow(a) }\n",
+    );
+    let prepared = prepare(&package, &["narrow", "caller"]);
+    assert!(unsupported_names(&prepared).is_empty());
+
+    for argument in [0, 9] {
+        let arguments = [int(argument)];
+        for function in ["narrow", "caller"] {
+            let expected = interpreted(&package, function, &arguments, UNLIMITED);
+            let actual = jitted(&prepared, function, &arguments, UNLIMITED);
+            assert_eq!(actual.result, expected.result, "{function}({argument})");
+            assert_eq!(
+                actual.charges, expected.charges,
+                "{function}({argument}) charges"
+            );
+        }
+    }
+}
+
+#[trace("FR-295-AC-2", "TC-780")]
+#[test]
+fn a_body_wider_than_its_declared_integer_result_stays_on_the_checked_path() {
+    let text = "language \"ix:native\" edition \"1-draft\";\n\
+                profile v = \"filament.value.complete/v1\";\n\
+                function too_wide using v(a: Int[0, 100]): Int[0, 9] pure { a }\n";
+    let parser_context = fsl_cst::ParserContext::new();
+    let parsed = fsl_cst::parse(
+        &parser_context,
+        fsl_foundation::SourceIdentity::new("a", "u"),
+        "unit.native",
+        text.as_bytes(),
+        fsl_cst::SyntaxLimits::default()
+            .with_tokens(1 << 24)
+            .with_nodes(1 << 24)
+            .with_source_bytes(1 << 26)
+            .with_work_units(1 << 40),
+    )
+    .expect("S1 reads the unit");
+    assert!(parsed.is_admissible(), "{:?}", parsed.diagnostics());
+    let unit = fsl_forms::build_unit(&parsed).expect("S2 builds the unit");
+    let declarations = fsl_semantics::check::PackageDeclarations::assemble(
+        parsed.source().reference().clone(),
+        "fixture".to_owned(),
+        unit,
+        Vec::new(),
+        Vec::new(),
+    )
+    .expect("the unit assembles");
+    let checked = declarations.check(
+        filament_semantic_value::checking::CheckMode::Linked,
+        filament_semantic_value::checking::CheckingLimits::default()
+            .with_nodes(1 << 30)
+            .with_input_bytes(1 << 30)
+            .with_work_budget(1 << 40),
+        &fsl_eval::value::S6aRewardEvaluator,
+    );
+    assert!(
+        checked.is_err(),
+        "S4 must refuse a body range not proved inside the declared result"
+    );
+}
+
 #[trace("FR-1056-AC-1")]
 #[test]
 fn recursive_results_of_each_supported_kind_match_the_interpreter() {

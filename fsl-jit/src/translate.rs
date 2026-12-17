@@ -1091,7 +1091,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
         Ok(())
     }
 
-    #[implements("FR-1056-AC-2")]
+    #[implements("FR-1056-AC-2", "FR-560-AC-2", "FR-295-AC-2")]
     fn build_declared(
         &mut self,
         index: usize,
@@ -1189,6 +1189,14 @@ impl<'a, 'm> Compiler<'a, 'm> {
             if !emitter.terminated && ty != result_ty {
                 let zero = emitter.builder.ins().iconst(types::I64, 0);
                 match (ty, result_ty) {
+                    (Ty::Int(..), Ty::Int(..)) => {
+                        // The checked body may infer a narrower integer
+                        // interval than the declared function result. Both
+                        // values use the same register representation, and
+                        // S4 has already established that the body fits the
+                        // declaration's result type.
+                        ty = result_ty;
+                    }
                     (Ty::Int(..), Ty::Opaque) => {
                         result = emitter.shim_call_typed(
                             body,
