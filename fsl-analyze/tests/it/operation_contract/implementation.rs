@@ -81,6 +81,237 @@ fn implementation_document(
     }
 }
 
+fn implementation_invariant_document(
+    system: &ModelSystem<'_>,
+    request: &fsl_replay::contract_check::ContractReplayRequest<'_>,
+    pre: &fsl_eval::simulation::model::ModelSimState,
+    post: &fsl_eval::simulation::model::ModelSimState,
+) -> ContractCounterexampleDocument {
+    use fsl_eval::simulation::model::ContractExecutionSource;
+    use fsl_foundation::node_wire::WireNodeId;
+    use fsl_replay::contract_check::{
+        ConcreteContractExecutionDocument, ContractCounterexampleTag, ContractExecutionDocument,
+        DocumentLocus,
+    };
+    use serde_json::json;
+
+    let input = system.input();
+    let selected = input
+        .state_clauses
+        .iter()
+        .find(|clause| {
+            &clause.identity == request.claim.node() && &clause.claim == request.claim.origin()
+        })
+        .unwrap();
+    let context = system.declaration_key_of_type(&selected.context).unwrap();
+    let (_, _, anchor) = system
+        .context_operations(selected.context.clone())
+        .into_iter()
+        .find_map(|(declaring, operation)| {
+            input
+                .contract_operation(&declaring, &operation)
+                .unwrap()
+                .filter(|(_, bound)| *bound)
+                .map(|(anchor, _)| (declaring, operation, anchor))
+        })
+        .expect("the invariant context has a bound operation");
+    let [receiver]: [_; 1] = system.objects_of(pre).unwrap().try_into().unwrap();
+    let parts = system
+        .contract_execution(ContractExecutionSource {
+            context: &context,
+            receiver: Some(&receiver),
+            pre_state: pre.state(),
+            post_state: Some(post.state()),
+            arguments: Vec::new(),
+            result: None,
+            abstract_arguments: None,
+            reads: &[],
+        })
+        .unwrap();
+    let concrete = |state: &fsl_eval::simulation::model::ModelSimState| json!({"type":"integer","value":version(state.state()).to_string()});
+    ContractCounterexampleDocument {
+        kind: ContractCounterexampleTag::ContractCounterexample,
+        obligation: ContractObligation::Preservation,
+        violated: DocumentLocus::new(request.claim.node(), request.claim.origin()),
+        bound: true,
+        executions: vec![ContractExecutionDocument {
+            operation: Some(WireNodeId(anchor)),
+            context_object: parts.context_object,
+            pre_state: parts.pre_state,
+            arguments: parts
+                .arguments
+                .into_iter()
+                .map(
+                    |(parameter, value)| fsl_replay::contract_check::DocumentArgument {
+                        parameter,
+                        value,
+                    },
+                )
+                .collect(),
+            result: parts.result,
+            post_state: parts.post_state,
+            concrete: Some(Box::new(ConcreteContractExecutionDocument {
+                receiver: Some(concrete(pre)),
+                pre_state: concrete(pre),
+                arguments: Vec::new(),
+                result: None,
+                post_state: Some(concrete(post)),
+            })),
+            abstract_arguments: None,
+        }],
+    }
+}
+
+#[test]
+#[trace("FR-940-AC-34")]
+fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
+    use fsl_foundation::node_wire::WireNodeId;
+    use fsl_replay::contract_check::{
+        read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
+    };
+    use serde_json::json;
+
+    const INVARIANT: &str =
+        "pre Enabled using v on Config::ConfigVersion::attemptUpdate { self.versionNumber > 0 }\n\
+         invariant BelowTwo using v on Config::ConfigVersion at current { self.versionNumber < 2 }\n";
+    let world = bound_world(&format!("{INVARIANT}{}", relation(true)));
+    let claim = clause(&world, "BelowTwo");
+    let subject = world.subject(&["a"], UNLIMITED).simulation;
+    let system = ModelSystem::new(subject.clone()).unwrap();
+    let states: Vec<_> = system
+        .declared_states()
+        .unwrap()
+        .map(Result::unwrap)
+        .filter(|state| system.objects_of(state).unwrap().len() == 1)
+        .collect();
+    let state = |value| {
+        states
+            .iter()
+            .find(|state| version(state.state()) == value)
+            .unwrap()
+    };
+    let request = replay_request(
+        &fsl_replay::checked_subject(&subject, Vec::new()).unwrap(),
+        &claim,
+    );
+    let broken = implementation_invariant_document(&system, &request, state(1), state(2));
+    let kept = implementation_invariant_document(&system, &request, state(1), state(1));
+    let already_broken = implementation_invariant_document(&system, &request, state(2), state(2));
+    let false_precondition =
+        implementation_invariant_document(&system, &request, state(0), state(2));
+    on_both_routes(&world, &request, |request| {
+        let read = |document: &ContractCounterexampleDocument| {
+            read_implementation_contract(
+                request,
+                DriverContractReplay::from_authenticated_execution(document.clone()),
+                &Cancel::new(),
+            )
+        };
+        assert!(matches!(
+            read(&broken).unwrap(),
+            ReadDocument::Reproduced(_)
+        ));
+        let mut err = broken.clone();
+        err.executions[0].concrete.as_mut().unwrap().result = Some(json!({"Err": 1}));
+        assert!(matches!(read(&err).unwrap(), ReadDocument::Reproduced(_)));
+        assert!(matches!(
+            read(&kept).unwrap(),
+            ReadDocument::NotReproduced(_)
+        ));
+        assert!(matches!(
+            read(&already_broken).unwrap(),
+            ReadDocument::NotReproduced(_)
+        ));
+        assert!(matches!(
+            read(&false_precondition).unwrap(),
+            ReadDocument::NotReproduced(_)
+        ));
+
+        let foreign_model = crate::graph_world::Model {
+            package: "test/foreign",
+            alias: "Foreign",
+            object: "ForeignContext",
+            population: "foreign_contexts",
+            symmetric: false,
+            fields: vec![crate::graph_world::Field {
+                name: "versionNumber",
+                range: Some((0, 3)),
+            }],
+            operations: vec![crate::graph_world::Operation {
+                name: "mutate",
+                modifies: &["versionNumber"],
+            }],
+        };
+        let foreign_world = World::with_profiles(
+            foreign_model,
+            "profile m = \"filament.model.complete/v1\";\n",
+            "post ForeignPost using v on Foreign::ForeignContext::mutate { self.versionNumber > 0 }\n\
+             abstraction ForeignBinding using v {\n\
+             type Foreign::ForeignContext to \"foreign::Context\" { versionNumber to \"value\"; };\n\
+             population Foreign::foreign_contexts to \"foreign::contexts\";\n\
+             operation Foreign::ForeignContext::mutate to \"foreign::mutate\" receiver \"self\" ();\n\
+             }\n",
+            &[&[("a", &[("versionNumber", 0)])]],
+        );
+        let foreign_subject = foreign_world.subject(&["a"], UNLIMITED).simulation;
+        let foreign_system = ModelSystem::new(foreign_subject).unwrap();
+        let foreign_clause = clause(&foreign_world, "ForeignPost");
+        let foreign_checked_clause = foreign_system
+            .input()
+            .state_clauses
+            .iter()
+            .find(|entry| entry.identity == *foreign_clause.node())
+            .unwrap();
+        let (declaring, operation) = foreign_checked_clause.operation.as_ref().unwrap();
+        let (foreign_anchor, bound) = foreign_system
+            .input()
+            .contract_operation(declaring, operation)
+            .unwrap()
+            .unwrap();
+        assert!(bound);
+        let mut foreign = broken.clone();
+        foreign.executions[0].operation = Some(WireNodeId(foreign_anchor));
+        assert!(matches!(
+            read(&foreign),
+            Err(ImplementationContractRefusal::Member(ref member)) if member == "operation"
+        ));
+        let mut missing_post = broken.clone();
+        missing_post.executions[0].post_state = None;
+        assert!(matches!(
+            read(&missing_post),
+            Err(ImplementationContractRefusal::Member(member)) if member == "post_state"
+        ));
+        let mut initial_state = broken.clone();
+        initial_state.obligation = ContractObligation::InitialState;
+        assert!(matches!(
+            read(&initial_state).unwrap(),
+            ReadDocument::ReplayRefused
+        ));
+    });
+
+    let unbound_world = bound_world(INVARIANT);
+    let unbound_claim = clause(&unbound_world, "BelowTwo");
+    let unbound_subject = unbound_world.subject(&["a"], UNLIMITED).simulation;
+    let unbound_request = replay_request(
+        &fsl_replay::checked_subject(&unbound_subject, Vec::new()).unwrap(),
+        &unbound_claim,
+    );
+    on_both_routes(&unbound_world, &unbound_request, |request| {
+        let result = read_implementation_contract(
+            request,
+            DriverContractReplay::from_authenticated_execution(broken.clone()),
+            &Cancel::new(),
+        );
+        assert!(
+            matches!(
+                result,
+                Err(ImplementationContractRefusal::Member(ref member)) if member == "operation"
+            ),
+            "unbound operation refusal: {result:?}"
+        );
+    });
+}
+
 fn on_both_routes(
     world: &World,
     request: &fsl_replay::contract_check::ContractReplayRequest<'_>,

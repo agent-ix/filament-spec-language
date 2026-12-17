@@ -96,7 +96,8 @@ mod assemble;
 mod authoring;
 pub use authoring::{
     AuthoringDeclarationIdentity, AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput,
-    CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile, ResolvedDeclarationType,
+    CheckedCompletion, CompletionAnswer, HyperBindingSlot, PositionProfile,
+    ResolvedDeclarationType,
 };
 mod call_target;
 mod capability;
@@ -721,8 +722,8 @@ pub use ir::{
     EqualityUnitOperandRole, EqualityUnitTypeFact,
 };
 
-pub use assemble::model_operation_table;
 pub use assemble::admit_with_original_union_keys;
+pub use assemble::model_operation_table;
 #[cfg(any(test, feature = "test-support"))]
 pub use assemble::model_type_environment;
 pub(crate) use assemble::{dense_model_data_environment, state_object_environment};
@@ -1978,11 +1979,10 @@ fn time_operation_origin(index: usize) -> String {
     format!("time source {index} operation")
 }
 
-/// FR-115: one [`CheckedOperationFrame`] per distinct (declaring type,
-/// operation name) in `named`, in first-named order. Every clause and
-/// attempt naming one operation is bound to the same anchor and frame node
-/// and the same frame occurrence (FR-105, FR-104-AC-5), so the first
-/// occurrence stands for all of them.
+/// One [`CheckedOperationFrame`] per distinct (declaring type, operation
+/// name) in `named`, in first-named order. Clauses, attempts, templates and
+/// abstraction bindings naming one operation share its anchor and frame node
+/// and the same frame occurrence (FR-105, FR-104-AC-5).
 fn operation_frames<'a>(
     named: impl Iterator<Item = (&'a ClauseOperation, &'a lowering::OperationBinding)>,
 ) -> Vec<CheckedOperationFrame> {
@@ -2648,7 +2648,10 @@ fn finish_step_relations(
         if let Some(query) = authoring {
             query.with_state(|state| {
                 if state.charge(1, core::mem::size_of::<(Origin, OccurrenceKey)>()) {
-                    state.owners.insert(relation.typed_body.root().location().origin.clone(), occurrence.clone());
+                    state.owners.insert(
+                        relation.typed_body.root().location().origin.clone(),
+                        occurrence.clone(),
+                    );
                 }
             });
         }
@@ -4339,8 +4342,9 @@ impl SourceCheckedGraph {
     /// effective view exactly as FR-104's Resolution resolves a clause's
     /// operation (`OperationTable::resolve`), so an inherited operation
     /// yields its declaring type's frame. `None` when the operation
-    /// resolves to no single operation, or no clause or attempt of this unit
-    /// names it (the package then holds no frame node for it, FR-105).
+    /// resolves to no single operation, or no clause, attempt, template, or
+    /// abstraction binding of this unit names it (the package then holds no
+    /// frame node for it, FR-105).
     ///
     /// Only [`Self::resolve_operation`] builds a selection; a formatted name
     /// does not select:

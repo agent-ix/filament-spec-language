@@ -230,8 +230,8 @@ impl FrameNodes {
     }
 }
 
-/// A checked frame binding: the authored binding and, when the unit has the
-/// operation's frame, its nodes (FR-305).
+/// A checked frame binding: the authored binding and, when the operation is
+/// named by a clause, attempt, template, or this abstraction, its nodes (FR-305).
 #[derive(Clone, Eq, PartialEq)]
 pub struct CheckedFrameBinding {
     binding: FrameBinding,
@@ -246,8 +246,8 @@ impl CheckedFrameBinding {
         &self.binding
     }
 
-    /// The operation's frame and anchor nodes: `Some` when a clause or
-    /// attempt of the unit names the operation, `None` otherwise.
+    /// The operation's frame and anchor nodes: `Some` when a clause, attempt,
+    /// template, or abstraction binding names the operation, `None` otherwise.
     pub fn frame_nodes(&self) -> Option<FrameNodes> {
         self.frame_nodes.clone()
     }
@@ -494,6 +494,13 @@ impl AbstractionRefusal {
 /// space keeps it from naming a declared type, as a protocol's does.
 pub(crate) fn declaration_origin(name: &str) -> String {
     format!("abstraction {name}")
+}
+
+/// The `Origin::TypeDeclaration` name for one authored abstraction frame
+/// binding. The binding ordinal distinguishes links in the same relation;
+/// the declared-spans table maps it to the binding's complete source span.
+pub(crate) fn frame_binding_origin(name: &str, ordinal: usize) -> String {
+    format!("abstraction {name} frame binding {ordinal}")
 }
 
 /// The names one `model` alias exports: its package identity and every
@@ -1049,7 +1056,7 @@ impl SourceCheckedGraph {
     ///
     /// An internal fault when a reference names a declaration the package
     /// does not hold.
-    #[implements("FR-307-AC-5")]
+    #[implements("FR-307-AC-7")]
     pub fn item_elements(
         &self,
         item: &OccurrenceKey,
@@ -1124,6 +1131,53 @@ impl SourceCheckedGraph {
         )
     }
 
+    /// FR-307: the context object, declaring object and frame referenced by
+    /// one bound operation of an invariant item. `context` and `declaring`
+    /// are checked model nodes supplied by the operation census; this method
+    /// resolves them through the retained checked graph rather than rebuilding
+    /// declaration identities from names.
+    #[implements("FR-307-AC-5")]
+    pub fn operation_item_elements(
+        &self,
+        item: &OccurrenceKey,
+        context: &NodeKey,
+        declaring: &NodeKey,
+        operation: &Identifier,
+    ) -> Option<Result<BTreeSet<AbstractionKey>, InternalFault>> {
+        let references = self.requirements.get(item)?.references();
+        let fault = |invariant| InternalFault::new("check.operation-item-elements", invariant);
+        let declaration = |node: &NodeKey| {
+            self.checked
+                .object_nodes()
+                .iter()
+                .find_map(|(declaration, known)| (known == node).then(|| declaration.clone()))
+                .ok_or_else(|| fault("checked-operation-node-is-an-object-type"))
+        };
+        Some((|| {
+            let context_declaration = declaration(context)?;
+            let declaring_declaration = declaration(declaring)?;
+            let item_names_context = references.objects.iter().any(|identity| {
+                self.checked
+                    .object_types()
+                    .iter()
+                    .find_map(|(key, known)| (known == identity).then_some(key))
+                    .and_then(|key| self.checked.object_nodes().get(key))
+                    == Some(context)
+            });
+            if !item_names_context {
+                return Err(fault("invariant-item-names-operation-context"));
+            }
+            Ok(BTreeSet::from([
+                AbstractionKey::Object(context_declaration),
+                AbstractionKey::Object(declaring_declaration.clone()),
+                AbstractionKey::Frame(OperationKey {
+                    declaring: declaring_declaration,
+                    operation: operation.clone(),
+                }),
+            ]))
+        })())
+    }
+
     /// The model nodes named by a checked operation-contract requirement.
     #[implements("FR-104-AC-5", "FSpec-FR-208-AC-9")]
     pub fn item_operation_contract_references(
@@ -1173,7 +1227,8 @@ impl SourceCheckedGraph {
                 .populations
                 .iter()
                 .map(|population| {
-                    let member_type = self.operation_population_member(&population.object())
+                    let member_type = self
+                        .operation_population_member(&population.object())
                         .cloned()
                         .ok_or_else(|| {
                             fault("referenced-population-member-type-has-a-model-node")
@@ -1199,9 +1254,11 @@ impl SourceCheckedGraph {
 
     #[implements("FR-104-AC-5", "FSpec-FR-208-AC-9")]
     fn operation_population_member(&self, identity: &EffectiveId) -> Option<&NodeKey> {
-        let object = self.checked.object_types().iter().find_map(|(declaration, known)| {
-            (known == identity).then_some(declaration)
-        });
+        let object = self
+            .checked
+            .object_types()
+            .iter()
+            .find_map(|(declaration, known)| (known == identity).then_some(declaration));
         let declaration = object.or_else(|| {
             self.checked.owner_types().iter().find_map(|(declaration, known)| {
                 if known != identity {

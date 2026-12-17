@@ -5,6 +5,9 @@
 
 use filament_checked::model::operation::OperationKey;
 use filament_semantic_value::checking::CheckMode;
+use filament_semantic_value::location::{
+    ExpressionLocation as Location, ExpressionOwner as Origin,
+};
 use std::collections::BTreeMap;
 
 use filament_checked::key::DeclarationKey;
@@ -20,7 +23,7 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::trace;
 
-use super::{export_bindings, BoundItem, ExportRefusal};
+use super::{export_bindings, export_invariant_operation_bindings, BoundItem, ExportRefusal};
 use crate::CheckedPackage;
 
 mod backend_routes;
@@ -340,8 +343,13 @@ fn malformed_parameter_and_field_maps_refuse_malformed_declaration() {
 
 #[test]
 #[trace("TC-802", "FR-305-AC-1", "FR-305-AC-2")]
-fn a_frame_binding_relates_to_its_frame_and_anchor_when_a_clause_names_it() {
-    let without = package("invariant Versioned using v on M::ConfigVersion at current { true }\n");
+fn a_frame_binding_relates_to_its_frame_and_anchor_without_a_clause() {
+    let without = package(
+        "invariant Versioned using v on M::ConfigVersion at current { true }\n\
+         abstraction A using v {\n\
+           operation M::ConfigVersion::attemptUpdate to \"store::Version::update\" receiver \"store\" (n to \"count\", m to \"limit\");\n\
+         }\n",
+    );
     let relation = without
         .checker_record()
         .check_abstraction(&[attempt_update()])
@@ -349,7 +357,19 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_when_a_clause_names_it() {
     let Some(CheckedBinding::Frame(unnamed)) = relation.get(&operation_key()) else {
         panic!("the frame is bound");
     };
-    assert_eq!(unnamed.frame_nodes(), None);
+    let selection = without
+        .checker_record()
+        .resolve_operation(&name("M"), &name("ConfigVersion"), &name("attemptUpdate"))
+        .expect("the operation resolves");
+    let (_, checked) = without
+        .checker_record()
+        .operation_frame(&selection)
+        .expect("the abstraction binding retains the operation frame");
+    let nodes = unnamed
+        .frame_nodes()
+        .expect("the abstraction names the operation");
+    assert_eq!(nodes.frame(), checked.frame());
+    assert_eq!(nodes.anchor(), checked.anchor());
 
     let with = package(CLAUSES);
     let relation = with
@@ -370,6 +390,190 @@ fn a_frame_binding_relates_to_its_frame_and_anchor_when_a_clause_names_it() {
     let nodes = named.frame_nodes().expect("a clause names the operation");
     assert_eq!(nodes.frame(), checked.frame());
     assert_eq!(nodes.anchor(), checked.anchor());
+}
+
+#[test]
+#[trace("FR-305-AC-1", "FR-307-AC-7")]
+fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
+    let clauses = "invariant Versioned using v on M::Sub at current { self.f >= 0 }\n\
+                   abstraction A using v {\n\
+                     type M::Sub to \"store::Sub\";\n\
+                     type M::Base to \"store::Base\" { f to \"f\"; };\n\
+                     operation M::Base::op to \"store::Base::op\" receiver \"store\" ();\n\
+                   }\n";
+    let package = package(clauses);
+    let source_context = package
+        .checker_record()
+        .checked()
+        .object_nodes()
+        .get(&declaration("Sub"))
+        .expect("Sub has a checked model node");
+    let context = fsl_package_base::wire_id::structural_id(source_context);
+    let binding_location = Location::root(Origin::TypeDeclaration {
+        name: "abstraction A frame binding 2".to_owned(),
+    });
+    let binding_region = package
+        .checker_record()
+        .region(&binding_location)
+        .expect("the authored frame binding's source identity resolves");
+    let unit = format!(
+        "language \"ix:native\" edition \"1-draft\";\n\
+         profile v = \"filament.model.complete/v1\";\n\
+         model M = {:?};\n{clauses}",
+        fixture::PACKAGE,
+    );
+    let binding_text = "operation M::Base::op to \"store::Base::op\" receiver \"store\" ();";
+    let binding_start =
+        unit.find(binding_text)
+            .expect("the authored operation binding occurs in the source") as u64;
+    assert_eq!(binding_region.source(), package.checker_record().source());
+    assert_eq!(binding_region.start(), binding_start);
+    assert_eq!(
+        binding_region.end(),
+        binding_start + binding_text.len() as u64
+    );
+    let emission = fsl_package_write::emit(
+        &package,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 20)),
+    )
+    .expect("the package emits");
+    let domain_document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let domain_identity = serde_json::from_slice::<serde_json::Value>(&domain_document)
+        .expect("the fixture is JSON")["package"]["identity"]
+        .as_str()
+        .expect("the fixture declares its package identity")
+        .to_owned();
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(domain_identity, domain_document)
+        .expect("the selected model package is reader evidence");
+    let checked_model = match filament_contract_model::CheckedPackageV2::read(
+        emission.package().bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        failure => panic!("the emitted checked package admits: {failure:?}"),
+    };
+    let operations = checked_model
+        .model_operations(&context, 65_536)
+        .expect("the context operation census is complete");
+    let item = clause_item(&package, "Versioned");
+    let links = export_invariant_operation_bindings(&package, &item, &context, &operations)
+        .expect("the bound operation exports");
+
+    assert_eq!(links.len(), 1);
+    assert_eq!(links[0].context, context);
+    assert_eq!(links[0].bound.item, item);
+    assert_eq!(
+        links[0]
+            .bound
+            .bindings
+            .iter()
+            .filter(|(key, _)| matches!(key, AbstractionKey::Frame(_)))
+            .count(),
+        1
+    );
+    let Some((AbstractionKey::Frame(_), CheckedBinding::Frame(frame))) = links[0]
+        .bound
+        .bindings
+        .iter()
+        .find(|(key, _)| matches!(key, AbstractionKey::Frame(_)))
+    else {
+        panic!("the operation frame binding is exported");
+    };
+    let nodes = frame
+        .frame_nodes()
+        .expect("the abstraction retains operation frame nodes");
+    assert_eq!(
+        fsl_package_base::wire_id::structural_key(&links[0].operation_node)
+            .expect("the returned operation node is structural"),
+        nodes.frame()
+    );
+    let wire: serde_json::Value =
+        serde_json::from_slice(emission.package().bytes()).expect("the emitted package is JSON");
+    let source_entry = wire["source_map"]
+        .as_array()
+        .expect("the package has a source map")
+        .iter()
+        .find(|entry| {
+            entry["role"] == "anchor"
+                && entry["regions"].as_array().is_some_and(|regions| {
+                    regions.iter().any(|region| {
+                        region["start"] == binding_start
+                            && region["end"] == binding_start + binding_text.len() as u64
+                    })
+                })
+        })
+        .expect("the abstraction-owned anchor maps to the authored frame binding");
+    let source_region = &source_entry["regions"][0];
+    assert_eq!(source_region["start"], binding_start);
+    assert_eq!(
+        source_region["end"],
+        binding_start + binding_text.len() as u64
+    );
+}
+
+#[test]
+#[trace("FR-307-AC-7")]
+fn invariant_operation_export_refuses_a_foreign_context_census() {
+    let package = package(
+        "invariant Versioned using v on M::Sub at current { self.f >= 0 }\n\
+         abstraction A using v { type M::Sub to \"store::Sub\"; operation M::Base::op to \"store::Base::op\" receiver \"store\" (); }\n",
+    );
+    let source_context = package
+        .checker_record()
+        .checked()
+        .object_nodes()
+        .get(&declaration("Sub"))
+        .expect("Sub has a checked model node");
+    let context = fsl_package_base::wire_id::structural_id(source_context);
+    let foreign_source_context = package
+        .checker_record()
+        .checked()
+        .object_nodes()
+        .get(&declaration("ConfigVersion"))
+        .expect("ConfigVersion has a checked model node");
+    let foreign_context = fsl_package_base::wire_id::structural_id(foreign_source_context);
+    let emission = fsl_package_write::emit(
+        &package,
+        &fsl_package_write::EmitRequest::new(fsl_package_write::EmitLimits::new(1 << 20)),
+    )
+    .expect("the package emits");
+    let domain_document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let domain_identity = serde_json::from_slice::<serde_json::Value>(&domain_document)
+        .expect("the fixture is JSON")["package"]["identity"]
+        .as_str()
+        .expect("the fixture declares its package identity")
+        .to_owned();
+    let mut evidence = emission.evidence().clone();
+    evidence
+        .insert_domain_package_document(domain_identity, domain_document)
+        .expect("the selected model package is reader evidence");
+    let checked_model = match filament_contract_model::CheckedPackageV2::read(
+        emission.package().bytes(),
+        filament_contract_model::CheckedPackageReadLimits::bounded(),
+        &evidence,
+    ) {
+        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        failure => panic!("the emitted checked package admits: {failure:?}"),
+    };
+    let local_operations = checked_model
+        .model_operations(&context, 65_536)
+        .expect("the local context operation census is complete");
+    let operations = checked_model
+        .model_operations(&foreign_context, 65_536)
+        .expect("the foreign context operation census is complete");
+    let item = clause_item(&package, "Versioned");
+
+    assert!(matches!(
+        export_invariant_operation_bindings(&package, &item, &context, &local_operations),
+        Err(ExportRefusal::Unbound { .. })
+    ));
+    assert!(matches!(
+        export_invariant_operation_bindings(&package, &item, &context, &operations),
+        Err(ExportRefusal::ForeignOperation { .. })
+    ));
 }
 
 #[test]
@@ -439,7 +643,9 @@ fn the_export_refuses_each_item_with_an_unbound_element_and_returns_the_others()
         [
             (&population_key(), fixture::PACKAGE),
             (&operation_key(), fixture::PACKAGE)
-        ]
+        ],
+        "unbound elements: {:?}",
+        unbound_keys(refusal)
     );
 
     let unknown = OccurrenceKey::new(
