@@ -308,9 +308,12 @@ impl Restore<'_, '_, '_> {
                 collection,
                 data,
                 self.budget.meter(),
-            ))?
+            ), self.cancel)?
         } else {
-            completed(filament_exact::form(collection, data, self.budget.meter()))?
+            completed(
+                filament_exact::form(collection, data, self.budget.meter()),
+                self.cancel,
+            )?
         };
         let Value::Collection(records) = &formed else {
             return Err(bad());

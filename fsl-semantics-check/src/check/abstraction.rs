@@ -1042,12 +1042,14 @@ impl SourceCheckedGraph {
 
     /// ADR-017 AR-4 "Referenced elements": the keys of the model elements
     /// the requirement record at `item` references, or `None` when `item`
-    /// names no record.
+    /// names no record. For an operation record, this includes both the
+    /// operation frame and its declaring object type.
     ///
     /// # Errors
     ///
     /// An internal fault when a reference names a declaration the package
     /// does not hold.
+    #[implements("FR-307-AC-5")]
     pub fn item_elements(
         &self,
         item: &OccurrenceKey,
@@ -1076,8 +1078,10 @@ impl SourceCheckedGraph {
                 elements.insert(AbstractionKey::Population(key));
             }
             if let Some((declaring, name)) = &references.operation {
+                let declaring = object(declaring.clone())?;
+                elements.insert(AbstractionKey::Object(declaring.clone()));
                 elements.insert(AbstractionKey::Frame(OperationKey {
-                    declaring: object(declaring.clone())?,
+                    declaring,
                     operation: Identifier::new(name)
                         .map_err(|_| fault("referenced-operation-name-is-an-identifier"))?,
                 }));

@@ -22,7 +22,7 @@ fn fault(invariant: &'static str) -> ContractRefusal {
     ContractRefusal::Fault(InternalFault::new("contract-check", invariant))
 }
 
-fn selection(error: ContractSelection) -> ContractRefusal {
+pub(super) fn selection(error: ContractSelection) -> ContractRefusal {
     match error {
         ContractSelection::Fault(error) => ContractRefusal::Fault(error),
         ContractSelection::NoForm
@@ -58,6 +58,9 @@ pub fn read_contract_counterexample_document(
     request: &ContractReplayRequest<'_>,
     document: &ContractCounterexampleDocument,
 ) -> Result<ReadDocument, ContractRefusal> {
+    if document.bound {
+        return Ok(ReadDocument::ReplayRefused);
+    }
     with_target(request, |target| {
         contract_target_read_document(target, document)
     })

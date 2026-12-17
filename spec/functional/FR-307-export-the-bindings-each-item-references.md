@@ -62,7 +62,8 @@ An item references:
   declares the member;
 - the population of every extent domain of the claim (ADR-012 §15.7);
 - when the record's node is a frame, a precondition or a postcondition, the
-  `OperationKey` of its operation
+  declaring object type of its operation and the `OperationKey` of that
+  operation
   ([FR-305](FR-305-relate-a-frame-binding-to-its-operation-s-frame.md)).
 
 ### Per-item results
@@ -90,7 +91,7 @@ An item references:
 | FR-307-AC-2 | An item that references two unbound elements refuses naming both, in ascending key order, each with its owning `DomainPackageRef` identity. | Test (TC-806) |
 | FR-307-AC-3 | A requested occurrence key that names no requirement record refuses `missing_declaration`/`missing-name` naming the key, and the other requested items' results are unchanged. | Test (TC-806) |
 | FR-307-AC-4 | An item reading a member that `Base` declares through a receiver of static type `Sub` references `Sub`: with only `Base` bound it refuses naming `Sub`, and with `Sub` bound it returns `Sub`'s binding. | Test (TC-807) |
-| FR-307-AC-5 | A frame item and a postcondition item of `attemptUpdate` each reference `OperationKey { ConfigVersion, attemptUpdate }`: with the frame bound each returns that `FrameBinding`, and without it each refuses naming that key. | Test (TC-807) |
+| FR-307-AC-5 | A frame item and a postcondition item of `attemptUpdate` each reference the `ConfigVersion` object type and `OperationKey { ConfigVersion, attemptUpdate }`: with both bound each returns the `ObjectBinding` and `FrameBinding`; with the frame bound but the object type unbound each refuses naming the object type key. | Test (TC-807) |
 | FR-307-AC-6 | With no element bound, a request for a clause item and an extent-domain item returns two `missing_declaration`/`missing-name` refusals, one per item, each with no bindings, and the export itself succeeds. A requested item that references no model element returns a bound result with an empty binding set, not a refusal. | Test (TC-1082) |
 
 ## Dependencies

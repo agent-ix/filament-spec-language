@@ -243,10 +243,16 @@ fn tagged(node: NodeRef<'_>, expected: &str) -> Result<(), ModelRestoreError> {
         Err(bad())
     }
 }
-fn completed<T>(outcome: Outcome<T>) -> Result<T, ModelRestoreError> {
+fn completed<T>(
+    outcome: Outcome<T>,
+    cancel: &filament_exact::Cancel,
+) -> Result<T, ModelRestoreError> {
     match outcome {
         Outcome::Completed(value) => Ok(value),
-        Outcome::Incomplete(error) => Err(ModelRestoreError::Accounting(Box::new(error))),
+        Outcome::Incomplete(error) => match cancel.tripped() {
+            Some(cause) => Err(ModelKeyError::Cancelled(cause).into()),
+            None => Err(ModelRestoreError::Accounting(Box::new(error))),
+        },
         Outcome::Undefined(_) | Outcome::Refused(_) => Err(bad()),
     }
 }
@@ -322,7 +328,10 @@ impl Restore<'_, '_, '_> {
                 };
                 self.push(&mut values, value)?;
             }
-            return completed(filament_exact::form(sequence, values, self.budget.meter()));
+            return completed(
+                filament_exact::form(sequence, values, self.budget.meter()),
+                self.cancel,
+            );
         }
         for (ty, bit) in &system.clock_bits {
             self.tick(1)?;
@@ -443,11 +452,14 @@ impl Restore<'_, '_, '_> {
     fn rational(&mut self, node: NodeRef<'_>) -> Result<Rational, ModelRestoreError> {
         let numerator = Rational::from_integer(self.integer(member(node, "numerator")?)?);
         let denominator = Rational::from_integer(self.integer(member(node, "denominator")?)?);
-        completed(filament_exact::evaluate_rational_arithmetic(
-            filament_exact::RationalArithmetic::Divide(&numerator, &denominator),
-            None,
-            self.budget.meter(),
-        ))
+        completed(
+            filament_exact::evaluate_rational_arithmetic(
+                filament_exact::RationalArithmetic::Divide(&numerator, &denominator),
+                None,
+                self.budget.meter(),
+            ),
+            self.cancel,
+        )
     }
     fn canonical(&mut self, node: NodeRef<'_>) -> Result<Vec<u8>, ModelRestoreError> {
         super::encode::bounded::node_bytes(node, self.identity, self.budget, self.cancel)
@@ -593,11 +605,10 @@ impl Restore<'_, '_, '_> {
                             ty.clone(),
                             present(slots)?.into_iter().next(),
                         ),
-                        Finish::Collection(ty, _) => completed(filament_exact::form(
-                            ty,
-                            present(slots)?,
-                            self.budget.meter(),
-                        ))?,
+                        Finish::Collection(ty, _) => completed(
+                            filament_exact::form(ty, present(slots)?, self.budget.meter()),
+                            self.cancel,
+                        )?,
                         Finish::Map(ty, _) => {
                             let mut items = present(slots)?.into_iter();
                             let mut entries = Vec::new();
@@ -695,14 +706,17 @@ impl Restore<'_, '_, '_> {
                             Value::String(text(member(node, "value")?)?.to_owned())
                         }
                         ValueType::Text(declared) if tag == "text" => {
-                            Value::Text(completed(filament_exact::admit_text(
-                                &filament_exact::TextPayload::from_utf8(
-                                    text(member(node, "value")?)?.as_bytes(),
-                                )
-                                .map_err(|_| bad())?,
-                                declared,
-                                self.budget.meter(),
-                            ))?)
+                            Value::Text(completed(
+                                filament_exact::admit_text(
+                                    &filament_exact::TextPayload::from_utf8(
+                                        text(member(node, "value")?)?.as_bytes(),
+                                    )
+                                    .map_err(|_| bad())?,
+                                    declared,
+                                    self.budget.meter(),
+                                ),
+                                self.cancel,
+                            )?)
                         }
                         ValueType::Bytes if tag == "bytes" => {
                             let encoded = text(member(node, "value")?)?;
@@ -1233,7 +1247,12 @@ impl ModelSystem<'_> {
         &self,
         value: &serde_json::Value,
         expected: &ValueType,
+        cancel: &filament_exact::Cancel,
     ) -> Result<Value, ModelRestoreError> {
+        cancel.poll();
+        if let Some(cause) = cancel.tripped() {
+            return Err(ModelKeyError::Cancelled(cause).into());
+        }
         let identity = super::identity_limits();
         let bytes = filament_canonical::to_vec(
             value,
@@ -1241,13 +1260,12 @@ impl ModelSystem<'_> {
         )
         .map_err(|_| bad())?;
         let mut budget = ReconstructionBudget {
-            meter: Meter::new(self.meter_limits()),
+            meter: Meter::new(self.meter_limits()).with_cancel(cancel.clone()),
         };
-        let cancel = filament_exact::Cancel::new();
         let document = super::encode::bounded::with_reservation(
             identity,
             &mut budget,
-            &cancel,
+            cancel,
             |reservation| {
                 filament_canonical::read_with_reservation(&bytes, identity.input_bytes, reservation)
             },
@@ -1257,7 +1275,7 @@ impl ModelSystem<'_> {
             system: self,
             identity,
             budget: &mut budget,
-            cancel: &cancel,
+            cancel,
             source_bytes: bytes.len(),
             value_nodes: 0,
         };
@@ -1421,5 +1439,58 @@ mod identity_resource_tests {
                 fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: 4096 },
             ))
         );
+    }
+}
+
+#[cfg(test)]
+mod scalar_stop_tests {
+    use super::*;
+    use filament_exact::{Cancel, CancelCause, Integer, Rational, RationalArithmetic};
+    use std::sync::{Arc, OnceLock};
+
+    #[test]
+    fn rational_scalar_restoration_preserves_cancel_and_budget_stops() {
+        let numerator = Rational::from_integer(Integer::from(1_i64));
+        let denominator = Rational::from_integer(Integer::from(2_i64));
+        let cancel_handle = Arc::new(OnceLock::<Cancel>::new());
+        let observer_handle = Arc::clone(&cancel_handle);
+        let cancel = Cancel::observing(move || {
+            observer_handle
+                .get()
+                .expect("the observed cancellation handle is initialized")
+                .cancel(CancelCause::Requested);
+        });
+        cancel_handle
+            .set(cancel.clone())
+            .expect("the observed cancellation handle initializes once");
+        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
+            .with_cancel(cancel.clone());
+        let outcome = filament_exact::evaluate_rational_arithmetic(
+            RationalArithmetic::Divide(&numerator, &denominator),
+            None,
+            &mut meter,
+        );
+        assert!(matches!(&outcome, Outcome::Incomplete(_)));
+        assert!(matches!(
+            completed(outcome, &cancel),
+            Err(ModelRestoreError::Key(ModelKeyError::Cancelled(
+                CancelCause::Requested
+            )))
+        ));
+
+        let mut limits = fsl_semantics::check::SCALAR_LIMITS_UNLIMITED;
+        limits.integer_bits = 0;
+        let budget_cancel = Cancel::new();
+        let mut meter = Meter::new(limits).with_cancel(budget_cancel.clone());
+        let outcome = filament_exact::evaluate_rational_arithmetic(
+            RationalArithmetic::Divide(&numerator, &denominator),
+            None,
+            &mut meter,
+        );
+        assert!(matches!(&outcome, Outcome::Incomplete(_)));
+        assert!(matches!(
+            completed(outcome, &budget_cancel),
+            Err(ModelRestoreError::Accounting(_))
+        ));
     }
 }
