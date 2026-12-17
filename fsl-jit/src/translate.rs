@@ -1674,7 +1674,7 @@ impl Emitter<'_, '_, '_> {
             }
             let return_function = emitter
                 .return_function
-                .ok_or_else(|| fault("jit-return-function-present"))?;
+                .ok_or_else(|| fault("jit-evaluation-continuation-return-function-present"))?;
             let return_data = emitter
                 .return_data
                 .ok_or_else(|| fault("jit-return-data-present"))?;
