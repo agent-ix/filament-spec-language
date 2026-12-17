@@ -455,12 +455,15 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
             .bound_item(0)
             .expect("the selected item retains its FR-307 result");
         if self.package_route {
-            assert_eq!(
-                bound.expect_err("package route must not fabricate binding"),
-                &fsl_analyze::provider::ProviderBoundItemRefusal::AdmittedPackageBindingUnavailable {
+            match bound {
+                Err(refusal) => assert_eq!(
+                    refusal,
+                    &fsl_analyze::provider::ProviderBoundItemRefusal::AdmittedPackageBindingUnavailable {
                     item: claim.claim().clone(),
-                }
-            );
+                    }
+                ),
+                Ok(_) => panic!("package route must not fabricate an FR-307 binding"),
+            }
         } else {
             let fsl_analyze::provider::ProviderBoundItemView::Bound(bound) =
                 bound.expect("source route exports the selected FR-307 binding")
