@@ -843,12 +843,6 @@ fn refinement_operation_contract_prove_options_match_on_source_and_package() {
             "{route}: {}",
             result.outcome.as_json()
         );
-        assert_eq!(
-            generated_second["request"]["options"]["solver_limit"],
-            "10",
-            "{route}: {}",
-            result.outcome.as_json()
-        );
         assert_eq!(generated_second["category"], "refusal");
         assert_eq!(
             generated_second["record"]["diagnostic"]["cause"],
@@ -859,6 +853,12 @@ fn refinement_operation_contract_prove_options_match_on_source_and_package() {
         assert_eq!(
             generated_second["record"]["diagnostic"]["detail"]["option"],
             "solver_limit",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["detail"]["value"],
+            "10",
             "{route}: {}",
             result.outcome.as_json()
         );
