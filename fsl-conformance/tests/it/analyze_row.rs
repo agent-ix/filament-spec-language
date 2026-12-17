@@ -19,12 +19,9 @@ fn backend_of(outcome: &fsl_qualification::CaseOutcome) -> String {
         .expect("a named engine")
 }
 
-/// Each of `analyze`'s applicable cells returns its kind: the EN-5 item
-/// `proved`, the EN-1 item `refuted` and `incomplete` under `max_states` 1,
-/// the binding refusal, the unsupported clause item, and the cancelled EN-4
-/// item. FR-564-AC-4 is not tagged here: its `ItemCounterexample` for the
-/// `refuted` cell is not produced yet, so the AC stays open.
-#[trace("TC-1391")]
+/// Each of `analyze`'s applicable cells returns its kind, including the
+/// `ItemCounterexample` on the refuted EN-1 item.
+#[trace("TC-1391", "FR-564-AC-4")]
 #[test]
 fn analyze_returns_each_reachable_kind() {
     let proved = outcome_of(Verb::Analyze, OutcomeKind::Success);

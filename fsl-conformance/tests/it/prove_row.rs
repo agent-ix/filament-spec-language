@@ -13,9 +13,8 @@ use crate::support::{
 };
 
 /// Each applicable cell of `prove` (FSL half) yields one FR-286 item of its
-/// kind. FR-564-AC-6 is not tagged here: the `refuted` item's counterexample
-/// is not produced yet, so the AC stays open.
-#[trace("TC-1393")]
+/// kind, including the `ItemCounterexample` on the refuted item.
+#[trace("TC-1393", "FR-564-AC-6")]
 #[test]
 fn prove_yields_an_item_of_each_reachable_kind() {
     for (kind, exit, result) in [
