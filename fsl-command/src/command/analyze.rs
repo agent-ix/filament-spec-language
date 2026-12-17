@@ -1880,6 +1880,7 @@ pub(super) fn run_prove(
                     certification_override,
                     input.certification_override,
                 );
+                prepare_prove_options(input.items.as_mut(), directory);
                 (*input, intake)
             }
             Readout::Package(mut selection) => {
@@ -1887,6 +1888,7 @@ pub(super) fn run_prove(
                     certification_override,
                     selection.certification_override,
                 );
+                prepare_prove_options(selection.items.as_mut(), directory);
                 return run_package_with(
                     *selection,
                     negotiate,
@@ -1922,6 +1924,19 @@ pub(super) fn apply_certification_override(
     request: Option<fsl_replay::CertificationPolicy>,
 ) -> Option<fsl_replay::CertificationPolicy> {
     caller.or(request)
+}
+
+/// Resolve authored paths and materialize defaults without deciding whether
+/// the selected backend accepts the options. FR-290 routing and the selected
+/// manifest own that decision inside the shared item negotiator.
+#[implements("FSpec-FR-833-AC-24", "FSpec-FR-833-AC-26")]
+#[implements("FSpec-FR-833-AC-27", "FSpec-FR-833-AC-29")]
+fn prepare_prove_options(items: Option<&mut Vec<ItemSelection>>, request_dir: &Path) {
+    let Some(items) = items else { return };
+    for (index, item) in items.iter_mut().enumerate() {
+        item.prove_pointer_index = Some(index);
+        item.prove_request_dir = Some(request_dir.to_path_buf());
+    }
 }
 
 /// The run's registry: the engines `options.engine_set` selects with the
@@ -3385,7 +3400,9 @@ pub(super) fn refuse_engine_conflict(
 fn admission_cause(refusal: fsl_analyze::analyze::AnalyzeRefusal) -> RunCause {
     use fsl_analyze::analyze::AnalyzeRefusal;
     match refusal {
-        AnalyzeRefusal::HybridProcessPreparation(original) => input_refusal::preparation_cause(*original),
+        AnalyzeRefusal::HybridProcessPreparation(original) => {
+            input_refusal::preparation_cause(*original)
+        }
         AnalyzeRefusal::EngineConflict { position, setting } => {
             engine_conflict((position, setting))
         }

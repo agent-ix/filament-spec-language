@@ -578,6 +578,318 @@ fn refinement_operation_contract_selection_matches_generated_source_occurrences(
     }
 }
 
+/// FR-833 option ownership survives generated operation-contract expansion on
+/// both the source and checked-package prove routes.
+#[trace(
+    "FR-940-AC-54",
+    "FSpec-FR-833-AC-23",
+    "FSpec-FR-833-AC-24",
+    "FSpec-FR-833-AC-26"
+)]
+#[test]
+fn refinement_operation_contract_prove_options_match_on_source_and_package() {
+    use filament_checked::model::capability::Capability;
+    use fsl_analyze::analyze::{BackendTool, Engine};
+    use fsl_analyze::provider::{
+        ExternalProvider, ProviderAnswer, ProviderOptions, ProviderRequest, ProviderVerdict,
+    };
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+    use std::collections::BTreeSet;
+    use std::sync::{Arc, Mutex};
+
+    #[derive(Debug)]
+    struct OptionsRecorder(Arc<Mutex<Vec<Value>>>);
+
+    impl ExternalProvider for OptionsRecorder {
+        fn settle(
+            &self,
+            request: &ProviderRequest<'_>,
+            _cancel: &filament_exact::Cancel,
+            _output: &mut fsl_foundation::budget::OutputAdmission,
+        ) -> Result<Vec<ProviderAnswer>, fsl_foundation::budget::OutputAdmissionFailure> {
+            let wire = serde_json::to_value(request).expect("provider request serializes");
+            self.0
+                .lock()
+                .expect("provider request recorder is available")
+                .extend(
+                    wire["items"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .map(|item| item["options"].clone()),
+                );
+            Ok(request
+                .items()
+                .iter()
+                .map(|item| ProviderAnswer::new(item.index(), item.kind(), ProviderVerdict::Proved))
+                .collect::<Result<Vec<_>, _>>()
+                .expect("the sibling provider answer is valid"))
+        }
+    }
+
+    fn kani_provider(calls: Arc<Mutex<Vec<Value>>>) -> Engine {
+        let descriptor = BackendDescriptor::new(
+            Candidate::new(fsl_foundation::BackendId::new("kani")),
+            ProviderOrigin::Process,
+            ProviderParty::ThirdParty,
+            [
+                (Capability::ValueValidity, Mode::Bounded),
+                (Capability::ValueValidity, Mode::Unbounded),
+            ],
+            Some(BTreeSet::from([fsl_foundation::bound::DomainKind::Integer])),
+            None,
+        )
+        .expect("the test Kani descriptor is valid")
+        .with_options(
+            [
+                "crate",
+                "toolchain",
+                "unwind",
+                "memory_bytes",
+                "wall_clock_ms",
+            ]
+            .into_iter()
+            .map(|name| (name.to_owned(), String::new())),
+        );
+        Engine::external(
+            descriptor,
+            BackendTool::new("kani", "test").expect("the test tool identity is valid"),
+            Box::new(OptionsRecorder(calls)),
+        )
+        .expect("the Kani test provider registers")
+    }
+
+    let ws = Workspace::new("refinement-operation-contract-prove-options");
+    let refinement_options = json!({
+        "crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"32"
+    });
+    let sibling_options = json!({
+        "crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani",
+        "unwind":"64", "memory_bytes":"8589934592"
+    });
+    let items = json!([
+        {"claim":"CasRefinesCounter", "kind":"operation-contract", "backend":"kani",
+            "options":refinement_options},
+        {"claim":"Positive", "kind":"value-validity", "backend":"kani",
+            "options":sibling_options}
+    ]);
+    let (request_path, mut request, world) = prepare_refinement_request_variant(
+        &ws,
+        &refinement_fixture::cas_refines_counter(),
+        items,
+        false,
+        refinement_fixture::Variant::CAS,
+    );
+    let _ = request_path;
+
+    // The canonical refinement unit has no value-validity helper by default;
+    // add one simple dispatchable sibling without changing the refinement.
+    let program = request["request"]["program"]["source"]["file"]
+        .as_str()
+        .expect("the request selects its source file");
+    let mut source = std::fs::read_to_string(ws.path(program)).expect("the source is readable");
+    source.push_str("\nfunction Positive using v(n: Int[0, 2]): Boolean pure { n >= 0 }\n");
+    ws.write(program, source.as_bytes());
+
+    let (mut package_members, _) = package_selection(&ws, &request["request"]);
+    let refinement_key = world
+        .refinement()
+        .identity()
+        .expect("the canonical refinement has an admitted identity")
+        .clone();
+    request["format"] = json!("native-prove/1");
+    package_members["items"][0]["backend"] = json!("kani");
+    package_members["items"][1]["backend"] = json!("kani");
+    let source_request = request.clone();
+    let package_request = json!({"format":"native-prove/1","request":package_members});
+
+    let generated = generated_operation_contract_ordinals(&world, &refinement_key);
+    assert!(
+        !generated.is_empty(),
+        "the refinement has generated occurrences"
+    );
+
+    let crate_manifest = ws.write(
+        "proof-crate/Cargo.toml",
+        b"[package]\nname = \"proof-crate\"\nversion = \"0.1.0\"\nedition = \"2024\"\n[lib]\npath = \"src/lib.rs\"\n",
+    );
+    ws.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+    ws.write("bin/cargo-kani", b"test tool entry point\n");
+    let mut expected_sibling_options = sibling_options.clone();
+    expected_sibling_options["crate"] =
+        json!(crate_manifest.canonicalize().unwrap().to_string_lossy());
+    expected_sibling_options["toolchain"] = json!(ws
+        .path("bin/cargo-kani")
+        .canonicalize()
+        .unwrap()
+        .to_string_lossy());
+    expected_sibling_options["wall_clock_ms"] = json!("1800000");
+
+    let run = |name: &str, request: &Value| {
+        let path = ws.write(name, request.to_string().as_bytes());
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let result = fsl_command::command::prove_with_providers_and_limits(
+            &path,
+            fsl_command::command::RunLimits::default(),
+            &fsl_command::command::CommandLimits::prove(),
+            &crate::analyze_cli_support::Fr290,
+            vec![kani_provider(Arc::clone(&calls))],
+            &ProviderOptions {
+                engine_set: fsl_analyze::provider::EngineSet::Empty,
+                ..ProviderOptions::default()
+            },
+            &filament_exact::Cancel::new(),
+        )
+        .unwrap_or_else(|error| panic!("{name}: {error:?}"));
+        (result, calls)
+    };
+    let (source, source_calls) = run("prove-source.json", &source_request);
+    let (package, package_calls) = run("prove-package.json", &package_request);
+
+    for (route, result, calls) in [
+        ("source", &source, &source_calls),
+        ("package", &package, &package_calls),
+    ] {
+        let items = result.outcome.items();
+        assert_eq!(
+            items.len(),
+            generated.len() + 1,
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        for (index, item) in items.iter().take(generated.len()).enumerate() {
+            assert_eq!(
+                item["request_index"],
+                index,
+                "{route}: {}",
+                result.outcome.as_json()
+            );
+            assert_eq!(
+                item["request"]["options"],
+                refinement_options,
+                "{route}: {}",
+                result.outcome.as_json()
+            );
+            assert_eq!(
+                item["category"],
+                "unsupported",
+                "{route}: {}",
+                result.outcome.as_json()
+            );
+        }
+        let sibling = &items[generated.len()];
+        assert_eq!(
+            sibling["request_index"],
+            generated.len(),
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            sibling["request"]["options"],
+            sibling_options,
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            sibling["record"]["result"],
+            "proved",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .expect("provider request recorder is available")
+                .len(),
+            1,
+            "{route} dispatches only the simple sibling"
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .expect("provider request recorder is available")
+                .as_slice(),
+            std::slice::from_ref(&expected_sibling_options),
+            "{route} sends only the sibling to Kani with its effective options"
+        );
+    }
+    assert_eq!(
+        source.outcome.as_json(),
+        package.outcome.as_json(),
+        "source and package prove routes produce the same document"
+    );
+
+    let mut refused_source_request = source_request.clone();
+    refused_source_request["request"]["items"][0]["options"]["solver_limit"] = json!("10");
+    let mut refused_package_request = package_request.clone();
+    refused_package_request["request"]["items"][0]["options"]["solver_limit"] = json!("10");
+    let (refused_source, refused_source_calls) = run(
+        "prove-source-expanded-option-refusal.json",
+        &refused_source_request,
+    );
+    let (refused_package, refused_package_calls) = run(
+        "prove-package-expanded-option-refusal.json",
+        &refused_package_request,
+    );
+
+    for (route, result, calls) in [
+        ("source", &refused_source, &refused_source_calls),
+        ("package", &refused_package, &refused_package_calls),
+    ] {
+        let generated_second = &result.outcome.items()[1];
+        assert_eq!(
+            generated_second["request_index"],
+            1,
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(generated_second["category"], "refusal");
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["cause"],
+            "unknown-option",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["detail"]["option"],
+            "solver_limit",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["detail"]["value"],
+            "10",
+            "{route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            generated_second["record"]["diagnostic"]["detail"]["pointer"],
+            "/request/items/0/options/solver_limit",
+            "expanded request_index 1 retains the original authored input pointer: {route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            result.outcome.items()[generated.len()]["record"]["result"],
+            "proved",
+            "the simple sibling remains dispatchable: {route}: {}",
+            result.outcome.as_json()
+        );
+        assert_eq!(
+            calls
+                .lock()
+                .expect("provider request recorder is available")
+                .as_slice(),
+            std::slice::from_ref(&expected_sibling_options),
+            "only the simple sibling reaches Kani: {route}"
+        );
+    }
+    assert_eq!(
+        refused_source.outcome.as_json(),
+        refused_package.outcome.as_json(),
+        "source and package option-refusal documents match"
+    );
+}
+
 /// A real initial mapping violation replays through the package's checked owner.
 #[trace("FR-940-AC-54", "FSpec-FR-485-AC-9", "FSpec-FR-485-AC-18")]
 #[test]

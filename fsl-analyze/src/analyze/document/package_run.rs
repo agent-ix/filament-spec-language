@@ -66,21 +66,21 @@ pub use operation_contract::OperationContractFact;
 pub(crate) use operation_contract::PackageSimulationInput;
 pub use resolution_helpers::PendingPackageItem;
 use resolution_helpers::{declaration_pending_family, pending_refinement, protocol_parallel_name};
+mod claim_resolution;
+mod plan;
 mod probability;
 mod schedule;
-mod plan;
-mod claim_resolution;
 pub(crate) use plan::{settle_plan_step, PlanStep};
+mod hybrid;
 mod source_availability;
 mod state_clause;
 mod task_preparation;
-mod hybrid;
 
 use super::{
     candidate_list, invalid_kind, negotiate_items, negotiated_routes, temporal_settings,
     unknown_claim, unknown_option, write_run, AnalyzeDocumentError, ItemReads, ItemSelection,
-    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun, SettlementGraphs,
-    SubjectSelection,
+    Negotiate, Negotiation, ResolvedClaim, ResolvedItem, SettledParts, SettledRun,
+    SettlementGraphs, SubjectSelection,
 };
 
 /// A package family that stops the request before execution (FR-940).
@@ -802,7 +802,9 @@ fn with_package_settlement<R>(
     let runnable = named
         .iter()
         .any(|named| !matches!(named, Named::Settled(_) | Named::Hybrid { .. }));
-    let whole_package_observation = named.iter().any(|item| matches!(item, Named::Simulation(_)));
+    let whole_package_observation = named
+        .iter()
+        .any(|item| matches!(item, Named::Simulation(_)));
     let mut protocol_refinements = Vec::new();
     for selected in &named {
         let Named::Refinement {
@@ -992,22 +994,24 @@ fn with_package_settlement<R>(
     let mut hybrid_items = BTreeMap::new();
     for item in named {
         match item {
-            Named::Hybrid { index, name, selected, selection } => {
-                match hybrid::resolve(&reads, index, name, &selected, selection)? {
-                    Resolution::Settled(settled) => resolved.push(selection.settlement(
-                        settled, Some(Capability::TemporalSatisfaction),
-                    )),
-                    Resolution::Claim(claim, ()) => {
-                        owners.insert(
-                            claim.item.claim.clone(),
-                            Some(selected.model().node.package().to_owned()),
-                        );
-                        clause_claims.push(claim.item.claim.clone());
-                        hybrid_items.insert(index, selected);
-                        resolved.push(ResolvedItem::Claim(claim));
-                    }
+            Named::Hybrid {
+                index,
+                name,
+                selected,
+                selection,
+            } => match hybrid::resolve(&reads, index, name, &selected, selection)? {
+                Resolution::Settled(settled) => resolved
+                    .push(selection.settlement(settled, Some(Capability::TemporalSatisfaction))),
+                Resolution::Claim(claim, ()) => {
+                    owners.insert(
+                        claim.item.claim.clone(),
+                        Some(selected.model().node.package().to_owned()),
+                    );
+                    clause_claims.push(claim.item.claim.clone());
+                    hybrid_items.insert(index, selected);
+                    resolved.push(ResolvedItem::Claim(claim));
                 }
-            }
+            },
             Named::Simulation(item) => resolved.push(ResolvedItem::Simulation(Box::new(item))),
             Named::Composition {
                 index, selection, ..
@@ -1032,28 +1036,44 @@ fn with_package_settlement<R>(
                         Some(Route::Hyper(subject)) => {
                             hyper_claims.push(occurrence);
                             if claim.item.kind == Capability::TemporalSatisfaction {
-                                if let Some(models) = subject.subject_models() { hyper_subjects.extend(models.clone()); }
+                                if let Some(models) = subject.subject_models() {
+                                    hyper_subjects.extend(models.clone());
+                                }
                             }
                         }
                         Some(Route::Probability) => probability_claims.push(occurrence),
-                        Some(Route::Refinement(_) | Route::Relation(_) | Route::OperationContract(_)) => relation_claims.push(occurrence),
+                        Some(
+                            Route::Refinement(_) | Route::Relation(_) | Route::OperationContract(_),
+                        ) => relation_claims.push(occurrence),
                         Some(Route::Clause { subject, .. }) => {
                             let occurrence = subject.occurrence().clone();
-                            owners.insert(occurrence.clone(), owner_of_clause(package, subject.clause()));
+                            owners.insert(
+                                occurrence.clone(),
+                                owner_of_clause(package, subject.clause()),
+                            );
                             clause_claims.push(occurrence);
                         }
                         Some(Route::StateClause) => invariant_claims.push(occurrence),
                         Some(Route::Value(_)) => value_claims.push(occurrence),
                         Some(Route::Schedule(_)) => schedule_claims.push(occurrence),
                         Some(Route::StateGraph(subject)) => {
-                            owners.insert(occurrence.clone(), owner_of_graph(package, subject.claim()));
+                            owners.insert(
+                                occurrence.clone(),
+                                owner_of_graph(package, subject.claim()),
+                            );
                             graph_claims.push(occurrence);
                         }
-                        Some(Route::ProtocolAnalysis | Route::SuppliedProtocol(_)) => protocol_claims.push(occurrence),
-                        Some(Route::Deadlock | Route::TimeLock(_) | Route::ProtocolFreedom { .. })
+                        Some(Route::ProtocolAnalysis | Route::SuppliedProtocol(_)) => {
+                            protocol_claims.push(occurrence)
+                        }
+                        Some(
+                            Route::Deadlock | Route::TimeLock(_) | Route::ProtocolFreedom { .. },
+                        )
                         | None => {}
                     }
-                    if let Some(route) = route { routes.insert(index, route); }
+                    if let Some(route) = route {
+                        routes.insert(index, route);
+                    }
                     resolved.push(ResolvedItem::Claim(claim));
                 }
             },
@@ -1193,6 +1213,7 @@ fn with_package_settlement<R>(
         negotiate,
         &ItemReads {
             admit: &admit,
+            registrations: engines,
             extent: &|item| {
                 if matches!(
                     routes.get(&item.request_index),
@@ -1209,9 +1230,15 @@ fn with_package_settlement<R>(
                     })
                 };
                 let Some(owner) = owner else { return Ok(None) };
-                let held = std::ptr::eq(owner, package).then(|| hybrid_reader.wire()).flatten();
+                let held = std::ptr::eq(owner, package)
+                    .then(|| hybrid_reader.wire())
+                    .flatten();
                 let row = owner.package().requirement_items().iter().find(|row| {
-                    held.map_or_else(|| owner.node_key(&row.claim), |wire| wire.key(&row.claim).ok()).as_ref()
+                    held.map_or_else(
+                        || owner.node_key(&row.claim),
+                        |wire| wire.key(&row.claim).ok(),
+                    )
+                    .as_ref()
                         == Some(item.claim.node())
                         && row.occurrence.role.as_wire() == item.claim.origin().role().as_str()
                         && row.occurrence.ordinal == item.claim.origin().ordinal()
@@ -1235,6 +1262,7 @@ fn with_package_settlement<R>(
             owner: &owner,
             family: &family,
             engines: limits.engines,
+            operation,
         },
     )?;
     let echoes = super::composition_native::bind_policies(echoes, certification);
@@ -1303,7 +1331,16 @@ fn with_package_settlement<R>(
         for item in &negotiated {
             if let Some(selected) = hybrid_items.get(&item.item.request_index) {
                 let wire = hybrid_reader.wire().ok_or(AnalyzeDocumentError::Fault)?;
-                analyzed.push(hybrid::item(selected, package_bytes, wire, supply, &hybrid_process_budget, item, engines, limits)?);
+                analyzed.push(hybrid::item(
+                    selected,
+                    package_bytes,
+                    wire,
+                    supply,
+                    &hybrid_process_budget,
+                    item,
+                    engines,
+                    limits,
+                )?);
             } else if let Some(work) = &work {
                 let route = routes.remove(&item.item.request_index);
                 analyzed.push(work.item(route, item, cancel));
@@ -1437,8 +1474,10 @@ fn with_package_settlement<R>(
                 precomputed_outcomes,
                 graphs: SettlementGraphs {
                     own: hybrid_reader.wire().map_or_else(
-                        || super::super::DocumentGraphs::of_bytes(package_bytes)
-                            .map(std::borrow::Cow::Owned),
+                        || {
+                            super::super::DocumentGraphs::of_bytes(package_bytes)
+                                .map(std::borrow::Cow::Owned)
+                        },
                         |wire| Ok(std::borrow::Cow::Borrowed(wire)),
                     ),
                     unavailable_nodes: BTreeMap::new(),
@@ -1597,7 +1636,9 @@ fn resolve_names<'s>(
     let mut named = Vec::with_capacity(selections.len());
     for selection in selections {
         let index = RequestIndex::new(named.len());
-        let unknown_kind = selection.kind.as_deref()
+        let unknown_kind = selection
+            .kind
+            .as_deref()
             .is_some_and(|label| capability_from_wire(label).is_err());
         let selected_hybrid = if unknown_kind {
             None
@@ -1756,14 +1797,28 @@ fn resolve_names<'s>(
                     });
                 }
             }
-            if unknown_kind && !derived && hybrid::names_hybrid(hybrid_reader, budget, cancel, name)? {
-                return Ok(Named::Settled(invalid_kind(index, Some(name), "unknown-kind")));
+            if unknown_kind
+                && !derived
+                && hybrid::names_hybrid(hybrid_reader, budget, cancel, name)?
+            {
+                return Ok(Named::Settled(invalid_kind(
+                    index,
+                    Some(name),
+                    "unknown-kind",
+                )));
             }
             if let Some(selected) = selected_hybrid {
                 if !derived && !composition_kind {
                     return match selected {
-                        Ok(selected) => Ok(Named::Hybrid { index, name, selected, selection }),
-                        Err(failure) => Ok(Named::Settled(hybrid::unsupported(index, name, failure))),
+                        Ok(selected) => Ok(Named::Hybrid {
+                            index,
+                            name,
+                            selected,
+                            selection,
+                        }),
+                        Err(failure) => {
+                            Ok(Named::Settled(hybrid::unsupported(index, name, failure)))
+                        }
                     };
                 }
             }
@@ -2284,13 +2339,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             return Err(fault());
         }
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            selection.options.as_ref().unwrap_or(&backend_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
         }
@@ -2407,13 +2463,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             },
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refusal) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            selection.options.as_ref().unwrap_or(&backend_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refusal));
         }
@@ -2590,14 +2647,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if capability_applies_to_declaration(kind, DeclarationFamily::TemporalTrace) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
                 self.registry,
                 named.as_ref(),
-                &backend_options,
+                selection.options.as_ref().unwrap_or(&backend_options),
+                selection.prove_pointer_index,
             ) {
                 return Ok(Resolution::Settled(refused));
             }
@@ -2713,7 +2771,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                         extent: ExtentClassification::Bounded,
                         backend: named,
                         candidates: candidate_list(&candidates),
-                        options: options(selection, selection.options.clone().unwrap_or_default()),
+                        options: options(selection, selection.backend_options()),
                         form: None,
                     },
                     claim_name: name.to_owned(),
@@ -2746,20 +2804,21 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             ClauseTarget::Unread(refusal) => return Err(shape_refusal(format!("{refusal:?}"))),
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if capability_applies_to_declaration(kind, DeclarationFamily::Value) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
                 self.registry,
                 named.as_ref(),
-                &backend_options,
+                selection.options.as_ref().unwrap_or(&backend_options),
+                selection.prove_pointer_index,
             ) {
                 return Ok(Resolution::Settled(refused));
             }
         }
-        let selected_expression = selected_role
-            == Some(filament_contract_model::CheckedOccurrenceRole::Expression);
+        let selected_expression =
+            selected_role == Some(filament_contract_model::CheckedOccurrenceRole::Expression);
         let record = if selected_expression {
             let rows = self
                 .package
@@ -2866,13 +2925,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let key = input.package().node_key(&declaration).ok_or_else(fault)?;
         let claim = OccurrenceKey::declaration(key);
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            selection.options.as_ref().unwrap_or(&backend_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
         }
@@ -2984,7 +3044,7 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             }
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let mut backend_options = selection.options.clone().unwrap_or_default();
+        let mut backend_options = selection.backend_options();
         let role = (kind == Capability::LocalProjection)
             .then(|| backend_options.remove("role"))
             .flatten();
@@ -2998,7 +3058,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             Some(name),
             self.registry,
             named.as_ref(),
-            &published_options,
+            selection.options.as_ref().unwrap_or(&published_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
         }
@@ -3200,13 +3261,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let form = temporal_settings(&temporal);
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            selection.options.as_ref().unwrap_or(&backend_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
         }
@@ -3330,13 +3392,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            selection.options.as_ref().unwrap_or(&backend_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
         }
@@ -3519,13 +3582,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            selection.options.as_ref().unwrap_or(&backend_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
         }
@@ -3678,14 +3742,15 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
             None => Capability::TemporalSatisfaction,
         };
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if capability_applies_to_declaration(kind, DeclarationFamily::TemporalTrace) {
             if let Some(refused) = unknown_option(
                 index,
                 Some(name),
                 self.registry,
                 named.as_ref(),
-                &backend_options,
+                selection.options.as_ref().unwrap_or(&backend_options),
+                selection.prove_pointer_index,
             ) {
                 return Ok(Resolution::Settled(refused));
             }
@@ -3873,13 +3938,14 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
         let temporal = selection.temporal.clone().unwrap_or_default();
         let own_subject = self.own_subject(index, selection)?;
         let named = selection.backend.as_deref().map(BackendId::new);
-        let backend_options = selection.options.clone().unwrap_or_default();
+        let backend_options = selection.backend_options();
         if let Some(refused) = unknown_option(
             index,
             Some(name),
             self.registry,
             named.as_ref(),
-            &backend_options,
+            selection.options.as_ref().unwrap_or(&backend_options),
+            selection.prove_pointer_index,
         ) {
             return Ok(Resolution::Settled(refused));
         }
@@ -3920,6 +3986,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 assessment: None,
                 backend_options,
                 protocol_analysis: None,
+                prove_authored_options: selection.prove_option_context(),
+                prove_pointer_index: selection.prove_pointer_index,
             },
             form: Some(ItemForm::Temporal(form)),
         };
@@ -3984,6 +4052,8 @@ fn options(selection: &ItemSelection, backend_options: BTreeMap<String, String>)
         assessment: selection.assessment,
         backend_options,
         protocol_analysis: None,
+        prove_authored_options: selection.prove_option_context(),
+        prove_pointer_index: selection.prove_pointer_index,
     }
 }
 

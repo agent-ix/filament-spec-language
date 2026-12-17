@@ -25,7 +25,9 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
     ) -> Result<Resolution<()>, PackageRunError> {
         let fault = || PackageRunError::from(super::AnalyzeDocumentError::Fault);
         let input = self.input.ok_or_else(fault)?;
-        let node = input.prepare_node_key(self.package, declaration).map_err(super::input_refusal)?;
+        let node = input
+            .prepare_node_key(self.package, declaration)
+            .map_err(super::input_refusal)?;
         let occurrence = OccurrenceKey::new(
             node,
             filament_exact::Origin::new(filament_exact::Role::new("claim"), ordinal),
@@ -129,7 +131,8 @@ impl<'r, 'a: 'r> ClaimReads<'r, 'a> {
                 Some(name),
                 self.registry,
                 named.as_ref(),
-                &backend_options,
+                selection.options.as_ref().unwrap_or(&backend_options),
+                selection.prove_pointer_index,
             ) {
                 return Ok(Resolution::Settled(refused));
             }

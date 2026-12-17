@@ -234,7 +234,7 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
     let applies = protocol_deadlock
         || crate::claim_family::claim_family(package, item_kind, &claim)
             .is_some_and(|family| capability_applies_to_declaration(kind, family));
-    let mut backend_options = selection.options.clone().unwrap_or_default();
+    let mut backend_options = selection.backend_options();
     let projection_role = if kind == Capability::LocalProjection {
         backend_options.remove("role")
     } else {
@@ -253,7 +253,8 @@ pub(super) fn resolve_one_at_occurrence_with_protocol_ordinals(
             Some(name),
             registry,
             named.as_ref(),
-            &published_options,
+            selection.options.as_ref().unwrap_or(&published_options),
+            selection.prove_pointer_index,
         ) {
             return refused.with_settlement_kind(kind);
         }
@@ -884,6 +885,8 @@ impl FinishState<'_, '_> {
                     selection.protocol = protocol.clone();
                     selection
                 }),
+                prove_authored_options: selection.prove_option_context(),
+                prove_pointer_index: selection.prove_pointer_index,
             },
             form,
         };

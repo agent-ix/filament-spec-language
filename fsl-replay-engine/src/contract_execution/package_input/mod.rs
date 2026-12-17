@@ -7,7 +7,7 @@ mod simulation;
 pub use fact::OperationContractFact;
 use simulation::{simulation_facts, SimulationFacts};
 
-use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole};
+use filament_contract_model::{CheckedNodeId, CheckedOccurrenceRole};
 use filament_exact::NodeKey;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PackageModelInput;
@@ -43,18 +43,10 @@ impl<'r, 'p> PackageSimulationInput<'r, 'p> {
         if occurrence.origin().role().as_str() != CheckedOccurrenceRole::Generated.as_wire() {
             return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
         }
-        let family = package
-            .node_key(declaration)
-            .ok_or(OperationContractFact::GeneratedRefinementOccurrenceIdentity)?;
-        if &family != occurrence.node() {
+        let Some(family) = package.node_key(declaration) else {
             return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
-        }
-        if !package.package().requirement_items().iter().any(|row| {
-            row.kind == CapabilityKind::OperationContract
-                && row.claim == *declaration
-                && row.occurrence.role == CheckedOccurrenceRole::Generated
-                && row.occurrence.ordinal == occurrence.origin().ordinal()
-        }) {
+        };
+        if &family != occurrence.node() {
             return Err(OperationContractFact::GeneratedRefinementOccurrenceIdentity);
         }
         if !std::ptr::eq(input.package(), package) {
