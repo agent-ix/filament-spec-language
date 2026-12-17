@@ -33,6 +33,7 @@ fsl-engine-explicit = { path = "../fsl-engine-explicit", optional = true }
 # Request-file fuzzing uses the same non-core command entries as the CLI.
 fsl-command = { path = "../fsl-command" }
 tempfile = "3.27.0"
+toml = "0.8.23"
 # The symmetry declaration a state-graph request carries.
 fsl-route = { path = "../fsl-route" }
 filament-exact = { workspace = true }
@@ -125,6 +126,10 @@ harness = false
 
 [[bench]]
 name = "package"
+harness = false
+
+[[bench]]
+name = "performance_cases"
 harness = false
 
 [lints.rust]
