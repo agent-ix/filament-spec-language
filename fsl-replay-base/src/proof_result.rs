@@ -1561,6 +1561,7 @@ struct LinkedEvaluationWhereWire {
 }
 
 impl<'de> Deserialize<'de> for LinkedEvaluationWhere {
+    #[implements("FSpec-FR-331-AC-99")]
     fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         use serde::de::Error;
 
@@ -1665,6 +1666,7 @@ enum LinkedEvaluationStopWire {
 }
 
 impl<'de> Deserialize<'de> for LinkedEvaluationStop {
+    #[implements("FSpec-FR-331-AC-99")]
     fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         use serde::de::Error;
 
@@ -1769,6 +1771,7 @@ impl<'de> Deserialize<'de> for LinkedEvaluationStop {
 }
 
 impl<'de> Deserialize<'de> for LinkedEvaluationDiagnostic {
+    #[implements("FSpec-FR-331-AC-99")]
     fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
         use serde::de::Error;
 
@@ -1782,12 +1785,14 @@ impl<'de> Deserialize<'de> for LinkedEvaluationDiagnostic {
     }
 }
 
+#[implements("FSpec-FR-331-AC-99")]
 fn canonical_u64_string(value: &str) -> bool {
     value
         .parse::<u64>()
         .is_ok_and(|parsed| parsed.to_string() == value)
 }
 
+#[implements("FSpec-FR-331-AC-99")]
 fn canonical_decimal(value: &str) -> bool {
     matches!(value.as_bytes().first(), Some(b'0'..=b'9'))
         && value.bytes().all(|byte| byte.is_ascii_digit())
