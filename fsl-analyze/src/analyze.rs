@@ -3723,6 +3723,7 @@ impl Payload {
     /// names (`kind`, `candidate`, `modes`, `capacities`, `request_index`,
     /// `capability`, `family`).
     #[must_use]
+    #[implements("FR-104-AC-20")]
     #[implements("FSpec-FR-785-AC-2", "FSpec-FR-347-AC-4")]
     pub fn detail(&self) -> serde_json::Map<String, serde_json::Value> {
         use serde_json::{json, Value};
@@ -6855,6 +6856,7 @@ enum Overlay {
 #[implements("FR-255-AC-1")]
 #[implements("FR-289-AC-3")]
 #[implements("FR-731-AC-3", "FSpec-FR-051-AC-9")]
+#[implements("FR-104-AC-20")]
 fn settle(
     index: RequestIndex,
     kind: Capability,

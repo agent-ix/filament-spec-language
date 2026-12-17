@@ -2074,6 +2074,7 @@ fn work<'a>(
 /// `finite_bound_available` (FSpec FR-290-AC-14, FSL FR-940). Only this
 /// checker's refusal reads the extent bit; any other engine's `RequiresBound`
 /// keeps its own disposition.
+#[implements("FR-104-AC-20")]
 #[ix_trace_rs::string_edge]
 pub(super) fn contract_checker_bound<'a>(
     mut built: super::AnalyzeItem<'a>,
@@ -2112,6 +2113,7 @@ pub(super) fn contract_checker_bound<'a>(
 /// clause. Integer parameters are direct roots; integer fields are retained
 /// by the checked body as `self.field` attributes. This is diagnostic context
 /// only: the request's extent remains authoritative for refusal precedence.
+#[implements("FR-104-AC-20")]
 fn operation_contract_unbounded_name(
     package: &fsl_package::CheckedPackage,
     claim: &OccurrenceKey,

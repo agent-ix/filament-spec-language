@@ -4704,6 +4704,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
 /// This mirrors the source route's use of the requirement record: the package
 /// row's `DomainKey` is joined to the admitted clause binder key before its
 /// user-authored name is published.
+#[implements("FR-104-AC-20")]
 fn package_operation_contract_unbounded_name(
     package: &BarePackage<'_>,
     types: &filament_semantic_value::declaration::TypeEnvironment,
