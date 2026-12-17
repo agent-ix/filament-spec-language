@@ -204,6 +204,53 @@ synthesis Pick using v grammar Label domain Label satisfies { size(Pick.label) >
 }
 
 #[test]
+#[trace("FSpec-FR-194-AC-4", "FSpec-FR-194-AC-10")]
+fn text_ranks_follow_the_authored_lexicographic_domain() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path();
+    let unit = r#"language "ix:native" edition "1-draft";
+profile v = "filament.value.complete/v1";
+record Label { label: Text[0, 15; binary-utf8]; }
+synthesis Pick using v grammar Label domain Label satisfies { size(Pick.label) = 15 };
+"#;
+    let unit_source = source("unit.native");
+    std::fs::write(path.join("unit.native"), unit).unwrap();
+    let selection = json!({"declaration": "Pick", "limits": {"max_candidates": 16}});
+    let (exit, source_result) = run(
+        path,
+        json!({"models": [], "program": {"source": unit_source}, "synthesis": selection}),
+    );
+    assert_eq!(exit, 0, "{source_result}");
+    let candidate = &source_result["synthesis"];
+    assert_eq!(candidate["check"], "validated", "{source_result}");
+    assert_eq!(candidate["lineage"]["index"], 15, "{source_result}");
+    assert_eq!(candidate["explored"], json!({"visited": 16, "work": 16}));
+
+    compile_named(path, unit, unit_source["identity"].as_str().unwrap());
+    let (exit, package_result) = run(
+        path,
+        json!({"models": [], "package": {"directory": "handoff"}, "synthesis": selection}),
+    );
+    assert_eq!(exit, 0, "{package_result}");
+    assert_eq!(package_result["synthesis"], *candidate);
+
+    let (exit, result) = run(
+        path,
+        json!({"models": [], "package": {"directory": "handoff"}, "synthesis": {
+            "declaration": "Pick", "limits": {"max_candidates": 16},
+            "accounting": {"text_input_bytes": 14}
+        }}),
+    );
+    assert_eq!(exit, 22, "{result}");
+    assert_eq!(result["synthesis"]["status"], "incomplete", "{result}");
+    assert_eq!(result["synthesis"]["explored"]["visited"], 15, "{result}");
+    assert_eq!(
+        result["synthesis"]["cause"]["setting"], "accounting.text_input_bytes",
+        "{result}"
+    );
+}
+
+#[test]
 #[trace("FSpec-FR-194-AC-9")]
 fn refuses_a_record_domain_that_does_not_fit_its_grammar() {
     let directory = tempfile::tempdir().unwrap();

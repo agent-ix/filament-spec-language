@@ -45,6 +45,7 @@ use combinations_impl::small_binomial;
 
 mod exact_rank;
 mod synthesis;
+mod synthesis_text;
 pub use synthesis::{finite_record_domain, FiniteRecordDomain};
 mod tester_quantity;
 pub(super) use tester_quantity::{finite_tester_domain, supports_carried_quantity};
@@ -1175,7 +1176,7 @@ fn take_domain_children(domain: &mut Domain, out: &mut Vec<Domain>) {
         | Domain::CarriedQuantity(_)
         | Domain::Reference(_)
         | Domain::ClockReference(_)
-        | Domain::Text { .. }
+        | Domain::Text(_)
         | Domain::Listed(_) => {}
     }
 }
@@ -1351,10 +1352,7 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
             ValueType::Boolean => leaf(Domain::Boolean),
             ValueType::BoundedQuantity(bounds) => leaf(self.references.singleton_quantity(bounds)?),
             ValueType::CarriedQuantity(carried) => leaf(self.carried_quantity(carried)?),
-            ValueType::Text(text_type) => leaf(Domain::Text {
-                declared: *text_type,
-                enumeration: *text_type,
-            }),
+            ValueType::Text(text_type) => leaf(Domain::Text(*text_type)),
             ValueType::Int(interval) => {
                 let (span, lower) = match self.references.values.borrow_mut().as_mut() {
                     Some(values) => {
@@ -1378,9 +1376,8 @@ impl<'a, 'r, 'v> Builder<'a, 'r, 'v> {
                     None => span.to_u64(),
                 };
                 leaf(Domain::Int {
-                    first: lower,
+                    lower,
                     len: length.map_or(u128::MAX, u128::from),
-                    descending: false,
                 })
             }
             ValueType::Option(payload) => {
@@ -1974,9 +1971,9 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
                         Domain::Reference(objects) => objects.len() as u128,
                         Domain::ClockReference(references) => references.len() as u128,
                         Domain::Listed(values) => values.len() as u128,
-                        Domain::Text { enumeration, .. } => {
+                        Domain::Text(text_type) => {
                             let count = text_domain_count_selected(
-                                enumeration,
+                                text_type,
                                 self.cache,
                                 self.origins.as_deref_mut(),
                             );
@@ -2307,18 +2304,15 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 };
                 leaf(value)
             }
-            Domain::Int { first, len, descending } => {
+            Domain::Int { lower, len } => {
                 if index >= *len {
                     return Err(PastEnd);
                 }
                 let offset = u64::try_from(index).map_err(|_| PastEnd)?;
-                let offset = Integer::from(offset);
-                let value = if *descending {
-                    value_integer_sub(&mut self.origins, first, &offset)
-                } else {
-                    value_integer_add(&mut self.origins, first, &offset)
-                };
-                leaf(value.map(Value::Integer))
+                leaf(Some(Value::Integer(
+                    value_integer_add(&mut self.origins, lower, &Integer::from(offset))
+                        .ok_or(PastEnd)?,
+                )))
             }
             Domain::CarriedQuantity(domain) => leaf(domain.nth(index, &mut self.origins)),
             Domain::Option {
@@ -2538,22 +2532,22 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 }
                 Err(PastEnd)
             }
-            Domain::Text { declared, enumeration } => {
+            Domain::Text(text_type) => {
                 let index = match self.origins.as_deref_mut() {
                     Some(origins) => origins.values.borrow_mut().index_integer(index),
                     None => Integer::from_str(&index.to_string()).ok(),
                 }
                 .ok_or(PastEnd)?;
                 let text = text_unrank_selected(
-                    enumeration,
+                    text_type,
                     &index,
                     self.cache,
                     self.origins.as_deref_mut(),
                 )
                 .ok_or(PastEnd)?;
                 leaf(match self.origins.as_deref_mut() {
-                    Some(origins) => origins.values.borrow_mut().admitted_text(declared, &text),
-                    None => admitted_text_value(declared, &text),
+                    Some(origins) => origins.values.borrow_mut().admitted_text(text_type, &text),
+                    None => admitted_text_value(text_type, &text),
                 })
             }
         }
@@ -3014,9 +3008,8 @@ pub(super) enum Domain {
         bits: u8,
     },
     Int {
-        first: Integer,
+        lower: Integer,
         len: u128,
-        descending: bool,
     },
     CarriedQuantity(Box<tester_quantity::CarriedDomain>),
     Option {
@@ -3055,10 +3048,7 @@ pub(super) enum Domain {
         max: u64,
     },
     /// A bounded FR-141 text domain in FR-804 retained-value order.
-    Text {
-        declared: TextType,
-        enumeration: TextType,
-    },
+    Text(TextType),
     /// A random parameter's support, in declared order (FR-187, ADR-024
     /// PM-1): its finite domain whatever its declared type.
     Listed(Vec<Value>),
@@ -3459,11 +3449,10 @@ impl Domain {
             (Self::CarriedQuantity(domain), Value::Quantity(value)) => domain.index_of(value, walk),
             (Self::Boolean, Value::Boolean(false)) => Ok(Some(0)),
             (Self::Boolean, Value::Boolean(true)) => Ok(Some(1)),
-            (Self::Int { first, len, descending }, Value::Integer(value)) => {
-                let (left, right) = if *descending { (first, value) } else { (value, first) };
+            (Self::Int { lower, len }, Value::Integer(value)) => {
                 let offset = match walk {
                     Some(walk) => walk.prepare_native_values(&mut |admission| {
-                        let difference = admission.integer_sub(left, right);
+                        let difference = admission.integer_sub(value, lower);
                         let difference = admission.required(difference)?;
                         let text = admission.integer_text(&difference);
                         let text = admission.required(text)?;
@@ -3473,7 +3462,7 @@ impl Domain {
                         admission.required(ready)?;
                         Ok(text.parse::<u128>().ok())
                     })?,
-                    None => left.sub(right).to_string().parse::<u128>().ok(),
+                    None => value.sub(lower).to_string().parse::<u128>().ok(),
                 };
                 Ok(offset.filter(|offset| *offset < *len))
             }

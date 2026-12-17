@@ -1,17 +1,26 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Indexed record candidates and direct-field cost order for value synthesis.
 
-use super::{record_orders, Domain, Space, TextCache};
-use filament_exact::{FieldValue, Integer, NodeKey, TextType, Value, ValueType};
-use filament_semantic_value::declaration::{CompositeShape, TypeEnvironment};
+use super::{
+    count, product_digits_selected, record_orders, synthesis_text, unrank, Counted, Domain, Ranked,
+    Space, TextCache,
+};
+use filament_exact::{
+    from_admitted_slots, Charge, ChargePoint, FieldValue, Incomplete, Integer, Meter, NodeKey,
+    Value, ValueType,
+};
+use filament_semantic_value::declaration::{CompositeShape, FieldDeclaration, TypeEnvironment};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 /// Finite value-synthesis record with a known cardinality.
 pub struct FiniteRecordDomain {
     domain: Domain,
+    order: Vec<usize>,
+    radices: Vec<u128>,
     count: u128,
     objective_slot: Option<usize>,
+    descending_upper: Option<Integer>,
     materialization_work: Integer,
     text_cache: TextCache,
 }
@@ -23,54 +32,85 @@ impl FiniteRecordDomain {
     }
 
     /// Materialize a candidate and its direct objective. A missing candidate
-    /// below `count()` is a construction failure.
+    /// below the count is a construction failure.
     pub fn candidate(
         &mut self,
         index: u128,
-        meter: &mut filament_exact::Meter,
-    ) -> Result<Option<(Value, Option<Integer>)>, filament_exact::Incomplete> {
+        meter: &mut Meter,
+    ) -> Result<Option<(Value, Option<Integer>)>, Incomplete> {
         charge_record_work(meter, self.materialization_work.clone())?;
-        Ok(self.materialize(index))
-    }
-
-    fn materialize(&mut self, index: u128) -> Option<(Value, Option<Integer>)> {
-        let value = self.domain.nth_with_cache(index, &mut self.text_cache)?;
-        let objective = match self.objective_slot {
-            Some(slot) => {
-                let Value::Composite(record) = &value else {
-                    return None;
-                };
-                let FieldValue::Present(Value::Integer(key)) = record.slots().get(slot)? else {
-                    return None;
-                };
-                Some(key.clone())
-            }
-            None => None,
+        let Domain::Space(space) = &self.domain else {
+            return Ok(None);
         };
-        Some((value, objective))
+        let Space::Composite {
+            declaration,
+            fields,
+            ..
+        } = space.as_ref()
+        else {
+            return Ok(None);
+        };
+        let Some(digits) = product_digits_selected(index, self.radices.iter().copied(), &mut None)
+        else {
+            return Ok(None);
+        };
+        let mut values: Vec<_> = std::iter::repeat_with(|| FieldValue::Absent)
+            .take(fields.len())
+            .collect();
+        let mut key = None;
+        for (&slot, digit) in self.order.iter().zip(digits) {
+            let (optional, field) = &fields[slot];
+            let Some(rank) = digit.checked_sub(u128::from(*optional)) else {
+                continue;
+            };
+            let value = match (
+                self.objective_slot == Some(slot),
+                &self.descending_upper,
+                field,
+            ) {
+                (true, Some(upper), _) => u64::try_from(rank)
+                    .ok()
+                    .map(|offset| Value::Integer(upper.sub(&Integer::from(offset)))),
+                (_, _, Space::Plain(Domain::Text(text)))
+                    if synthesis_text::supports(text.profile()) =>
+                {
+                    synthesis_text::candidate(text, rank, meter)?
+                }
+                _ => unrank(Ranked::Space(field, rank), &mut self.text_cache),
+            };
+            let Some(value) = value else {
+                return Ok(None);
+            };
+            if self.objective_slot == Some(slot) {
+                let Value::Integer(objective) = &value else {
+                    return Ok(None);
+                };
+                key = Some(objective.clone());
+            }
+            values[slot] = FieldValue::Present(value);
+        }
+        Ok(Some((
+            from_admitted_slots(declaration.clone(), values.into_boxed_slice()),
+            key,
+        )))
     }
 }
 
-fn charge_record_work(
-    meter: &mut filament_exact::Meter,
-    work: Integer,
-) -> Result<(), filament_exact::Incomplete> {
-    meter
-        .charge(filament_exact::Charge::new(filament_exact::ChargePoint::ModelCandidate).work(work))
+fn charge_record_work(meter: &mut Meter, work: Integer) -> Result<(), Incomplete> {
+    meter.charge(Charge::new(ChargePoint::ModelCandidate).work(work))
 }
 
 /// Prepare a finite record of bounded integer, Boolean, enum or bounded Text
-/// fields.
-/// `declared` supplies field order for records whose runtime slots use key order.
-/// A direct objective names a required integer field and whether to descend.
+/// fields. `declared` supplies field order for records whose slots use key
+/// order. A direct objective names a required integer field and direction.
 #[implements("FSpec-FR-194-AC-4")]
 pub fn finite_record_domain(
     value_type: &ValueType,
     types: &TypeEnvironment,
     declared: &BTreeMap<NodeKey, Vec<String>>,
     objective: Option<(&str, bool)>,
-    meter: &mut filament_exact::Meter,
-) -> Result<Option<FiniteRecordDomain>, filament_exact::Incomplete> {
+    meter: &mut Meter,
+) -> Result<Option<FiniteRecordDomain>, Incomplete> {
     let ValueType::Composite(key) = value_type else {
         return Ok(None);
     };
@@ -83,19 +123,14 @@ pub fn finite_record_domain(
     charge_record_work(meter, materialization_work.clone())?;
     for field in fields {
         if let ValueType::Text(text) = field.value_type() {
-            let needed = Integer::from(synthesis_text_max(text)).add(&Integer::one());
-            // Length counts and their intermediate integers grow with the
-            // length bound. Admit the table work before its construction.
-            let work = needed.mul(&needed).mul(&Integer::from(4_u64));
-            materialization_work = materialization_work.add(&work);
-            meter.charge(
-                filament_exact::Charge::new(filament_exact::ChargePoint::TextInputBytes)
-                    .work(work)
-                    .exact_size(
-                        filament_exact::LimitKind::TextInputBytes,
-                        needed.mul(&Integer::from(4_u64)),
-                    ),
-            )?;
+            if !synthesis_text::supports(text.profile()) {
+                // The normalization backend builds suffix tables through the
+                // authored bound. Admit that preparation before allocation.
+                let lengths = Integer::from(text.max()).add(&Integer::one());
+                let work = lengths.mul(&lengths).mul(&Integer::from(256_u64));
+                charge_record_work(meter, work.clone())?;
+                materialization_work = materialization_work.add(&work);
+            }
         }
     }
     Ok(prepare_record_domain(
@@ -108,19 +143,12 @@ pub fn finite_record_domain(
     ))
 }
 
-/// Every retained lowercase ASCII string is admitted in all text profiles.
-/// The 26^14 strings of length 14 already cover every u64 search index.
-/// The enumerator visits lengths in ascending order.
-fn synthesis_text_max(text: &TextType) -> u64 {
-    text.max().min(text.min().max(14))
-}
-
 fn prepare_record_domain(
     value_type: &ValueType,
     types: &TypeEnvironment,
     declared: &BTreeMap<NodeKey, Vec<String>>,
     objective: Option<(&str, bool)>,
-    fields: &[filament_semantic_value::declaration::FieldDeclaration],
+    fields: &[FieldDeclaration],
     materialization_work: Integer,
 ) -> Option<FiniteRecordDomain> {
     if fields.iter().any(|field| {
@@ -131,63 +159,54 @@ fn prepare_record_domain(
     }) {
         return None;
     }
-    let mut domain = Domain::of(value_type, &[], types, &record_orders(types, declared))?;
-    let Domain::Space(space) = &mut domain else {
+    let domain = Domain::of(value_type, &[], types, &record_orders(types, declared))?;
+    let Domain::Space(space) = &domain else {
         return None;
     };
     let Space::Composite {
         fields: slots,
         order,
         ..
-    } = space.as_mut()
+    } = space.as_ref()
     else {
         return None;
     };
-    for (_, field) in slots.iter_mut() {
-        if let Space::Plain(Domain::Text {
-            declared,
-            enumeration,
-        }) = field
-        {
-            *enumeration = TextType::new(
-                declared.min(),
-                synthesis_text_max(declared),
-                declared.profile(),
-            )
-            .ok()?;
-        }
-    }
-    let objective_slot = if let Some((name, descending)) = objective {
+    let mut order = order.clone();
+    let (objective_slot, descending_upper) = if let Some((name, descending)) = objective {
         let slot = fields.iter().position(|field| field.name() == name)?;
         let ValueType::Int(interval) = fields[slot].value_type() else {
             return None;
         };
-        let (
-            false,
-            Space::Plain(Domain::Int {
-                first,
-                descending: reverse,
-                ..
-            }),
-        ) = slots.get_mut(slot)?
-        else {
+        if slots.get(slot)?.0 {
             return None;
-        };
+        }
         let position = order.iter().position(|index| *index == slot)?;
         order[..=position].rotate_right(1);
-        if descending {
-            *first = interval.upper().clone();
-            *reverse = true;
-        }
-        Some(slot)
+        (Some(slot), descending.then(|| interval.upper().clone()))
     } else {
-        None
+        (None, None)
     };
     let mut text_cache = TextCache::default();
+    let radices: Vec<_> = order
+        .iter()
+        .map(|slot| {
+            let (optional, field) = &slots[*slot];
+            let count = match field {
+                Space::Plain(Domain::Text(text)) => synthesis_text::cardinality(text)
+                    .unwrap_or_else(|| count(Counted::Space(field), &mut text_cache)),
+                _ => count(Counted::Space(field), &mut text_cache),
+            };
+            count.saturating_add(u128::from(*optional))
+        })
+        .collect();
+    let count = radices.iter().copied().fold(1_u128, u128::saturating_mul);
     Some(FiniteRecordDomain {
-        count: domain.len_with_cache(&mut text_cache),
         domain,
+        order,
+        radices,
+        count,
         objective_slot,
+        descending_upper,
         materialization_work,
         text_cache,
     })
