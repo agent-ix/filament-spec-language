@@ -123,6 +123,14 @@ pub enum ProofInputError {
     /// An operation has no checked anchor.
     #[error("missing operation anchor for {0:?}")]
     MissingAnchor(CheckedNodeId),
+    /// A preservation operation cannot be joined to its admitted binding and anchor.
+    #[error("cannot join preservation operation {operation} in {package}")]
+    PreservationOperation {
+        /// The operation member's checked identity.
+        operation: String,
+        /// The document in which the join failed.
+        package: String,
+    },
     /// A checked declaration has no selected body.
     #[error("missing checked body for {0:?}")]
     MissingBody(CheckedNodeId),

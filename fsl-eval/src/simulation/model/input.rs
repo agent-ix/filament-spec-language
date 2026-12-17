@@ -630,34 +630,88 @@ impl<'a> ModelCheckInput<'a> {
         declaring: &EffectiveId,
         name: &str,
     ) -> Result<Option<(NodeKey, bool)>, InternalFault> {
+        self.contract_operation_owner(declaring, name)
+            .map(|operation| operation.map(|(anchor, bound, _)| (anchor, bound)))
+    }
+
+    /// The original anchor, binding status, and owning checked document.
+    ///
+    /// # Errors
+    /// The selected owner facts are unavailable or more than one document binds the operation.
+    #[implements("FR-940-AC-28", "FSpec-FR-331-AC-95")]
+    pub fn contract_operation_owner(
+        &self,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Result<Option<(NodeKey, bool, &str)>, InternalFault> {
         let fault = || InternalFault::new("contract-check", "operation-owner-is-admitted");
+        let mut selected = None;
+        let mut admit = |anchor, bound, owner| {
+            match &selected {
+                Some((_, true, _)) if bound => return Err(fault()),
+                Some(_) if !bound => return Ok(()),
+                _ => {}
+            }
+            selected = Some((anchor, bound, owner));
+            Ok(())
+        };
         if let Some(package) = self.source_package() {
-            let Some((package, frame)) = std::iter::once(package)
-                .chain(package.dependencies().values().map(std::sync::Arc::as_ref))
-                .find_map(|package| package.checked().operation_frames().iter().find(|frame| {
-                frame.operation().declaring() == declaring
-                    && frame.operation().declaration().name() == name
-                }).map(|frame| (package, frame))) else {
-                return Ok(None);
-            };
-            let checked = package.checked();
-            let key = filament_checked::model::operation::OperationKey {
-                declaring: checked
-                    .object_type_key(declaring)
-                    .cloned()
-                    .ok_or_else(fault)?,
-                operation: filament_exact::Identifier::new(name)
-                    .map_err(|filament_exact::InvalidIdentifier| fault())?,
-            };
-            return Ok(Some((
-                frame.anchor().clone(),
-                package.abstraction_binds_operation(key),
-            )));
+            let mut pending = vec![package];
+            let mut seen = std::collections::BTreeSet::new();
+            while let Some(package) = pending.pop() {
+                pending.extend(package.dependencies().iter().filter_map(
+                    |(identity, dependency)| seen.insert(identity).then_some(dependency.as_ref()),
+                ));
+                let checked = package.checked();
+                let Some(declaring_key) = checked.object_type_key(declaring) else {
+                    continue;
+                };
+                let key = filament_checked::model::operation::OperationKey {
+                    declaring: declaring_key.clone(),
+                    operation: filament_exact::Identifier::new(name)
+                        .map_err(|filament_exact::InvalidIdentifier| fault())?,
+                };
+                let bound = package.abstraction_binds_operation(key);
+                if let Some(frame) = checked.operation_frames().iter().find(|frame| {
+                    frame.operation().declaring() == declaring
+                        && frame.operation().declaration().name() == name
+                }) {
+                    admit(frame.anchor().clone(), bound, checked.package_name())?;
+                } else if bound {
+                    return Err(fault());
+                }
+            }
+        } else {
+            let root = self.package_owner().ok_or_else(fault)?.package();
+            for package in std::iter::once(root).chain(root.dependency_views()) {
+                if let Some((anchor, bound)) =
+                    Self::package_contract_operation(package, declaring, name)?
+                {
+                    admit(anchor, bound, package.package().name())?;
+                }
+            }
         }
-        let owner = self.package_owner().ok_or_else(fault)?;
-        let package = owner.package();
+        Ok(selected)
+    }
+
+    #[implements("FR-940-AC-28", "FSpec-FR-331-AC-95")]
+    fn package_contract_operation(
+        package: &fsl_package_read::BarePackage<'_>,
+        declaring: &EffectiveId,
+        name: &str,
+    ) -> Result<Option<(NodeKey, bool)>, InternalFault> {
+        let fault = || InternalFault::new("contract-check", "operation-owner-is-admitted");
         let bindings = fsl_package_read::analysis_view::AnalysisView::abstraction_bindings(package)
             .map_err(|fsl_package_read::AbstractionBindingRefusal::MalformedNode(_)| fault())?;
+        let bound = package.identities().is_some_and(|identities| {
+            identities.declaration_rows().any(|row| {
+                matches!(
+                    &row.exact_identity,
+                    filament_contract_model::SelectedExactIdentity::Object(object)
+                        if object == declaring
+                ) && bindings.binds_frame(&row.structural_node, name)
+            })
+        });
         for node in &package.package().resolved_graph().nodes {
             let Some((context, operation_name)) = package.operation_anchor(&node.node_id) else {
                 continue;
@@ -684,7 +738,11 @@ impl<'a> ModelCheckInput<'a> {
                 return Ok(Some((anchor, bindings.binds_frame(context, name))));
             }
         }
-        Ok(None)
+        if bound {
+            Err(fault())
+        } else {
+            Ok(None)
+        }
     }
 
     /// Resolve an admitted contract population domain to its original declaration.

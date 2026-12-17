@@ -249,6 +249,7 @@ pub enum PremiseTarget {
 pub struct EntryValues {
     values: Vec<EntryValue>,
     preservation: Vec<PreservationEntryValues>,
+    unbound_operations: Vec<Box<str>>,
 }
 
 impl EntryValues {
@@ -258,7 +259,15 @@ impl EntryValues {
         Self {
             values,
             preservation,
+            unbound_operations: Vec::new(),
         }
+    }
+
+    /// Record the unbound members of the same checked preservation census.
+    #[implements("FR-307-AC-7", "FSpec-FR-331-AC-95")]
+    pub fn with_unbound_operations(mut self, operations: Vec<Box<str>>) -> Self {
+        self.unbound_operations = operations;
+        self
     }
 
     /// Item values outside an operation group, including the shared receiver.
@@ -270,12 +279,21 @@ impl EntryValues {
     pub fn preservation(&self) -> &[PreservationEntryValues] {
         &self.preservation
     }
+
+    /// Identities of unbound operations, in checked census order.
+    pub fn unbound_operations(&self) -> &[Box<str>] {
+        &self.unbound_operations
+    }
 }
 
 /// One bound operation contributing to an invariant's preservation check.
 pub struct PreservationEntryValues {
     /// The original checked model operation member identity.
     pub identity: Box<str>,
+    /// The checked document that owns the binding, anchor, and operation node.
+    pub package: Box<str>,
+    /// The declaring type as identified in the request's checked document.
+    pub request_declaring: CheckedNodeId,
     /// The retained FR-353 receiver mapping.
     pub receiver: CheckedAbstractionObject,
     /// The retained FR-353 mapping of the operation's declaring type.
