@@ -2,6 +2,7 @@
 //! Regression for a public run of a clause over a selected model object.
 
 use crate::command_harness::{analyze_file, run_file};
+use ix_trace_rs::trace;
 use serde_json::json;
 
 const MODEL: &str = include_str!(
@@ -9,6 +10,7 @@ const MODEL: &str = include_str!(
 );
 
 #[test]
+#[trace("FR-109-AC-1")]
 fn public_run_evaluates_a_clause_on_a_model_object() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("model.semantic-ir.json"), MODEL).unwrap();
@@ -139,6 +141,7 @@ fn public_run_evaluates_a_clause_on_a_model_object() {
 }
 
 #[test]
+#[trace("FR-620-AC-18")]
 fn rover_state_graph_queries_have_classified_results() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(
@@ -211,6 +214,13 @@ fn rover_state_graph_queries_have_classified_results() {
 }
 
 #[test]
+#[trace(
+    "FR-056-AC-9",
+    "FR-056-AC-21",
+    "FR-056-AC-22",
+    "FR-056-AC-32",
+    "FR-056-AC-55"
+)]
 fn public_compile_retains_external_object_member_shapes() {
     let mut model: serde_json::Value = serde_json::from_str(MODEL).unwrap();
     let generated_origin = |identity: &str| {
@@ -364,6 +374,7 @@ fn public_compile_retains_external_object_member_shapes() {
 }
 
 #[test]
+#[trace("FR-286-AC-2")]
 fn public_run_error_text_names_an_unlocated_occurrence_and_node() {
     use filament_exact::{NodeKey, PathSegment};
     use fsl_replay::spine::{CompileRefusal, EmitRefusal, RunRefusal};
