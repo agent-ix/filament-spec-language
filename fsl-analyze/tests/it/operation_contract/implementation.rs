@@ -424,4 +424,27 @@ fn implementation_replay_binds_the_declared_parameter_and_returned_value() {
     assert!(
         matches!(supply(number(2), number(0)), Err(ImplementationContractRefusal::Member(name)) if name == "result")
     );
+    let read_arguments = |values: Vec<Json>| {
+        let mut document = document.clone();
+        let execution = &mut document.executions[0];
+        execution.result = Some(boolean(true));
+        execution.arguments = values
+            .into_iter()
+            .map(|value| DocumentArgument {
+                parameter: parameters[0].clone(),
+                value,
+            })
+            .collect();
+        read_implementation_contract(
+            &request,
+            DriverContractReplay::from_authenticated_execution(document),
+            &Cancel::new(),
+        )
+    };
+    assert!(
+        matches!(read_arguments(vec![number(1), number(2)]), Err(ImplementationContractRefusal::Member(name)) if name == "arguments")
+    );
+    assert!(
+        matches!(read_arguments(Vec::new()), Err(ImplementationContractRefusal::Member(name)) if name == "delta")
+    );
 }

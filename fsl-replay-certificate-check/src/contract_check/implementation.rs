@@ -210,19 +210,23 @@ fn read_invocation(
         .operation_parameter_identities(declaring, operation)
         .ok_or_else(|| fault("the-bound-operation-has-parameter-identities"))?;
     let parameters = declaration.parameters();
-    if parameters.len() != identities.len() || execution.arguments.len() > parameters.len() {
-        return Err(ImplementationContractRefusal::member("arguments"));
+    if parameters.len() != identities.len() {
+        return Err(fault("the-bound-operation-parameter-identities-match").into());
+    }
+    if execution.arguments.len() != parameters.len() {
+        let name = parameters
+            .get(execution.arguments.len())
+            .map_or("arguments", |(name, _)| name.as_str());
+        return Err(ImplementationContractRefusal::member(name));
     }
     let arguments = parameters
         .iter()
         .zip(&identities)
-        .enumerate()
-        .map(|(index, ((name, ty), identity))| {
-            let wire = execution
-                .arguments
-                .get(index)
-                .filter(|argument| &argument.parameter == identity)
-                .ok_or_else(|| ImplementationContractRefusal::member(name))?;
+        .zip(&execution.arguments)
+        .map(|(((name, ty), identity), wire)| {
+            if &wire.parameter != identity {
+                return Err(ImplementationContractRefusal::member(name));
+            }
             let value = system
                 .contract_value_of(&wire.value, ty)
                 .map_err(|error| ImplementationContractRefusal::restore(name, error))?;
