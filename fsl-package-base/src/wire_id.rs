@@ -22,6 +22,7 @@ use ix_trace_rs::implements;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeList};
 use std::collections::{BTreeMap, HashMap, TryReserveError};
 use std::convert::Infallible;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::sync::Arc;
 
 use filament_contract_model::{
@@ -32,6 +33,26 @@ use filament_contract_model::{
 use filament_exact::{Cancel, CancelCause, InvalidNodeKey, NodeKey, PathSegment};
 use filament_semantic_value::identity_limits::IdentityLimits;
 use serde::Deserialize;
+
+/// Caller-funded graph lookup buckets, keyed by NodeKey's cached hash digest.
+pub(super) type GraphIndex = HashMap<u64, Vec<(NodeKey, u64)>>;
+
+#[implements("FR-226-AC-13")]
+pub(super) fn graph_index_hash(key: &NodeKey) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    key.hash(&mut hasher);
+    hasher.finish()
+}
+
+#[implements("FR-226-AC-13")]
+pub(super) fn graph_index_insert_unmetered(index: &mut GraphIndex, key: &NodeKey, position: u64) {
+    let bucket = index.entry(graph_index_hash(key)).or_default();
+    if let Some((_, previous)) = bucket.iter_mut().find(|(candidate, _)| candidate == key) {
+        *previous = position;
+    } else {
+        bucket.push((key.clone(), position));
+    }
+}
 
 mod native;
 mod preparation;
@@ -439,6 +460,16 @@ trait KeyProvision {
         path: Vec<PathSegment>,
         ordinal: u64,
     ) -> Result<NodeKey, Self::Error>;
+    #[implements("FR-226-AC-13")]
+    fn index_insert(
+        &mut self,
+        index: &mut GraphIndex,
+        key: &NodeKey,
+        position: u64,
+    ) -> Result<(), Self::Error> {
+        graph_index_insert_unmetered(index, key, position);
+        Ok(())
+    }
 }
 
 trait KeyWork: KeyProvision {
@@ -1450,9 +1481,9 @@ pub struct WireGraph {
     keys: Vec<NodeKey>,
     /// Each node's id with its operands resolved, in graph order.
     resolved: Vec<Arc<CheckedNodeId>>,
-    index: HashMap<NodeKey, u64>,
-    // Native preparation uses fallible canonical comparisons during ordered insertion.
-    // Diagnostic construction retains its original hash index and custody policy.
+    index: GraphIndex,
+    // Native preparation uses funded canonical ordered insertion. Other routes
+    // use hash buckets and preserve the last graph position for duplicate keys.
     ordered_index: Vec<(NodeKey, u64)>,
     slots: SlotIndex,
     rows: Vec<Vec<CheckedOperandEntry>>,
@@ -2022,6 +2053,43 @@ impl KeyProvision for AccountedGraph<'_> {
         }
         .key(package, path, ordinal)?)
     }
+    #[implements("FR-226-AC-13", "FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    fn index_insert(
+        &mut self,
+        index: &mut GraphIndex,
+        key: &NodeKey,
+        position: u64,
+    ) -> Result<(), Self::Error> {
+        self.work()?;
+        let hash = graph_index_hash(key);
+        if let Some(bucket) = index.get_mut(&hash) {
+            for at in 0..bucket.len() {
+                self.work()?;
+                if bucket[at].0 == *key {
+                    self.work()?;
+                    bucket[at].1 = position;
+                    return Ok(());
+                }
+            }
+            self.room(bucket)?;
+            bucket.push((key.clone(), position));
+            return Ok(());
+        }
+
+        self.retain(1)?;
+        if index.len() == index.capacity() {
+            let additional = index.len().max(1);
+            self.retain(1 + index.len() as u128 + additional as u128)?;
+            index
+                .try_reserve(additional)
+                .map_err(StructuralKeyMaterializationError::Allocation)?;
+        }
+        let mut bucket = Vec::new();
+        self.room(&mut bucket)?;
+        bucket.push((key.clone(), position));
+        index.insert(hash, bucket);
+        Ok(())
+    }
 }
 
 impl WireGraph {
@@ -2038,7 +2106,7 @@ impl WireGraph {
         preparation::new_unmetered(ids)
     }
 
-    #[implements("FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    #[implements("FR-226-AC-13", "FSpec-FR-492-AC-19", "FR-620-AC-21")]
     fn new_with<'a, P: KeyProvision>(
         ids: impl IntoIterator<Item = &'a CheckedNodeId>,
         provision: &mut P,
@@ -2108,11 +2176,10 @@ impl WireGraph {
         }
         provision.retain(1 + len as u128 * 2)?;
         let keys: Vec<NodeKey> = keys.into_iter().flatten().collect();
-        let index = keys
-            .iter()
-            .enumerate()
-            .map(|(at, key)| (key.clone(), at as u64))
-            .collect();
+        let mut index = GraphIndex::new();
+        for (at, key) in keys.iter().enumerate() {
+            provision.index_insert(&mut index, key, at as u64)?;
+        }
         Ok(Self {
             admission: None,
             keys,
@@ -2621,7 +2688,10 @@ impl WireGraph {
     #[implements("FR-226-AC-13")]
     pub fn index_of(&self, key: &NodeKey) -> Option<u64> {
         if self.ordered_index.is_empty() {
-            self.index.get(key).copied()
+            self.index
+                .get(&graph_index_hash(key))
+                .and_then(|bucket| bucket.iter().find(|(candidate, _)| candidate == key))
+                .map(|(_, position)| *position)
         } else {
             self.ordered_index
                 .binary_search_by(|(candidate, _)| candidate.cmp(key))
@@ -2740,6 +2810,57 @@ mod accounted_graph_tests {
             nodes.push(serde_json::json!({"node_id": {"package":"p", "path":["fork", {"node":index-1}, {"node":index-1}], "ordinal":0}}));
         }
         serde_json::to_vec(&serde_json::json!({"semantic_graph":{"nodes":nodes}})).unwrap()
+    }
+
+    #[trace("FR-226-AC-13", "FSpec-FR-492-AC-19", "FR-620-AC-21")]
+    #[test]
+    fn accounted_graph_index_funds_map_and_bucket_reservations() {
+        let cancel = Cancel::new();
+        let identity = IdentityLimits::default();
+        let key = NodeKey::new("p", vec![PathSegment::Text("leaf".to_owned())], 0)
+            .expect("valid index key");
+        let hash = graph_index_hash(&key);
+        let mut index = GraphIndex::new();
+        let mut funded = NativeJoinBudget::new(1_000, 1_000);
+        {
+            let mut provision = AccountedGraph {
+                native: &mut funded,
+                identity,
+                cancel: &cancel,
+            };
+            provision
+                .index_insert(&mut index, &key, 7)
+                .expect("funded map and bucket reservations");
+            provision
+                .index_insert(&mut index, &key, 9)
+                .expect("funded duplicate updates its position");
+        }
+        let full = funded.consumed();
+        assert!(full.work > 0 && full.storage > 0);
+        assert_eq!(index[&hash].len(), 1);
+        assert_eq!(index[&hash][0].1, 9);
+
+        let mut underfunded = NativeJoinBudget::new(1_000, full.storage - 1);
+        let mut rejected_index = GraphIndex::new();
+        let error = AccountedGraph {
+            native: &mut underfunded,
+            identity,
+            cancel: &cancel,
+        }
+        .index_insert(&mut rejected_index, &key, 11);
+        assert!(matches!(
+            error,
+            Err(WireGraphError::Materialization(
+                StructuralKeyMaterializationError::Budget {
+                    denied: NativeJoinDeniedCharge {
+                        kind: NativeJoinChargeKind::Storage,
+                        ..
+                    },
+                    ..
+                }
+            ))
+        ));
+        assert!(rejected_index.is_empty(), "denial precedes index insertion");
     }
 
     #[trace("FSpec-FR-492-AC-19", "FR-621-AC-35")]

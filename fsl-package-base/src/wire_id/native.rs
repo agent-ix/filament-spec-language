@@ -249,7 +249,7 @@ impl<B: CheckedTraversalBudget + ?Sized> GraphProvision for Native<'_, B> {
     #[implements("FR-940-AC-67", "FR-940-AC-76")]
     fn add_index(
         &mut self,
-        _index: &mut HashMap<NodeKey, u64>,
+        _index: &mut GraphIndex,
         ordered_index: &mut Vec<(NodeKey, u64)>,
         key: &NodeKey,
         at: u64,

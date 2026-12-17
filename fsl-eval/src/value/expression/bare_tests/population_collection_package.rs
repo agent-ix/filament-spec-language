@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-fn population_collection_package() -> (
+fn population_collection_package(library_name: &str) -> (
     fsl_package::CheckedPackage,
     fsl_semantics::model::intake::ModelPackageInput,
 ) {
@@ -32,7 +32,7 @@ fn population_collection_package() -> (
     .expect("the model selection admits");
     let declarations = PackageDeclarations::assemble(
         parsed.source().reference().clone(),
-        "bare-call-types-test".to_owned(),
+        library_name.to_owned(),
         unit,
         selected_models,
         Vec::new(),
