@@ -199,6 +199,7 @@ source_cases! {
     text_size => operators!("text-size", "text", ["size"]),
     collection_size => operators!("collection-size", "collection", ["size"]),
     collection_contains => operators!("collection-contains", "collection", ["contains"]),
+    index_accepted["FR-680-AC-1"] => original!("index-accepted", "fsl-conformance/cases/index-accepted.native", &["filament.op.collection.index"], &[]),
     quantity_arithmetic => operators!("quantity-arithmetic", "quantity", ["add", "sub", "mul"]),
     quantity_negation => operators!("quantity-negation", "quantity", ["negate"]),
     quantity_division => operators!("quantity-division", "quantity", ["div"]),
@@ -317,6 +318,7 @@ source_cases! {
     object_contract => sourced!("object-contract", &["filament.op.state.clause", "filament.op.state.pre", "filament.op.model.deref"], &[("state", "state_clause"), ("expression", "pre_read"), ("expression", "deref")]),
     temporal_operators => sourced!("temporal-operators", &["filament.op.temporal.and", "filament.op.temporal.or", "filament.op.temporal.historically", "filament.op.temporal.implies", "filament.op.temporal.once", "filament.op.temporal.release", "filament.op.temporal.since", "filament.op.temporal.triggered", "filament.op.temporal.true", "filament.op.temporal.false"], &[]),
     population_only => sourced!("population-only", &["filament.op.collection.only"], &[]),
+    population_clause_forms["FR-391-AC-10"] => sourced!("population-clause-forms", &["filament.op.model.all_instances", "filament.op.collection.count", "filament.op.collection.exists", "filament.op.collection.forall", "filament.op.collection.sum.integer", "filament.op.collection.only", "filament.op.collection.seq"], &[("relation", "population")]),
     domain_population_function => original!("population-function-explicit", "tests/corpus/collections/contexts/population-function-explicit.native", &["filament.op.model.all_instances"], &[("bounded_domain", "model_population"), ("correspondence", "model_correspondence")]),
     domain_population_relation => original!("population-count-clause-false", "tests/corpus/collections/contexts/population-count-clause-false.native", &[], &[("relation", "population")]),
     domain_hyperproperty => original!("hyper-single-impossible", "tests/corpus/refinement/hyper-single-impossible.native", &[], &[("claim", "hyperproperty")]),
@@ -1465,18 +1467,6 @@ macro_rules! float_composite_equality {
 /// by the corpus sweep only.
 const UNPRODUCED: &[Unproduced] = &[
     Unproduced {
-        id: "filament.op.collection.index",
-        keys: &["IR-1491"],
-        probe: Probe {
-            source: include_str!("../../cases/index-accepted.native"),
-            detect: Detect::Operation("filament.op.collection.index"),
-            expect: Expect::Refused {
-                stage: "admit",
-                cause: "OperationMemberMismatch",
-            },
-        },
-    },
-    Unproduced {
         id: "source-declared-object-navigation",
         keys: &["QSL-3047"],
         probe: Probe {
@@ -2294,13 +2284,13 @@ fn the_unproduced_list_shrinks_only_by_a_covering_case() {
 #[test]
 #[trace("TC-3218", "FR-350-AC-25")]
 fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
-    const OPERATION: &str = "filament.op.collection.index";
+    const FEATURE: &str = "source-declared-object-navigation";
     let published = published();
     let produced = produced();
     let failures = |list: &[Unproduced]| run_list(list, &published, &produced, false).failures;
 
     assert_eq!(failures(UNPRODUCED), []);
-    for removed in [OPERATION].iter().chain(FEATURES) {
+    for removed in [FEATURE].iter().chain(FEATURES) {
         assert_eq!(
             failures(&list_without(removed)),
             [ListFailure::Unlisted((*removed).to_owned())]
@@ -2317,9 +2307,9 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         );
     }
     assert_eq!(
-        failures(&list_rekeyed(OPERATION, &[])),
+        failures(&list_rekeyed(FEATURE, &[])),
         [ListFailure::BadKey {
-            id: OPERATION,
+            id: FEATURE,
             key: None
         }]
     );
@@ -2327,9 +2317,9 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         [&[""], &["IR-"], &["ir-1491"], &["cd0c8ef67e5d"]];
     for keys in malformed {
         assert_eq!(
-            failures(&list_rekeyed(OPERATION, keys)),
+            failures(&list_rekeyed(FEATURE, keys)),
             [ListFailure::BadKey {
-                id: OPERATION,
+                id: FEATURE,
                 key: Some(keys[0])
             }]
         );
@@ -2339,8 +2329,8 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
         [ListFailure::Unknown("filament.op.conformance.nonexistent")]
     );
     assert_eq!(
-        failures(&list_with(listed(OPERATION))),
-        [ListFailure::Duplicate(OPERATION)]
+        failures(&list_with(listed(FEATURE))),
+        [ListFailure::Duplicate(FEATURE)]
     );
 }
 
@@ -2349,19 +2339,10 @@ fn each_alteration_of_the_unproduced_list_fails_naming_the_entry() {
 #[test]
 #[trace("TC-3218", "FR-350-AC-25")]
 fn a_listed_entry_is_summarised_and_fails_only_full_qualification() {
-    let list = [
-        listed("filament.op.collection.index"),
-        listed("float-record-equality"),
-    ];
-    let published = BTreeSet::from([
-        "filament.op.collection.index".to_owned(),
-        "float-record-equality".to_owned(),
-    ]);
+    let list = [listed("float-record-equality")];
+    let published = BTreeSet::from(["float-record-equality".to_owned()]);
     let produced = BTreeSet::new();
-    let summary = [
-        "pending (IR-1491): catalog-source: filament.op.collection.index",
-        "pending (IR-1320, STD-654): catalog-source: float-record-equality",
-    ];
+    let summary = ["pending (IR-1320, STD-654): catalog-source: float-record-equality"];
 
     let default_run = run_list(&list, &published, &produced, false);
     assert_eq!(default_run.summary, summary);
@@ -2415,7 +2396,6 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
             .unwrap_or_else(|| panic!("{id} is listed"))
             .keys
     };
-    assert_eq!(keyed("filament.op.collection.index"), ["IR-1491"]);
     assert_eq!(keyed("source-declared-object-navigation"), ["QSL-3047"]);
 }
 
@@ -2424,8 +2404,8 @@ fn the_named_unproduced_owners_are_listed_with_their_keys() {
 #[trace("FR-350-AC-25")]
 fn listed_keys_are_among_the_filed_set() {
     const FILED: &[&str] = &[
-        "IR-1320", "IR-1491", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053",
-        "QSL-3054", "QSL-4235", "STD-654",
+        "IR-1320", "QSL-2806", "QSL-3047", "QSL-3049", "QSL-3051", "QSL-3053", "QSL-3054",
+        "QSL-4235", "STD-654",
     ];
     let outside: Vec<_> = UNPRODUCED
         .iter()
