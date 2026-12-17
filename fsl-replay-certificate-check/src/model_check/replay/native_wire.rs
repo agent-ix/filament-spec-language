@@ -1748,7 +1748,7 @@ fn verify_native_protocol_owner<M: MemoryModel>(
 /// Callers retain responsibility for using actual plain derived output owners.
 /// Numeric values use the original writer's exact integral magnitude bound
 /// through 2^53 inclusive; other numeric representations are unavailable here.
-#[implements("FR-226-AC-13", "FR-895-AC-56", "FR-895-AC-57")]
+#[implements("FR-895-AC-56", "FR-895-AC-57")]
 pub fn project_native_protocol_output<
     M: MemoryModel,
     T: filament_canonical::FixedShape + ?Sized,

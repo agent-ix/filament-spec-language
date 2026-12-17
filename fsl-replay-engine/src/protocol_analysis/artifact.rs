@@ -29,7 +29,7 @@ use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath,
 /// # Errors
 ///
 /// Returns the original resource refusal or a failure to allocate the copy.
-#[implements("FR-226-AC-13", "FR-896-AC-12", "FR-895-AC-58")]
+#[implements("FR-896-AC-12", "FR-895-AC-58")]
 pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     draft: &AssessedRootDraft,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,

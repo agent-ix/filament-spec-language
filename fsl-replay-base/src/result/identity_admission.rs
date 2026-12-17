@@ -105,7 +105,6 @@ impl filament_exact::Reservation for IdentityAdmission<'_> {
         self.remember(result)
             .map_err(|()| filament_exact::ReservationDenied)
     }
-    #[implements("FR-226-AC-13")]
     fn initialize_payload(
         &mut self,
         retention: filament_exact::ValueRetention,

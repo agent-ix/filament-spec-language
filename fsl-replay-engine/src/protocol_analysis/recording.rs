@@ -6419,7 +6419,6 @@ impl<'t, M: fsl_eval::simulation::protocol::MemoryModel> Fold for RecordingValue
         leaf.map(Entered::Done).ok_or(None)
     }
 
-    #[implements("FR-226-AC-13")]
     fn exit(&mut self, built: Built<'t>, kids: &mut [Value]) -> Result<Value, Self::Err> {
         match built {
             Built::Present(payload) => {

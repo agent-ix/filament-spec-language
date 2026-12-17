@@ -96,7 +96,6 @@ impl<E> Admission<'_, E> {
         compare_bytes_with_funding(left.as_bytes(), right.as_bytes(), &mut self.fund)
     }
 
-    #[implements("FR-226-AC-13")]
     fn text(&mut self, source: &str) -> Result<String, ValueFundingError<E>> {
         let bytes = source.len();
         self.work(bytes)?;
@@ -140,7 +139,6 @@ impl<E> Admission<'_, E> {
         Ok(source.clone())
     }
 
-    #[implements("FR-226-AC-13")]
     fn push<T>(&mut self, items: &mut Vec<T>, item: T) -> Result<(), ValueFundingError<E>> {
         self.charge(ValueFundingRequest::InitializePayload {
             retention: filament_exact::ValueRetention::Kept,
@@ -178,7 +176,6 @@ impl<E> Admission<'_, E> {
             .ok_or_else(|| malformed("original-plan-field-product"))
     }
 
-    #[implements("FR-226-AC-13")]
     fn snapshot_bindings(
         &mut self,
         original: Vec<(EffectiveId, NodeKey)>,

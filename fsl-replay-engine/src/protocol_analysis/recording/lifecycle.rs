@@ -1178,7 +1178,6 @@ pub(super) fn admit_recommend(
 }
 
 /// The original Exact owner performs and funds its own structural traversal.
-#[implements("FR-226-AC-13")]
 pub(super) fn same_definition(
     left: &NodeKey,
     right: &NodeKey,
