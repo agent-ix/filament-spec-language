@@ -85,6 +85,157 @@ fn model_node_of(graph: &SemanticGraph, name: &str) -> NodeKey {
     found[0].clone()
 }
 
+/// Lower external object declarations whose checked fields point back into
+/// the same object graph. The semantic scope supplies those field types,
+/// while the admitted package supplies their declaration identities.
+fn lower_external_object_references(self_reference: bool, mutual_reference: bool) {
+    let a = key("CycleA");
+    let b = key("CycleB");
+    let mut records = vec![object("CycleA", &[])];
+    if mutual_reference {
+        records.push(object("CycleB", &[]));
+    }
+    if self_reference {
+        records.push(DomainPackageRecord::FieldMember(FieldMemberRecord {
+            key: key("CycleA/self"),
+            owner: a.clone(),
+            value_type: ValueTypeRef::Package(a.clone()),
+            multiplicity: one(),
+            presence: Presence::Required,
+            subsets: Vec::new(),
+            redefines: None,
+            position: 0,
+        }));
+    }
+    if mutual_reference {
+        records.extend([
+            DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: key("CycleA/peer"),
+                owner: a.clone(),
+                value_type: ValueTypeRef::Package(b.clone()),
+                multiplicity: one(),
+                presence: Presence::Required,
+                subsets: Vec::new(),
+                redefines: None,
+                position: usize::from(self_reference),
+            }),
+            DomainPackageRecord::FieldMember(FieldMemberRecord {
+                key: key("CycleB/peer"),
+                owner: b.clone(),
+                value_type: ValueTypeRef::Package(a.clone()),
+                multiplicity: one(),
+                presence: Presence::Required,
+                subsets: Vec::new(),
+                redefines: None,
+                position: 0,
+            }),
+        ]);
+    }
+    let package = DomainPackage::new(
+        DomainPackageRef {
+            identity: PACKAGE.to_owned(),
+        },
+        records,
+    );
+    let NormalizeOutcome::Completed(view) =
+        normalize(&package, ModelNormalizationLimits::UNLIMITED)
+    else {
+        panic!("the cyclic object fixture normalizes");
+    };
+    let model = AdmittedModel::new(&package, &view)
+        .expect("the normalized cyclic object fixture is admitted")
+        .with_alias("M");
+    let a_id = view.type_identities()[&a].clone();
+    let mut a_fields = Vec::new();
+    if self_reference {
+        a_fields.push(FieldDeclaration::new(
+            "self",
+            ValueType::Reference(a_id.clone()),
+            Presence::Required,
+        ));
+    }
+    if mutual_reference {
+        let b_id = view.type_identities()[&b].clone();
+        a_fields.push(FieldDeclaration::new(
+            "peer",
+            ValueType::Reference(b_id.clone()),
+            Presence::Required,
+        ));
+        let types = TypeEnvironment::new(
+            [],
+            [
+                ObjectTypeDeclaration::new(a_id, "M::CycleA", a_fields),
+                ObjectTypeDeclaration::new(
+                    b_id,
+                    "M::CycleB",
+                    vec![FieldDeclaration::new(
+                        "peer",
+                        ValueType::Reference(view.type_identities()[&a].clone()),
+                        Presence::Required,
+                    )],
+                ),
+            ],
+        )
+        .expect("mutually referential object types admit");
+        lower_external_object_graph(model, types, &a);
+    } else {
+        let types = TypeEnvironment::new(
+            [],
+            [ObjectTypeDeclaration::new(a_id, "M::CycleA", a_fields)],
+        )
+        .expect("self-referential object type admits");
+        lower_external_object_graph(model, types, &a);
+    }
+}
+
+fn lower_external_object_graph(
+    model: AdmittedModel,
+    types: TypeEnvironment,
+    root: &DeclarationKey,
+) {
+    let scope = Scope::new(
+        types,
+        filament_checked::model::operation::OperationTable::default(),
+        Vec::new(),
+        Vec::new(),
+        Vec::new(),
+        None,
+        Vec::new(),
+    );
+    let (result, graph, _) = lower_in_scope(
+        &scope,
+        std::slice::from_ref(&model),
+        Default::default(),
+        |lowering| lowering.model_node(root, &generated_location()),
+    );
+    result.expect("external object references terminate");
+    let object_nodes: Vec<_> = graph
+        .nodes()
+        .filter(|node| node.semantic_form() == "object_type")
+        .collect();
+    assert_eq!(
+        object_nodes.len(),
+        if model.declarations.records.contains_key(&key("CycleB")) {
+            2
+        } else {
+            1
+        },
+        "each recursively reached external object is retained once"
+    );
+}
+
+#[trace("FSpec-FR-322-AC-25")]
+#[test]
+fn external_object_self_reference_terminates_on_the_normal_stack() {
+    lower_external_object_references(true, false);
+}
+
+#[trace("FSpec-FR-322-AC-25")]
+#[test]
+fn external_object_mutual_references_terminate_on_the_normal_stack() {
+    lower_external_object_references(false, true);
+}
+
 // ---------------------------------------------------------------------
 // The `acme/orders` fixture of FR-094's Golden vectors section.
 // ---------------------------------------------------------------------

@@ -464,6 +464,7 @@ impl DeclarationRegions {
     /// origin, not the primary unit (QSL-4609); other refusals use the
     /// expression their `location` names.
     #[implements("FR-495-AC-6", "FR-495-AC-9", "FR-497-AC-2", "FR-753-AC-2")]
+    #[implements("FSpec-FR-353-AC-7")]
     #[implements("FR-105-AC-21")]
     pub fn refusal_region(&self, refusal: &SemanticCheckRefusal) -> Option<SourceRegion> {
         let at_span = |span| self.location_span(&refusal.location, span);
@@ -542,6 +543,12 @@ impl DeclarationRegions {
                     span: Some(span),
                     ..
                 } => at_span(*span),
+                super::abstraction::AbstractionRefusal::MissingRequiredValueView {
+                    span, ..
+                } => at_span(*span),
+                super::abstraction::AbstractionRefusal::ConflictingValueMember {
+                    second_span, ..
+                } => at_span(*second_span),
                 super::abstraction::AbstractionRefusal::Guarantee(guarantee) => {
                     match guarantee.span() {
                         Some(span) => at_span(span),

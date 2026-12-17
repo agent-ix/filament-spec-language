@@ -2,8 +2,10 @@
 //! Complete independently authored binding and refusal comparison controls.
 
 use super::*;
+use std::collections::BTreeMap;
 use filament_checked::model::capability::Capability;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_semantics::check::{AbstractionKey, ValueView};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -77,6 +79,26 @@ fn validity(package: &fsl_package::CheckedPackage, owner: &str) -> OccurrenceKey
 
 fn occurrence(item: &OccurrenceKey) -> Value {
     serde_json::to_value(OccurrenceWire::of(item)).unwrap()
+}
+
+fn expected_view(view: &ValueView) -> Value {
+    let members: BTreeMap<_, _> = view
+        .members
+        .iter()
+        .map(|(name, member)| {
+            (
+                name,
+                json!({
+                    "rust_name": member.rust_name.as_str(),
+                    "view": expected_view(&member.view),
+                }),
+            )
+        })
+        .collect();
+    json!({
+        "value_type": fsl_foundation::identity_text::node_text(&view.type_node).unwrap(),
+        "members": members,
+    })
 }
 
 fn schemas() -> (tempfile::TempDir, super::super::Schemas) {
@@ -154,6 +176,11 @@ impl Fixture {
     }
 
     fn run(&self) -> (VectorOutcome, CapabilityOutcome) {
+        let (outcome, capability, _) = self.run_with_actual();
+        (outcome, capability)
+    }
+
+    fn run_with_actual(&self) -> (VectorOutcome, CapabilityOutcome, Value) {
         assert!(qualification::is_fsl_subject(&self.vector.subject));
         assert!(self
             .vector
@@ -171,7 +198,8 @@ impl Fixture {
             &fsl_replay::Cancel::new(),
         );
         let capability = qualification::settle(&[(self.vector.id.clone(), report.outcome)]);
-        (report.outcome, capability)
+        let actual = serde_json::to_value(&report.actual).unwrap();
+        (report.outcome, capability, actual)
     }
 
     fn expected_mut(&mut self) -> &mut Value {
@@ -192,7 +220,7 @@ fn config_fixture(full: bool) -> Fixture {
         r#"{}
         function bump using v(c: Config::ConfigVersion): Integer pure {{ deref(c).versionNumber + 1 }}
         abstraction A using v {{
-            type Config::ConfigVersion to "store::Version" {{ versionNumber to "number"; }};
+            type Config::ConfigVersion to "store::Version" {{ versionNumber to "number" means Int[0, 1000]; }};
             {population}
         }}"#,
         config_version::unit_text()
@@ -201,9 +229,20 @@ fn config_fixture(full: bool) -> Fixture {
         source,
         Some(config_version::DOMAIN_PACKAGE.as_bytes().to_vec()),
         |package| vec![validity(package, "bump"), clause(package, "ParentOrder")],
-        |_, items| {
+        |package, items| {
+            let views = package
+                .abstraction()
+                .expect("the abstraction is checked")
+                .value_views(&AbstractionKey::Object(
+                    filament_checked::key::DeclarationKey {
+                        package: "example/config-version".to_owned(),
+                        node: "ix://example/config-version/ConfigVersion".to_owned(),
+                    },
+                ))
+                .expect("the complete object view is retained");
             let object = json!({"kind":"object", "key":{"package":"example/config-version","node":"ix://example/config-version/ConfigVersion"},
-                "rust_type":"store::Version", "fields":{"versionNumber":"number"}});
+                "rust_type":"store::Version", "fields":{"versionNumber":"number"},
+                "value_views":{"versionNumber":expected_view(&views.fields[&filament_exact::Identifier::new("versionNumber").unwrap()])}});
             let parent = if full {
                 json!({"status":"bound", "item":occurrence(&items[1]), "bindings":[object.clone(), {
                     "kind":"population", "key":{"package":"example/config-version","node":"ix://example/config-version/config_history"},
@@ -220,7 +259,7 @@ fn config_fixture(full: bool) -> Fixture {
 fn updated_fixture(full: bool) -> Fixture {
     let extra = if full {
         r#"population M::configs to "store::history";
-        operation M::ConfigVersion::attemptUpdate to "store::Version::update" receiver "store" (n to "count", m to "limit");"#
+        operation M::ConfigVersion::attemptUpdate to "store::Version::update" receiver "store" (n to "count" means Integer, m to "limit" means Integer) result means M::Metadata { member to "rust_member"; other to "other"; };;"#
     } else {
         ""
     };
@@ -228,12 +267,51 @@ fn updated_fixture(full: bool) -> Fixture {
         r#"language "ix:native" edition "1-draft";
         profile v = "filament.model.complete/v1"; model M = {:?};
         post Updated using v on M::ConfigVersion::attemptUpdate {{ true }}
-        abstraction A using v {{ type M::ConfigVersion to "store::Version" {{ version to "number"; }}; {extra} }}"#,
+        abstraction A using v {{ type M::ConfigVersion to "store::Version" {{ version to "number" means Integer; }}; {extra} }}"#,
         frame_model::PACKAGE
     );
+    let mut model = frame_model::document();
+    if full {
+        model["types"].as_array_mut().unwrap().push(frame_model::base::declaration(
+            "Metadata",
+            "money",
+            json!({
+                "supertypes": [],
+                "fields": [
+                    frame_model::base::field("Metadata", "member", "ix://filament/native/Integer"),
+                    frame_model::base::field("Metadata", "other", "ix://filament/native/Integer"),
+                ],
+                "operations": [],
+            }),
+        ));
+        model["constructs"]
+            .as_array_mut()
+            .unwrap()
+            .push(frame_model::base::construct(
+                "money",
+                fsl_semantics::model::intake::meaning::RECORD_VALUE_TYPE,
+            ));
+        let operation = model["types"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|ty| ty["identity"] == frame_model::id("ConfigVersion"))
+            .and_then(|ty| ty["operations"].as_array_mut())
+            .and_then(|operations| {
+                operations
+                    .iter_mut()
+                    .find(|operation| operation["name"] == "attemptUpdate")
+            })
+            .expect("attemptUpdate is in the selected model");
+        operation["returns"] = json!({
+            "typeRef": frame_model::id("Metadata"),
+            "multiplicity": {"lower": 1, "upper": 1, "ordered": false, "unique": true},
+            "nullable": false,
+        });
+    }
     Fixture::new(
         source,
-        Some(serde_json::to_vec(&frame_model::document()).unwrap()),
+        Some(serde_json::to_vec(&model).unwrap()),
         |package| vec![clause(package, "Updated")],
         |package, items| {
             let population =
@@ -247,10 +325,37 @@ fn updated_fixture(full: bool) -> Fixture {
                     .resolve_operation(&name("M"), &name("ConfigVersion"), &name("attemptUpdate"))
                     .unwrap();
                 let (_, frame) = graph.operation_frame(&selection).unwrap();
+                let frame_key = AbstractionKey::Frame(
+                    filament_checked::model::operation::OperationKey {
+                        declaring: filament_checked::key::DeclarationKey {
+                            package: frame_model::PACKAGE.to_owned(),
+                            node: frame_model::id("ConfigVersion").to_owned(),
+                        },
+                        operation: name("attemptUpdate"),
+                    },
+                );
+                let views = package
+                    .abstraction()
+                    .expect("the abstraction is checked")
+                    .value_views(&frame_key)
+                    .expect("the complete frame views are retained");
+                let object_key = AbstractionKey::Object(filament_checked::key::DeclarationKey {
+                    package: frame_model::PACKAGE.to_owned(),
+                    node: frame_model::id("ConfigVersion").to_owned(),
+                });
+                let object_views = package
+                    .abstraction()
+                    .expect("the abstraction is checked")
+                    .value_views(&object_key)
+                    .expect("the complete object views are retained");
                 json!({"status":"bound", "item":occurrence(&items[0]), "bindings":[
+                    {"kind":"object","key":declaring,"rust_type":"store::Version","fields":{"version":"number"},
+                     "value_views":{"version":expected_view(&object_views.fields[&filament_exact::Identifier::new("version").unwrap()])}},
                     {"kind":"population","key":population,"collection":"store::history"},
                     {"kind":"frame","declaring":declaring,"operation":"attemptUpdate","function":"store::Version::update","receiver":"store",
-                     "parameters":{"n":"count","m":"limit"},"frame_nodes":{
+                     "parameters":{"n":"count","m":"limit"},
+                     "parameter_views":{"n":expected_view(&views.parameters[&filament_exact::Identifier::new("n").unwrap()]),"m":expected_view(&views.parameters[&filament_exact::Identifier::new("m").unwrap()])},
+                     "result_view":expected_view(views.result.as_ref().expect("the nested result view is retained")),"frame_nodes":{
                         "frame":fsl_foundation::identity_text::node_text(&frame.frame()).unwrap(),
                         "anchor":fsl_foundation::identity_text::node_text(&frame.anchor()).unwrap()}}]})
             } else {
@@ -278,21 +383,23 @@ fn complete_export_oracles_pass_the_shared_subject_and_settlement_path() {
         qualification::subject_scope("tool", "generate"),
         qualification::SubjectScope::OutOfScope
     );
-    for fixture in [
-        config_fixture(true),
-        config_fixture(false),
-        updated_fixture(true),
-        updated_fixture(false),
+    for (name, fixture) in [
+        ("config full", config_fixture(true)),
+        ("config partial", config_fixture(false)),
+        ("updated full", updated_fixture(true)),
+        ("updated partial", updated_fixture(false)),
     ] {
+        let (outcome, capability, actual) = fixture.run_with_actual();
         assert_eq!(
-            fixture.run(),
-            (VectorOutcome::Passed, CapabilityOutcome::Passed)
+            (outcome, capability),
+            (VectorOutcome::Passed, CapabilityOutcome::Passed),
+            "{name}: actual={actual:#?}"
         );
     }
 }
 
 #[test]
-#[trace("FR-350-AC-81")]
+#[trace("FR-350-AC-81", "FR-307-AC-5")]
 fn changing_complete_binding_and_refusal_oracles_fails_both_settlements() {
     for pointer in [
         "/items/0/bindings/0/rust_type",
@@ -309,11 +416,23 @@ fn changing_complete_binding_and_refusal_oracles_fails_both_settlements() {
         );
     }
     for pointer in [
-        "/items/0/bindings/1/function",
-        "/items/0/bindings/1/receiver",
-        "/items/0/bindings/1/parameters/n",
-        "/items/0/bindings/1/declaring/node",
-        "/items/0/bindings/1/operation",
+        "/items/0/bindings/2/function",
+        "/items/0/bindings/2/receiver",
+        "/items/0/bindings/2/parameters/n",
+        "/items/0/bindings/2/declaring/node",
+        "/items/0/bindings/2/operation",
+    ] {
+        let mut fixture = updated_fixture(true);
+        *fixture.expected_mut().pointer_mut(pointer).unwrap() = json!("different");
+        assert_eq!(
+            fixture.run(),
+            (VectorOutcome::Failed, CapabilityOutcome::Failed),
+            "{pointer}"
+        );
+    }
+    for pointer in [
+        "/items/0/bindings/2/result_view/members/member/rust_name",
+        "/items/0/bindings/2/result_view/members/member/view/value_type",
     ] {
         let mut fixture = updated_fixture(true);
         *fixture.expected_mut().pointer_mut(pointer).unwrap() = json!("different");

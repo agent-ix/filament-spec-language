@@ -2049,6 +2049,8 @@ fn abstraction_term(
     ids: &StructuralIds,
     abstraction: &fsl_semantics::check::AbstractionTerm,
 ) -> Result<CheckedTerm, EmitRefusal> {
+    let mut temporary_view_ids = BTreeMap::new();
+    let mut temporary_view_ordinal = 0_u64;
     let objects = abstraction
         .objects()
         .iter()
@@ -2062,11 +2064,24 @@ fn abstraction_term(
                     .collect(),
                 fields: object
                     .fields()
-                    .map(|(name, rust_field)| CheckedAbstractionField {
-                        name: name.into(),
-                        field_ident: rust_field.into(),
+                    .map(|(name, rust_field)| {
+                        let view_data = wire_value_view(
+                            ids,
+                            object
+                                .field_view(name)
+                                .ok_or(EmitRefusal::SourceMapInvariant)?,
+                            &mut temporary_view_ids,
+                            &mut temporary_view_ordinal,
+                        )?;
+                        let view = serde_json::from_value(view_data)
+                            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+                        Ok(CheckedAbstractionField {
+                            name: name.into(),
+                            field_ident: rust_field.into(),
+                            view,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<_, EmitRefusal>>()?,
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
@@ -2099,19 +2114,92 @@ fn abstraction_term(
                 receiver: frame.receiver().into(),
                 parameters: frame
                     .parameters()
-                    .map(|(name, rust_parameter)| CheckedAbstractionParameter {
-                        name: name.into(),
-                        parameter_ident: rust_parameter.into(),
+                    .map(|(name, rust_parameter)| {
+                        let view_data = wire_value_view(
+                            ids,
+                            frame
+                                .parameter_view(name)
+                                .ok_or(EmitRefusal::SourceMapInvariant)?,
+                            &mut temporary_view_ids,
+                            &mut temporary_view_ordinal,
+                        )?;
+                        let view = serde_json::from_value(view_data)
+                            .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+                        Ok(CheckedAbstractionParameter {
+                            name: name.into(),
+                            parameter_ident: rust_parameter.into(),
+                            view,
+                        })
                     })
-                    .collect(),
+                    .collect::<Result<_, EmitRefusal>>()?,
+                result_view: frame
+                    .result_view()
+                    .map(|value_view| {
+                        let view_data = wire_value_view(
+                            ids,
+                            value_view,
+                            &mut temporary_view_ids,
+                            &mut temporary_view_ordinal,
+                        )?;
+                        serde_json::from_value(view_data)
+                            .map_err(|_| EmitRefusal::SourceMapInvariant)
+                    })
+                    .transpose()?,
             })
         })
         .collect::<Result<Vec<_>, EmitRefusal>>()?;
-    Ok(CheckedTerm::AbstractionRelation {
+    let mut term = CheckedTerm::AbstractionRelation {
         objects,
         populations,
         frames,
-    })
+    };
+    term.map_node_ids(|id| {
+        Some(
+            temporary_view_ids
+                .get(id)
+                .cloned()
+                .unwrap_or_else(|| id.clone()),
+        )
+    });
+    Ok(term)
+}
+
+fn wire_value_view(
+    ids: &StructuralIds,
+    view: &fsl_semantics::check::ValueViewEntry,
+    temporary_ids: &mut BTreeMap<CheckedNodeId, CheckedNodeId>,
+    next_ordinal: &mut u64,
+) -> Result<serde_json::Value, EmitRefusal> {
+    let type_node = view
+        .type_node()
+        .admitted()
+        .ok_or(EmitRefusal::UnresolvedNodeReference)?;
+    let temporary_id: CheckedNodeId = serde_json::from_value(serde_json::json!({
+        "package": "fsl-value-view-temporary",
+        "path": [format!("view-{}", *next_ordinal)],
+        "ordinal": 0,
+    }))
+    .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+    *next_ordinal = next_ordinal
+        .checked_add(1)
+        .ok_or(EmitRefusal::SourceMapInvariant)?;
+    temporary_ids.insert(temporary_id.clone(), node_id(ids, type_node));
+    let type_id = serde_json::to_value(temporary_id)
+        .map_err(|_| EmitRefusal::SourceMapInvariant)?;
+    let members = view
+        .members()
+        .map(|(name, rust_name, nested)| {
+            Ok(serde_json::json!({
+                "name": name,
+                "rust_name": rust_name,
+                "view": wire_value_view(ids, nested, temporary_ids, next_ordinal)?,
+            }))
+        })
+        .collect::<Result<Vec<_>, EmitRefusal>>()?;
+    Ok(serde_json::json!({
+        "type": type_id,
+        "members": members,
+    }))
 }
 
 /// A structural node's admitted `owner` as the v2 wire writes it (FR-093).
@@ -4585,7 +4673,13 @@ fn checked_term_data(
     .then_some(term_data))
 }
 
-#[implements("FR-380-AC-6", "FSpec-FR-322-AC-676", "FSpec-FR-322-AC-677")]
+#[implements(
+    "FR-380-AC-6",
+    "FSpec-FR-322-AC-676",
+    "FSpec-FR-322-AC-677",
+    "FSpec-FR-322-AC-682",
+    "FSpec-FR-322-AC-683"
+)]
 fn retain_clause_population_rows(
     graph: &SourceCheckedGraph,
     emitted: &HashMap<NodeKey, CheckedNodeId>,
@@ -4604,13 +4698,13 @@ fn retain_clause_population_rows(
         .map(|(node, key)| (&node.node_id, key))
         .collect();
     let mut rows = Vec::new();
-    for (authority, census, populations) in graph.clause_populations() {
+    for (authority, census, populations, census_populations) in graph.clause_populations() {
         let (key, origin) = authority.ok_or_else(invariant)?;
         let clause = emitted.get(key).ok_or_else(invariant)?;
         let occurrence = checked_occurrence(origin).ok_or_else(invariant)?;
         let mut domains = Vec::new();
         let mut finite = Vec::new();
-        for entry in populations {
+        for entry in census_populations {
             let model = entry.declaration.package.as_str();
             let population = entry.declaration.node.as_str();
             if census {
@@ -4623,6 +4717,10 @@ fn retain_clause_population_rows(
                         .map(|(_, maximum, _)| maximum.to_string().into()),
                 });
             }
+        }
+        for entry in populations {
+            let model = entry.declaration.package.as_str();
+            let population = entry.declaration.node.as_str();
             if let Some((_, _, bound)) = &entry.bound {
                 finite.push(CheckedClausePopulationBound {
                     model: model.into(),

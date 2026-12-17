@@ -20,25 +20,28 @@
 
 use super::PackageTable;
 use filament_checked::model::operation::OperationKey;
+use filament_semantic_value::declaration::CompositeShape;
 use filament_semantic_value::node_table::{standalone, DebugTable, DebugWith, NodeKeyDebug, With};
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 use std::collections::BTreeSet;
 
-use filament_exact::{EffectiveId, Identifier, NodeKey};
+use filament_exact::{EffectiveId, Identifier, NodeKey, ValueType};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::location::{
     ExpressionLocation as Location, ExpressionOwner as Origin,
 };
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_forms::{AbstractionBindingForm, NameForm};
+use fsl_forms::{AbstractionBindingForm, NameForm, ValueViewForm};
 use fsl_foundation::{Code, Span};
 use ix_trace_rs::string_edge;
 
 use super::lowering::{
     generated_location, model_node_content, population_node_content, AdmittedModel, SemanticNode,
 };
-use super::node_key::{AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry};
+use super::node_key::{
+    AbstractionTerm, FrameEntry, NodeKeyRefusal, ObjectEntry, PopulationEntry, ValueViewEntry,
+};
 use super::node_key::{ModelOwner, NodeTag};
 use super::SourceCheckedGraph;
 use crate::model::domain_package::DomainPackageRecord;
@@ -59,6 +62,10 @@ pub struct RustField(String);
 #[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct RustParameter(String);
 
+/// A Rust identifier used by record, enum, and union members.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct RustIdentifier(String);
+
 macro_rules! lexical_key {
     ($($name:ident),*) => {$(
         impl $name {
@@ -74,7 +81,27 @@ macro_rules! lexical_key {
         }
     )*};
 }
-lexical_key!(RustPath, RustField, RustParameter);
+lexical_key!(RustPath, RustField, RustParameter, RustIdentifier);
+
+/// A Rust target for a member of a value view: ordinary variants and named
+/// fields are identifiers; tuple positions are Rust field indices.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub enum RustMemberName {
+    /// A named record field, enum case, or union variant.
+    Identifier(RustIdentifier),
+    /// A positional tuple field.
+    TupleField(RustField),
+}
+
+impl RustMemberName {
+    /// The spelling used in the Rust value type.
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Identifier(name) => name.as_str(),
+            Self::TupleField(name) => name.as_str(),
+        }
+    }
+}
 
 /// A frame binding's receiver (FSpec FR-450 `rust-receiver`): the function's
 /// method receiver `self`, or one parameter that carries the context object.
@@ -111,6 +138,35 @@ pub struct FrameBinding {
     pub receiver: RustReceiver,
     /// Each operation parameter's Rust parameter.
     pub parameters: BTreeMap<Identifier, RustParameter>,
+}
+
+/// One recursive value meaning carried by a binding (FSpec FR-451).
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueView {
+    /// The selected FSL value type's node in the checked package.
+    pub type_node: NodeKey,
+    /// The complete FSL-member-to-Rust-member map, in FSL member order.
+    pub members: BTreeMap<String, ValueViewMember>,
+}
+
+/// One member and its recursively typed Rust correspondence.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct ValueViewMember {
+    /// Rust member name.
+    pub rust_name: RustMemberName,
+    /// The nested member's meaning.
+    pub view: Box<ValueView>,
+}
+
+/// Value views attached to one abstraction binding.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct BindingValueViews {
+    /// Views of an object's model fields.
+    pub fields: BTreeMap<Identifier, ValueView>,
+    /// Views of an operation's model parameters.
+    pub parameters: BTreeMap<Identifier, ValueView>,
+    /// The operation's result view; absent for a unit result.
+    pub result: Option<ValueView>,
 }
 
 /// Model references recorded for one checked operation-contract requirement.
@@ -158,7 +214,7 @@ impl AbstractionKey {
 }
 
 /// One authored binding: a key and the value of the kind it keys.
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AuthoredBinding {
     /// An object type and its binding.
     Object {
@@ -166,6 +222,15 @@ pub enum AuthoredBinding {
         key: DeclarationKey,
         /// The binding.
         value: ObjectBinding,
+    },
+    /// An object binding with explicit recursive value meanings.
+    ObjectWithViews {
+        /// The object type's declaration key.
+        key: DeclarationKey,
+        /// The Rust type and field spellings.
+        value: ObjectBinding,
+        /// FSL value views for the bound fields.
+        views: BTreeMap<Identifier, ValueView>,
     },
     /// A population and its binding.
     Population {
@@ -181,6 +246,15 @@ pub enum AuthoredBinding {
         /// The binding.
         value: FrameBinding,
     },
+    /// A frame binding with explicit parameter and result value meanings.
+    FrameWithViews {
+        /// The operation key.
+        key: OperationKey,
+        /// The Rust function and parameter spellings.
+        value: FrameBinding,
+        /// FSL value views for parameters and the result.
+        views: BindingValueViews,
+    },
 }
 
 impl AuthoredBinding {
@@ -188,8 +262,10 @@ impl AuthoredBinding {
     pub fn key(&self) -> AbstractionKey {
         match self {
             Self::Object { key, .. } => AbstractionKey::Object(key.clone()),
+            Self::ObjectWithViews { key, .. } => AbstractionKey::Object(key.clone()),
             Self::Population { key, .. } => AbstractionKey::Population(key.clone()),
             Self::Frame { key, .. } => AbstractionKey::Frame(key.clone()),
+            Self::FrameWithViews { key, .. } => AbstractionKey::Frame(key.clone()),
         }
     }
 }
@@ -284,6 +360,7 @@ impl std::fmt::Debug for CheckedBinding {
 #[derive(Clone, Default, Eq, PartialEq)]
 pub struct CheckedAbstractionRelation {
     bindings: BTreeMap<AbstractionKey, CheckedBinding>,
+    value_views: BTreeMap<AbstractionKey, BindingValueViews>,
     /// The location of each `abstraction` declaration the bindings were read
     /// from, in source order; empty for a relation bound without source.
     sites: Vec<Location>,
@@ -314,6 +391,11 @@ impl CheckedAbstractionRelation {
     /// Every binding, in key order.
     pub fn iter(&self) -> impl Iterator<Item = (&AbstractionKey, &CheckedBinding)> {
         self.bindings.iter()
+    }
+
+    /// The recursive value meanings attached to `key`.
+    pub fn value_views(&self, key: &AbstractionKey) -> Option<&BindingValueViews> {
+        self.value_views.get(key)
     }
 
     /// How many bindings there are.
@@ -358,10 +440,20 @@ pub enum MalformedEntry {
         /// The Rust parameter both map to.
         rust: RustParameter,
     },
+    /// A recursive value view names a member the selected FSL type does not declare.
+    UnknownValueMember(Identifier),
+    /// A recursive value view maps one member more than once.
+    DuplicateValueMember(Identifier),
+    /// A tuple-position map repeats one positional name.
+    DuplicateTuplePosition(String),
+    /// A recursive value view names a tuple position the selected tuple does not declare.
+    UnknownTuplePosition(String),
+    /// A result view was written for an operation whose result is unit.
+    ResultViewForUnit,
 }
 
 /// Why S3 refused an authored binding (ADR-017 AR-3).
-#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub enum AbstractionRefusal {
     /// The key resolves to no admitted declaration, or an operation key
     /// names a type that does not itself declare the operation.
@@ -398,6 +490,27 @@ pub enum AbstractionRefusal {
         /// came from an authored abstraction declaration.
         span: Option<Span>,
     },
+    /// A member whose meaning is not selected by its FSL type needs an
+    /// explicit value view (FR-353).
+    MissingRequiredValueView {
+        /// The binding that owns the missing view.
+        key: AbstractionKey,
+        /// The model field or operation parameter.
+        member: Identifier,
+        /// The location of the binding that needs a `means` clause.
+        span: Span,
+        /// A source correction the author can apply.
+        correction: String,
+    },
+    /// An explicit `means` type differs from the checked model value type.
+    ValueViewTypeMismatch {
+        /// The binding that owns the incorrect view.
+        key: AbstractionKey,
+        /// The source span of the type written after `means`.
+        span: Span,
+        /// A source correction for the author.
+        correction: String,
+    },
     /// An object binding binds one field twice, equal or not (FSpec FR-450
     /// rule 4).
     ConflictingField {
@@ -412,6 +525,21 @@ pub enum AbstractionRefusal {
         /// The second binding's Rust field.
         second: RustField,
         /// The span of the second field binding.
+        second_span: Span,
+    },
+    /// Two members in one recursive view target the same Rust member.
+    ConflictingValueMember {
+        /// The binding that owns the value view.
+        key: AbstractionKey,
+        /// The first FSL member mapped to the Rust spelling.
+        first: String,
+        /// The later FSL member mapped to the Rust spelling.
+        second: String,
+        /// The shared Rust member spelling.
+        rust_name: String,
+        /// The first mapping's source span, or the enclosing view when synthesized.
+        first_span: Span,
+        /// The later mapping's source span, or the enclosing view when synthesized.
         second_span: Span,
     },
     /// A name written in an `abstraction` declaration that names no
@@ -460,8 +588,11 @@ impl AbstractionRefusal {
             }
             Self::ConflictingBinding { .. }
             | Self::ConflictingField { .. }
+            | Self::ConflictingValueMember { .. }
             | Self::MalformedDeclaration { .. }
             | Self::InvalidRustSpelling { .. }
+            | Self::MissingRequiredValueView { .. }
+            | Self::ValueViewTypeMismatch { .. }
             | Self::RelationNodes(_) => Code::InvalidModelBinding,
             Self::Internal(_) => Code::RuntimeInvariant,
             Self::Guarantee(refusal) => refusal.code(),
@@ -474,12 +605,16 @@ impl AbstractionRefusal {
     pub fn cause(&self) -> &'static str {
         match self {
             Self::MissingDeclaration { .. } | Self::UnresolvedName { .. } => "missing-name",
-            Self::ConflictingBinding { .. } | Self::ConflictingField { .. } => {
+            Self::ConflictingBinding { .. }
+            | Self::ConflictingField { .. }
+            | Self::ConflictingValueMember { .. } => {
                 "conflicting-binding"
             }
             Self::MalformedDeclaration { .. }
             | Self::InvalidRustSpelling { .. }
+            | Self::ValueViewTypeMismatch { .. }
             | Self::RelationNodes(_) => "malformed-declaration",
+            Self::MissingRequiredValueView { .. } => "unpreserved-model-meaning",
             Self::Internal(_) => "established-invariant-broken",
             Self::Guarantee(refusal) => refusal.cause(),
             Self::Composition(refusal) => refusal.cause(),
@@ -561,6 +696,38 @@ fn receiver_of(spelling: &str) -> RustReceiver {
     }
 }
 
+#[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
+fn value_view_required(value_type: &ValueType, renamed: bool) -> bool {
+    if renamed {
+        return true;
+    }
+    match value_type {
+        ValueType::Decimal(_)
+        | ValueType::Int(_)
+        | ValueType::Quantity(_)
+        | ValueType::CarriedQuantity(_)
+        | ValueType::BoundedQuantity(_)
+        | ValueType::Text(_)
+        | ValueType::String
+        | ValueType::Collection(_)
+        | ValueType::Map(_)
+        | ValueType::Reference(_) => true,
+        ValueType::Option(inner) => value_view_required(inner, false),
+        _ => false,
+    }
+}
+
+fn view_alias(spelling: &str) -> &str {
+    spelling.split("::").next().unwrap_or(spelling)
+}
+
+fn canonical_tuple_position(name: &str) -> bool {
+    name == "0"
+        || (!name.is_empty()
+            && !name.starts_with('0')
+            && name.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// The parts of `name`, a `::`-separated model name, when it has `count`.
 pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier>> {
     let parts: Vec<Identifier> = name
@@ -573,6 +740,242 @@ pub(super) fn name_parts(name: &NameForm, count: usize) -> Option<Vec<Identifier
 }
 
 impl SourceCheckedGraph {
+    #[implements("FSpec-FR-353-AC-7", "FSpec-FR-450-AC-8")]
+    fn exact_value_type_spelling(&self, alias: &str, value_type: &ValueType) -> String {
+        if let ValueType::Reference(identity) = value_type {
+            let original = identity.original();
+            if let Some(name) = self.selected_model_views().iter().find_map(|(model_alias, view)| {
+                view.domain_package().records.iter().find_map(|record| {
+                    let DomainPackageRecord::ObjectType(object) = record else {
+                        return None;
+                    };
+                    (object.key.package == original.package()
+                        && object.key.node == original.node())
+                    .then(|| {
+                        crate::model::intake::type_identity_segment(
+                            &object.key.package,
+                            &object.key.node,
+                        )
+                        .map(|member| format!("{model_alias}::{member}"))
+                    })
+                    .flatten()
+                })
+            }) {
+                return format!("Reference<{name}>");
+            }
+        }
+        let view = self
+            .selected_model_views()
+            .get(alias)
+            .or_else(|| self.selected_model_views().values().next());
+        view.map_or_else(
+            || format!("{value_type:?}"),
+            |view| {
+                crate::model::spelling::resolved_fsl_spelling(
+                    value_type,
+                    view.model_index().source_spellings(),
+                )
+            },
+        )
+    }
+
+    /// Build the complete checked member map for one value-view type. Every
+    /// admitted record member defaults to its FSL spelling; explicit entries
+    /// replace that identity and may carry a recursively authored view.
+    #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
+    fn value_view_entry(
+        &self,
+        type_node: &NodeKey,
+        authored: Option<&ValueView>,
+        seen: &mut BTreeSet<NodeKey>,
+    ) -> ValueViewEntry {
+        if !seen.insert(type_node.clone()) {
+            return ValueViewEntry::new(type_node.clone(), Vec::new());
+        }
+        let model_members = self
+            .semantic_graph
+            .node(type_node.clone())
+            .and_then(SemanticNode::record_member_nodes)
+            .map(|members| {
+                members
+                    .into_iter()
+                    .map(|(name, node)| (name.to_owned(), node))
+                    .collect()
+            })
+            .or_else(|| self.source_value_members(type_node))
+            .or_else(|| {
+                self.enum_members(type_node).map(|members| {
+                    members
+                        .into_iter()
+                        .map(|(name, node)| (name.to_owned(), node))
+                        .collect()
+                })
+            })
+            .unwrap_or_default();
+        let members = model_members
+            .into_iter()
+            .map(|(name, child_type)| {
+                let authored_member = authored.and_then(|view| view.members.get(&name));
+                let rust_name = authored_member
+                    .map(|member| member.rust_name.as_str().to_owned())
+                    .unwrap_or_else(|| name.to_owned());
+                let nested = authored_member.map(|member| member.view.as_ref());
+                let child_view = self.value_view_entry(&child_type, nested, seen);
+                (name.to_owned(), rust_name, child_view)
+            })
+            .collect();
+        seen.remove(type_node);
+        ValueViewEntry::new(type_node.clone(), members)
+    }
+
+    #[implements("FSpec-FR-451-AC-1")]
+    fn value_view_member_types(&self, type_node: &NodeKey) -> BTreeMap<String, NodeKey> {
+        self.semantic_graph
+            .node(type_node.clone())
+            .and_then(SemanticNode::record_member_nodes)
+            .map(|members| {
+                members
+                    .into_iter()
+                    .map(|(name, node)| (name.to_owned(), node))
+                    .collect()
+            })
+            .or_else(|| self.source_value_members(type_node))
+            .or_else(|| {
+                self.enum_members(type_node).map(|members| {
+                    members
+                        .into_iter()
+                        .map(|(name, node)| (name.to_owned(), node))
+                        .collect()
+                })
+            })
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    }
+
+    #[implements("FSpec-FR-451-AC-1")]
+    fn validate_value_view(
+        &self,
+        key: &AbstractionKey,
+        expected_type: &NodeKey,
+        view: &ValueView,
+    ) -> Result<(), Box<AbstractionRefusal>> {
+        if expected_type != &view.type_node {
+            return Err(Box::new(AbstractionRefusal::ValueViewTypeMismatch {
+                key: key.clone(),
+                span: Span { start: 0, end: 0 },
+                correction: "use the checked FSL type of the bound field, parameter, or result"
+                    .to_owned(),
+            }));
+        }
+        let declared = self.value_view_member_types(expected_type);
+        for (name, member) in &view.members {
+            let Some(member_type) = declared.get(name) else {
+                let entry = Identifier::new(name).map_or_else(
+                    |_| MalformedEntry::UnknownTuplePosition(name.clone()),
+                    MalformedEntry::UnknownValueMember,
+                );
+                return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                    key: key.clone(),
+                    entry,
+                }));
+            };
+            self.validate_value_view(key, member_type, &member.view)?;
+        }
+        Ok(())
+    }
+
+    #[implements("FSpec-FR-451-AC-1")]
+    fn validate_binding_value_views(
+        &self,
+        binding: &AuthoredBinding,
+    ) -> Result<(), Box<AbstractionRefusal>> {
+        let type_node = |object: &NodeKey, member: &str| {
+            self.source_value_member_node(object, member)
+                .cloned()
+                .or_else(|| {
+                    self.semantic_graph
+                        .node(object.clone())
+                        .and_then(SemanticNode::source_object_member_nodes)
+                        .and_then(|members| {
+                            members
+                                .into_iter()
+                                .find(|(name, _, _)| *name == member)
+                                .map(|(_, node, _)| node)
+                        })
+                })
+        };
+        let internal = |invariant| {
+            Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                "check.abstraction",
+                invariant,
+            )))
+        };
+        match binding {
+            AuthoredBinding::ObjectWithViews { key, views, .. } => {
+                let object = self.checked.object_nodes().get(key).ok_or_else(|| {
+                    internal("value-view-object-has-checked-model-node")
+                })?;
+                for (field, view) in views {
+                    let expected = type_node(object, field.as_str()).ok_or_else(|| {
+                        Box::new(AbstractionRefusal::MalformedDeclaration {
+                            key: binding.key(),
+                            entry: MalformedEntry::UnknownField(field.clone()),
+                        })
+                    })?;
+                    self.validate_value_view(&binding.key(), &expected, view)?;
+                }
+                Ok(())
+            }
+            AuthoredBinding::FrameWithViews { key, views, .. } => {
+                let object = self
+                    .checked
+                    .object_nodes()
+                    .get(&key.declaring)
+                    .ok_or_else(|| internal("value-view-frame-has-checked-model-node"))?;
+                for (parameter, view) in &views.parameters {
+                    let expected = self
+                        .source_parameter_node(object, key.operation.as_str(), parameter.as_str())
+                        .cloned()
+                        .ok_or_else(|| {
+                            Box::new(AbstractionRefusal::MalformedDeclaration {
+                                key: binding.key(),
+                                entry: MalformedEntry::UnknownParameter(parameter.clone()),
+                            })
+                        })?;
+                    self.validate_value_view(&binding.key(), &expected, view)?;
+                }
+                if let Some(view) = &views.result {
+                    let expected = self
+                        .source_result_node(object, key.operation.as_str())
+                        .ok_or_else(|| {
+                            Box::new(AbstractionRefusal::MalformedDeclaration {
+                                key: binding.key(),
+                                entry: MalformedEntry::ResultViewForUnit,
+                            })
+                        })?;
+                    self.validate_value_view(&binding.key(), expected, view)?;
+                }
+                Ok(())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn enum_members<'a>(&'a self, type_node: &NodeKey) -> Option<Vec<(&'a str, NodeKey)>> {
+        self.scope
+            .variant_types()
+            .iter()
+            .find(|variant| variant.node_ref() == type_node)
+            .map(|variant| {
+                variant
+                    .members()
+                    .iter()
+                    .map(|member| (member.case(), type_node.clone()))
+                    .collect()
+            })
+    }
+
     /// FR-304: the relation the unit's `abstraction` declarations check to,
     /// when it holds any.
     pub fn abstraction(&self) -> Option<&CheckedAbstractionRelation> {
@@ -625,10 +1028,219 @@ impl SourceCheckedGraph {
         Ok(Some(relation.with_sites(sites)))
     }
 
+    #[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1", "FSpec-FR-353-AC-7")]
+    fn authored_value_view(
+        &self,
+        type_node: &NodeKey,
+        expected_type: &ValueType,
+        form: Option<&ValueViewForm>,
+        key: &AbstractionKey,
+        seen: &mut BTreeSet<NodeKey>,
+    ) -> Result<ValueView, Box<AbstractionRefusal>> {
+        if let Some(form) = form {
+            if !self.value_view_type_matches(expected_type, &form.value_type) {
+                return Err(Box::new(AbstractionRefusal::ValueViewTypeMismatch {
+                    key: key.clone(),
+                    span: form.value_type.span,
+                    correction: "use `means` with the field, parameter, or result's declared FSL type"
+                        .to_owned(),
+                }));
+            }
+        }
+        if !seen.insert(type_node.clone()) {
+            return Ok(ValueView {
+                type_node: type_node.clone(),
+                members: BTreeMap::new(),
+            });
+        }
+        let declared = self
+            .enum_members(type_node)
+            .map(|members| {
+                members
+                    .into_iter()
+                    .map(|(name, node)| (name.to_owned(), node))
+                    .collect()
+            })
+            .or_else(|| self.source_value_members(type_node))
+            .or_else(|| {
+                self.semantic_graph
+                    .node(type_node.clone())
+                    .and_then(SemanticNode::record_member_nodes)
+                    .map(|members| {
+                        members
+                            .into_iter()
+                            .map(|(name, node)| (name.to_owned(), node))
+                            .collect()
+                    })
+            })
+            .unwrap_or_default();
+        let tuple_members = matches!(
+            expected_type,
+            ValueType::Composite(key)
+                if self.scope.types().composite(key.clone()).is_some_and(|declaration| {
+                    matches!(declaration.shape(), CompositeShape::Tuple(_))
+                })
+        );
+        let mut members = BTreeMap::new();
+        let mut consumed = BTreeSet::new();
+        let mut authored_names = BTreeSet::new();
+        let mut rust_targets: BTreeMap<String, (String, Span)> = BTreeMap::new();
+        if let Some(form) = form {
+            for member in &form.members {
+                let name = &member.member.name;
+                if (tuple_members && !canonical_tuple_position(name))
+                    || (!tuple_members && Identifier::new(name).is_err())
+                {
+                    return Err(Box::new(AbstractionRefusal::UnresolvedName {
+                        package: None,
+                        name: name.clone(),
+                        span: member.member.span,
+                    }));
+                }
+                if !authored_names.insert(name.clone()) {
+                    let entry = Identifier::new(name).map_or_else(
+                        |_| MalformedEntry::DuplicateTuplePosition(name.clone()),
+                        MalformedEntry::DuplicateValueMember,
+                    );
+                    return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                        key: key.clone(),
+                        entry,
+                    }));
+                }
+                let defect = if tuple_members {
+                    super::field_defect(&member.rust_name.text)
+                } else {
+                    super::identifier_defect(&member.rust_name.text)
+                };
+                if let Some(defect) = defect {
+                    let start = member.rust_name.span.start + 1 + defect.offset;
+                    return Err(Box::new(AbstractionRefusal::InvalidRustSpelling {
+                        key: key.clone(),
+                        segment: defect.segment.clone(),
+                        span: Some(Span {
+                            start,
+                            end: start + defect.segment.len(),
+                        }),
+                    }));
+                }
+            }
+        }
+        for (name, child_type) in declared {
+            if (tuple_members && !canonical_tuple_position(&name))
+                || (!tuple_members && Identifier::new(&name).is_err())
+            {
+                return Err(Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                    "check.abstraction",
+                    "value-view-member-name-matches-its-composite-kind",
+                ))));
+            }
+            consumed.insert(name.clone());
+            let explicit = form
+                .and_then(|form| form.members.iter().find(|member| member.member.name == name));
+            let rust_spelling = explicit
+                .map(|member| member.rust_name.text.as_str())
+                .unwrap_or(name.as_str());
+            let rust_name = if tuple_members {
+                RustMemberName::TupleField(RustField::new(rust_spelling))
+            } else {
+                RustMemberName::Identifier(RustIdentifier::new(rust_spelling))
+            };
+            let source_span = explicit
+                .map(|member| member.span)
+                .or_else(|| form.map(|form| form.span))
+                .unwrap_or(Span { start: 0, end: 0 });
+            if let Some((first, first_span)) = rust_targets.insert(
+                rust_name.as_str().to_owned(),
+                (name.clone(), source_span),
+            ) {
+                return Err(Box::new(AbstractionRefusal::ConflictingValueMember {
+                    key: key.clone(),
+                    first,
+                    second: name,
+                    rust_name: rust_name.as_str().to_owned(),
+                    first_span,
+                    second_span: source_span,
+                }));
+            }
+            let nested_form = explicit.and_then(|member| member.view.as_ref());
+            let child_value_type = self.composite_member_type(expected_type, &name).ok_or_else(|| {
+                Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                    "check.abstraction",
+                    "recursive-value-member-has-checked-type",
+                )))
+            })?;
+            let nested = self.authored_value_view(
+                &child_type,
+                &child_value_type,
+                nested_form,
+                key,
+                seen,
+            )?;
+            members.insert(
+                name,
+                ValueViewMember {
+                    rust_name,
+                    view: Box::new(nested),
+                },
+            );
+        }
+        if let Some(form) = form {
+            for member in &form.members {
+                let name = &member.member.name;
+                if !consumed.contains(name) {
+                    let entry = Identifier::new(name).map_or_else(
+                        |_| MalformedEntry::UnknownTuplePosition(name.clone()),
+                        MalformedEntry::UnknownValueMember,
+                    );
+                    return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                        key: key.clone(),
+                        entry,
+                    }));
+                }
+            }
+        }
+        seen.remove(type_node);
+        Ok(ValueView {
+            type_node: type_node.clone(),
+            members,
+        })
+    }
+
+    fn composite_member_type(&self, value_type: &ValueType, member: &str) -> Option<ValueType> {
+        match value_type {
+            ValueType::Option(inner) => self.composite_member_type(inner, member),
+            ValueType::Enum(_) => Some(value_type.clone()),
+            ValueType::Composite(declaration) => {
+                let composite = self.scope.types().composite(declaration.clone())?;
+                match composite.shape() {
+                    CompositeShape::Record(fields) => fields
+                        .iter()
+                        .find(|field| field.name() == member)
+                        .map(|field| field.value_type().clone()),
+                    CompositeShape::Tuple(positions) => member
+                        .parse::<usize>()
+                        .ok()
+                        .and_then(|position| positions.get(position).cloned()),
+                    CompositeShape::Union(_) => None,
+                }
+            }
+            _ => None,
+        }
+    }
+
+    #[implements("FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
+    fn value_view_type_matches(&self, expected: &ValueType, form: &fsl_forms::TypeForm) -> bool {
+        let location = Location::root(Origin::TypeDeclaration {
+            name: "abstraction value view".to_owned(),
+        });
+        super::type_form::resolve_type_form(&self.scope.in_source(None), form, &location)
+            .is_ok_and(|resolved| &resolved == expected)
+    }
+
     /// One written binding as an [`AuthoredBinding`], its names resolved.
     /// A name resolves to a declaration of any kind; whether that kind is the
     /// binding's is the check's (FSpec FR-450 rule 2).
-    #[implements("FR-304-AC-6")]
+    #[implements("FR-304-AC-6", "FSpec-FR-450-AC-8", "FSpec-FR-451-AC-1")]
     fn authored_binding(
         &self,
         binding: &AbstractionBindingForm,
@@ -712,12 +1324,111 @@ impl SourceCheckedGraph {
                     written.insert(name.clone(), (rust.clone(), field.span));
                     fields.insert(name, rust);
                 }
-                Ok(AuthoredBinding::Object {
+                let object_node = self.checked.object_nodes().get(&key).cloned().ok_or_else(|| {
+                    Box::new(AbstractionRefusal::MissingDeclaration {
+                        key: abstraction_key.clone(),
+                        package: key.package.clone(),
+                    })
+                })?;
+                let member_types = self
+                    .source_value_members(&object_node)
+                    .or_else(|| {
+                        self.semantic_graph
+                            .node(object_node.clone())
+                            .and_then(SemanticNode::source_object_member_nodes)
+                            .map(|members| {
+                                members
+                                    .into_iter()
+                                    .map(|(field, type_node, _)| {
+                                        (field.to_owned(), type_node)
+                                    })
+                                    .collect()
+                            })
+                    })
+                    .ok_or_else(|| {
+                        Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                            "check.abstraction",
+                            "object-binding-source-member-types-available",
+                        )))
+                    })?
+                    .into_iter()
+                    .map(|(field, type_node)| (field, type_node))
+                    .collect::<BTreeMap<_, _>>();
+                let object_context = self.checked.object_types().get(&key).ok_or_else(|| {
+                    Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                        "check.abstraction",
+                        "object-binding-has-scope-context",
+                    )))
+                })?;
+                for field in &form.fields {
+                    let name = identifier(&field.field)?;
+                    let value_type = self
+                        .scope
+                        .types()
+                        .attribute(object_context.clone(), name.as_str())
+                        .map(|attribute| attribute.field().value_type())
+                        .ok_or_else(|| {
+                            Box::new(AbstractionRefusal::MalformedDeclaration {
+                                key: abstraction_key.clone(),
+                                entry: MalformedEntry::UnknownField(name.clone()),
+                            })
+                        })?;
+                    if value_view_required(value_type, name.as_str() != field.rust_field.text)
+                        && field.view.is_none()
+                    {
+                        let spelling = self.exact_value_type_spelling(
+                            view_alias(&form.model_type.name),
+                            value_type,
+                        );
+                        return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
+                            key: abstraction_key.clone(),
+                            member: name,
+                            span: field.field.span,
+                            correction: format!("insert `means {spelling}` at this field"),
+                        }));
+                    }
+                }
+                let views = form
+                    .fields
+                    .iter()
+                    .map(|field| {
+                        let name = identifier(&field.field)?;
+                        let expected_type = self
+                            .scope
+                            .types()
+                            .attribute(object_context.clone(), name.as_str())
+                            .map(|attribute| attribute.field().value_type())
+                            .ok_or_else(|| {
+                                Box::new(AbstractionRefusal::MalformedDeclaration {
+                                    key: abstraction_key.clone(),
+                                    entry: MalformedEntry::UnknownField(name.clone()),
+                                })
+                            })?;
+                        let type_node = member_types.get(name.as_str()).ok_or_else(|| {
+                            Box::new(AbstractionRefusal::MalformedDeclaration {
+                                key: abstraction_key.clone(),
+                                entry: MalformedEntry::UnknownField(name.clone()),
+                            })
+                        })?;
+                        Ok((
+                            name,
+                            self.authored_value_view(
+                                type_node,
+                                expected_type,
+                                field.view.as_ref(),
+                                &abstraction_key,
+                                &mut BTreeSet::new(),
+                            )?,
+                        ))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, Box<AbstractionRefusal>>>()?;
+                Ok(AuthoredBinding::ObjectWithViews {
                     key,
                     value: ObjectBinding {
                         rust_type: RustPath::new(&form.rust_type.text),
                         fields,
                     },
+                    views,
                 })
             }
             AbstractionBindingForm::Population(form) => {
@@ -786,12 +1497,142 @@ impl SourceCheckedGraph {
                         }));
                     }
                 }
-                Ok(AuthoredBinding::Frame {
+                let context_id = self.checked.object_types().get(&key.declaring).cloned().ok_or_else(|| {
+                    Box::new(AbstractionRefusal::MissingDeclaration {
+                        key: abstraction_key.clone(),
+                        package: key.declaring.package.clone(),
+                    })
+                })?;
+                let context_node = self.checked.object_nodes().get(&key.declaring).cloned().ok_or_else(|| {
+                    Box::new(AbstractionRefusal::MissingDeclaration {
+                        key: abstraction_key.clone(),
+                        package: key.declaring.package.clone(),
+                    })
+                })?;
+                let OperationLookup::Declared { operation: operation_decl, .. } =
+                    self.scope.operations().resolve(
+                        self.scope.types(),
+                        context_id,
+                        key.operation.as_str(),
+                    )
+                else {
+                    return Err(Box::new(AbstractionRefusal::MissingDeclaration {
+                        key: abstraction_key.clone(),
+                        package: key.declaring.package.clone(),
+                    }));
+                };
+                let views = form
+                    .parameters
+                    .iter()
+                    .map(|parameter| {
+                        let name = identifier(&parameter.parameter)?;
+                        let value_type = operation_decl
+                            .parameters()
+                            .iter()
+                            .find(|(parameter, _)| parameter == name.as_str())
+                            .map(|(_, value_type)| value_type)
+                            .ok_or_else(|| {
+                                Box::new(AbstractionRefusal::MalformedDeclaration {
+                                    key: abstraction_key.clone(),
+                                    entry: MalformedEntry::UnknownParameter(name.clone()),
+                                })
+                            })?;
+                        if value_view_required(
+                            value_type,
+                            name.as_str() != parameter.rust_parameter.text,
+                        ) && parameter.view.is_none()
+                        {
+                            let spelling = self.exact_value_type_spelling(
+                                view_alias(&form.operation.name),
+                                value_type,
+                            );
+                            return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
+                                key: abstraction_key.clone(),
+                                member: name.clone(),
+                                span: parameter.parameter.span,
+                                correction: format!("insert `means {spelling}` at this parameter"),
+                            }));
+                        }
+                        let type_node = self
+                            .source_parameter_node(
+                                &context_node,
+                                key.operation.as_str(),
+                                name.as_str(),
+                            )
+                            .ok_or_else(|| {
+                                Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                                    "check.abstraction",
+                                    "operation-parameter-value-type-available",
+                                )))
+                            })?;
+                        Ok((
+                            name,
+                            self.authored_value_view(
+                                type_node,
+                                value_type,
+                                parameter.view.as_ref(),
+                                &abstraction_key,
+                                &mut BTreeSet::new(),
+                            )?,
+                        ))
+                    })
+                    .collect::<Result<BTreeMap<_, _>, Box<AbstractionRefusal>>>()?;
+                let result = match operation_decl.result() {
+                    Some(value_type) => {
+                        if value_view_required(value_type, false) && form.result_view.is_none() {
+                            let spelling = self.exact_value_type_spelling(
+                                view_alias(&form.operation.name),
+                                value_type,
+                            );
+                            return Err(Box::new(AbstractionRefusal::MissingRequiredValueView {
+                                key: abstraction_key.clone(),
+                                member: Identifier::new("result").map_err(|_| {
+                                    Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                                        "check.abstraction",
+                                        "result-name-is-an-identifier",
+                                    )))
+                                })?,
+                                span: form.span,
+                                correction: format!(
+                                    "insert `result means {spelling}` in this operation"
+                                ),
+                            }));
+                        }
+                        let type_node = self
+                            .source_result_node(&context_node, key.operation.as_str())
+                            .ok_or_else(|| {
+                                Box::new(AbstractionRefusal::Internal(InternalFault::new(
+                                    "check.abstraction",
+                                    "operation-result-value-type-available",
+                                )))
+                            })?;
+                        Some(self.authored_value_view(
+                            type_node,
+                            value_type,
+                            form.result_view.as_ref(),
+                            &abstraction_key,
+                            &mut BTreeSet::new(),
+                        )?)
+                    }
+                    None if form.result_view.is_some() => {
+                        return Err(Box::new(AbstractionRefusal::MalformedDeclaration {
+                            key: abstraction_key.clone(),
+                            entry: MalformedEntry::ResultViewForUnit,
+                        }));
+                    }
+                    None => None,
+                };
+                Ok(AuthoredBinding::FrameWithViews {
                     key,
                     value: FrameBinding {
                         function: RustPath::new(&form.function.text),
                         receiver: receiver_of(&form.receiver.text),
                         parameters,
+                    },
+                    views: BindingValueViews {
+                        parameters: views,
+                        result,
+                        ..BindingValueViews::default()
                     },
                 })
             }
@@ -805,6 +1646,7 @@ impl SourceCheckedGraph {
     /// # Errors
     ///
     /// Every [`AbstractionRefusal`] of the bindings.
+    #[implements("FSpec-FR-451-AC-1")]
     pub fn check_abstraction(
         &self,
         bindings: &[AuthoredBinding],
@@ -820,6 +1662,7 @@ impl SourceCheckedGraph {
     /// As [`Self::check_abstraction`] over bindings whose names may have
     /// failed to resolve, each tagged with where it was written: refusals
     /// come in the order of `items`, each with its binding's tag.
+    #[implements("FSpec-FR-451-AC-1")]
     fn check_resolved<T: Copy>(
         &self,
         items: Vec<(T, Result<AuthoredBinding, Box<AbstractionRefusal>>)>,
@@ -835,6 +1678,10 @@ impl SourceCheckedGraph {
                 }
             };
             if let Err(refusal) = self.admit_binding(&binding) {
+                refusals.push((tag, *refusal));
+                continue;
+            }
+            if let Err(refusal) = self.validate_binding_value_views(&binding) {
                 refusals.push((tag, *refusal));
                 continue;
             }
@@ -857,13 +1704,27 @@ impl SourceCheckedGraph {
         if !refusals.is_empty() {
             return Err(refusals);
         }
+        let mut value_views = BTreeMap::new();
         let bindings = accepted
             .into_iter()
             .map(|(key, binding)| {
+                let views = match &binding {
+                    AuthoredBinding::ObjectWithViews { views, .. } => BindingValueViews {
+                        fields: views.clone(),
+                        ..BindingValueViews::default()
+                    },
+                    AuthoredBinding::FrameWithViews { views, .. } => views.clone(),
+                    _ => BindingValueViews::default(),
+                };
+                value_views.insert(key.clone(), views);
                 let checked = match binding {
-                    AuthoredBinding::Object { value, .. } => CheckedBinding::Object(value),
+                    AuthoredBinding::Object { value, .. }
+                    | AuthoredBinding::ObjectWithViews { value, .. } => {
+                        CheckedBinding::Object(value)
+                    }
                     AuthoredBinding::Population { value, .. } => CheckedBinding::Population(value),
-                    AuthoredBinding::Frame { key, value } => {
+                    AuthoredBinding::Frame { key, value }
+                    | AuthoredBinding::FrameWithViews { key, value, .. } => {
                         CheckedBinding::Frame(CheckedFrameBinding {
                             frame_nodes: self.frame_nodes(&key),
                             binding: value,
@@ -875,6 +1736,7 @@ impl SourceCheckedGraph {
             .collect();
         Ok(CheckedAbstractionRelation {
             bindings,
+            value_views,
             sites: Vec::new(),
         })
     }
@@ -903,7 +1765,8 @@ impl SourceCheckedGraph {
             }
         };
         match binding {
-            AuthoredBinding::Object { key, value } => {
+            AuthoredBinding::Object { key, value }
+            | AuthoredBinding::ObjectWithViews { key, value, .. } => {
                 let context = self
                     .checked
                     .object_types()
@@ -937,7 +1800,8 @@ impl SourceCheckedGraph {
                     Err(unresolved(key, MalformedEntry::NotAPopulation))
                 }
             }
-            AuthoredBinding::Frame { key, value } => {
+            AuthoredBinding::Frame { key, value }
+            | AuthoredBinding::FrameWithViews { key, value, .. } => {
                 let context = self
                     .checked
                     .object_types()
@@ -1366,7 +2230,8 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
     let path = |spelling: &RustPath| super::path_defect(spelling.as_str());
     let identifier = |spelling: &str| super::identifier_defect(spelling);
     match binding {
-        AuthoredBinding::Object { value, .. } => {
+        AuthoredBinding::Object { value, .. }
+        | AuthoredBinding::ObjectWithViews { value, .. } => {
             if let Some(defect) = path(&value.rust_type) {
                 return Err(invalid(defect));
             }
@@ -1381,7 +2246,8 @@ fn validate_binding_rust_syntax(binding: &AuthoredBinding) -> Result<(), Box<Abs
                 return Err(invalid(defect));
             }
         }
-        AuthoredBinding::Frame { value, .. } => {
+        AuthoredBinding::Frame { value, .. }
+        | AuthoredBinding::FrameWithViews { value, .. } => {
             if let Some(defect) = path(&value.function) {
                 return Err(invalid(defect));
             }
@@ -1496,6 +2362,7 @@ impl SourceCheckedGraph {
     ///
     /// An [`AbstractionNodeRefusal`] when a binding names no object type node
     /// or a Rust path has no segments.
+    #[implements("FSpec-FR-451-AC-1", "FR-307-AC-5")]
     pub fn abstraction_nodes(
         &self,
         relation: &CheckedAbstractionRelation,
@@ -1507,16 +2374,56 @@ impl SourceCheckedGraph {
         for (key, binding) in relation.iter() {
             match (key, binding) {
                 (AbstractionKey::Object(declaration), CheckedBinding::Object(value)) => {
+                    let target = self.object_target(declaration, &mut support)?;
+                    let value_types = self
+                        .source_value_members(&target)
+                        .or_else(|| {
+                            self.semantic_graph
+                                .node(target.clone())
+                                .and_then(SemanticNode::source_object_member_nodes)
+                                .map(|members| {
+                                    members
+                                        .into_iter()
+                                        .map(|(name, type_node, _)| {
+                                            (name.to_owned(), type_node)
+                                        })
+                                        .collect()
+                                })
+                        })
+                        .ok_or_else(|| {
+                            AbstractionNodeRefusal::Internal(Box::new(InternalFault::new(
+                                "check.abstraction",
+                                "object-binding-target-has-source-member-types",
+                            )))
+                        })?
+                        .into_iter()
+                        .map(|(name, type_node)| (name, type_node))
+                        .collect::<BTreeMap<_, _>>();
+                    let authored_views = relation
+                        .value_views(&AbstractionKey::Object(declaration.clone()))
+                        .map(|views| &views.fields);
                     objects.push(ObjectEntry::new(
-                        self.object_target(declaration, &mut support)?,
+                        target,
                         rust_path(&value.rust_type)?,
                         value
                             .fields
                             .iter()
                             .map(|(field, rust)| {
-                                (field.as_str().to_owned(), rust.as_str().to_owned())
+                                let type_node = value_types.get(field.as_str()).cloned().ok_or_else(|| {
+                                    AbstractionNodeRefusal::Internal(Box::new(InternalFault::new(
+                                        "check.abstraction",
+                                        "bound-field-has-model-value-type",
+                                    )))
+                                })?;
+                                let authored = authored_views.and_then(|views| views.get(field));
+                                let view = self.value_view_entry(
+                                    &type_node,
+                                    authored,
+                                    &mut BTreeSet::new(),
+                                );
+                                Ok((field.as_str().to_owned(), rust.as_str().to_owned(), view))
                             })
-                            .collect(),
+                            .collect::<Result<_, AbstractionNodeRefusal>>()?,
                     ));
                 }
                 (AbstractionKey::Population(declaration), CheckedBinding::Population(value)) => {
@@ -1527,8 +2434,30 @@ impl SourceCheckedGraph {
                 }
                 (AbstractionKey::Frame(operation), CheckedBinding::Frame(checked)) => {
                     let value = checked.binding();
+                    let context = self.object_target(&operation.declaring, &mut support)?;
+                    let authored_views = relation
+                        .value_views(&AbstractionKey::Frame(operation.clone()));
+                    let result_type_node =
+                        self.source_result_node(&context, operation.operation.as_str());
+                    let result_authored = authored_views.and_then(|views| views.result.as_ref());
+                    let result_view = match (result_type_node, result_authored) {
+                        (Some(type_node), authored) => Some(self.value_view_entry(
+                            type_node,
+                            authored,
+                            &mut BTreeSet::new(),
+                        )),
+                        (None, None) => None,
+                        (None, Some(_)) => {
+                            return Err(AbstractionNodeRefusal::Internal(Box::new(
+                                InternalFault::new(
+                                    "check.abstraction",
+                                    "unit-operation-has-no-result-view",
+                                ),
+                            )));
+                        }
+                    };
                     frames.push(FrameEntry::new(
-                        self.object_target(&operation.declaring, &mut support)?,
+                        context.clone(),
                         operation.operation.as_str().to_owned(),
                         rust_path(&value.function)?,
                         receiver_spelling(&value.receiver),
@@ -1536,9 +2465,32 @@ impl SourceCheckedGraph {
                             .parameters
                             .iter()
                             .map(|(parameter, rust)| {
-                                (parameter.as_str().to_owned(), rust.as_str().to_owned())
+                                let type_node = self
+                                    .source_parameter_node(
+                                        &context,
+                                        operation.operation.as_str(),
+                                        parameter.as_str(),
+                                    )
+                                    .cloned()
+                                    .ok_or_else(|| {
+                                        AbstractionNodeRefusal::Internal(Box::new(
+                                            InternalFault::new(
+                                                "check.abstraction",
+                                                "bound-parameter-has-model-value-type",
+                                            ),
+                                        ))
+                                    })?;
+                                let authored = authored_views
+                                    .and_then(|views| views.parameters.get(parameter));
+                                let view = self.value_view_entry(
+                                    &type_node,
+                                    authored,
+                                    &mut BTreeSet::new(),
+                                );
+                                Ok((parameter.as_str().to_owned(), rust.as_str().to_owned(), view))
                             })
-                            .collect(),
+                            .collect::<Result<_, AbstractionNodeRefusal>>()?,
+                        result_view,
                     ));
                 }
                 (
