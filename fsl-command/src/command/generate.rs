@@ -38,7 +38,7 @@ pub use fsl_replay::outcome::{
 };
 
 /// One native-generate request item after FSL has admitted its shape.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone)]
 pub struct GenerateRequestItem {
     /// The requested claim name.
     pub claim: String,
@@ -2676,8 +2676,8 @@ pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
     contract: Option<fsl_replay::contract_check::ContractClaim>,
     bound_item:
-        Option<Result<fsl_analyze::provider::ProviderBoundItem, fsl_package::ExportRefusal>>,
-    entry_values: Option<Vec<fsl_analyze::provider::EntryValue>>,
+        Option<Result<fsl_package::BoundItem, fsl_analyze::provider::ProviderBoundItemRefusal>>,
+    entry_values: Option<fsl_analyze::provider::EntryValues>,
 }
 
 impl GenerateClaimContext {
@@ -2705,17 +2705,32 @@ impl GenerateClaimContext {
     #[implements("FSpec-FR-834-AC-5")]
     pub fn bound_item(
         &self,
-    ) -> Option<Result<&fsl_analyze::provider::ProviderBoundItem, &fsl_package::ExportRefusal>>
-    {
-        self.bound_item.as_ref().map(Result::as_ref)
+    ) -> Option<
+        Result<
+            fsl_analyze::provider::ProviderBoundItemView<'_>,
+            &fsl_analyze::provider::ProviderBoundItemRefusal,
+        >,
+    > {
+        if let Some(bound) = self.bound_item.as_ref() {
+            return Some(match bound {
+                Ok(bound) => Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound)),
+                Err(refusal) => Err(refusal),
+            });
+        }
+        let operations = self.entry_values.as_ref()?.preservation();
+        (!operations.is_empty()).then_some(Ok(
+            fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
+                fsl_package::ProviderBoundItem::InvariantOperations(operations),
+            ),
+        ))
     }
 
-    /// The typed declared values read by this selected item. `Some(&[])`
-    /// means the item reads no declared values; `None` means preparation did
-    /// not retain an admitted projection.
+    /// The canonical typed declaration values read by this selected item.
+    /// An empty `values()` slice means the item reads no declarations; `None`
+    /// means preparation did not retain an admitted projection.
     #[implements("FSpec-FR-834-AC-5")]
-    pub fn entry_values(&self) -> Option<&[fsl_analyze::provider::EntryValue]> {
-        self.entry_values.as_deref()
+    pub fn entry_values(&self) -> Option<&fsl_analyze::provider::EntryValues> {
+        self.entry_values.as_ref()
     }
 
     fn requires_user_crate(&self) -> bool {
@@ -2725,12 +2740,10 @@ impl GenerateClaimContext {
         match contract.subject() {
             fsl_replay::contract_check::ContractSubject::Postcondition { .. }
             | fsl_replay::contract_check::ContractSubject::Frame => true,
-            fsl_replay::contract_check::ContractSubject::Invariant { .. } => matches!(
-                self.bound_item.as_ref(),
-                Some(Ok(fsl_analyze::provider::ProviderBoundItem::InvariantOperations(
-                    operations
-                ))) if !operations.is_empty()
-            ),
+            fsl_replay::contract_check::ContractSubject::Invariant { .. } => self
+                .entry_values
+                .as_ref()
+                .is_some_and(|values| !values.preservation().is_empty()),
             fsl_replay::contract_check::ContractSubject::Precondition { .. }
             | fsl_replay::contract_check::ContractSubject::NotStepSimulable
             | fsl_replay::contract_check::ContractSubject::StepRelation
@@ -2761,12 +2774,10 @@ impl GenerateClaimContext {
         match facts.contract.subject() {
             fsl_replay::contract_check::ContractSubject::Postcondition { .. }
             | fsl_replay::contract_check::ContractSubject::Frame => {
-                if !facts.contract.bound()
-                    || !matches!(
-                        facts.bound_item,
-                        Ok(fsl_analyze::provider::ProviderBoundItem::Bound(_))
-                    )
-                {
+                if !matches!(
+                    facts.bound_item,
+                    Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_)))
+                ) {
                     return Err(GeneratePackageItemError::RouteContextUnavailable {
                         row_index,
                         field: "bound FR-307 operation for linked proof",
@@ -2776,14 +2787,21 @@ impl GenerateClaimContext {
             }
             fsl_replay::contract_check::ContractSubject::Invariant { .. } => match facts.bound_item
             {
-                Ok(fsl_analyze::provider::ProviderBoundItem::InvariantOperations(_)) => {}
-                Err(_) => {
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(_))) => {}
+                None if facts.entry_values.preservation().is_empty() => {}
+                None => {
                     return Err(GeneratePackageItemError::RouteContextUnavailable {
                         row_index,
                         field: "FR-307 invariant operation links",
                     });
                 }
-                Ok(fsl_analyze::provider::ProviderBoundItem::Bound(_)) => {
+                Some(Err(_)) => {
+                    return Err(GeneratePackageItemError::RouteContextUnavailable {
+                        row_index,
+                        field: "FR-307 invariant operation links",
+                    });
+                }
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_))) => {
                     return Err(GeneratePackageItemError::RouteContextRefused {
                         row_index,
                         field: "invariant operation-link result",
@@ -2793,30 +2811,35 @@ impl GenerateClaimContext {
             _ => {}
         }
         self.contract = Some(facts.contract.clone());
-        self.bound_item = Some(
-            facts
-                .bound_item
-                .map(|bound| bound.clone())
-                .map_err(|refusal| refusal.clone()),
-        );
+        self.bound_item = match facts.bound_item {
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound))) => {
+                Some(Ok(bound.clone()))
+            }
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(_))) => None,
+            Some(Err(refusal)) => Some(Err(refusal.clone())),
+            None => None,
+        };
         self.entry_values = Some(facts.entry_values);
         Ok(self)
     }
 }
 
 /// Typed facts the driver retains from the same admitted item selection.
-/// FSL copies these into [`GenerateClaimContext`] without rerunning FR-307 or
+/// FSL owns the EntryValues projection and retains these facts without
 /// reconstructing a target from its occurrence.
 #[derive(Clone)]
 pub struct GeneratePreparedClaimFacts<'a> {
     /// Existing source/package contract selection for this item.
     pub contract: &'a fsl_replay::contract_check::ContractClaim,
     /// The exact export result computed from the admitted package.
-    pub bound_item:
-        Result<&'a fsl_analyze::provider::ProviderBoundItem, &'a fsl_package::ExportRefusal>,
-    /// FSL's owned typed declaration-value projection, computed by the
-    /// driver's prepared adapter while its exact package/model view exists.
-    pub entry_values: Vec<fsl_analyze::provider::EntryValue>,
+    pub bound_item: Option<
+        Result<
+            fsl_analyze::provider::ProviderBoundItemView<'a>,
+            &'a fsl_analyze::provider::ProviderBoundItemRefusal,
+        >,
+    >,
+    /// FSL's canonical typed projection from the admitted checked package.
+    pub entry_values: fsl_analyze::provider::EntryValues,
 }
 
 impl GenerateSelection {

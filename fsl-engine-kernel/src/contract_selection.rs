@@ -104,6 +104,31 @@ pub fn select_contract(
         target,
         bound,
     };
+    let frame = match (&role, node.as_ref()) {
+        (CheckedOccurrenceRole::Anchor, Some(node)) if claim.origin().ordinal() == 0 => {
+            graph.operation_frame_by_anchor(node.clone())
+        }
+        (CheckedOccurrenceRole::Generated, _) => {
+            graph.checked().operation_frames().iter().find(|frame| {
+                frame.frame() == *claim.node() && frame.frame_origin() == claim.origin()
+            })
+        }
+        _ => None,
+    };
+    if let Some(frame) = frame {
+        let operation = frame.operation();
+        if operation.declaration().effect().is_empty() {
+            return Err(ContractSelection::NoForm);
+        }
+        let key = operation_key(
+            package,
+            operation.declaring().clone(),
+            operation.declaration().name(),
+        )?;
+        let elements = [AbstractionKey::Object(key.declaring.clone())];
+        let bound = binding(relation, &key, elements)?;
+        return Ok(selected(ContractForm::Frame, Target::Frame, bound));
+    }
     match (role, node.as_ref()) {
         (CheckedOccurrenceRole::Declaration, None) => {
             // A declaration-owned refinement item names the hidden contract,
@@ -169,26 +194,6 @@ pub fn select_contract(
                 }
             };
             Ok(selected(ContractForm::Clause, target, bound))
-        }
-        (CheckedOccurrenceRole::Anchor, Some(node)) => {
-            let frame = graph
-                .operation_frame_by_anchor(node.clone())
-                .ok_or(ContractSelection::NoForm)?;
-            if claim.origin().ordinal() != 0 {
-                return Err(ContractSelection::NoForm);
-            }
-            let operation = frame.operation();
-            if operation.declaration().effect().is_empty() {
-                return Err(ContractSelection::NoForm);
-            }
-            let key = operation_key(
-                package,
-                operation.declaring().clone(),
-                operation.declaration().name(),
-            )?;
-            let elements = [AbstractionKey::Object(key.declaring.clone())];
-            let bound = binding(relation, &key, elements)?;
-            Ok(selected(ContractForm::Frame, Target::Frame, bound))
         }
         (CheckedOccurrenceRole::Generated, _) => {
             let entry =

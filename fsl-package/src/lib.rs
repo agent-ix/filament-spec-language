@@ -165,8 +165,9 @@ pub use fsl_package_read::evaluation_view::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::export::{
-    export_bindings, export_invariant_operation_bindings, BoundItem, ExportRefusal,
-    InvariantOperationBinding, UnboundElement,
+    export_bindings, export_invariant_operation_bindings, BoundItem, EntryValue, EntryValueDomain,
+    EntryValueSlot, EntryValues, ExportRefusal, InvariantOperationBinding, PreservationEntryValues,
+    ProviderBoundItem, UnboundElement,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::refusal_text;

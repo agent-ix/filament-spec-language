@@ -35,7 +35,7 @@ pub mod manifest;
 mod refinement_arguments;
 pub use derive::ContractTarget;
 pub use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
-pub use selection::select_package_contract;
+pub use selection::{package_contract_requirement, select_package_contract};
 
 use std::num::NonZeroU64;
 

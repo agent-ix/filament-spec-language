@@ -80,7 +80,7 @@ fn complete(request: &fsl_analyze::provider::ProviderRequest<'_>) -> Option<Comp
             .collect(),
         manifest_backend: request.backend().as_str().to_owned(),
         deadline_ms: request.deadline_ms(),
-        entry_values: entry_values.to_vec(),
+        entry_values: entry_values.values().to_vec(),
     })
 }
 

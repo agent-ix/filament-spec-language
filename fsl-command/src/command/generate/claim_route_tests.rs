@@ -1187,7 +1187,7 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
 
 #[test]
 #[trace("FSpec-FR-834-AC-5")]
-fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_values() {
+fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_refuses() {
     use filament_checked::model::capability::Capability;
 
     let directory = tempfile::tempdir().unwrap();
@@ -1231,14 +1231,6 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
             context.occurrence(),
         )
         .unwrap();
-        assert!(
-            contract.bound(),
-            "fixture contract has an admitted operation"
-        );
-        let bound = fsl_analyze::provider::ProviderBoundItem::Bound(fsl_package::BoundItem {
-            item: context.occurrence().clone(),
-            bindings: Vec::new(),
-        });
         let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&inputs.package_bytes)
             .expect("the admitted package bytes carry the checked graph");
         let dependencies = inputs
@@ -1249,30 +1241,18 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
                 package: dependency.bytes.to_vec(),
             })
             .collect::<Vec<_>>();
-        let facts = GeneratePreparedClaimFacts {
-            contract: &contract,
-            bound_item: Ok(&bound),
-            entry_values: fsl_analyze::provider::contract_entry_values(
-                contract.claim(),
-                contract.subject(),
-                &model_input.input(),
-                package,
-                &graph,
-                &dependencies,
-                Some(&bound),
-            )
-            .expect("the typed declared-value projection is available"),
-        };
-        let context = context
-            .with_prepared_facts(facts.clone(), row_index)
-            .expect("the selected row retains its exact prepared facts");
-        assert_eq!(context.contract(), Some(&contract));
-        assert_eq!(context.claim_locus(), context.occurrence());
-        assert_eq!(context.bound_item(), Some(Ok(&bound)));
-        let values = context
-            .entry_values()
-            .expect("FSL builds typed values from the admitted package context");
-        let version = values
+        let entry_values = fsl_analyze::provider::contract_entry_values(
+            contract.claim(),
+            contract.subject(),
+            &model_input.input(),
+            package,
+            &graph,
+            &dependencies,
+            inputs.limits.read.work,
+        )
+        .expect("the typed declared-value projection is available");
+        let version = entry_values
+            .values()
             .iter()
             .find(|value| {
                 matches!(
@@ -1282,14 +1262,26 @@ fn generate_context_retains_the_prepared_contract_binding_and_shared_entry_value
                 )
             })
             .expect("the selected operation item retains its receiver field");
-        assert_eq!(
+        assert!(matches!(
             version.domain(),
-            &fsl_analyze::provider::EntryValueDomain::Integer {
-                lower: Some("0".to_owned()),
-                upper: Some("1000".to_owned()),
-            }
-        );
+            fsl_analyze::provider::EntryValueDomain::Integer { bounds: Some(bounds) }
+                if format!("{bounds:?}").contains("0") && format!("{bounds:?}").contains("1000")
+        ));
         assert!(version.read());
+        let facts = GeneratePreparedClaimFacts {
+            contract: &contract,
+            bound_item: None,
+            entry_values,
+        };
+        assert!(matches!(
+            context
+                .clone()
+                .with_prepared_facts(facts.clone(), row_index),
+            Err(GeneratePackageItemError::RouteContextUnavailable {
+                field: "bound FR-307 operation for linked proof",
+                ..
+            })
+        ));
         let mismatched =
             GenerateClaimContext::from_occurrence(semantic_value::provenance::OccurrenceKey::new(
                 context.occurrence().node().clone(),

@@ -314,7 +314,7 @@ impl Lowering<'_> {
             kind: fsl_forms::DeclarationKind::Function,
             location: &location,
             parameters: reward.parameters(),
-            parameter_spans: None,
+            parameter_spans: &[],
             result: reward.value_type(),
             body: reward.expression(),
             body_slots: reward.slot_names(),

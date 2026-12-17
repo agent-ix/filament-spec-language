@@ -7158,9 +7158,18 @@ fn write_run(
     for mut linked in outcome.linked {
         let record = &linked.observation.record;
         let index = record.request_index();
+        let disposed = record.settled_by_disposition();
         let echo = echoes.get(&index).ok_or(AnalyzeDocumentError::Fault)?;
         let mut written = written.remove(&index).ok_or(AnalyzeDocumentError::Fault)?;
         if let Some(diagnostic) = linked.observation.diagnostic.take() {
+            if diagnostic["cause"] == "tool-unavailable"
+                && matches!(record.value(), TerminalValue::Unsupported(_))
+            {
+                written
+                    .as_object_mut()
+                    .ok_or(AnalyzeDocumentError::Fault)?
+                    .remove("cause");
+            }
             written["record"]["diagnostic"] = diagnostic;
         }
         if let Some(limit) = linked.observation.limit_reached.take() {
@@ -7183,9 +7192,9 @@ fn write_run(
                 target: None,
                 detail: None,
                 scoped: echo.scoped,
-                axes: OutcomeAxes::of_record(record.value(), false),
+                axes: OutcomeAxes::of_record(record.value(), disposed),
                 producer: record.backend().map(|backend| backend.as_str().to_owned()),
-                disposed: false,
+                disposed,
                 smt_cross_check_disagreement: None,
             },
             Some(&mut output_admission),

@@ -63,9 +63,8 @@ mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
 pub(crate) mod package_input;
-pub(crate) use operation_contract_item::{
-    prepare_replay_request as prepare_contract_replay_request, read_item as read_contract_item,
-};
+pub(crate) use operation_contract_item::prepare_replay_request as prepare_contract_replay_request;
+pub(crate) use operation_contract_item::read_item as read_contract_item;
 pub(crate) mod simulation_item;
 mod state_graph_item;
 mod timed_item;
@@ -3366,10 +3365,10 @@ fn project_linked_items(
             let record = &item.observation.record;
             let index = record.request_index();
             let (stage, cancelled) = match &item.observation.terminal_override {
-                Some(override_record) => (
-                    item_stage(override_record, &[], routes.get(&index).copied(), false),
+                Some(record) => (
+                    item_stage(record, &[], routes.get(&index).copied(), false),
                     matches!(
-                        override_record.value().incomplete_cause(),
+                        record.value().incomplete_cause(),
                         Some(IncompleteCause::Cancelled { .. })
                     ),
                 ),
@@ -3879,8 +3878,6 @@ pub enum Payload {
         /// The provider the item was negotiated to.
         backend: BackendId,
     },
-    /// An FR-331 linked disposition's exact structured diagnostic detail.
-    ProviderDetails(serde_json::Map<String, serde_json::Value>),
 }
 
 impl Payload {
@@ -3963,7 +3960,6 @@ impl Payload {
                 ("backend", json!(backend.as_str())),
                 ("reason", json!("package-not-emitted")),
             ],
-            Self::ProviderDetails(detail) => return detail.clone(),
             Self::Inapplicable {
                 request_index,
                 capability,
@@ -4048,8 +4044,6 @@ pub(crate) enum EngineReport {
     Linked(Box<LinkedObservation>),
     /// A native protocol item already settled by the shared producer path.
     Settled(Box<AnalyzeRecord>),
-    /// A linked result-stage disposition, preserving its typed public kind.
-    Disposed(Disposed),
     /// Actual route parameters captured before their original report is consumed.
     Accounted {
         original: Box<EngineReport>,
@@ -4429,6 +4423,10 @@ pub struct AnalyzeItem<'a> {
     /// The built native work may generate RA load-buffering diagnostics.
     diagnostic_grant_required: bool,
 }
+
+#[cfg(test)]
+#[path = "provider/frame_scope_tests.rs"]
+mod frame_scope_tests;
 
 impl<'a> AnalyzeItem<'a> {
     /// Mark only the actual native work built for the selected protocol.
@@ -5061,6 +5059,7 @@ pub struct LinkedObservation {
     counterexample: Option<serde_json::Value>,
     diagnostic: Option<serde_json::Value>,
     limit_reached: Option<fsl_replay::planner::LimitFacts>,
+    disposition: Option<fsl_replay::outcome::ItemDiagnostic>,
 }
 
 impl LinkedObservation {
@@ -5069,18 +5068,13 @@ impl LinkedObservation {
         request_index: RequestIndex,
         counterexample: Option<serde_json::Value>,
     ) -> Self {
-        let fsl_replay::planner::ResultEntry {
-            record,
-            diagnostic,
-            limit_reached,
-            ..
-        } = entry;
         Self {
-            record: Box::new(record.for_observed_item(request_index)),
+            record: Box::new(entry.record.for_observed_item(request_index)),
             terminal_override: None,
             counterexample,
-            diagnostic,
-            limit_reached,
+            diagnostic: entry.diagnostic,
+            limit_reached: entry.limit_reached,
+            disposition: None,
         }
     }
 
@@ -5090,18 +5084,27 @@ impl LinkedObservation {
         record: fsl_replay::TerminalRecord,
         counterexample: Option<serde_json::Value>,
     ) -> Self {
-        let fsl_replay::planner::ResultEntry {
-            record: observed,
-            diagnostic,
-            limit_reached,
-            ..
-        } = entry;
         Self {
-            record: Box::new(observed.for_observed_item(request_index)),
+            record: Box::new(entry.record.for_observed_item(request_index)),
             terminal_override: Some(Box::new(record)),
             counterexample,
-            diagnostic,
-            limit_reached,
+            diagnostic: entry.diagnostic,
+            limit_reached: entry.limit_reached,
+            disposition: None,
+        }
+    }
+
+    pub(crate) fn disposition(
+        record: fsl_replay_base::proof_result::TerminalRecord,
+        diagnostic: fsl_replay::outcome::ItemDiagnostic,
+    ) -> Self {
+        Self {
+            record: Box::new(record),
+            terminal_override: None,
+            counterexample: None,
+            diagnostic: None,
+            limit_reached: None,
+            disposition: Some(diagnostic),
         }
     }
 
@@ -5109,6 +5112,13 @@ impl LinkedObservation {
         &mut self,
         output_owner: &mut fsl_foundation::budget::OutputAdmission,
     ) -> Result<OutcomeItem, OutcomeItemError> {
+        if let Some(diagnostic) = self.disposition.take() {
+            return OutcomeItem::from_linked_disposition_using(
+                &mut self.record,
+                diagnostic,
+                output_owner,
+            );
+        }
         match &mut self.terminal_override {
             Some(record) => OutcomeItem::from_analyze_using(
                 record,
@@ -5467,6 +5477,9 @@ impl AnalyzeRecord {
                 fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
             AnalysisSettlement::Terminal(record) if record.settled_by_disposition() => {
+                fsl_replay::outcome::accounting::AccountingSettlement::Disposition
+            }
+            AnalysisSettlement::Linked(linked) if linked.record.settled_by_disposition() => {
                 fsl_replay::outcome::accounting::AccountingSettlement::Disposition
             }
             AnalysisSettlement::Terminal(_) | AnalysisSettlement::Linked(_) => {
@@ -7214,9 +7227,6 @@ fn settle(
     };
     let overlay_backend = backend.clone();
     let mut settled: Box<AnalyzeRecord> = match report {
-        EngineReport::Disposed(disposed) => {
-            Box::new(record(AnalysisSettlement::Disposed(disposed), None))
-        }
         EngineReport::Settled(_) => {
             unreachable!("pre-settled protocol records return through run")
         }

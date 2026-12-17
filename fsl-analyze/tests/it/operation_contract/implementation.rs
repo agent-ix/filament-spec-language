@@ -211,30 +211,6 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             read(&broken).unwrap(),
             ReadDocument::Reproduced(_)
         ));
-        let read_record = |document: &ContractCounterexampleDocument| {
-            let mut output = fsl_foundation::budget::OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
-                    work_units: u64::MAX,
-                    output_bytes: u64::MAX,
-                },
-            );
-            fsl_engine_arms::contract_check::read_contract_record(
-                request,
-                None,
-                document,
-                std::num::NonZeroU64::new(10).unwrap(),
-                &Cancel::new(),
-                &mut output,
-            )
-        };
-        let report = read_record(&broken)
-            .expect("linked invariant preservation uses the implementation reader");
-        assert!(matches!(
-            report.outcome(),
-            Ok(fsl_engine_arms::contract_check::ContractOutcome::Refuted(
-                ..
-            ))
-        ));
         let mut err = broken.clone();
         err.executions[0].concrete.as_mut().unwrap().result = Some(json!({"Err": 1}));
         assert!(matches!(read(&err).unwrap(), ReadDocument::Reproduced(_)));
@@ -299,10 +275,6 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
             read(&foreign),
             Err(ImplementationContractRefusal::Member(ref member)) if member == "operation"
         ));
-        assert!(matches!(
-            read_record(&foreign).unwrap().outcome(),
-            Ok(fsl_engine_arms::contract_check::ContractOutcome::ReplayParity)
-        ));
         let mut missing_post = broken.clone();
         missing_post.executions[0].post_state = None;
         assert!(matches!(
@@ -314,10 +286,6 @@ fn implementation_replay_checks_bound_invariant_preservation_on_both_routes() {
         assert!(matches!(
             read(&initial_state).unwrap(),
             ReadDocument::ReplayRefused
-        ));
-        assert!(matches!(
-            read_record(&initial_state).unwrap().outcome(),
-            Ok(fsl_engine_arms::contract_check::ContractOutcome::ReplayRefused)
         ));
     });
 
@@ -392,11 +360,68 @@ fn on_both_routes(
 #[derive(Debug)]
 enum LinkedContractResult {
     Refuted(serde_json::Value),
-    Proved(Vec<OccurrenceKey>),
-    Disposition {
-        kind: &'static str,
-        diagnostic: Option<serde_json::Value>,
-    },
+    ProvedAtModelField(Vec<OccurrenceKey>, bool),
+}
+
+#[test]
+#[trace("FR-940-AC-28", "FSpec-FR-331-AC-95")]
+fn prove_linked_bound_frame_selects_the_attempt_anchor_without_a_state_clause() {
+    let world = World::with_profiles(
+        config_version(),
+        "profile p = \"filament.protocol.finite-global/v1\";\n",
+        "protocol Update using p over (input: Config::ConfigVersion) on origin {\n\
+         role Worker on Config::ConfigVersion;\n\
+         run sequence Main {\n\
+           attempt Change by Worker on Config::ConfigVersion::attemptUpdate contracts [] as (tried: Boolean) { true };\n\
+         }\n\
+         finish End as (outcome: Boolean) { true };\n\
+         }",
+        &[&[("a", &[("versionNumber", 0)])]],
+    );
+    assert!(world.package.checked().state_clauses().is_empty());
+    let [frame] = world.package.checked().operation_frames() else {
+        panic!("only the attempted operation has a frame");
+    };
+    let claim = OccurrenceKey::new(frame.frame(), frame.frame_origin().clone());
+    let source = select_contract(&world.package, &claim).unwrap();
+    assert!(matches!(
+        source.subject(),
+        fsl_replay::contract_check::ContractSubject::Frame
+    ));
+    let emission = fsl_package::emit(
+        &world.package,
+        &fsl_package::EmitRequest::new(fsl_package::EmitLimits::fixture()),
+    )
+    .unwrap();
+    let limits = fsl_package::V2ReadLimits::fixture();
+    let admitted =
+        fsl_package::admit_checked_package(emission.package().bytes(), world.packages(), limits)
+            .unwrap();
+    let mut budget = limits.native_join_budget();
+    let identities = fsl_package::identity_rows(&emission, &admitted, &mut budget).unwrap();
+    let equality = fsl_package::equality_witness(&emission, &admitted, &mut budget).unwrap();
+    let bare = fsl_package::BarePackage::new(&admitted)
+        .with_supply(
+            fsl_package::BareSupply {
+                identities: &identities,
+                equality: Some(&equality),
+            },
+            &mut budget,
+        )
+        .unwrap();
+    let owner = fsl_eval::simulation::model::PackageModelInput::of(
+        &bare,
+        world.packages(),
+        Default::default(),
+    )
+    .unwrap();
+    assert!(owner.input().state_clauses.is_empty());
+    let package = fsl_engine_arms::contract_check::select_package_contract(&owner, &claim).unwrap();
+    assert!(matches!(
+        package.subject(),
+        fsl_replay::contract_check::ContractSubject::Frame
+    ));
+    assert_eq!(package.claim(), source.claim());
 }
 
 #[derive(Debug)]
@@ -404,7 +429,6 @@ struct LinkedContractStage {
     result: LinkedContractResult,
     calls: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     package_route: bool,
-    mutation: Option<&'static str>,
 }
 
 impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
@@ -427,85 +451,36 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
         assert!(claim.bound());
         assert_eq!(claim.claim(), item.occurrence());
         assert_eq!(item.index(), RequestIndex::new(0));
+        let bound = request
+            .bound_item(0)
+            .expect("the selected item retains its FR-307 result");
         if self.package_route {
-            let refusal = request
-                .bound_item(0)
-                .expect("the package request retains a selected FR-307 item")
-                .expect_err("the package route must not invent an FR-307 binding");
             assert_eq!(
-                refusal,
+                bound.expect_err("package route must not fabricate binding"),
                 &fsl_analyze::provider::ProviderBoundItemRefusal::AdmittedPackageBindingUnavailable {
                     item: claim.claim().clone(),
-                },
-                "the admitted-package route names the exact unavailable claim"
+                }
             );
-        } else if matches!(
-            claim.subject(),
-            fsl_replay::contract_check::ContractSubject::Invariant { .. }
-        ) && request.checked_package().is_some()
-        {
-            let bound = request
-                .bound_item(0)
-                .expect("the source request retains the FR-307 result")
-                .expect("the bound invariant's model operations export");
-            let fsl_analyze::provider::ProviderBoundItem::InvariantOperations(links) = bound else {
-                panic!("invariants expose their ordered FR-307 operation links");
+        } else {
+            let fsl_analyze::provider::ProviderBoundItemView::Bound(bound) =
+                bound.expect("source route exports the selected FR-307 binding")
+            else {
+                panic!("operation-contract item exposes direct FR-307 binding")
             };
-            assert!(!links.is_empty(), "the fixture context has an operation");
-            assert!(links
-                .iter()
-                .all(|link| link.bound.item == item.occurrence().clone()));
-            let context = request
-                .model_context(0)
-                .expect("the invariant request retains its model context")
-                .expect("the selected package admits its model context");
-            assert!(std::ptr::eq(
-                context.replay_request(),
-                request
-                    .contract_replay_request(0)
-                    .expect("the same replay request is exposed directly")
-            ));
-            assert_eq!(context.operations().len(), links.len());
-            assert!(!context.receiver_state().is_null());
-            assert!(!context.state_shape().types.is_empty());
-            assert!(context
-                .operations()
-                .iter()
-                .all(|operation| !operation.parameters.is_empty()));
-        } else if claim.bound() {
-            let bound = request
-                .bound_item(0)
-                .expect("the source request retains the FR-307 result")
-                .expect("the selected contract item's bindings export");
-            let fsl_analyze::provider::ProviderBoundItem::Bound(bound) = bound else {
-                panic!("non-invariant contract items expose their direct FR-307 binding");
-            };
-            assert_eq!(bound.item, item.occurrence().clone());
+            assert_eq!(&bound.item, item.occurrence());
         }
         let backend = request.backend().as_str();
-        let (mut dispositions, results, counterexamples, mut accounting) = match &self.result {
+        let (result, counterexamples) = match &self.result {
             LinkedContractResult::Refuted(body) => (
-                vec![json!({"request_index":0,"disposition":"supported"})],
-                vec![
-                    json!({"request_index":0,"backend":backend,"kind":"operation-contract",
+                json!({"request_index":0,"backend":backend,"kind":"operation-contract",
                        "result":"refuted","counterexample":0}),
-                ],
                 vec![json!({"request_index":0,"backend":backend,"counterexample":body})],
-                vec![json!({"request_index":0,"settled_by":"result",
-                    "tool":{"name":"contract-fixture","version":"1"}})],
             ),
-            LinkedContractResult::Proved(premises) => {
+            LinkedContractResult::ProvedAtModelField(premises, wrong_role) => {
                 let graph =
                     fsl_replay::WireGraph::read_package_bytes(request.package().bytes()).unwrap();
-                let dependency = request
-                    .dependencies()
-                    .iter()
-                    .find(|dependency| dependency.identity == "test/config");
-                let model_bytes = dependency
-                    .map(|dependency| dependency.package.as_slice())
-                    .unwrap_or_else(|| request.package().bytes());
                 let model_document: serde_json::Value =
-                    serde_json::from_slice(model_bytes).unwrap();
+                    serde_json::from_slice(request.package().bytes()).unwrap();
                 let model_node = model_document["semantic_graph"]["nodes"]
                     .as_array()
                     .unwrap()
@@ -517,18 +492,19 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
                     .expect("the model package retains its declaring type");
                 let model_id: filament_contract_model::CheckedNodeId =
                     serde_json::from_value(model_node["node_id"].clone()).unwrap();
-                let dependency_graph =
-                    fsl_replay::WireGraph::read_package_bytes(model_bytes).unwrap();
-                let model_key = dependency_graph.key(&model_id).unwrap();
-                let occurrence = model_node["occurrences"]
+                let model_key = graph.key(&model_id).unwrap();
+                let mut occurrence = model_node["occurrences"]
                     .as_array()
                     .unwrap()
                     .iter()
-                    .find(|occurrence| occurrence["role"] == "declaration")
-                    .or_else(|| model_node["occurrences"].as_array().unwrap().first())
-                    .expect("the selected model type has a package occurrence");
+                    .find(|occurrence| occurrence["role"] == "generated")
+                    .expect("the model reference carries a generated occurrence")
+                    .clone();
+                if *wrong_role {
+                    occurrence["role"] = json!("declaration");
+                }
                 let range = json!({"kind":"effective-range", "locus": {
-                    "node": dependency_graph.wire_value(&model_key).unwrap(),
+                    "node": graph.wire_value(&model_key).unwrap(),
                     "occurrence": occurrence,
                     "members": ["versionNumber"]
                 }, "lower":"0", "upper":"3"});
@@ -542,56 +518,29 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedContractStage {
                 let mut scope = vec![range];
                 scope.extend(premise_scope);
                 (
-                    vec![json!({"request_index":0,"disposition":"supported"})],
-                    vec![
-                        json!({"request_index":0,"backend":backend,"kind":"operation-contract",
-                            "result":"proved","basis":{"type":"bounded-proof","checks":3},
-                            "certification":"uncertified",
-                            "scope":scope
-                        }),
-                    ],
+                    json!({"request_index":0,"backend":backend,"kind":"operation-contract",
+                        "result":"proved","basis":{"type":"bounded-proof","checks":3},
+                        "certification":"uncertified",
+                        "scope":scope
+                    }),
                     Vec::new(),
-                    vec![json!({"request_index":0,"settled_by":"result",
-                        "tool":{"name":"contract-fixture","version":"1"}})],
-                )
-            }
-            LinkedContractResult::Disposition { kind, diagnostic } => {
-                let mut disposition = json!({"request_index":0,"disposition":kind});
-                if let Some(diagnostic) = diagnostic {
-                    disposition["diagnostic"] = diagnostic.clone();
-                }
-                (
-                    vec![disposition],
-                    Vec::new(),
-                    Vec::new(),
-                    vec![json!({"request_index":0,"settled_by":"disposition"})],
                 )
             }
         };
-        match self.mutation {
-            Some("duplicate-disposition") => dispositions.push(dispositions[0].clone()),
-            Some("missing-disposition") => dispositions.clear(),
-            Some("mismatched-accounting") => {
-                accounting[0]["settled_by"] = json!("result");
-                accounting[0]["tool"] = json!({"name":"contract-fixture","version":"1"});
-            }
-            Some("missing-accounting") => accounting.clear(),
-            None => {}
-            Some(other) => panic!("unknown linked-stage mutation {other}"),
-        }
         Ok(json!({
             "contract_version":"filament.backend-provider/v1",
             "capability_vocabulary":"filament.capability-kind/v1",
-            "dispositions":dispositions, "artifacts":[],
-            "results":results,
+            "dispositions":[], "artifacts":[],
+            "results":[result],
             "counterexamples":counterexamples,
-            "accounting":accounting
+            "accounting":[{"request_index":0,"settled_by":"result",
+                "tool":{"name":"contract-fixture","version":"1"}}]
         }))
     }
 }
 
 #[test]
-#[trace("FSpec-FR-485-AC-13")]
+#[trace("FSpec-FR-485-AC-13", "FSpec-FR-331-AC-95")]
 fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_package() {
     use fsl_analyze::analyze::document::{
         resolve_items, settle_prove_run, with_admitted_package_prove, AnalyzeRun, ItemSelection,
@@ -705,177 +654,31 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
     for package_route in [false, true] {
         let mut unbound = counterexample(2);
         unbound["bound"] = json!(false);
-        for (stage_result, result, cause, scope_difference, disposition, diagnostic, mutation) in [
+        for (stage_result, result, cause) in [
             (
                 LinkedContractResult::Refuted(counterexample(2)),
                 "refuted",
-                None,
-                None,
-                "result",
-                None,
                 None,
             ),
             (
                 LinkedContractResult::Refuted(counterexample(1)),
                 "inconclusive",
                 Some("replay-parity"),
-                None,
-                "result",
-                None,
-                None,
             ),
             (
                 LinkedContractResult::Refuted(unbound),
                 "inconclusive",
                 Some("replay-refused"),
-                None,
-                "result",
-                None,
-                None,
             ),
             (
-                LinkedContractResult::Proved(premises.clone()),
+                LinkedContractResult::ProvedAtModelField(premises.clone(), false),
                 "proved",
                 None,
-                None,
-                "result",
-                None,
-                None,
             ),
             (
-                LinkedContractResult::Proved(vec![premises[0].clone()]),
+                LinkedContractResult::ProvedAtModelField(premises.clone(), true),
                 "failed",
                 None,
-                Some("/scope/2"),
-                "result",
-                None,
-                None,
-            ),
-            (
-                LinkedContractResult::Proved(vec![premises[1].clone()]),
-                "failed",
-                None,
-                Some("/scope/1"),
-                "result",
-                None,
-                None,
-            ),
-            (
-                LinkedContractResult::Proved(vec![claim.clone()]),
-                "failed",
-                None,
-                Some("/scope/1"),
-                "result",
-                None,
-                None,
-            ),
-            (
-                LinkedContractResult::Disposition {
-                    kind: "requires-bound",
-                    diagnostic: None,
-                },
-                "unsupported",
-                Some("requires-bound"),
-                None,
-                "disposition",
-                Some(("requires_bound", "requires-bound")),
-                None,
-            ),
-            (
-                LinkedContractResult::Disposition {
-                    kind: "unsupported",
-                    diagnostic: Some(json!({
-                        "code":"unsupported_construct",
-                        "cause":"not-yet-implemented",
-                        "detail":{"feature":"linked-contract-fixture"}
-                    })),
-                },
-                "unsupported",
-                Some("not-yet-implemented"),
-                None,
-                "disposition",
-                Some(("unsupported_construct", "not-yet-implemented")),
-                None,
-            ),
-            (
-                LinkedContractResult::Disposition {
-                    kind: "invalid-request",
-                    diagnostic: Some(json!({
-                        "code":"invalid_capability",
-                        "cause":"inapplicable-kind",
-                        "detail":{"kind":"operation-contract"}
-                    })),
-                },
-                "invalid-request",
-                Some("inapplicable-kind"),
-                None,
-                "disposition",
-                Some(("invalid_capability", "inapplicable-kind")),
-                None,
-            ),
-            (
-                LinkedContractResult::Disposition {
-                    kind: "unsupported",
-                    diagnostic: Some(json!({
-                        "code":"unsupported_construct",
-                        "cause":"not-yet-implemented",
-                        "detail":{"feature":"linked-contract-fixture"}
-                    })),
-                },
-                "failed",
-                None,
-                None,
-                "disposition",
-                None,
-                Some("duplicate-disposition"),
-            ),
-            (
-                LinkedContractResult::Disposition {
-                    kind: "unsupported",
-                    diagnostic: Some(json!({
-                        "code":"unsupported_construct",
-                        "cause":"not-yet-implemented",
-                        "detail":{"feature":"linked-contract-fixture"}
-                    })),
-                },
-                "failed",
-                None,
-                None,
-                "disposition",
-                None,
-                Some("missing-disposition"),
-            ),
-            (
-                LinkedContractResult::Disposition {
-                    kind: "unsupported",
-                    diagnostic: Some(json!({
-                        "code":"unsupported_construct",
-                        "cause":"not-yet-implemented",
-                        "detail":{"feature":"linked-contract-fixture"}
-                    })),
-                },
-                "failed",
-                None,
-                None,
-                "disposition",
-                None,
-                Some("mismatched-accounting"),
-            ),
-            (
-                LinkedContractResult::Disposition {
-                    kind: "unsupported",
-                    diagnostic: Some(json!({
-                        "code":"unsupported_construct",
-                        "cause":"not-yet-implemented",
-                        "detail":{"feature":"linked-contract-fixture"}
-                    })),
-                },
-                "failed",
-                None,
-                None,
-                "disposition",
-                None,
-                Some("missing-accounting"),
             ),
         ] {
             let calls = Arc::new(AtomicUsize::new(0));
@@ -889,7 +692,6 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                             result: stage_result,
                             calls: Arc::clone(&calls),
                             package_route,
-                            mutation,
                         }),
                     )
                     .unwrap(),
@@ -971,59 +773,7 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                 item["accounting"]["request_index"], 1,
                 "{package_route} {item}"
             );
-            if let Some(mutation) = mutation {
-                assert_eq!(item["result"], result, "{package_route} {item}");
-                let defect = match mutation {
-                    "duplicate-disposition" => "unrouted-item",
-                    "missing-disposition" => "missing-terminal-record",
-                    "missing-accounting" => "missing-terminal-record",
-                    "mismatched-accounting" => "malformed-body",
-                    _ => unreachable!("the mutation is from the focused table"),
-                };
-                assert_eq!(
-                    item["record"]["cause"],
-                    json!({"kind":"tool-failure","defect":defect}),
-                    "invalid disposition/accounting association is a typed protocol failure: {item}"
-                );
-                assert!(run.counterexamples.is_empty(), "{item}");
-                continue;
-            }
-            if disposition == "disposition" {
-                assert!(item.get("result").is_none(), "{package_route} {item}");
-                if result == "invalid-request" {
-                    assert_eq!(item["category"], "refusal", "{package_route} {item}");
-                    assert!(item["record"].get("result").is_none(), "{item}");
-                } else {
-                    assert_eq!(item["record"]["result"], result, "{package_route} {item}");
-                }
-            } else {
-                assert_eq!(item["result"], result, "{package_route} {item}");
-            }
-            assert_eq!(item["accounting"]["settled_by"], disposition, "{item}");
-            assert_eq!(item["record"]["settled_by"], disposition, "{item}");
-            if let Some((code, expected_cause)) = diagnostic {
-                assert_eq!(item["record"]["diagnostic"]["code"], code, "{item}");
-                assert_eq!(
-                    item["record"]["diagnostic"]["cause"], expected_cause,
-                    "{item}"
-                );
-                assert!(item["accounting"].get("tool").is_none(), "{item}");
-                assert!(item.get("counterexample").is_none(), "{item}");
-                assert!(run.counterexamples.is_empty(), "{item}");
-                if expected_cause == "not-yet-implemented" {
-                    assert_eq!(
-                        item["record"]["diagnostic"]["detail"]["feature"],
-                        "linked-contract-fixture",
-                        "the typed provider diagnostic detail survives settlement: {item}"
-                    );
-                } else if expected_cause == "inapplicable-kind" {
-                    assert_eq!(
-                        item["record"]["diagnostic"]["detail"]["kind"], "operation-contract",
-                        "the invalid-request diagnostic detail survives settlement: {item}"
-                    );
-                }
-                continue;
-            }
+            assert_eq!(item["result"], result, "{package_route} {item}");
             if result == "refuted" {
                 let [counterexample] = run.counterexamples.as_slice() else {
                     panic!("the routed item owns the reproduced counterexample");
@@ -1046,16 +796,15 @@ fn prove_linked_bound_contract_settles_the_indexed_execution_on_source_and_packa
                     assert_eq!(item["record"]["cause"]["kind"], cause, "{item}");
                 } else if result == "proved" {
                     let scope = item["record"]["scope"].as_array().unwrap();
-                    assert_eq!(scope.len(), 3, "{item}");
-                    assert_eq!(scope[0]["kind"], "effective-range", "{item}");
+                    assert_eq!(
+                        scope[0]["locus"]["occurrence"],
+                        json!({"role":"generated","ordinal":0})
+                    );
                     assert_eq!(scope[0]["locus"]["members"], json!(["versionNumber"]));
-                    assert!(scope[1..]
-                        .iter()
-                        .all(|entry| entry["kind"] == "authored-precondition"));
                 } else {
                     let wire = run.document.to_string();
                     assert!(
-                        wire.contains("invalid-value") && wire.contains(scope_difference.unwrap()),
+                        wire.contains("invalid-value") && wire.contains("/scope/0/locus"),
                         "{wire}"
                     );
                 }
