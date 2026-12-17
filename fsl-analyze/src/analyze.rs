@@ -200,6 +200,20 @@ pub struct Engine {
     hybrid: Option<std::sync::Arc<dyn fsl_replay::HybridProvider>>,
     /// The byte exchange of an [`Engine::hybrid_process`] engine (FR-750).
     hybrid_exchange: Option<std::sync::Arc<dyn HybridProcessExchange>>,
+    /// A first-party linked verifier that returns complete FR-331 entries.
+    linked_results: Option<std::sync::Arc<dyn LinkedResultProvider>>,
+}
+
+/// A linked verifier's complete FR-331 outcome stage. FSL reads every result
+/// through `read_result_entry`; this boundary never accepts a ReplayResult.
+pub trait LinkedResultProvider: std::fmt::Debug + Send + Sync {
+    /// Run the routed request and return its complete FR-331 outcome stage.
+    fn settle(
+        &self,
+        request: &crate::provider::ProviderRequest<'_>,
+        cancel: &Cancel,
+        output_admission: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<serde_json::Value, fsl_replay::ToolFailure>;
 }
 
 /// The transport of one process hybrid provider (FR-750, FR-635): it takes
@@ -268,6 +282,7 @@ impl Engine {
             provider: None,
             hybrid: None,
             hybrid_exchange: None,
+            linked_results: None,
         }
     }
 
@@ -299,6 +314,7 @@ impl Engine {
             provider: None,
             hybrid: Some(provider.into()),
             hybrid_exchange: None,
+            linked_results: None,
         })
     }
 
@@ -317,6 +333,7 @@ impl Engine {
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
+            linked_results: None,
         })
     }
 
@@ -335,6 +352,7 @@ impl Engine {
             provider: None,
             hybrid: Some(std::sync::Arc::new(fsl_hybrid_reference::ReferenceProvider)),
             hybrid_exchange: None,
+            linked_results: None,
         })
     }
 
@@ -373,6 +391,7 @@ impl Engine {
             provider: None,
             hybrid: None,
             hybrid_exchange: Some(exchange.into()),
+            linked_results: None,
         })
     }
 
@@ -430,8 +449,46 @@ impl Engine {
             provider: Some(provider.into()),
             hybrid: None,
             hybrid_exchange: None,
+            linked_results: None,
             tool,
         })
+    }
+
+    /// A first-party linked verifier whose runner returns the complete
+    /// FR-331 stage. Unlike [`Engine::external`], this route admits bounded
+    /// Kani descriptors; every result is still independently read by FSL.
+    pub fn linked_results(
+        descriptor: BackendDescriptor,
+        tool: BackendTool,
+        provider: Box<dyn LinkedResultProvider>,
+    ) -> Result<Self, LinkedResultRegistrationRefusal> {
+        let cause = if descriptor.origin() != ProviderOrigin::Linked {
+            Some(LinkedResultRegistrationCause::NotLinked)
+        } else if descriptor.party() != fsl_route::ProviderParty::FirstParty {
+            Some(LinkedResultRegistrationCause::NotFirstParty)
+        } else if descriptor.advertises().next().is_none() {
+            Some(LinkedResultRegistrationCause::AbsentKind)
+        } else {
+            None
+        };
+        if let Some(cause) = cause {
+            return Err(LinkedResultRegistrationRefusal {
+                backend: descriptor.id().clone(),
+                cause,
+            });
+        }
+        Ok(Self {
+            descriptor,
+            tool,
+            provider: None,
+            hybrid: None,
+            hybrid_exchange: None,
+            linked_results: Some(provider.into()),
+        })
+    }
+
+    pub(crate) fn linked_result_provider(&self) -> Option<&dyn LinkedResultProvider> {
+        self.linked_results.as_deref()
     }
 
     /// The external provider this engine decides items with, if any.
@@ -586,6 +643,40 @@ impl Engine {
             .collect();
         modes.sort_by_key(|mode| mode.to_wire());
         modes
+    }
+}
+
+/// Why a complete-entry linked verifier cannot be registered.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
+pub enum LinkedResultRegistrationCause {
+    /// The descriptor names a process provider.
+    #[error("not-linked")]
+    NotLinked,
+    /// The descriptor names a third-party provider.
+    #[error("not-first-party")]
+    NotFirstParty,
+    /// The descriptor advertises no kind/mode pair.
+    #[error("absent-kind")]
+    AbsentKind,
+}
+
+/// Registration refusal for a complete-entry linked verifier.
+#[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
+#[error("invalid_capability/{cause}: registration of {backend} refused")]
+pub struct LinkedResultRegistrationRefusal {
+    backend: BackendId,
+    cause: LinkedResultRegistrationCause,
+}
+
+impl LinkedResultRegistrationRefusal {
+    /// Backend whose registration was refused.
+    pub fn backend(&self) -> &BackendId {
+        &self.backend
+    }
+
+    /// Why registration was refused.
+    pub fn cause(&self) -> LinkedResultRegistrationCause {
+        self.cause
     }
 }
 

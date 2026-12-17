@@ -590,6 +590,9 @@ fn outcome_text(
                 detail.map_or_else(|| kind.to_owned(), |detail| format!("{kind} ({detail})"));
             writer.unit(|| format!("  cause: {rendered}\n"))?;
         }
+        for line in proof_evidence_lines(item_wire) {
+            writer.unit(|| line)?;
+        }
         for key in ["counterexample", "trace"] {
             if let Some(value) = item_wire.get(key).filter(|value| !value.is_null()) {
                 writer.unit(|| format!("  {key}: {}\n", canonical_json(value)))?;
@@ -652,6 +655,56 @@ fn outcome_text(
         writer.unit(|| format!("result: {kind}{suffix}\n"))?;
     }
     Ok(())
+}
+
+fn proof_evidence_lines(item: &serde_json::Value) -> Vec<String> {
+    let mut lines = Vec::new();
+    if let Some(basis) = item.get("basis").filter(|basis| !basis.is_null()) {
+        lines.push(format!("  basis: {}\n", canonical_json(basis)));
+    }
+    if let Some(scope) = item.get("scope").filter(|scope| !scope.is_null()) {
+        if let Some(entries) = scope.as_array() {
+            for entry in entries {
+                let kind = entry.get("kind").and_then(serde_json::Value::as_str);
+                let locus = entry
+                    .get("locus")
+                    .map(canonical_json)
+                    .unwrap_or_else(|| String::from("<missing-locus>"));
+                match kind {
+                    Some("effective-range") => {
+                        let lower = entry
+                            .get("lower")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("?");
+                        let upper = entry
+                            .get("upper")
+                            .and_then(serde_json::Value::as_str)
+                            .unwrap_or("?");
+                        lines.push(format!("  effective range at {locus}: {lower}..={upper}\n"));
+                    }
+                    Some("authored-precondition") => {
+                        lines.push(format!("  authored premise at {locus}\n"));
+                    }
+                    _ => lines.push(format!("  scope: {}\n", canonical_json(entry))),
+                }
+            }
+        } else {
+            lines.push(format!("  scope: {}\n", canonical_json(scope)));
+        }
+    }
+    if let Some(tool) = item
+        .get("accounting")
+        .and_then(|accounting| accounting.get("tool"))
+        .filter(|tool| !tool.is_null())
+    {
+        if let (Some(name), Some(version)) = (
+            tool.get("name").and_then(serde_json::Value::as_str),
+            tool.get("version").and_then(serde_json::Value::as_str),
+        ) {
+            lines.push(format!("  tool: {name} {version}\n"));
+        }
+    }
+    lines
 }
 
 /// Project plain replay outcome data into the inspection edge's ordered JSON shape.

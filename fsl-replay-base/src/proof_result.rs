@@ -149,6 +149,23 @@ pub enum ProofBasis {
         /// Number of completed SUCCESS checks.
         success_checks: u32,
     },
+    /// A linked Verus proof of a named Rust function, with the exact verifier
+    /// identity and effective argument vector reported by the Driver.
+    Verus {
+        /// Authored, resolved Rust path components.
+        function: Vec<String>,
+        /// The selected Verus executable and its effective options.
+        tool: VerusProofTool,
+    },
+    /// An FR-331 linked Kani or Verus proof together with the admitted
+    /// assumptions that constrain the proof's scope. The basis serializer
+    /// emits `basis` unchanged; the outcome writer emits `scope` beside it.
+    Linked {
+        /// The underlying Kani or Verus basis.
+        basis: Box<ProofBasis>,
+        /// The admitted FR-331 proof-scope entries.
+        scope: Vec<serde_json::Value>,
+    },
     /// Every reachable product state was explored.
     Exhaustive,
     /// Unrolling completed at or beyond the formula's horizon.
@@ -232,6 +249,27 @@ pub enum ProofBasis {
         /// Each applied reduction, in the order symmetry, partial-order.
         reductions: Vec<AppliedReduction>,
     },
+}
+
+/// The verifier details retained by a linked Verus proof basis.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct VerusProofTool {
+    /// The tool name, fixed to `verus` by the result reader.
+    pub name: String,
+    /// The exact version observed by the selected executable probe.
+    pub version: String,
+    /// Effective verifier arguments in order, preserving repeats.
+    pub options: Vec<String>,
+}
+
+impl ProofBasis {
+    /// The retained FR-331 proof scope for a linked Kani or Verus basis.
+    pub fn linked_scope(&self) -> Option<&[serde_json::Value]> {
+        match self {
+            Self::Linked { scope, .. } => Some(scope),
+            _ => None,
+        }
+    }
 }
 
 /// The extremum an exact probabilistic item computes over scheduler choices.
@@ -1770,11 +1808,19 @@ impl TerminalValue {
             Self::Proved {
                 basis: ProofBasis::Checks { success_checks: 0 },
                 ..
+            } => Category::Inconclusive,
+            Self::Proved {
+                basis: ProofBasis::Linked { basis, .. },
+                ..
+            } if matches!(basis.as_ref(), ProofBasis::Checks { success_checks: 0 }) => {
+                Category::Inconclusive
             }
-            | Self::Inconclusive(_) => Category::Inconclusive,
+            Self::Inconclusive(_) => Category::Inconclusive,
             Self::Proved {
                 basis:
                     ProofBasis::Checks { .. }
+                    | ProofBasis::Verus { .. }
+                    | ProofBasis::Linked { .. }
                     | ProofBasis::Exhaustive
                     | ProofBasis::ZoneCertified
                     | ProofBasis::BoundedComplete { .. }
@@ -1811,6 +1857,11 @@ impl TerminalValue {
     pub fn vacuous_proof_cause(&self) -> Option<ReportedInconclusiveCause<'_>> {
         match self.proof_basis() {
             Some(ProofBasis::Checks { success_checks: 0 }) => {
+                Some(ReportedInconclusiveCause::KaniVacuousProof)
+            }
+            Some(ProofBasis::Linked { basis, .. })
+                if matches!(basis.as_ref(), ProofBasis::Checks { success_checks: 0 }) =>
+            {
                 Some(ReportedInconclusiveCause::KaniVacuousProof)
             }
             _ => None,

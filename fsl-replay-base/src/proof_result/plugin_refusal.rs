@@ -7,9 +7,9 @@
 
 use super::vocabulary::{FslOnlyCause, PluginResultRefusal, ValueFault};
 use super::{
-    Certification, InconclusiveCause, ProofBasis, TerminalValue,
-    PREMISE_UNPROVED_KIND, PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND,
-    REPLAY_PARITY_KIND, REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
+    Certification, InconclusiveCause, ProofBasis, TerminalValue, PREMISE_UNPROVED_KIND,
+    PROOF_NOT_CERTIFIED_KIND, PROVIDER_ANSWER_UNCONFIRMED_KIND, REPLAY_PARITY_KIND,
+    REPLAY_REFUSED_KIND, TRANSFER_NOT_PRESERVING_KIND,
 };
 use crate::outcome::OutcomeDiagnostic;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -176,6 +176,7 @@ impl<A> super::TerminalStorage<A> {
         // (ADR-018 §1, ADR-026, ADR-028) is never a plugin's to claim.
         match basis {
             ProofBasis::Checks { .. }
+            | ProofBasis::Verus { .. }
             | ProofBasis::ClosedForm { .. }
             | ProofBasis::ExactValue { .. }
             | ProofBasis::ValueBounds { .. }

@@ -12,6 +12,10 @@ enum BasisWire<'a, E> {
         #[serde(rename = "checks")]
         success_checks: u32,
     },
+    Verus {
+        function: &'a [String],
+        tool: &'a super::VerusProofTool,
+    },
     Exhaustive,
     BoundedComplete {
         depth: u64,
@@ -56,10 +60,15 @@ enum BasisWire<'a, E> {
 
 impl Serialize for ProofBasis {
     fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let Self::Linked { basis, .. } = self {
+            return basis.serialize(serializer);
+        }
         let wire: BasisWire<'_, &BTreeSet<BoundDimension>> = match self {
             Self::Checks { success_checks } => BasisWire::Checks {
                 success_checks: *success_checks,
             },
+            Self::Verus { function, tool } => BasisWire::Verus { function, tool },
+            Self::Linked { .. } => unreachable!("linked basis was projected above"),
             Self::Exhaustive => BasisWire::Exhaustive,
             Self::BoundedComplete { depth } => BasisWire::BoundedComplete { depth: *depth },
             Self::ZoneCertified => BasisWire::ZoneCertified,

@@ -147,6 +147,240 @@ impl fsl_analyze::provider::ExternalProvider for OptionsRecorder {
     }
 }
 
+#[derive(Debug)]
+struct FullKaniStage;
+
+impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        let results = request
+            .items()
+            .iter()
+            .map(|item| {
+                json!({
+                    "request_index": item.index().get(),
+                    "backend": "kani",
+                    "kind": "value-validity",
+                    "result": "proved",
+                    "basis": {"type":"bounded-proof", "checks":17},
+                    "certification": "uncertified",
+                    "scope": [
+                        {"kind":"effective-range", "locus":{"node":{"package":"pkg", "path":["0"]}}, "lower":"0", "upper":"3"},
+                        {"kind":"authored-precondition", "locus":{"node":{"package":"pkg", "path":["1"]}}}
+                    ]
+                })
+            })
+            .collect::<Vec<_>>();
+        let accounting = request
+            .items()
+            .iter()
+            .map(|item| {
+                json!({"request_index":item.index().get(), "settled_by":"result",
+                    "tool":{"name":"cargo-kani", "version":"0.67.0"}})
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":[], "artifacts":[], "results":results,
+            "counterexamples":[], "accounting":accounting
+        }))
+    }
+}
+
+fn linked_kani_backend() -> fsl_analyze::analyze::Engine {
+    linked_kani_backend_with(Box::new(FullKaniStage))
+}
+
+fn linked_kani_backend_with(
+    provider: Box<dyn fsl_analyze::analyze::LinkedResultProvider>,
+) -> fsl_analyze::analyze::Engine {
+    use filament_checked::model::capability::Capability;
+    use fsl_foundation::bound::DomainKind;
+    use fsl_route::{BackendDescriptor, Candidate, Mode, ProviderOrigin, ProviderParty};
+    use std::collections::BTreeSet;
+    let descriptor = BackendDescriptor::new(
+        Candidate::new(fsl_foundation::BackendId::new("kani")),
+        ProviderOrigin::Linked,
+        ProviderParty::FirstParty,
+        [(Capability::ValueValidity, Mode::Bounded)],
+        Some(BTreeSet::from([DomainKind::Integer])),
+        None,
+    )
+    .expect("bounded-only linked Kani descriptor registers")
+    .with_options(
+        [
+            "crate",
+            "toolchain",
+            "unwind",
+            "memory_bytes",
+            "wall_clock_ms",
+        ]
+        .into_iter()
+        .map(|member| (member.to_owned(), String::new())),
+    );
+    fsl_analyze::analyze::Engine::linked_results(
+        descriptor,
+        fsl_analyze::analyze::BackendTool::new("kani-driver", "test-build")
+            .expect("the driver tool identity is valid"),
+        provider,
+    )
+    .expect("a linked first-party Kani result route registers")
+}
+
+#[derive(Debug)]
+struct RefutedKaniStage;
+
+impl fsl_analyze::analyze::LinkedResultProvider for RefutedKaniStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        let results = request
+            .items()
+            .iter()
+            .map(|item| {
+                json!({"request_index":item.index().get(), "backend":"kani",
+                    "kind":"value-validity", "result":"refuted", "counterexample":0})
+            })
+            .collect::<Vec<_>>();
+        let counterexamples = request
+            .items()
+            .iter()
+            .map(|item| {
+                json!({"request_index":item.index().get(), "backend":"kani",
+                    "counterexample":{"assignments":[]}})
+            })
+            .collect::<Vec<_>>();
+        let accounting = request
+            .items()
+            .iter()
+            .map(|item| {
+                json!({"request_index":item.index().get(), "settled_by":"result",
+                    "tool":{"name":"cargo-kani", "version":"0.67.0"}})
+            })
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":[], "artifacts":[], "results":results,
+            "counterexamples":counterexamples, "accounting":accounting
+        }))
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-95", "FSpec-FR-331-AC-96")]
+fn prove_linked_kani_complete_entries_survive_source_and_package() {
+    let (case, _) = prepare_source_case();
+    let compile = json!({"format":"native-compile/1","request":{
+        "models":[model_selection()], "program":{"source":source_selection()},
+        "output":{"package":"package.json"},
+        "handoff":{"directory":"handoff", "package_name":"linked-kani-result",
+            "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
+    }});
+    let compile_path = case.json("compile-linked-kani.json", &compile);
+    command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
+        .expect("source emits the package consumed by the package route");
+    case.write("proof-crate/Cargo.toml", b"[package]\nname=\"proof-crate\"\nversion=\"0.1.0\"\nedition=\"2024\"\n[lib]\npath=\"src/lib.rs\"\n");
+    case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+    case.write("bin/cargo-kani", b"tool\n");
+    for route in ["source", "package"] {
+        let mut request = prove_request(route == "package");
+        if route == "package" {
+            request["request"]
+                .as_object_mut()
+                .expect("the prove request is an object")
+                .remove("models");
+        }
+        request["request"]["items"][0] = json!({
+            "claim":"Positive", "kind":"value-validity", "backend":"kani",
+            "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
+        });
+        let path = case.json(&format!("linked-kani-{route}.json"), &request);
+        let result = command::prove_with_providers_and_limits(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![linked_kani_backend()],
+            &ProviderOptions {
+                engine_set: fsl_analyze::provider::EngineSet::Empty,
+                ..ProviderOptions::default()
+            },
+            &Cancel::new(),
+        )
+        .unwrap_or_else(|error| panic!("{route} complete Kani result: {error:?}"));
+        let item = &result.outcome.as_json()["items"][0];
+        assert_eq!(item["result"], "proved", "{route}: {item}");
+        assert_eq!(item["basis"], json!({"type":"bounded-proof", "checks":17}));
+        assert_eq!(item["certification"], "uncertified");
+        assert_eq!(item["scope"][0]["lower"], "0");
+        assert_eq!(item["scope"][0]["upper"], "3");
+        assert_eq!(item["scope"][1]["kind"], "authored-precondition");
+        assert_eq!(item["accounting"]["tool"]["version"], "0.67.0");
+
+        request["request"]["require_certified"] = json!(true);
+        let guarded_path = case.json(&format!("linked-kani-{route}-guarded.json"), &request);
+        let guarded = command::prove_with_providers_and_limits(
+            &guarded_path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![linked_kani_backend()],
+            &ProviderOptions {
+                engine_set: fsl_analyze::provider::EngineSet::Empty,
+                ..ProviderOptions::default()
+            },
+            &Cancel::new(),
+        )
+        .unwrap_or_else(|error| panic!("{route} guarded Kani result: {error:?}"));
+        let guarded_item = &guarded.outcome.as_json()["items"][0];
+        assert_eq!(guarded_item["result"], "inconclusive", "{route}: {guarded_item}");
+        assert_eq!(guarded_item["cause"]["kind"], "proof-not-certified");
+        assert_eq!(guarded_item["cause"]["basis"], json!({"type":"bounded-proof", "checks":17}));
+        assert_eq!(guarded_item["cause"]["certification"], "uncertified");
+        assert_eq!(guarded_item["scope"], item["scope"]);
+        assert_eq!(guarded_item["accounting"]["tool"]["version"], "0.67.0");
+    }
+}
+
+#[test]
+#[trace("FR-289-AC-3")]
+fn prove_linked_refutation_is_admitted_without_a_second_replay() {
+    let (case, _) = prepare_source_case();
+    let mut request = prove_request(false);
+    request["request"]["items"][0] = json!({
+        "claim":"Positive", "kind":"value-validity", "backend":"kani",
+        "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
+    });
+    case.write("proof-crate/Cargo.toml", b"[package]\nname=\"proof-crate\"\nversion=\"0.1.0\"\nedition=\"2024\"\n[lib]\npath=\"src/lib.rs\"\n");
+    case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+    case.write("bin/cargo-kani", b"tool\n");
+    let path = case.json("linked-kani-refuted.json", &request);
+    let result = command::prove_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![linked_kani_backend_with(Box::new(RefutedKaniStage))],
+        &ProviderOptions {
+            engine_set: fsl_analyze::provider::EngineSet::Empty,
+            ..ProviderOptions::default()
+        },
+        &Cancel::new(),
+    )
+    .expect("the full linked refutation is read and settled directly");
+    assert_eq!(result.outcome.items()[0]["result"], "refuted");
+    assert_eq!(result.outcome.items()[0]["accounting"]["tool"]["version"], "0.67.0");
+}
+
 fn proof_backend(
     backend: &str,
     recorded: Arc<std::sync::Mutex<Vec<Value>>>,

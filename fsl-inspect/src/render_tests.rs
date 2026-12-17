@@ -1,5 +1,51 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[test]
+#[trace("FSpec-FR-331-AC-95")]
+fn proof_text_lines_keep_basis_scope_and_tool_version() {
+    let scope = serde_json::json!([
+        {"kind":"effective-range", "locus":{"kind":"occurrence", "occurrence":"claim/0"}, "lower":"0", "upper":"1000"},
+        {"kind":"authored-precondition", "locus":{"kind":"occurrence", "occurrence":"claim/1"}}
+    ]);
+    for (basis, tool_name, version) in [
+        (
+            serde_json::json!({"type":"verus", "function":["Store", "update"],
+                "tool":{"name":"verus", "version":"0.2026.12.17", "options":[]}}),
+            "verus",
+            "0.2026.12.17",
+        ),
+        (
+            serde_json::json!({"type":"bounded-proof", "checks":17}),
+            "cargo-kani",
+            "0.67.0",
+        ),
+    ] {
+        let item = serde_json::json!({
+            "basis":basis,
+            "scope":scope,
+            "accounting":{"tool":{"name":tool_name,"version":version}}
+        });
+        let lines = proof_evidence_lines(&item).concat();
+        assert!(lines.contains(&canonical_json(&basis)), "{lines}");
+        assert!(
+            lines.contains(
+                "effective range at {\"kind\":\"occurrence\",\"occurrence\":\"claim/0\"}: 0..=1000"
+            ),
+            "{lines}"
+        );
+        assert!(
+            lines.contains(
+                "authored premise at {\"kind\":\"occurrence\",\"occurrence\":\"claim/1\"}"
+            ),
+            "{lines}"
+        );
+        assert!(
+            lines.contains(&format!("tool: {tool_name} {version}")),
+            "{lines}"
+        );
+    }
+}
+
+#[test]
 #[trace("FR-865-AC-2")]
 fn text_witness_renders_shop_paid_short_operands_in_source_order() {
     use filament_semantic_value::provenance::OccurrenceKey;
