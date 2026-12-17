@@ -4,14 +4,12 @@
 use filament_checked::model::operation::OperationLookup;
 use std::collections::BTreeSet;
 
+pub(crate) use crate::analyze::package_input::{OperationContractFact, PackageSimulationInput};
 use filament_contract_model::{CapabilityKind, CheckedNodeId, CheckedOccurrenceRole, CheckedTerm};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ModelRelationDescriptor, PackageModelInput};
 use fsl_package::{AnalysisView, BarePackage, PackageModelRelationForm};
 use fsl_replay::contract_check::{ContractClaim, ContractForm, ContractSelection, ContractSubject};
-pub use fsl_replay_engine::contract_execution::package_input::{
-    OperationContractFact, PackageSimulationInput,
-};
 
 #[cfg(feature = "test-support")]
 use fsl_replay_base::refinement::package::vocabulary::PackageRefinement;
@@ -334,11 +332,6 @@ pub fn simulation_extents(
     input: &PackageModelInput<'_>,
     refinement: &PackageRefinement<'_>,
     position_limit: u64,
-) -> Result<Vec<fsl_semantics::family::ClaimExtent>, OperationContractFact> {
-    fsl_replay_engine::contract_execution::package_input::simulation_extents(
-        view,
-        input,
-        refinement,
-        position_limit,
-    )
+) -> Result<Vec<fsl_semantics::family::ClaimExtent>, impl std::error::Error> {
+    crate::analyze::package_input::simulation_extents(view, input, refinement, position_limit)
 }

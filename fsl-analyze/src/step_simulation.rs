@@ -2,7 +2,7 @@
 //! Analyze presentation of settlement-owned per-step refinement records.
 
 use filament_exact::Cancel;
-use fsl_replay_settle::model_check::step_records as native;
+use fsl_replay::settle::model_check::step_records as native;
 pub use native::{
     StepRecordResult, StepSimulationItem, StepSimulationRecord, StepSimulationRefusal,
     StepSimulationSafety,

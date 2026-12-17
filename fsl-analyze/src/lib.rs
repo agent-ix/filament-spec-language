@@ -136,17 +136,19 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
 ];
 
 pub mod analyze;
-pub use fsl_engine_kernel::claim_family;
+mod graph_replay_preparation;
 pub use fsl_engine_arms::contract_check;
+pub use fsl_engine_kernel::claim_family;
 pub(crate) use fsl_engine_kernel::engine_kernel;
-pub use fsl_engine_probabilistic::exact_probabilistic;
 pub(crate) use fsl_engine_kernel::extent_failure;
+pub use fsl_engine_probabilistic::exact_probabilistic;
 pub mod model_check;
+mod source_acquisition;
 #[cfg(test)]
 #[path = "../tests/support/claims.rs"]
 pub(crate) mod test_claims;
 /// Read package refinement mappings through the producer-owned admission.
-pub use model_check::refinement_kernel::read_package_refinement;
+pub use analyze::refinement_item::read_package_refinement;
 pub mod hybrid_plan_adapter;
 pub mod hybrid_plan_rendering;
 pub use fsl_monitor::{monitor, monitor_entries, monitor_plan, monitor_session};

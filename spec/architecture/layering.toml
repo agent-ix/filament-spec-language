@@ -347,7 +347,8 @@ exact_normal = [
     "filament-walk", "fsl-cst",
     "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package-read",
     "fsl-package-base", "fsl-route", "fsl-semantics", "ix-trace-rs", "jsonschema",
-    "serde", "serde_json", "thiserror",
+    # QSL-4845: the shared inexact state identity codec uses HMAC-SHA-256.
+    "serde", "serde_json", "sha2", "thiserror",
 ]
 dev = ["filament-specification-qualification", "fsl-model-intake"]
 build = []
@@ -1076,12 +1077,16 @@ layer = "A"
 core = false
 normal = [
     "filament-checked",
+    # QSL-4845: the producer selector reads the admitted operation row.
+    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-engine-kernel",
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    # QSL-4845: the producer's contract counterexample is independently replayed.
+    "fsl-replay-certificate-check",
     "fsl-replay-base",
     "fsl-route",
     "fsl-semantics",
@@ -1090,12 +1095,14 @@ dev = []
 build = []
 exact_normal = [
     "filament-checked",
+    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-engine-kernel",
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-replay-certificate-check",
     "fsl-replay-base",
     "fsl-route",
     "fsl-semantics",
@@ -1191,7 +1198,6 @@ exact_normal = [
     "num-traits",
     "serde",
     "serde_json",
-    "sha2",
     "thiserror",
 ]
 

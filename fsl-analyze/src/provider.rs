@@ -3341,7 +3341,7 @@ fn finish_supported(
             // gives; any other is the reader's `invalid_result`.
             ProviderVerdict::Mismatch(claimed) if composition_scope.is_some() => {
                 if let Some(scope) = composition_scope {
-                    use fsl_replay_settle::settle::mismatch::{
+                    use fsl_replay::settle::mismatch::{
                         settle_package_interface_mismatch, settle_source_interface_mismatch,
                         MismatchSettlementRefusal,
                     };

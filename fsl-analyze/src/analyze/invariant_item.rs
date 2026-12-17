@@ -102,8 +102,10 @@ pub(super) fn invariant_item<'a>(
     let replay = super::clause_item::trace_replay_data(
         fsl_replay::TraceReplayRoute::Source {
             bytes: provision.wire_entries(),
-            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(package),
-            emission_selections: fsl_replay_engine::source_acquisition::acquire_clock_selections(package, provision),
+            dependencies: crate::source_acquisition::dependency_wires(package),
+            emission_selections: crate::source_acquisition::acquire_clock_selections(
+                package, provision,
+            ),
         },
         binding,
         &limits,

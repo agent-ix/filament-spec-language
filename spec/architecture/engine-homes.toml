@@ -45,9 +45,10 @@ paths = [
     "model_check::reduce", "model_check::fair_walk",
     "model_check::fair_summary", "model_check::false_extension",
     "model_check::scripted", "model_check::instance_end",
-    "model_check::refinement_kernel", "model_check::refusal",
+    "model_check::refinement_kernel", "model_check::refinement_liveness",
+    "model_check::refinement_protocol_system",
+    "model_check::refusal",
     "model_check::protocol_certificate",
-    "model_check::spill", "model_check::fingerprint",
     "zone_check::dbm", "exact_probabilistic::digital_grid",
     "exact_probabilistic::model_constraints",
 ]
@@ -62,7 +63,7 @@ name = "fsl-engine-explicit"
 rank = 2
 # The producer now has its own source root. The four remaining model_check
 # files under this plan's analyzer source are the facade and native adapters.
-paths = []
+paths = ["model_check::refinement_protocol"]
 
 [[crates]]
 name = "fsl-engine-probabilistic"
@@ -89,6 +90,8 @@ rank = 2
 paths = [
     "protocol_analysis::manifest", "protocol_analysis::obligation_order",
     "protocol_analysis::profile", "protocol_analysis::recording",
+    "protocol_analysis::project", "protocol_analysis::realize",
+    "protocol_analysis::native_result",
     "protocol_analysis::recording_input", "protocol_analysis::recording_request",
     "protocol_analysis::recording_workflow_bindings",
     "protocol_analysis::step_view", "protocol_analysis::subject",

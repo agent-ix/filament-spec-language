@@ -93,11 +93,12 @@ fn with_owner(world: &World, run: impl FnOnce(&PackageModelInput<'_>)) {
 fn native_invariant_issuer_keeps_scope_and_first_output_denial_on_both_routes() {
     use filament_exact::{Cancel, Origin, Role};
     use filament_semantic_value::provenance::OccurrenceKey;
+    use fsl_engine_arms::contract_check::check_contract_record;
     use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
     use fsl_replay::contract_check::{ContractForm, ContractReplayRequest, ContractSubject};
     use fsl_replay::{Certification, SubjectPackage};
+    use fsl_replay_base::contract_check::vocabulary::ContractRefusal;
     use fsl_replay_base::proof_result::transfer_context::TransferOwner;
-    use fsl_replay_engine::contract_execution::{check_contract_record, ContractRefusal};
 
     let world = config_kernel_world_over(
         "invariant Small using v on Config::ConfigVersion at current { self.versionNumber <= 2 }\n",
@@ -515,9 +516,10 @@ fn authored_requests_authenticate_the_full_selection_before_check_and_received_r
                     Some(owner) => {
                         fsl_analyze::contract_check::select_package_contract(owner, &occurrence)
                     }
-                    None => {
-                        fsl_analyze::contract_check::select_contract(&world.package, &occurrence)
-                    }
+                    None => fsl_engine_kernel::contract_selection::select_contract(
+                        &world.package,
+                        &occurrence,
+                    ),
                 }
                 .unwrap()
             };
@@ -769,7 +771,8 @@ fn foreign_source_owners_cannot_answer_a_bound_request_before_subject_authentica
         clause.claim().clone(),
     );
     let claim =
-        fsl_analyze::contract_check::select_contract(&foreign.package, &occurrence).unwrap();
+        fsl_engine_kernel::contract_selection::select_contract(&foreign.package, &occurrence)
+            .unwrap();
     assert!(claim.bound());
     with_owner(&foreign, |foreign_owner| {
         for owner in [None, Some(foreign_owner)] {

@@ -15,8 +15,8 @@ use fsl_eval::simulation::model::{
 use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::{
-    settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest,
-    IncompleteCause, InconclusiveCause, RunStats, UndecidedCause,
+    settle_hyper_check, BoundCovers, HyperOutcome, HyperReplayRequest, IncompleteCause,
+    InconclusiveCause, RunStats, UndecidedCause,
 };
 use fsl_route::Mode;
 use ix_trace_rs::implements;
@@ -1129,7 +1129,7 @@ impl ReplayEnvelope<'_, '_> {
             certificate: None,
             package,
             profile_selections: Vec::new(),
-            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(self.package),
+            dependencies: crate::source_acquisition::dependency_wires(self.package),
             replay_target: RequestTargetWire::default(),
             source: ReplaySource::ModelGraph(Box::new(envelope)),
             invocation: None,

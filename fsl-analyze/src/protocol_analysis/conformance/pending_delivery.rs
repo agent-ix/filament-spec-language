@@ -5,7 +5,6 @@
 mod bounded;
 
 use filament_exact::Cancel;
-use fsl_engine_kernel::model_check::spill::{Frontier, Resident, SeenSet, SpillStorageError};
 use fsl_eval::model_subject::ProtocolSubject;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::protocol::{
@@ -15,6 +14,8 @@ use fsl_eval::simulation::protocol::{
 use fsl_eval::simulation::{ExpansionStop, SubjectSystem, TransitionSystem};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_replay::{CounterexampleKind, TemporalCounterexample};
+use fsl_replay_base::model_check::fingerprint::fingerprint as compute_fingerprint;
+use fsl_replay_base::model_check::spill::{Frontier, Resident, SeenSet, SpillStorageError};
 use ix_trace_rs::implements;
 
 use super::conformance_system;
@@ -208,10 +209,7 @@ fn lookup_identity(
     crate::analyze::accounting::update(accounting, |record| {
         record.add_fingerprint_key_inputs(fingerprint.bits.get(), &fingerprint.seed.bytes(), 1)
     });
-    Some(fsl_engine_kernel::model_check::fingerprint::fingerprint(
-        fingerprint,
-        bytes,
-    ))
+    Some(compute_fingerprint(fingerprint, bytes))
 }
 
 /// The first state, breadth first, that offers `finish` while an
@@ -621,8 +619,8 @@ mod tests {
     #[trace("FR-126-AC-35", "FR-896-AC-13", "TC-3245")]
     #[test]
     fn pending_delivery_storage_precedes_a_witness_and_primary_spill_stops_skip_search() {
-        use fsl_engine_kernel::model_check::spill::inject_failure_once;
         use fsl_replay::{IncompleteCause, ModelCheckOutcome};
+        use fsl_replay_base::model_check::spill::inject_failure_once;
         let reached = Some(fsl_replay::ReachedLimit {
             limit: fsl_replay::ModelCheckLimit::SpillMemoryBytes,
             value: 1,

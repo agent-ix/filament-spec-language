@@ -1119,7 +1119,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         }
         publication = publication.with_complete_metadata(global, summaries.clone());
         let (terminal, issued_observations) =
-            fsl_replay_settle::settle::protocol_analysis::settle_recording_native(
+            fsl_replay::settle::protocol_analysis::settle_recording_native(
                 completion.take().expect("one original native execution"),
                 diagnostic_storage.take_backend(),
             );
@@ -1135,7 +1135,7 @@ fn recording_result_native_in<'a, M: fsl_eval::simulation::protocol::MemoryModel
         recording_incomplete_input_with_diagnostic(index, diagnostic_storage)
     };
     let (assessment, prefixes, _checked_counterexample) = observations.unwrap_or_else(|| {
-        fsl_replay_settle::settle::protocol_analysis::settle_recording_native(
+        fsl_replay::settle::protocol_analysis::settle_recording_native(
             completion.expect("the original noncomplete native execution"),
             None,
         )

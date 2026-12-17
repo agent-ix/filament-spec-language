@@ -1,16 +1,115 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Analyzer integration for independent realizability counterexample replay.
 
-use filament_contract_model::CheckedPackageV2;
-use fsl_replay::protocol_analysis::ProtocolPremises;
+use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_exact::Cancel;
+use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
+use fsl_replay::{
+    protocol_analysis::{
+        ProtocolPremises, RealizabilityCounterexample, RealizabilityOutcome, RealizabilityRefusal,
+        RealizabilityRequest, RealizabilityWitness,
+    },
+    ReplayRefusal,
+};
 use ix_trace_rs::implements;
 
+pub(crate) struct AnalyzerRoutePreparation;
+
+impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
+    fn premises(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &CheckedNodeId,
+    ) -> Result<ProtocolPremises, fsl_replay_base::protocol_analysis::vocabulary::PremiseRefusal>
+    {
+        fsl_replay::spine::protocol_premises_from_view(package, protocol)
+    }
+
+    fn arena_names(
+        &self,
+        package: &CheckedPackageV2,
+        protocol: &CheckedNodeId,
+        premises: &ProtocolPremises,
+    ) -> Result<
+        fsl_replay_base::protocol_analysis::arena::vocabulary::ArenaNames,
+        fsl_package::protocol_view::ViewRefusal,
+    > {
+        fsl_replay::spine::arena_names(package, protocol, premises)
+    }
+}
+
+/// Run the native realizability algorithm using analyzer-owned route preparation.
+pub fn realize(
+    package: &CheckedPackageV2,
+    request: RealizabilityRequest<'_>,
+    cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<RealizabilityOutcome, RealizabilityRefusal<ReplayRefusal>> {
+    fsl_engine_protocol::protocol_analysis::realize::realize_observing(
+        package,
+        request,
+        cancel,
+        output,
+        &AnalyzerRoutePreparation,
+    )
+}
+
+/// Replay a counterexample under the analyzer-owned route preparation.
+pub fn replay_counterexample(
+    package: &CheckedPackageV2,
+    request: RealizabilityRequest<'_>,
+    counterexample: &RealizabilityCounterexample,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<
+    Option<
+        Result<
+            (),
+            fsl_replay_base::protocol_analysis::realizability_replay::vocabulary::RealizabilityDisagreement,
+        >,
+    >,
+    RealizabilityRefusal<ReplayRefusal>,
+>{
+    fsl_engine_protocol::protocol_analysis::realize::replay_counterexample_observing(
+        package,
+        request,
+        counterexample,
+        output,
+        &AnalyzerRoutePreparation,
+    )
+}
+
+/// Replay a strategy witness under the analyzer-owned route preparation.
+pub fn replay_strategy(
+    package: &CheckedPackageV2,
+    request: RealizabilityRequest<'_>,
+    witness: &RealizabilityWitness,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<RealizabilityOutcome, RealizabilityRefusal<ReplayRefusal>> {
+    fsl_engine_protocol::protocol_analysis::realize::replay_strategy_observing(
+        package,
+        request,
+        witness,
+        output,
+        &AnalyzerRoutePreparation,
+    )
+}
+
+/// Run a test-only edited counterexample using analyzer-owned route preparation.
 #[cfg(feature = "test-support")]
-pub use fsl_replay_engine::protocol_analysis::realize::realize_tampered_observing as realize_tampered;
-pub use fsl_replay_engine::protocol_analysis::realize::{
-    realize_observing as realize, replay_counterexample_observing as replay_counterexample,
-    replay_strategy_observing as replay_strategy,
-};
+pub fn realize_tampered(
+    package: &CheckedPackageV2,
+    request: RealizabilityRequest<'_>,
+    edit: &dyn Fn(&mut RealizabilityCounterexample),
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<RealizabilityOutcome, RealizabilityRefusal<ReplayRefusal>> {
+    fsl_engine_protocol::protocol_analysis::realize::realize_tampered_observing(
+        package,
+        request,
+        edit,
+        output,
+        &AnalyzerRoutePreparation,
+    )
+}
 
 /// Read the constructs of the clause that the evaluator steps only up to a
 /// bound: `activation on each`, then each replicated role.

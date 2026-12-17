@@ -416,11 +416,11 @@ fn native_record(
     };
     let claim = plan.claim.as_ref().ok_or(AnalyzeDocumentError::Fault)?;
     if result.mismatch.is_some() {
-        use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
-        use fsl_replay_settle::settle::mismatch::{
+        use fsl_replay::settle::mismatch::{
             settle_package_declared_mismatch, settle_source_declared_mismatch,
             MismatchSettlementRefusal,
         };
+        use fsl_replay_base::certificate::subject::vocabulary::SubjectPackage;
         let mut native_denial = None;
         let issued = match subject.0 {
             SubjectPackage::Source { package, .. } => {
@@ -526,7 +526,7 @@ fn native_record(
                     package,
                     ..
                 } => {
-                    use fsl_replay_settle::settle::composition::{
+                    use fsl_replay::settle::composition::{
                         settle_source_component_refutation, ComponentRefutationRefusal,
                     };
                     match settle_source_component_refutation(
@@ -535,7 +535,7 @@ fn native_record(
                         package,
                         claim,
                         slot,
-                        fsl_replay_settle::settle::premise::PremiseDecision::native(row),
+                        fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
                         output,
                     ) {
@@ -553,7 +553,7 @@ fn native_record(
                 fsl_replay_base::certificate::subject::vocabulary::SubjectPackage::Package(
                     input,
                 ) => {
-                    use fsl_replay_settle::settle::composition::{
+                    use fsl_replay::settle::composition::{
                         settle_package_component_refutation, ComponentRefutationRefusal,
                     };
                     let mut ledger = original
@@ -567,7 +567,7 @@ fn native_record(
                         input.package(),
                         claim,
                         slot,
-                        fsl_replay_settle::settle::premise::PremiseDecision::native(row),
+                        fsl_replay::settle::premise::PremiseDecision::native(row),
                         subject.1,
                         &mut ledger,
                         output,

@@ -2034,8 +2034,8 @@ fn the_explored_graph_is_a_function_of_the_request() {
 )]
 fn duplicate_graph_roots_count_each_input_and_keep_the_first_witness() {
     use fsl_engine_explicit::model_check::check_state_graph_with_accounting;
-    use fsl_engine_kernel::model_check::spill::Resident;
     use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    use fsl_replay_base::model_check::spill::Resident;
 
     let _guard = SPILL_TEST_LOCK.lock().expect("spill test lock");
     let limits = fsl_analyze::analyze::AnalyzeLimits::published(

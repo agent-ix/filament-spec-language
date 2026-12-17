@@ -52,7 +52,7 @@ fn original_row_parent_retains_its_own_cause_despite_matching_foreign_handle_met
             assert!(
                 matches!(record.value().incomplete_cause(), Some(fsl_replay::IncompleteCause::LimitReached {
                 limit: fsl_replay::ModelCheckLimit::ContractCheckMaxCases, value, required: None,
-            }) if *value == limit)
+            }) if value.to_owned() == limit as u64)
             );
         }
         let (first, source) = first.try_share_value(&mut output).unwrap();
@@ -167,17 +167,31 @@ fn genuine_native_rows_without_hypotheses_keep_the_certified_aggregate_control()
 #[trace("FR-289-AC-3", "FR-146-AC-8", "FR-1051-AC-43", "FR-1051-AC-44")]
 fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row() {
     let world = World::with(
-        Variant { concrete_value: 1, ..Variant::CAS },
+        Variant {
+            concrete_value: 1,
+            ..Variant::CAS
+        },
         &format!("{}\n{PEEK}", cas_refines_counter()),
     );
     with_request(&world, |request| {
         let concrete = world.concrete_system(crate::refinement_fixture::UNLIMITED);
         let abstract_ = world.abstract_system(crate::refinement_fixture::UNLIMITED);
-        let states = concrete.initial_states().expect("the original native initial domain");
+        let states = concrete
+            .initial_states()
+            .expect("the original native initial domain");
         let fsl_replay::StepVerdict::Fails(failure) = fsl_replay::refinement::check_initial(
-            &world.refinement(), &concrete, &abstract_, 0, states[0].state(),
-        ) else { panic!("the original concrete one cannot map to abstract zero") };
-        assert_eq!(*failure, fsl_replay::RefinementFailure::InitialNotAbstract { initial: 0 });
+            &world.refinement(),
+            &concrete,
+            &abstract_,
+            0,
+            states[0].state(),
+        ) else {
+            panic!("the original concrete one cannot map to abstract zero")
+        };
+        assert_eq!(
+            *failure,
+            fsl_replay::RefinementFailure::InitialNotAbstract { initial: 0 }
+        );
         let payload = fsl_replay::TemporalCounterexample {
             initial_state: 0,
             prefix: Vec::new(),
@@ -192,7 +206,11 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
         };
         let mut output = owner();
         let (records, labels) = rows(request, &mut output);
-        assert_eq!(labels[0], ItemLabel::Refuted, "the Initial row comes from its actual native issuer");
+        assert_eq!(
+            labels[0],
+            ItemLabel::Refuted,
+            "the Initial row comes from its actual native issuer"
+        );
         let hypotheses = hypotheses(request, &mut output);
         let settled = settle_step_simulations(
             StepSimulationItem {
@@ -203,25 +221,44 @@ fn genuine_initial_replay_refutes_only_the_aggregate_and_never_a_per_query_row()
                 hypotheses,
                 certificate_limits: CertificateCheckLimits::default(),
                 replay_initial: Some(fsl_replay::InitialRefinementReplay {
-                    record: 0, query: fsl_replay::QueryPart::Base, initial: 0, payload: &payload,
+                    record: 0,
+                    query: fsl_replay::QueryPart::Base,
+                    initial: 0,
+                    payload: &payload,
                 }),
                 source_read: None,
                 output_owner: output,
             },
             &Cancel::new(),
-        ).expect("the original selected Initial query independently reproduces");
+        )
+        .expect("the original selected Initial query independently reproduces");
         assert_eq!(settled.records().len(), 8);
-        assert!(settled.records().iter().all(|record|
-            !matches!(record.value().native_value(), TerminalValue::Refuted)));
-        assert!(matches!(settled.records()[0].value().native_value(),
-            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::InductionNotClosed { depth: 1 })));
-        assert!(matches!(settled.safety().value.native_value(), TerminalValue::Refuted));
-        assert_eq!(settled.safety().basis, fsl_replay::SettlementBasis::DecisiveCounterexample);
+        assert!(settled
+            .records()
+            .iter()
+            .all(|record| !matches!(record.value().native_value(), TerminalValue::Refuted)));
+        assert!(matches!(
+            settled.records()[0].value().native_value(),
+            TerminalValue::Inconclusive(fsl_replay::InconclusiveCause::InductionNotClosed {
+                depth: 1
+            })
+        ));
+        assert!(matches!(
+            settled.safety().value.native_value(),
+            TerminalValue::Refuted
+        ));
+        assert_eq!(
+            settled.safety().basis,
+            fsl_replay::SettlementBasis::DecisiveCounterexample
+        );
         let (items, aggregate) = settled
             .into_outcome_items()
             .expect("the original owner funds row presentation before aggregate extraction");
         assert_eq!(items.len(), 8);
-        assert!(matches!(aggregate.value().native_value(), TerminalValue::Refuted));
+        assert!(matches!(
+            aggregate.value().native_value(),
+            TerminalValue::Refuted
+        ));
     });
 }
 

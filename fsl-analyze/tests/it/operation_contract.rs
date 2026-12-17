@@ -16,10 +16,9 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_exact::{Cancel, Origin, Role};
 use filament_semantic_value::temporal::StateClauseKind;
-use fsl_analyze::analyze::{
-    analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines,
-};
-use fsl_analyze::contract_check::{manifest, select_contract, ContractRequest, ContractTarget};
+use fsl_analyze::analyze::{analyze_items, contract_item, AnalyzeItem, AnalyzeRecord, Engines};
+use fsl_analyze::contract_check::{manifest, ContractRequest, ContractTarget};
+use fsl_engine_kernel::contract_selection::select_contract;
 use fsl_eval::simulation::model::{ModelSimulationRequest, ModelSystem, PopulationUniverse};
 use fsl_foundation::RequestIndex;
 use fsl_replay::contract_check::{
@@ -991,7 +990,7 @@ fn an_unbound_frame_item_is_unsupported_with_no_contract_level_reading() {
             output_bytes: 0,
         },
     );
-    let native = fsl_replay_engine::contract_execution::check_contract_record(
+    let native = fsl_engine_arms::contract_check::check_contract_record(
         &request,
         None,
         NonZeroU64::new(10).unwrap(),

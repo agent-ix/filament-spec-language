@@ -1819,7 +1819,7 @@ fn work<'a>(
             )
             .map(|routed| routed.with_options(item.options.backend_options.clone()));
             let selection =
-                crate::contract_check::select_contract(package, &item.claim).map(|claim| {
+                fsl_engine_kernel::contract_selection::select_contract(package, &item.claim).map(|claim| {
                     let abstract_subject = match (claim.subject(), item.form.as_ref()) {
                         (
                             fsl_replay::contract_check::ContractSubject::Simulation { .. },
@@ -1859,7 +1859,7 @@ fn work<'a>(
         }
         Some(ItemForm::Temporal(_)) | None if item.kind == Capability::OperationContract => {
             let selection =
-                crate::contract_check::select_contract(package, &item.claim).map(|claim| {
+                fsl_engine_kernel::contract_selection::select_contract(package, &item.claim).map(|claim| {
                     let abstract_subject = match (claim.subject(), item.form.as_ref()) {
                         (
                             fsl_replay::contract_check::ContractSubject::Simulation { .. },
@@ -1962,7 +1962,7 @@ fn work<'a>(
         }
         Some(ItemForm::Temporal(_))
             if item.kind == Capability::OperationContract
-                && crate::contract_check::select_contract(package, &item.claim)
+                && fsl_engine_kernel::contract_selection::select_contract(package, &item.claim)
                     .is_ok_and(|claim| {
                         claim.form() == fsl_replay::contract_check::ContractForm::Simulation
                             || crate::contract_check::refusal(&claim)

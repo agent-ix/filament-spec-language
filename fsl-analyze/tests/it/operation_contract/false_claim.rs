@@ -2,7 +2,8 @@
 //! FR-1051-AC-16, route R-62 (operation-contract counterexample): a
 //! counterexample forged for a true contract claim is not reproduced.
 
-use fsl_analyze::contract_check::{select_contract, ContractTarget};
+use fsl_analyze::contract_check::ContractTarget;
+use fsl_engine_kernel::contract_selection::select_contract;
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_replay::contract_check::replay_contract_counterexample;
 use ix_trace_rs::trace;
