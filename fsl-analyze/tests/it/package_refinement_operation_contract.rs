@@ -989,7 +989,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
     let native_request = fsl_analyze::contract_check::ContractRequest {
         package: Some(compiled.checked()),
         input: None,
-        claim: fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
+        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim)
             .expect("selects the initial rule"),
         subject: world.concrete_request(crate::counter::UNLIMITED),
         abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
@@ -1061,7 +1061,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         input: Some(fsl_analyze::contract_check::ContractInput::Simulation(
             &explicit,
         )),
-        claim: fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
+        claim: fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim)
             .expect("the source owner's initial claim"),
         subject: world.concrete_request(crate::counter::UNLIMITED),
         abstract_subject: Some(fsl_analyze::contract_check::AbstractSubject {
@@ -1094,7 +1094,7 @@ fn package_initial_contract_violation_replays_against_its_checked_owner() {
         package_initial_contract(
             &world,
             &input,
-            fsl_analyze::contract_check::select_contract(compiled.checked(), &claim)
+            fsl_engine_kernel::contract_selection::select_contract(compiled.checked(), &claim)
                 .expect("the original initial occurrence")
         ),
         document

@@ -5,12 +5,12 @@
 
 use super::{PendingFinishError, SpillStorageError};
 use filament_exact::Cancel;
-use fsl_engine_kernel::model_check::spill::{Frontier, Journal, Scratch, SeenSet};
 use fsl_eval::simulation::protocol::{
     MemoryModel, ProtocolState, ProtocolSystem, ProtocolTransition,
 };
 use fsl_eval::simulation::{SubjectSystem, TransitionSystem};
 use fsl_replay::ModelStep;
+use fsl_replay_base::model_check::spill::{Frontier, Journal, Scratch, SeenSet};
 use ix_trace_rs::implements;
 
 const HEADER: u64 = 6 * 8;

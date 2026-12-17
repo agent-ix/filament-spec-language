@@ -629,7 +629,7 @@ use fsl_replay_base::identity;
 use fsl_replay_base::limits;
 use fsl_replay_certificate_check::hybrid_replay;
 use fsl_replay_engine::instance_records;
-mod model_check;
+pub mod model_check;
 #[cfg(test)]
 use fsl_foundation::task_transition::TaskTransitionAction;
 use fsl_replay_base::solver_status;
@@ -663,7 +663,14 @@ use fsl_replay_certificate_check::probability_certificate_wire;
 pub use fsl_replay_planner::plan_certificate;
 pub use fsl_replay_planner::planner;
 mod proof_result;
-pub use fsl_replay_engine::protocol_analysis;
+/// Protocol-analysis producer types available through the replay facade.
+pub mod protocol_analysis {
+    pub use fsl_replay_engine::protocol_analysis::*;
+    pub use fsl_replay_base::protocol_analysis::refusal::{
+        RealizabilityOutcome, RealizabilityRefusal,
+    };
+    pub use fsl_replay_base::protocol_analysis::request::RealizabilityRequest;
+}
 /// Public refinement paths for checker operations and producer witnesses.
 pub mod refinement {
     mod checker;

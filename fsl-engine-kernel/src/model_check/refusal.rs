@@ -1,3 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Native refusals shared by producer engines and replay execution.
-pub use fsl_replay_engine::model_check::refusal::*;
+//! Producer-side invariant fault construction.
+
+/// Build an internal model-check fault in the shared refusal vocabulary.
+pub fn fault(invariant: &'static str) -> fsl_replay_base::model_check::refusal::ModelCheckRefusal {
+    fsl_replay_base::model_check::refusal::ModelCheckRefusal::Fault(
+        filament_semantic_value::catalog::InternalFault::new("model-check", invariant),
+    )
+}

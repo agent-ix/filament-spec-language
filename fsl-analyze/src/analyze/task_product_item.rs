@@ -47,9 +47,9 @@ use super::{AnalyzeItem, EngineReport, Refusal};
 use fsl_replay::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
 use fsl_replay::ZoneCertificateScope;
 
-mod readmission_output;
 #[cfg(test)]
 mod clock_order;
+mod readmission_output;
 #[cfg(test)]
 mod readmission_tests;
 pub(super) use readmission_output::readmission_diagnostic;
@@ -561,14 +561,12 @@ pub(super) fn prepared_item_selected<'a>(
                             ProofVerdict::Checked(fsl_replay::ZoneCertificateVerdict::Accepted)
                         ) {
                             if let Some(certificate) = &proof.native_certificate {
-                                let identity = fsl_replay::certificate_identity_wire(
-                                    &claim, model,
-                                )
-                                .map_err(|_| {
-                                    fsl_replay::ReferenceOutputError::ZoneWire(
-                                        fsl_replay::ZoneCertificateWireError::Unspelled,
-                                    )
-                                })?;
+                                let identity = fsl_replay::certificate_identity_wire(&claim, model)
+                                    .map_err(|_| {
+                                        fsl_replay::ReferenceOutputError::ZoneWire(
+                                            fsl_replay::ZoneCertificateWireError::Unspelled,
+                                        )
+                                    })?;
                                 backend_certificate = Some(scope.retain_zone_certificate(
                                     certificate,
                                     identity,
@@ -725,7 +723,7 @@ fn readmit_task_counterexample(
         &operations,
         |read| match read {
             fsl_replay::outcome::ReadCounterexample::Task(payload) => {
-                match fsl_replay_settle::model_check::task_settle::settle_task_counterexample(
+                match fsl_replay::settle::model_check::task_settle::settle_task_counterexample(
                     index,
                     fsl_foundation::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
                     subject,
@@ -751,10 +749,10 @@ fn readmit_task_counterexample(
     );
     if let Some(error) = native_refusal {
         return Err(match error {
-            fsl_replay_settle::model_check::task_settle::TaskTerminalRefusal::Replay(error) => {
+            fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::Replay(error) => {
                 Refusal::TaskReplay(Box::new(error))
             }
-            fsl_replay_settle::model_check::task_settle::TaskTerminalRefusal::OutputAdmission(
+            fsl_replay::settle::model_check::task_settle::TaskTerminalRefusal::OutputAdmission(
                 failure,
             ) => Refusal::ReplayMaterialization(Box::new(
                 fsl_replay::ReplayRefusal::OutputAdmission(failure),

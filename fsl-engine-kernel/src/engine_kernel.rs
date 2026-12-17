@@ -6,7 +6,6 @@
 
 pub mod admission_refusal;
 pub mod claim_identity;
-pub mod document_selection;
 pub mod formula_monitor;
 pub mod instance_tuples;
 pub mod manifest_ids;

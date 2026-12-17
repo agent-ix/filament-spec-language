@@ -52,7 +52,7 @@ mod package_hyper;
 pub(crate) mod protocol_item;
 mod reduction_item;
 pub(crate) mod reference_output;
-mod refinement_item;
+pub(crate) mod refinement_item;
 pub(crate) mod request;
 pub(crate) use request::dependency_packages;
 pub use request::AssessmentMode;
@@ -62,6 +62,7 @@ use settle_frames::{boxed_arm, fallible_arm, settle_reference_output_error, term
 mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
+pub(crate) mod package_input;
 pub(crate) use operation_contract_item::read_item as read_contract_item;
 pub(crate) mod simulation_item;
 mod state_graph_item;
@@ -2270,7 +2271,7 @@ pub enum AnalyzeRefusal {
     #[error("package mismatch refused: {original}; original ledger: {denial:?}")]
     InterfaceMismatchPackage {
         /// Original typed native selection/read/identity/allocation refusal.
-        original: fsl_replay_settle::settle::mismatch::PackageMismatchRefusal,
+        original: fsl_replay::settle::mismatch::PackageMismatchRefusal,
         /// Original first-unpaid counters, ceiling and locus, without resetting it.
         denial: Option<fsl_package_base::NativeRowError>,
     },
@@ -2279,7 +2280,7 @@ pub enum AnalyzeRefusal {
     InterfaceMismatchLedger,
     /// Preserve the native component issuer's exact selection or custody refusal.
     #[error("native component refutation refused: {0:?}")]
-    ComponentRefutation(fsl_replay_settle::settle::composition::ComponentRefutationRefusal),
+    ComponentRefutation(fsl_replay::settle::composition::ComponentRefutationRefusal),
     /// The original invocation refused preparing a new native contract input.
     #[error("native contract output admission refused: {0}")]
     ContractOutputAdmission(fsl_foundation::budget::OutputAdmissionFailure),

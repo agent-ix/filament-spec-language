@@ -22,6 +22,7 @@ use fsl_semantics::model::state::ModelState;
 use serde::{Deserialize, Serialize};
 
 use crate::certificate::subject::CheckedSubject;
+use crate::proof_result::certificate_locus::QueryPart;
 use crate::proof_result::claim_forms::{ContractCheckUnsupported, ContractForm};
 use crate::refinement::read::vocabulary::{RefinementRead, RefinementWorld};
 
@@ -442,6 +443,69 @@ pub enum ContractRefusal {
     Admission,
     /// A broken invariant.
     Fault(InternalFault),
+}
+
+/// The engine's typed completion of one operation-contract check.
+pub type ContractCompletion<Refutation> = crate::outcome::engine::ContractOutcome<
+    Box<Refutation>,
+    Box<Result<serde_json::Value, crate::outcome::counterexample::CounterexampleWireError>>,
+    ContractForm,
+    ContractCheckUnsupported,
+    filament_exact::CancelCause,
+    ExpansionStop,
+    filament_exact::ScalarLimits,
+>;
+
+/// The original checked request and selected claim retained with a producer
+/// completion until settlement consumes its custody.
+pub struct ContractReportData<'r, 'p, Refutation> {
+    outcome: Result<ContractCompletion<Refutation>, ContractRefusal>,
+    request: &'r ContractReplayRequest<'p>,
+    selected: ContractClaim,
+    query: Option<QueryPart>,
+}
+
+impl<'r, 'p, Refutation> ContractReportData<'r, 'p, Refutation> {
+    /// Retain one native completion with the checked request and selected claim
+    /// that produced it.
+    pub fn new(
+        outcome: Result<ContractCompletion<Refutation>, ContractRefusal>,
+        request: &'r ContractReplayRequest<'p>,
+        selected: ContractClaim,
+        query: Option<QueryPart>,
+    ) -> Self {
+        Self {
+            outcome,
+            request,
+            selected,
+            query,
+        }
+    }
+
+    /// Read the native outcome without replacing it.
+    #[ix_trace_rs::implements("FR-289-AC-3")]
+    pub fn outcome(&self) -> &Result<ContractCompletion<Refutation>, ContractRefusal> {
+        &self.outcome
+    }
+
+    /// The immutable checked request that actually produced this completion.
+    #[ix_trace_rs::implements("FR-289-AC-3")]
+    pub fn request(&self) -> &'r ContractReplayRequest<'p> {
+        self.request
+    }
+
+    /// Consume observations together with their actual original request.
+    #[ix_trace_rs::implements("FR-289-AC-3", "FR-146-AC-8")]
+    pub fn into_parts(
+        self,
+    ) -> (
+        Result<ContractCompletion<Refutation>, ContractRefusal>,
+        &'r ContractReplayRequest<'p>,
+        ContractClaim,
+        Option<QueryPart>,
+    ) {
+        (self.outcome, self.request, self.selected, self.query)
+    }
 }
 
 /// Why a record is no state record (FSpec FR-485-AC-19).

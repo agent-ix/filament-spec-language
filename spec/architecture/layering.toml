@@ -347,7 +347,8 @@ exact_normal = [
     "filament-walk", "fsl-cst",
     "fsl-eval", "fsl-forms", "fsl-foundation", "fsl-package-read",
     "fsl-package-base", "fsl-route", "fsl-semantics", "ix-trace-rs", "jsonschema",
-    "serde", "serde_json", "thiserror",
+    # QSL-4845: the shared inexact state identity codec uses HMAC-SHA-256.
+    "serde", "serde_json", "sha2", "thiserror",
 ]
 dev = ["filament-specification-qualification", "fsl-model-intake"]
 build = []
@@ -457,8 +458,7 @@ exact_normal = [
     "fsl-package-base", "fsl-replay-base", "fsl-replay-certificate-check",
     "fsl-replay-spine", "fsl-semantics", "ix-trace-rs", "jsonschema",
     "num-bigint", "num-integer", "serde", "serde_json",
-    # QSL-4845 coordinator ruling: model fingerprints use HMAC-SHA-256.
-    "sha2", "thiserror",
+    "thiserror",
 ]
 dev = ["fsl-model-intake"]
 build = []
@@ -491,7 +491,11 @@ build = []
 name = "fsl-replay-settle"
 layer = "6"
 core = true
+# QSL-4845: these two upward typed edges are only for opaque completion
+# wrappers whose constructors remain private in the corresponding issuers;
+# settlement invokes no producer algorithms.
 normal = [
+    "fsl-engine-arms", "fsl-engine-protocol",
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-semantic-value",
     "fsl-eval", "fsl-foundation", "fsl-package", "fsl-package-base",
@@ -499,6 +503,7 @@ normal = [
     "fsl-replay-spine", "fsl-route", "fsl-semantics",
 ]
 exact_normal = [
+    "fsl-engine-arms", "fsl-engine-protocol",
     "filament-canonical", "filament-checked", "filament-contract-model",
     "filament-eval", "filament-exact", "filament-semantic-value",
     "fsl-eval", "fsl-foundation", "fsl-package", "fsl-package-base",
@@ -1076,12 +1081,16 @@ layer = "A"
 core = false
 normal = [
     "filament-checked",
+    # QSL-4845: the producer selector reads the admitted operation row.
+    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-engine-kernel",
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    # QSL-4845: the producer's contract counterexample is independently replayed.
+    "fsl-replay-certificate-check",
     "fsl-replay-base",
     "fsl-route",
     "fsl-semantics",
@@ -1090,12 +1099,14 @@ dev = []
 build = []
 exact_normal = [
     "filament-checked",
+    "filament-contract-model",
     "filament-exact",
     "filament-semantic-value",
     "fsl-engine-kernel",
     "fsl-eval",
     "fsl-foundation",
     "fsl-package",
+    "fsl-replay-certificate-check",
     "fsl-replay-base",
     "fsl-route",
     "fsl-semantics",
@@ -1191,7 +1202,6 @@ exact_normal = [
     "num-traits",
     "serde",
     "serde_json",
-    "sha2",
     "thiserror",
 ]
 

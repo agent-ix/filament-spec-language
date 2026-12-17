@@ -3,7 +3,7 @@
 //! bounded. The exact state is already present in the original expansion.
 
 use super::{fingerprint, BoundedState, FingerprintOptions, ProductKey};
-use fsl_engine_kernel::model_check::spill::{Journal, Scratch, SeenSet, SpillStorageError};
+use fsl_replay_base::model_check::spill::{Journal, Scratch, SeenSet, SpillStorageError};
 use ix_trace_rs::implements;
 
 /// The original, in-memory identity supplied by the evaluator. Compare

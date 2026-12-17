@@ -18,10 +18,12 @@ use super::{
     BranchMerge, ChoiceBasis, DecisionOwner, GlobalStructure, MissingMember,
     ProjectionCounterexample, ProjectionDecision, WalkDisagreement,
 };
+use filament_semantic_value::value_path::{
+    ObservationIdentity, RuntimeValuePath, ValuePathSubject,
+};
 use fsl_replay_base::identity::TracePosition;
 use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
 use fsl_replay_base::shared_wire::node_id_text::node_text;
-use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathSubject};
 
 /// Copy caller-selected recording root components through the original native
 /// resource owner. This supplies representation ownership, never native facts.
@@ -36,9 +38,12 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
     original: &fsl_eval::simulation::model::ReferenceBudget,
     cancel: &filament_exact::Cancel,
     locus: filament_contract_model::NativeJoinLocus,
-) -> Result<AssessedRootDraft, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
-    use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
+) -> Result<
+    AssessedRootDraft,
+    fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+> {
     use filament_contract_model::NativeJoinChargeKind as K;
+    use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
     let charge = |kind, amount| {
         crate::protocol_analysis::admit_native_protocol_charge(
             system, original, cancel, kind, amount, locus,
@@ -211,9 +216,12 @@ impl AssessedRoot {
         original: &fsl_eval::simulation::model::ReferenceBudget,
         cancel: &filament_exact::Cancel,
         locus: filament_contract_model::NativeJoinLocus,
-    ) -> Result<SeparatingWitnessRecord, fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal> {
-        use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
+    ) -> Result<
+        SeparatingWitnessRecord,
+        fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal,
+    > {
         use filament_contract_model::NativeJoinChargeKind as K;
+        use fsl_replay_base::proof_result::native_prefix_refusal::NativeProtocolPrefixRefusal as P;
         use std::fmt::Write;
         let text =
             fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_node_text(system, original, cancel, deciding, locus)?;
@@ -258,7 +266,9 @@ impl AssessedRoot {
                 let mut text = String::new();
                 text.try_reserve_exact(digits).map_err(|_| {
                     P::Key(fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: digits },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: digits,
+                        },
                     ))
                 })?;
                 write!(&mut text, "{position}")
@@ -348,22 +358,40 @@ pub fn replay_projection_counterexample(
 }
 
 #[implements("FR-573-AC-2", "FR-573-AC-3", "FR-1051-AC-43")]
-pub(super) fn replay_projection_controlled(
+/// Replay a projection counterexample under the original merge budget and controls.
+pub fn replay_projection_controlled(
     structure: &GlobalStructure,
     counterexample: &ProjectionCounterexample,
     budget: super::RunBudget,
-    controls: super::project::ProjectionMergeControls<'_>,
-) -> Result<Result<(), WalkDisagreement>, fsl_replay_base::spine::protocol_structure::vocabulary::StructureError> {
+    controls: fsl_replay_base::protocol_analysis::structure::vocabulary::ProjectionMergeControls<
+        '_,
+    >,
+) -> Result<
+    Result<(), WalkDisagreement>,
+    fsl_replay_base::spine::protocol_structure::vocabulary::StructureError,
+> {
     let mut stop = None;
-    let result = replay_projection_inner(structure, counterexample, controls.max_depth, Some((budget, controls)), &mut stop);
-    match stop { Some(stop) => Err(stop), None => Ok(result) }
+    let result = replay_projection_inner(
+        structure,
+        counterexample,
+        controls.max_depth,
+        Some((budget, controls)),
+        &mut stop,
+    );
+    match stop {
+        Some(stop) => Err(stop),
+        None => Ok(result),
+    }
 }
 
 fn replay_projection_inner(
     structure: &GlobalStructure,
     counterexample: &ProjectionCounterexample,
     max_depth: u64,
-    controls: Option<(super::RunBudget, super::project::ProjectionMergeControls<'_>)>,
+    controls: Option<(
+        super::RunBudget,
+        fsl_replay_base::protocol_analysis::structure::vocabulary::ProjectionMergeControls<'_>,
+    )>,
     stop: &mut Option<fsl_replay_base::spine::protocol_structure::vocabulary::StructureError>,
 ) -> Result<(), WalkDisagreement> {
     let ce = counterexample;
@@ -417,8 +445,12 @@ fn replay_projection_inner(
                 .ok_or(WalkDisagreement::UnknownChoice)?;
             let merge = match controls {
                 Some((budget, controls)) => match structure.merge_with_cancel(
-                    &ce.role, choice_event, [&cases[0], &cases[1]], max_depth,
-                    controls.calls, controls.cancel,
+                    &ce.role,
+                    choice_event,
+                    [&cases[0], &cases[1]],
+                    max_depth,
+                    controls.calls,
+                    controls.cancel,
                 ) {
                     Ok(BranchMerge::Exhausted) => {
                         *stop = Some(fsl_replay_base::spine::protocol_structure::vocabulary::StructureError::Limit(super::RunLimit {
@@ -433,7 +465,13 @@ fn replay_projection_inner(
                     }
                     Ok(merge) => merge,
                 },
-                None => structure.merge(&ce.role, choice_event, [&cases[0], &cases[1]], max_depth, &mut unlimited),
+                None => structure.merge(
+                    &ce.role,
+                    choice_event,
+                    [&cases[0], &cases[1]],
+                    max_depth,
+                    &mut unlimited,
+                ),
             };
             match merge {
                 BranchMerge::Cut | BranchMerge::Exhausted => Err(WalkDisagreement::Cut),

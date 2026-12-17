@@ -16,6 +16,7 @@
 //! target of the clause's declared name, the clause node's obligation
 //! identity, this engine as backend and the canonical [`CLAUSE_TRANSCRIPT`].
 
+use crate::source_acquisition::acquire_clock_selections;
 use filament_checked::model::capability::Capability;
 use filament_checked::model::temporal::CheckedTemporalClauseNode;
 use filament_exact::Identifier;
@@ -33,23 +34,18 @@ use fsl_eval::simulation::protocol::ProtocolTransition;
 use fsl_eval::simulation::ExplorationLimits;
 use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, ObligationIdentity};
-use fsl_replay_engine::source_acquisition::acquire_clock_selections;
 use fsl_replay::{
-    replay_model_subject, replay_model_trace_with_temporal_selections,
-    CertificateRequest, EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget,
-    ModelTraceReplayResult, ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject,
-    QualifiedName, ReplayPackage, ReplayRefusal, ReplayRequestWire, ReplaySource,
-    ReplayTargetMembers, RequestTargetWire, StateEnvironment, TemporalCounterexample, Witness,
-    WitnessEnvelope, WitnessPacket,
+    replay_model_subject, replay_model_trace_with_temporal_selections, CertificateRequest,
+    EnvelopeSource, ModelCheckItem, ModelCheckLimits, ModelSubjectTarget, ModelTraceReplayResult,
+    ModelTraceSubject, PackageReadRefusal, ProtocolTraceSubject, QualifiedName, ReplayPackage,
+    ReplayRefusal, ReplayRequestWire, ReplaySource, ReplayTargetMembers, RequestTargetWire,
+    StateEnvironment, TemporalCounterexample, Witness, WitnessEnvelope, WitnessPacket,
 };
 use fsl_route::Mode;
 
 use ix_trace_rs::implements;
 
-use super::items::{
-    admission, settle_model_item, ModelItem, ProtocolItem, BROKEN,
-    CLAUSE_FAMILY,
-};
+use super::items::{admission, settle_model_item, ModelItem, ProtocolItem, BROKEN, CLAUSE_FAMILY};
 use super::request::ProtocolBinding;
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::analyze::derived_item::NoLetters;
@@ -451,7 +447,7 @@ impl<'a> ClauseSubject<'a> {
         trace_replay_data(
             fsl_replay::TraceReplayRoute::Source {
                 bytes: self.provision.wire_entries(),
-                dependencies: fsl_replay_engine::source_acquisition::dependency_wires(self.package),
+                dependencies: crate::source_acquisition::dependency_wires(self.package),
                 emission_selections: acquire_clock_selections(self.package, self.provision),
             },
             &self.binding,
@@ -733,7 +729,7 @@ pub(crate) fn source_replay_data<'a>(
     trace_replay_data(
         fsl_replay::TraceReplayRoute::Source {
             bytes: inputs.provision.wire_entries(),
-            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(inputs.package),
+            dependencies: crate::source_acquisition::dependency_wires(inputs.package),
             emission_selections: acquire_clock_selections(inputs.package, inputs.provision),
         },
         inputs.binding,
@@ -771,7 +767,7 @@ pub(super) fn replay_over(
         let (wire, target, envelope) = request_and_envelope_model_subject(
             WireParts {
                 package,
-                dependencies: fsl_replay_engine::source_acquisition::dependency_wires(inputs.package),
+                dependencies: crate::source_acquisition::dependency_wires(inputs.package),
                 binding: inputs.binding,
                 limits: inputs.limits,
                 byte_provision: inputs.provision.wire_entries(),
@@ -1018,7 +1014,7 @@ pub(super) fn replay_wire_over<T: Clone + fsl_eval::simulation::SubjectTransitio
     request_and_envelope(
         WireParts {
             package,
-            dependencies: fsl_replay_engine::source_acquisition::dependency_wires(inputs.package),
+            dependencies: crate::source_acquisition::dependency_wires(inputs.package),
             binding: inputs.binding,
             limits: inputs.limits,
             byte_provision: inputs.provision.wire_entries(),
@@ -1360,7 +1356,8 @@ impl<'a> PackageClauseSubject<'a> {
             package.temporal_run_clause_with_source(claim, positions)
         } else {
             package.temporal_clause_with_source(claim, positions)
-        }.map_err(ClauseItemRefusal::from)?;
+        }
+        .map_err(ClauseItemRefusal::from)?;
         let identity = fsl_replay::ClauseIdentity::of_admitted(package.package(), &source_clause)
             .map_err(|_| ClauseItemRefusal::UnknownClause)?;
         named(source_clause.name())?;

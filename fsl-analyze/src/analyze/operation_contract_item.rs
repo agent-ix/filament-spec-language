@@ -18,6 +18,7 @@ use fsl_route::request::ItemKind;
 use fsl_route::Mode;
 use ix_trace_rs::implements;
 
+use super::package_input::PackageSimulationInput;
 use super::{AnalyzeItem, AnalyzeRefusal, EngineReport, Refusal};
 use crate::claim_family::claim_family;
 use crate::contract_check::{
@@ -292,9 +293,7 @@ pub(crate) fn package_simulation_item<'a>(
 fn check_item(
     index: RequestIndex,
     request: ContractRequest<'_>,
-    simulation: Option<
-        &fsl_replay_engine::contract_execution::package_input::PackageSimulationInput<'_, '_>,
-    >,
+    simulation: Option<&PackageSimulationInput<'_, '_>>,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
@@ -337,9 +336,7 @@ pub(crate) fn read_item(
 fn complete_item(
     index: RequestIndex,
     request: ContractRequest<'_>,
-    simulation: Option<
-        &fsl_replay_engine::contract_execution::package_input::PackageSimulationInput<'_, '_>,
-    >,
+    simulation: Option<&PackageSimulationInput<'_, '_>>,
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
     received: Option<&fsl_replay::contract_check::ContractCounterexampleDocument>,
     backend: fsl_foundation::BackendId,
@@ -353,6 +350,22 @@ fn complete_item(
         .max_cases
         .unwrap_or(contract_check::manifest::DEFAULT_MAX_CASES);
     let subject = request.subject;
+    let simulation_data = match simulation {
+        Some(simulation) => {
+            let owner_matches = subject
+                .input
+                .package_owner()
+                .is_some_and(|owner| std::ptr::eq(owner, simulation.owner()));
+            if !owner_matches
+                || simulation.family() != request.claim.claim.node()
+                || simulation.ordinal() != request.claim.claim.origin().ordinal()
+            {
+                return Ok(contract_refused(index, backend, ContractRefusal::Admission));
+            }
+            Some(simulation.data())
+        }
+        None => None,
+    };
     use fsl_replay_base::certificate::subject::vocabulary::{
         CheckedSubject, SubjectBinding, SubjectPackage,
     };
@@ -399,11 +412,20 @@ fn complete_item(
         abstract_initial,
     };
     let completed = match received {
-        Some(received) => fsl_replay_engine::contract_execution::read_contract_record(
-            &replay, simulation, received, max_cases, cancel, output,
+        Some(received) => fsl_engine_arms::contract_check::read_contract_record(
+            &replay,
+            simulation_data,
+            received,
+            max_cases,
+            cancel,
+            output,
         ),
-        None => fsl_replay_engine::contract_execution::check_contract_record(
-            &replay, simulation, max_cases, cancel, output,
+        None => fsl_engine_arms::contract_check::check_contract_record(
+            &replay,
+            simulation_data,
+            max_cases,
+            cancel,
+            output,
         ),
     };
     let report = match completed {

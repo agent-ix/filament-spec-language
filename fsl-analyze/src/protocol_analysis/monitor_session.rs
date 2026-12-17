@@ -142,7 +142,7 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
             .take_native_completion()
             .expect("fixed native open captures its actual assessment");
         let terminal =
-            fsl_replay_settle::settle::protocol_analysis::settle_recording_native(completion, None)
+            fsl_replay::settle::protocol_analysis::settle_recording_native(completion, None)
                 .0
                 .expect("an admitted native prefix retains its nonproof terminal");
         Ok(Self {
@@ -174,11 +174,10 @@ impl<'s, 'a> ProtocolMonitor<'s, 'a> {
         };
         let events = self.session.step(record)?;
         if let Some(completion) = self.session.take_native_completion() {
-            self.terminal = fsl_replay_settle::settle::protocol_analysis::settle_recording_native(
-                completion, None,
-            )
-            .0
-            .expect("an admitted native prefix retains its nonproof terminal");
+            self.terminal =
+                fsl_replay::settle::protocol_analysis::settle_recording_native(completion, None)
+                    .0
+                    .expect("an admitted native prefix retains its nonproof terminal");
         }
         Ok(events
             .into_iter()

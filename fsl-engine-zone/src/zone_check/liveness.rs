@@ -805,7 +805,7 @@ impl Run<'_, '_, '_> {
                     .position(|held| held == transition)
                     .map(|index| Identity::new(u64::try_from(index).unwrap_or(u64::MAX)))
                     .ok_or_else(|| {
-                        fsl_engine_kernel::model_check::refusal::ModelCheckRefusal::Fault(
+                        fsl_replay_base::model_check::refusal::ModelCheckRefusal::Fault(
                             filament_semantic_value::catalog::InternalFault::new(
                                 "zone-check",
                                 "a-constrained-transition-is-numbered",

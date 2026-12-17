@@ -1236,8 +1236,6 @@ dependencies = [
  "fsl-replay-base",
  "fsl-replay-certificate-check",
  "fsl-replay-clause",
- "fsl-replay-engine",
- "fsl-replay-settle",
  "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
@@ -1424,6 +1422,7 @@ name = "fsl-engine-arms"
 version = "0.3.1"
 dependencies = [
  "filament-checked",
+ "filament-contract-model",
  "filament-exact",
  "filament-semantic-value",
  "fsl-engine-kernel",
@@ -1431,7 +1430,7 @@ dependencies = [
  "fsl-foundation",
  "fsl-package",
  "fsl-replay-base",
- "fsl-replay-engine",
+ "fsl-replay-certificate-check",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
@@ -1458,7 +1457,6 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-replay-base",
- "fsl-replay-engine",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
@@ -1489,7 +1487,6 @@ dependencies = [
  "fsl-package",
  "fsl-package-base",
  "fsl-replay-base",
- "fsl-replay-engine",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
@@ -1498,7 +1495,6 @@ dependencies = [
  "num-traits",
  "serde",
  "serde_json",
- "sha2",
  "thiserror",
 ]
 
@@ -1625,7 +1621,6 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package",
  "fsl-replay-base",
- "fsl-replay-engine",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
@@ -1872,7 +1867,6 @@ dependencies = [
  "fsl-package-base",
  "fsl-replay",
  "fsl-replay-clause",
- "fsl-replay-engine",
  "fsl-replay-spine",
  "fsl-semantics",
  "ix-trace-rs",
@@ -2115,6 +2109,7 @@ dependencies = [
  "jsonschema 0.17.1",
  "serde",
  "serde_json",
+ "sha2",
  "thiserror",
 ]
 
@@ -2138,7 +2133,6 @@ dependencies = [
  "fsl-model-intake",
  "fsl-package-base",
  "fsl-package-read",
- "fsl-package-write",
  "fsl-replay-base",
  "fsl-replay-spine",
  "fsl-route",
@@ -2212,7 +2206,6 @@ dependencies = [
  "fsl-replay-base",
  "fsl-replay-certificate-check",
  "fsl-replay-spine",
- "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
  "jsonschema 0.17.1",
@@ -2221,7 +2214,6 @@ dependencies = [
  "num-integer",
  "serde",
  "serde_json",
- "sha2",
  "thiserror",
 ]
 
@@ -2303,6 +2295,8 @@ dependencies = [
  "filament-exact",
  "filament-semantic-value",
  "fsl-cst",
+ "fsl-engine-arms",
+ "fsl-engine-protocol",
  "fsl-eval",
  "fsl-forms",
  "fsl-foundation",

@@ -1517,7 +1517,7 @@ fn present_raw_evidence<'de, D: serde::Deserializer<'de>>(
 fn present_recording_identity<'de, D: serde::Deserializer<'de>>(
     decoder: D,
 ) -> Result<Option<fsl_semantics::model::observation::DocumentRef>, D::Error> {
-    let selected = crate::document_selection::DocumentSelection::deserialize(decoder)?;
+    let selected = fsl_replay_base::document_selection::DocumentSelection::deserialize(decoder)?;
     if selected.authority.is_empty() || selected.identity.is_empty() {
         return Err(serde::de::Error::custom(
             "recording identity requires nonempty labels",

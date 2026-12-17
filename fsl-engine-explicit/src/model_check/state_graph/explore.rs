@@ -67,15 +67,15 @@ use super::{
     GraphStats, Halt, InstanceView, ParentLink, PredicateLabel, StateGraphNodeIndex,
 };
 use crate::model_check::check::{widen, EN1_STATE_OVERHEAD_BYTES};
-use crate::model_check::fingerprint::fingerprint;
 use crate::model_check::graph::{admit_candidate, drive_fifo, CandidateAdmission};
 use crate::model_check::initial::{admit_initial, Refused};
 use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
-use crate::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 use crate::model_check::FingerprintOptions;
 use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::Setting;
+use fsl_replay_base::model_check::fingerprint::fingerprint;
+use fsl_replay_base::model_check::spill::{Frontier, Scratch, SeenSet, SpillStorageError};
 
 /// Lookup-only access to the seen set for the POR C3 freshness preflight.
 /// This interface deliberately has no insertion operation.

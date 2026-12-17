@@ -2306,8 +2306,8 @@ fn lost_update_protocol_counterexample_replays() {
 )]
 fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
     use fsl_analyze::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
-    use fsl_engine_kernel::model_check::spill::{inject_failure_once, Resident};
     use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+    use fsl_replay_base::model_check::spill::{inject_failure_once, Resident};
     let world = World::with_internals(
         Variant {
             peek: false,
@@ -2405,10 +2405,8 @@ fn protocol_closure_shares_the_product_ledger_and_replays_the_same_failure() {
     // the abstract closure or product can contribute fingerprint inputs.
     inject_failure_once("seen-set", "write");
     let (result, inputs) = run(Some(selected), Some(minimum));
-    assert!(
-        matches!(result, Err(ModelCheckRefusal::SpillStorage(error))
-            if error.store == "seen-set" && error.operation == "write")
-    );
+    assert!(matches!(result, Err(ModelCheckRefusal::SpillStorage(error))
+            if error.store == "seen-set" && error.operation == "write"));
     assert_eq!(inputs, Some(0));
 }
 
