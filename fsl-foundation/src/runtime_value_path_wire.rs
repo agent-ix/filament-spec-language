@@ -763,6 +763,7 @@ impl RuntimeValuePathWire {
             .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
         before(Request::Reserve { bytes: bound }).map_err(ValueFundingError::Policy)?;
         before(Request::InitializePayload {
+            retention: filament_exact::ValueRetention::Kept,
             initialized_bytes: bound,
         })
         .map_err(ValueFundingError::Policy)?;
@@ -773,6 +774,7 @@ impl RuntimeValuePathWire {
         .map_err(ValueFundingError::Policy)?;
         before(Request::Reserve { bytes: keys }).map_err(ValueFundingError::Policy)?;
         before(Request::InitializePayload {
+            retention: filament_exact::ValueRetention::Kept,
             initialized_bytes: keys,
         })
         .map_err(ValueFundingError::Policy)?;

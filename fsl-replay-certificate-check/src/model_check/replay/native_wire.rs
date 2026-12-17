@@ -1748,7 +1748,7 @@ fn verify_native_protocol_owner<M: MemoryModel>(
 /// Callers retain responsibility for using actual plain derived output owners.
 /// Numeric values use the original writer's exact integral magnitude bound
 /// through 2^53 inclusive; other numeric representations are unavailable here.
-#[implements("FR-895-AC-56", "FR-895-AC-57")]
+#[implements("FR-226-AC-13", "FR-895-AC-56", "FR-895-AC-57")]
 pub fn project_native_protocol_output<
     M: MemoryModel,
     T: filament_canonical::FixedShape + ?Sized,
@@ -2235,10 +2235,17 @@ fn recording_protocol_witness_wire<M: MemoryModel, W>(
             filament_contract_model::NativeJoinChargeKind::Work,
             u128::from(units),
         ),
-        filament_exact::ValueFundingRequest::Reserve { bytes }
-        | filament_exact::ValueFundingRequest::InitializePayload {
+        filament_exact::ValueFundingRequest::Reserve { bytes } => scope.admit(bytes),
+        filament_exact::ValueFundingRequest::InitializePayload {
+            retention,
             initialized_bytes: bytes,
-        } => scope.admit(bytes),
+        } => match retention {
+            filament_exact::ValueRetention::Temporary => scope.work(
+                u64::try_from(bytes)
+                    .map_err(|_| P::Fault("recording witness path work bound overflowed"))?,
+            ),
+            filament_exact::ValueRetention::Kept => scope.admit(bytes),
+        },
         filament_exact::ValueFundingRequest::InitializeInteger {
             initialized_limbs32,
             ..

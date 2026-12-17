@@ -254,7 +254,7 @@ impl ModelSystem<'_> {
             .any(|selected| selected.needs_snapshot_shape() && selected.field.field() == &field.key)
     }
 
-    #[implements("FR-230-AC-67", "FSpec-FR-181-AC-25")]
+    #[implements("FR-226-AC-13", "FR-230-AC-67", "FSpec-FR-181-AC-25")]
     pub(super) fn carry_clock_size_shapes(
         &self,
         field: &super::StateField,
@@ -332,9 +332,16 @@ impl ModelSystem<'_> {
                     match request {
                         ValueFundingRequest::Work { units } => policy.work(units),
                         ValueFundingRequest::Reserve { bytes } => policy.admit(bytes),
-                        ValueFundingRequest::InitializePayload { initialized_bytes } => {
-                            policy.admit(initialized_bytes)
-                        }
+                        ValueFundingRequest::InitializePayload {
+                            retention,
+                            initialized_bytes,
+                        } => match retention {
+                            filament_exact::ValueRetention::Temporary => policy
+                                .work(u64::try_from(initialized_bytes).map_err(|_| {
+                                    policy.fail(super::ModelKeyError::SizeOverflow)
+                                })?),
+                            filament_exact::ValueRetention::Kept => policy.admit(initialized_bytes),
+                        },
                         ValueFundingRequest::InitializeInteger {
                             previous_limbs32,
                             initialized_limbs32,

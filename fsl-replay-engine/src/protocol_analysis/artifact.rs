@@ -29,7 +29,7 @@ use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath,
 /// # Errors
 ///
 /// Returns the original resource refusal or a failure to allocate the copy.
-#[implements("FR-896-AC-12", "FR-895-AC-58")]
+#[implements("FR-226-AC-13", "FR-896-AC-12", "FR-895-AC-58")]
 pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>(
     draft: &AssessedRootDraft,
     system: &fsl_eval::simulation::protocol::ProtocolSystem<'_, M>,
@@ -83,8 +83,16 @@ pub fn copy_assessed_root_funded<M: fsl_eval::simulation::protocol::MemoryModel>
                             charge(K::Storage, bytes as u128)
                         }
                         filament_exact::ValueFundingRequest::InitializePayload {
+                            retention,
                             initialized_bytes,
-                        } => charge(K::Storage, initialized_bytes as u128),
+                        } => match retention {
+                            filament_exact::ValueRetention::Temporary => {
+                                charge(K::Work, initialized_bytes as u128)
+                            }
+                            filament_exact::ValueRetention::Kept => {
+                                charge(K::Storage, initialized_bytes as u128)
+                            }
+                        },
                         // ObjectReference copies identifiers and structural-key handles;
                         // its original Exact owner never copies a numeric value buffer.
                         filament_exact::ValueFundingRequest::InitializeInteger { .. } => Err(

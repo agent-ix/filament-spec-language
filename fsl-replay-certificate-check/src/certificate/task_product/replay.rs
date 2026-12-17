@@ -204,7 +204,7 @@ fn timed_release_model<'a>(
 #[allow(private_bounds)]
 #[implements("FR-1051-AC-4", "FR-237-AC-11", "FR-237-AC-12", "FR-940-AC-76")]
 #[implements("FR-237-AC-16", "FR-249-AC-18")]
-#[implements("FR-128-AC-11")]
+#[implements("FR-128-AC-11", "FR-226-AC-13")]
 pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     subject: &CheckedSubject<'_>,
     claim: &OccurrenceKey,
@@ -234,9 +234,16 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
             use filament_exact::ValueFundingRequest;
             match request {
                 ValueFundingRequest::Work { units } => scope.work(units),
-                ValueFundingRequest::InitializePayload { initialized_bytes } => {
-                    scope.retain(initialized_bytes)
-                }
+                ValueFundingRequest::InitializePayload {
+                    retention,
+                    initialized_bytes,
+                } => match retention {
+                    filament_exact::ValueRetention::Temporary => scope.work(
+                        u64::try_from(initialized_bytes)
+                            .map_err(|_| crate::TaskReplayResourceRefusal::SizeOverflow)?,
+                    ),
+                    filament_exact::ValueRetention::Kept => scope.retain(initialized_bytes),
+                },
                 ValueFundingRequest::Reserve { .. } => scope.poll(),
                 ValueFundingRequest::InitializeInteger {
                     previous_limbs32,

@@ -216,7 +216,7 @@ impl<'a> InputPreparation<'a> {
     }
 
     /// Run an Exact value owner against this same native loan and first stop.
-    #[implements("FR-752-AC-26", "FR-753-AC-11")]
+    #[implements("FR-226-AC-13", "FR-752-AC-26", "FR-753-AC-11")]
     pub(crate) fn value_with_funding<T>(
         &mut self,
         run: impl FnOnce(
@@ -232,9 +232,19 @@ impl<'a> InputPreparation<'a> {
         let result = run(&mut |event| {
             match event {
                 Request::Work { units } => self.work(u128::from(units))?,
-                Request::InitializePayload { initialized_bytes } => {
-                    self.storage(initialized_bytes as u128, initialized_bytes as u128)?;
-                }
+                Request::InitializePayload {
+                    retention,
+                    initialized_bytes,
+                } => match retention {
+                    filament_exact::ValueRetention::Temporary => {
+                        self.work(
+                            u128::try_from(initialized_bytes).map_err(|_| Codec::SizeOverflow)?,
+                        )?;
+                    }
+                    filament_exact::ValueRetention::Kept => {
+                        self.storage(initialized_bytes as u128, initialized_bytes as u128)?;
+                    }
+                },
                 Request::Reserve { bytes } => {
                     self.charge(CheckedTraversalCharge::AllocationReservation {
                         bytes,

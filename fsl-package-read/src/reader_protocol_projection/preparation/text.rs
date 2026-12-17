@@ -6,7 +6,7 @@ use ix_trace_rs::implements;
 use crate::wire_id::WireGraphPreparationError;
 use filament_exact::{
     admit_text_reserved, Meter, Reservation, ReservationDenied, Text, TextPayload,
-    TextPayloadError, TextReservationError, TextType,
+    TextPayloadError, TextReservationError, TextType, ValueRetention,
 };
 
 use super::caller::{AdmissionStopped, ReaderProvision};
@@ -43,8 +43,15 @@ impl Reservation for Storage<'_> {
     }
 
     #[implements("FR-226-AC-13")]
-    fn initialize_payload(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        self.0.storage(bytes).map_err(|_| ReservationDenied)
+    fn initialize_payload(
+        &mut self,
+        retention: ValueRetention,
+        bytes: usize,
+    ) -> Result<(), ReservationDenied> {
+        match retention {
+            ValueRetention::Temporary => self.0.work(bytes).map_err(|_| ReservationDenied),
+            ValueRetention::Kept => self.0.storage(bytes).map_err(|_| ReservationDenied),
+        }
     }
 }
 

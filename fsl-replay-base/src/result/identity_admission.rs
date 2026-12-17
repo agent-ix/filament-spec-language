@@ -105,11 +105,20 @@ impl filament_exact::Reservation for IdentityAdmission<'_> {
         self.remember(result)
             .map_err(|()| filament_exact::ReservationDenied)
     }
+    #[implements("FR-226-AC-13")]
     fn initialize_payload(
         &mut self,
+        retention: filament_exact::ValueRetention,
         bytes: usize,
     ) -> Result<(), filament_exact::ReservationDenied> {
-        filament_exact::Reservation::reserve(self, bytes)
+        let result = self.owner.admit_value_funding(
+            filament_exact::ValueFundingRequest::InitializePayload {
+                retention,
+                initialized_bytes: bytes,
+            },
+        );
+        self.remember(result)
+            .map_err(|()| filament_exact::ReservationDenied)
     }
 }
 impl IntegerDecimalBudget for IdentityAdmission<'_> {

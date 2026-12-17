@@ -2457,26 +2457,48 @@ fn add_cell_integer(
     Ok(Some(exact))
 }
 
+#[implements("FR-226-AC-13")]
 fn tighter_integer(
     left: &Cell<Integer>,
     right: &Cell<Integer>,
     budget: &mut dyn fsl_eval::simulation::model::ModelKeyBudget,
 ) -> Result<bool, fsl_eval::simulation::model::ModelKeyError> {
-    use fsl_eval::simulation::model::ModelKeyError;
     use filament_exact::{IdentityCopyError, ValueFundingRequest};
+    use fsl_eval::simulation::model::ModelKeyError;
     let (Some(left), Some(right)) = (left, right) else {
         budget.work(1)?;
         return Ok(left.is_some());
     };
-    let order = left.compare_with_funding(right, &mut |event| match event {
-        ValueFundingRequest::Work { units } => budget.work(units).map_err(ModelKeyError::from),
-        ValueFundingRequest::Reserve { bytes } => budget.reserve(bytes).map_err(ModelKeyError::from),
-        ValueFundingRequest::InitializeInteger { .. } | ValueFundingRequest::InitializePayload { .. } => Ok(()),
-    }).map_err(|original| match original {
-        IdentityCopyError::Policy(error) => error,
-        IdentityCopyError::Capacity { .. } => ModelKeyError::SizeOverflow,
-        IdentityCopyError::Allocation { requested } =>
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }),
-    })?;
+    let order = left
+        .compare_with_funding(right, &mut |event| match event {
+            ValueFundingRequest::Work { units } => budget.work(units).map_err(ModelKeyError::from),
+            ValueFundingRequest::Reserve { bytes } => {
+                budget.reserve(bytes).map_err(ModelKeyError::from)
+            }
+            ValueFundingRequest::InitializePayload {
+                retention,
+                initialized_bytes,
+            } => match retention {
+                filament_exact::ValueRetention::Temporary => budget
+                    .work(
+                        u64::try_from(initialized_bytes)
+                            .map_err(|_| ModelKeyError::SizeOverflow)?,
+                    )
+                    .map_err(ModelKeyError::from),
+                filament_exact::ValueRetention::Kept => budget
+                    .reserve(initialized_bytes)
+                    .map_err(ModelKeyError::from),
+            },
+            ValueFundingRequest::InitializeInteger { .. } => Ok(()),
+        })
+        .map_err(|original| match original {
+            IdentityCopyError::Policy(error) => error,
+            IdentityCopyError::Capacity { .. } => ModelKeyError::SizeOverflow,
+            IdentityCopyError::Allocation { requested } => {
+                ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                    requested,
+                })
+            }
+        })?;
     Ok(order.is_lt())
 }

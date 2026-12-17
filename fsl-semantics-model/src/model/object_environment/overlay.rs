@@ -1131,6 +1131,14 @@ mod tests {
                 match request {
                     filament_exact::ValueFundingRequest::Work { units } => work += units,
                     filament_exact::ValueFundingRequest::InitializePayload {
+                        retention: filament_exact::ValueRetention::Temporary,
+                        initialized_bytes,
+                    } => {
+                        work += u64::try_from(initialized_bytes)
+                            .expect("fixture temporary text work fits its counter")
+                    }
+                    filament_exact::ValueFundingRequest::InitializePayload {
+                        retention: filament_exact::ValueRetention::Kept,
                         initialized_bytes,
                     } => logical += initialized_bytes,
                     filament_exact::ValueFundingRequest::Reserve { .. } => {}

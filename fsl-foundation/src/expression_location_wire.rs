@@ -183,6 +183,7 @@ impl ExpressionLocationWire {
             .ok_or(ValueWireError::PathAdmissionSizeOverflow)?;
         before(Request::Reserve { bytes }).map_err(ValueFundingError::Policy)?;
         before(Request::InitializePayload {
+            retention: filament_exact::ValueRetention::Kept,
             initialized_bytes: bytes,
         })
         .map_err(ValueFundingError::Policy)?;

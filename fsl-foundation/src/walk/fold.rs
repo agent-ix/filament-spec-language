@@ -116,6 +116,7 @@ impl<N> Kids<'_, '_, N> {
         if let Some(before) = self.before {
             before(ValueFundingRequest::Work { units: 1 })?;
             before(ValueFundingRequest::InitializePayload {
+                retention: filament_exact::ValueRetention::Kept,
                 initialized_bytes: core::mem::size_of::<Slot<N>>(),
             })?;
         }
@@ -373,6 +374,7 @@ fn push_ready<T>(
         })?;
         if core::mem::size_of::<T>() != 0 {
             before(ValueFundingRequest::InitializePayload {
+                retention: filament_exact::ValueRetention::Kept,
                 initialized_bytes: core::mem::size_of::<T>(),
             })
             .map_err(ValueFundingError::Policy)?;

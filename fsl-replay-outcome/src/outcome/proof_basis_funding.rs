@@ -6,6 +6,7 @@
 //! diagnostic and is not a resource-funding criterion.
 
 use fsl_replay_base::result::CauseCodecError;
+use ix_trace_rs::implements;
 use fsl_replay_base::proof_result::solver_basis::SolverMethod;
 use super::*;
 use fsl_replay_base::model_check::outcome::AppliedReduction;
@@ -54,9 +55,11 @@ fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), CauseCodecError
         .map_err(CauseCodecError::OutputAdmission)
 }
 
+#[implements("FR-226-AC-13")]
 fn storage(owner: &mut OutputAdmission, bytes: usize) -> Result<(), CauseCodecError> {
     owner
         .admit_value_funding(ValueFundingRequest::InitializePayload {
+            retention: filament_exact::ValueRetention::Kept,
             initialized_bytes: bytes,
         })
         .map_err(CauseCodecError::OutputAdmission)?;
