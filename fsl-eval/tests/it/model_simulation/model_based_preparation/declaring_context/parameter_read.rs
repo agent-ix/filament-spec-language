@@ -36,6 +36,94 @@ fn read_parameters(
     Ok(())
 }
 
+fn callable_world_with_large_unrelated_owner() -> World {
+    let mut clauses = String::new();
+    for ordinal in 0..1024 {
+        clauses.push_str(&format!(
+            "function unrelated_{ordinal} using v(x: Int[{ordinal}, {ordinal}]): Boolean pure {{ true }}\n"
+        ));
+    }
+    clauses.push_str(
+        "temporal Prepared using ep over (c: M::Counter) clock \"model-steps\" \
+         on origin { always[0,3] holds(c.value >= 0) }",
+    );
+    build_world_document_with_header(
+        counters_document(
+            vec![operation("observe", &[], None, frame(&[], false, false))],
+            false,
+        ),
+        &clauses,
+        "profile ep = \"filament.temporal.event-position.false-extension/v1\";\n",
+        false,
+        false,
+    )
+    .expect("the large unrelated callable owner checks")
+}
+
+#[test]
+fn native_zero_parameter_read_skips_large_unrelated_projection_owner() {
+    let world = callable_world_with_large_unrelated_owner();
+    let original_work = fsl_package::V2ReadLimits::fixture().work;
+    with_input(&world, original_work, &Cancel::new(), |input, original| {
+        let package = input.package();
+        let projection_count = package.exact_type_projections().len();
+        let graph_nodes = package.package().resolved_graph().nodes.len();
+        assert!(
+            projection_count >= 1024,
+            "owner has {projection_count} projections"
+        );
+        assert!(
+            graph_nodes == projection_count,
+            "fixture projects every graph node exactly once: rows={projection_count}, nodes={graph_nodes}"
+        );
+        let function = package
+            .value_function("Noop")
+            .expect("the source retains its zero-parameter callable");
+        let key = input
+            .prepare_node_key(package, &function.node)
+            .expect("the original caller funds the callable key");
+        let declaration = OccurrenceKey::new(
+            key,
+            Origin::new(
+                Role::new(function.declaration.role.as_wire()),
+                function.declaration.ordinal,
+            ),
+        );
+        let owner = input
+            .value_world_for(package)
+            .expect("the original owner retains its world");
+        let cancel = Cancel::new();
+        let mut budget = original.lock().unwrap();
+        let before = budget.consumed().work;
+        let mut preparation = fsl_package::input_preparation::InputPreparation::new(
+            Some(&mut budget),
+            &cancel,
+            NativeJoinLocus {
+                source: NativeJoinLocusSource::Package,
+                form: "zero-parameter-large-projection-owner",
+            },
+        );
+        let parameters = package
+            .value_function_parameters_in_world(&function, &declaration, &owner, &mut preparation)
+            .expect("native zero-parameter read does not resolve unrelated projections");
+        assert!(parameters.expect("the callable is admitted").is_empty());
+        let spent = budget.consumed().work - before;
+        // The old eager setup repeated one native graph-key lookup for each
+        // projection. Here every graph node has one projection row, so that
+        // added pass has the same cardinality as the existing admitted-key
+        // intake. Keep the measured zero-parameter path below 95% of that
+        // projection-by-graph candidate product.
+        let candidate_pairs =
+            u128::try_from(projection_count).unwrap() * u128::try_from(graph_nodes).unwrap();
+        assert!(
+            u128::from(spent) * 100 < candidate_pairs * 95,
+            "zero-parameter native read avoids the eager projection-by-graph scan: \
+             work={spent}, rows={projection_count}, graph_nodes={graph_nodes}, \
+             projection_graph_pairs={candidate_pairs}"
+        );
+    });
+}
+
 #[trace("FR-753-AC-11", "FR-752-AC-26")]
 #[test]
 fn the_last_parameter_read_charge_retains_its_original_denial_after_world_acquisition() {

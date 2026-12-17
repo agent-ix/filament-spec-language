@@ -71,17 +71,17 @@ impl BarePackage<'_> {
         identities: &'a SelectedExactIdentities,
         source_objects: &'a BTreeMap<CheckedNodeId, EffectiveId>,
     ) -> TypeReader<'a> {
-        TypeReader {
-            admitted: self.package(),
+        TypeReader::new(
+            self.package(),
             identities,
-            nodes: None,
-            graph: prepared.graph,
-            projections: self.exact_type_projections(),
-            source_object_ids: Some(source_objects),
-            process_model: Some((prepared.model, prepared.native)),
-            preparation: None,
-            native_preparation: Some(prepared.native),
-        }
+            None,
+            prepared.graph,
+            self.exact_type_projections(),
+            Some(source_objects),
+            Some((prepared.model, prepared.native)),
+            None,
+            Some(prepared.native),
+        )
     }
 
     #[implements("FR-1039-AC-19", "FR-940-AC-77")]
