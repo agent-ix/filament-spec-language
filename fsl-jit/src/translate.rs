@@ -1173,7 +1173,7 @@ impl<'a, 'm> Compiler<'a, 'm> {
             if !emitter.terminated {
                 if recursive {
                     let return_function =
-                        return_function.ok_or_else(|| fault("jit-recursive-function-return-present"))?;
+                        return_function.ok_or_else(|| fault("jit-return-function-present"))?;
                     let return_data =
                         return_data.ok_or_else(|| fault("jit-return-data-present"))?;
                     let zero = emitter.builder.ins().iconst(pointer, 0);
@@ -1458,7 +1458,7 @@ impl Emitter<'_, '_, '_> {
         let pointer = self.module.target_config().pointer_type();
         let return_function = self
             .return_function
-            .ok_or_else(|| fault("jit-recursive-left-chain-return-present"))?;
+            .ok_or_else(|| fault("jit-return-function-present"))?;
         let return_data = self
             .return_data
             .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -1674,7 +1674,7 @@ impl Emitter<'_, '_, '_> {
             }
             let return_function = emitter
                 .return_function
-                .ok_or_else(|| fault("jit-evaluation-continuation-return-function-present"))?;
+                .ok_or_else(|| fault("jit-return-function-present"))?;
             let return_data = emitter
                 .return_data
                 .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -2247,21 +2247,12 @@ impl Emitter<'_, '_, '_> {
         let pointer = self.module.target_config().pointer_type();
         let zero = self.builder.ins().iconst(types::I64, 0);
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
-        let parent_function = match (self.return_function, self.identity_continuation) {
-            (Some(function), _) => function,
-            (None, Some(identity)) => {
-                let identity = self
-                    .module
-                    .declare_func_in_func(identity, self.builder.func);
-                self.builder.ins().func_addr(pointer, identity)
-            }
-            (None, None) => {
-                return Err(fault("jit-identity-continuation-present").into());
-            }
-        };
+        let parent_function = self
+            .return_function
+            .ok_or_else(|| fault("jit-return-function-present"))?;
         let parent_data = self
             .return_data
-            .unwrap_or_else(|| self.builder.ins().iconst(pointer, 0));
+            .ok_or_else(|| fault("jit-return-data-present"))?;
         let parent_function_bits = if pointer == types::I64 {
             parent_function
         } else {
@@ -2445,12 +2436,17 @@ impl Emitter<'_, '_, '_> {
         let pointer = self.module.target_config().pointer_type();
         let zero = self.builder.ins().iconst(types::I64, 0);
         let continuation = self.shim_call(node, OpKind::ContinuationStart, zero, zero);
-        let parent_function = self
-            .return_function
-            .ok_or_else(|| fault("jit-suspended-call-parent-return-present"))?;
+        let parent_function = match (self.return_function, self.identity_continuation) {
+            (Some(function), _) => function,
+            (None, Some(identity)) => {
+                let identity = self.module.declare_func_in_func(identity, self.builder.func);
+                self.builder.ins().func_addr(pointer, identity)
+            }
+            (None, None) => return Err(fault("jit-identity-continuation-present").into()),
+        };
         let parent_data = self
             .return_data
-            .ok_or_else(|| fault("jit-return-data-present"))?;
+            .unwrap_or_else(|| self.builder.ins().iconst(pointer, 0));
         let parent_function_bits = if pointer == types::I64 {
             parent_function
         } else {
@@ -2730,7 +2726,7 @@ impl Emitter<'_, '_, '_> {
         }
         let parent_function = self
             .return_function
-            .ok_or_else(|| fault("jit-recursive-pair-return-present"))?;
+            .ok_or_else(|| fault("jit-return-function-present"))?;
         let parent_data = self
             .return_data
             .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -3205,7 +3201,7 @@ impl Emitter<'_, '_, '_> {
         let _ = self.shim_call(call_node, OpKind::FrameEnter, record, zero);
         let return_function = self
             .return_function
-            .ok_or_else(|| fault("jit-recursive-arithmetic-return-present"))?;
+            .ok_or_else(|| fault("jit-return-function-present"))?;
         let return_data = self
             .return_data
             .ok_or_else(|| fault("jit-return-data-present"))?;
@@ -4945,7 +4941,7 @@ impl Emitter<'_, '_, '_> {
                     }
                     let (return_function, return_data) = (self.return_function, self.return_data);
                     let return_function =
-                        return_function.ok_or_else(|| fault("jit-same-group-tail-return-present"))?;
+                        return_function.ok_or_else(|| fault("jit-return-function-present"))?;
                     let return_data =
                         return_data.ok_or_else(|| fault("jit-return-data-present"))?;
                     if same_group_tail {
