@@ -4,10 +4,22 @@
 //! structure and answering questions of it stay in the parent module.
 
 use filament_contract_model::CheckedNodeId;
+use filament_exact::Cancel;
 use fsl_package_read::protocol_view::PortRef;
 
 use crate::proof_result::protocol_evidence::Action;
 use crate::protocol_analysis::artifact::vocabulary::{JoinPolicy, OutstandingPolicy};
+
+/// The remaining controls for one native branch merge shared by production
+/// and replay of the resulting projection counterexample.
+pub struct ProjectionMergeControls<'a> {
+    /// Maximum native merge depth.
+    pub max_depth: u64,
+    /// Accumulated merge calls, updated by the native merge.
+    pub calls: &'a mut u64,
+    /// Original cancellation handle.
+    pub cancel: &'a Cancel,
+}
 
 /// The run limits a structure build counts against (PA-14). They are outside
 /// every key: a run one of them stops settles `failed`.

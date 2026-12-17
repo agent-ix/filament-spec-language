@@ -4,6 +4,8 @@
 //! so they sit below every engine.
 
 use super::spill::SpillStorageError;
+use crate::model_check::item::ItemRefusal;
+use crate::proof_result::SymmetryRefusal;
 use filament_checked::model::hyper::HyperForm;
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::fairness::PropertyForm;
@@ -12,8 +14,6 @@ use fsl_eval::simulation::model::{ClauseOutcome, ModelKeyError};
 use fsl_eval::simulation::protocol::{ProtocolFairnessError, ProtocolRefusal, UnboundCapacity};
 use fsl_eval::simulation::{ExpansionStop, RequiresBound};
 use fsl_foundation::diagnostic::EncodingRefusal;
-use fsl_replay_base::model_check::item::ItemRefusal;
-use fsl_replay_base::proof_result::SymmetryRefusal;
 use fsl_semantics::family::ClassifyFailure;
 use fsl_semantics::model::observation::AdmissionFailure;
 
@@ -130,7 +130,7 @@ pub enum ModelCheckRefusal {
     Protocol(ProtocolRefusal),
     /// The refinement's authenticated abstract owner did not open.
     #[error("the refinement subject did not admit: {0:?}")]
-    RefinementSubject(Box<fsl_replay_base::refinement::vocabulary::ProtocolSystemsRefusal>),
+    RefinementSubject(Box<crate::refinement::vocabulary::ProtocolSystemsRefusal>),
     /// The race-freedom item (FR-224) over a model subject, which has no
     /// memory model and so no data race.
     #[error("the race-freedom item is decided over a protocol subject only")]
@@ -181,7 +181,7 @@ pub enum ModelCheckRefusal {
     #[error("graph stop retention refused: {failure:?}")]
     GraphStopRetention {
         /// The original stop, with its untouched native cause and limit.
-        original: Box<fsl_replay_base::proof_result::state_graph_record::RunEnd>,
+        original: Box<crate::proof_result::state_graph_record::RunEnd>,
         /// The actual originating request admission refusal.
         failure: fsl_foundation::budget::OutputAdmissionFailure,
     },
@@ -245,14 +245,15 @@ impl From<ProtocolFairnessError> for ModelCheckRefusal {
                 LivenessRefusal::UnknownOperation { name }.into()
             }
             ProtocolFairnessError::UnknownProtocolTarget { .. } => {
-                fault("s3-protocol-fairness-target-remains-resolved")
+                ModelCheckRefusal::Fault(InternalFault::new(
+                    "model-check",
+                    "s3-protocol-fairness-target-remains-resolved",
+                ))
             }
-            ProtocolFairnessError::Encoding(_) => fault("a-fairness-member-encodes"),
+            ProtocolFairnessError::Encoding(_) => ModelCheckRefusal::Fault(InternalFault::new(
+                "model-check",
+                "a-fairness-member-encodes",
+            )),
         }
     }
-}
-
-/// A broken invariant of EN-1 or of the kernel code it shares.
-pub fn fault(invariant: &'static str) -> ModelCheckRefusal {
-    ModelCheckRefusal::Fault(InternalFault::new("model-check", invariant))
 }
