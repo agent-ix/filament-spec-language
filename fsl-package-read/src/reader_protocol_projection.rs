@@ -1512,7 +1512,7 @@ fn fingerprint_projection_lookup<'a, E>(
     identity: &CheckedNodeId,
     mut admit_fingerprint_read: impl FnMut() -> Result<(), E>,
     mut key_equal: impl FnMut(&NodeKey, &NodeKey) -> Result<bool, E>,
-    compare_identity: impl FnMut(&CheckedNodeId, &CheckedNodeId) -> Result<std::cmp::Ordering, E>,
+    mut compare_identity: impl FnMut(&CheckedNodeId, &CheckedNodeId) -> Result<std::cmp::Ordering, E>,
 ) -> Result<
     Option<
         &'a Result<
@@ -1614,7 +1614,7 @@ fn prepare_projection_rows_native<'a>(
                 .expect("native size overflow retains its stop")
         })?;
     admitted(native.storage(1, bytes), native)?;
-    let mut rows = Vec::new();
+    let mut rows: Vec<ProjectionRow<'a>> = Vec::new();
     admitted(native.allocation(rows.try_reserve_exact(count)), native)?;
     admitted(native.work(count), native)?;
     for (id, projection) in projections.iter() {
