@@ -182,7 +182,9 @@ pub(crate) fn population_node_key_equal(
         right,
         |units| caller.work(units),
         |bytes| caller.storage(bytes),
+        |bytes| caller.permit_allocation(bytes),
         |result| caller.allocation(result),
+        || caller.overflow(),
     )
 }
 
@@ -197,7 +199,12 @@ pub(crate) fn population_node_key_equal_native(
         right,
         |units| native.work(units),
         |bytes| native.storage(1, bytes),
+        |bytes| native.permit(bytes),
         |result| native.allocation(result),
+        || {
+            native.overflow();
+            crate::reader_protocol_projection::TypeError::Preparation
+        },
     )
 }
 
@@ -207,7 +214,9 @@ fn population_node_key_equal_with<E>(
     right: &NodeKey,
     mut work: impl FnMut(usize) -> Result<(), E>,
     mut storage: impl FnMut(usize) -> Result<(), E>,
+    mut permit: impl FnMut(usize) -> Result<(), E>,
     mut allocation: impl FnMut(Result<(), std::collections::TryReserveError>) -> Result<(), E>,
+    mut overflow: impl FnMut() -> E,
 ) -> Result<bool, E> {
     use filament_exact::PathSegmentView;
     let left_view = left.view();
@@ -232,7 +241,17 @@ fn population_node_key_equal_with<E>(
                 work(1)?;
                 storage(std::mem::size_of::<PopulationKeyFrame<'_>>())?;
                 if parents.len() == parents.capacity() {
-                    allocation(parents.try_reserve(1))?;
+                    let additional = parents.len().max(1);
+                    let bytes = parents
+                        .len()
+                        .checked_add(additional)
+                        .and_then(|length| {
+                            length.checked_mul(std::mem::size_of::<PopulationKeyFrame<'_>>())
+                        })
+                        .ok_or_else(&mut overflow)?;
+                    work(parents.len())?;
+                    permit(bytes)?;
+                    allocation(parents.try_reserve_exact(additional))?;
                 }
                 parents.push(PopulationKeyFrame {
                     left: left_path,
@@ -524,11 +543,14 @@ impl<'p> BarePackage<'p> {
         let Ok(populations) = self.populations.as_ref() else {
             return Ok(PopulationLookup { rows });
         };
+        crate::reader_protocol_projection::native_index::reserve_native_rows(
+            &mut rows,
+            populations.len(),
+            native,
+        )?;
         for (key, (declaration, members)) in populations {
             native.work(std::mem::size_of::<u64>())?;
             let fingerprint = population_key_fingerprint(key);
-            native.storage(1, std::mem::size_of::<PopulationLookupRow<'_>>())?;
-            native.allocation(rows.try_reserve(1))?;
             let mut low = 0;
             let mut high = rows.len();
             while low < high {

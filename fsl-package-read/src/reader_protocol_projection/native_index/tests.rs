@@ -193,3 +193,40 @@ fn native_lookup_miss_keeps_original_exact_boundary_and_observing_stop() {
     );
     assert!(original.consumed().work >= 7 && original.consumed().work < required);
 }
+
+
+#[trace("FR-630-AC-13")]
+#[test]
+fn native_row_reservation_denial_precedes_vec_growth() {
+    let cancel = Cancel::new();
+    let mut original = NativeJoinBudget::new(u64::MAX, 2);
+    let failure = {
+        let mut preparation = InputPreparation::new(Some(&mut original), &cancel, locus());
+        let context = RefCell::new(&mut preparation);
+        let lookup = LookupPreparation::new(&context);
+        let native = lookup.types();
+        let mut rows = Vec::<u8>::new();
+        assert!(reserve_native_rows(&mut rows, 2, &native).is_err());
+        assert_eq!(rows.len(), 0);
+        assert_eq!(rows.capacity(), 0, "denial occurs before allocator growth");
+        lookup.take_failure()
+    };
+    match stop(failure.expect("the original allocation reservation refusal")) {
+        InputPreparationStop::Native(CheckedTraversalBudgetError::Exhausted {
+            bound,
+            paid,
+            denied,
+            ..
+        }) => {
+            assert_eq!(bound, 2);
+            assert!(paid.storage > 0, "logical row storage was admitted first");
+            assert_eq!(denied.kind, NativeJoinChargeKind::Storage);
+            assert_eq!(original.consumed().storage, paid.storage);
+        }
+        InputPreparationStop::Native(CheckedTraversalBudgetError::ReadStorageExhausted {
+            requested,
+            ..
+        }) => assert!(requested > 0, "the allocator reservation is refused"),
+        other => panic!("retain the original storage denial: {other:?}"),
+    }
+}

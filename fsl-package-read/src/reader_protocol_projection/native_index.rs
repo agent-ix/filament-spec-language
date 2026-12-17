@@ -55,6 +55,25 @@ pub(crate) fn room_at<T>(
     Ok(())
 }
 
+#[implements("FR-630-AC-13")]
+pub(crate) fn reserve_native_rows<T>(
+    values: &mut Vec<T>,
+    count: usize,
+    native: &dyn super::preparation::native_type::NativeTypeProvision,
+) -> Result<(), TypeError> {
+    if count == 0 {
+        return Ok(());
+    }
+    let bytes = count.checked_mul(std::mem::size_of::<T>()).ok_or_else(|| {
+        native.overflow();
+        TypeError::Preparation
+    })?;
+    native.work(count)?;
+    native.storage(count, bytes)?;
+    native.permit(bytes)?;
+    native.allocation(values.try_reserve_exact(count))
+}
+
 use super::preparation::native_type::{InputLoan, NativeTypePreparation, NativeTypeProvision};
 use std::cell::RefCell;
 

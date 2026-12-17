@@ -1545,49 +1545,6 @@ fn fingerprint_projection_lookup<'a, E>(
 }
 
 #[implements("FR-630-AC-13")]
-pub(crate) fn prepare_projection_rows<'a>(
-    projections: &'a ExactProjections,
-    graph: &WireGraph,
-    caller: &dyn preparation::caller::ReaderProvision,
-) -> Result<Vec<ProjectionRow<'a>>, AdmissionStopped> {
-    let count = projections.len();
-    let bytes = count
-        .checked_mul(std::mem::size_of::<ProjectionRow<'_>>())
-        .ok_or_else(|| caller.overflow())?;
-    caller.storage(bytes)?;
-    let mut rows: Vec<ProjectionRow<'a>> = Vec::new();
-    caller.allocation(rows.try_reserve_exact(count))?;
-    caller.work(count)?;
-    for (id, projection) in projections.iter() {
-        let key = caller.key(graph, id)?;
-        caller.work(std::mem::size_of::<u64>())?;
-        let fingerprint = crate::bare::population_key_fingerprint(&key);
-        let (mut low, mut high) = (0, rows.len());
-        while low < high {
-            caller.work(1)?;
-            let middle = low + (high - low) / 2;
-            if rows[middle].fingerprint <= fingerprint {
-                low = middle + 1;
-            } else {
-                high = middle;
-            }
-        }
-        let position = low;
-        caller.work(rows.len() - position)?;
-        rows.insert(
-            position,
-            ProjectionRow {
-                fingerprint,
-                key,
-                id,
-                projection,
-            },
-        );
-    }
-    Ok(rows)
-}
-
-#[implements("FR-630-AC-13")]
 fn prepare_projection_rows_native<'a>(
     projections: &'a ExactProjections,
     graph: &WireGraph,
@@ -1605,18 +1562,17 @@ fn prepare_projection_rows_native<'a>(
     }
 
     let count = projections.len();
-    let bytes = count
-        .checked_mul(std::mem::size_of::<ProjectionRow<'_>>())
-        .ok_or_else(|| {
-            native.overflow();
-            native
-                .take_failure()
-                .expect("native size overflow retains its stop")
-        })?;
-    admitted(native.storage(1, bytes), native)?;
     let mut rows: Vec<ProjectionRow<'a>> = Vec::new();
-    admitted(native.allocation(rows.try_reserve_exact(count)), native)?;
-    admitted(native.work(count), native)?;
+    crate::reader_protocol_projection::native_index::reserve_native_rows(
+        &mut rows,
+        count,
+        native,
+    )
+    .map_err(|_| {
+        native
+            .take_failure()
+            .expect("native projection rows retain the first refusal")
+    })?;
     for (id, projection) in projections.iter() {
         let key = admitted(native.key(graph, id), native)?;
         admitted(native.work(std::mem::size_of::<u64>()), native)?;
@@ -2071,22 +2027,6 @@ impl<'wire> WireIndex<'wire> {
         .with_projection_rows(self.projection_rows.as_deref())
     }
 
-    #[implements("FR-630-AC-13")]
-    fn projection_rows_using(
-        &self,
-        preparation: Option<&dyn preparation::caller::ReaderProvision>,
-    ) -> Result<Option<Vec<ProjectionRow<'_>>>, BuildError> {
-        if self.projection_rows.is_some() {
-            return Ok(None);
-        }
-        preparation
-            .map(|caller| {
-                prepare_projection_rows(&self.projections, &self.graph, caller)
-                    .map_err(BuildError::from)
-            })
-            .transpose()
-    }
-
     pub(crate) fn projection_rows(&self) -> Option<&[ProjectionRow<'wire>]> {
         self.projection_rows.as_deref()
     }
@@ -2190,7 +2130,6 @@ impl<'wire> WireIndex<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
             preparation,
-            projection_rows: self.projection_rows_using(preparation)?,
         };
         let root_index = if let Some(inline) = inline {
             builder.project_inline_literal(root, inline)?
@@ -2272,7 +2211,6 @@ impl<'wire> WireIndex<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
             preparation,
-            projection_rows: self.projection_rows_using(preparation)?,
         };
         builder.read_functions(root)?;
         let selected = *builder
@@ -2384,7 +2322,6 @@ impl<'wire> BareWalker<'wire> {
             suspended: Vec::new(),
             ordinal: 0,
             preparation: None,
-            projection_rows: None,
         };
         let result = (|| {
             let Some(node) = builder.lookup_node(function)? else {
@@ -3473,7 +3410,6 @@ struct ReaderBuilder<'index, 'wire> {
     /// The number of child lookups the active attempt has made.
     ordinal: usize,
     preparation: Option<&'index dyn preparation::caller::ReaderProvision>,
-    projection_rows: Option<Vec<ProjectionRow<'index>>>,
 }
 
 /// A node to project: where it lives and the locals its subtree reads.
@@ -3814,12 +3750,7 @@ impl<'index, 'wire> ReaderBuilder<'index, 'wire> {
             }),
         )
         .with_native_lookup(self.index.native)
-        .with_projection_rows(
-            self.index
-                .projection_rows
-                .as_deref()
-                .or(self.projection_rows.as_deref()),
-        )
+        .with_projection_rows(self.index.projection_rows.as_deref())
     }
 
     #[implements("FR-226-AC-13")]
@@ -8496,6 +8427,126 @@ mod order_tests {
 
     fn key(name: &str) -> NodeKey {
         NodeKey::new("pkg", vec![PathSegment::Text(name.to_owned())], 0).expect("a key")
+    }
+
+    fn index_with_projections<'wire>(
+        admitted: &'wire CheckedPackageV2,
+        projections: ExactProjections,
+    ) -> WireIndex<'wire> {
+        WireIndex::new(
+            std::borrow::Cow::Owned(EqualityDecisions::default()),
+            std::borrow::Cow::Owned(
+                filament_contract_model::SelectedExactIdentities::default(),
+            ),
+            admitted,
+            std::borrow::Cow::Owned(projections),
+        )
+        .expect("fixture has a structural graph")
+    }
+
+    fn empty_index<'wire>(admitted: &'wire CheckedPackageV2) -> WireIndex<'wire> {
+        index_with_projections(admitted, ExactProjections::default())
+    }
+
+    #[trace("FR-630-AC-13")]
+    #[test]
+    fn caller_funded_imported_owner_uses_its_type_for_a_small_request() {
+        let directory = crate::read::test_support::fspec_directory().unwrap();
+        let fixture = "fixtures/positive-timed-clause-nodes.json";
+        let value: serde_json::Value = serde_json::from_slice(
+            &std::fs::read(
+                directory
+                    .path()
+                    .join("proposals/checked-package-v2")
+                    .join(fixture),
+            )
+            .unwrap(),
+        )
+        .unwrap();
+        let admitted = crate::read::test_support::admitted_fixture(fixture, &value).unwrap();
+        let mut root = empty_index(&admitted);
+        let (target, inline) = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .find_map(|node| {
+                node.body
+                    .literal_read()
+                    .map(|literal| (literal.type_id.clone(), node.body.clone()))
+            })
+            .expect("fixture holds an inline typed literal");
+        let refusal = filament_contract_model::ExactTypeProjectionError {
+            code: filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType,
+            requested: Some(Box::new(target.clone())),
+            at: None,
+            form: None,
+            work: 0,
+            denied: None,
+            configured_bound: None,
+        };
+        let mut imported_projections = ExactProjections::new();
+        imported_projections.insert(target.clone(), Err(refusal.clone()));
+        for ordinal in (1..=4096_u64).rev() {
+            let mut unrelated = target.clone();
+            unrelated.ordinal = u64::MAX - ordinal;
+            imported_projections.insert(unrelated, Err(refusal.clone()));
+        }
+        root.dependencies.push(index_with_projections(
+            &admitted,
+            imported_projections,
+        ));
+        root.projection_rows = Some(Vec::new());
+
+        let cancel = filament_exact::Cancel::new();
+        let mut budget = filament_contract_model::NativeJoinBudget::new(64, u64::MAX);
+        let mut input = crate::input_preparation::InputPreparation::new(
+            Some(&mut budget),
+            &cancel,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "protocol-projection-owner-control",
+            },
+        );
+        let context = std::cell::RefCell::new(&mut input);
+        let result = preparation::caller::with_input(
+            &context,
+            filament_contract_model::NativeJoinLocus {
+                source: filament_contract_model::NativeJoinLocusSource::Package,
+                form: "protocol-projection-owner-control",
+            },
+            |caller| {
+                let mut builder = ReaderBuilder {
+                    root_index: &root,
+                    owner: 0,
+                    index: &root,
+                    nodes: Vec::new(),
+                    functions: Vec::new(),
+                    dispatch: Vec::new(),
+                    function_indexes: NodeMap::new(None),
+                    binders: NodeMap::new(None),
+                    root_slots: 0,
+                    level_offset: 0,
+                    active: None,
+                    suspended: Vec::new(),
+                    ordinal: 0,
+                    preparation: Some(caller),
+                };
+                builder.select_owner(1).expect("the imported owner is present");
+                let reader = builder.types();
+                assert!(reader.preparation.is_some());
+                assert!(inline.literal_read().is_some());
+                assert!(
+                    reader.projection_rows.is_none(),
+                    "the imported owner uses its own scan, never the root cache"
+                );
+                assert!(
+                    matches!(reader.projection(&target), Some(Err(error)) if error.code == filament_contract_model::ExactTypeProjectionErrorCode::UnsupportedExactType),
+                    "the selected imported type is found before unrelated table rows under the caller's original allowance"
+                );
+                Ok(())
+            },
+        );
+        assert!(result.is_ok(), "the funded owner control completes");
     }
 
     #[trace("FSpec-FR-322-AC-659")]
