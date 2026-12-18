@@ -357,6 +357,11 @@ pub(crate) fn run(op: &Op, a: i64, b: i64, state: &mut KernelState<'_>) -> Resul
         }
         OpKind::Literal(value) => store_value(values, value.clone()),
         OpKind::MaterializeInteger => store_integer(values, integer_operand(op, values, a, 0)?),
+        OpKind::UnboxInteger => match value(values, a)? {
+            Value::Integer(integer) => crate::translate::integer_to_i64(&integer)
+                .ok_or(Halt::Fault("jit-bounded-integer-fits-register")),
+            _ => Err(Halt::Fault("jit-unboxed-value-is-integer")),
+        },
         OpKind::FrameStart => Ok(start_frame(
             call_arguments,
             call_argument_occurrences,

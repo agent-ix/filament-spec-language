@@ -283,6 +283,8 @@ pub(in crate::check) fn assemble(
         timed_model_facts: std::sync::Arc::new(timed_facts),
         source_clock_members,
         source_parameter_nodes: lowered.source_parameter_nodes,
+        source_value_member_nodes: lowered.source_value_member_nodes,
+        source_result_nodes: lowered.source_result_nodes,
         clock_declaration_table: Default::default(),
         refinement_facts: std::sync::Arc::new(refinement_facts),
         abstractions: unit.abstractions,

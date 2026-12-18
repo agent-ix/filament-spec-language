@@ -34,6 +34,8 @@ pub(in crate::check) struct Lowered {
         BTreeMap<filament_checked::BodyLookupKey, lowering::CheckedNodeKeys>,
     pub(in crate::check) parameter_spans: BTreeMap<(NodeKey, filament_exact::Origin), Span>,
     pub(in crate::check) source_parameter_nodes: BTreeMap<(NodeKey, String, String), NodeKey>,
+    pub(in crate::check) source_value_member_nodes: BTreeMap<(NodeKey, String), NodeKey>,
+    pub(in crate::check) source_result_nodes: BTreeMap<(NodeKey, String), NodeKey>,
     pub(in crate::check) use_captures: lowering::use_capture::Captures,
     pub(in crate::check) equality_producer_data:
         BTreeMap<(NodeKey, Location), ir::EqualityProducerData>,
@@ -411,6 +413,8 @@ fn lower_imported_operation_clauses(
             body_slots: &facts.slot_names,
             population_types: &facts.population_types,
             claims: &[],
+            census_populations: None,
+            bound_populations: None,
             execution_point: None,
             imported_operation_position: Some(position),
         };
@@ -1585,6 +1589,8 @@ fn lower_clauses_and_attempts(
                     body_slots: &typed.slot_names,
                     population_types: &typed.population_types,
                     claims: &typed.claims,
+                    census_populations: typed.census_populations.as_deref(),
+                    bound_populations: typed.bound_populations.as_deref(),
                     execution_point: form.execution_point.clone(),
                     imported_operation_position: None,
                 };
@@ -2631,6 +2637,8 @@ fn settle(
     );
     let parameter_spans = lowered.parameter_spans;
     let source_parameter_nodes = lowered.source_parameter_nodes;
+    let source_value_member_nodes = lowered.source_value_member_nodes;
+    let source_result_nodes = lowered.source_result_nodes;
     let checked_node_keys = lowered.checked_node_keys;
     let use_captures = lowered.use_captures;
     // Every clause and attempt lowered above (a failed one refused, and
@@ -2793,6 +2801,8 @@ fn settle(
         checked_node_keys,
         parameter_spans,
         source_parameter_nodes,
+        source_value_member_nodes,
+        source_result_nodes,
         use_captures,
         equality_producer_data,
         equality_producer_identities,

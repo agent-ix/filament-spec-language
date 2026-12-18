@@ -45,6 +45,9 @@ fn abstraction_key_text(key: &AbstractionKey) -> String {
 fn binding_text(binding: &AuthoredBinding) -> String {
     match binding {
         AuthoredBinding::Object { key, .. } => format!("object type {}", declaration_text(key)),
+        AuthoredBinding::ObjectWithViews { key, .. } => {
+            format!("object type {}", declaration_text(key))
+        }
         AuthoredBinding::Population { key, .. } => {
             format!("population {}", declaration_text(key))
         }
@@ -53,9 +56,15 @@ fn binding_text(binding: &AuthoredBinding) -> String {
             node_name(&key.declaring.node),
             key.operation.as_str()
         ),
+        AuthoredBinding::FrameWithViews { key, .. } => format!(
+            "operation `{}::{}`",
+            node_name(&key.declaring.node),
+            key.operation.as_str()
+        ),
     }
 }
 
+#[implements("FSpec-FR-450-AC-8")]
 fn malformed_entry_text(entry: &MalformedEntry) -> String {
     match entry {
         MalformedEntry::ReceiverParameter { parameter, rust } => format!(
@@ -91,6 +100,22 @@ fn malformed_entry_text(entry: &MalformedEntry) -> String {
             second.as_str(),
             rust.as_str()
         ),
+        MalformedEntry::UnknownValueMember(member) => format!(
+            "the value type declares no member `{}`",
+            member.as_str()
+        ),
+        MalformedEntry::DuplicateValueMember(member) => {
+            format!("value member `{}` is mapped twice", member.as_str())
+        }
+        MalformedEntry::DuplicateTuplePosition(position) => {
+            format!("tuple position `{position}` is mapped twice")
+        }
+        MalformedEntry::UnknownTuplePosition(position) => {
+            format!("the tuple declares no position `{position}`")
+        }
+        MalformedEntry::ResultViewForUnit => {
+            "the operation has no result value to view".to_owned()
+        }
     }
 }
 
@@ -310,6 +335,7 @@ pub(super) fn abstraction_declaration_phrase(
 }
 
 /// An `abstraction` refusal, naming the binding and the author's spelling.
+#[implements("FSpec-FR-353-AC-7", "FSpec-FR-450-AC-8")]
 pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
     match refusal {
         AbstractionRefusal::MissingDeclaration { key, package } => format!(
@@ -332,6 +358,22 @@ pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
             abstraction_key_text(key),
             rust_segment_hint(segment)
         ),
+        AbstractionRefusal::MissingRequiredValueView {
+            key,
+            member,
+            correction,
+            ..
+        } => format!(
+            "the binding of {} needs a value view for `{}`; {correction}",
+            abstraction_key_text(key),
+            member.as_str()
+        ),
+        AbstractionRefusal::ValueViewTypeMismatch {
+            key, correction, ..
+        } => format!(
+            "the binding of {} has a value view with the wrong FSL type; {correction}",
+            abstraction_key_text(key)
+        ),
         AbstractionRefusal::ConflictingField {
             key,
             field,
@@ -344,6 +386,16 @@ pub(super) fn abstraction_text(refusal: &AbstractionRefusal) -> String {
             field.as_str(),
             first.as_str(),
             second.as_str()
+        ),
+        AbstractionRefusal::ConflictingValueMember {
+            key,
+            first,
+            second,
+            rust_name,
+            ..
+        } => format!(
+            "the binding of {} maps value members `{first}` and `{second}` to Rust member \"{rust_name}\"",
+            abstraction_key_text(key)
         ),
         AbstractionRefusal::UnresolvedName { package, name, .. } => match package {
             Some(package) => format!("`{name}` names no declaration of `{package}`"),

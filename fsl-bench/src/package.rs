@@ -24,6 +24,19 @@ pub struct Fixture {
     pub documents: Vec<Vec<u8>>,
 }
 
+/// Build generous caller limits for the checked package emission fixture.
+/// The consuming-use allowance grows with M so large scaling points remain
+/// admitted without changing production defaults.
+#[implements("NFR-141-AC-1")]
+pub fn emit_limits(count: usize) -> fsl_package::EmitLimits {
+    let count = u64::try_from(count).unwrap_or(u64::MAX);
+    let scaled_use_limit = count.saturating_mul(40_000);
+    let use_limit = scaled_use_limit
+        .max(fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_WORK_UNITS)
+        .max(fsl_foundation::setting::DEFAULT_EMIT_USE_LOCATION_STORAGE);
+    fsl_package::EmitLimits::new(1 << 32).with_use_location_limits(use_limit, use_limit)
+}
+
 /// Compile one timed-model workload and prepare its read input.
 #[implements("NFR-141-AC-1")]
 pub fn fixture(count: usize) -> Result<Fixture, String> {
@@ -66,7 +79,7 @@ pub fn fixture(count: usize) -> Result<Fixture, String> {
     .map_err(|error| format!("source check: {error:?}"))?
     .into_value();
     let checked_package = checked.package();
-    let emit_limits = fsl_package::EmitLimits::new(1 << 32);
+    let emit_limits = emit_limits(count);
     let mut emission_owner = fsl_package::UseEmissionBudget::new(emit_limits, &cancel);
     let emission = fsl_package::source_emission_operation(checked_package, &mut emission_owner)
         .and_then(|mut operation| {

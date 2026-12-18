@@ -7,7 +7,9 @@ use fsl_foundation::runtime_value_path_wire::OccurrenceWire;
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_package::{BoundItem, ExportRefusal};
 use fsl_replay::{spine, CallerLimits, Cancel};
-use fsl_semantics::check::{AbstractionKey, CheckedBinding, RustReceiver};
+use fsl_semantics::check::{
+    AbstractionKey, BindingValueViews, CheckedBinding, RustReceiver, ValueView,
+};
 use ix_trace_rs::implements;
 use serde::Serialize;
 
@@ -70,6 +72,7 @@ enum Binding<'a> {
         key: Declaration<'a>,
         rust_type: &'a str,
         fields: BTreeMap<&'a str, &'a str>,
+        value_views: BTreeMap<&'a str, ViewExport<'a>>,
     },
     Population {
         key: Declaration<'a>,
@@ -81,6 +84,8 @@ enum Binding<'a> {
         function: &'a str,
         receiver: &'a str,
         parameters: BTreeMap<&'a str, &'a str>,
+        parameter_views: BTreeMap<&'a str, ViewExport<'a>>,
+        result_view: Option<ViewExport<'a>>,
         frame_nodes: Option<FrameNodes>,
     },
 }
@@ -89,6 +94,18 @@ enum Binding<'a> {
 struct FrameNodes {
     frame: String,
     anchor: String,
+}
+
+#[derive(Serialize)]
+struct ViewExport<'a> {
+    value_type: String,
+    members: BTreeMap<&'a str, ViewMemberExport<'a>>,
+}
+
+#[derive(Serialize)]
+struct ViewMemberExport<'a> {
+    rust_name: &'a str,
+    view: Box<ViewExport<'a>>,
 }
 
 #[implements("FR-350-AC-81")]
@@ -207,7 +224,7 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
             bindings: bound
                 .bindings
                 .iter()
-                .map(binding)
+                .map(|entry| binding(entry, &bound.value_views))
                 .collect::<Result<_, _>>()?,
         }),
         Err(refusal @ ExportRefusal::Unbound { item, elements }) => Ok(Row::Refused {
@@ -279,7 +296,14 @@ fn key(key: &AbstractionKey) -> Key<'_> {
 }
 
 #[implements("FR-350-AC-81")]
-fn binding((key, binding): &(AbstractionKey, CheckedBinding)) -> Result<Binding<'_>, Failure> {
+fn binding<'a>(
+    (key, binding): &'a (AbstractionKey, CheckedBinding),
+    value_views: &'a [(AbstractionKey, BindingValueViews)],
+) -> Result<Binding<'a>, Failure> {
+    let views = value_views
+        .iter()
+        .find(|(view_key, _)| view_key == key)
+        .map(|(_, views)| views);
     match (key, binding) {
         (AbstractionKey::Object(key), CheckedBinding::Object(binding)) => Ok(Binding::Object {
             key: declaration(key),
@@ -289,6 +313,11 @@ fn binding((key, binding): &(AbstractionKey, CheckedBinding)) -> Result<Binding<
                 .iter()
                 .map(|(name, field)| (name.as_str(), field.as_str()))
                 .collect(),
+            value_views: views
+                .into_iter()
+                .flat_map(|views| views.fields.iter())
+                .map(|(name, view)| Ok((name.as_str(), view_export(view)?)))
+                .collect::<Result<_, Failure>>()?,
         }),
         (AbstractionKey::Population(key), CheckedBinding::Population(binding)) => {
             Ok(Binding::Population {
@@ -320,11 +349,39 @@ fn binding((key, binding): &(AbstractionKey, CheckedBinding)) -> Result<Binding<
                     .iter()
                     .map(|(name, parameter)| (name.as_str(), parameter.as_str()))
                     .collect(),
+                parameter_views: views
+                    .into_iter()
+                    .flat_map(|views| views.parameters.iter())
+                    .map(|(name, view)| Ok((name.as_str(), view_export(view)?)))
+                    .collect::<Result<_, Failure>>()?,
+                result_view: views
+                    .and_then(|views| views.result.as_ref())
+                    .map(view_export)
+                    .transpose()?,
                 frame_nodes,
             })
         }
         _ => Err(fault("exported binding kind differs from its model key")),
     }
+}
+
+fn view_export(view: &ValueView) -> Result<ViewExport<'_>, Failure> {
+    Ok(ViewExport {
+        value_type: node_text(&view.type_node)?,
+        members: view
+            .members
+            .iter()
+            .map(|(name, member)| {
+                Ok((
+                    name.as_str(),
+                    ViewMemberExport {
+                        rust_name: member.rust_name.as_str(),
+                        view: Box::new(view_export(&member.view)?),
+                    },
+                ))
+            })
+            .collect::<Result<_, Failure>>()?,
+    })
 }
 
 #[implements("FR-350-AC-81")]

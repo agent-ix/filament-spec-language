@@ -3639,6 +3639,7 @@ fn probabilistic(g: &mut Grammar) {
 /// FSpec FR-450's `abstraction-decl`. The four Rust positions are quoted
 /// strings, so a Rust spelling never meets this edition's lexical contract;
 /// `population`, `operation` and `receiver` are contextual words.
+#[implements("FSpec-FR-450-AC-8")]
 fn abstraction(g: &mut Grammar) {
     g.insert(
         P::AbstractionDeclaration,
@@ -3667,7 +3668,10 @@ fn abstraction(g: &mut Grammar) {
             x(";"),
         ]),
     );
-    g.insert(P::FieldBinding, s(vec![member(), x("to"), text(), x(";")]));
+    g.insert(
+        P::FieldBinding,
+        s(vec![member(), x("to"), text(), opt(r(P::ValueView)), x(";")]),
+    );
     g.insert(
         P::PopulationBinding,
         s(vec![
@@ -3690,10 +3694,33 @@ fn abstraction(g: &mut Grammar) {
             x("("),
             opt(list(|| r(P::ParameterBinding))),
             x(")"),
+            opt(r(P::ResultView)),
             x(";"),
         ]),
     );
-    g.insert(P::ParameterBinding, s(vec![member(), x("to"), text()]));
+    g.insert(
+        P::ParameterBinding,
+        s(vec![member(), x("to"), text(), opt(r(P::ValueView))]),
+    );
+    g.insert(
+        P::ValueView,
+        s(vec![
+            x("means"),
+            r(P::TypeReference),
+            opt(s(vec![x("{"), plus(r(P::ValueViewMember)), x("}")])),
+        ]),
+    );
+    g.insert(
+        P::ValueViewMember,
+        s(vec![
+            c(vec![member(), uint()]),
+            x("to"),
+            text(),
+            opt(r(P::ValueView)),
+            x(";"),
+        ]),
+    );
+    g.insert(P::ResultView, s(vec![x("result"), r(P::ValueView)]));
     guarantee(g);
     induction(g);
     composition(g);

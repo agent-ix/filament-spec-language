@@ -330,6 +330,12 @@ productions! {
     FrameBinding,
     #[doc = "`<member> to <string>`: one operation parameter's Rust parameter."]
     ParameterBinding,
+    #[doc = "`means <type-reference> [{ member to <string>; ... }]`: an FSL value type and its Rust member map."]
+    ValueView,
+    #[doc = "`member to <string> [means <nested-view>] ;`: one recursive value member mapping."]
+    ValueViewMember,
+    #[doc = "`result means <type-reference> ...`: an operation result's value view."]
+    ResultView,
     #[doc = "`guarantee <identifier> of <identifier> using <identifier> { <guarantee-initial> <guarantee-member>* }`: an implementation guarantee declaration (FSpec FR-490); `guarantee` is a keyword only as a declaration's first token."]
     GuaranteeDeclaration,
     #[doc = "`initial to <string> ;`: the Rust function whose result is an implementation initial state."]
