@@ -52,7 +52,7 @@ impl<'a> CheckedItemSource<'a> {
                 normalization: self.limits.spine.model,
                 observation: self.limits.observation,
                 expansion: subject.expansion,
-                evaluation_live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+                evaluation_live_occurrences: filament_eval::DEFAULT_LIVE_OCCURRENCES,
                 accounting_work_units: self.limits.accounting.0.work_units,
                 meter: self.limits.accounting.0,
                 emit: self.limits.spine.package.emit(),

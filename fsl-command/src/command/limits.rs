@@ -549,8 +549,7 @@ impl CommandLimits {
         limits.subject.meter = caller.accounting.0;
         if let Some(work_units) = self
             .accounting
-            .as_ref()
-            .and_then(|limits| limits.get(&fsl_foundation::AccountingSetting::WorkUnits))
+            .get(&fsl_foundation::AccountingSetting::WorkUnits)
         {
             limits.subject.accounting_work_units = *work_units;
         }

@@ -472,7 +472,7 @@ fn check_document(
                 normalization: limits.spine.model,
                 observation: limits.observation,
                 expansion: limits.expansion,
-                evaluation_live_occurrences: fsl_replay::spine::DEFAULT_LIVE_OCCURRENCES,
+                evaluation_live_occurrences: filament_eval::DEFAULT_LIVE_OCCURRENCES,
                 accounting_work_units: limits.scalar.work_units,
                 meter: limits.scalar,
                 emit: limits.spine.package.emit(),
