@@ -121,6 +121,9 @@ use crate::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 
 pub mod coverage;
+mod spans;
+
+pub use spans::CheckedSpanCursor;
 
 /// One typed value-family operation listed by a backend's coverage (FR-560).
 #[derive(Clone, Debug, Eq, PartialEq, Ord, PartialOrd)]
