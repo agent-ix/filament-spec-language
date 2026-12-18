@@ -505,7 +505,7 @@ pub fn check_task_product_under(
                 return Err(TaskProductSearchRefusal::TimedSource(stop));
             }
         }
-        for step in product.scheduler_steps(&pending.state) {
+        for step in product.scheduler_steps_under(&pending.state, policy) {
             let mut trace = pending.trace.clone();
             trace.steps.push(TaskProductTraceStep {
                 delay: pending.delay_since_step.clone(),
@@ -566,7 +566,9 @@ pub fn check_task_product_under(
             && (policy == SearchPolicy::V1 || unresolved.is_empty())
             && !queue_cap_blocked
             && pending.state.jobs().is_empty()
-            && product.scheduler_steps(&pending.state).is_empty()
+            && product
+                .scheduler_steps_under(&pending.state, policy)
+                .is_empty()
             && product
                 .source()
                 .steps(pending.state.source())
@@ -597,7 +599,7 @@ pub fn check_task_product_under(
                 transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
             });
             trace.lasso_entry = Some(entry);
-            if product.replay_trace_states(&trace).is_ok() {
+            if product.replay_trace_states_under(&trace, policy).is_ok() {
                 if policy == SearchPolicy::V1 {
                     return Ok(TaskProductSearchOutcome::Refuted(
                         TaskProductSearchRefutation { trace },

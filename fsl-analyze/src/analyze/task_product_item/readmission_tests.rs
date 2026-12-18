@@ -82,7 +82,7 @@ fn candidate(
     let crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) = outcome else {
         panic!("the one-shot overload has a real miss");
     };
-    let candidate = task_counterexample(&product, &refutation.trace, &claim)
+    let candidate = task_counterexample(&product, &refutation.trace, &claim, SearchPolicy::V1)
         .expect("the real miss has a positive continuation");
     (claim, candidate)
 }
@@ -133,6 +133,7 @@ fn task_readmission_executes_the_public_native_replay_refusal_variant() {
                 cancel: &cancel,
             },
             &mut output_owner(),
+            SearchPolicy::V1,
         );
         if work == 0 {
             let original = result.expect_err("the replay stage's original meter refuses");
@@ -191,6 +192,7 @@ fn task_native_seal_keeps_the_original_output_retention_first_denial() {
             cancel: &cancel,
         },
         &mut output,
+        SearchPolicy::V1,
     );
     let Err(Refusal::ReplayMaterialization(original)) = refused else {
         panic!("retaining the checked context must return its original owner refusal");
@@ -227,6 +229,7 @@ fn task_readmission_executes_the_public_native_wire_refusal_variant() {
             cancel: &cancel,
         },
         &mut output_owner(),
+        SearchPolicy::V1,
     )
     .expect_err("the actual wire reader refuses its malformed prefix");
     let error = public_refusal(original);
@@ -276,6 +279,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             },
             outcome,
             &mut output_owner(),
+            SearchPolicy::V1,
         )
     };
     let pre_entry = || {
@@ -304,6 +308,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             },
             outcome,
             &mut output_owner(),
+            SearchPolicy::V1,
         )
         .unwrap_or_else(|_| panic!("an earlier search stop never enters readmission"));
         assert_eq!(meter.consumed(LimitKind::WorkUnits), 0);
@@ -528,6 +533,7 @@ fn readmission_keeps_a_native_semantic_refusal_after_accounting_settlement_chang
             cancel: &cancel,
         },
         &mut output_owner(),
+        SearchPolicy::V1,
     ));
     let error = public_refusal(result.unwrap_err());
     assert!(

@@ -5,14 +5,14 @@ use std::num::NonZeroU64;
 
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::budget::SearchPolicy;
 use ix_trace_rs::implements;
 
 use super::{disagreement, ModelTraceObservation, ModelTraceSettlement, ModelTraceValue};
-use crate::certificate::task_product::TaskProductTraceReplayRefusal;
-use crate::{
-    replay_task_product_trace, CheckedSubject, TaskProductTransition, TaskTransitionAction,
-    TemporalCounterexample,
+use crate::certificate::task_product::{
+    replay_task_product_trace_under, TaskProductTraceReplayRefusal,
 };
+use crate::{CheckedSubject, TaskProductTransition, TaskTransitionAction, TemporalCounterexample};
 
 /// Replay a schedulability refutation from its checked claim and subject.
 /// An honest finite sequence alone supplies no refutation. A refutation
@@ -31,7 +31,29 @@ pub fn replay_task_product_counterexample(
     payload: &TemporalCounterexample<TaskProductTransition>,
     resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
 ) -> Result<ModelTraceSettlement, TaskProductTraceReplayRefusal> {
-    replay_task_product_trace(subject, claim, max_clocks, payload, resources)?;
+    replay_task_product_counterexample_under(
+        subject,
+        claim,
+        max_clocks,
+        payload,
+        resources,
+        SearchPolicy::V1,
+    )
+}
+
+/// Replay a task refutation under the selected scheduler tie order.
+///
+/// # Errors
+/// As [`replay_task_product_counterexample`].
+pub fn replay_task_product_counterexample_under(
+    subject: &CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    max_clocks: NonZeroU64,
+    payload: &TemporalCounterexample<TaskProductTransition>,
+    resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
+    policy: SearchPolicy,
+) -> Result<ModelTraceSettlement, TaskProductTraceReplayRefusal> {
+    replay_task_product_trace_under(subject, claim, max_clocks, payload, resources, policy)?;
     let Some(miss) = decisive_miss(payload) else {
         return Ok(ModelTraceSettlement::new(ModelTraceObservation::Inconclusive(disagreement(
             Category::Success,

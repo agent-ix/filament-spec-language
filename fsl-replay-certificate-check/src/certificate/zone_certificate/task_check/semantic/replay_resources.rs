@@ -6,6 +6,7 @@ use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::simulation::model::{
     ModelKeyEncoder, ModelKeyError, ModelKeyPurpose, ModelSimState, ModelSystem, TimedSystem,
 };
+use fsl_foundation::budget::SearchPolicy;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -116,6 +117,7 @@ impl Scope<'_, '_> {
         counterexample: &fsl_replay_base::model_check::counterexample::TemporalCounterexample<
             TaskProductTransition,
         >,
+        policy: SearchPolicy,
     ) -> Result<(), TaskProductTraceReplayRefusal> {
         use TaskProductTraceReplayRefusal as Refused;
         let mut steps = Vec::new();
@@ -166,8 +168,8 @@ impl Scope<'_, '_> {
         let plan =
             super::plan::select(source, claim, self).map_err(|stop| self.task_replay_stop(stop))?;
         let ceilings = self.source_ceilings(source).map_err(Refused::Resources)?;
-        super::replay::replay(source, &plan, &ceilings, &trace, &keys, self).map_err(|error| {
-            match error {
+        super::replay::replay(source, &plan, &ceilings, &trace, &keys, self, policy).map_err(
+            |error| match error {
                 ReplayStop::Product(error) => Refused::Product(error),
                 ReplayStop::StateKey(error) => Refused::StateKey(error),
                 ReplayStop::Resource(error) => Refused::Resources(error),

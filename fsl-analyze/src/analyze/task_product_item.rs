@@ -520,7 +520,7 @@ pub(super) fn prepared_item_selected_under<'a>(
                 }
                 let candidate = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
-                        task_counterexample(&product, &refutation.trace, &claim)
+                        task_counterexample(&product, &refutation.trace, &claim, policy)
                     }
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
                 };
@@ -540,6 +540,7 @@ pub(super) fn prepared_item_selected_under<'a>(
                     &mut replay_resources,
                     outcome,
                     output_admission,
+                    policy,
                 ) {
                     Ok(result) => result,
                     Err(refusal) => return EngineReport::Refused(refusal),
@@ -662,6 +663,7 @@ fn task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     trace: &fsl_eval::simulation::model::TaskProductTrace,
     claim: &OccurrenceKey,
+    policy: SearchPolicy,
 ) -> Option<(
     fsl_replay::TemporalCounterexample<TaskProductTransition>,
     serde_json::Value,
@@ -672,7 +674,7 @@ fn task_counterexample(
     // settles a violation only with FR-364's replay-checked divergent
     // continuation (lasso or terminal stutter). Keep a bare prefix incomplete.
     trace.lasso_entry?;
-    let states = product.replay_trace_states(trace).ok()?;
+    let states = product.replay_trace_states_under(trace, policy).ok()?;
     let terminal_stutter_delay = trace.steps.last().and_then(|step| {
         matches!(&step.transition, TaskProductTransition::TerminalStutter)
             .then(|| step.delay.clone())
@@ -735,6 +737,7 @@ fn readmit_task_counterexample(
     )>,
     resources: &mut fsl_replay::TaskReplayResources<'_>,
     output: &mut OutputAdmission,
+    policy: SearchPolicy,
 ) -> Result<
     Option<(
         fsl_replay::TemporalCounterexample<TaskProductTransition>,
@@ -757,7 +760,7 @@ fn readmit_task_counterexample(
         &operations,
         |read| match read {
             fsl_replay::outcome::ReadCounterexample::Task(payload) => {
-                match fsl_replay::settle::model_check::task_settle::settle_task_counterexample(
+                match fsl_replay::settle::model_check::task_settle::settle_task_counterexample_under(
                     index,
                     fsl_foundation::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
                     subject,
@@ -766,6 +769,7 @@ fn readmit_task_counterexample(
                     payload,
                     resources,
                     output,
+                    policy,
                 ) {
                     Ok(Some(terminal)) => {
                         native_terminal = Some(terminal);
@@ -850,10 +854,11 @@ fn readmitted_report(
     resources: &mut fsl_replay::TaskReplayResources<'_>,
     outcome: crate::zone_check::TaskProductSearchOutcome,
     output: &mut OutputAdmission,
+    policy: SearchPolicy,
 ) -> Result<TaskProductReport, Refusal> {
     let readmission_entered = candidate.is_some();
     let (reproduced, readmission_stop) = readmission_result(readmit_task_counterexample(
-        index, product, subject, claim, candidate, resources, output,
+        index, product, subject, claim, candidate, resources, output, policy,
     ))?;
     let counterexample = reproduced.as_ref().map(|(_, wire, _)| wire.clone());
     let (temporal_counterexample, native_refutation) = match reproduced {

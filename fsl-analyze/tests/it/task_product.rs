@@ -373,8 +373,10 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
     };
     let open = &frontier.first().expect("pending continuation").trace;
     let stopped_at = product
-        .replay_trace(open)
-        .expect("the paid miss prefix replays");
+        .replay_trace_states_under(open, SearchPolicy::Successor)
+        .expect("the paid miss prefix replays")
+        .pop()
+        .expect("the last paid state");
     assert!(stopped_at.deadline_missed());
     assert_eq!(stopped_at.now(), &exact(3, 2));
     assert_eq!(open.lasso_entry, None);
@@ -383,7 +385,7 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
         panic!("the quiescent continuation settles the coincident miss");
     };
     let states = product
-        .replay_trace_states(&refutation.trace)
+        .replay_trace_states_under(&refutation.trace, SearchPolicy::Successor)
         .expect("chosen witness replays");
     let (position, miss) = refutation
         .trace
@@ -405,8 +407,65 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
     );
     assert_eq!(states[position + 1].now(), &exact(3, 2));
     let loop_step = refutation.trace.steps.last().expect("loop");
-    assert!(matches!(loop_step.transition, TaskProductTransition::TerminalStutter));
+    assert!(matches!(
+        loop_step.transition,
+        TaskProductTransition::TerminalStutter
+    ));
     assert_eq!(loop_step.delay, exact(2, 1));
+
+    let payload = TemporalCounterexample {
+        initial_state: refutation.trace.initial_state,
+        prefix: refutation.trace.steps[..refutation.trace.steps.len() - 1]
+            .iter()
+            .zip(states.iter().skip(1))
+            .map(|(step, state)| ModelStep {
+                transition: step.transition.clone(),
+                post_state: fsl_eval::simulation::StateKey::from_canonical_bytes(
+                    product.state_key(state).expect("canonical recorded state"),
+                ),
+                delay: Some(step.delay.clone()),
+            })
+            .collect(),
+        over_binding: None,
+        fairness: Vec::new(),
+        kind: CounterexampleKind::Formula,
+        lasso: Some(Lasso {
+            entry: refutation
+                .trace
+                .lasso_entry
+                .expect("terminal stutter entry"),
+            terminal_stutter: true,
+            terminal_stutter_delay: Some(loop_step.delay.clone()),
+        }),
+        blocked: Vec::new(),
+        refinement: None,
+        final_delay: None,
+        closure_stutters: Vec::new(),
+    };
+    let (subject, claim) = replay_inputs(&world);
+    let mut meter =
+        filament_exact::Meter::new(world.request().limits.meter).with_cancel(cancel.clone());
+    let mut resources = fsl_replay::TaskReplayResources {
+        accounting: &mut meter,
+        identity: model.identity_limits(),
+        cancel: &cancel,
+    };
+    use fsl_replay_certificate_check::model_check::replay::{
+        replay_task_product_counterexample_under, ModelTraceObservation,
+    };
+    let replay = replay_task_product_counterexample_under(
+        &subject,
+        &claim,
+        product.source().max_clocks(),
+        &payload,
+        &mut resources,
+        SearchPolicy::Successor,
+    )
+    .expect("independent replay chooses the same due job");
+    assert!(matches!(
+        replay.observation(),
+        ModelTraceObservation::Reproduced { .. }
+    ));
 }
 
 #[trace("FR-239-AC-14")]

@@ -4,7 +4,7 @@
 use std::num::NonZeroU64;
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, SearchPolicy};
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::{BackendId, RequestIndex};
 use fsl_replay_base::certificate::subject::vocabulary::{CheckedSubject, SubjectPackage};
@@ -14,7 +14,7 @@ use fsl_replay_base::proof_result::TerminalValue;
 use fsl_replay_certificate_check::certificate::task_product::TaskProductTraceReplayRefusal;
 use fsl_replay_certificate_check::certificate::zone_certificate::TaskReplayResources;
 use fsl_replay_certificate_check::model_check::replay::{
-    replay_task_product_counterexample, ModelTraceObservation,
+    replay_task_product_counterexample_under, ModelTraceObservation,
 };
 use ix_trace_rs::implements;
 
@@ -44,8 +44,37 @@ pub fn settle_task_counterexample(
     resources: &mut TaskReplayResources<'_>,
     output: &mut OutputAdmission,
 ) -> Result<Option<crate::TerminalRecord>, TaskTerminalRefusal> {
-    let result =
-        replay_task_product_counterexample(subject, claim, max_clocks, payload, resources)?;
+    settle_task_counterexample_under(
+        request_index,
+        backend,
+        subject,
+        claim,
+        max_clocks,
+        payload,
+        resources,
+        output,
+        SearchPolicy::V1,
+    )
+}
+
+/// Independently replay and seal the refutation under the selected task policy.
+///
+/// # Errors
+/// As [`settle_task_counterexample`].
+pub fn settle_task_counterexample_under(
+    request_index: RequestIndex,
+    backend: BackendId,
+    subject: &CheckedSubject<'_>,
+    claim: &OccurrenceKey,
+    max_clocks: NonZeroU64,
+    payload: &TemporalCounterexample<TaskProductTransition>,
+    resources: &mut TaskReplayResources<'_>,
+    output: &mut OutputAdmission,
+    policy: SearchPolicy,
+) -> Result<Option<crate::TerminalRecord>, TaskTerminalRefusal> {
+    let result = replay_task_product_counterexample_under(
+        subject, claim, max_clocks, payload, resources, policy,
+    )?;
     if !matches!(
         result.observation(),
         ModelTraceObservation::Reproduced { .. }

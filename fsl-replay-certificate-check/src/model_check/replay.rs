@@ -92,7 +92,9 @@ pub use native_wire::{
     replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
     NativeProtocolPrefixView,
 };
-pub use task_product::replay_task_product_counterexample;
+pub use task_product::{
+    replay_task_product_counterexample, replay_task_product_counterexample_under,
+};
 
 #[cfg(test)]
 #[path = "../../../fsl-semantics/tests/support/tc1070.rs"]
