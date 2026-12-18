@@ -2728,6 +2728,38 @@ mod linked_evaluation_stopped_tests {
             assert_eq!(refusal.cause.as_str(), "invalid-value", "{name}");
         }
 
+        for (name, stop) in [
+            (
+                "diagnostic limit attempted total equals configured cap",
+                json!({"type":"limit-reached", "limit":"max_candidates", "value":"8",
+                    "setting":"expansion.max_candidates", "attempted":"8"}),
+            ),
+            (
+                "accounting attempted charge only reaches configured cap",
+                json!({"type":"accounting", "limit":"work_units", "value":"8",
+                    "setting":"accounting.work_units", "consumed":"7", "next_charge":"1",
+                    "charge_point":"ordering.arithmetic"}),
+            ),
+            (
+                "accounting consumed already exceeds configured cap",
+                json!({"type":"accounting", "limit":"work_units", "value":"8",
+                    "setting":"accounting.work_units", "consumed":"9", "next_charge":"1",
+                    "charge_point":"ordering.arithmetic"}),
+            ),
+            (
+                "capacity request fits available capacity",
+                json!({"type":"capacity", "owner":{"node":{"ordinal":0,"package":"example","path":["Account"]},
+                    "occurrence":{"role":"claim","ordinal":0}}, "required":"8", "available":"8"}),
+            ),
+        ] {
+            let mut malformed = result(&vectors, "linked-kani-evaluation-accounting-stop");
+            malformed["cause"]["stop"] = stop;
+            let refusal =
+                read_result_entry(&malformed, 0, ProviderParty::FirstParty).expect_err(name);
+            assert_eq!(refusal.pointer, "/cause/stop", "{name}");
+            assert_eq!(refusal.cause.as_str(), "invalid-value", "{name}");
+        }
+
         let mut malformed_diagnostic = result(&vectors, "linked-kani-evaluation-refused");
         malformed_diagnostic["cause"]["stop"]["diagnostic"]["cause"] = json!("Not-A-Slug");
         let refusal = read_result_entry(&malformed_diagnostic, 0, ProviderParty::FirstParty)

@@ -1703,11 +1703,16 @@ impl<'de> Deserialize<'de> for LinkedEvaluationStop {
                 };
                 let valid_charge_point =
                     filament_exact::ChargePoint::from_code(&charge_point).is_some();
+                let configured = value.parse::<u64>().ok();
+                let spent = consumed.parse::<u64>().ok();
                 if setting != expected_setting
+                    || configured.is_none()
+                    || spent.is_none()
                     || !canonical_u64_string(&value)
                     || !canonical_u64_string(&consumed)
                     || !canonical_decimal(&next_charge)
                     || !valid_charge_point
+                    || !matches!((configured, spent), (Some(configured), Some(spent)) if spent <= configured && decimal_greater_than_u64(&next_charge, configured - spent))
                 {
                     return Err(invalid());
                 }
@@ -1731,9 +1736,13 @@ impl<'de> Deserialize<'de> for LinkedEvaluationStop {
                     "retained_bytes" => Some("analysis.retained_bytes"),
                     _ => None,
                 };
+                let configured = value.parse::<u64>().ok();
                 if expected_setting != Some(setting.as_str())
+                    || configured.is_none()
                     || !canonical_u64_string(&value)
                     || !canonical_decimal(&attempted)
+                    || !configured
+                        .is_some_and(|configured| decimal_greater_than_u64(&attempted, configured))
                 {
                     return Err(invalid());
                 }
@@ -1749,8 +1758,13 @@ impl<'de> Deserialize<'de> for LinkedEvaluationStop {
                 required,
                 available,
             } => {
-                if !canonical_u64_string(&required)
+                let required_value = required.parse::<u64>().ok();
+                let available_value = available.parse::<u64>().ok();
+                if required_value.is_none()
+                    || available_value.is_none()
+                    || !canonical_u64_string(&required)
                     || !canonical_u64_string(&available)
+                    || !matches!((required_value, available_value), (Some(required), Some(available)) if required > available)
                     || filament_contract_model::CheckedOccurrenceRole::from_wire(
                         &owner.occurrence.role,
                     )
@@ -1797,6 +1811,12 @@ fn canonical_decimal(value: &str) -> bool {
     matches!(value.as_bytes().first(), Some(b'0'..=b'9'))
         && value.bytes().all(|byte| byte.is_ascii_digit())
         && (value == "0" || !value.starts_with('0'))
+}
+
+#[implements("FSpec-FR-331-AC-99")]
+fn decimal_greater_than_u64(value: &str, bound: u64) -> bool {
+    let bound = bound.to_string();
+    value.len() > bound.len() || (value.len() == bound.len() && value > bound.as_str())
 }
 
 impl InconclusiveCause {
