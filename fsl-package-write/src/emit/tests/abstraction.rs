@@ -1467,7 +1467,7 @@ fn rational_record_view_has_two_integer_parts_in_the_admitted_package() {
         population M::configs to "state::configs";
         operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
             n to "n" means Integer, m to "m" means Integer
-        ) result means M::Metadata { member to "member"; other to "other"; };;
+        ) result means M::Metadata { member to "member"; other to "other"; };
     }"#;
     for (mapping, expected) in [
         (" { numerator to \"n\"; denominator to \"d\"; }", ["d", "n"]),
