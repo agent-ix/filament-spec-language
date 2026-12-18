@@ -1332,7 +1332,7 @@ pub(super) fn protocol_analysis_item<'a>(
 }
 
 /// Retained request evidence used to build one negotiated work item.
-struct WorkEvidence<'a> {
+pub(super) struct WorkEvidence<'a> {
     analysis: &'a super::RunInput<'a>,
     binding: &'a super::SubjectBinding<'a>,
     provision: &'a SourceProvision,
@@ -1364,6 +1364,24 @@ fn work<'a>(
         shared,
         cancel,
         fsl_foundation::budget::AccountingPolicy::V1,
+    )
+}
+
+/// Internal entry for the Block's successor accounting contract.
+pub(super) fn work_successor<'a>(
+    evidence: WorkEvidence<'a>,
+    engines: &super::Engines,
+    limits: &super::AnalyzeLimits,
+    shared: Option<crate::provider::Shared<'a>>,
+    cancel: &filament_exact::Cancel,
+) -> super::AnalyzeItem<'a> {
+    work_under_policy(
+        evidence,
+        engines,
+        limits,
+        shared,
+        cancel,
+        fsl_foundation::budget::AccountingPolicy::V2,
     )
 }
 
@@ -1555,7 +1573,7 @@ fn work_under_policy<'a>(
             if item.kind == Capability::TemporalSatisfaction
                 && super::document::is_state_graph(package, &item.claim) =>
         {
-            super::state_graph_item::state_graph_item(
+            super::state_graph_item::state_graph_item_under_policy(
                 analysis,
                 binding,
                 *limits,
@@ -1564,6 +1582,7 @@ fn work_under_policy<'a>(
                 item.request_index,
                 form,
                 digital.then_some(crate::model_check::manifest::METHOD_DIGITAL_CLOCKS),
+                policy,
             )
             .unwrap_or_else(absent)
         }

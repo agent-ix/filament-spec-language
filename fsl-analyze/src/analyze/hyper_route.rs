@@ -26,7 +26,8 @@ use super::instance_records::{single_existential_item, undecided};
 use super::items::{admission, model_refusal, BROKEN};
 use super::{AnalyzeItem, AnalyzeLimits, EngineReport, Refusal, SubjectBinding, TemporalItem};
 use crate::model_check::{
-    alias_provisions, alias_system, check_hyper_capturing_reductions, manifest, HyperCheckRequest,
+    alias_provisions, alias_system, check_hyper_under_policy, manifest, HyperCheckRequest,
+    check_single_existential_under_policy,
     ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,
 };
 
@@ -62,6 +63,28 @@ pub(super) fn hyper_item<'a>(
     key: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
+) -> Option<AnalyzeItem<'a>> {
+    hyper_item_under_policy(
+        analysis,
+        binding,
+        limits,
+        provision,
+        key,
+        index,
+        form,
+        AccountingPolicy::V1,
+    )
+}
+
+pub(super) fn hyper_item_under_policy<'a>(
+    analysis: &super::RunInput<'a>,
+    binding: &SubjectBinding<'a>,
+    limits: AnalyzeLimits,
+    provision: &'a super::SourceProvision,
+    key: &OccurrenceKey,
+    index: RequestIndex,
+    form: &TemporalItem,
+    policy: AccountingPolicy,
 ) -> Option<AnalyzeItem<'a>> {
     let clause = analysis
         .package
@@ -164,6 +187,7 @@ pub(super) fn hyper_item<'a>(
                                 provision,
                                 binding: &binding,
                                 accounting: &mut accounting,
+                                policy,
                             },
                             output_admission,
                         );
@@ -176,7 +200,7 @@ pub(super) fn hyper_item<'a>(
                     );
                     let used_reductions = std::cell::Cell::new(false);
                     let search = limits.effective_model_check_search();
-                    let outcome = match check_hyper_capturing_reductions(
+                    let outcome = match crate::model_check::check_hyper_under_policy(
                         HyperCheckRequest {
                             fingerprint: search.fingerprint,
                             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -200,6 +224,7 @@ pub(super) fn hyper_item<'a>(
                             retained: Some(&retained),
                         },
                         cancel,
+                        policy,
                         &used_reductions,
                         &mut accounting,
                     ) {
@@ -326,6 +351,7 @@ struct SingleControl<'a, 'capture> {
     provision: &'a super::SourceProvision,
     binding: &'a SubjectBinding<'a>,
     accounting: &'capture mut AccountingCapture,
+    policy: AccountingPolicy,
 }
 
 /// Decide and settle an HP-5 item, instance by instance, and report the record
@@ -354,6 +380,7 @@ fn single(
         provision,
         binding,
         accounting,
+        policy,
     } = control;
     let mut budgets = form.limits;
     if let Some(samples) = form.witness_samples {
@@ -365,7 +392,7 @@ fn single(
     };
     search_parameters(accounting, &simulation, None);
     let search = limits.effective_model_check_search();
-    let run = match crate::model_check::check_single_existential_capturing(
+    let run = match check_single_existential_under_policy(
         crate::model_check::SingleExistentialRequest {
             fingerprint: search.fingerprint,
             spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -380,6 +407,7 @@ fn single(
         },
         output_owner,
         cancel,
+        policy,
         Some(accounting),
     ) {
         Ok(run) => run,
@@ -1012,7 +1040,7 @@ impl<'a> PackageRelationSubject<'a> {
                     self.limits,
                     &self.relation,
                     &self.form,
-                    AccountingPolicy::V1,
+                    AccountingPolicy::V2,
                     super::ItemControl {
                         cancel,
                         output_owner: output_admission,
