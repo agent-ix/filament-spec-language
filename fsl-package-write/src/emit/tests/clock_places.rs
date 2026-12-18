@@ -1633,7 +1633,7 @@ fn two_packages_timed_under_one_alias() -> fsl_semantics::check::SourceCheckedGr
 #[trace("FR-093-CON-2", "FR-480-AC-22")]
 #[test]
 fn shared_alias_preserves_checked_owner_bytes() {
-    mod old {
+    mod fixture {
         include!("checked_owner_bytes/shared_alias.rs");
     }
     let graph = two_packages_timed_under_one_alias();
@@ -1650,7 +1650,7 @@ fn shared_alias_preserves_checked_owner_bytes() {
             ]
         );
     }
-    super::emission::assert_checked_owner_bytes(&CheckedPackage::link(graph), old::BYTES);
+    super::emission::assert_checked_owner_bytes(&CheckedPackage::link(graph), fixture::BYTES);
 }
 
 #[trace("FSpec-FR-322-AC-21")]

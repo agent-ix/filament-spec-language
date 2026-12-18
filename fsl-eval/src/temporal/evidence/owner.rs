@@ -1062,6 +1062,7 @@ mod tests {
     use super::*;
     use crate::temporal::finite_window::Valuation;
     use crate::temporal::window::AggregateSample;
+    use ix_trace_rs::trace;
     use std::collections::BTreeMap;
 
     fn admitted(
@@ -1178,7 +1179,7 @@ mod tests {
     }
 
     #[test]
-    #[ix_trace_rs::trace("TC-3036", "FR-944-AC-8", "FR-944-AC-13", "FR-944-AC-2")]
+    #[trace("TC-3036", "FR-944-AC-8", "FR-944-AC-13", "FR-944-AC-2")]
     fn owner_admission_uses_derived_membership_and_quarter_tick_units() {
         for event_positions in [false, true] {
             let owner = admitted(
@@ -1188,6 +1189,11 @@ mod tests {
             )
             .expect("owner admission and strict partial read");
             let qualified = &owner.qualified;
+            assert_eq!(
+                owner.request.package.revision.as_str(),
+                "filament.checked-package/v3"
+            );
+            assert_eq!(qualified.package(), &owner.request.package);
             let unit = if event_positions {
                 "position/4"
             } else {
@@ -1280,7 +1286,7 @@ mod tests {
     }
 
     #[test]
-    #[ix_trace_rs::trace("TC-3036", "FR-944-AC-8", "FR-944-AC-11")]
+    #[trace("TC-3036", "FR-944-AC-8", "FR-944-AC-11")]
     fn relabelled_equal_facts_share_one_owner_record_but_keep_both_labels() {
         let first = position("first", 3, Valuation::True);
         let second = position("second", 3, Valuation::True);
@@ -1361,7 +1367,7 @@ mod tests {
     }
 
     #[test]
-    #[ix_trace_rs::trace("TC-3036", "FR-944-AC-8")]
+    #[trace("TC-3036", "FR-944-AC-8")]
     fn recorded_arrivals_are_scaled_and_absence_takes_the_event_time_as_the_interim_instant() {
         let mut observed = position("arrival", 3, Valuation::True);
         observed.arrival = Some(8);
