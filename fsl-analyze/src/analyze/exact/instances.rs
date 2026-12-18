@@ -206,14 +206,15 @@ pub(super) fn run(
                         paths: Vec::new(),
                         subsystem: Some(Box::new(subsystem.clone())),
                     };
-                    match checker.replay_on_each_witness_with_work_scope(
+                    match checker.replay_on_each_witness_with_policy(
                         claims,
                         &item,
                         &witness,
                         accounting::document(accounting, document_limits),
                         accounting::witness_paths(accounting, limits.max_witness_paths),
                         cancel,
-                        Some(&work),
+                        &work,
+                        accounting.policy(),
                     ) {
                         Ok(replayed @ ProbabilityWitnessReplay::Reproduced(_)) => {
                             return finish_replay(
@@ -277,14 +278,15 @@ pub(super) fn run(
             if let Some(tamper) = tamper_witness {
                 tamper(&mut witness);
             }
-            let replayed = match checker.replay_on_each_witness_with_work_scope(
+            let replayed = match checker.replay_on_each_witness_with_policy(
                 claims,
                 &item,
                 &witness,
                 accounting::document(accounting, document_limits),
                 accounting::witness_paths(accounting, limits.max_witness_paths),
                 cancel,
-                Some(&work),
+                &work,
+                accounting.policy(),
             ) {
                 Ok(replayed) => replayed,
                 Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {

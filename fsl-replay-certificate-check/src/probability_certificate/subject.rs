@@ -592,6 +592,55 @@ impl<'p> ProbabilityCheckSubject<'p> {
         )
     }
 
+    /// Replay an instance witness under the item's selected accounting policy.
+    ///
+    /// # Errors
+    ///
+    /// The original worker admission, work or document failure.
+    #[doc(hidden)]
+    #[allow(clippy::too_many_arguments)]
+    #[implements("FR-203-AC-32", "FR-875-AC-9")]
+    pub fn replay_on_each_witness_with_policy(
+        &self,
+        claims: Claims<'_>,
+        item: &ObligationIdentity,
+        evidence: &ProbabilisticCounterexample,
+        limits: ProbabilityDocumentLimits,
+        max_paths: u64,
+        cancel: &Cancel,
+        work: &WorkScope,
+        policy: AccountingPolicy,
+    ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
+        if policy == AccountingPolicy::V1 {
+            return self.replay_on_each_witness_with_work_scope(
+                claims,
+                item,
+                evidence,
+                limits,
+                max_paths,
+                cancel,
+                Some(work),
+            );
+        }
+        if let Some(cause) = cancel.tripped() {
+            return Err(ProbabilityDocumentError::Cancelled(cause));
+        }
+        let system = self
+            .system
+            .scoped_probability_worker_with_policy(work.clone(), cancel, policy)
+            .map_err(|failure| super::document::reset_long_run::worker_failure(failure, cancel))?;
+        super::replay_on_each_witness_with_work_scope(
+            &system,
+            claims,
+            item,
+            evidence,
+            limits,
+            max_paths,
+            cancel,
+            Some(work),
+        )
+    }
+
     /// Replay a negative witness through this subject, whichever route built
     /// it. The package-identity guards of the free entries are redundant here:
     /// the subject owns the one package its system was built from.
