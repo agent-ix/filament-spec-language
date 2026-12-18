@@ -1662,7 +1662,12 @@ fn a_disabled_step_is_charged() {
 }
 
 #[test]
-#[trace("FR-1011-AC-1", "FR-1011-AC-2", "FSpec-FR-801-AC-2", "FSpec-FR-801-AC-8")]
+#[trace(
+    "FR-1011-AC-1",
+    "FR-1011-AC-2",
+    "FSpec-FR-801-AC-2",
+    "FSpec-FR-801-AC-8"
+)]
 fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
     use filament_exact::{Charge, ChargePoint, LimitKind};
     use fsl_engine_plan::plan_search::search_with_policy;
@@ -1709,6 +1714,22 @@ fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
     // From 1, both inc and double reach 2 at the first step and cost one.
     // The earlier inc prefix survives and reaches 4 by doubling.
     assert_eq!(steps, ["inc", "double"]);
+
+    let (duplicate, _, _) = run(
+        &world,
+        4,
+        lengths,
+        limited(PlanLimit::MaxWork, 4),
+        None,
+    );
+    assert_eq!(duplicate.status, PlanStatus::Incomplete);
+    assert_eq!((duplicate.explored.states, duplicate.explored.work), (2, 4));
+    assert!(matches!(
+        duplicate.cause,
+        Some(PlanStopCause::LimitReached { ref setting, value: 4, .. })
+            if setting == "plan_search.max_work"
+    ));
+    assert!(duplicate.plan.is_none() && duplicate.certificate.is_none());
 
     let (small_key, _, _) = run(
         &world,
