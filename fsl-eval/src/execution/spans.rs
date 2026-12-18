@@ -4,7 +4,6 @@
 use filament_exact::accounting_v2::{
     AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus,
 };
-use fsl_foundation::budget::SearchPolicy;
 use ix_trace_rs::implements;
 
 /// Tracks span boundaries in one checked body.
@@ -47,15 +46,12 @@ impl CheckedSpanCursor<EventLocus> {
 impl<L> CheckedSpanCursor<L> {
     const MAX_ENTRIES: u8 = 64;
 
-    /// Start tracking an expression or callable's spans for the selected
-    /// accounting policy. The first span uses the checked body root.
-    pub fn for_body(policy: SearchPolicy, root: L) -> Option<Self> {
-        match policy {
-            SearchPolicy::V1 => None,
-            SearchPolicy::Successor => Some(Self {
-                first: Some(root),
-                remaining: 0,
-            }),
+    /// Start tracking an expression or callable's spans. The first span uses
+    /// the checked body root.
+    pub fn for_body(root: L) -> Self {
+        Self {
+            first: Some(root),
+            remaining: 0,
         }
     }
 
@@ -98,7 +94,7 @@ mod tests {
     #[test]
     #[trace("FR-262-AC-16")]
     fn span_sixty_five_needs_a_grant_at_its_own_entry() {
-        let mut spans = CheckedSpanCursor::for_body(SearchPolicy::Successor, 0).expect("v2 spans");
+        let mut spans = CheckedSpanCursor::for_body(0);
         let mut paid = Vec::new();
         for entry in 1..=64 {
             spans
@@ -121,10 +117,8 @@ mod tests {
 
     #[test]
     #[trace("FR-262-AC-16")]
-    fn selected_continuation_begins_a_span_at_its_first_entry() {
-        assert!(CheckedSpanCursor::for_body(SearchPolicy::V1, 0).is_none());
-
-        let mut spans = CheckedSpanCursor::for_body(SearchPolicy::Successor, 0).expect("v2 spans");
+    fn continuation_begins_a_span_at_its_first_entry() {
+        let mut spans = CheckedSpanCursor::for_body(0);
         let mut entries = Vec::new();
         spans
             .enter(&1, |site| {

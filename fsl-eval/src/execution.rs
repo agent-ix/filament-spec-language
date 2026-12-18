@@ -963,19 +963,3 @@ fn call_failure(failure: PrepareFailure) -> CallFailure {
         PrepareFailure::Fault(fault) => CallFailure::Fault(fault),
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::resolved_session_limits;
-    use ix_trace_rs::trace;
-
-    #[trace("NFR-130-AC-4")]
-    #[test]
-    fn resolved_request_bounds_are_forwarded_without_a_fallback() {
-        for resolved in [0, 1, 1_048_576, u64::MAX] {
-            let limits = resolved_session_limits(resolved);
-            assert_eq!(limits.live_occurrences, resolved);
-            assert_eq!(limits.held, 0);
-        }
-    }
-}

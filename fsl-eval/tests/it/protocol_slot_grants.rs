@@ -7,7 +7,6 @@ use filament_exact::accounting_v2::{
 };
 use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
 use fsl_eval::execution::{grant_application, grant_dispatch, grant_visit, CheckedSpanCursor};
-use fsl_foundation::budget::SearchPolicy;
 use fsl_semantics::check::SCALAR_LIMITS_UNLIMITED as UNLIMITED;
 use ix_trace_rs::trace;
 
@@ -29,6 +28,16 @@ fn account(limits: ScalarLimits, first: EventDescriptor) -> SelectedAccount {
 }
 
 #[test]
+#[trace("NFR-130-AC-4")]
+fn resolved_request_bounds_flow_into_session_limits_without_a_fallback() {
+    for resolved in [0, 1, 1_048_576, u64::MAX] {
+        let limits = fsl_eval::execution::resolved_session_limits(resolved);
+        assert_eq!(limits.live_occurrences, resolved);
+        assert_eq!(limits.held, 0);
+    }
+}
+
+#[test]
 #[trace("NFR-009-AC-5")]
 fn successive_slot_borrows_keep_the_paid_prefix_for_the_next_span() {
     let limits = ScalarLimits {
@@ -36,14 +45,14 @@ fn successive_slot_borrows_keep_the_paid_prefix_for_the_next_span() {
         ..UNLIMITED
     };
     let mut shared = account(limits, event(EventKind::Span, 0, 10));
-    let mut first = CheckedSpanCursor::for_body(SearchPolicy::Successor, site(10)).unwrap();
+    let mut first = CheckedSpanCursor::for_body(site(10));
     first
         .enter_with_grant(&mut shared.cursor(), &site(11), || {
             event(EventKind::Span, 1, 20)
         })
         .expect("the first slot fits");
 
-    let mut second = CheckedSpanCursor::for_body(SearchPolicy::Successor, site(20)).unwrap();
+    let mut second = CheckedSpanCursor::for_body(site(20));
     let mut cursor = shared.cursor();
     let stop = second
         .enter_with_grant(&mut cursor, &site(21), || event(EventKind::Span, 2, 22))
@@ -108,8 +117,7 @@ fn straight_line_entries_stop_at_the_first_unpaid_span() {
             root.clone(),
         );
         let mut cursor = selected.cursor();
-        let mut spans = CheckedSpanCursor::for_body(SearchPolicy::Successor, root.locus.clone())
-            .expect("the successor policy uses scalar spans");
+        let mut spans = CheckedSpanCursor::for_body(root.locus.clone());
         spans
             .enter_with_grant(&mut cursor, &site(1), || second.clone())
             .expect("the first span fits");

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Successor execution checkpoints whose work is defined by FSL.
+//! Execution checkpoints whose work is defined by FSL.
 
 use filament_exact::accounting_v2::{
     AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus, GrantRequest, SizeIncrement,

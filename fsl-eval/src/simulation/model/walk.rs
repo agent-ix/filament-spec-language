@@ -20,8 +20,8 @@ use std::rc::Rc;
 
 use super::footprints::Enforcement;
 use super::{
-    contracts, frames, Application, ClauseInfo, ModelFinding, ModelSimState, ModelSystem, BROKEN,
-    EXHAUSTED,
+    contracts, frames, Application, ClauseInfo, ModelExpansion, ModelFinding, ModelSimState,
+    ModelSystem, BROKEN, EXHAUSTED,
 };
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 
@@ -2131,9 +2131,6 @@ pub(super) fn visit_plan_candidates(
     }
     Ok(super::NativeCandidateVisit::Complete)
 }
-
-/// One model state's expansion.
-type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 
 /// Expand `state`: its findings and every successor (FR-120).
 ///
