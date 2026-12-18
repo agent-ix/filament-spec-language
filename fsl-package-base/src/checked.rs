@@ -2,6 +2,8 @@
 //! Base-owned emission limits and the canonical wire bytes carrier.
 
 use alloc::{sync::Arc, vec::Vec};
+#[cfg(feature = "std")]
+use fsl_foundation::budget::AccountingPolicy;
 use ix_trace_rs::implements;
 /// The caller-owned ceiling of one `filament.checked-package/v2` emission
 /// (FR-255 `emit.output_bytes`, FR-264 Behavior 5). It has no `Default`: the
@@ -113,37 +115,54 @@ impl fsl_foundation::SettingLimits for EmitLimits {
     }
 }
 
-/// S4 wire output (ADR-013 T-1): canonical checked-package/v2 bytes and
-/// the manifest package name (FR-087-AC-8/TC-247: the only `EmittedPackage`).
+/// S4 wire output (ADR-013 T-1): canonical checked-package bytes, their
+/// manifest identity and their bound accounting policy.
 ///
-/// A caller cannot supply a forged name or bytes: both fields are private,
-/// and this type's own (`pub(super)`) constructor is crate-local --
+/// A caller cannot supply a forged identity, binding or bytes: the fields
+/// are private, and this type's own constructor is crate-local.
 /// naming this struct's private fields directly from outside `fsl-package-base`
 /// (ADR-013 O-02) does not compile:
 /// ```compile_fail,E0451
 /// use fsl_package::EmittedPackage;
 /// let forged = EmittedPackage {
 ///     bytes: Vec::new(),
-///     name: todo!(),
+///     identity: todo!(),
+///     accounting_policy: todo!(),
 /// };
 /// ```
 ///
 /// filament:canonical
 #[cfg(feature = "std")]
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Eq, PartialEq)]
 pub struct EmittedPackage {
     bytes: Arc<Vec<u8>>,
     identity: filament_contract_model::ContractSourceV1,
+    accounting_policy: AccountingPolicy,
+}
+
+#[cfg(feature = "std")]
+impl core::fmt::Debug for EmittedPackage {
+    fn fmt(&self, formatter: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        let mut record = formatter.debug_struct("EmittedPackage");
+        record
+            .field("bytes", &self.bytes)
+            .field("identity", &self.identity);
+        if self.accounting_policy != AccountingPolicy::V1 {
+            record.field("accounting_policy", &self.accounting_policy);
+        }
+        record.finish()
+    }
 }
 
 #[cfg(feature = "std")]
 impl EmittedPackage {
-    /// The v2 writer's crate-local constructor (ADR-011 T-8, M-4).
-    /// The encoder writes canonical bytes under `name`, locked by `lock`; an
-    /// encoding refusal is returned as `E`. External callers cannot construct this type.
+    /// The writer's crate-local constructor (ADR-011 T-8, M-4).
+    /// The encoder writes canonical bytes under `name` with the same lock
+    /// and policy. An encoding refusal is returned as `E`.
     pub(crate) fn new<E>(
         name: &str,
         lock: &filament_contract_model::CheckedPackageLockV2,
+        accounting_policy: AccountingPolicy,
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
         let mut bytes = encode(name)?;
@@ -155,6 +174,7 @@ impl EmittedPackage {
                 name: name.into(),
                 lock: lock.clone(),
             },
+            accounting_policy,
         })
     }
 
@@ -164,9 +184,14 @@ impl EmittedPackage {
         Arc::ptr_eq(&self.bytes, &other.bytes)
     }
 
-    /// The emitted `filament.checked-package/v2` bytes.
+    /// The emitted checked-package bytes.
     pub fn bytes(&self) -> &[u8] {
         self.bytes.as_slice()
+    }
+
+    /// The accounting definition selected by these bytes.
+    pub fn accounting_policy(&self) -> AccountingPolicy {
+        self.accounting_policy
     }
 
     /// The package name these bytes declare.

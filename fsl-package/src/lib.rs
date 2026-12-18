@@ -184,15 +184,16 @@ pub use fsl_package_read::source_read::{
 pub use fsl_package_read::ImportedClauseFailure;
 #[cfg(feature = "std")]
 pub use fsl_package_read::{
-    checked_package_refusal_code, hyper_roots, resolve_hyper_root, resolve_schedulability_root,
-    resolve_state_graph_root, schedulability_roots, state_graph_roots, AdmittedPackages,
-    CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
-    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind,
-    ClauseRootUnresolved, ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep,
-    ClockResetNode, HyperRoot, HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep,
-    SchedulabilityRoot, SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode,
-    TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedModelReadFailure, TimedNodeMetadata,
-    UnsupportedWire, UrgencyNode, V2ReadRefusal,
+    checked_package_refusal_code, hyper_roots, read_versioned_checked_package_at,
+    resolve_hyper_root, resolve_schedulability_root, resolve_state_graph_root,
+    schedulability_roots, state_graph_roots, AdmittedPackages, CheckedClockPlace,
+    CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart, CheckedGuardQuantifier,
+    CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClauseRootUnresolved,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, HyperRoot,
+    HyperRootUnresolved, ImportViewRefusal, ResolvedClockPathStep, SchedulabilityRoot,
+    SourceMapDefect, StateGraphKind, StateGraphRoot, TimeInvariantNode, TimedLiteralTypes,
+    TimedModelError, TimedModelNodes, TimedModelReadFailure, TimedNodeMetadata, UnsupportedWire,
+    UrgencyNode, V2ReadRefusal,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_write::emit::emit;
@@ -205,7 +206,8 @@ pub use fsl_package_write::{
     checked_occurrence, clock_configuration_invalid_field, clock_kind,
     declaration_less_function_id, dependency_emission, emit_monitor_plan_over, emit_timed_models,
     emitted_package_name, has_original_source_operation, hyper_clock_name, hyper_wrapper,
-    is_model_binding_name, link_prepared, link_with, link_with_prepared, original_source_operation,
+    is_model_binding_name, link_prepared, link_with, link_with_accounting_policy,
+    link_with_prepared, link_with_prepared_accounting_policy, original_source_operation,
     profile_clock_kind, provide_closure, provide_package, read_evaluation_emission,
     read_evaluation_package, read_import_view, remembered_emission, source_emission_operation,
     supply_closure, Analysis, Dependency, EmitPurpose, EmitRequest, Linked, MonitorPlanWire,

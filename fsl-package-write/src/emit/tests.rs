@@ -113,6 +113,7 @@ use crate::read::{read_v2, Read};
 use crate::V2ReadLimits;
 
 mod abstraction;
+mod accounting_policy;
 use emission::{
     emit_checked, emit_checked_with_limits, emit_checked_with_typed_graph, emit_package,
     protocol_results,

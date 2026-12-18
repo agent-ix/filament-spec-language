@@ -357,7 +357,7 @@ pub fn emit_monitor_plan_over(
     limits: fsl_package_base::V2ReadLimits,
     emit: crate::checked::EmitLimits,
 ) -> Result<Emission, EmitRefusal> {
-    let read = crate::read::read_checked_package_v2_at(
+    let read = crate::read::read_versioned_checked_package_at(
         fsl_package_base::EmittedPackage::bytes(fsl_package_base::Emission::package(retained)),
         identity,
         fsl_package_base::Emission::artifact_identity(retained).clone(),
@@ -384,6 +384,11 @@ pub fn emit_monitor_plan_over(
         }
     })?;
     let base = read.into_value().admitted;
+    super::require_accounting_policy(
+        retained.package().name(),
+        retained.package().accounting_policy(),
+        super::admitted_accounting_policy(&base)?,
+    )?;
     let mut emission = emit_monitor_plan(&base, retained, plan, emit)?;
     let mut evidence = evidence.clone();
     for feature in &base.lock().required_features {
@@ -1468,35 +1473,49 @@ pub(super) fn finish(
     if let Some(rows) = &mut protocol_requirements {
         super::protocol_requirements::rekey(rows, changes, use_budget)?;
     }
-    let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
-        filament_contract_model::encode_checked_package_v2_with_protocol_requirement_occurrences(
-            name,
-            &lock,
-            &semantic_graph,
-            CheckedPackageSourceCorrespondenceRef {
-                source_map: &source_map,
-                refinement_step_rows: base.refinement_step_rows(),
-            },
-            CheckedPackageSidecarsRef {
-                checked_term_data: checked_term_data.as_ref(),
-                temporal_bindings: base.temporal_bindings(),
-                temporal_clause_names: base.temporal_clause_names(),
-                claim_names: base.claim_names(),
-                operation_effects: operation_effects.as_deref(),
-                schedulability_claims: None,
-                operation_bodies: operation_bodies.as_deref(),
-            },
-            (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-            correlation_rows.as_deref(),
-            (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-            None,
-            protocol_requirements.as_deref(),
-            &capability_report,
-            &diagnostics,
-            fsl_package_base::internal::canonical_limits(limits),
-        )
-        .map_err(fsl_package_base::EmitRefusal::from)
-    })?;
+    let accounting_policy = super::admitted_accounting_policy(base)?;
+    let encode = match accounting_policy {
+        fsl_foundation::budget::AccountingPolicy::V1 => {
+            filament_contract_model::encode_checked_package_v2_with_protocol_requirement_occurrences
+        }
+        fsl_foundation::budget::AccountingPolicy::V2 => {
+            filament_contract_model::encode_checked_package_v3_with_protocol_requirement_occurrences
+        }
+    };
+    let package = fsl_package_base::internal::emitted_package(
+        base.name(),
+        &lock,
+        accounting_policy,
+        |name| {
+            encode(
+                name,
+                &lock,
+                &semantic_graph,
+                CheckedPackageSourceCorrespondenceRef {
+                    source_map: &source_map,
+                    refinement_step_rows: base.refinement_step_rows(),
+                },
+                CheckedPackageSidecarsRef {
+                    checked_term_data: checked_term_data.as_ref(),
+                    temporal_bindings: base.temporal_bindings(),
+                    temporal_clause_names: base.temporal_clause_names(),
+                    claim_names: base.claim_names(),
+                    operation_effects: operation_effects.as_deref(),
+                    schedulability_claims: None,
+                    operation_bodies: operation_bodies.as_deref(),
+                },
+                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
+                correlation_rows.as_deref(),
+                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+                None,
+                protocol_requirements.as_deref(),
+                &capability_report,
+                &diagnostics,
+                fsl_package_base::internal::canonical_limits(limits),
+            )
+            .map_err(fsl_package_base::EmitRefusal::from)
+        },
+    )?;
     let retained_nodes = super::retained_nodes(&semantic_graph);
     let mut probe = super::NoopEmitProbe;
     let nodes = super::document_nodes(semantic_graph, &mut probe)?;
@@ -1748,17 +1767,27 @@ mod tests {
     }
 
     fn rekeyed_final(text: &str) -> Rekeyed {
+        rekeyed_final_with_policy(text, fsl_foundation::budget::AccountingPolicy::V1)
+    }
+
+    fn rekeyed_final_with_policy(
+        text: &str,
+        policy: fsl_foundation::budget::AccountingPolicy,
+    ) -> Rekeyed {
         let (_, checked) = super::super::tests::package_from_text(text);
         let limits = crate::checked::EmitLimits::new(1 << 20);
-        let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
-            .expect("scalar functions emit");
+        let retained = super::super::emit(
+            &checked,
+            &crate::EmitRequest::new(limits).accounting_policy(policy),
+        )
+        .expect("scalar functions emit");
         let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
-        let base = match read_checked_package(
+        let base = match CheckedPackageV2::read_versioned(
             retained.package().bytes(),
             read_limits,
             retained.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
             other => panic!("the scalar base must read: {other:?}"),
         };
         let mut nodes = base.resolved_graph().nodes.clone();
@@ -1804,12 +1833,12 @@ mod tests {
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the final writer emits rekeyed scalar functions");
-        let final_package = match read_checked_package(
+        let final_package = match CheckedPackageV2::read_versioned(
             final_emission.package().bytes(),
             read_limits,
             final_emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
             other => panic!("the final writer's value-validity rows must read: {other:?}"),
         };
         Rekeyed {
@@ -1819,6 +1848,26 @@ mod tests {
             evidence: final_emission.evidence().clone(),
             changes,
         }
+    }
+
+    #[trace("FSpec-FR-322-AC-309", "FSpec-FR-322-AC-684")]
+    #[test]
+    fn accounting_policy_survives_monitor_entry_rekey() {
+        let policy = fsl_foundation::budget::AccountingPolicy::V2;
+        let changed = rekeyed_final_with_policy(
+            "function init using v(x: Integer): Integer pure { x + 1 }\n\
+             function on_event using v(x: Integer): Integer pure { x + 2 }\n\
+             function on_watermark using v(x: Integer): Integer pure { x + 3 }\n\
+             function on_gap using v(x: Integer): Integer pure { x + 4 }\n",
+            policy,
+        );
+        assert!(changed.changes.iter().all(|(old, new)| old != new));
+        assert_eq!(changed.base.lock(), changed.final_package.lock());
+        assert_eq!(
+            changed.final_package.contract_version(),
+            "filament.checked-package/v3"
+        );
+        assert_eq!(changed.final_package.accounting_policy(), policy.identity());
     }
 
     /// The guards from the outermost to frame `at`, as (guard, holds, region of

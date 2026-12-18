@@ -13,6 +13,7 @@ use filament_exact::NodeKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::source::provenance::{InvalidProvenance, PackageSourceMap, RawSourceRef};
 use fsl_foundation::Code;
@@ -83,12 +84,13 @@ pub struct SourceObjectOperationFacts {
 }
 
 /// ADR-013 O-22: IR refused the artifact's contract version.
-/// `unknown_wire`/`unsupported-wire`, naming the version IR read and the one
-/// this reader admits.
+/// `unknown_wire`/`unsupported-wire`, naming the version IR read and the
+/// formats this reader admits.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct UnsupportedWire {
     /// The `contract_version` IR read.
     pub actual: Box<str>,
+    pub(crate) expected: &'static str,
 }
 
 impl CatalogCoded for UnsupportedWire {
@@ -101,10 +103,7 @@ impl CatalogCoded for UnsupportedWire {
     fn catalog_fields(&self) -> Option<BTreeMap<&'static str, String>> {
         Some(BTreeMap::from([
             ("actual", self.actual.to_string()),
-            (
-                "expected",
-                filament_contract_model::CHECKED_PACKAGE_V2.to_owned(),
-            ),
+            ("expected", self.expected.to_owned()),
         ]))
     }
 }
@@ -236,6 +235,20 @@ pub enum OmissionCause {
 /// cannot be written is omitted instead ([`OmittedNode`]).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EmitRefusal {
+    /// An explicitly requested policy conflicts with the versioned input.
+    #[error(
+        "package {package} binds accounting policy {}, but the emission requested {}",
+        .bound.identity(),
+        .requested.identity()
+    )]
+    AccountingPolicyMismatch {
+        /// Package carrying the authenticated or emitted binding.
+        package: Box<str>,
+        /// Policy bound by this package.
+        bound: AccountingPolicy,
+        /// Policy selected by the caller or earlier input.
+        requested: AccountingPolicy,
+    },
     /// No node of the package can be written, and FR-322 admits no empty
     /// semantic graph.
     #[error("no node of the package can be written to a checked-package/v2 graph")]
@@ -1222,6 +1235,7 @@ impl EmitRefusal {
     /// The catalog code (FR-010).
     pub fn code(&self) -> Code {
         match self {
+            Self::AccountingPolicyMismatch { .. } => Code::InvalidPackage,
             Self::NothingToEmit { .. }
             | Self::UnlocatedOccurrence { .. }
             | Self::UnknownOccurrenceRole { .. }
@@ -1280,6 +1294,7 @@ impl EmitRefusal {
     /// The catalog cause, where the code has one (FR-010).
     pub fn cause(&self) -> Option<&'static str> {
         match self {
+            Self::AccountingPolicyMismatch { .. } => Some("accounting-policy-mismatch"),
             Self::StaleProtocolReference { .. } => Some("missing-name"),
             Self::MonitorBaseRefused(_) => None,
             Self::ClockSelection(refusal) => Some(refusal.cause.as_str()),
@@ -1730,9 +1745,12 @@ impl Emission {
     #[must_use]
     pub fn with_package_bytes(mut self, bytes: Vec<u8>) -> Self {
         let identity = self.package.identity().clone();
-        self.package = match EmittedPackage::new(&identity.name, &identity.lock, |_| {
-            Ok::<_, std::convert::Infallible>(bytes)
-        }) {
+        self.package = match EmittedPackage::new(
+            &identity.name,
+            &identity.lock,
+            self.package.accounting_policy(),
+            |_| Ok::<_, std::convert::Infallible>(bytes),
+        ) {
             Ok(package) => package,
             Err(never) => match never {},
         };

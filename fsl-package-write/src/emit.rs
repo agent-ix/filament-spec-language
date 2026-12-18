@@ -19,27 +19,27 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2_with_protocol_requirement_occurrences, ApplicationOperator,
+    bind_checked_package_v3_lock, encode_checked_package_v2_with_protocol_requirement_occurrences,
+    encode_checked_package_v3_with_protocol_requirement_occurrences, ApplicationOperator,
     CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
     CheckedAbstractionObject, CheckedAbstractionParameter, CheckedAbstractionPopulation,
-    CheckedAbstractionRelationship, CheckedArtifactRef,
-    CheckedCapability, CheckedCapabilityDisposition, CheckedComponentClause,
-    CheckedCompositionComponent, CheckedCompositionPremise, CheckedDeclaration,
-    CheckedDeclaredNodeId, CheckedDependencyClockSelection, CheckedDependencyOperand,
-    CheckedDependencySelection, CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId,
-    CheckedEnvironmentEntry, CheckedEnvironmentSupplies, CheckedFairnessGranularity,
-    CheckedFairnessKind, CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification,
-    CheckedGuaranteeMeasure, CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind,
-    CheckedNodeOwner, CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedOperandEntry, CheckedOperationAnchorBody, CheckedOriginalDeclarationId,
-    CheckedPackageEvidence, CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
+    CheckedAbstractionRelationship, CheckedArtifactRef, CheckedCapability,
+    CheckedCapabilityDisposition, CheckedComponentClause, CheckedCompositionComponent,
+    CheckedCompositionPremise, CheckedDeclaration, CheckedDeclaredNodeId,
+    CheckedDependencyClockSelection, CheckedDependencyOperand, CheckedDependencySelection,
+    CheckedDiagnosticsV2, CheckedDimensionOperand, CheckedEffectiveId, CheckedEnvironmentEntry,
+    CheckedEnvironmentSupplies, CheckedFairnessGranularity, CheckedFairnessKind,
+    CheckedFairnessSupply, CheckedFieldScope, CheckedFrameModification, CheckedGuaranteeMeasure,
+    CheckedGuaranteeProgress, CheckedJson, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
+    CheckedNodeTag, CheckedOccurrence, CheckedOccurrenceRole, CheckedOperandEntry,
+    CheckedOperationAnchorBody, CheckedOriginalDeclarationId, CheckedPackageEvidence,
+    CheckedPackageLockV2, CheckedPackageNodeRef, CheckedPackageSidecarsRef,
     CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedRational,
     CheckedRefinementStepRowRegion, CheckedScopedDeletion, CheckedSelection, CheckedSelectionRole,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef,
     CheckedSourceRegion, CheckedTerm, DimensionTerm, LiteralKind, ModelForm, NominalBody,
     ProtocolCorrelationProvenance, ProtocolCorrelationRow, ProtocolForm, ScalarTypeForm, StateForm,
-    TimedModelForm,
-    ValueForm,
+    TimedModelForm, ValueForm,
 };
 
 use crate::wire_id::{StructuralIds, StructuralKeys};
@@ -55,16 +55,17 @@ use filament_exact::{Cancel, NodeKey, Origin, PathSegment, Role};
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::source::provenance::{PackageSourceMap, RawSourceRef, SourceRegion};
 use fsl_foundation::Code;
 use fsl_package_base::internal::checked_package as checked_data;
 use fsl_semantics::check::quantity_spelling;
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{
-    AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm,
-    FrameDeletesScoped, FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole,
-    LeafTerm, LiteralValue, MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner,
-    SemanticNode, SuppliesEntry, TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
+    AbstractionNodes, Binding, BindingValue, BodyTerm, DeclaringForm, FrameDeletesScoped,
+    FrameModifies, FrameScope, FrameTerm, GroupMember, GroupTerm, LawRole, LeafTerm, LiteralValue,
+    MeasureEntry, MemberTerm, NodeRef, NodeTag, OperationLaw, Owner, SemanticNode, SuppliesEntry,
+    TimeNominalForm, TimeNominalOrigin, TupleMember, TupleTerm,
 };
 use fsl_semantics::source::RefinementFacts;
 use fsl_semantics::value::nominal_payload::NominalPayload;
@@ -170,6 +171,30 @@ pub fn link_with(
     imports: Vec<Import>,
     emit: EmitLimits,
 ) -> Result<CheckedPackage, LinkRefusal> {
+    link_with_policy(graph, imports, emit, None)
+}
+
+/// Link fresh source against executable packages of the selected policy.
+///
+/// # Errors
+/// Refuses incompatible dependency emissions before constructing a package.
+#[implements("FSpec-FR-322-AC-684")]
+pub fn link_with_accounting_policy(
+    graph: SourceCheckedGraph,
+    imports: Vec<Import>,
+    emit: EmitLimits,
+    policy: AccountingPolicy,
+) -> Result<CheckedPackage, LinkRefusal> {
+    link_with_policy(graph, imports, emit, Some(policy))
+}
+
+fn link_with_policy(
+    graph: SourceCheckedGraph,
+    imports: Vec<Import>,
+    emit: EmitLimits,
+    accounting_policy: Option<AccountingPolicy>,
+) -> Result<CheckedPackage, LinkRefusal> {
+    let policy = accounting_policy.unwrap_or(AccountingPolicy::V1);
     let mut dependencies: BTreeMap<LibraryName, Arc<CheckedPackage>> = BTreeMap::new();
     let mut selections: BTreeMap<LibraryName, ResolvedDependency> = BTreeMap::new();
     let mut dependency_emissions = BTreeMap::new();
@@ -178,7 +203,7 @@ pub fn link_with(
         .map(|import| import.identity.clone())
         .collect();
     for import in imports {
-        let linked = check_dependency_emission(&import, emit)?;
+        let linked = check_dependency_emission(&import, emit, policy)?;
         let direct = checked_data::direct_selection(Arc::clone(&import.package));
         let transitive =
             checked_data::selections(&import.package)
@@ -187,7 +212,9 @@ pub fn link_with(
                     (
                         identity.clone(),
                         checked_data::via_selection(&import, resolved),
-                        dependency_emission(&import.package, identity).cloned().map(Arc::new),
+                        dependency_emission(&import.package, identity)
+                            .cloned()
+                            .map(Arc::new),
                     )
                 });
         let entries: Vec<_> = core::iter::once((import.identity.clone(), direct, Some(linked)))
@@ -208,7 +235,10 @@ pub fn link_with(
         graph,
         dependencies,
         selections,
-        request::LinkSnapshot(dependency_emissions),
+        request::LinkSnapshot {
+            emissions: dependency_emissions,
+            accounting_policy,
+        },
         direct_imports,
     ))
 }
@@ -223,7 +253,32 @@ pub fn link_with_prepared(
     graph: SourceCheckedGraph,
     imports: Vec<Import>,
     emit: EmitLimits,
+    owner: crate::UseEmissionBudget,
+) -> Result<CheckedPackage, LinkRefusal> {
+    link_with_prepared_policy(graph, imports, emit, owner, None)
+}
+
+/// Link a prepared source check and its executable dependencies under the
+/// selected policy, retaining the check's original source-use owner.
+///
+/// # Errors
+/// Preserves ordinary linking and policy-association refusals.
+pub fn link_with_prepared_accounting_policy(
+    graph: SourceCheckedGraph,
+    imports: Vec<Import>,
+    emit: EmitLimits,
+    owner: crate::UseEmissionBudget,
+    policy: AccountingPolicy,
+) -> Result<CheckedPackage, LinkRefusal> {
+    link_with_prepared_policy(graph, imports, emit, owner, Some(policy))
+}
+
+fn link_with_prepared_policy(
+    graph: SourceCheckedGraph,
+    imports: Vec<Import>,
+    emit: EmitLimits,
     mut owner: crate::UseEmissionBudget,
+    policy: Option<AccountingPolicy>,
 ) -> Result<CheckedPackage, LinkRefusal> {
     if !owner.prepared_for(&graph) {
         return Err(LinkRefusal::SourceUseOwnerRequired);
@@ -231,7 +286,7 @@ pub fn link_with_prepared(
     owner
         .reserve_source_grant()
         .map_err(LinkRefusal::SourceCapture)?;
-    let mut package = link_with(graph, imports, emit)?;
+    let mut package = link_with_policy(graph, imports, emit, policy)?;
     checked_data::set_source_use_owner(&mut package, owner.shared_state());
     Ok(package)
 }
@@ -242,20 +297,28 @@ pub fn link_with_prepared(
 fn check_dependency_emission(
     import: &Import,
     emit: EmitLimits,
+    policy: AccountingPolicy,
 ) -> Result<Arc<Emission>, LinkRefusal> {
+    let dependency_refusal = |refusal| LinkRefusal::DependencyEmission {
+        identity: import.identity.clone(),
+        refusal: Some(Box::new(refusal)),
+    };
+    let request = EmitRequest::new(emit).accounting_policy(policy);
     let emission = match remembered_emission(&import.package) {
-        Some(emission) => emission,
+        Some(emission) => {
+            let package = emission.package();
+            require_accounting_policy(package.name(), package.accounting_policy(), policy)
+                .map_err(dependency_refusal)?;
+            emission
+        }
         None => Arc::new(
             if checked_data::source_use_owner(&import.package).is_some() {
                 original_source_operation(&import.package)
-                    .and_then(|mut operation| operation.emit(&crate::EmitRequest::new(emit)))
+                    .and_then(|mut operation| operation.emit(&request))
             } else {
-                crate::emit(&import.package, &crate::EmitRequest::new(emit))
+                crate::emit(&import.package, &request)
             }
-            .map_err(|refusal| LinkRefusal::DependencyEmission {
-                identity: import.identity.clone(),
-                refusal: Some(Box::new(refusal)),
-            })?,
+            .map_err(dependency_refusal)?,
         ),
     };
     if !emission.omitted().is_empty() {
@@ -271,6 +334,32 @@ fn check_dependency_emission(
         });
     }
     Ok(emission)
+}
+
+fn require_accounting_policy(
+    package: &str,
+    bound: AccountingPolicy,
+    requested: AccountingPolicy,
+) -> Result<(), EmitRefusal> {
+    if bound != requested {
+        return Err(EmitRefusal::AccountingPolicyMismatch {
+            package: package.into(),
+            bound,
+            requested,
+        });
+    }
+    Ok(())
+}
+
+fn admitted_accounting_policy(package: &CheckedPackageV2) -> Result<AccountingPolicy, EmitRefusal> {
+    AccountingPolicy::from_identity(package.accounting_policy()).ok_or_else(|| {
+        EmitRefusal::Encoding {
+            reason: format!(
+                "the admitted accounting policy {} has no writer",
+                package.accounting_policy(),
+            ),
+        }
+    })
 }
 
 /// Add one library of the closure: its selection, and the emission it was
@@ -5626,6 +5715,7 @@ fn emit_checked_protocol_results_impl<'a>(
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
     limits: EmitLimits,
+    accounting_policy: AccountingPolicy,
     probe: &mut dyn EmitProbe,
     source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<ProtocolEmission<'a>, EmitRefusal> {
@@ -5635,9 +5725,12 @@ fn emit_checked_protocol_results_impl<'a>(
         |location| graph.region(location),
         |_| None,
         cancel,
-        &ir_decodes,
-        selections,
-        limits,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: selections,
+            limits,
+            accounting_policy,
+        },
         !graph.protocol_order().is_empty() || probe.repeated_read_index_rewrite(),
         None,
         probe,
@@ -5758,6 +5851,7 @@ fn emit_checked_for_analysis_impl(
     selections: &[TemporalClockSelection],
     cancel: &Cancel,
     limits: EmitLimits,
+    accounting_policy: AccountingPolicy,
     source_owner: Option<&mut UseEmissionBudget>,
 ) -> fsl_package_base::AnalysisEmission {
     if let Err(refusal) = require_protocol_results_for_refusals(package) {
@@ -5770,9 +5864,12 @@ fn emit_checked_for_analysis_impl(
         |location| graph.region(location),
         |_| None,
         cancel,
-        &ir_decodes,
-        selections,
-        limits,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: selections,
+            limits,
+            accounting_policy,
+        },
         false,
         Some(&mut retained),
         &mut NoopEmitProbe,
@@ -7976,35 +8073,45 @@ pub fn emit_timed_models(
         ProtocolCorrelationProvenance::Unavailable(_) => None,
     };
     let protocol_requirements = protocol_requirements::carried_rows(base, &mut use_budget)?;
-    let package = fsl_package_base::internal::emitted_package(base.name(), &lock, |name| {
-        encode_checked_package_v2_with_protocol_requirement_occurrences(
-            name,
-            &lock,
-            &semantic_graph,
-            CheckedPackageSourceCorrespondenceRef {
-                source_map: &source_map,
-                refinement_step_rows: None,
-            },
-            CheckedPackageSidecarsRef {
-                checked_term_data: checked_term_data.as_ref(),
-                temporal_bindings: base.temporal_bindings(),
-                temporal_clause_names: base.temporal_clause_names(),
-                claim_names: base.claim_names(),
-                operation_effects: operation_effects.as_deref(),
-                schedulability_claims: None,
-                operation_bodies: base.operation_body_rows(),
-            },
-            (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
-            correlation_rows.as_deref(),
-            (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
-            type_invariant_forms.as_deref(),
-            protocol_requirements.as_deref(),
-            &capability_report,
-            &diagnostics,
-            fsl_package_base::internal::canonical_limits(limits),
-        )
-        .map_err(fsl_package_base::EmitRefusal::from)
-    })?;
+    let accounting_policy = admitted_accounting_policy(base)?;
+    let encode = match accounting_policy {
+        AccountingPolicy::V1 => encode_checked_package_v2_with_protocol_requirement_occurrences,
+        AccountingPolicy::V2 => encode_checked_package_v3_with_protocol_requirement_occurrences,
+    };
+    let package = fsl_package_base::internal::emitted_package(
+        base.name(),
+        &lock,
+        accounting_policy,
+        |name| {
+            encode(
+                name,
+                &lock,
+                &semantic_graph,
+                CheckedPackageSourceCorrespondenceRef {
+                    source_map: &source_map,
+                    refinement_step_rows: None,
+                },
+                CheckedPackageSidecarsRef {
+                    checked_term_data: checked_term_data.as_ref(),
+                    temporal_bindings: base.temporal_bindings(),
+                    temporal_clause_names: base.temporal_clause_names(),
+                    claim_names: base.claim_names(),
+                    operation_effects: operation_effects.as_deref(),
+                    schedulability_claims: None,
+                    operation_bodies: base.operation_body_rows(),
+                },
+                (!requirement_rows.is_empty()).then_some(requirement_rows.as_slice()),
+                correlation_rows.as_deref(),
+                (!path_condition_frames.is_empty()).then_some(path_condition_frames.as_slice()),
+                type_invariant_forms.as_deref(),
+                protocol_requirements.as_deref(),
+                &capability_report,
+                &diagnostics,
+                fsl_package_base::internal::canonical_limits(limits),
+            )
+            .map_err(fsl_package_base::EmitRefusal::from)
+        },
+    )?;
     let selected_rows: fsl_package_base::internal::SelectedEmissionRows = (
         Vec::new(),
         Vec::new(),
@@ -8063,6 +8170,7 @@ fn emit_package_decoding(
             decodes,
             temporal_selections: &[],
             limits,
+            accounting_policy: AccountingPolicy::V1,
         },
         &mut NoopEmitProbe,
         None,
@@ -8365,6 +8473,7 @@ struct EmitPackagePlan<'a> {
     decodes: &'a dyn Fn(CheckedNodeTag, &str) -> bool,
     temporal_selections: &'a [TemporalClockSelection],
     limits: EmitLimits,
+    accounting_policy: AccountingPolicy,
 }
 
 #[implements("FR-1052-AC-17")]
@@ -8382,9 +8491,7 @@ fn emit_package_inner_with_probe(
         regions,
         fault,
         cancel,
-        plan.decodes,
-        plan.temporal_selections,
-        plan.limits,
+        plan,
         false,
         None,
         probe,
@@ -8411,9 +8518,14 @@ pub(crate) fn emitted_document_nodes(
         regions,
         |_| None,
         &source_emission_cancel(package, limits)?,
-        &ir_decodes,
-        &[],
-        limits,
+        EmitPackagePlan {
+            decodes: &ir_decodes,
+            temporal_selections: &[],
+            limits,
+            accounting_policy: EmitRequest::new(limits)
+                .selected_for(package)?
+                .selected_policy(),
+        },
         true,
         None,
         &mut probe,
@@ -8467,14 +8579,18 @@ fn emit_package_nodes(
     regions: impl Fn(&Location) -> Option<SourceRegion>,
     fault: impl Fn(&CheckedNodeId) -> Option<EmitRefusal>,
     cancel: &Cancel,
-    decodes: &dyn Fn(CheckedNodeTag, &str) -> bool,
-    temporal_selections: &[TemporalClockSelection],
-    limits: EmitLimits,
+    plan: EmitPackagePlan<'_>,
     keep_nodes: bool,
     mut retained_graph: Option<&mut AnalysisGraphCapture>,
     probe: &mut dyn EmitProbe,
     source_owner: Option<&mut UseEmissionBudget>,
 ) -> Result<(Emission, Vec<CheckedSemanticNodeV2>), EmitRefusal> {
+    let EmitPackagePlan {
+        decodes,
+        temporal_selections,
+        limits,
+        accounting_policy,
+    } = plan;
     let mut local_budget;
     let mut use_budget = if let Some(owner) = source_owner {
         if !owner.prepared_for(package.checker_record()) {
@@ -8755,7 +8871,7 @@ fn emit_package_nodes(
     let root = DefinitionRole::Root.identity();
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
-    let lock = CheckedPackageLockV2 {
+    let mut lock = CheckedPackageLockV2 {
         sources: sources.into_iter().collect(),
         edition: edition.clone(),
         profile_selections: profile_selections.clone(),
@@ -8765,6 +8881,9 @@ fn emit_package_nodes(
         refinement_internals: None,
         dependency_clock_selections: dependency_clock_selections(package),
     };
+    if accounting_policy == AccountingPolicy::V2 {
+        bind_checked_package_v3_lock(&mut lock)?;
+    }
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Lock));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Inspection));
@@ -9063,8 +9182,17 @@ fn emit_package_nodes(
     let package = fsl_package_base::internal::emitted_package(
         graph.checked().package_name(),
         &lock,
+        accounting_policy,
         |name| {
-            encode_checked_package_v2_with_protocol_requirement_occurrences(
+            let encode = match accounting_policy {
+                AccountingPolicy::V1 => {
+                    encode_checked_package_v2_with_protocol_requirement_occurrences
+                }
+                AccountingPolicy::V2 => {
+                    encode_checked_package_v3_with_protocol_requirement_occurrences
+                }
+            };
+            encode(
                 name,
                 &lock,
                 &semantic_graph,

@@ -103,9 +103,14 @@ impl<'a> SourceEmissionOperation<'a> {
             regions,
             |_| None,
             &cancel,
-            &ir_decodes,
-            &[],
-            limits,
+            EmitPackagePlan {
+                decodes: &ir_decodes,
+                temporal_selections: &[],
+                limits,
+                accounting_policy: EmitRequest::new(limits)
+                    .selected_for(self.package)?
+                    .selected_policy(),
+            },
             true,
             None,
             &mut NoopEmitProbe,
@@ -124,7 +129,10 @@ impl<'a> SourceEmissionOperation<'a> {
     /// original budget refusals; changing the operation context is refused.
     #[implements("FSpec-FR-322-AC-666")]
     pub fn emit<P: EmitPurpose>(&mut self, request: &EmitRequest<'_, P>) -> P::Output<'a> {
-        <P as purpose::Run>::within(request, self)
+        match request.selected_for(self.package) {
+            Ok(request) => <P as purpose::Run>::within(&request, self),
+            Err(refusal) => <P as purpose::Run>::refused(refusal),
+        }
     }
 
     /// The handle an emission of this operation runs under.

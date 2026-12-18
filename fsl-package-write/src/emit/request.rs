@@ -32,7 +32,10 @@ pub fn emitted_package_name(package: &CheckedPackage) -> Option<&str> {
 
 // Constructed only by link_with after unifying the selected graphs. An
 // arbitrary map supplied to base lacks this type, even with identical keys.
-pub(super) struct LinkSnapshot(pub(super) BTreeMap<LibraryName, Arc<Emission>>);
+pub(super) struct LinkSnapshot {
+    pub(super) emissions: BTreeMap<LibraryName, Arc<Emission>>,
+    pub(super) accounting_policy: Option<AccountingPolicy>,
+}
 
 /// The exact emission selected by this importer, independent of later emits.
 #[implements("FR-640-AC-17")]
@@ -40,7 +43,10 @@ pub fn dependency_emission<'a>(
     package: &'a CheckedPackage,
     identity: &LibraryName,
 ) -> Option<&'a Emission> {
-    checked_data::link_snapshot::<LinkSnapshot>(package)?.0.get(identity).map(AsRef::as_ref)
+    checked_data::link_snapshot::<LinkSnapshot>(package)?
+        .emissions
+        .get(identity)
+        .map(AsRef::as_ref)
 }
 
 /// Places each occurrence `check` recorded at a source region.
@@ -58,6 +64,10 @@ pub struct EmitRequest<'a, P = Package<'a>> {
     /// The caller's ceiling on the package's canonical bytes
     /// (`emit.output_bytes`).
     pub limits: EmitLimits,
+    /// An explicit accounting policy, or the policy of the selected
+    /// dependency inputs when one is present. A fresh, unselected source
+    /// defaults to v1.
+    pub accounting_policy: Option<AccountingPolicy>,
     /// Explicit clock configurations for every temporal declaration whose
     /// selected profile requires one (FR-050, FR-322-AC-294). Each selection
     /// is joined to the checked graph by its exact source document and
@@ -91,7 +101,7 @@ pub struct EmitRequest<'a, P = Package<'a>> {
     pub through_original_operation: bool,
 }
 
-/// The package's `filament.checked-package/v2` bytes. [`emit`] returns
+/// The package's canonical checked-package bytes. [`emit`] returns
 /// `Result<Emission, EmitRefusal>`.
 #[derive(Clone, Copy, Default)]
 pub struct Package<'a> {
@@ -147,6 +157,7 @@ impl<P: std::fmt::Debug> std::fmt::Debug for EmitRequest<'_, P> {
         formatter
             .debug_struct("EmitRequest")
             .field("limits", &self.limits)
+            .field("accounting_policy", &self.accounting_policy)
             .field("temporal_selections", &self.temporal_selections)
             .field("cancel", &self.cancel)
             .field("purpose", &self.purpose)
@@ -160,6 +171,7 @@ impl<'a> EmitRequest<'a> {
     pub fn new(limits: EmitLimits) -> Self {
         Self {
             limits,
+            accounting_policy: None,
             temporal_selections: None,
             cancel: None,
             purpose: Package::default(),
@@ -196,6 +208,13 @@ impl<'a> EmitRequest<'a> {
 }
 
 impl<'a, P> EmitRequest<'a, P> {
+    /// Select the immutable accounting identity of fresh source emission.
+    #[must_use]
+    pub fn accounting_policy(mut self, policy: AccountingPolicy) -> Self {
+        self.accounting_policy = Some(policy);
+        self
+    }
+
     /// With explicit clock selections.
     #[must_use]
     pub fn selections(mut self, selections: &'a [TemporalClockSelection]) -> Self {
@@ -214,6 +233,7 @@ impl<'a, P> EmitRequest<'a, P> {
     fn for_purpose<Q>(self, purpose: Q) -> EmitRequest<'a, Q> {
         EmitRequest {
             limits: self.limits,
+            accounting_policy: self.accounting_policy,
             temporal_selections: self.temporal_selections,
             cancel: self.cancel,
             purpose,
@@ -224,6 +244,37 @@ impl<'a, P> EmitRequest<'a, P> {
             #[cfg(any(test, feature = "test-support"))]
             through_original_operation: self.through_original_operation,
         }
+    }
+
+    /// Resolve package-origin policy before starting any writer work.
+    pub(super) fn selected_for(&self, package: &CheckedPackage) -> Result<Self, EmitRefusal>
+    where
+        P: Copy,
+    {
+        let bound = checked_data::link_snapshot::<LinkSnapshot>(package).and_then(|snapshot| {
+            snapshot
+                .emissions
+                .values()
+                .next()
+                .map(|emission| (emission.package().name(), emission.package().accounting_policy()))
+                .or_else(|| {
+                    snapshot
+                        .accounting_policy
+                        .map(|policy| (package.checked().package_name(), policy))
+                })
+        });
+        if let (Some((name, bound)), Some(requested)) = (bound, self.accounting_policy) {
+            require_accounting_policy(name, bound, requested)?;
+        }
+        let policy = bound
+            .map(|(_, policy)| policy)
+            .or(self.accounting_policy)
+            .unwrap_or(AccountingPolicy::V1);
+        Ok(self.accounting_policy(policy))
+    }
+
+    pub(super) fn selected_policy(&self) -> AccountingPolicy {
+        self.accounting_policy.unwrap_or(AccountingPolicy::V1)
     }
 
     /// The same request as a [`Dependency`] emission.
@@ -293,7 +344,6 @@ impl<'a, P> EmitRequest<'a, P> {
 }
 
 pub(super) mod purpose {
-    #[cfg(any(test, feature = "test-support"))]
     use super::EmitRefusal;
     use super::{CheckedPackage, EmitRequest, SourceEmissionOperation};
 
@@ -312,14 +362,13 @@ pub(super) mod purpose {
             operation: &mut SourceEmissionOperation<'p>,
         ) -> Self::Output<'p>;
         /// `refusal` as this purpose reports it.
-        #[cfg(any(test, feature = "test-support"))]
         fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p>;
     }
 }
 
 /// A purpose of an [`EmitRequest`]: [`Package`], [`Dependency`], [`Linked`],
 /// [`Analysis`] or [`ProtocolResults`].
-pub trait EmitPurpose: purpose::Run {}
+pub trait EmitPurpose: purpose::Run + Copy {}
 
 impl EmitPurpose for Package<'_> {}
 impl EmitPurpose for Dependency {}
@@ -334,14 +383,18 @@ pub fn emit<'p, P: EmitPurpose>(
     package: &'p CheckedPackage,
     request: &EmitRequest<'_, P>,
 ) -> P::Output<'p> {
+    let request = match request.selected_for(package) {
+        Ok(request) => request,
+        Err(refusal) => return <P as purpose::Run>::refused(refusal),
+    };
     #[cfg(any(test, feature = "test-support"))]
     if request.through_original_operation && crate::has_original_source_operation(package) {
         return match crate::original_source_operation(package) {
-            Ok(mut operation) => <P as purpose::Run>::within(request, &mut operation),
+            Ok(mut operation) => <P as purpose::Run>::within(&request, &mut operation),
             Err(refusal) => <P as purpose::Run>::refused(refusal),
         };
     }
-    <P as purpose::Run>::over(request, package)
+    <P as purpose::Run>::over(&request, package)
 }
 
 /// One pass over `package` as `request` places and observes it, charging
@@ -385,6 +438,7 @@ pub(super) fn emit_placed<P>(
             decodes: &ir_decodes,
             temporal_selections: request.temporal_selections.unwrap_or_default(),
             limits: request.limits,
+            accounting_policy: request.selected_policy(),
         },
         probe,
         source_owner,
@@ -434,7 +488,9 @@ impl purpose::Run for Package<'_> {
             None => {
                 if remembers {
                     require_protocol_results_for_refusals(package)?;
-                    if let Some(emission) = remembered_emission(package) {
+                    if let Some(emission) = remembered_emission(package).filter(|emission| {
+                        emission.package().accounting_policy() == request.selected_policy()
+                    }) {
                         return remembered_within(&emission, limits, package.checker_record());
                     }
                 }
@@ -468,7 +524,6 @@ impl purpose::Run for Package<'_> {
         Ok(emission)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Err(refusal)
     }
@@ -499,7 +554,6 @@ impl purpose::Run for Dependency {
         Ok(emission)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Err(refusal)
     }
@@ -514,7 +568,11 @@ impl purpose::Run for Linked<'_> {
         let selected = checked_data::selections(package).get(identity)?;
         let graph = checked_data::selected_package(selected).checker_record();
         let emission = dependency_emission(package, identity)?;
-        Some(remembered_within(emission, request.limits, graph))
+        let offered = emission.package();
+        Some(
+            require_accounting_policy(offered.name(), offered.accounting_policy(), request.selected_policy())
+                .and_then(|()| remembered_within(emission, request.limits, graph)),
+        )
     }
 
     fn within<'p>(
@@ -524,7 +582,6 @@ impl purpose::Run for Linked<'_> {
         Self::over(request, operation.package)
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Some(Err(refusal))
     }
@@ -551,6 +608,7 @@ impl purpose::Run for Analysis {
             request.temporal_selections.unwrap_or_default(),
             cancel,
             request.limits,
+            request.selected_policy(),
             None,
         )
     }
@@ -567,11 +625,11 @@ impl purpose::Run for Analysis {
             request.temporal_selections.unwrap_or_default(),
             &cancel,
             request.limits,
+            request.selected_policy(),
             Some(operation.budget()),
         )
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         fsl_package_base::AnalysisEmission::Refused(refusal)
     }
@@ -599,6 +657,7 @@ fn emit_protocol_pass<'p>(
         request.temporal_selections.unwrap_or_default(),
         cancel,
         request.limits,
+        request.selected_policy(),
         probe,
         source_owner,
     )
@@ -629,7 +688,6 @@ impl purpose::Run for ProtocolResults {
         emit_protocol_pass(package, request, &cancel, Some(operation.budget()))
     }
 
-    #[cfg(any(test, feature = "test-support"))]
     fn refused<'p>(refusal: EmitRefusal) -> Self::Output<'p> {
         Err(refusal)
     }

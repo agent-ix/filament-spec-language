@@ -12,15 +12,16 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageLimit, CheckedPackageRefusalCode, CheckedPackageV2,
-    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
+    CheckedPackageEvidence, CheckedPackageIncomplete, CheckedPackageLimit,
+    CheckedPackageRefusalCode, CheckedPackageV2, CheckedPackageV2ReadResult, CheckedSemanticNodeV2,
+    CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
 };
 
 use crate::wire_id::{WireGraph, WireIdError};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::diagnostic::{Code, JsonPointer, LimitExceeded, Locus, StageFailure, Staged};
 #[cfg(any(test, feature = "test-support"))]
 use fsl_foundation::source::provenance::InvalidProvenance;
@@ -364,6 +365,7 @@ pub fn read_v2(
                 effective_limits,
                 admitted,
                 timed_models,
+                ..
             } = staged.into_value();
             Read::Verified {
                 package,
@@ -544,11 +546,12 @@ impl Artifact {
     }
 }
 
-/// An I2 read that admitted canonical v2 bytes and matched the requested
+/// An I2 read that admitted canonical checked-package bytes and matched the requested
 /// library name to the package's manifest name (FR-087-AC-1, AC-3).
 #[derive(Clone, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct V2Read {
+    accounting_policy: AccountingPolicy,
     /// The admitted package's structural exports.
     #[doc(hidden)]
     pub package: ImportView,
@@ -569,18 +572,30 @@ pub struct V2Read {
     pub timed_models: Vec<TimedModelNodes>,
 }
 
+impl V2Read {
+    /// The policy authenticated by the package's own carrier and lock.
+    pub fn accounting_policy(&self) -> AccountingPolicy {
+        self.accounting_policy
+    }
+}
+
 /// Debug writes every node key of the import view and the source map under
 /// one table, so each node is written once.
 impl DebugWith for V2Read {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         let V2Read {
+            accounting_policy,
             package,
             source_map,
             effective_limits,
             admitted,
             timed_models,
         } = self;
-        f.debug_struct("V2Read")
+        let mut record = f.debug_struct("V2Read");
+        if *accounting_policy != AccountingPolicy::V1 {
+            record.field("accounting_policy", accounting_policy);
+        }
+        record
             .field("package", &With(package, table))
             .field("source_map", &With(source_map, table))
             .field("effective_limits", effective_limits)
@@ -622,6 +637,32 @@ pub fn read_checked_package_v2_at(
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
 ) -> V2ReadOutcome {
+    read_checked_package_at(bytes, identity, artifact_identity, limits, evidence, false)
+}
+
+/// Read and verify either version of a checked package, retaining its
+/// authenticated accounting identity for the caller's later association.
+///
+/// This is package intake. Execution must separately admit that policy.
+#[implements("FSpec-FR-322-AC-684")]
+pub fn read_versioned_checked_package_at(
+    bytes: &[u8],
+    identity: LibraryName,
+    artifact_identity: RawSourceRef,
+    limits: V2ReadLimits,
+    evidence: &CheckedPackageEvidence,
+) -> V2ReadOutcome {
+    read_checked_package_at(bytes, identity, artifact_identity, limits, evidence, true)
+}
+
+fn read_checked_package_at(
+    bytes: &[u8],
+    identity: LibraryName,
+    artifact_identity: RawSourceRef,
+    limits: V2ReadLimits,
+    evidence: &CheckedPackageEvidence,
+    versioned: bool,
+) -> V2ReadOutcome {
     #[cfg(any(test, feature = "test-support"))]
     STRICT_READ_COUNT.with(|count| count.set(count.get() + 1));
     if bytes.len() > fsl_package_base::internal::read_limit_values(&limits).0 {
@@ -633,8 +674,21 @@ pub fn read_checked_package_v2_at(
             u128::try_from(bytes.len()).unwrap_or(u128::MAX),
         )));
     }
-    match read_checked_package(bytes, limits.for_ir(), evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => {
+    let read = if versioned {
+        CheckedPackageV2::read_versioned(bytes, limits.for_ir(), evidence)
+    } else {
+        CheckedPackageV2::read(bytes, limits.for_ir(), evidence)
+    };
+    match read {
+        CheckedPackageV2ReadResult::Admitted(package) => {
+            let Some(accounting_policy) =
+                AccountingPolicy::from_identity(package.accounting_policy())
+            else {
+                return refused(V2ReadRefusal::Fault(InternalFault::new(
+                    "I2",
+                    "admitted-package-accounting-policy-is-supported",
+                )));
+            };
             if package.name() != identity.as_str() {
                 return refused(fsl_package_base::V2ReadRefusal::IdentityMismatch {
                     expected: identity,
@@ -710,6 +764,7 @@ pub fn read_checked_package_v2_at(
             };
             match ImportView::of(&candidate) {
                 Ok(view) => Ok(Staged::new(V2Read {
+                    accounting_policy,
                     package: view,
                     source_map,
                     effective_limits: limits,
@@ -721,7 +776,7 @@ pub fn read_checked_package_v2_at(
                 ))),
             }
         }
-        CheckedPackageDispatchResult::Refused(mut refusal) => {
+        CheckedPackageV2ReadResult::Refused(mut refusal) => {
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             let artifact = Artifact::new(artifact_identity);
             let locus =
@@ -731,8 +786,16 @@ pub fn read_checked_package_v2_at(
                 };
             refused(match (refusal.code, &refusal.contract_version, locus) {
                 (CheckedPackageRefusalCode::UnknownContractVersion, Some(actual), Some(locus)) => {
+                    let expected = if versioned {
+                        "filament.checked-package/v2, filament.checked-package/v3"
+                    } else {
+                        filament_contract_model::CHECKED_PACKAGE_V2
+                    };
                     fsl_package_base::V2ReadRefusal::UnsupportedVersion {
-                        wire: fsl_package_base::internal::unsupported_wire(actual.clone()),
+                        wire: fsl_package_base::internal::unsupported_wire(
+                            actual.clone(),
+                            expected,
+                        ),
                         locus,
                     }
                 }
@@ -742,7 +805,7 @@ pub fn read_checked_package_v2_at(
                 },
             })
         }
-        CheckedPackageDispatchResult::CatalogUnavailable(_) => {
+        CheckedPackageV2ReadResult::CatalogUnavailable(_) => {
             refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                 "I2",
                 "operation-catalog-unavailable",
@@ -750,10 +813,10 @@ pub fn read_checked_package_v2_at(
         }
         // The host refused an allocation the read had admitted: a tool fault,
         // not a judgement of the package.
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => refused(
+        CheckedPackageV2ReadResult::HostAllocationFailed(failure) => refused(
             fsl_package_base::V2ReadRefusal::HostAllocationFailed(failure),
         ),
-        CheckedPackageDispatchResult::Incomplete(CheckedPackageIncomplete {
+        CheckedPackageV2ReadResult::Incomplete(CheckedPackageIncomplete {
             limit_kind: kind,
             limit,
             consumed,
