@@ -6,6 +6,7 @@
 
 use filament_exact::{Cancel, CancelCause};
 use fsl_eval::simulation::model::{en5_route, ModelSystem, RegionCause, RouteChoice, TimedSystem};
+use fsl_foundation::budget::SearchPolicy;
 use fsl_replay::ModelCheckLimit;
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::{ObligationReductions, Reductions};
@@ -14,7 +15,7 @@ use ix_trace_rs::implements;
 use crate::exact_probabilistic::route::conditions;
 use crate::exact_probabilistic::{timed_region_route, ExactProbLimits, ProductStop};
 use crate::zone_check::{
-    check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
+    check_timed_model_under, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
     ZoneCheckRefusal, ZoneCheckRequest, ZoneStop, ZoneUndecided,
 };
 
@@ -68,6 +69,7 @@ pub(super) fn fairness_free_route(
         cancel,
         true,
         &mut |_, _, _| {},
+        SearchPolicy::V1,
     )
 }
 
@@ -81,9 +83,33 @@ pub(super) fn timed_route_with_limits(
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Option<TimedRoute> {
-    route_of(system, timed, claim, limits, cancel, false, observe)
+    timed_route_under(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        observe,
+        SearchPolicy::V1,
+    )
 }
 
+pub(super) fn timed_route_under(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
+    policy: SearchPolicy,
+) -> Option<TimedRoute> {
+    route_of(system, timed, claim, limits, cancel, false, observe, policy)
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the EN-5 route and its fairness-free projection share the EN-6 policy"
+)]
 fn route_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,
@@ -92,6 +118,7 @@ fn route_of(
     cancel: &Cancel,
     fairness_free: bool,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
+    policy: SearchPolicy,
 ) -> Option<TimedRoute> {
     let conditions = match conditions(system, timed, claim, cancel) {
         Ok(Some(mut conditions)) => {
@@ -101,7 +128,7 @@ fn route_of(
         Ok(None) => return None,
         Err(stop) => return Some(TimedRoute::Stopped(ProductStop::NativeConstruction(stop))),
     };
-    let lock = || match time_lock(timed, limits, cancel, observe) {
+    let lock = || match time_lock(timed, limits, cancel, observe, policy) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
         TimeLockFact::Stopped(stop) => Err(stop),
@@ -144,13 +171,33 @@ pub(super) fn region_product_with_limits(
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
 ) -> Result<bool, ProductStop> {
+    region_product_under(
+        system,
+        timed,
+        claim,
+        limits,
+        cancel,
+        observe,
+        SearchPolicy::V1,
+    )
+}
+
+pub(super) fn region_product_under(
+    system: &ModelSystem<'_>,
+    timed: &TimedSystem<'_, '_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    limits: &ExactProbLimits,
+    cancel: &Cancel,
+    observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
+    policy: SearchPolicy,
+) -> Result<bool, ProductStop> {
     let strict = timed_region_route(timed, claim);
     let Some(conditions) =
         conditions(system, timed, claim, cancel).map_err(ProductStop::NativeConstruction)?
     else {
         return Ok(strict);
     };
-    let lock = || match time_lock(timed, limits, cancel, observe) {
+    let lock = || match time_lock(timed, limits, cancel, observe, policy) {
         TimeLockFact::None => Ok(false),
         TimeLockFact::ReachableOrUnknown => Ok(true),
         TimeLockFact::Stopped(stop) => Err(stop),
@@ -178,6 +225,7 @@ fn time_lock(
     limits: &ExactProbLimits,
     cancel: &Cancel,
     observe: &mut dyn FnMut(&ZoneCheckLimits, u64, Option<ZoneStop>),
+    policy: SearchPolicy,
 ) -> TimeLockFact {
     if cancel.poll() {
         if let Some(cause) = cancel.tripped() {
@@ -203,7 +251,7 @@ fn time_lock(
         ..ZoneCheckLimits::default()
     };
     observe(&search_limits, timed.max_clocks().get(), None);
-    let outcome = check_timed_model(
+    let outcome = check_timed_model_under(
         ZoneCheckRequest {
             subject: timed,
             item: ZoneCheckItem::TimeLockFreedom,
@@ -216,6 +264,7 @@ fn time_lock(
             reductions: &Reductions::default(),
         },
         cancel,
+        policy,
     );
     if let Ok(ZoneCheckOutcome::Stopped { cause, .. }) = &outcome {
         observe(&search_limits, timed.max_clocks().get(), Some(*cause));

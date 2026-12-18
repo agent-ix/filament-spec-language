@@ -55,7 +55,7 @@ use crate::statistical::{
     StatisticalRequest,
 };
 use crate::zone_check::{
-    check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
+    check_timed_model_under, check_timed_refinement_retaining_systems, manifest as en6,
     TimedLivenessHalf, TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome,
     ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
 };
@@ -1292,6 +1292,25 @@ pub(super) fn settle_zone_item_with_claim(
     cancel: &Cancel,
     claim: Option<&OccurrenceKey>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
+    settle_zone_item_under(
+        index,
+        item,
+        owner,
+        cancel,
+        claim,
+        fsl_foundation::budget::SearchPolicy::V1,
+    )
+}
+
+/// Settle an EN-6 item with the search policy selected for the route.
+pub(super) fn settle_zone_item_under(
+    index: RequestIndex,
+    item: TimedItem<'_, Value>,
+    owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    claim: Option<&OccurrenceKey>,
+    policy: fsl_foundation::budget::SearchPolicy,
+) -> Result<EngineReport, AnalyzeRefusal> {
     let TimedItem {
         exploration,
         request,
@@ -1314,7 +1333,7 @@ pub(super) fn settle_zone_item_with_claim(
         _ => None,
     };
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(match check_timed_model(request, cancel) {
+        Ok(match check_timed_model_under(request, cancel, policy) {
             Ok(outcome) => {
                 let record = match settle_zone_check(
                     ZoneItem::Outcome(&outcome),

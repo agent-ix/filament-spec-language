@@ -16,10 +16,10 @@
 //! - The concrete search runs first because the symbolic quotient of a large
 //!   refutable set can exhaust its work budget before reaching a miss, while
 //!   the concrete search refutes within its own small bound.
-//! - An accepted proof overrides a bounded concrete stop. The run-time
-//!   cross-check between the shared S3 `TaskAutomaton` lowering and the
-//!   concrete FR-419 `TaskProductSystem` is only the concrete search not
-//!   refuting; the S3 sampled cross-check tests are the guard for agreement.
+//! - Under v1 an accepted proof overrides a bounded concrete stop. Under the
+//!   successor schedule a denied expansion fixes the task-search frontier.
+//!   The S3 sampled cross-check tests guard agreement between the shared
+//!   `TaskAutomaton` lowering and the concrete FR-419 `TaskProductSystem`.
 //! - The pass stops at the first reachable miss and builds no certificate,
 //!   including a miss FR-418 would allow as a time-locked `locked` node: a
 //!   completeness loss only, the concrete search then decides.
@@ -33,7 +33,9 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
+use fsl_foundation::budget::{
+    Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure, SearchPolicy,
+};
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
@@ -358,6 +360,28 @@ pub(super) fn prepared_item_selected<'a>(
     index: RequestIndex,
     selected: fsl_eval::simulation::model::TaskProductSelection<'a>,
 ) -> Option<AnalyzeItem<'a>> {
+    prepared_item_selected_under(
+        simulation,
+        limits,
+        options,
+        claim,
+        index,
+        selected,
+        SearchPolicy::V1,
+    )
+}
+
+/// Borrow the selected premises and apply the request's search policy.
+#[implements("FR-249-AC-12")]
+pub(super) fn prepared_item_selected_under<'a>(
+    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
+    limits: super::AnalyzeLimits,
+    options: &super::ItemOptions,
+    claim: &OccurrenceKey,
+    index: RequestIndex,
+    selected: fsl_eval::simulation::model::TaskProductSelection<'a>,
+    policy: SearchPolicy,
+) -> Option<AnalyzeItem<'a>> {
     let (_task_sets, checked_claim, _task_set, first_release) = selected;
     let model = first_release.operation().model();
     let package = &first_release.operation().key().package;
@@ -402,8 +426,8 @@ pub(super) fn prepared_item_selected<'a>(
                 // The concrete search first: `max_task_product_work` bounds it and
                 // only it refutes, so a refutable set never waits on the symbolic
                 // pass's far larger quotient. The pass runs only for a search that
-                // neither refuted nor was cancelled, and an accepted proof settles
-                // the item `proved` over whatever bounded stop the search ended on.
+                // neither refuted nor was cancelled. Under the successor policy,
+                // denied work fixes the incomplete result before that pass.
                 let search_limits = crate::zone_check::TaskProductSearchLimits {
                     max_work: max_work.map_or(DEFAULT_MAX_WORK, std::num::NonZeroU64::get),
                 };
@@ -413,10 +437,11 @@ pub(super) fn prepared_item_selected<'a>(
                         search_limits.max_work,
                     )
                 });
-                let mut outcome = match crate::zone_check::check_task_product_with_cancel(
+                let mut outcome = match crate::zone_check::check_task_product_under(
                     &product,
                     search_limits,
                     cancel,
+                    policy,
                 ) {
                     Ok(outcome) => outcome,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -442,6 +467,12 @@ pub(super) fn prepared_item_selected<'a>(
                         certificate: None,
                         native_certificate: None,
                     },
+                    crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause: crate::zone_check::TaskProductSearchStop::WorkLimit(_),
+                        ..
+                    } if policy == SearchPolicy::Successor => {
+                        TaskProof::without_certificate(ProofVerdict::Uncertified)
+                    }
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => prove(
                         &product,
                         certificate_simulation,
@@ -453,6 +484,7 @@ pub(super) fn prepared_item_selected<'a>(
                         bounds,
                         cancel,
                         &mut accounting,
+                        policy,
                     ),
                 };
                 if let ProofVerdict::Stopped(cause)
@@ -1060,6 +1092,7 @@ fn prove<'a>(
     bounds: super::EngineBounds,
     cancel: &filament_exact::Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    policy: SearchPolicy,
 ) -> TaskProof {
     use crate::zone_check::{SymbolicStop, TaskCertificateRefusal};
     let TaskProofClaim {
@@ -1083,11 +1116,12 @@ fn prove<'a>(
     });
     let budget = Budget::from_settings(&bounds, simulation.limits.meter, cancel);
     let automaton = fsl_eval::simulation::model::TaskAutomaton::new(product);
-    let source = match crate::zone_check::no_release_task_product_certificate(
+    let source = match crate::zone_check::no_release_task_product_certificate_under(
         product,
         claim.clone(),
         zone_limits,
         cancel,
+        policy,
     ) {
         Ok(certificate) => certificate,
         Err(crate::zone_check::ZoneCheckRefusal::Stopped(cause)) => {
@@ -1117,10 +1151,11 @@ fn prove<'a>(
                 )),
             )
         });
-        let graph = match crate::zone_check::explore_task_symbolic(
+        let graph = match crate::zone_check::explore_task_symbolic_under(
             &automaton,
             &budget,
             same_task_template_identity,
+            policy,
         ) {
             Ok(graph) => graph,
             Err(SymbolicStop::Uncertified | SymbolicStop::Missed) => {

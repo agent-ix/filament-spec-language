@@ -216,7 +216,7 @@ pub fn check_task_product_with_cancel(
 ///
 /// # Errors
 /// Returns the same subject refusals as [`check_task_product_with_cancel`].
-#[implements("FR-249-AC-8")]
+#[implements("FR-249-AC-8", "FR-249-AC-9", "FR-249-AC-12")]
 pub fn check_task_product_under(
     product: &TaskProductSystem<'_, '_>,
     limits: TaskProductSearchLimits,
@@ -277,13 +277,13 @@ pub fn check_task_product_under(
         if cancel.poll() {
             return Ok(cancelled(cancel));
         }
-        if best.as_ref().is_some_and(|candidate| {
+        if let Some(candidate) = best.take_if(|candidate| {
             pending.first_miss.as_ref() != Some(&candidate.miss)
                 || (u64::try_from(candidate.loop_rank.0) == Ok(candidate.miss.steps)
                     && pending.state.now().sub(&candidate.miss.time) > candidate.loop_rank.1)
         }) {
             if unresolved.is_empty() {
-                return Ok(best.take().expect("ranked candidate exists").outcome());
+                return Ok(candidate.outcome());
             }
             // Later miss candidates cannot settle an earlier open frontier.
             break;
@@ -302,8 +302,7 @@ pub fn check_task_product_under(
                     key,
                     pending,
                     unresolved,
-                    expanded,
-                    transitions,
+                    (expanded, transitions),
                 ));
             }
             expanded += 1;
@@ -314,6 +313,7 @@ pub fn check_task_product_under(
         let queue_cap_blocked = product
             .queue_cap_blocked(&pending.state)
             .map_err(TaskProductSearchRefusal::TimedSource)?;
+        let mut funded_source_steps = None;
         // A deadline miss becomes a refutation only once this same path has
         // a replayable positive-time continuation. The miss latch remains in
         // the state while the search follows the product to its loop entry.
@@ -322,10 +322,14 @@ pub fn check_task_product_under(
             // releases have been settled. Otherwise an irrelevant source
             // self-loop can close the lasso before the next periodic release
             // and put that activation in the loop instead of the miss stem.
-            let activation_due = match product.source_steps(&pending.state) {
+            let source_steps = product.source_steps(&pending.state);
+            let activation_due = match &source_steps {
                 Ok(steps) => steps.iter().any(|step| !step.activations.is_empty()),
                 Err(_) => true,
             };
+            if policy == SearchPolicy::Successor {
+                funded_source_steps = Some(source_steps);
+            }
             if !activation_due && !queue_cap_blocked {
                 let lasso_key = product.lasso_state_key(&pending.state)?;
                 let closes = |visit: &&LassoVisit| {
@@ -403,13 +407,12 @@ pub fn check_task_product_under(
                     key,
                     pending,
                     unresolved,
-                    preferred_work.saturating_add(expanded),
-                    transitions,
+                    (preferred_work.saturating_add(expanded), transitions),
                 ));
             }
             expanded = expanded.saturating_add(1);
         }
-        match product.source_steps(&pending.state) {
+        match funded_source_steps.unwrap_or_else(|| product.source_steps(&pending.state)) {
             Ok(steps) => {
                 let source_key = product.source().state_key(pending.state.source()).ok();
                 let canonical_release = steps
@@ -641,8 +644,7 @@ fn expansion_stopped(
     state_key: Vec<u8>,
     pending: Pending,
     unresolved: Vec<TaskProductSearchFrontier>,
-    expanded: u64,
-    transitions: u64,
+    progress: (u64, u64),
 ) -> TaskProductSearchOutcome {
     if matches!(stop, BudgetStop::Cancelled(_)) {
         return cancelled(cancel);
@@ -657,6 +659,7 @@ fn expansion_stopped(
     })
     .chain(unresolved)
     .collect();
+    let (expanded, transitions) = progress;
     TaskProductSearchOutcome::Stopped {
         cause,
         frontier,

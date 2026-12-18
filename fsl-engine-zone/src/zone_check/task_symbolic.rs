@@ -24,7 +24,7 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem::size_of;
 use std::rc::Rc;
 
@@ -36,6 +36,7 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::StateKey;
 use fsl_foundation::budget::{Budget, BudgetStop, SearchPolicy};
+use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::task_product::key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl,
@@ -233,8 +234,18 @@ pub fn explore_under(
         ) => return Err(SymbolicStop::Uncertified),
     }
     let mut scale = BigInt::one();
+    let mut storage = VertexStorage::default();
+    let meter = budget.meter();
     loop {
-        match Explorer::run(automaton, &scale, budget, same_identity, policy) {
+        match Explorer::run(
+            automaton,
+            &scale,
+            budget,
+            same_identity,
+            policy,
+            &mut storage,
+            meter.cancel(),
+        ) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
             Err(Failure::Rescale(Rescale(denominator))) => {
@@ -321,6 +332,8 @@ struct Explorer<'t, 's, 'a, 'c> {
     scale: &'c BigInt,
     budget: &'c Budget,
     policy: SearchPolicy,
+    storage: &'c mut VertexStorage,
+    cancel: Option<&'c filament_exact::Cancel>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     dim: usize,
     ceilings: Vec<BigInt>,
@@ -330,7 +343,46 @@ struct Explorer<'t, 's, 'a, 'c> {
     index: BTreeMap<(StateKey, Fingerprint), usize>,
     /// The position in `graph.identities` of each identity.
     identities: BTreeMap<IdentityKey, usize>,
+    discrete: BTreeSet<SymbolicEdge>,
+    time: BTreeSet<(usize, usize)>,
     graph: SymbolicGraph,
+}
+
+/// The three route gates that admit one symbolic vertex as a unit. Keep the
+/// paid prefix across rescaling, and update it only after every gate fits.
+#[derive(Default)]
+struct VertexStorage {
+    states: u64,
+    zones: u64,
+    retained: u64,
+}
+
+impl VertexStorage {
+    #[implements("FR-239-AC-14")]
+    fn charge(&mut self, budget: &Budget, zone: u64, retained: u64) -> Result<(), BudgetStop> {
+        fn next(budget: &Budget, setting: Setting, used: u64, add: u64) -> Result<u64, BudgetStop> {
+            let bound = budget.bound(setting).ok_or(BudgetStop::NotHeld(setting))?;
+            used.checked_add(add)
+                .filter(|&total| total <= bound)
+                .ok_or_else(|| {
+                    LimitExceeded::new(setting, bound, u128::from(used) + u128::from(add)).into()
+                })
+        }
+        let states = next(budget, Setting::ZoneCheckMaxSymbolicStates, self.states, 1)?;
+        let retained = next(
+            budget,
+            Setting::AnalysisRetainedBytes,
+            self.retained,
+            retained,
+        )?;
+        let zones = next(budget, Setting::ZoneCheckMaxZoneBytes, self.zones, zone)?;
+        *self = Self {
+            states,
+            zones,
+            retained,
+        };
+        Ok(())
+    }
 }
 
 struct LocationData {
@@ -818,6 +870,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         budget: &'c Budget,
         same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
         policy: SearchPolicy,
+        storage: &'c mut VertexStorage,
+        cancel: Option<&'c filament_exact::Cancel>,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
         for clock in automaton.clocks() {
@@ -839,6 +893,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             scale,
             budget,
             policy,
+            storage,
+            cancel,
             same_identity,
             dim: automaton.clocks().len() + 1,
             ceilings: ceilings.clone(),
@@ -847,6 +903,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             locations: Vec::new(),
             index: BTreeMap::new(),
             identities: BTreeMap::new(),
+            discrete: BTreeSet::new(),
+            time: BTreeSet::new(),
             graph: SymbolicGraph {
                 scale: scale.clone(),
                 vertices: Vec::new(),
@@ -969,12 +1027,30 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if location.control().missed {
             return Err(Failure::Stop(SymbolicStop::Missed));
         }
-        self.charge(Setting::ZoneCheckMaxSymbolicStates, 1)?;
-        self.charge(Setting::ZoneCheckMaxZoneBytes, zone_bytes(&zone))?;
-        self.charge(
-            Setting::AnalysisRetainedBytes,
-            retained_bytes(location, key, &zone),
-        )?;
+        if self.policy == SearchPolicy::Successor {
+            if let Some(cause) = self
+                .cancel
+                .and_then(|cancel| cancel.poll().then(|| cancel.cause()).flatten())
+            {
+                return Err(Failure::Stop(SymbolicStop::Budget(BudgetStop::Cancelled(
+                    cause,
+                ))));
+            }
+            self.storage
+                .charge(
+                    self.budget,
+                    zone_bytes(&zone),
+                    retained_bytes(location, key, &zone),
+                )
+                .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
+        } else {
+            self.charge(Setting::ZoneCheckMaxSymbolicStates, 1)?;
+            self.charge(Setting::ZoneCheckMaxZoneBytes, zone_bytes(&zone))?;
+            self.charge(
+                Setting::AnalysisRetainedBytes,
+                retained_bytes(location, key, &zone),
+            )?;
+        }
         let id = self.graph.vertices.len();
         self.graph.vertices.push(SymbolicVertex {
             key: key.clone(),
@@ -1096,13 +1172,12 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                     if new {
                         queue.push_back(to);
                     }
-                    self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-                    self.graph.discrete.push(SymbolicEdge {
+                    self.retain_discrete(SymbolicEdge {
                         from: at,
                         identity,
                         to,
                         effect,
-                    });
+                    })?;
                 }
             }
         }
@@ -1240,8 +1315,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                 if new {
                     queue.push_back(to);
                 }
-                self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-                self.graph.time.push((at, to));
+                self.retain_time(at, to)?;
             }
         }
         // A region whose every live clock is saturated lets time pass
@@ -1259,9 +1333,37 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             }
         }
         if saturated {
-            self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-            self.graph.time.push((at, at));
+            self.retain_time(at, at)?;
         }
+        Ok(())
+    }
+
+    #[implements("FR-239-AC-8")]
+    fn retain_discrete(&mut self, edge: SymbolicEdge) -> Done<()> {
+        let successor = self.policy == SearchPolicy::Successor;
+        if successor && self.discrete.contains(&edge) {
+            return Ok(());
+        }
+        self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
+        if successor {
+            self.discrete.insert(edge);
+        }
+        self.graph.discrete.push(edge);
+        Ok(())
+    }
+
+    #[implements("FR-239-AC-8")]
+    fn retain_time(&mut self, from: usize, to: usize) -> Done<()> {
+        let successor = self.policy == SearchPolicy::Successor;
+        let edge = (from, to);
+        if successor && self.time.contains(&edge) {
+            return Ok(());
+        }
+        self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
+        if successor {
+            self.time.insert(edge);
+        }
+        self.graph.time.push(edge);
         Ok(())
     }
 }

@@ -3,12 +3,13 @@
 
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_analyze::zone_check::{
-    check_task_product, check_task_product_with_cancel, TaskProductSearchLimits,
-    TaskProductSearchOutcome, TaskProductSearchStop,
+    check_task_product, check_task_product_under, check_task_product_with_cancel,
+    TaskProductSearchLimits, TaskProductSearchOutcome, TaskProductSearchStop,
 };
 use fsl_eval::simulation::model::{
     TaskProductSystem, TaskProductTrace, TaskProductTraceStep, TimedSystem,
 };
+use fsl_foundation::budget::SearchPolicy;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -305,6 +306,162 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
     let wire = task_temporal_wire(&counterexample, None, None).expect("FR-364 spelling");
     assert_eq!(wire["prefix"][0]["transition"]["type"], "task-transition");
     assert_eq!(wire["prefix"][2]["transition"]["action"], "deadline-miss");
+}
+
+#[trace("FR-249-AC-11", "FR-249-AC-12")]
+#[test]
+fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness() {
+    use crate::zone_support::exact;
+    use filament_exact::Cancel;
+
+    let document = document(&[], &[("go", &["phase"])]);
+    let body = format!(
+        "{DENSE}\
+         pre GoReady using v on M::Call::go {{ self.phase = 0 }}\n\
+         post GoFired using v on M::Call::go {{ self.phase = 1 }}\n\
+         taskset Once {{ task alpha sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 1 lo; \
+                         task beta sporadic 10 ms deadline 2 ms bcet 3 ms wcet 3 ms priority 2 lo; }}\n\
+         release Once.beta on M::Call::go;\n\
+         release Once.alpha on M::Call::go;\n\
+         schedulable OnceClaim on Once under fixed_priority;\n"
+    );
+    let world = world(&document, crate::zone_search::TIMED, &body);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
+    let cancel = Cancel::new();
+    let check = |max_work| {
+        check_task_product_under(
+            &product,
+            TaskProductSearchLimits { max_work },
+            &cancel,
+            SearchPolicy::Successor,
+        )
+        .expect("bounded task search")
+    };
+    let TaskProductSearchOutcome::Stopped {
+        cause: TaskProductSearchStop::WorkLimit(1),
+        frontier,
+        expanded: 1,
+        transitions: 2,
+    } = check(1)
+    else {
+        panic!("the second expansion is denied after paying for the first");
+    };
+    let [denied] = frontier.as_slice() else {
+        panic!("only the activated state is due for expansion");
+    };
+    let activated = product
+        .replay_trace(&denied.trace)
+        .expect("paid release group replays");
+    assert_eq!(activated.jobs().len(), 2);
+    assert_eq!(
+        denied.state_key,
+        product.state_key(&activated).expect("activated key")
+    );
+    assert_eq!(denied.final_delay, exact(0, 1));
+
+    let TaskProductSearchOutcome::Refuted(refutation) = check(128) else {
+        panic!("the quiescent continuation settles the coincident miss");
+    };
+    let states = product
+        .replay_trace_states(&refutation.trace)
+        .expect("chosen witness replays");
+    let (position, miss) = refutation
+        .trace
+        .steps
+        .iter()
+        .enumerate()
+        .find_map(|(i, step)| match &step.transition {
+            TaskProductTransition::Task(identity)
+                if identity.action == TaskTransitionAction::DeadlineMiss =>
+            {
+                Some((i, identity))
+            }
+            _ => None,
+        })
+        .expect("one first deadline miss");
+    assert_eq!(
+        (&*miss.task, miss.job, &miss.deadline),
+        ("alpha", 0, &exact(2, 1))
+    );
+    assert_eq!(states[position + 1].now(), &exact(2, 1));
+    assert!(matches!(
+        refutation.trace.steps.last().expect("loop").transition,
+        TaskProductTransition::TerminalStutter
+    ));
+}
+
+#[trace("FR-239-AC-14")]
+#[test]
+fn timed_successor_checks_zone_count_before_storage_and_closure() {
+    use filament_exact::Cancel;
+    use fsl_analyze::zone_check::{
+        check_timed_model_under, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
+        ZoneCheckRequest, ZoneStop,
+    };
+    use fsl_route::deadlock::{ItemObligation, ObligationKind};
+    use fsl_route::reductions::Reductions;
+
+    let world = crate::zone_search::rpc(4);
+    let model = world.system();
+    let timed = TimedSystem::new(&model, "M").expect("dense timed model");
+    let reductions = Reductions::default();
+    let check = |limits, policy| {
+        check_timed_model_under(
+            ZoneCheckRequest {
+                subject: &timed,
+                item: ZoneCheckItem::TimeLockFreedom,
+                obligation: ItemObligation {
+                    subject: (),
+                    kind: ObligationKind::TimeLockFreedom,
+                    reductions: Default::default(),
+                },
+                limits,
+                reductions: &reductions,
+            },
+            &Cancel::new(),
+            policy,
+        )
+        .expect("bounded zone run")
+    };
+    let prefix = ZoneCheckLimits {
+        max_symbolic_states: 1,
+        ..ZoneCheckLimits::default()
+    };
+    let ZoneCheckOutcome::Stopped {
+        stats: reference, ..
+    } = check(prefix, SearchPolicy::V1)
+    else {
+        panic!("one symbolic state cannot close the timed graph");
+    };
+    assert_eq!(reference.symbolic_states, 1);
+    assert!(reference.zone_bytes > 0);
+    let tied = ZoneCheckLimits {
+        max_zone_bytes: reference.zone_bytes,
+        ..prefix
+    };
+    let stopped = |limits| match check(limits, SearchPolicy::Successor) {
+        ZoneCheckOutcome::Stopped { cause, stats } => (cause, stats),
+        other => panic!("a bounded prefix supplies no closed proof: {other:?}"),
+    };
+    assert_eq!(
+        stopped(tied),
+        (
+            ZoneStop::LimitReached(ZoneCheckLimit::MaxSymbolicStates(1)),
+            reference
+        )
+    );
+    assert_eq!(
+        stopped(ZoneCheckLimits {
+            max_symbolic_states: 2,
+            ..tied
+        }),
+        (
+            ZoneStop::LimitReached(ZoneCheckLimit::MaxZoneBytes(reference.zone_bytes)),
+            reference
+        ),
+    );
 }
 
 /// The EN-6 task-product search preserves a caller cancellation instead of
