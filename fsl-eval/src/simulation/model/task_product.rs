@@ -1023,17 +1023,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     /// Enabled zero-time scheduler actions: completion, deadline miss,
     /// preemption, dispatch and resumption in policy order.
     pub fn scheduler_steps(&self, state: &TaskProductState) -> Vec<TaskProductDerivedStep> {
-        self.scheduler_steps_under(state, fsl_foundation::budget::SearchPolicy::V1)
-    }
-
-    /// Derive scheduler steps using the selected first-miss order.
-    #[implements("FR-249-AC-9")]
-    pub fn scheduler_steps_under(
-        &self,
-        state: &TaskProductState,
-        policy: fsl_foundation::budget::SearchPolicy,
-    ) -> Vec<TaskProductDerivedStep> {
-        use fsl_foundation::budget::SearchPolicy;
         if let Some(pending) = state.pending_budget_changes.first() {
             let Some(index) = state.jobs.iter().position(|job| {
                 job.task_index == pending.task_index
@@ -1060,19 +1049,16 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }];
         }
         if !state.missed {
-            let mut due = state
+            let due = state
                 .jobs
                 .iter()
                 .filter(|job| state.now >= job.deadline && job.service < job.demand);
-            let first = match policy {
-                SearchPolicy::V1 => due.next(),
-                SearchPolicy::Successor => due.min_by_key(|job| {
-                    (
-                        self.plan.task_set.tasks()[job.task_index].name(),
-                        job.occurrence,
-                    )
-                }),
-            };
+            let first = due.min_by_key(|job| {
+                (
+                    self.plan.task_set.tasks()[job.task_index].name(),
+                    job.occurrence,
+                )
+            });
             if let Some(job) = first {
                 let mut reached = state.clone();
                 reached.missed = true;
@@ -1198,18 +1184,6 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         self.replay_trace_observed(trace, |_, _| Ok(()))
     }
 
-    /// Replay every concrete state under the selected first-miss order.
-    ///
-    /// # Errors
-    /// As [`Self::replay_trace_states`].
-    pub fn replay_trace_states_under(
-        &self,
-        trace: &TaskProductTrace,
-        policy: fsl_foundation::budget::SearchPolicy,
-    ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
-        self.replay_trace_using(trace, policy, |_, _| Ok(()))
-    }
-
     /// Replays a prefix like [`Self::replay_trace_states`], calling `observe`
     /// with each recorded step's index and its post-state before the next
     /// step is derived, so a caller's post-state comparison refuses at the
@@ -1225,15 +1199,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
         trace: &TaskProductTrace,
         observe: impl FnMut(usize, &TaskProductState) -> Result<(), TaskProductReplayRefusal>,
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
-        self.replay_trace_using(trace, fsl_foundation::budget::SearchPolicy::V1, observe)
-    }
-
-    fn replay_trace_using(
-        &self,
-        trace: &TaskProductTrace,
-        policy: fsl_foundation::budget::SearchPolicy,
-        mut observe: impl FnMut(usize, &TaskProductState) -> Result<(), TaskProductReplayRefusal>,
-    ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
+        let mut observe = observe;
         let mut state = self
             .initial()
             .map_err(TaskProductReplayRefusal::TimedSource)?
@@ -1369,7 +1335,7 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
                 }
                 TaskProductTransition::Task(identity) => {
                     self.check_static(step_index, identity)?;
-                    let derived = self.scheduler_steps_under(&state, policy);
+                    let derived = self.scheduler_steps(&state);
                     let mut same_action = derived
                         .iter()
                         .filter(|step| step.identity.action == identity.action)

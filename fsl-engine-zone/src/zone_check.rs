@@ -41,25 +41,23 @@ pub mod manifest;
 pub use dbm::{Bound, Dbm, DbmError};
 pub use scale::{scale_constants, ScaledConstants};
 pub use search::{
-    canonical_symbolic_state, check_timed_model, check_timed_model_under,
-    concretise_timed_state_graph_path, explore_timed_state_graph, TimedStateGraph,
-    TimedStateGraphEdge, TimedStateGraphNode, TimedStateGraphUndefined, ZoneCheckItem,
-    ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome, ZoneCheckRefusal, ZoneCheckRequest,
-    ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
+    canonical_symbolic_state, check_timed_model, concretise_timed_state_graph_path,
+    explore_timed_state_graph, TimedStateGraph, TimedStateGraphEdge, TimedStateGraphNode,
+    TimedStateGraphUndefined, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
+    ZoneCheckRefusal, ZoneCheckRequest, ZoneReduction, ZoneStats, ZoneStop, ZoneUndecided,
 };
 pub use state_graph::{
     decide_timed_state_graph, decide_timed_state_graph_with_constraint, TimedStateGraphDecision,
 };
 pub use task_certificate::{
-    no_release_task_product_certificate, no_release_task_product_certificate_under,
-    task_product_certificate, TaskCertificateRefusal,
+    no_release_task_product_certificate, task_product_certificate, TaskCertificateRefusal,
 };
 pub use task_product::{
-    check_task_product, check_task_product_under, check_task_product_with_cancel,
-    TaskProductSearchFrontier, TaskProductSearchLimits, TaskProductSearchOutcome,
-    TaskProductSearchRefusal, TaskProductSearchRefutation, TaskProductSearchStop,
+    check_task_product, check_task_product_with_cancel, TaskProductSearchFrontier,
+    TaskProductSearchLimits, TaskProductSearchOutcome, TaskProductSearchRefusal,
+    TaskProductSearchRefutation, TaskProductSearchStop,
 };
 pub use task_symbolic::{
-    explore as explore_task_symbolic, explore_under as explore_task_symbolic_under, SymbolicEdge,
-    SymbolicGraph, SymbolicIdentity, SymbolicStop, SymbolicVertex,
+    explore as explore_task_symbolic, SymbolicEdge, SymbolicGraph, SymbolicIdentity, SymbolicStop,
+    SymbolicVertex,
 };

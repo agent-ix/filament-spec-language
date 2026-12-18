@@ -6,11 +6,9 @@ use fsl_analyze::zone_check::{
     check_task_product, check_task_product_with_cancel, TaskProductSearchLimits,
     TaskProductSearchOutcome, TaskProductSearchStop,
 };
-use fsl_engine_zone::zone_check::check_task_product_under;
 use fsl_eval::simulation::model::{
     TaskProductSystem, TaskProductTrace, TaskProductTraceStep, TimedSystem,
 };
-use fsl_foundation::budget::SearchPolicy;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -311,7 +309,7 @@ fn fixed_work_release_completes_or_emits_a_deadline_miss() {
 
 #[trace("FR-249-AC-11", "FR-249-AC-12")]
 #[test]
-fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness() {
+fn timed_task_search_pays_the_next_expansion_and_keeps_the_exact_deadline_witness() {
     use crate::zone_support::exact;
     use filament_exact::Cancel;
 
@@ -332,13 +330,8 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
     let product = TaskProductSystem::new(timed, "OnceClaim").expect("checked task product");
     let cancel = Cancel::new();
     let check = |max_work| {
-        check_task_product_under(
-            &product,
-            TaskProductSearchLimits { max_work },
-            &cancel,
-            SearchPolicy::Successor,
-        )
-        .expect("bounded task search")
+        check_task_product_with_cancel(&product, TaskProductSearchLimits { max_work }, &cancel)
+            .expect("bounded task search")
     };
     let TaskProductSearchOutcome::Stopped {
         cause: TaskProductSearchStop::WorkLimit(1),
@@ -373,7 +366,7 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
     };
     let open = &frontier.first().expect("pending continuation").trace;
     let stopped_at = product
-        .replay_trace_states_under(open, SearchPolicy::Successor)
+        .replay_trace_states(open)
         .expect("the paid miss prefix replays")
         .pop()
         .expect("the last paid state");
@@ -385,7 +378,7 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
         panic!("the quiescent continuation settles the coincident miss");
     };
     let states = product
-        .replay_trace_states_under(&refutation.trace, SearchPolicy::Successor)
+        .replay_trace_states(&refutation.trace)
         .expect("chosen witness replays");
     let (position, miss) = refutation
         .trace
@@ -451,15 +444,14 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
         cancel: &cancel,
     };
     use fsl_replay_certificate_check::model_check::replay::{
-        replay_task_product_counterexample_under, ModelTraceObservation,
+        replay_task_product_counterexample, ModelTraceObservation,
     };
-    let replay = replay_task_product_counterexample_under(
+    let replay = replay_task_product_counterexample(
         &subject,
         &claim,
         product.source().max_clocks(),
         &payload,
         &mut resources,
-        SearchPolicy::Successor,
     )
     .expect("independent replay chooses the same due job");
     assert!(matches!(
@@ -470,10 +462,10 @@ fn timed_successor_pays_the_next_expansion_and_keeps_the_exact_deadline_witness(
 
 #[trace("FR-239-AC-14")]
 #[test]
-fn timed_successor_checks_zone_count_before_storage_and_closure() {
+fn timed_route_checks_zone_count_before_storage_and_closure() {
     use filament_exact::Cancel;
     use fsl_engine_zone::zone_check::{
-        check_timed_model_under, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
+        check_timed_model, ZoneCheckItem, ZoneCheckLimit, ZoneCheckLimits, ZoneCheckOutcome,
         ZoneCheckRequest, ZoneStop,
     };
     use fsl_route::deadlock::{ItemObligation, ObligationKind};
@@ -483,8 +475,8 @@ fn timed_successor_checks_zone_count_before_storage_and_closure() {
     let model = world.system();
     let timed = TimedSystem::new(&model, "M").expect("dense timed model");
     let reductions = Reductions::default();
-    let check = |limits, policy| {
-        check_timed_model_under(
+    let check = |limits| {
+        check_timed_model(
             ZoneCheckRequest {
                 subject: &timed,
                 item: ZoneCheckItem::TimeLockFreedom,
@@ -497,7 +489,6 @@ fn timed_successor_checks_zone_count_before_storage_and_closure() {
                 reductions: &reductions,
             },
             &Cancel::new(),
-            policy,
         )
         .expect("bounded zone run")
     };
@@ -507,7 +498,7 @@ fn timed_successor_checks_zone_count_before_storage_and_closure() {
     };
     let ZoneCheckOutcome::Stopped {
         stats: reference, ..
-    } = check(prefix, SearchPolicy::V1)
+    } = check(prefix)
     else {
         panic!("one symbolic state cannot close the timed graph");
     };
@@ -517,7 +508,7 @@ fn timed_successor_checks_zone_count_before_storage_and_closure() {
         max_zone_bytes: reference.zone_bytes,
         ..prefix
     };
-    let stopped = |limits| match check(limits, SearchPolicy::Successor) {
+    let stopped = |limits| match check(limits) {
         ZoneCheckOutcome::Stopped { cause, stats } => (cause, stats),
         other => panic!("a bounded prefix supplies no closed proof: {other:?}"),
     };
@@ -879,20 +870,29 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
     };
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting =
+        filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
         cancel: &replay_cancel,
     };
     let max_clocks = fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS;
-    fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &typed_counterexample, &mut replay_resources)
-        .expect("the typed task trace independently replays");
+    fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        max_clocks,
+        &typed_counterexample,
+        &mut replay_resources,
+    )
+    .expect("the typed task trace independently replays");
     let settlement = fsl_replay::replay_task_product_counterexample(
         &subject,
         &claim,
         max_clocks,
-        &typed_counterexample, &mut replay_resources)
+        &typed_counterexample,
+        &mut replay_resources,
+    )
     .expect("the native claim's positive-time miss lasso settles");
     let fsl_replay::ModelTraceObservation::Reproduced {
         value: fsl_replay::ModelTraceValue::Truth(false),
@@ -918,7 +918,14 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         closure.prefix[0].post_state =
             fsl_eval::simulation::StateKey::from_canonical_bytes(b"{}".to_vec());
         assert!(
-            fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources).is_err(),
+            fsl_replay::replay_task_product_trace(
+                &subject,
+                &claim,
+                max_clocks,
+                &closure,
+                &mut replay_resources
+            )
+            .is_err(),
             "the control: the wrong key alone refuses"
         );
         closure.closure_stutters = vec![fsl_replay::ClosureStutter {
@@ -926,7 +933,13 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
             post_state: closure.prefix[0].post_state.clone(),
             delay: None,
         }];
-        match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &closure, &mut replay_resources) {
+        match fsl_replay::replay_task_product_trace(
+            &subject,
+            &claim,
+            max_clocks,
+            &closure,
+            &mut replay_resources,
+        ) {
             Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
                 assert_eq!(pointer, format!("{}/transition/type", site.pointer()));
             }
@@ -966,7 +979,13 @@ fn missed_deadline_settles_only_with_a_replayed_positive_time_lasso() {
         final_delay: None,
         closure_stutters: Vec::new(),
     };
-    match fsl_replay::replay_task_product_trace(&subject, &claim, max_clocks, &model_alphabet, &mut replay_resources) {
+    match fsl_replay::replay_task_product_trace(
+        &subject,
+        &claim,
+        max_clocks,
+        &model_alphabet,
+        &mut replay_resources,
+    ) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::TraceAlphabet { pointer }) => {
             assert_eq!(pointer, "/prefix/0/transition/type");
         }
@@ -1627,7 +1646,8 @@ fn refusal_pointer(
 ) -> (String, String, String) {
     let (subject, claim) = replay_inputs(world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting =
+        filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
@@ -1637,7 +1657,9 @@ fn refusal_pointer(
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        counterexample, &mut replay_resources) {
+        counterexample,
+        &mut replay_resources,
+    ) {
         Err(fsl_replay::outcome::TaskProductTraceReplayRefusal::InvalidRuntimeInput {
             pointer,
             supplied,
@@ -1733,7 +1755,8 @@ fn tampered_task_steps_refuse_at_their_member() {
         .all(|step| step.transition != TaskProductTransition::TerminalStutter));
     let (subject, claim) = replay_inputs(&world);
     let replay_cancel = filament_exact::Cancel::new();
-    let mut replay_accounting = filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
+    let mut replay_accounting =
+        filament_exact::Meter::new(world.request().limits.meter).with_cancel(replay_cancel.clone());
     let mut replay_resources = fsl_replay::TaskReplayResources {
         accounting: &mut replay_accounting,
         identity: world.system().identity_limits(),
@@ -1743,7 +1766,9 @@ fn tampered_task_steps_refuse_at_their_member() {
         &subject,
         &claim,
         fsl_eval::simulation::model::DEFAULT_MAX_CLOCKS,
-        &original, &mut replay_resources)
+        &original,
+        &mut replay_resources,
+    )
     .expect("the untampered counterexample replays");
 
     let miss = original

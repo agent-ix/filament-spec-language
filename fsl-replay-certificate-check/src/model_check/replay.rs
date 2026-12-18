@@ -92,9 +92,7 @@ pub use native_wire::{
     replay_model_wire, replay_protocol_wire, with_native_protocol_prefix, CheckedItemSource,
     NativeProtocolPrefixView,
 };
-pub use task_product::{
-    replay_task_product_counterexample, replay_task_product_counterexample_under,
-};
+pub use task_product::replay_task_product_counterexample;
 
 #[cfg(test)]
 #[path = "../../../fsl-semantics/tests/support/tc1070.rs"]
@@ -106,9 +104,9 @@ pub(super) use self::timed::timed_prefix;
 pub use fsl_replay_base::result::wire::fairness::StrongFairnessHint;
 
 use crate::bounds::ReplayLimits;
-use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage};
 #[cfg(feature = "test-support")]
 use crate::certificate::subject::TimedReplay;
+use crate::certificate::subject::{CheckedSubject, ModelTraceSubject, SubjectPackage};
 use crate::execute::recompile::request_limits;
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
@@ -323,13 +321,15 @@ fn admit_handoff_package_with_reader(
         evidence
             .insert_dependency_package(artifact.identity.as_str(), std::sync::Arc::clone(&package))
             .map_err(|_| malformed())?;
-        dependencies.push(fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
-            artifact.identity.clone(),
-            package,
-            std::sync::Arc::clone(&artifact.bytes),
-            (std::sync::Arc::clone(&artifact.identity_bytes), identities),
-            (std::sync::Arc::clone(&artifact.equality_bytes), equality),
-        ));
+        dependencies.push(
+            fsl_package_read::dependency_artifact::DependencyArtifact::from_transport(
+                artifact.identity.clone(),
+                package,
+                std::sync::Arc::clone(&artifact.bytes),
+                (std::sync::Arc::clone(&artifact.identity_bytes), identities),
+                (std::sync::Arc::clone(&artifact.equality_bytes), equality),
+            ),
+        );
     }
     let package = read(bytes, &evidence, limits, budget).map_err(admission_refusal)?;
     // An artifact named as the root is refused whether or not a lock
@@ -723,10 +723,7 @@ pub fn replay_model_trace_from_package<P: FamilyPayload + Borrow<TemporalCounter
         cancel,
     } = controls;
     replay_model_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         None,
         supply,
         subject,
@@ -758,10 +755,7 @@ pub fn replay_model_subject_from_package<P: FamilyPayload + Borrow<TemporalCount
     poll_cancel(cancel)?;
     validate_model_subject_target(&target, envelope)?;
     replay_model_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         Some(target),
         supply,
         subject,
@@ -995,27 +989,27 @@ fn replay_model_trace_from_package_with_target<
             });
         }
         let position_limit = filament_semantic_value::checking::CheckingLimits::default().nodes();
-        let clause = if subject.timed.is_some() || matches!(
-            bare.temporal_clause_profile(envelope.clause_node()),
-            Ok(filament_checked::model::temporal::TemporalProfile::Timed)
-        ) {
+        let clause = if subject.timed.is_some()
+            || matches!(
+                bare.temporal_clause_profile(envelope.clause_node()),
+                Ok(filament_checked::model::temporal::TemporalProfile::Timed)
+            ) {
             input.temporal_clause_with_source(envelope.occurrence_key(), position_limit)
         } else {
             input.temporal_run_clause_with_source(envelope.occurrence_key(), position_limit)
         };
-        let (native_clause, _facts) = clause
-            .map_err(|refusal| {
-                refused(match refusal.pending_fact() {
-                    Some((fact, node)) => ModelTraceRefusal::PendingClauseForm {
-                        clause_node: envelope.clause_node().clone(),
-                        fact,
-                        node: node.clone(),
-                    },
-                    None => ModelTraceRefusal::UnknownTemporalClause {
-                        clause_node: envelope.clause_node().clone(),
-                    },
-                })
-            })?;
+        let (native_clause, _facts) = clause.map_err(|refusal| {
+            refused(match refusal.pending_fact() {
+                Some((fact, node)) => ModelTraceRefusal::PendingClauseForm {
+                    clause_node: envelope.clause_node().clone(),
+                    fact,
+                    node: node.clone(),
+                },
+                None => ModelTraceRefusal::UnknownTemporalClause {
+                    clause_node: envelope.clause_node().clone(),
+                },
+            })
+        })?;
         let occurrence = identity::admitted_clause_occurrence(&bare, &native_clause)
             .map_err(|_| fault("package-clause-identity"))?;
         let expected =
@@ -1220,17 +1214,17 @@ pub fn check_model_trace<P: FamilyPayload + Borrow<TemporalCounterexample>>(
                     });
             let original = match &subject.timed {
                 Some(reading) => {
-                    let timed = if typed_target && matches!(payload.kind, CounterexampleKind::TimeLock)
-                    {
-                        timed::timed_subject_in_package(
-                            &system,
-                            &reading.model,
-                            envelope.clause_node().package(),
-                            reading.max_clocks,
-                        )?
-                    } else {
-                        timed::timed_subject(&system, &reading.model, reading.max_clocks)?
-                    };
+                    let timed =
+                        if typed_target && matches!(payload.kind, CounterexampleKind::TimeLock) {
+                            timed::timed_subject_in_package(
+                                &system,
+                                &reading.model,
+                                envelope.clause_node().package(),
+                                reading.max_clocks,
+                            )?
+                        } else {
+                            timed::timed_subject(&system, &reading.model, reading.max_clocks)?
+                        };
                     timed::settle(&timed, payload, formula, &reading.exploration, cancel)
                 }
                 None => settle(&system, payload, formula, subject.stutter_closure),
@@ -1865,10 +1859,7 @@ pub fn replay_protocol_trace_from_package<
         cancel,
     } = controls;
     replay_protocol_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         None,
         None,
         supply,
@@ -1904,10 +1895,7 @@ pub fn replay_protocol_trace_from_model_subject_package<
     } = controls;
     validate_model_subject_target(&target, envelope)?;
     replay_protocol_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         Some(target),
         None,
         supply,
@@ -1944,10 +1932,7 @@ pub fn replay_protocol_model_subject_from_package<
     } = controls;
     validate_model_subject_target(&target, envelope)?;
     replay_protocol_trace_from_package_with_target(
-        ReplayRequestInput {
-            wire,
-            packages,
-        },
+        ReplayRequestInput { wire, packages },
         Some(target),
         Some(protocol_occurrence),
         supply,
@@ -3555,9 +3540,10 @@ fn check_formula<S: SubjectSystem>(
             Vec::new(),
         ),
         Ok(_) => (no_value(), Vec::new()),
-        Err(refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. })) => {
-            return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
-        }
+        Err(
+            refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)
+            | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. }),
+        ) => return Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => {
             return Err(fault("temporal-evaluation"))
         }
@@ -3722,9 +3708,10 @@ fn undefined_letter<S: SubjectSystem>(
                 cause: undefined.cause,
             })))
         }
-        Err(refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_) | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. })) => {
-            Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
-        }
+        Err(
+            refusal @ (fsl_eval::temporal::TemporalRefusal::NativeConstruction(_)
+            | fsl_eval::temporal::TemporalRefusal::PopulationRefused { .. }),
+        ) => Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
         Err(fsl_eval::temporal::TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
             ModelTraceObservation::FamilyIncomplete(*cause),

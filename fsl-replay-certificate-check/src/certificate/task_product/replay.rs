@@ -5,7 +5,6 @@
 use std::any::{Any, TypeId};
 
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::SearchPolicy;
 use ix_trace_rs::implements;
 
 use crate::certificate::subject::CheckedSubject;
@@ -213,29 +212,6 @@ pub fn replay_task_product_trace<T: Spelling + Clone + 'static>(
     counterexample: &TemporalCounterexample<T>,
     resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
 ) -> Result<(), TaskProductTraceReplayRefusal> {
-    replay_task_product_trace_under(
-        subject,
-        claim,
-        max_clocks,
-        counterexample,
-        resources,
-        SearchPolicy::V1,
-    )
-}
-
-/// Independently replay a task trace with the selected scheduler tie order.
-///
-/// # Errors
-/// As [`replay_task_product_trace`].
-#[allow(private_bounds)]
-pub fn replay_task_product_trace_under<T: Spelling + Clone + 'static>(
-    subject: &CheckedSubject<'_>,
-    claim: &OccurrenceKey,
-    max_clocks: std::num::NonZeroU64,
-    counterexample: &TemporalCounterexample<T>,
-    resources: &mut crate::certificate::zone_certificate::TaskReplayResources<'_>,
-    policy: SearchPolicy,
-) -> Result<(), TaskProductTraceReplayRefusal> {
     use crate::certificate::resources::Scope;
     use TaskProductTraceReplayRefusal as Refused;
     let scope = Scope::borrow(resources).map_err(Refused::Resources)?;
@@ -417,7 +393,7 @@ pub fn replay_task_product_trace_under<T: Spelling + Clone + 'static>(
             pointer: "/prefix/0/transition/type".to_owned(),
         })?;
     scope
-        .replay(&timed, checked_claim, trace, policy)
+        .replay(&timed, checked_claim, trace)
         .map_err(|error| match error {
             Refused::Product(fsl_eval::simulation::model::TaskProductReplayRefusal::Member {
                 step,

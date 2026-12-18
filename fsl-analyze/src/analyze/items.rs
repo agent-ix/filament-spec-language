@@ -19,10 +19,8 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode,
-    ProofRefusalCause, ReplayRefusal,
-    SubjectRefusal, TerminalValue, UnavailabilityCause,
-    ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ProofRefusalCause,
+    ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -55,7 +53,7 @@ use crate::statistical::{
     StatisticalRequest,
 };
 use crate::zone_check::{
-    check_timed_model_under, check_timed_refinement_retaining_systems, manifest as en6,
+    check_timed_model, check_timed_refinement_retaining_systems, manifest as en6,
     TimedLivenessHalf, TimedRefinementRefusal, TimedRefinementRequest, TimedSafetyOutcome,
     ZoneCheckItem, ZoneCheckLimits, ZoneCheckRefusal, ZoneCheckRequest,
 };
@@ -1292,25 +1290,6 @@ pub(super) fn settle_zone_item_with_claim(
     cancel: &Cancel,
     claim: Option<&OccurrenceKey>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_zone_item_under(
-        index,
-        item,
-        owner,
-        cancel,
-        claim,
-        fsl_foundation::budget::SearchPolicy::V1,
-    )
-}
-
-/// Settle an EN-6 item with the search policy selected for the route.
-pub(super) fn settle_zone_item_under(
-    index: RequestIndex,
-    item: TimedItem<'_, Value>,
-    owner: &mut OutputAdmission,
-    cancel: &Cancel,
-    claim: Option<&OccurrenceKey>,
-    policy: fsl_foundation::budget::SearchPolicy,
-) -> Result<EngineReport, AnalyzeRefusal> {
     let TimedItem {
         exploration,
         request,
@@ -1333,7 +1312,7 @@ pub(super) fn settle_zone_item_under(
         _ => None,
     };
     let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(match check_timed_model_under(request, cancel, policy) {
+        Ok(match check_timed_model(request, cancel) {
             Ok(outcome) => {
                 let record = match settle_zone_check(
                     ZoneItem::Outcome(&outcome),
@@ -2575,8 +2554,10 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     };
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
-            PendingPackageForm::InvalidBinding => Refusal::Failed(
-                CatalogCode::new("invalid_model_binding", "malformed-declaration")),
+            PendingPackageForm::InvalidBinding => Refusal::Failed(CatalogCode::new(
+                "invalid_model_binding",
+                "malformed-declaration",
+            )),
             PendingPackageForm::ImportedUse(failure) => Refusal::Failed(failure.catalog_code()),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
             PendingPackageForm::Task(failure) => match failure.as_ref() {

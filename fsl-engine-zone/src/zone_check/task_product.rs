@@ -10,7 +10,7 @@ use fsl_eval::simulation::model::{
     TaskProductMoveRefusal, TaskProductState, TaskProductStateKeyRefusal, TaskProductSystem,
     TaskProductTrace, TaskProductTraceStep,
 };
-use fsl_foundation::budget::{Budget, BudgetStop, SearchPolicy};
+use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::task_transition::TaskTransitionAction;
 use fsl_foundation::{Setting, SettingLimits};
 use ix_trace_rs::implements;
@@ -143,7 +143,6 @@ struct QueuePosition {
 
 #[derive(Eq, Ord, PartialEq, PartialOrd)]
 enum QueuePhase {
-    Legacy,
     BeforeMiss(u64),
     Continuation {
         miss: Rc<MissRank>,
@@ -203,40 +202,18 @@ pub fn check_task_product(
 }
 
 /// Search one task-product subject, polling the caller's cancellation handle
-/// between canonical and general product expansions.
+/// between product expansions.
+#[implements("FR-249-AC-8", "FR-249-AC-9", "FR-249-AC-12")]
 pub fn check_task_product_with_cancel(
     product: &TaskProductSystem<'_, '_>,
     limits: TaskProductSearchLimits,
     cancel: &Cancel,
-) -> Result<TaskProductSearchOutcome, TaskProductSearchRefusal> {
-    check_task_product_under(product, limits, cancel, SearchPolicy::V1)
-}
-
-/// Search one task product under the caller's selected accounting policy.
-///
-/// # Errors
-/// Returns the same subject refusals as [`check_task_product_with_cancel`].
-#[implements("FR-249-AC-8", "FR-249-AC-9", "FR-249-AC-12")]
-pub fn check_task_product_under(
-    product: &TaskProductSystem<'_, '_>,
-    limits: TaskProductSearchLimits,
-    cancel: &Cancel,
-    policy: SearchPolicy,
 ) -> Result<TaskProductSearchOutcome, TaskProductSearchRefusal> {
     if cancel.poll() {
         return Ok(cancelled(cancel));
     }
     let configured_work = limits.max_work;
     let budget = Budget::from_settings(&limits, product.source().system().meter_limits(), cancel);
-    let (preferred_refutation, preferred_work) = match policy {
-        SearchPolicy::V1 => preferred_refutation(product, configured_work, &budget, cancel)?,
-        // One frontier owns the paid prefix. A trial on a preferred path
-        // could otherwise commit work or a miss ahead of an earlier path.
-        SearchPolicy::Successor => (None, 0),
-    };
-    if let Some(refutation) = preferred_refutation {
-        return Ok(TaskProductSearchOutcome::Refuted(refutation));
-    }
     // Keep simultaneous prefixes together. The successor cursor visits
     // them in prefix order and then keeps each miss ahead of later ones
     // while exploring its continuations.
@@ -253,7 +230,6 @@ pub fn check_task_product_under(
     {
         enqueue(
             &mut queue,
-            policy,
             Pending {
                 state,
                 trace: TaskProductTrace {
@@ -273,7 +249,7 @@ pub fn check_task_product_under(
     let mut transitions = 0_u64;
     let mut unresolved = Vec::new();
     let mut best = None::<RankedRefutation>;
-    while let Some(mut pending) = pop_earliest(&mut queue, policy) {
+    while let Some(mut pending) = pop_earliest(&mut queue) {
         if cancel.poll() {
             return Ok(cancelled(cancel));
         }
@@ -289,27 +265,22 @@ pub fn check_task_product_under(
             break;
         }
         let before_miss = !pending.state.deadline_missed();
-        let successor_key = if policy == SearchPolicy::Successor {
-            let key = product.state_key(&pending.state)?;
-            if before_miss && visited.contains(&key) {
-                continue;
-            }
-            if let Err(stop) = budget.charge(Setting::TaskProductMaxWork, 1) {
-                return Ok(expansion_stopped(
-                    stop,
-                    cancel,
-                    configured_work,
-                    key,
-                    pending,
-                    unresolved,
-                    (expanded, transitions),
-                ));
-            }
-            expanded += 1;
-            Some(key)
-        } else {
-            None
-        };
+        let key = product.state_key(&pending.state)?;
+        if before_miss && visited.contains(&key) {
+            continue;
+        }
+        if let Err(stop) = budget.charge(Setting::TaskProductMaxWork, 1) {
+            return Ok(expansion_stopped(
+                stop,
+                cancel,
+                configured_work,
+                key,
+                pending,
+                unresolved,
+                (expanded, transitions),
+            ));
+        }
+        expanded += 1;
         let queue_cap_blocked = product
             .queue_cap_blocked(&pending.state)
             .map_err(TaskProductSearchRefusal::TimedSource)?;
@@ -327,29 +298,15 @@ pub fn check_task_product_under(
                 Ok(steps) => steps.iter().any(|step| !step.activations.is_empty()),
                 Err(_) => true,
             };
-            if policy == SearchPolicy::Successor {
-                funded_source_steps = Some(source_steps);
-            }
+            funded_source_steps = Some(source_steps);
             if !activation_due && !queue_cap_blocked {
                 let lasso_key = product.lasso_state_key(&pending.state)?;
                 let closes = |visit: &&LassoVisit| {
                     visit.state_key == lasso_key && pending.state.now() > &visit.now
                 };
-                let visit = match policy {
-                    SearchPolicy::V1 => pending.lasso_history.iter().rev().find(closes),
-                    SearchPolicy::Successor => pending.lasso_history.iter().find(closes),
-                };
-                if let Some(visit) =
-                    visit.filter(|_| policy == SearchPolicy::V1 || unresolved.is_empty())
-                {
+                let visit = pending.lasso_history.iter().find(closes);
+                if let Some(visit) = visit.filter(|_| unresolved.is_empty()) {
                     pending.trace.lasso_entry = Some(visit.trace_position);
-                    if policy == SearchPolicy::V1 {
-                        return Ok(TaskProductSearchOutcome::Refuted(
-                            TaskProductSearchRefutation {
-                                trace: pending.trace,
-                            },
-                        ));
-                    }
                     RankedRefutation::retain(
                         &mut best,
                         pending.first_miss.as_ref(),
@@ -359,10 +316,10 @@ pub fn check_task_product_under(
                     );
                     continue;
                 }
-                if policy == SearchPolicy::Successor
-                    && pending.lasso_history.iter().any(|visit| {
-                        visit.state_key == lasso_key && &visit.now == pending.state.now()
-                    })
+                if pending
+                    .lasso_history
+                    .iter()
+                    .any(|visit| visit.state_key == lasso_key && &visit.now == pending.state.now())
                 {
                     // A zero-time return cannot improve a continuation.
                     continue;
@@ -374,11 +331,7 @@ pub fn check_task_product_under(
                 });
             }
         }
-        let key = match successor_key {
-            Some(key) => key,
-            None => product.state_key(&pending.state)?,
-        };
-        if before_miss || (policy == SearchPolicy::V1 && pending.delay_since_step.is_zero()) {
+        if before_miss {
             // Before the first miss, exact observationally equal product
             // states have identical futures. Keep only their earliest visit;
             // the time-ordered queue therefore retains the earliest possible
@@ -397,20 +350,6 @@ pub fn check_task_product_under(
                 final_delay: pending.delay_since_step.clone(),
                 stop: TaskProductSearchStop::QueueOverflow,
             });
-        }
-        if policy == SearchPolicy::V1 {
-            if let Err(stop) = budget.charge(Setting::TaskProductMaxWork, 1) {
-                return Ok(expansion_stopped(
-                    stop,
-                    cancel,
-                    configured_work,
-                    key,
-                    pending,
-                    unresolved,
-                    (preferred_work.saturating_add(expanded), transitions),
-                ));
-            }
-            expanded = expanded.saturating_add(1);
         }
         match funded_source_steps.unwrap_or_else(|| product.source_steps(&pending.state)) {
             Ok(steps) => {
@@ -475,7 +414,6 @@ pub fn check_task_product_under(
                         let identity_count = u64::try_from(identities.len()).unwrap_or(u64::MAX);
                         enqueue(
                             &mut queue,
-                            policy,
                             Pending {
                                 state: step.state.clone(),
                                 trace,
@@ -505,16 +443,14 @@ pub fn check_task_product_under(
                 return Err(TaskProductSearchRefusal::TimedSource(stop));
             }
         }
-        for step in product.scheduler_steps_under(&pending.state, policy) {
+        for step in product.scheduler_steps(&pending.state) {
             let mut trace = pending.trace.clone();
             trace.steps.push(TaskProductTraceStep {
                 delay: pending.delay_since_step.clone(),
                 transition: step.transition(),
             });
             let depth = pending.depth.saturating_add(1);
-            let first_miss = if policy == SearchPolicy::Successor
-                && step.identity.action == TaskTransitionAction::DeadlineMiss
-            {
+            let first_miss = if step.identity.action == TaskTransitionAction::DeadlineMiss {
                 Some(Rc::new(MissRank {
                     time: step.state.now().clone(),
                     steps: depth,
@@ -526,7 +462,6 @@ pub fn check_task_product_under(
             };
             enqueue(
                 &mut queue,
-                policy,
                 Pending {
                     state: step.state,
                     trace,
@@ -551,7 +486,6 @@ pub fn check_task_product_under(
             let pending_delay = pending.delay_since_step.add(&delay);
             enqueue(
                 &mut queue,
-                policy,
                 Pending {
                     state,
                     trace: pending.trace.clone(),
@@ -563,12 +497,10 @@ pub fn check_task_product_under(
             );
         }
         if pending.state.deadline_missed()
-            && (policy == SearchPolicy::V1 || unresolved.is_empty())
+            && unresolved.is_empty()
             && !queue_cap_blocked
             && pending.state.jobs().is_empty()
-            && product
-                .scheduler_steps_under(&pending.state, policy)
-                .is_empty()
+            && product.scheduler_steps(&pending.state).is_empty()
             && product
                 .source()
                 .steps(pending.state.source())
@@ -599,12 +531,7 @@ pub fn check_task_product_under(
                 transition: fsl_foundation::task_transition::TaskProductTransition::TerminalStutter,
             });
             trace.lasso_entry = Some(entry);
-            if product.replay_trace_states_under(&trace, policy).is_ok() {
-                if policy == SearchPolicy::V1 {
-                    return Ok(TaskProductSearchOutcome::Refuted(
-                        TaskProductSearchRefutation { trace },
-                    ));
-                }
+            if product.replay_trace_states(&trace).is_ok() {
                 RankedRefutation::retain(
                     &mut best,
                     pending.first_miss.as_ref(),
@@ -615,7 +542,7 @@ pub fn check_task_product_under(
             }
         }
     }
-    if policy == SearchPolicy::Successor && cancel.poll() {
+    if cancel.poll() {
         return Ok(cancelled(cancel));
     }
     if unresolved.is_empty() {
@@ -635,7 +562,7 @@ pub fn check_task_product_under(
             TaskProductSearchStop::UnresolvedChoice
         },
         frontier: unresolved,
-        expanded: preferred_work.saturating_add(expanded),
+        expanded,
         transitions,
     })
 }
@@ -682,181 +609,18 @@ fn cancelled(cancel: &Cancel) -> TaskProductSearchOutcome {
 
 /// The canonical refutation tried first when every task has a fixed work
 /// demand and no jitter; otherwise nothing is tried and no work is spent.
-fn preferred_refutation(
-    product: &TaskProductSystem<'_, '_>,
-    configured_work: u64,
-    budget: &Budget,
-    cancel: &Cancel,
-) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
-    if product.plan().has_fixed_work_demand()
-        && product
-            .plan()
-            .task_set
-            .tasks()
-            .iter()
-            .all(|task| task.jitter().is_zero())
-    {
-        canonical_refutation(product, configured_work.min(512), budget, cancel)
-    } else {
-        Ok((None, 0))
-    }
-}
-
-fn canonical_refutation(
-    product: &TaskProductSystem<'_, '_>,
-    budget: u64,
-    shared_budget: &Budget,
-    cancel: &Cancel,
-) -> Result<(Option<TaskProductSearchRefutation>, u64), TaskProductSearchRefusal> {
-    let mut work = 0_u64;
-    for (initial_state, mut state) in product
-        .initial()
-        .map_err(TaskProductSearchRefusal::TimedSource)?
-        .into_iter()
-        .enumerate()
-    {
-        let mut trace = TaskProductTrace {
-            initial_state,
-            steps: Vec::new(),
-            lasso_entry: None,
-        };
-        let mut delay_since_step = zero();
-        let mut pre_miss = BTreeSet::new();
-        let mut lasso_history = Vec::<LassoVisit>::new();
-        while work < budget {
-            if cancel.poll() {
-                return Ok((None, work));
-            }
-            if shared_budget
-                .charge(Setting::TaskProductMaxWork, 1)
-                .is_err()
-            {
-                return Ok((None, work));
-            }
-            work = work.saturating_add(1);
-            let queue_cap_blocked = product
-                .queue_cap_blocked(&state)
-                .map_err(TaskProductSearchRefusal::TimedSource)?;
-            if state.deadline_missed() && delay_since_step.is_zero() && !queue_cap_blocked {
-                let activation_due = product
-                    .source_steps(&state)
-                    .map_err(|_| TaskProductSearchRefusal::ProductExpansion)?
-                    .iter()
-                    .any(|step| !step.activations.is_empty());
-                if !activation_due {
-                    let key = product.lasso_state_key(&state)?;
-                    if let Some(visit) = lasso_history
-                        .iter()
-                        .rev()
-                        .find(|visit| visit.state_key == key && state.now() > &visit.now)
-                    {
-                        trace.lasso_entry = Some(visit.trace_position);
-                        return Ok((Some(TaskProductSearchRefutation { trace }), work));
-                    }
-                    lasso_history.push(LassoVisit {
-                        state_key: key,
-                        now: state.now().clone(),
-                        trace_position: trace.steps.len(),
-                    });
-                }
-            }
-            if !state.deadline_missed() {
-                let key = product.state_key(&state)?;
-                if !pre_miss.insert(key) {
-                    break;
-                }
-            }
-
-            let scheduler_steps = product.scheduler_steps(&state);
-            if let Some(step) = scheduler_steps.into_iter().next() {
-                trace.steps.push(TaskProductTraceStep {
-                    delay: delay_since_step,
-                    transition: step.transition(),
-                });
-                state = step.state;
-                delay_since_step = zero();
-                continue;
-            }
-
-            let source_steps = match product.source_steps(&state) {
-                Ok(steps) => steps,
-                Err(TaskProductMoveRefusal::VariableJitter) => break,
-                Err(TaskProductMoveRefusal::OccurrenceOverflow) => {
-                    return Err(TaskProductSearchRefusal::ProductExpansion);
-                }
-                Err(TaskProductMoveRefusal::TimedSource(stop)) => {
-                    return Err(TaskProductSearchRefusal::TimedSource(stop));
-                }
-            };
-            let mut activating = source_steps
-                .iter()
-                .filter(|step| !step.activations.is_empty())
-                .collect::<Vec<_>>();
-            activating
-                .sort_by(|left, right| left.activations[0].task.cmp(&right.activations[0].task));
-            if let Some(step) = activating.first() {
-                let identities = step.transitions();
-                for (index, identity) in identities.into_iter().enumerate() {
-                    trace.steps.push(TaskProductTraceStep {
-                        delay: if index == 0 {
-                            delay_since_step.clone()
-                        } else {
-                            zero()
-                        },
-                        transition: identity,
-                    });
-                }
-                state = step.state.clone();
-                delay_since_step = zero();
-                continue;
-            }
-
-            let mut reached = None;
-            for delay in product
-                .next_event_delays(&state)
-                .map_err(TaskProductSearchRefusal::TimedSource)?
-            {
-                if let Some(next) = product
-                    .delay(&state, &delay)
-                    .map_err(TaskProductSearchRefusal::TimedSource)?
-                {
-                    reached = Some((next, delay));
-                    break;
-                }
-            }
-            let Some((next, delay)) = reached else {
-                break;
-            };
-            state = next;
-            delay_since_step = delay_since_step.add(&delay);
-        }
-        if work >= budget {
-            break;
-        }
-    }
-    Ok((None, work))
-}
-
 #[allow(
     clippy::mutable_key_type,
     reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
 )]
-fn enqueue(
-    queue: &mut BTreeMap<QueuePosition, VecDeque<Pending>>,
-    policy: SearchPolicy,
-    pending: Pending,
-) {
+fn enqueue(queue: &mut BTreeMap<QueuePosition, VecDeque<Pending>>, pending: Pending) {
     let now = pending.state.now();
-    let position = match (policy, &pending.first_miss) {
-        (SearchPolicy::V1, _) => QueuePosition {
-            time: now.clone(),
-            phase: QueuePhase::Legacy,
-        },
-        (SearchPolicy::Successor, None) => QueuePosition {
+    let position = match &pending.first_miss {
+        None => QueuePosition {
             time: now.clone(),
             phase: QueuePhase::BeforeMiss(pending.depth),
         },
-        (SearchPolicy::Successor, Some(miss)) => QueuePosition {
+        Some(miss) => QueuePosition {
             time: miss.time.clone(),
             phase: QueuePhase::Continuation {
                 miss: Rc::clone(miss),
@@ -872,15 +636,9 @@ fn enqueue(
     clippy::mutable_key_type,
     reason = "exact rationals cache integer representations; their numeric ordering and equality never mutate"
 )]
-fn pop_earliest(
-    queue: &mut BTreeMap<QueuePosition, VecDeque<Pending>>,
-    policy: SearchPolicy,
-) -> Option<Pending> {
+fn pop_earliest(queue: &mut BTreeMap<QueuePosition, VecDeque<Pending>>) -> Option<Pending> {
     let mut first = queue.first_entry()?;
-    let pending = match policy {
-        SearchPolicy::V1 => first.get_mut().pop_back(),
-        SearchPolicy::Successor => first.get_mut().pop_front(),
-    };
+    let pending = first.get_mut().pop_front();
     if first.get().is_empty() {
         first.remove();
     }

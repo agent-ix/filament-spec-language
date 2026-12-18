@@ -24,7 +24,6 @@ pub(crate) use crate::task_transition::TaskTransitionTemplate;
 pub use key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskSchedulerControl,
 };
-pub(crate) use replay::replay_task_product_trace_under;
 pub use replay::{replay_task_product_trace, TaskProductTraceReplayRefusal};
 pub(crate) use wire::same_source_transition;
 pub(crate) use wire::{

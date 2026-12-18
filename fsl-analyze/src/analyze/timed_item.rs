@@ -17,12 +17,11 @@ use fsl_eval::simulation::model::{
     TimedSystem, DEFAULT_MAX_CLOCKS,
 };
 use fsl_eval::simulation::NotSimulated;
-use fsl_foundation::budget::SearchPolicy;
 use fsl_foundation::{RequestIndex, Setting, SettingLimits};
 use fsl_package::CheckedPackage;
 use fsl_replay::{
-    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers,
-    RequestTargetWire, TimedReplay, ZoneCertificateRequest,
+    CertificateCheckLimits, CertifiedItem, ModelCheckLimit, ReplayTargetMembers, RequestTargetWire,
+    TimedReplay, ZoneCertificateRequest,
 };
 use fsl_route::deadlock::{ItemObligation, ObligationKind};
 use fsl_route::reductions::ObligationReductions;
@@ -31,11 +30,9 @@ use fsl_route::Mode;
 
 use ix_trace_rs::implements;
 
-use super::clause_item::{
-    clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT,
-};
+use super::clause_item::{clause_name, ReplayInputs, ReplayShape, CLAUSE_TRANSCRIPT};
 use super::items::{
-    admission, joined_replay, settle_zone_item_under, TimedItem, BROKEN, CLAUSE_FAMILY,
+    admission, joined_replay, settle_zone_item_with_claim, TimedItem, BROKEN, CLAUSE_FAMILY,
     INVALID_VALUE,
 };
 use super::{
@@ -66,32 +63,6 @@ pub(super) fn zone_clause_item<'a>(
     key: &OccurrenceKey,
     index: RequestIndex,
     form: &TemporalItem,
-) -> Option<AnalyzeItem<'a>> {
-    zone_clause_item_under(
-        analysis,
-        binding,
-        limits,
-        provision,
-        key,
-        index,
-        form,
-        SearchPolicy::V1,
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the timed route takes the selected policy alongside its existing package inputs"
-)]
-pub(super) fn zone_clause_item_under<'a>(
-    analysis: &super::RunInput<'a>,
-    binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    provision: &'a SourceProvision,
-    key: &OccurrenceKey,
-    index: RequestIndex,
-    form: &TemporalItem,
-    policy: SearchPolicy,
 ) -> Option<AnalyzeItem<'a>> {
     let (package, input) = (analysis.package, &analysis.model);
     let node = package
@@ -127,7 +98,6 @@ pub(super) fn zone_clause_item_under<'a>(
                         model: &model,
                         form: &form,
                         invocation: invocation.as_ref(),
-                        policy,
                     },
                     output_owner,
                     cancel,
@@ -152,7 +122,6 @@ struct Run<'r, 'a> {
     model: &'r str,
     form: &'r TemporalItem,
     invocation: Option<&'r filament_semantic_value::value_path::InvocationDocumentRef>,
-    policy: SearchPolicy,
 }
 
 #[implements("FR-1051-AC-4")]
@@ -174,7 +143,6 @@ fn run(
         model,
         form,
         invocation,
-        policy,
     } = *read;
     let simulation = ModelSimulationRequest {
         input: input.clone(),
@@ -273,7 +241,7 @@ fn run(
             },
         ),
     };
-    settle_zone_item_under(index, item, output_owner, cancel, claim, policy)
+    settle_zone_item_with_claim(index, item, output_owner, cancel, claim)
 }
 
 /// The refusal of a timed subject the request's binding cannot build: an
@@ -444,32 +412,6 @@ pub(super) fn zone_derived_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> Option<AnalyzeItem<'a>> {
-    zone_derived_item_under(
-        analysis,
-        binding,
-        limits,
-        provision,
-        claim,
-        index,
-        form,
-        SearchPolicy::V1,
-    )
-}
-
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the timed route takes the selected policy alongside its existing package inputs"
-)]
-pub(super) fn zone_derived_item_under<'a>(
-    analysis: &super::RunInput<'a>,
-    binding: &SubjectBinding<'a>,
-    limits: AnalyzeLimits,
-    provision: &'a SourceProvision,
-    claim: &OccurrenceKey,
-    index: RequestIndex,
-    form: &TemporalItem,
-    policy: SearchPolicy,
-) -> Option<AnalyzeItem<'a>> {
     let input = &analysis.model;
     let model = match form.item_kind {
         ItemKind::DeadlockFreedom => timed_model(analysis.package)?,
@@ -500,7 +442,6 @@ pub(super) fn zone_derived_item_under<'a>(
             model,
             invocation: analysis.invocation.clone(),
             source_observation: analysis.source_observation.clone(),
-            policy,
         },
         claim,
         index,
@@ -516,17 +457,6 @@ pub(super) fn package_zone_time_lock_item<'a>(
     index: RequestIndex,
     form: &TemporalItem,
 ) -> AnalyzeItem<'a> {
-    package_zone_time_lock_item_under(inputs, source, claim, index, form, SearchPolicy::V1)
-}
-
-pub(super) fn package_zone_time_lock_item_under<'a>(
-    inputs: super::PackageItemInputs<'a>,
-    source: &'a filament_checked::model::timed::CheckedTimeSourceRef,
-    claim: &OccurrenceKey,
-    index: RequestIndex,
-    form: &TemporalItem,
-    policy: SearchPolicy,
-) -> AnalyzeItem<'a> {
     zone_derived(
         DerivedZoneInput {
             input: inputs.input.input(),
@@ -539,7 +469,6 @@ pub(super) fn package_zone_time_lock_item_under<'a>(
             model: source.model().to_owned(),
             invocation: inputs.invocation,
             source_observation: inputs.source_observation,
-            policy,
         },
         claim,
         index,
@@ -566,7 +495,6 @@ struct DerivedZoneInput<'a> {
     model: String,
     invocation: Option<filament_semantic_value::value_path::InvocationDocumentRef>,
     source_observation: Option<fsl_semantics::model::observation::DocumentRef>,
-    policy: SearchPolicy,
 }
 
 fn zone_derived<'a>(
@@ -697,14 +625,7 @@ fn zone_derived<'a>(
                 certificate_limits: certificate_limits(&bounds),
                 replay: joined_replay(replay, read.input.terminal_keys()),
             };
-            settle_zone_item_under(
-                index,
-                item,
-                output_owner,
-                cancel,
-                request_claim,
-                read.policy,
-            )
+            settle_zone_item_with_claim(index, item, output_owner, cancel, request_claim)
         },
     )
     .claimed(claimed)

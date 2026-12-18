@@ -35,7 +35,7 @@ use fsl_eval::simulation::model::{
     TaskAutomaton, TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::budget::{Budget, BudgetStop, SearchPolicy};
+use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::diagnostic::LimitExceeded;
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::task_product::key::{
@@ -210,20 +210,6 @@ pub fn explore(
     budget: &Budget,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
 ) -> Result<SymbolicGraph, SymbolicStop> {
-    explore_under(automaton, budget, same_identity, SearchPolicy::V1)
-}
-
-/// Explore under the search policy selected for this task product.
-///
-/// # Errors
-/// As [`explore`].
-#[implements("FR-239-AC-8")]
-pub fn explore_under(
-    automaton: &TaskAutomaton<'_, '_, '_>,
-    budget: &Budget,
-    same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
-    policy: SearchPolicy,
-) -> Result<SymbolicGraph, SymbolicStop> {
     match automaton.certification() {
         Ok(()) => {}
         Err(
@@ -242,7 +228,6 @@ pub fn explore_under(
             &scale,
             budget,
             same_identity,
-            policy,
             &mut storage,
             meter.cancel(),
         ) {
@@ -331,7 +316,6 @@ struct Explorer<'t, 's, 'a, 'c> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
     budget: &'c Budget,
-    policy: SearchPolicy,
     storage: &'c mut VertexStorage,
     cancel: Option<&'c filament_exact::Cancel>,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
@@ -869,7 +853,6 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         scale: &'c BigInt,
         budget: &'c Budget,
         same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
-        policy: SearchPolicy,
         storage: &'c mut VertexStorage,
         cancel: Option<&'c filament_exact::Cancel>,
     ) -> Done<SymbolicGraph> {
@@ -892,7 +875,6 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             automaton,
             scale,
             budget,
-            policy,
             storage,
             cancel,
             same_identity,
@@ -986,9 +968,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if let Some(found) = self.data.get(&key) {
             return Ok((key, std::rc::Rc::clone(found)));
         }
-        if self.policy == SearchPolicy::Successor {
-            self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
-        }
+        self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
         let info = self.automaton.location_info(location)?;
         let (edges, overflows) = if location.control().missed {
             (None, Vec::new())
@@ -997,9 +977,6 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             (Some(successors.edges), successors.overflows)
         };
         let count = edges.as_ref().map_or(0, Vec::len);
-        if self.policy == SearchPolicy::V1 {
-            self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
-        }
         let data = std::rc::Rc::new(LocationData {
             info,
             edges,
@@ -1027,30 +1004,21 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if location.control().missed {
             return Err(Failure::Stop(SymbolicStop::Missed));
         }
-        if self.policy == SearchPolicy::Successor {
-            if let Some(cause) = self
-                .cancel
-                .and_then(|cancel| cancel.poll().then(|| cancel.cause()).flatten())
-            {
-                return Err(Failure::Stop(SymbolicStop::Budget(BudgetStop::Cancelled(
-                    cause,
-                ))));
-            }
-            self.storage
-                .charge(
-                    self.budget,
-                    zone_bytes(&zone),
-                    retained_bytes(location, key, &zone),
-                )
-                .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
-        } else {
-            self.charge(Setting::ZoneCheckMaxSymbolicStates, 1)?;
-            self.charge(Setting::ZoneCheckMaxZoneBytes, zone_bytes(&zone))?;
-            self.charge(
-                Setting::AnalysisRetainedBytes,
-                retained_bytes(location, key, &zone),
-            )?;
+        if let Some(cause) = self
+            .cancel
+            .and_then(|cancel| cancel.poll().then(|| cancel.cause()).flatten())
+        {
+            return Err(Failure::Stop(SymbolicStop::Budget(BudgetStop::Cancelled(
+                cause,
+            ))));
         }
+        self.storage
+            .charge(
+                self.budget,
+                zone_bytes(&zone),
+                retained_bytes(location, key, &zone),
+            )
+            .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
         let id = self.graph.vertices.len();
         self.graph.vertices.push(SymbolicVertex {
             key: key.clone(),
@@ -1340,29 +1308,23 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
     #[implements("FR-239-AC-8")]
     fn retain_discrete(&mut self, edge: SymbolicEdge) -> Done<()> {
-        let successor = self.policy == SearchPolicy::Successor;
-        if successor && self.discrete.contains(&edge) {
+        if self.discrete.contains(&edge) {
             return Ok(());
         }
         self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-        if successor {
-            self.discrete.insert(edge);
-        }
+        self.discrete.insert(edge);
         self.graph.discrete.push(edge);
         Ok(())
     }
 
     #[implements("FR-239-AC-8")]
     fn retain_time(&mut self, from: usize, to: usize) -> Done<()> {
-        let successor = self.policy == SearchPolicy::Successor;
         let edge = (from, to);
-        if successor && self.time.contains(&edge) {
+        if self.time.contains(&edge) {
             return Ok(());
         }
         self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-        if successor {
-            self.time.insert(edge);
-        }
+        self.time.insert(edge);
         self.graph.time.push(edge);
         Ok(())
     }

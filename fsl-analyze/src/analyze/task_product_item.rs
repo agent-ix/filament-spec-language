@@ -16,9 +16,8 @@
 //! - The concrete search runs first because the symbolic quotient of a large
 //!   refutable set can exhaust its work budget before reaching a miss, while
 //!   the concrete search refutes within its own small bound.
-//! - Under v1 an accepted proof overrides a bounded concrete stop. Under the
-//!   successor schedule a denied expansion fixes the task-search frontier.
-//!   The S3 sampled cross-check tests guard agreement between the shared
+//! - A denied expansion fixes the task-search frontier. The S3 sampled
+//!   cross-check tests guard agreement between the shared
 //!   `TaskAutomaton` lowering and the concrete FR-419 `TaskProductSystem`.
 //! - The pass stops at the first reachable miss and builds no certificate,
 //!   including a miss FR-418 would allow as a time-locked `locked` node: a
@@ -33,9 +32,7 @@ use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::{
-    Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure, SearchPolicy,
-};
+use fsl_foundation::budget::{Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure};
 use fsl_foundation::task_transition::TaskProductTransition;
 use fsl_foundation::RequestIndex;
 use fsl_foundation::Setting;
@@ -360,28 +357,6 @@ pub(super) fn prepared_item_selected<'a>(
     index: RequestIndex,
     selected: fsl_eval::simulation::model::TaskProductSelection<'a>,
 ) -> Option<AnalyzeItem<'a>> {
-    prepared_item_selected_under(
-        simulation,
-        limits,
-        options,
-        claim,
-        index,
-        selected,
-        SearchPolicy::V1,
-    )
-}
-
-/// Borrow the selected premises and apply the request's search policy.
-#[implements("FR-249-AC-12")]
-pub(super) fn prepared_item_selected_under<'a>(
-    simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
-    limits: super::AnalyzeLimits,
-    options: &super::ItemOptions,
-    claim: &OccurrenceKey,
-    index: RequestIndex,
-    selected: fsl_eval::simulation::model::TaskProductSelection<'a>,
-    policy: SearchPolicy,
-) -> Option<AnalyzeItem<'a>> {
     let (_task_sets, checked_claim, _task_set, first_release) = selected;
     let model = first_release.operation().model();
     let package = &first_release.operation().key().package;
@@ -426,8 +401,8 @@ pub(super) fn prepared_item_selected_under<'a>(
                 // The concrete search first: `max_task_product_work` bounds it and
                 // only it refutes, so a refutable set never waits on the symbolic
                 // pass's far larger quotient. The pass runs only for a search that
-                // neither refuted nor was cancelled. Under the successor policy,
-                // denied work fixes the incomplete result before that pass.
+                // neither refuted nor was cancelled. Denied work fixes the
+                // incomplete result before that pass.
                 let search_limits = crate::zone_check::TaskProductSearchLimits {
                     max_work: max_work.map_or(DEFAULT_MAX_WORK, std::num::NonZeroU64::get),
                 };
@@ -437,11 +412,10 @@ pub(super) fn prepared_item_selected_under<'a>(
                         search_limits.max_work,
                     )
                 });
-                let mut outcome = match crate::zone_check::check_task_product_under(
+                let mut outcome = match crate::zone_check::check_task_product_with_cancel(
                     &product,
                     search_limits,
                     cancel,
-                    policy,
                 ) {
                     Ok(outcome) => outcome,
                     Err(_) => return EngineReport::Refused(Refusal::Failed(BROKEN)),
@@ -470,7 +444,7 @@ pub(super) fn prepared_item_selected_under<'a>(
                     crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause: crate::zone_check::TaskProductSearchStop::WorkLimit(_),
                         ..
-                    } if policy == SearchPolicy::Successor => TaskProof {
+                    } => TaskProof {
                         verdict: ProofVerdict::Uncertified,
                         certificate: None,
                         native_certificate: None,
@@ -486,7 +460,6 @@ pub(super) fn prepared_item_selected_under<'a>(
                         bounds,
                         cancel,
                         &mut accounting,
-                        policy,
                     ),
                 };
                 if let ProofVerdict::Stopped(cause)
@@ -520,7 +493,7 @@ pub(super) fn prepared_item_selected_under<'a>(
                 }
                 let candidate = match &outcome {
                     crate::zone_check::TaskProductSearchOutcome::Refuted(refutation) => {
-                        task_counterexample(&product, &refutation.trace, &claim, policy)
+                        task_counterexample(&product, &refutation.trace, &claim)
                     }
                     crate::zone_check::TaskProductSearchOutcome::Stopped { .. } => None,
                 };
@@ -540,7 +513,6 @@ pub(super) fn prepared_item_selected_under<'a>(
                     &mut replay_resources,
                     outcome,
                     output_admission,
-                    policy,
                 ) {
                     Ok(result) => result,
                     Err(refusal) => return EngineReport::Refused(refusal),
@@ -663,7 +635,6 @@ fn task_counterexample(
     product: &fsl_eval::simulation::model::TaskProductSystem<'_, '_>,
     trace: &fsl_eval::simulation::model::TaskProductTrace,
     claim: &OccurrenceKey,
-    policy: SearchPolicy,
 ) -> Option<(
     fsl_replay::TemporalCounterexample<TaskProductTransition>,
     serde_json::Value,
@@ -674,7 +645,7 @@ fn task_counterexample(
     // settles a violation only with FR-364's replay-checked divergent
     // continuation (lasso or terminal stutter). Keep a bare prefix incomplete.
     trace.lasso_entry?;
-    let states = product.replay_trace_states_under(trace, policy).ok()?;
+    let states = product.replay_trace_states(trace).ok()?;
     let terminal_stutter_delay = trace.steps.last().and_then(|step| {
         matches!(&step.transition, TaskProductTransition::TerminalStutter)
             .then(|| step.delay.clone())
@@ -737,7 +708,6 @@ fn readmit_task_counterexample(
     )>,
     resources: &mut fsl_replay::TaskReplayResources<'_>,
     output: &mut OutputAdmission,
-    policy: SearchPolicy,
 ) -> Result<
     Option<(
         fsl_replay::TemporalCounterexample<TaskProductTransition>,
@@ -760,7 +730,7 @@ fn readmit_task_counterexample(
         &operations,
         |read| match read {
             fsl_replay::outcome::ReadCounterexample::Task(payload) => {
-                match fsl_replay::settle::model_check::task_settle::settle_task_counterexample_under(
+                match fsl_replay::settle::model_check::task_settle::settle_task_counterexample(
                     index,
                     fsl_foundation::BackendId::new(crate::zone_check::manifest::BACKEND_ID),
                     subject,
@@ -769,7 +739,6 @@ fn readmit_task_counterexample(
                     payload,
                     resources,
                     output,
-                    policy,
                 ) {
                     Ok(Some(terminal)) => {
                         native_terminal = Some(terminal);
@@ -854,11 +823,10 @@ fn readmitted_report(
     resources: &mut fsl_replay::TaskReplayResources<'_>,
     outcome: crate::zone_check::TaskProductSearchOutcome,
     output: &mut OutputAdmission,
-    policy: SearchPolicy,
 ) -> Result<TaskProductReport, Refusal> {
     let readmission_entered = candidate.is_some();
     let (reproduced, readmission_stop) = readmission_result(readmit_task_counterexample(
-        index, product, subject, claim, candidate, resources, output, policy,
+        index, product, subject, claim, candidate, resources, output,
     ))?;
     let counterexample = reproduced.as_ref().map(|(_, wire, _)| wire.clone());
     let (temporal_counterexample, native_refutation) = match reproduced {
@@ -1099,7 +1067,6 @@ fn prove<'a>(
     bounds: super::EngineBounds,
     cancel: &filament_exact::Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
-    policy: SearchPolicy,
 ) -> TaskProof {
     use crate::zone_check::{SymbolicStop, TaskCertificateRefusal};
     let TaskProofClaim {
@@ -1123,12 +1090,11 @@ fn prove<'a>(
     });
     let budget = Budget::from_settings(&bounds, simulation.limits.meter, cancel);
     let automaton = fsl_eval::simulation::model::TaskAutomaton::new(product);
-    let source = match crate::zone_check::no_release_task_product_certificate_under(
+    let source = match crate::zone_check::no_release_task_product_certificate(
         product,
         claim.clone(),
         zone_limits,
         cancel,
-        policy,
     ) {
         Ok(certificate) => certificate,
         Err(crate::zone_check::ZoneCheckRefusal::Stopped(cause)) => {
@@ -1158,11 +1124,10 @@ fn prove<'a>(
                 )),
             )
         });
-        let graph = match crate::zone_check::explore_task_symbolic_under(
+        let graph = match crate::zone_check::explore_task_symbolic(
             &automaton,
             &budget,
             same_task_template_identity,
-            policy,
         ) {
             Ok(graph) => graph,
             Err(SymbolicStop::Uncertified | SymbolicStop::Missed) => {

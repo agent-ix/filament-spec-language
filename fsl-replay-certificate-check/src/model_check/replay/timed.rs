@@ -31,17 +31,17 @@ use ix_trace_rs::implements;
 use super::{
     check_formula, disagreement, disagrees, fault, hints_of, no_value, position_of, refused,
     replayed_letters, state_key_of, undefined, undefined_letter, DelayBar, FormulaReplay,
-    HintState, ItemReads, LetterRead, ModelTraceRefusal, ModelTraceObservation, ModelTraceValue,
+    HintState, ItemReads, LetterRead, ModelTraceObservation, ModelTraceRefusal, ModelTraceValue,
     Position, StrongFairnessHint, UndefinedLetter,
 };
 use crate::certificate::subject::TimedReplay;
+use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::execute::refusal::ReplayRefusal;
 use crate::model_check::counterexample::{
     CounterexampleKind, Lasso, TemporalCounterexample, TimedPoint, UndefinedEvaluation,
 };
-use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
-use crate::certificate::timed_explore::{explore, widen, Closure};
 use crate::timed::model_constants;
+use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 
 /// The timed subject of the recompiled system under the timed model of
 /// `model`, the alias the subject names, bounded by `max_clocks`.
@@ -743,9 +743,10 @@ fn timed_formula(
                 ModelTraceObservation::FamilyIncompleteShared(cause)
             }
             Ok(_) => no_value(),
-            Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
-                return Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
-            }
+            Err(
+                refusal @ (TemporalRefusal::NativeConstruction(_)
+                | TemporalRefusal::PopulationRefused { .. }),
+            ) => return Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
             Err(TemporalRefusal::Fault(_)) => return Err(fault("temporal-evaluation")),
             Err(_) => no_value(),
         },
@@ -799,9 +800,10 @@ fn read_first_undefined<S: fsl_eval::simulation::SubjectSystem>(
                 cause: undefined.cause,
             })))
         }
-        Err(refusal @ (TemporalRefusal::NativeConstruction(_) | TemporalRefusal::PopulationRefused { .. })) => {
-            Err(ReplayRefusal::ObservedTemporalRefusal(refusal))
-        }
+        Err(
+            refusal @ (TemporalRefusal::NativeConstruction(_)
+            | TemporalRefusal::PopulationRefused { .. }),
+        ) => Err(ReplayRefusal::ObservedTemporalRefusal(refusal)),
         Err(TemporalRefusal::Fault(_)) => Err(fault("temporal-evaluation")),
         Ok(TemporalOutcome::FamilyIncomplete(cause)) => Ok(LetterRead::Settled(
             ModelTraceObservation::FamilyIncomplete(*cause),

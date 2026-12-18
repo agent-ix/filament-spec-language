@@ -96,7 +96,6 @@ use certificate::closed_form::task_set::{
 };
 use certificate::closure::CertificateRejection;
 use certificate::subject::{CheckedSubject, SubjectPackage};
-use certificate::task_product::replay_task_product_trace;
 use certificate::zone_certificate::TaskReplayResourceRefusal;
 use certificate::CertificateRule;
 use exact_probabilistic::{ExactProbBuildIssue, ProbabilityWitnessStep};

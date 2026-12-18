@@ -18,7 +18,6 @@ use fsl_eval::simulation::model::{
     TaskProductReplayRefusal, TaskProductStateKeyRefusal, TimedState, TimedSystem,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::budget::SearchPolicy;
 use fsl_foundation::task_transition::{
     TaskProductTransition, TaskTransitionAction, TaskTransitionIdentity,
 };
@@ -125,7 +124,6 @@ struct Replay<'k, 's, 'a, 'r, R> {
     plan: &'k TaskProductPlan<'a>,
     source_ceilings: &'k [Rational],
     resources: &'r R,
-    policy: SearchPolicy,
     encoder: RefCell<Option<ModelKeyEncoder<'s, 'a>>>,
 }
 
@@ -141,14 +139,12 @@ pub(super) fn replay<R: ReplayResources>(
     trace: &Sequence<'_>,
     post_keys: &[&StateKey],
     resources: &R,
-    policy: SearchPolicy,
 ) -> Check<(), R::Stop> {
     Replay {
         source,
         plan,
         source_ceilings,
         resources,
-        policy,
         encoder: RefCell::new(None),
     }
     .run(trace, post_keys)
@@ -560,9 +556,6 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
                         index,
                         action: TaskTransitionAction::DeadlineMiss,
                     };
-                    if self.policy == SearchPolicy::V1 {
-                        return Ok(Some(scheduled));
-                    }
                     let order = (self.task(job.task_index)?.name().as_bytes(), job.occurrence);
                     if first.as_ref().is_none_or(|(held, _)| order < *held) {
                         first = Some((order, scheduled));
