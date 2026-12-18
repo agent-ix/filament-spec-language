@@ -1544,6 +1544,56 @@ fn conformance_i2_refuses_fspec_checked_package_adverse_mutations() {
     unknown_temporal_profile_is_unknown_profile(&base);
 }
 
+/// The abstraction relation in P2 includes both its model and parameter-type
+/// operands. Use the matching document-held source-map key in this focused
+/// control; the published fixture is also read unchanged by the corpus test.
+#[trace("FSpec-FR-322-AC-278", "FSpec-FR-322-AC-279")]
+#[test]
+fn conformance_p2_abstraction_relation_operand_slots() {
+    let (_fspec, directory, _) = fspec_v2_fixtures();
+    let fixture = "fixtures/positive-clause-operations.json";
+    let mut package = read_fixture(&directory.join("positive-clause-operations.json"));
+    assert_eq!(package["semantic_graph"]["operand_rows"][19], json!([10, 6]));
+    assert_eq!(
+        package["semantic_graph"]["nodes"][19]["node_id"]["path"][3],
+        json!({"operand":1})
+    );
+    let graph = WireGraph::of_package_value(&package).expect("valid graph operand rows");
+    let id: filament_contract_model::CheckedNodeId =
+        serde_json::from_value(package["semantic_graph"]["nodes"][19]["node_id"].clone()).unwrap();
+    assert_eq!(graph.key_in_row(19, &id).unwrap(), graph.keys()[19]);
+    package["source_map"][17]["node_id"]["path"] =
+        json!(["correspondence", "abstraction_relation", {"node":10}, {"node":6}]);
+    assert_eq!(
+        graph.key_of_value(&package["source_map"][17]["node_id"]).unwrap(),
+        graph.keys()[19]
+    );
+    let (_, valid) = read_fixture_wire(fixture, &package);
+    assert!(matches!(valid, Read::Verified { .. }), "valid operands: {valid:?}");
+
+    let path = "/semantic_graph/nodes/19/node_id/path/3";
+    for (operand, expected_at) in [
+        (json!("1"), "/semantic_graph/nodes/19/node_id/path"),
+        (json!(2), "/semantic_graph/nodes/19/node_id/path/3/operand"),
+    ] {
+        let mut invalid = package.clone();
+        *invalid.pointer_mut(path).unwrap() = json!({"operand": operand});
+        assert!(WireGraph::of_package_value(&invalid).is_err());
+        let (_, outcome) = read_fixture_wire(fixture, &invalid);
+        let Read::Refused(V2ReadRefusal::Envelope { refusal, .. }) = outcome else {
+            panic!("invalid operand {operand}: {outcome:?}");
+        };
+        assert_eq!(refusal.code, CheckedPackageRefusalCode::MalformedWire);
+        let actual = locus_pointer(&refusal).expect("invalid operand has an artifact locus");
+        if operand == json!(2) {
+            assert_eq!(refusal.cause, None);
+            assert_eq!(actual, expected_at);
+        } else {
+            assert!(actual.starts_with(expected_at), "{actual} within {expected_at}");
+        }
+    }
+}
+
 /// FR-447-AC-13 (FSpec FR-481): FSL's I2 read admits `positive-all-families.json`
 /// with its three `hybrid` nodes (the `Tank` model, mode and transition), and
 /// refuses a `hybrid_model` whose body binds `modes` before `variables`

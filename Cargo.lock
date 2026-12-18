@@ -1143,7 +1143,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-specification?rev=73df865c121bbbed05e6a591b16dffb11ded7673#73df865c121bbbed05e6a591b16dffb11ded7673"
+source = "git+https://github.com/agent-ix/filament-specification?rev=911657018012de9879f47f428b5282dbbf4eed77#911657018012de9879f47f428b5282dbbf4eed77"
 dependencies = [
  "ix-trace-rs",
  "serde_json",
