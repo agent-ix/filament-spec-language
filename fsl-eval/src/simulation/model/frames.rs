@@ -69,6 +69,13 @@ type ComputedCollection = (Value, ReferenceOrigins, Vec<(Value, Provenance)>);
 /// order; a larger one stops the expansion.
 const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 
+mod result_order;
+
+#[cfg(test)]
+thread_local! {
+    pub(super) static MATERIALIZED_RESULT_PAIRS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// Ordinary calls keep the original value vector; paid native diagnostic calls
 /// retain the source domain and only its charged ordering indices.
 enum OrderedResults {
@@ -2986,7 +2993,15 @@ impl Run<'_, '_, '_> {
                 }
                 None => None,
             }.ok_or_else(|| stop(BROKEN))?;
-            let values = order_result_candidates(values, self.walk.system.typing())?;
+            let values = if reuse_order {
+                order_result_candidates(values, self.walk.system.typing())?
+            } else {
+                result_order::admitted(
+                    self.walk,
+                    values.len() as u128,
+                    values.into_iter().map(Ok),
+                )?
+            };
             if reuse_order {
                 *self.result_order_cache.borrow_mut() =
                     Some((post_references.to_vec(), values.clone()));
@@ -3006,10 +3021,13 @@ impl Run<'_, '_, '_> {
         if domain.len() > RESULT_ORDER_LIMIT {
             return Err(stop(EXHAUSTED));
         }
-        let candidates = (0..domain.len())
-            .map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)))
-            .collect::<Result<Vec<_>, _>>()?;
-        let values = order_result_candidates(candidates, self.walk.system.typing())?;
+        let count = domain.len();
+        let candidates = (0..count).map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)));
+        let values = if reuse_order {
+            order_result_candidates(candidates.collect::<Result<_, _>>()?, self.walk.system.typing())?
+        } else {
+            result_order::admitted(self.walk, count, candidates)?
+        };
         if reuse_order {
             *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), values.clone()));
         }
@@ -3523,7 +3541,12 @@ impl Run<'_, '_, '_> {
         let has_result = self.application.declaration.result().is_some();
         for pick in 0..count {
             let mut result_origins = None;
-            let mut build_result = || Ok(match (&plain, &ordered) {
+            let mut build_result = || {
+                #[cfg(test)]
+                if has_result {
+                    MATERIALIZED_RESULT_PAIRS.with(|count| count.set(count.get() + 1));
+                }
+                Ok(match (&plain, &ordered) {
                 (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
                 (None, Some(OrderedResults::Ordinary(values))) => Some(
                     values
@@ -3548,7 +3571,8 @@ impl Run<'_, '_, '_> {
                 }
                 (None, None) => None,
                 (Some(_), Some(_)) => return Err(stop(BROKEN)),
-            });
+                })
+            };
             let result = if has_result {
                 budget.materialize(self.walk.system.search_policy, build_result)?
             } else {

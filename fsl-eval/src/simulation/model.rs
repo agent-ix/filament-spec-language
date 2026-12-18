@@ -231,7 +231,7 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, Sta
 use crate::simulation::explore::{explore, Exploration, ExplorationLimits, TransitionSystem};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand_under, order_expansion, sorted_initial, Expanded};
+use crate::simulation::order::{expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder};
 use crate::simulation::AccountingPolicy;
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
@@ -1337,11 +1337,19 @@ fn replay_model_trace(
         view,
         trace,
         identity_limits(),
-        view.system.search_policy,
+        view.system.successor_order(),
         |actual, recorded| {
             model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
         },
     )
+}
+
+impl ModelSystem<'_> {
+    fn successor_order(&self) -> SuccessorOrder<ModelSimState> {
+        SuccessorOrder::checking(self.search_policy, |left, right| {
+            left.provenance() == right.provenance()
+        })
+    }
 }
 
 /// FSpec FR-190 "Partitions": the name of a generated partition.
@@ -7006,7 +7014,7 @@ pub fn explore_model(
         limits,
         identity_limits(),
         None,
-        system.search_policy,
+        system.successor_order(),
         poll,
     )
 }
@@ -7094,7 +7102,7 @@ pub(super) fn sample_model_with_omitted_clause(
                 max_steps,
                 identity: identity_limits(),
             },
-            system.search_policy,
+            system.successor_order(),
         )
     } else {
         crate::simulation::sample::sample_request_using(
@@ -7110,7 +7118,7 @@ pub(super) fn sample_model_with_omitted_clause(
                 identity: identity_limits(),
             },
             |_, _| false,
-            |state, _| expand_under(&view, state, identity_limits(), system.search_policy),
+            |state, _| expand_under(&view, state, identity_limits(), system.successor_order()),
         )
     }?;
     replay_model_trace(&view, &trace).map_err(|error| match error {
@@ -7255,7 +7263,7 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 &view,
                 &states[index],
                 identity_limits(),
-                system.search_policy,
+                system.successor_order(),
             )
             .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?;
             let Expanded::Successors { successors, .. } = expansion else {
@@ -7356,7 +7364,7 @@ fn rebuild_model_trace(
 
     for index in 0..=requested.len() {
         let (successors, at_state) =
-            match expand_under(&view, &current, identity_limits(), system.search_policy).map_err(
+            match expand_under(&view, &current, identity_limits(), system.successor_order()).map_err(
                 |refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)),
             )?
         {
@@ -7595,7 +7603,7 @@ pub fn sample_model_runs(
                     true
                 }
             },
-            |state, _| expand_under(system, state, identity_limits(), system.search_policy),
+            |state, _| expand_under(system, state, identity_limits(), system.successor_order()),
             |observation| {
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
@@ -7739,7 +7747,7 @@ impl WalkMemo {
                 system,
                 walk::expand_state_with_cancel(system, state, None, cancel),
                 identity_limits(),
-                system.search_policy,
+                system.successor_order(),
             )
             .map(std::sync::Arc::new);
         }
@@ -7752,7 +7760,7 @@ impl WalkMemo {
         }) {
             return Ok(found.clone());
         }
-        let expanded = expand_under(system, state, identity_limits(), system.search_policy)?;
+        let expanded = expand_under(system, state, identity_limits(), system.successor_order())?;
         let Expanded::Successors {
             successors,
             findings,
@@ -8016,7 +8024,7 @@ pub fn sample_model_walk(
             &view,
             request,
             |state, _| end(state),
-            |state, _| expand_under(&view, state, identity_limits(), system.search_policy),
+            |state, _| expand_under(&view, state, identity_limits(), system.successor_order()),
         ),
     }
 }
@@ -8057,7 +8065,7 @@ fn effects_of_with_omitted_clause(
             })
         };
         let Expanded::Successors { successors, .. } =
-            expand_under(&view, &current, identity, system.search_policy).map_err(encoding)?
+            expand_under(&view, &current, identity, system.successor_order()).map_err(encoding)?
         else {
             return Err(missing());
         };

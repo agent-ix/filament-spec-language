@@ -698,6 +698,50 @@ fn probability_candidate_work_counts_argument_candidate_and_only_real_result_pai
     }
 }
 
+#[trace("FR-120-AC-36")]
+#[test]
+fn v2_admits_result_order_and_denies_the_first_unfunded_pair_before_materialization() {
+    use super::super::frames::MATERIALIZED_RESULT_PAIRS;
+    use crate::simulation::{AccountingPolicy, ExpansionLimit};
+    use filament_exact::{LimitKind, WorkScope};
+
+    let mut model = world::link();
+    model.body.clear();
+    model.operations = vec![world::Operation {
+        name: "noop",
+        parameters: Vec::new(),
+        modifies: Vec::new(),
+    }];
+    let world = World::with_queries(&model, &[("noop", world::BOOLEAN)]);
+    let mut system = world.system();
+    system.search_policy = AccountingPolicy::V2;
+    let regular = system.meter_limits();
+    let ample = WorkScope::new(regular);
+    system.probability_work = Some(ample.clone());
+    let start = initial(&system);
+    MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
+    let complete = system.actions(&start).unwrap().unwrap();
+    assert_eq!(complete[0].draws[0].successors.len(), 1);
+    assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 1);
+    assert!(ample.consumed_work() > 3, "ordering pays independently of the pair");
+
+    for capacity in [2, ample.consumed_work() - 1] {
+        let scope = WorkScope::new(filament_exact::ScalarLimits {
+            work_units: capacity,
+            ..regular
+        });
+        system.probability_work = Some(scope.clone());
+        MATERIALIZED_RESULT_PAIRS.with(|count| count.set(0));
+        let denied = system.actions(&start).expect_err("the expansion cannot publish a pair");
+        assert_eq!(
+            denied.limit,
+            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+        );
+        assert_eq!(scope.consumed_work(), capacity);
+        assert_eq!(MATERIALIZED_RESULT_PAIRS.with(std::cell::Cell::get), 0);
+    }
+}
+
 #[trace("FR-120-AC-35")]
 #[test]
 fn probability_candidate_then_claim_predicate_and_reward_use_the_same_allowance() {

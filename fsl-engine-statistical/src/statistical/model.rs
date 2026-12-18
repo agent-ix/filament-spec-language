@@ -85,6 +85,8 @@ use fsl_route::reductions::SymmetryDeclaration;
 
 pub(super) mod idle_clock;
 mod window;
+#[cfg(test)]
+mod sample_run_tests;
 
 use window::{ReplayHalt, Replayed};
 
@@ -177,7 +179,7 @@ pub fn check_statistical(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
-    check_statistical_inner(request, cancel, None, None)
+    check_statistical_inner(request, cancel, AccountingPolicy::V1, None, None)
 }
 
 /// The references written for one statistical run.
@@ -250,7 +252,7 @@ pub fn check_statistical_with_references(
         .map(Option::unwrap_or_default)
         .map_err(StatisticalOutputRefusal::Reference);
     };
-    let outcome = check_statistical_inner(request, cancel, None, Some(&mut write))
+    let outcome = check_statistical_inner(request, cancel, AccountingPolicy::V1, None, Some(&mut write))
         .map_err(StatisticalOutputRefusal::Statistical)?;
     converted.map(|output| (outcome, output))
 }
@@ -301,7 +303,7 @@ where
             },
         )
     });
-    check_statistical_inner(request, cancel, Some(adapter), None)
+    check_statistical_inner(request, cancel, AccountingPolicy::V1, Some(adapter), None)
 }
 
 type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut StatisticalOutcome) + 'a;
@@ -310,6 +312,7 @@ type StatisticalOutputObserver<'a> = dyn FnMut(&ModelSystem<'_>, &mut Statistica
 fn check_statistical_inner(
     request: StatisticalRequest<'_>,
     cancel: &Cancel,
+    policy: AccountingPolicy,
     worker_observer: Option<WorkerSampleObserver>,
     output: Option<&mut StatisticalOutputObserver<'_>>,
 ) -> Result<StatisticalOutcome, StatisticalRefusal> {
@@ -377,7 +380,7 @@ fn check_statistical_inner(
     };
     let (shared, mut tests) = open(
         &system,
-        AccountingPolicy::V1,
+        policy,
         claim,
         reading,
         &sampler,

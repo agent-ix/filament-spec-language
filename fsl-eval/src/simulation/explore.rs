@@ -19,7 +19,7 @@ use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
-use crate::simulation::order::{expand_under, sort_initial, Expanded};
+use crate::simulation::order::{expand_under, sort_initial, Expanded, SuccessorOrder};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
@@ -520,12 +520,12 @@ fn frontier_of<S>(head: StateKey, queue: &VecDeque<Queued<S>>) -> Frontier {
 ///
 /// The construction refusal or an encoding failure reached during the walk.
 #[implements("FR-101-AC-13")]
-pub(crate) fn explore<S: TransitionSystem>(
+pub(super) fn explore<S: TransitionSystem>(
     system: &S,
     limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
-    policy: AccountingPolicy,
+    order: SuccessorOrder<S::State>,
     mut poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     let mut findings = Vec::new();
@@ -613,7 +613,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 };
             }
         };
-        let (successors, state_findings) = match expand_under(system, &state, identity, policy)? {
+        let (successors, state_findings) = match expand_under(system, &state, identity, order)? {
             Expanded::Successors {
                 successors,
                 findings,
@@ -721,7 +721,7 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(system, limits, identity, max_depth, AccountingPolicy::V1, poll)
+    explore(system, limits, identity, max_depth, SuccessorOrder::plain(AccountingPolicy::V1), poll)
 }
 
 #[cfg(test)]
@@ -780,6 +780,7 @@ mod packed_queue_tests {
         explore, ExplorationLimits, Limit, Outcome, PackedPayload, AccountingPolicy, Stats,
         TransitionSystem,
     };
+    use crate::simulation::order::SuccessorOrder;
     use crate::simulation::trace::replay_under;
     use crate::simulation::{Expansion, ExpansionStop, SimulationTraceStep, Trace};
     use filament_semantic_value::identity_limits::IdentityLimits;
@@ -840,7 +841,7 @@ mod packed_queue_tests {
                 ExplorationLimits::default().with_max_transitions(1),
                 identity,
                 None,
-                policy,
+                SuccessorOrder::plain(policy),
                 || false,
             )
             .expect("the system is encodable")
@@ -869,6 +870,27 @@ mod packed_queue_tests {
         );
         assert_eq!(run(AccountingPolicy::V2, true), bounded);
 
+        let inconsistent = explore(
+            &repeated,
+            ExplorationLimits::default().with_max_transitions(1),
+            identity,
+            None,
+            SuccessorOrder::checking(AccountingPolicy::V2, |_, _| false),
+            || false,
+        )
+        .expect("keys are encodable");
+        assert_eq!(
+            inconsistent.outcome,
+            Outcome::Stopped {
+                stats: Stats { states: 1, transitions: 0, depth: 0 },
+                frontier: vec![key(0)],
+                cause: filament_semantic_value::catalog::CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                ),
+            }
+        );
+
         let trace_with_ordinal = |ordinal| Trace {
             initial: key(0),
             steps: vec![SimulationTraceStep {
@@ -884,7 +906,7 @@ mod packed_queue_tests {
                 &repeated,
                 &trace_with_ordinal(ordinal),
                 identity,
-                policy,
+                SuccessorOrder::plain(policy),
                 |_, _| Ok::<_, Infallible>(true),
             )
         };
@@ -959,7 +981,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            AccountingPolicy::V1,
+            SuccessorOrder::plain(AccountingPolicy::V1),
             || false,
         )
         .expect("packed run explores");
@@ -969,7 +991,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            AccountingPolicy::V1,
+            SuccessorOrder::plain(AccountingPolicy::V1),
             || false,
         )
         .expect("ordinary run explores");

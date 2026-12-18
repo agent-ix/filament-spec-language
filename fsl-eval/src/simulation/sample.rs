@@ -16,8 +16,7 @@ use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
-use crate::simulation::order::{expand, expand_under, sorted_initial, Expanded, OrderedSuccessor};
-use crate::simulation::AccountingPolicy;
+use crate::simulation::order::{expand, expand_under, sorted_initial, Expanded, OrderedSuccessor, SuccessorOrder};
 use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
 use filament_semantic_value::identity_limits::IdentityLimits;
 
@@ -577,10 +576,10 @@ pub(crate) fn sample_request_using_observed<
 /// FR-752: the first draw selects an initial state uniformly; transition
 /// draws continue at the next step of that same pinned generator.
 #[implements("FR-752-AC-12")]
-pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
+pub(super) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
-    policy: AccountingPolicy,
+    order: SuccessorOrder<S::State>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {
     let identity = request.identity;
     sample_request_using_initial(
@@ -588,7 +587,7 @@ pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
         request,
         InitialSelection::Uniform,
         |_, _| false,
-        |state, _| expand_under(system, state, identity, policy),
+        |state, _| expand_under(system, state, identity, order),
         |_| ObserverDecision::Continue,
     )
 }

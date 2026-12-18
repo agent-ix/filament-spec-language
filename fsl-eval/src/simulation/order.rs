@@ -96,18 +96,45 @@ pub(crate) fn expand<S: TransitionSystem>(
     state: &S::State,
     identity: IdentityLimits,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    expand_under(system, state, identity, AccountingPolicy::V1)
+    expand_under(system, state, identity, SuccessorOrder::plain(AccountingPolicy::V1))
+}
+
+/// Canonical pair ordering and the route-specific payload absent from the key.
+pub(super) struct SuccessorOrder<S> {
+    policy: AccountingPolicy,
+    same_payload: fn(&S, &S) -> bool,
+}
+
+impl<S> SuccessorOrder<S> {
+    pub(super) fn plain(policy: AccountingPolicy) -> Self {
+        Self::checking(policy, |_, _| true)
+    }
+
+    pub(super) const fn checking(
+        policy: AccountingPolicy,
+        same_payload: fn(&S, &S) -> bool,
+    ) -> Self {
+        Self { policy, same_payload }
+    }
+}
+
+impl<S> Copy for SuccessorOrder<S> {}
+
+impl<S> Clone for SuccessorOrder<S> {
+    fn clone(&self) -> Self {
+        *self
+    }
 }
 
 /// Expand in canonical order under the run's accounting contract. The
 /// successor contract retains one occurrence of each transition and state key.
-pub(crate) fn expand_under<S: TransitionSystem>(
+pub(super) fn expand_under<S: TransitionSystem>(
     system: &S,
     state: &S::State,
     identity: IdentityLimits,
-    policy: AccountingPolicy,
+    order: SuccessorOrder<S::State>,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    order_expansion(system, system.successors(state), identity, policy)
+    order_expansion(system, system.successors(state), identity, order)
 }
 
 type RawExpansion<S> = Result<
@@ -125,7 +152,7 @@ pub(super) fn order_expansion<S: TransitionSystem>(
     system: &S,
     expansion: RawExpansion<S>,
     identity: IdentityLimits,
-    policy: AccountingPolicy,
+    order: SuccessorOrder<S::State>,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
     let expansion = match expansion {
         Ok(expansion) => expansion,
@@ -152,7 +179,23 @@ pub(super) fn order_expansion<S: TransitionSystem>(
             .cmp(b_bytes)
             .then_with(|| a_item.key.as_bytes().cmp(b_item.key.as_bytes()))
     });
-    if policy == AccountingPolicy::V2 {
+    if order.policy == AccountingPolicy::V2 {
+        for [(left_bytes, left), (right_bytes, right)] in items.array_windows() {
+            if left_bytes == right_bytes
+                && left.key == right.key
+                && (left.transition != right.transition
+                    || !(order.same_payload)(&left.state, &right.state))
+            {
+                return Ok(Expanded::Stopped(ExpansionStop {
+                    cause: filament_semantic_value::catalog::CatalogCode::new(
+                        "runtime_invariant",
+                        "established-invariant-broken",
+                    ),
+                    limit: None,
+                    allocation_requested: None,
+                }));
+            }
+        }
         items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
             a_bytes == b_bytes && a_item.key == b_item.key
         });

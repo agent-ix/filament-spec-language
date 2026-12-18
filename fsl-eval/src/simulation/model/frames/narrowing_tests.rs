@@ -415,6 +415,8 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
     let general = cell_with_bounds(post, true, 99, 3, 5, &[]);
     let mut solved_system = solved.system();
     let mut general_system = general.system();
+    solved_system.search_policy = crate::simulation::AccountingPolicy::V2;
+    general_system.search_policy = crate::simulation::AccountingPolicy::V2;
     solved_system.probability_work =
         Some(filament_exact::WorkScope::new(solved_system.meter_limits()));
     general_system.probability_work = Some(filament_exact::WorkScope::new(
