@@ -59,7 +59,6 @@ pub(super) fn run(
         Ok(item) => item,
         Err(error) => return graph_failure(error, &limits, subject),
     };
-    let checker = check_subject(&simulation, cancel);
     let delay_window = match &claim.form() {
         filament_checked::model::probabilistic::ProbForm::MeanOfFraction { fraction, .. }
         | filament_checked::model::probabilistic::ProbForm::Probability {
@@ -79,7 +78,7 @@ pub(super) fn run(
         }
         _ => false,
     };
-    let admitted = admit_in_scope(simulation, work.clone(), cancel);
+    let admitted = admit_in_scope(simulation.clone(), work.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -116,9 +115,9 @@ pub(super) fn run(
             Err(error) => failure(error, &limits, subject),
         };
     }
-    let checker = match checker {
+    let checker = match check_subject(&simulation, &work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        Some(Err(failure)) => return document_failure(failure, subject),
         None => return broken(),
     };
     let Some(source_probabilistic) = source_probabilistic else {
@@ -235,6 +234,7 @@ pub(super) fn run(
         }
         return checked_report_in(checked, certificate, None, None, subject, &system, cancel);
     }
+    super::record_work_checkpoint(super::ExactWorkPhase::OnEachProduction, &work, false);
     let outcome = match checker.on_each_outcome_with_work_scope(
         claims,
         &item,
@@ -246,10 +246,12 @@ pub(super) fn run(
         Ok(outcome) => outcome,
         Err(error) => return failure(error, &limits, subject),
     };
+    super::record_work_checkpoint(super::ExactWorkPhase::OnEachProduction, &work, true);
     match outcome {
         OnEachOutcome::NoInitialState => EngineReport::Exact(Box::new(ExactReport::NoInitialState)),
         OnEachOutcome::NoInstance => EngineReport::Exact(Box::new(ExactReport::NoInstance)),
         OnEachOutcome::Holds { document } => {
+            super::record_work_checkpoint(super::ExactWorkPhase::CertificateCheck, &work, false);
             let checked = checker.check_document_as_with_work_scope(
                 claims,
                 &item,
@@ -259,6 +261,7 @@ pub(super) fn run(
                 cancel,
                 &work,
             );
+            super::record_work_checkpoint(super::ExactWorkPhase::CertificateCheck, &work, checked.is_ok());
             let certificate = match &checked {
                 Ok(fsl_replay::ExactProbabilityCertificateCheck::Accepted(accepted)) => {
                     accepted.certificate().clone()

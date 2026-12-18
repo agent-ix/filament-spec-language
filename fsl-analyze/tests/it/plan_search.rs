@@ -1075,7 +1075,7 @@ fn search_and_replay_keep_the_original_identity_byte_allowance() {
 /// Actual probabilistic replay distinguishes the supplied state's encoder
 /// refusal from a successfully encoded support that differs.
 #[test]
-#[trace("FR-259-AC-6", "FR-259-AC-7", "FSpec-FR-809-AC-1")]
+#[trace("FR-259-AC-6", "FR-259-AC-7", "FSpec-FR-809-AC-1", "FR-1011-AC-2", "FR-1011-AC-1")]
 fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
     use filament_semantic_value::identity_limits::IdentityLimits;
     use fsl_engine_plan::plan_search::{PlanOutcome, PlanScenario, ReportedPlan};
@@ -1161,6 +1161,54 @@ fn probabilistic_replay_retains_the_recorded_support_identity_refusal() {
         assert_eq!(limit.configured_bound(), bound);
         assert!(limit.actual() > u128::from(bound));
     }
+
+    // The zero-step stochastic plan's one outcome has four length prefixes
+    // plus its state bytes and the exact "1/1" weight.
+    let support_bound = bound + 35;
+    let run = |key_bound, evaluation_bound: Option<u64>| {
+        use filament_exact::{Charge, ChargePoint, LimitKind};
+        let system = world_system(&original);
+        let mut rules = CheckedPlanReader::new(
+            &original.package, synthesis, &system, vec![], UNLIMITED,
+        ).unwrap();
+        if let Some(bound) = evaluation_bound {
+            system.share_evaluation_meter(ScalarLimits { work_units: bound, ..UNLIMITED });
+            system.evaluation_meter().charge(
+                Charge::new(ChargePoint::GraphEdge).work(Integer::one()),
+            ).unwrap();
+        }
+        assert!(rules.probabilistic());
+        let result = search(
+            &system,
+            &mut rules,
+            &NativePlanOperations,
+            &mut TestOnlyCertificateChecker { fault: None },
+            PlanSearchRequest {
+                lengths: PlanLengths::new(0, 0).unwrap(),
+                limits: limited(PlanLimit::MaxStateKeyBytes, key_bound),
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+        ).expect("a denied key remains a typed search result");
+        (result, system.evaluation_meter().consumed(LimitKind::WorkUnits))
+    };
+    assert_eq!(run(support_bound, None).0.status, PlanStatus::Optimal);
+    let (too_small, _) = run(support_bound - 1, None);
+    assert_eq!(too_small.status, PlanStatus::Incomplete);
+    assert!(matches!(too_small.cause, Some(PlanStopCause::LimitReached {
+        ref setting, value, ..
+    }) if setting == "plan_search.max_state_key_bytes" && value == support_bound - 1));
+    assert!(too_small.plan.is_none() && too_small.certificate.is_none());
+
+    let (unpaid, used) = run(support_bound, Some(1));
+    assert_eq!(unpaid.status, PlanStatus::Incomplete);
+    assert_eq!((unpaid.explored.states, unpaid.explored.work, used), (1, 0, 1));
+    assert!(matches!(&unpaid.cause,
+        Some(PlanStopCause::MeterIncomplete(stop)) if stop.limit_kind == filament_exact::LimitKind::WorkUnits
+            && stop.limit == 1 && stop.consumed == 1
+    ) || matches!(&unpaid.cause, Some(PlanStopCause::LimitReached { setting, value: 1, .. })
+        if setting == "accounting.work_units"));
+    assert!(unpaid.plan.is_none() && unpaid.certificate.is_none());
 }
 
 /// FSpec FR-801-AC-8 and FR-1012-AC-6: the canonical exploration pins the

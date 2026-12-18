@@ -320,7 +320,6 @@ pub(super) fn run(
         accounting: meter,
     };
     let admitted = admit_in_scope(simulation.clone(), work.clone(), cancel);
-    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -328,9 +327,9 @@ pub(super) fn run(
         Ok(system) => system,
         Err(failure) => return build_refusal(failure, subject),
     };
-    let checker = match checker {
+    let checker = match check_subject(&simulation, &work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
+        Some(Err(failure)) => return document_failure(failure, subject),
         None => return broken(),
     };
     let timed =

@@ -122,6 +122,7 @@ impl<P: Copy + PartialEq> PhaseProbe<P> {
 /// The `ModelSystem` of one checked package, built by the checker.
 pub struct ProbabilityCheckSubject<'p> {
     system: ModelSystem<'p>,
+    scope: Option<WorkScope>,
 }
 
 type Claims<'c> = &'c [CheckedProbabilisticClaim];
@@ -151,20 +152,18 @@ fn replay_admission_failure(
 }
 
 impl<'p> ProbabilityCheckSubject<'p> {
-    fn build(
+    fn request(
         input: ModelCheckInput<'p>,
         rest: ProbabilitySubjectInput<'p>,
-        cancel: &Cancel,
-    ) -> Result<ModelSystem<'p>, AdmissionFailure> {
-        let request = ModelSimulationRequest {
+    ) -> ModelSimulationRequest<'p> {
+        ModelSimulationRequest {
             input,
             packages: rest.packages,
             snapshots: rest.snapshots,
             initial: rest.initial,
             universes: rest.universes,
             limits: rest.limits,
-        };
-        ModelSystem::new_with_cancel(request, cancel)
+        }
     }
 
     /// The subject constructor of the source route: builds the system from
@@ -177,7 +176,11 @@ impl<'p> ProbabilityCheckSubject<'p> {
         input: ProbabilitySubjectInput<'p>,
         cancel: &Cancel,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(ModelCheckInput::source(package), input, cancel).map(|system| Self { system })
+        let request = Self::request(ModelCheckInput::source(package), input);
+        ModelSystem::new_with_cancel(request, cancel).map(|system| Self {
+            system,
+            scope: None,
+        })
     }
 
     /// The subject constructor of the package route: builds the system from
@@ -190,7 +193,73 @@ impl<'p> ProbabilityCheckSubject<'p> {
         input: ProbabilitySubjectInput<'p>,
         cancel: &Cancel,
     ) -> Result<Self, AdmissionFailure> {
-        Self::build(owner.input(), input, cancel).map(|system| Self { system })
+        let request = Self::request(owner.input(), input);
+        ModelSystem::new_with_cancel(request, cancel).map(|system| Self {
+            system,
+            scope: None,
+        })
+    }
+
+    /// Independently admit a checked source subject on the original item
+    /// allowance, including executable reward admission.
+    ///
+    /// # Errors
+    /// The original admission, accounting or cancellation failure.
+    #[implements("FR-203-AC-32", "FR-921-AC-29")]
+    pub fn from_checked_in_scope(
+        package: &'p CheckedPackage,
+        input: ProbabilitySubjectInput<'p>,
+        work: &WorkScope,
+        cancel: &Cancel,
+    ) -> Result<Self, ProbabilityDocumentError> {
+        Self::build_in_scope(
+            Self::request(ModelCheckInput::source(package), input),
+            work,
+            cancel,
+        )
+    }
+
+    /// Independently admit a package subject on the original item allowance.
+    ///
+    /// # Errors
+    /// The original admission, accounting or cancellation failure.
+    #[implements("FR-203-AC-32", "FR-921-AC-29")]
+    pub fn from_package_in_scope(
+        owner: &'p PackageModelInput<'p>,
+        input: ProbabilitySubjectInput<'p>,
+        work: &WorkScope,
+        cancel: &Cancel,
+    ) -> Result<Self, ProbabilityDocumentError> {
+        Self::build_in_scope(Self::request(owner.input(), input), work, cancel)
+    }
+
+    fn build_in_scope(
+        request: ModelSimulationRequest<'p>,
+        work: &WorkScope,
+        cancel: &Cancel,
+    ) -> Result<Self, ProbabilityDocumentError> {
+        let system = ModelSystem::new_with_work_scope(request, work.clone(), cancel)
+            .map_err(|failure| super::document::reset_long_run::worker_failure(failure, cancel))?;
+        Ok(Self {
+            system,
+            scope: Some(work.clone()),
+        })
+    }
+
+    fn with_document_model<T>(
+        &self,
+        work: &WorkScope,
+        cancel: &Cancel,
+        read: impl FnOnce(&ModelSystem<'p>) -> Result<T, ProbabilityDocumentError>,
+    ) -> Result<T, ProbabilityDocumentError> {
+        if self.scope.as_ref() == Some(work) {
+            return read(&self.system);
+        }
+        let system = self
+            .system
+            .scoped_probability_worker(work.clone(), cancel)
+            .map_err(|failure| super::document::reset_long_run::worker_failure(failure, cancel))?;
+        read(&system)
     }
 
     /// Settle the exact `on each` profile over the subject built by this
@@ -207,15 +276,21 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
         work: Option<&WorkScope>,
     ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
-        super::document::on_each_outcome_with_work_scope(
-            &self.system,
-            claims,
-            item,
-            limits,
-            max_paths,
-            cancel,
-            work,
-        )
+        let work = work
+            .cloned()
+            .or_else(|| self.scope.clone())
+            .unwrap_or_else(|| WorkScope::new(limits.accounting));
+        self.with_document_model(&work, cancel, |system| {
+            super::document::on_each_outcome_with_work_scope(
+                system,
+                claims,
+                item,
+                limits,
+                max_paths,
+                cancel,
+                Some(&work),
+            )
+        })
     }
 
     /// Rebuild the exact `on each` outcome for an isolated checker process.
@@ -229,7 +304,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
         max_paths: u64,
         cancel: &Cancel,
     ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
-        super::document::on_each_outcome(&self.system, claims, item, limits, max_paths, cancel)
+        self.on_each_outcome_with_work_scope(claims, item, limits, max_paths, cancel, None)
     }
 
     /// `check_probability_certificate_document` over this subject.
@@ -293,16 +368,11 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
         work: &WorkScope,
     ) -> Check {
-        super::check_probability_certificate_document_as_with_work_scope(
-            &self.system,
-            claims,
-            item,
-            bytes,
-            role,
-            limits,
-            cancel,
-            work,
-        )
+        self.with_document_model(work, cancel, |system| {
+            super::check_probability_certificate_document_as_with_work_scope(
+                system, claims, item, bytes, role, limits, cancel, work,
+            )
+        })
     }
 
     /// `check_claim_exact_reachability` over this subject;

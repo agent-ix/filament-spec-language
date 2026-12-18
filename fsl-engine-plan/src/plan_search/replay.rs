@@ -7,7 +7,8 @@
 
 use filament_exact::Rational;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_eval::simulation::model::{ModelSimState, ModelSystem};
+use fsl_eval::automaton::{fund_plan_matrix, PolicyStateError};
+use fsl_eval::simulation::model::{ModelKeyError, ModelSimState, ModelSystem};
 use fsl_eval::simulation::TransitionSystem;
 use ix_trace_rs::implements;
 
@@ -60,6 +61,9 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
     kind: ObjectiveKind,
     state_limit: u64,
 ) -> Result<Rational, PlanSearchError<O::Stop>> {
+    if !system.shares_evaluation_meter() {
+        system.share_evaluation_meter(system.meter_limits());
+    }
     if ops.probabilistic(rules) {
         return replay_probabilistic(system, ops, rules, plan, lengths, kind, state_limit);
     }
@@ -71,12 +75,7 @@ pub(super) fn replay_with_state_limit<R, O: PlanOperations<R>>(
     else {
         return Err(PlanSearchError::InitialStates(0));
     };
-    let key = |state: &ModelSimState| {
-        system
-            .state_key(state, system.identity_limits())
-            .map(|(key, _)| key)
-            .map_err(PlanSearchError::Encoding)
-    };
+    let key = |state: &ModelSimState| state_key::<O::Stop>(system, state);
     if plan.states.first().map(key).transpose()? != Some(key(&start)?)
         || plan.states.len() != plan.steps.len() + 1
     {
@@ -448,16 +447,7 @@ fn replay_probabilistic<R, O: PlanOperations<R>>(
         }
     }
     let support_key = |support: &[super::PlanScenario]| {
-        use distribution::DistributionKeyError;
-        distribution::key(system, support, None).map_err(|error| match error {
-            DistributionKeyError::Encoding(original) => PlanSearchError::Encoding(original),
-            DistributionKeyError::Capacity { requested } => {
-                PlanSearchError::NativeKeyStorage(filament_exact::IdentityCopyError::Capacity {
-                    requested,
-                })
-            }
-            DistributionKeyError::Limit => unreachable!("replay has no support-key envelope"),
-        })
+        distribution::key(system, support, None, &cancel).map_err(distribution_key_error)
     };
     if support_key(&scenarios)? != support_key(&plan.scenarios)? {
         return Err(different_support());
@@ -505,19 +495,41 @@ fn distribution_replay_stop<R, O: PlanOperations<R>>(
         AdvanceError::Undecided => {
             PlanSearchError::ReplayRejected("the probabilistic plan is not admissible")
         }
-        AdvanceError::StateKey(original) => PlanSearchError::Encoding(original),
+        AdvanceError::Key(original) => distribution_key_error(original),
     }
 }
 
-#[implements("FR-259-AC-7")]
-fn state_key<E: std::fmt::Debug>(
+fn distribution_key_error<E: std::fmt::Debug + From<PolicyStateError>>(
+    error: super::distribution::DistributionKeyError,
+) -> PlanSearchError<E> {
+    use super::distribution::DistributionKeyError;
+    match error {
+        DistributionKeyError::Encoding(original) => PlanSearchError::Encoding(original),
+        DistributionKeyError::Capacity { requested } => {
+            PlanSearchError::NativeKeyStorage(filament_exact::IdentityCopyError::Capacity { requested })
+        }
+        DistributionKeyError::Limit => PlanSearchError::StateKey,
+        DistributionKeyError::Admission(original) => PlanSearchError::rule_stopped(original.into()),
+        DistributionKeyError::Native(original) => {
+            PlanSearchError::rule_stopped(PolicyStateError::NativeKey(original).into())
+        }
+    }
+}
+
+#[implements("FR-259-AC-7", "FR-1011-AC-2")]
+fn state_key<E: std::fmt::Debug + From<PolicyStateError>>(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
 ) -> Result<Vec<u8>, PlanSearchError<E>> {
-    system
-        .state_key(state, system.identity_limits())
-        .map(|(key, _)| key)
-        .map_err(PlanSearchError::Encoding)
+    let cancel = system.plan_cancel_handle().unwrap_or_default();
+    fund_plan_matrix(system, |admission, _| {
+        system.state_key_bytes_with_budget(state, system.identity_limits(), admission, &cancel)
+    })
+    .map_err(|original| PlanSearchError::rule_stopped(original.into()))?
+    .map_err(|original| match original {
+        ModelKeyError::Encoding(original) => PlanSearchError::Encoding(original),
+        other => PlanSearchError::rule_stopped(PolicyStateError::NativeKey(other).into()),
+    })
 }
 
 /// FR-755's plan substitution seam: build the plan `operations` names, each

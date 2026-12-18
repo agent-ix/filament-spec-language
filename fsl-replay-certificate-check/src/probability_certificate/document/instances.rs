@@ -690,6 +690,7 @@ fn walk(
     binding: (Option<&ObjectReference>, &ObjectReference),
     limits: ProbabilityDocumentLimits,
     spent: &mut Spent,
+    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<WalkOutcome, ProbabilityDocumentError> {
     let (over, instance) = binding;
@@ -732,7 +733,7 @@ fn walk(
     let mut parents = BTreeMap::<Key, (Key, usize)>::new();
     let mut pending = VecDeque::from([(root.clone(), start.clone(), first)]);
     while let Some((at, state, active)) = pending.pop_front() {
-        poll(cancel)?;
+        charge_reset_graph_work(meter, cancel)?;
         if active {
             match holds(system, &state, subject.target, over, instance, cancel) {
                 Ok(true) => {
@@ -781,6 +782,8 @@ fn walk(
         let mut choices: Vec<ScheduledChoice> = Vec::new();
         for step in steps {
             poll(cancel)?;
+            spent.edge(limits)?;
+            charge_reset_graph_work(meter, cancel)?;
             let (TransitionId::Operation(transition), Some(action)) =
                 (step.transition, step.identity)
             else {
@@ -800,7 +803,6 @@ fn walk(
                     Ok(active) => active,
                     Err(ProbabilityDocumentError::UndefinedPredicate(cause)) => {
                         let product_state = key(&step.post, false)?;
-                        spent.edge(limits)?;
                         spent.state(&product_state, limits)?;
                         let trail = walk_path(&root, &at, &parents, &states, &models)?
                             .into_iter()
@@ -819,7 +821,6 @@ fn walk(
                 }
             };
             let to = key(&step.post, next_active)?;
-            spent.edge(limits)?;
             let mut edge = edge;
             edge.to = to.clone();
             if seen.insert(to.clone()) {
@@ -962,10 +963,11 @@ fn roots(
     system: &ModelSystem<'_>,
     subject: &Subject<'_>,
     limits: ProbabilityDocumentLimits,
+    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<RootsOutcome, ProbabilityDocumentError> {
     let instances = Instances::of(system, subject.claim)?;
-    roots_over(system, subject, &instances, limits, cancel)
+    roots_over(system, subject, &instances, limits, meter, cancel)
 }
 
 #[implements("FR-875-AC-9", "FR-875-AC-10")]
@@ -974,6 +976,7 @@ fn roots_over(
     subject: &Subject<'_>,
     instances: &Instances,
     limits: ProbabilityDocumentLimits,
+    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<RootsOutcome, ProbabilityDocumentError> {
     let mut spent = Spent::default();
@@ -991,6 +994,7 @@ fn roots_over(
                     (over.as_ref().map(|(_, reference)| reference), reference),
                     limits,
                     &mut spent,
+                    meter,
                     cancel,
                 )?;
                 let walk = match walked {
@@ -1327,18 +1331,7 @@ pub enum OnEachInstances {
 /// # Errors
 /// An unsupported claim form or subject, a refused expansion or predicate,
 /// the configured limits or the supplied cancellation.
-pub(in crate::probability_certificate) fn on_each_outcome(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    limits: ProbabilityDocumentLimits,
-    max_paths: u64,
-    cancel: &Cancel,
-) -> Result<OnEachOutcome, ProbabilityDocumentError> {
-    on_each_outcome_with_work_scope(system, claims, item, limits, max_paths, cancel, None)
-}
-
-/// [`on_each_outcome`] using the item's shared work allowance.
+/// Uses the item's shared work allowance.
 #[implements("FR-203-AC-29", "FR-875-AC-9", "FR-875-AC-10")]
 pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     system: &ModelSystem<'_>,
@@ -1361,14 +1354,14 @@ pub(in crate::probability_certificate) fn on_each_outcome_with_work_scope(
     }
     let instances = Instances::of(system, claim)?;
     let subject = admit(system, claim)?;
-    let found = match roots_over(system, &subject, &instances, limits, cancel)? {
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let found = match roots_over(system, &subject, &instances, limits, &mut meter, cancel)? {
         RootsOutcome::Complete(found) => found,
         RootsOutcome::Undefined(evidence) => return Ok(OnEachOutcome::Undefined { evidence }),
     };
     if subject.workload.is_none() {
-        return reset_optimum_outcome(system, item, &subject, &found, limits, cancel);
+        return reset_optimum_outcome(system, item, &subject, &found, limits, &mut meter, cancel);
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
         meter: &mut meter,
         cancel,
@@ -1414,6 +1407,7 @@ fn reset_optimum_outcome(
     subject: &Subject<'_>,
     roots: &[Root],
     limits: ProbabilityDocumentLimits,
+    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<OnEachOutcome, ProbabilityDocumentError> {
     let minimum = matches!(subject.bound, Bound::AtLeast(_));
@@ -1423,7 +1417,6 @@ fn reset_optimum_outcome(
     let mut reset_ranks = BTreeMap::new();
     let mut reset_policy = BTreeMap::new();
     let mut any_activation = false;
-    let mut reset_meter = filament_exact::Meter::new(limits.accounting).with_cancel(cancel.clone());
     let mut reset_process = false;
     let mut failing: Option<&Root> = None;
     for root in roots {
@@ -1432,7 +1425,7 @@ fn reset_optimum_outcome(
             .states
             .get(&root.walk.root)
             .is_some_and(|state| !state.active);
-        if starts_waiting && can_activate(&root.walk, &root.walk.root, cancel)? {
+        if starts_waiting && can_activate(&root.walk, &root.walk.root, meter, cancel)? {
             reset_process = true;
         }
     }
@@ -1457,7 +1450,7 @@ fn reset_optimum_outcome(
             .states
             .get(&root.walk.root)
             .is_some_and(|state| !state.active);
-        if starts_waiting && !can_activate(&root.walk, &root.walk.root, cancel)? {
+        if starts_waiting && !can_activate(&root.walk, &root.walk.root, meter, cancel)? {
             continue;
         }
         let walk = if root_qualified {
@@ -1472,7 +1465,7 @@ fn reset_optimum_outcome(
             root.walk.clone()
         };
         let (active_memo, active_ranks) =
-            post_graph_optimum(&walk, minimum, limits, &mut reset_meter, cancel)?;
+            post_graph_optimum(&walk, minimum, limits, meter, cancel)?;
         if walk
             .states
             .get(&walk.root)
@@ -1508,7 +1501,7 @@ fn reset_optimum_outcome(
                 minimum,
             },
             limits,
-            &mut reset_meter,
+            meter,
             cancel,
         )?;
         if failing.is_none_or(|known| {
@@ -2018,7 +2011,7 @@ fn reset_graph_optimum(
     }
     let mut activates = BTreeMap::new();
     for key in &waiting {
-        activates.insert(key.clone(), can_activate(walk, key, cancel)?);
+        activates.insert(key.clone(), can_activate(walk, key, meter, cancel)?);
     }
     let reaches_activation = activates.get(root).copied().unwrap_or(false);
     let mut choices: BTreeMap<Key, Vec<Vec<(Key, Rational)>>> = BTreeMap::new();
@@ -2482,18 +2475,20 @@ fn charge_reset_graph_work(
 fn can_activate(
     walk: &Walk,
     root: &Key,
+    meter: &mut filament_exact::Meter,
     cancel: &Cancel,
 ) -> Result<bool, ProbabilityDocumentError> {
     let mut seen = BTreeSet::from([root.clone()]);
     let mut stack = vec![root.clone()];
     while let Some(key) = stack.pop() {
-        poll(cancel)?;
+        charge_reset_graph_work(meter, cancel)?;
         for edge in &walk
             .states
             .get(&key)
             .ok_or(ProbabilityDocumentError::Malformed)?
             .edges
         {
+            charge_reset_graph_work(meter, cancel)?;
             if walk.states.get(&edge.to).is_some_and(|state| state.active) {
                 return Ok(true);
             }
@@ -2785,7 +2780,8 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
     if u64::try_from(evidence.paths.len()).unwrap_or(u64::MAX) > max_paths {
         return Err(paths_limit(max_paths));
     }
-    let found = match roots(system, &subject, limits, cancel)? {
+    let mut meter = limits.accounting_meter_in_scope(cancel, work);
+    let found = match roots(system, &subject, limits, &mut meter, cancel)? {
         RootsOutcome::Complete(found) => found,
         RootsOutcome::Undefined(evidence) => {
             return Err(ProbabilityDocumentError::UndefinedPredicate(
@@ -2819,7 +2815,6 @@ pub(crate) fn replay_on_each_witness_with_work_scope(
             system, claims, item, evidence, root, limits, cancel, work,
         );
     }
-    let mut meter = limits.accounting_meter_in_scope(cancel, work);
     let mut arith = Arith {
         meter: &mut meter,
         cancel,

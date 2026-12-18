@@ -50,15 +50,14 @@ pub(super) fn run(
         return not_yet(NOT_YET);
     }
     let refusal_claim = (!claim.activation().is_each()).then_some(claim);
-    let checker = check_subject(&simulation, cancel);
-    let system = match crate::exact_probabilistic::admit_in_scope(simulation, work.clone(), cancel)
+    let system = match crate::exact_probabilistic::admit_in_scope(simulation.clone(), work.clone(), cancel)
     {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
-    let checker = match checker {
+    let checker = match check_subject(&simulation, work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Some(Err(error)) => return document_failure(error, subject),
         None => return broken(),
     };
     record_work_checkpoint(ExactWorkPhase::UndefinedMaterialization, work, false);

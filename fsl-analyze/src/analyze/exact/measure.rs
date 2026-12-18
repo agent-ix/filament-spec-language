@@ -170,13 +170,13 @@ pub(super) fn run(
         }
         Err(error) => return build_refusal(error, subject),
     };
-    let checker = check_subject(&simulation, cancel);
+    let checker = check_subject(&simulation, &work, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
     let checker = match checker {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return build_refusal(ProductRefusal::Admission(error), subject),
+        Some(Err(error)) => return document_failure(error, subject),
         None => return broken(),
     };
     let Some(initial) = product.initial.first().map(|(_, _, initial)| *initial) else {

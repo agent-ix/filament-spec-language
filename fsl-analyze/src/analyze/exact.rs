@@ -84,7 +84,6 @@ use fsl_replay::{
     ProbabilityWitnessReplay, ProbabilityWitnessStep, ReproducedProbabilityWitness,
 };
 use fsl_route::Mode;
-use fsl_semantics::model::observation::AdmissionFailure;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 
@@ -154,6 +153,10 @@ test_support_public!(pub(super),
 enum ExactWorkPhase {
     /// The first product construction.
     Product,
+    /// Independent executable model admission on the item's scope.
+    IndependentSubjectAdmission,
+    /// Construct the on-each instance graphs and settle their optima.
+    OnEachProduction,
     /// The proof-only product used to discover an undefined path.
     ProofOnlyBuild,
     /// Re-exploration that retains the undefined path.
@@ -770,11 +773,9 @@ fn try_early_bounded_always_refutation(
         Ok(system) => system,
         Err(failure) => return Some(build_refusal(failure, subject)),
     };
-    let checker = match check_subject(simulation, cancel) {
+    let checker = match check_subject(simulation, work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(failure)) => {
-            return Some(build_refusal(ProductRefusal::Admission(failure), subject))
-        }
+        Some(Err(failure)) => return Some(document_failure(failure, subject)),
         None => return Some(broken()),
     };
     let bindings = match claim_subject::claim_bindings(&system, claim) {
@@ -1393,15 +1394,9 @@ fn run_timed(
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
     let interval_limits = ProbabilityDocumentLimits::for_interval(&limits, meter);
     let work = accounting.work_scope(meter);
-    let checker = check_subject(&simulation, cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
-    let checker = match checker {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
-        None => return broken(),
-    };
     let timed =
         match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
             Ok(timed) => timed,
@@ -1506,6 +1501,11 @@ fn run_timed(
                 accounting,
             );
         }
+    };
+    let checker = match check_subject(&simulation, &work, cancel) {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return document_failure(failure, subject),
+        None => return broken(),
     };
     let starts: Vec<_> = product.initial.iter().map(|(_, _, state)| *state).collect();
     if starts.is_empty() {
@@ -2580,11 +2580,6 @@ fn run_timed_mean(
     };
     let document_limits = ProbabilityDocumentLimits::for_exact(&limits, meter);
     let work = accounting.work_scope(meter);
-    let checker = match check_subject(&simulation, cancel) {
-        Some(Ok(checker)) => checker,
-        Some(Err(failure)) => return build_refusal(ProductRefusal::Admission(failure), subject),
-        None => return broken(),
-    };
     let timed =
         match fsl_eval::simulation::model::TimedSystem::for_subject(&system, claim.subject()) {
             Ok(timed) => timed,
@@ -2621,6 +2616,11 @@ fn run_timed_mean(
         }
     };
     accounting::built(accounting, &built);
+    let checker = match check_subject(&simulation, &work, cancel) {
+        Some(Ok(checker)) => checker,
+        Some(Err(failure)) => return document_failure(failure, subject),
+        None => return broken(),
+    };
     let (product, lower_product) = match built {
         ProbBuild::Built(product) => (product, None),
         ProbBuild::Partial {
@@ -4745,13 +4745,14 @@ impl<'a> ClaimSystem<'a> {
             Some(system) => Ok(system),
             None => admit_in_scope(simulation.clone(), cx.work.clone(), cancel),
         };
-        let checker = check_subject(simulation, cancel);
         if let Some(cause) = cancel.tripped() {
             return stop(settled(ExactProbBuildIssue::Cancelled(cause), subject));
         }
         let system = admitted.map_err(|failure| Box::new(build_refusal(failure, subject)))?;
-        let Some(Ok(checker)) = checker else {
-            return stop(broken());
+        let checker = match check_subject(simulation, &cx.work, cancel) {
+            Some(Ok(checker)) => checker,
+            Some(Err(failure)) => return stop(document_failure(failure, subject)),
+            None => return stop(broken()),
         };
         let bindings = match claim_subject::claim_bindings(&system, claim) {
             Ok(bindings) => bindings,
@@ -7517,12 +7518,13 @@ fn single_initial<T>(initials: &[T]) -> Option<&T> {
 /// the package route from the admitted package's owner; `None` when the
 /// request is over neither.
 ///
-/// The checker rebuilds the subject on the item's shared scope when it
-/// checks a document or replays a witness.
+/// Independent executable admission, including reward reads, uses the
+/// original item's allowance.
 pub(super) fn check_subject<'p>(
     simulation: &ModelSimulationRequest<'p>,
+    work: &WorkScope,
     cancel: &Cancel,
-) -> Option<Result<ProbabilityCheckSubject<'p>, AdmissionFailure>> {
+) -> Option<Result<ProbabilityCheckSubject<'p>, ProbabilityDocumentError>> {
     let input = ProbabilitySubjectInput {
         packages: simulation.packages,
         snapshots: simulation.snapshots,
@@ -7530,13 +7532,15 @@ pub(super) fn check_subject<'p>(
         universes: simulation.universes.clone(),
         limits: simulation.limits,
     };
-    if let Some(package) = simulation.source_package() {
-        return Some(ProbabilityCheckSubject::from_checked(
-            package, input, cancel,
-        ));
-    }
-    let owner = simulation.input.package_owner()?;
-    Some(ProbabilityCheckSubject::from_package(owner, input, cancel))
+    record_work_checkpoint(ExactWorkPhase::IndependentSubjectAdmission, work, false);
+    let checker = if let Some(package) = simulation.source_package() {
+        ProbabilityCheckSubject::from_checked_in_scope(package, input, work, cancel)
+    } else {
+        let owner = simulation.input.package_owner()?;
+        ProbabilityCheckSubject::from_package_in_scope(owner, input, work, cancel)
+    };
+    record_work_checkpoint(ExactWorkPhase::IndependentSubjectAdmission, work, checker.is_ok());
+    Some(checker)
 }
 
 /// The report a witness replay settles: refuted on a reproduction, otherwise

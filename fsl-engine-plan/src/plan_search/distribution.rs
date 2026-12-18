@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-809 exact stochastic supports and adversarial successor scenarios.
 
-use filament_exact::Rational;
+use filament_exact::{Cancel, Integer, IntegerDecimalBudgetError, IntegerDecimalError, Rational};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_eval::automaton::{fund_plan_matrix, PolicyStateError};
 use fsl_eval::simulation::model::{
-    Action, ClauseOutcome, Draw, ModelSimState, ModelSystem, ScheduledIdentity, SharedClauseOutcome,
+    Action, ClauseOutcome, Draw, ModelKeyBudget, ModelKeyError, ModelSimState, ModelSystem,
+    ScheduledIdentity, SharedClauseOutcome,
 };
 use fsl_eval::simulation::ExpansionStop;
 use ix_trace_rs::implements;
@@ -18,6 +20,23 @@ pub(crate) enum DistributionKeyError {
     Encoding(fsl_foundation::diagnostic::EncodingRefusal),
     Capacity { requested: usize },
     Limit,
+    Admission(PolicyStateError),
+    Native(ModelKeyError),
+}
+
+impl From<ModelKeyError> for DistributionKeyError {
+    fn from(original: ModelKeyError) -> Self {
+        match original {
+            ModelKeyError::Encoding(original) => Self::Encoding(original),
+            other => Self::Native(other),
+        }
+    }
+}
+
+impl From<filament_exact::ReservationDenied> for DistributionKeyError {
+    fn from(_: filament_exact::ReservationDenied) -> Self {
+        Self::Native(ModelKeyError::Denied)
+    }
 }
 
 impl From<filament_exact::IdentityCopyError<std::convert::Infallible>> for DistributionKeyError {
@@ -43,7 +62,7 @@ pub(crate) enum AdvanceError<T> {
     RetainedNativeEvaluation(SharedClauseOutcome),
     RetainedFamilyIncomplete(T),
     Undecided,
-    StateKey(fsl_foundation::diagnostic::EncodingRefusal),
+    Key(DistributionKeyError),
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -219,7 +238,9 @@ pub(crate) fn actions_at_with_guards<R, O: PlanOperations<R>>(
         return Err(AdvanceError::RetainedNativeEvaluation(original));
     }
     if let Some(original) = native_accounting {
-        return Err(AdvanceError::Invocation(fsl_eval::automaton::PolicyStateError::Accounting(original)));
+        return Err(AdvanceError::Invocation(
+            fsl_eval::automaton::PolicyStateError::Accounting(original),
+        ));
     }
     if let Some(error) = family_incomplete {
         return Err(error);
@@ -342,7 +363,7 @@ pub(crate) fn advance_scenario<R, O: PlanOperations<R>>(
         partials = combined;
     }
     for scenario in &mut partials {
-        canonicalize_scenario(system, scenario)?;
+        canonicalize_scenario(system, scenario, None, cancel).map_err(AdvanceError::Key)?;
     }
     Ok(Some(partials))
 }
@@ -374,19 +395,22 @@ fn weighted_successors<T: Clone>(
 }
 
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-fn merge_equal_probability<K: PartialEq>(
-    previous_key: &K,
-    next_key: &K,
+fn merge_equal_probability(
+    previous_key: &[u8],
+    next_key: &[u8],
     previous_monitors: &[Vec<u8>],
     next_monitors: &[Vec<u8>],
     previous: &mut Rational,
     next: &Rational,
-) -> bool {
-    if previous_key != next_key || previous_monitors != next_monitors {
-        return false;
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<bool, DistributionKeyError> {
+    if !compare_bytes(previous_key, next_key, admission)?.is_eq()
+        || !compare_monitors(previous_monitors, next_monitors, admission)?.is_eq()
+    {
+        return Ok(false);
     }
     *previous = previous.add(next);
-    true
+    Ok(true)
 }
 
 pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
@@ -408,115 +432,344 @@ pub(crate) fn advance_scenarios<R, O: PlanOperations<R>>(
 }
 
 #[implements("FR-259-AC-7")]
-pub(crate) fn canonicalize_scenario<T>(
+pub(crate) fn canonicalize_scenario(
     system: &ModelSystem<'_>,
     scenario: &mut PlanScenario,
-) -> Result<(), AdvanceError<T>> {
-    let mut keyed = scenario
-        .outcomes
-        .drain(..)
-        .map(|outcome| {
-            system
-                .state_key(&outcome.state, system.identity_limits())
-                .map(|(key, _)| (key, outcome))
-                .map_err(AdvanceError::StateKey)
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    keyed.sort_by(|(left_key, left), (right_key, right)| {
-        left_key
-            .cmp(right_key)
-            .then_with(|| left.monitors.cmp(&right.monitors))
-    });
-    for (state_key, outcome) in keyed {
-        if let Some(previous) = scenario.outcomes.last_mut() {
-            let (previous_key, _) = system
-                .state_key(&previous.state, system.identity_limits())
-                .map_err(AdvanceError::StateKey)?;
-            if merge_equal_probability(
-                &previous_key,
-                &state_key,
-                &previous.monitors,
-                &outcome.monitors,
-                &mut previous.probability,
-                &outcome.probability,
-            ) {
-                continue;
-            }
+    bound: Option<u64>,
+    cancel: &Cancel,
+) -> Result<(), DistributionKeyError> {
+    fund_plan_matrix(system, |admission, _| {
+        let mut keyed = Vec::new();
+        for outcome in scenario.outcomes.drain(..) {
+            let key = model_key(system, &outcome.state, bound, admission, cancel)?;
+            admission.work(1)?;
+            reserve(&mut keyed, 1, admission)?;
+            keyed.push((key, outcome));
         }
-        scenario.outcomes.push(outcome);
-    }
-    Ok(())
+        let compare = |left: &(Vec<u8>, PlanOutcome),
+                       right: &(Vec<u8>, PlanOutcome),
+                       admission: &mut dyn ModelKeyBudget| {
+            let states = compare_bytes(&left.0, &right.0, admission)?;
+            if !states.is_eq() {
+                return Ok(states);
+            }
+            compare_monitors(&left.1.monitors, &right.1.monitors, admission)
+        };
+        sort(&mut keyed, &compare, admission)?;
+        let mut previous_key = None::<Vec<u8>>;
+        for (key, outcome) in keyed {
+            if let (Some(previous_key), Some(previous)) =
+                (&previous_key, scenario.outcomes.last_mut())
+            {
+                if merge_equal_probability(
+                    previous_key,
+                    &key,
+                    &previous.monitors,
+                    &outcome.monitors,
+                    &mut previous.probability,
+                    &outcome.probability,
+                    admission,
+                )? {
+                    continue;
+                }
+            }
+            admission.work(1)?;
+            reserve(&mut scenario.outcomes, 1, admission)?;
+            previous_key = Some(key);
+            scenario.outcomes.push(outcome);
+        }
+        Ok(())
+    })
+    .map_err(DistributionKeyError::Admission)?
 }
 
 /// The canonical identity of the support and its adversarial alternatives.
 #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-#[implements("FR-259-AC-7")]
+#[implements("FR-259-AC-7", "FR-1011-AC-2")]
 pub(crate) fn key(
     system: &ModelSystem<'_>,
     scenarios: &[PlanScenario],
     bound: Option<u64>,
+    cancel: &Cancel,
 ) -> Result<Vec<u8>, DistributionKeyError> {
-    use fsl_foundation::native_allocation::try_grow_vec;
+    if let Some(cause) = cancel.tripped() {
+        return Err(ModelKeyError::Cancelled(cause).into());
+    }
+    fund_plan_matrix(system, |admission, _| {
+        support_key(system, scenarios, bound, admission, cancel)
+    })
+    .map_err(DistributionKeyError::Admission)?
+}
 
-    fn append(
-        output: &mut Vec<u8>,
-        bytes: &[u8],
-        bound: Option<u64>,
-    ) -> Result<(), DistributionKeyError> {
-        let length = u64::try_from(bytes.len()).map_err(|_| DistributionKeyError::Capacity {
-            requested: bytes.len(),
-        })?;
-        let needed = output.len() as u128 + 8 + u128::from(length);
-        if bound.is_some_and(|bound| needed > u128::from(bound)) {
-            return Err(DistributionKeyError::Limit);
+/// Track bytes of the final framed identity separately from the item's work
+/// and storage allowance used by the temporary sorted buffers.
+struct KeyEnvelope {
+    remaining: Option<u64>,
+}
+
+impl KeyEnvelope {
+    fn take(&mut self, bytes: usize) -> Result<(), DistributionKeyError> {
+        if let Some(remaining) = &mut self.remaining {
+            let bytes = u64::try_from(bytes).map_err(|_| DistributionKeyError::Limit)?;
+            *remaining = remaining
+                .checked_sub(bytes)
+                .ok_or(DistributionKeyError::Limit)?;
         }
-        let additional = bytes
-            .len()
-            .checked_add(8)
-            .ok_or(DistributionKeyError::Capacity {
-                requested: usize::MAX,
-            })?;
-        try_grow_vec(output, additional)?;
-        output.extend_from_slice(&length.to_be_bytes());
-        output.extend_from_slice(bytes);
         Ok(())
     }
 
+    fn limit(&self) -> u64 {
+        self.remaining.unwrap_or(u64::MAX)
+    }
+}
+
+fn capacity() -> DistributionKeyError {
+    DistributionKeyError::Capacity {
+        requested: usize::MAX,
+    }
+}
+
+fn reserve<T>(
+    output: &mut Vec<T>,
+    additional: usize,
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<(), DistributionKeyError> {
+    let needed = output.len().checked_add(additional).ok_or_else(capacity)?;
+    let initialized = additional
+        .checked_mul(std::mem::size_of::<T>())
+        .ok_or_else(capacity)?;
+    admission.initialize_key_storage(initialized)?;
+    if needed > output.capacity() {
+        let target = needed.max(output.capacity().saturating_mul(2));
+        let layout = std::alloc::Layout::array::<T>(target).map_err(|_| capacity())?;
+        admission.permit_key_allocation(layout.size())?;
+        output
+            .try_reserve_exact(target - output.len())
+            .map_err(|_| {
+                DistributionKeyError::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                        requested: layout.size(),
+                    },
+                )
+            })?;
+    }
+    Ok(())
+}
+
+fn append(
+    output: &mut Vec<u8>,
+    parts: &[&[u8]],
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<(), DistributionKeyError> {
+    let length = parts.iter().try_fold(0_usize, |sum, part| {
+        sum.checked_add(part.len()).ok_or_else(capacity)
+    })?;
+    let additional = length.checked_add(8).ok_or_else(capacity)?;
+    let length = u64::try_from(length).map_err(|_| capacity())?;
+    admission.work(u64::try_from(additional).map_err(|_| capacity())?)?;
+    reserve(output, additional, admission)?;
+    output.extend_from_slice(&length.to_be_bytes());
+    for part in parts {
+        output.extend_from_slice(part);
+    }
+    Ok(())
+}
+
+#[implements("FR-259-AC-7", "FR-1011-AC-2")]
+fn support_key(
+    system: &ModelSystem<'_>,
+    scenarios: &[PlanScenario],
+    bound: Option<u64>,
+    admission: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, DistributionKeyError> {
+    let mut envelope = KeyEnvelope { remaining: bound };
     let mut encoded_scenarios = Vec::new();
-    try_grow_vec(&mut encoded_scenarios, scenarios.len())?;
     for scenario in scenarios {
+        envelope.take(8)?;
+        admission.work(1)?;
         let mut encoded_outcomes = Vec::new();
-        try_grow_vec(&mut encoded_outcomes, scenario.outcomes.len())?;
         for outcome in &scenario.outcomes {
-            let (state, _) = system
-                .state_key(&outcome.state, system.identity_limits())
-                .map_err(DistributionKeyError::Encoding)?;
-            let probability = rational_text(&outcome.probability);
+            // Both the outcome and state have their own length prefix.
+            envelope.take(16)?;
+            admission.work(1)?;
+            let state = model_key(
+                system,
+                &outcome.state,
+                envelope.remaining,
+                admission,
+                cancel,
+            )?;
+            envelope.take(state.len())?;
+            // The rational keeps its canonical numerator/denominator spelling
+            // in one frame. Each conversion uses the original key admission.
+            envelope.take(9)?;
+            let numerator = decimal(outcome.probability.numerator(), &mut envelope, admission)?;
+            let denominator = decimal(outcome.probability.denominator(), &mut envelope, admission)?;
             let mut encoded = Vec::new();
-            append(&mut encoded, &state, bound)?;
-            append(&mut encoded, probability.as_bytes(), bound)?;
+            append(&mut encoded, &[&state], admission)?;
+            append(
+                &mut encoded,
+                &[numerator.as_bytes(), b"/", denominator.as_bytes()],
+                admission,
+            )?;
             for monitor in &outcome.monitors {
-                append(&mut encoded, monitor, bound)?;
+                envelope.take(8)?;
+                envelope.take(monitor.len())?;
+                append(&mut encoded, &[monitor], admission)?;
             }
+            reserve(&mut encoded_outcomes, 1, admission)?;
             encoded_outcomes.push(encoded);
         }
-        encoded_outcomes.sort_unstable();
+        sort(&mut encoded_outcomes, &compare_rows, admission)?;
         let mut encoded = Vec::new();
         for outcome in encoded_outcomes {
-            append(&mut encoded, &outcome, bound)?;
+            append(&mut encoded, &[&outcome], admission)?;
         }
+        reserve(&mut encoded_scenarios, 1, admission)?;
         encoded_scenarios.push(encoded);
     }
-    encoded_scenarios.sort_unstable();
+    sort(&mut encoded_scenarios, &compare_rows, admission)?;
     let mut encoded = Vec::new();
     for scenario in encoded_scenarios {
-        append(&mut encoded, &scenario, bound)?;
+        append(&mut encoded, &[&scenario], admission)?;
     }
     Ok(encoded)
 }
 
-fn rational_text(value: &Rational) -> String {
-    format!("{}/{}", value.numerator(), value.denominator())
+fn model_key(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    bound: Option<u64>,
+    admission: &mut dyn ModelKeyBudget,
+    cancel: &Cancel,
+) -> Result<Vec<u8>, DistributionKeyError> {
+    let mut identity = system.identity_limits();
+    let plan_bound = bound.is_some_and(|bound| bound <= identity.input_bytes);
+    identity.input_bytes = identity.input_bytes.min(bound.unwrap_or(u64::MAX));
+    system
+        .state_key_bytes_with_budget(state, identity, admission, cancel)
+        .map_err(|original| match original {
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Limit(_))
+                if plan_bound =>
+            {
+                DistributionKeyError::Limit
+            }
+            other => other.into(),
+        })
+}
+
+fn decimal(
+    value: &Integer,
+    envelope: &mut KeyEnvelope,
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<String, DistributionKeyError> {
+    admission.integer(value)?;
+    let limit = usize::try_from(envelope.limit()).unwrap_or(usize::MAX);
+    let text = value
+        .try_to_decimal_string_with_budget(limit, admission)
+        .map_err(|error| match error {
+            IntegerDecimalBudgetError::Denied => {
+                DistributionKeyError::Native(ModelKeyError::Denied)
+            }
+            IntegerDecimalBudgetError::Decimal(IntegerDecimalError::ByteLimit { .. }) => {
+                DistributionKeyError::Limit
+            }
+            IntegerDecimalBudgetError::Decimal(IntegerDecimalError::Allocation { requested }) => {
+                DistributionKeyError::Encoding(
+                    fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested },
+                )
+            }
+            IntegerDecimalBudgetError::Decimal(IntegerDecimalError::OutputSizeOverflow) => {
+                capacity()
+            }
+        })?;
+    envelope.take(text.len())?;
+    Ok(text)
+}
+
+// Heapsort admits comparisons and movements without allocating another row
+// buffer. The logical schedule is independent of the library sort.
+fn sort<T>(
+    rows: &mut [T],
+    compare: &impl Fn(
+        &T,
+        &T,
+        &mut dyn ModelKeyBudget,
+    ) -> Result<std::cmp::Ordering, DistributionKeyError>,
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<(), DistributionKeyError> {
+    for root in (0..rows.len() / 2).rev() {
+        sift(rows, root, compare, admission)?;
+    }
+    for end in (1..rows.len()).rev() {
+        admission.work(1)?;
+        rows.swap(0, end);
+        sift(&mut rows[..end], 0, compare, admission)?;
+    }
+    Ok(())
+}
+
+fn sift<T>(
+    rows: &mut [T],
+    mut root: usize,
+    compare: &impl Fn(
+        &T,
+        &T,
+        &mut dyn ModelKeyBudget,
+    ) -> Result<std::cmp::Ordering, DistributionKeyError>,
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<(), DistributionKeyError> {
+    while root < rows.len() / 2 {
+        let left = 2 * root + 1;
+        let right = left + 1;
+        let child = if right < rows.len() && compare(&rows[left], &rows[right], admission)?.is_lt()
+        {
+            right
+        } else {
+            left
+        };
+        if !compare(&rows[root], &rows[child], admission)?.is_lt() {
+            break;
+        }
+        admission.work(1)?;
+        rows.swap(root, child);
+        root = child;
+    }
+    Ok(())
+}
+
+fn compare_rows<T: AsRef<[u8]>>(
+    left: &T,
+    right: &T,
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<std::cmp::Ordering, DistributionKeyError> {
+    compare_bytes(left.as_ref(), right.as_ref(), admission)
+}
+
+fn compare_bytes(
+    left: &[u8],
+    right: &[u8],
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<std::cmp::Ordering, DistributionKeyError> {
+    let bytes = left.len().min(right.len()).saturating_add(1);
+    admission.work(u64::try_from(bytes).map_err(|_| capacity())?)?;
+    Ok(left.cmp(right))
+}
+
+fn compare_monitors(
+    left: &[Vec<u8>],
+    right: &[Vec<u8>],
+    admission: &mut dyn ModelKeyBudget,
+) -> Result<std::cmp::Ordering, DistributionKeyError> {
+    for (left, right) in left.iter().zip(right) {
+        let order = compare_bytes(left, right, admission)?;
+        if !order.is_eq() {
+            return Ok(order);
+        }
+    }
+    admission.work(1)?;
+    Ok(left.len().cmp(&right.len()))
 }
 
 /// Construct the initial deterministic support.
@@ -532,10 +785,34 @@ pub(crate) fn initial(state: ModelSimState, monitors: Vec<Vec<u8>>) -> PlanScena
 
 #[cfg(test)]
 mod tests {
-    use filament_exact::{Integer, Rational};
+    use filament_exact::{Integer, IntegerDecimalBudget, Rational, Reservation, ReservationDenied};
+    use fsl_eval::simulation::model::ModelKeyBudget;
     use ix_trace_rs::trace;
 
     use super::{merge_equal_probability, weighted_successors};
+
+    struct KeyAdmission {
+        work: u64,
+    }
+
+    impl Reservation for KeyAdmission {
+        fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
+
+    impl IntegerDecimalBudget for KeyAdmission {
+        fn work(&mut self, units: u64) -> Result<(), ReservationDenied> {
+            self.work = self.work.checked_sub(units).ok_or(ReservationDenied)?;
+            Ok(())
+        }
+    }
+
+    impl ModelKeyBudget for KeyAdmission {
+        fn integer(&mut self, _: &Integer) -> Result<(), ReservationDenied> {
+            Ok(())
+        }
+    }
 
     fn fraction(numerator: i64, denominator: i64) -> Rational {
         Rational::new(Integer::from(numerator), Integer::from(denominator))
@@ -580,26 +857,43 @@ mod tests {
     }
 
     #[test]
-    #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
+    #[trace("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2", "FR-1011-AC-2")]
     fn equal_canonical_outcomes_merge_their_exact_mass() {
         let mut retained = fraction(1, 4);
+        let mut admission = KeyAdmission { work: u64::MAX };
         assert!(merge_equal_probability(
-            &b"state".to_vec(),
-            &b"state".to_vec(),
+            b"state",
+            b"state",
             &[b"monitor".to_vec()],
             &[b"monitor".to_vec()],
             &mut retained,
             &fraction(3, 4),
-        ));
+            &mut admission,
+        )
+        .unwrap());
         assert_eq!(retained, fraction(1, 1));
         assert!(!merge_equal_probability(
-            &b"state".to_vec(),
-            &b"other".to_vec(),
+            b"state",
+            b"other",
             &[b"monitor".to_vec()],
             &[b"monitor".to_vec()],
             &mut retained,
             &fraction(1, 4),
-        ));
+            &mut admission,
+        )
+        .unwrap());
+        assert_eq!(retained, fraction(1, 1));
+        let mut unpaid = KeyAdmission { work: 0 };
+        assert!(merge_equal_probability(
+            b"state",
+            b"state",
+            &[b"monitor".to_vec()],
+            &[b"monitor".to_vec()],
+            &mut retained,
+            &fraction(1, 4),
+            &mut unpaid,
+        )
+        .is_err());
         assert_eq!(retained, fraction(1, 1));
     }
 }

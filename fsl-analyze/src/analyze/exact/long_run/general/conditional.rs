@@ -1086,9 +1086,9 @@ pub(super) fn run_in_scope(
             .find(|(_, value)| !holds(bound, value))
             .map(|(state, _)| (part, *state))
     });
-    let checker = match check_subject(&simulation, cancel) {
+    let checker = match check_subject(&simulation, &work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
+        Some(Err(error)) => return document_failure(error, subject),
         None => return broken(),
     };
     let mut certificate = ExactProbabilityCertificate {

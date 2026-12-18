@@ -373,9 +373,9 @@ pub(in crate::analyze::exact) fn run_in_scope(
                 (!holds(bound, value)).then_some((part, *state))
             })
     });
-    let checker = match check_subject(&simulation, cancel) {
+    let checker = match check_subject(&simulation, &work, cancel) {
         Some(Ok(checker)) => checker,
-        Some(Err(error)) => return EngineReport::Refused(admission(&error)),
+        Some(Err(error)) => return document_failure(error, subject),
         None => return broken(),
     };
     if let Some((part, state)) = failing {

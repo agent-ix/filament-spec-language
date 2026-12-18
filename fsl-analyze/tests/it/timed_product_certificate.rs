@@ -1305,7 +1305,7 @@ fn every_scheduler_discrete_delay_refutes() {
 }
 
 #[cfg(feature = "test-support")]
-#[trace("FR-203-AC-32", "FR-204-AC-1")]
+#[trace("FR-203-AC-32")]
 #[test]
 fn digital_witness_replay_spends_the_remaining_item_allowance() {
     use fsl_analyze::analyze::{
@@ -1336,6 +1336,10 @@ fn digital_witness_replay_spends_the_remaining_item_allowance() {
     };
     let product = phase(ExactWorkPhase::Product, true);
     assert!(phase(ExactWorkPhase::Product, false) > 0, "reward admission is charged before product construction");
+    let checker_start = phase(ExactWorkPhase::IndependentSubjectAdmission, false);
+    let checker_end = phase(ExactWorkPhase::IndependentSubjectAdmission, true);
+    assert_eq!(checker_start, product);
+    assert!(checker_end > checker_start, "independent reward admission uses the item scope");
     let production = phase(ExactWorkPhase::WitnessProduction, true);
     assert!(product > 0 && production > product);
     assert_eq!(phase(ExactWorkPhase::WitnessReplay, false), production);
@@ -1343,6 +1347,21 @@ fn digital_witness_replay_spends_the_remaining_item_allowance() {
     let replay = complete - production;
     let short = complete - 1;
     assert!(replay > 0 && production <= short && replay <= short);
+
+    let (admission_denied, checkpoints) = run(checker_end - 1);
+    assert!(matches!(
+        admission_denied.terminal().map(|terminal| terminal.value()),
+        Some(TerminalValue::Incomplete(IncompleteCause::LimitReached {
+            limit: ModelCheckLimit::EvaluationMeter { counter: filament_exact::LimitKind::WorkUnits },
+            value,
+            ..
+        })) if *value == checker_end - 1
+    ));
+    assert!(admission_denied.probabilistic_counterexample.is_none());
+    assert!(checkpoints.iter().any(|point| point.phase == ExactWorkPhase::IndependentSubjectAdmission
+        && !point.completed && point.consumed == checker_start));
+    assert!(!checkpoints.iter().any(|point| point.phase == ExactWorkPhase::IndependentSubjectAdmission
+        && point.completed));
 
     let (denied, checkpoints) = run(short);
     assert!(

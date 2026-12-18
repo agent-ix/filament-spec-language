@@ -594,6 +594,10 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
     checker: &mut C,
     request: PlanSearchRequest<'_>,
 ) -> PlanSearchResult<O::Step, O::Stop, O::Retained> {
+    if !system.shares_evaluation_meter() {
+        system.share_evaluation_meter(system.meter_limits());
+    }
+    system.cancel_plan_with(request.cancel);
     let initial = system.try_initial().map_err(PlanSearchError::expansion)?;
     if initial.len() != 1 {
         return Err(PlanSearchError::InitialStates(initial.len()));
@@ -727,13 +731,22 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
     /// Canonical key for exact state support, weights and per-outcome
     /// monitors. Scenario and support order do not affect node identity.
     #[implements("FSpec-FR-809-AC-1", "FSpec-FR-809-AC-2")]
-    #[implements("FR-259-AC-7")]
+    #[implements("FR-259-AC-7", "FR-1011-AC-2")]
     fn distribution_key(
         &self,
         scenarios: &[PlanScenario],
     ) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
-        distribution::key(self.system, scenarios, Some(bound)).map_err(|error| match error {
+        distribution::key(self.system, scenarios, Some(bound), self.request.cancel)
+            .map_err(|error| self.distribution_key_stop(error))
+    }
+
+    fn distribution_key_stop(
+        &self,
+        error: distribution::DistributionKeyError,
+    ) -> Stop<O::Stop, O::Retained> {
+        let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
+        match error {
             distribution::DistributionKeyError::Encoding(original) => {
                 Stop::Error(PlanSearchError::Encoding(original))
             }
@@ -745,7 +758,16 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             distribution::DistributionKeyError::Limit => {
                 Stop::Cause(limit_reached(PlanLimit::MaxStateKeyBytes, bound))
             }
-        })
+            distribution::DistributionKeyError::Admission(original) => {
+                Stop::Cause(self.ops.stop_cause(original.into()))
+            }
+            distribution::DistributionKeyError::Native(ModelKeyError::Cancelled(cause)) => {
+                Stop::Cause(PlanStopCause::Cancelled(cause))
+            }
+            distribution::DistributionKeyError::Native(original) => {
+                Stop::Cause(self.ops.stop_cause(PolicyStateError::NativeKey(original).into()))
+            }
+        }
     }
 
     /// Keep the established single-state identity for ordinary plans; only
@@ -1415,28 +1437,9 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         &self,
         scenario: &mut PlanScenario,
     ) -> Result<(), Stop<O::Stop, O::Retained>> {
-        let mut keyed = scenario
-            .outcomes
-            .drain(..)
-            .map(|outcome| Ok((self.state_key(&outcome.state)?, outcome)))
-            .collect::<Result<Vec<_>, Stop<O::Stop, O::Retained>>>()?;
-        keyed.sort_by(|(left_key, left), (right_key, right)| {
-            left_key
-                .cmp(right_key)
-                .then_with(|| left.monitors.cmp(&right.monitors))
-        });
-        for (state_key, outcome) in keyed {
-            if let Some(previous) = scenario.outcomes.last_mut() {
-                if self.state_key(&previous.state)? == state_key
-                    && previous.monitors == outcome.monitors
-                {
-                    previous.probability = previous.probability.add(&outcome.probability);
-                    continue;
-                }
-            }
-            scenario.outcomes.push(outcome);
-        }
-        Ok(())
+        let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
+        distribution::canonicalize_scenario(self.system, scenario, Some(bound), self.request.cancel)
+            .map_err(|error| self.distribution_key_stop(error))
     }
 
     /// Process a native outcome under its invocation's already granted apply.

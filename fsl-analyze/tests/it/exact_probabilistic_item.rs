@@ -297,6 +297,47 @@ fn product_and_certificate_production_share_the_item_remainder() {
             && point.consumed == combined));
 }
 
+/// A waiting on-each instance under every scheduler constructs its phase
+/// graph and solves the reset optimum on the same prefix as admission.
+#[cfg(feature = "test-support")]
+#[trace("FR-203-AC-29", "FR-875-AC-4")]
+#[test]
+fn on_each_reset_optimum_spends_the_original_item_remainder() {
+    let claim = "reward incidental on Msg::send_a = 2 + 3;\n\
+        probabilistic Reset using inf on M under every scheduler \
+        on each (k: M::Msg) when (k.attempts > 0) \
+        { probability >= rational(9, 10) [ eventually holds(k.delivered) ] }";
+    let world = World::new(&prob_world::link(claim));
+    let run = |bound| settle_with_work_and_checkpoints(&world, "Reset", bound);
+    let (control, checkpoints) = run(u64::MAX);
+    assert!(matches!(control.terminal().unwrap().value(), TerminalValue::Proved { .. }), "{control:#?}");
+    let (admission_start, admission_end) =
+        phase_span(&checkpoints, ExactWorkPhase::IndependentSubjectAdmission);
+    let (production_start, production_end) =
+        phase_span(&checkpoints, ExactWorkPhase::OnEachProduction);
+    let (check_start, total) = phase_span(&checkpoints, ExactWorkPhase::CertificateCheck);
+    assert!(admission_end > admission_start);
+    assert_eq!(production_start, admission_end);
+    assert!(production_end > production_start);
+    assert_eq!(check_start, production_end);
+    assert!(total > check_start);
+
+    let (short, checkpoints) = run(production_end - 1);
+    assert_work_limit(&short, production_end - 1);
+    assert!(short.exact_probabilistic.is_none());
+    assert!(short.probabilistic_counterexample.is_none());
+    assert_phase_starts_without_completing(
+        &checkpoints, ExactWorkPhase::OnEachProduction, production_start,
+    );
+    assert!(!checkpoints.iter().any(|point| point.phase == ExactWorkPhase::CertificateCheck));
+
+    let (combined, checkpoints) = run(production_end);
+    assert_work_limit(&combined, production_end);
+    assert_phase_work(&checkpoints, ExactWorkPhase::OnEachProduction, production_start, production_end);
+    assert_phase_starts_without_completing(&checkpoints, ExactWorkPhase::CertificateCheck, check_start);
+    assert!(matches!(run(total).0.terminal().unwrap().value(), TerminalValue::Proved { .. }));
+}
+
 /// Certificate checking is the first unpaid phase after product and production.
 #[cfg(feature = "test-support")]
 #[trace("FR-203-AC-30")]
