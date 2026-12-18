@@ -6,7 +6,7 @@ use std::mem::size_of;
 use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
-use filament_exact::{Integer, ObjectReference, Rational, UnitId, Value};
+use filament_exact::{Integer, ObjectReference, Rational, UnitId, Value, ValueType};
 use fsl_semantics::model::state::{StateObject, StateObjects};
 use ix_trace_rs::implements;
 
@@ -20,6 +20,45 @@ fn admit(policy: Option<&dyn KeyPolicy>, bytes: usize) -> Result<(), ExpansionSt
             return Err(policy.fail(ModelKeyError::SizeOverflow));
         }
         policy.admit(bytes)?;
+    }
+    Ok(())
+}
+
+// The reference copy owns text and limb bytes, and stores an eight-byte
+// reference for shared backing. The original declaration and unit-term
+// records each hold two such references. Native layouts are permission
+// metadata only.
+const REFERENCE_HANDLE: u64 = 8;
+const REFERENCE_PAIR: u64 = 2 * REFERENCE_HANDLE;
+
+fn admit_copy(
+    policy: Option<&dyn KeyPolicy>,
+    native: usize,
+    reference: u64,
+) -> Result<(), ExpansionStop> {
+    if let Some(policy) = policy {
+        if native == usize::MAX {
+            return Err(policy.fail(ModelKeyError::SizeOverflow));
+        }
+        policy.admit_copy(native, reference)?;
+    }
+    Ok(())
+}
+
+fn admit_copy_records<T>(
+    policy: Option<&dyn KeyPolicy>,
+    count: usize,
+    reference_slot: u64,
+) -> Result<(), ExpansionStop> {
+    if let Some(policy) = policy {
+        let native = count
+            .checked_mul(size_of::<T>())
+            .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
+        let reference = u64::try_from(count)
+            .ok()
+            .and_then(|count| count.checked_mul(reference_slot))
+            .ok_or_else(|| policy.fail(ModelKeyError::SizeOverflow))?;
+        admit_copy(Some(policy), native, reference)?;
     }
     Ok(())
 }
@@ -38,7 +77,7 @@ pub(in crate::simulation::model) fn text(
     policy: Option<&dyn KeyPolicy>,
 ) -> Result<(), ExpansionStop> {
     visit(policy, value.len())?;
-    admit(policy, value.len())
+    admit_copy_records::<u8>(policy, value.len(), 1)
 }
 
 #[implements("FR-204-AC-45")]
@@ -85,7 +124,7 @@ fn integer(value: &Integer, policy: Option<&dyn KeyPolicy>) -> Result<(), Expans
     }
     let footprint = value.copy_footprint();
     visit(policy, footprint.limbs.saturating_add(1))?;
-    admit(policy, footprint.bytes)
+    admit_copy_records::<u32>(policy, footprint.limbs, 4)
 }
 
 #[implements("FR-204-AC-45")]
@@ -120,14 +159,20 @@ pub(in crate::simulation::model) fn admit_reference_components_clone(
 ) -> Result<(), ExpansionStop> {
     visit(policy, 1)?;
     // UniverseId owns one Box<NodeKey>; NodeKey::clone itself only shares Arc.
-    admit(policy, size_of::<filament_exact::NodeKey>())?;
+    admit_copy_records::<filament_exact::NodeKey>(policy, 1, REFERENCE_HANDLE)?;
     text(object, policy)?;
+    effective_chain(effective, policy)
+}
+
+fn effective_chain(
+    effective: &filament_exact::EffectiveId,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
     let originals = effective.owner_chain();
-    admit(
+    admit_copy_records::<filament_exact::OriginalDeclarationKey>(
         policy,
-        originals
-            .len()
-            .saturating_mul(size_of::<filament_exact::OriginalDeclarationKey>()),
+        originals.len(),
+        REFERENCE_PAIR,
     )?;
     for original in originals {
         visit(policy, 1)?;
@@ -155,15 +200,17 @@ fn rational_denominator(value: &Rational) -> &Integer {
 }
 
 #[implements("FR-204-AC-45")]
-fn unit(value: &UnitId, policy: Option<&dyn KeyPolicy>) -> Result<(), ExpansionStop> {
+pub(in crate::simulation::model) fn admit_unit_clone(
+    value: &UnitId,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
     match shallow_unit(value) {
         ShallowUnit::Declared => Ok(()), // NodeKey's immutable Arc is shared.
         ShallowUnit::Compound(terms) => {
-            admit(
+            admit_copy_records::<(filament_exact::NodeKey, Integer)>(
                 policy,
-                terms
-                    .len()
-                    .saturating_mul(size_of::<(filament_exact::NodeKey, Integer)>()),
+                terms.len(),
+                REFERENCE_PAIR,
             )?;
             for (_, exponent) in terms.iter() {
                 visit(policy, 1)?;
@@ -233,7 +280,7 @@ pub(in crate::simulation::model) fn admit_value_clone(
         }
         ShallowValue::Quantity(value) => {
             admit_rational_clone(value.magnitude(), policy)?;
-            unit(value.unit(), policy)
+            admit_unit_clone(value.unit(), policy)
         }
         ShallowValue::Text(value) => {
             text(value.payload().as_str(), policy)?;
@@ -246,17 +293,70 @@ pub(in crate::simulation::model) fn admit_value_clone(
         ShallowValue::String(value) => text(value, policy),
         ShallowValue::Bytes(value) => {
             visit(policy, value.len())?;
-            admit(policy, value.len())
+            admit_copy_records::<u8>(policy, value.len(), 1)
         }
         ShallowValue::Json(value) => text(value.canonical_text(), policy),
         ShallowValue::Clock(value) => {
-            admit(policy, size_of::<filament_exact::NodeKey>())?;
+            admit_copy_records::<filament_exact::NodeKey>(policy, 1, REFERENCE_HANDLE)?;
             text(value.text(), policy)
         }
         ShallowValue::Enum(value) => text(value.variant().case(), policy),
         ShallowValue::Reference(value) => admit_reference_clone(value, policy),
         ShallowValue::Shared | ShallowValue::Inline => Ok(()),
     }
+}
+
+/// Admit a shallow native descriptor copy using its canonical owned fields.
+/// Arc-backed child descriptors retain their original shared backing.
+#[implements("FR-204-AC-45")]
+pub(in crate::simulation::model) fn admit_type_clone(
+    value: &ValueType,
+    policy: Option<&dyn KeyPolicy>,
+) -> Result<(), ExpansionStop> {
+    visit(policy, 1)?;
+    match value {
+        ValueType::Int(interval) => {
+            integer(interval.lower(), policy)?;
+            integer(interval.upper(), policy)?;
+        }
+        ValueType::Rational(domain) => {
+            for interval in [domain.numerator(), domain.denominator()] {
+                integer(interval.lower(), policy)?;
+                integer(interval.upper(), policy)?;
+            }
+        }
+        ValueType::Decimal(declared) => {
+            integer(declared.lower(), policy)?;
+            integer(declared.upper(), policy)?;
+        }
+        ValueType::Quantity(value) => admit_unit_clone(value, policy)?,
+        ValueType::Reference(effective) => effective_chain(effective, policy)?,
+        ValueType::Enum(shape) => {
+            for variant in shape.variants() {
+                visit(policy, 1)?;
+                admit_copy_records::<filament_exact::VariantId>(policy, 1, REFERENCE_PAIR)?;
+                text(variant.case(), policy)?;
+            }
+        }
+        ValueType::Boolean
+        | ValueType::Integer
+        | ValueType::Float(_)
+        | ValueType::CarriedQuantity(_)
+        | ValueType::BoundedQuantity(_)
+        | ValueType::Text(_)
+        | ValueType::String
+        | ValueType::Bytes
+        | ValueType::JsonObject
+        | ValueType::ClockReference
+        | ValueType::Uuid
+        | ValueType::Timestamp
+        | ValueType::Option(_)
+        | ValueType::Composite(_)
+        | ValueType::Collection(_)
+        | ValueType::Map(_)
+        | ValueType::Population(_) => {}
+    }
+    Ok(())
 }
 
 #[implements("FR-204-AC-45")]

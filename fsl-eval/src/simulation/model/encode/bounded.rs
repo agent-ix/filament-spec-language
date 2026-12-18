@@ -512,10 +512,28 @@ impl filament_canonical::Reservation for Provision<'_, '_> {
 struct DecimalProvision<'s, 'a>(&'s Scope<'a>);
 impl filament_exact::Reservation for DecimalProvision<'_, '_> {
     fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
-        // Decimal conversion requests canonical byte and u32-limb blocks.
+        self.0.admit(bytes).map_err(|error| {
+            self.0.refuse(error);
+            ReservationDenied
+        })
+    }
+    fn initialize_integer(&mut self, _: usize, limbs: usize) -> Result<(), ReservationDenied> {
+        let bytes = u64::try_from(limbs)
+            .ok()
+            .and_then(|limbs| limbs.checked_mul(4))
+            .ok_or(ReservationDenied)?;
+        self.0.reference_storage(bytes).map_err(|error| {
+            self.0.refuse(error);
+            ReservationDenied
+        })
+    }
+    fn initialize_payload(
+        &mut self,
+        _: filament_exact::ValueRetention,
+        bytes: usize,
+    ) -> Result<(), ReservationDenied> {
         self.0
             .reference_storage(u64::try_from(bytes).map_err(|_| ReservationDenied)?)
-            .and_then(|()| self.0.admit(bytes))
             .map_err(|error| {
                 self.0.refuse(error);
                 ReservationDenied

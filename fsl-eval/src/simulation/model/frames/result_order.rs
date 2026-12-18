@@ -13,7 +13,8 @@ use ix_trace_rs::implements;
 use super::{ExpansionStop, Walk, BROKEN, RESULT_ORDER_LIMIT};
 use crate::simulation::model::encode::SingleOwnerRunBudget;
 use crate::simulation::model::{
-    EvaluationMeter, ModelKeyBudget, ModelKeyError, ModelSystem, EXHAUSTED,
+    identity_limits, key_budget, EvaluationMeter, ModelKeyBudget, ModelKeyError, ModelSystem,
+    EXHAUSTED,
 };
 use crate::simulation::ExpansionLimit;
 
@@ -30,6 +31,7 @@ pub(in crate::simulation::model) struct Admission<'a> {
     meter: EvaluationMeter<'a>,
     cancel: Cancel,
     compute_remaining: u64,
+    kernel_capacity_remaining: u64,
     denied: Option<Incomplete>,
 }
 
@@ -72,6 +74,16 @@ impl Admission<'_> {
         Ok(())
     }
 
+    fn kernel_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+        if self.cancel.poll() {
+            return Err(ReservationDenied);
+        }
+        let mut remaining = self.kernel_capacity_remaining;
+        let result = self.reference_capacity(&mut remaining, bytes);
+        self.kernel_capacity_remaining = remaining;
+        result
+    }
+
     // Charge the canonical slot representation before requesting the native
     // backing buffer. A failed allocator does not change the paid prefix.
     fn reserve_slots<T>(
@@ -111,30 +123,82 @@ impl Admission<'_> {
         value: &Value,
     ) -> Result<bool, ExpansionStop> {
         value_type
-            .admits_with_funding(value, &mut |request| self.fund(request))
+            .admits_with_funding(value, &mut |request| self.fund_comparison(request))
             .map_err(|error| funding_stop(error, self))
     }
 
     pub(in crate::simulation::model) fn copy_value(
         &mut self,
-        system: &ModelSystem<'_>,
         value: &Value,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
     ) -> Result<Value, ExpansionStop> {
-        let cancel = self.cancel.clone();
-        system
-            .clone_value_with_budget(value, system.identity_limits(), self, &cancel)
-            .map_err(|error| key_stop(error, self))
+        self.admit_copy(value, identity, key_budget::admit_value_clone)?;
+        Ok(value.clone())
     }
 
-    pub(in crate::simulation::model) fn fund(
+    pub(in crate::simulation::model) fn copy_reference(
+        &mut self,
+        value: &filament_exact::ObjectReference,
+    ) -> Result<filament_exact::ObjectReference, ExpansionStop> {
+        self.admit_copy(value, identity_limits(), key_budget::admit_reference_clone)?;
+        value
+            .try_clone_with_funding(&mut |_| self.reserve(0))
+            .map_err(|error| funding_stop(error, self))
+    }
+
+    pub(in crate::simulation::model) fn copy_type(
+        &mut self,
+        value: &filament_exact::ValueType,
+    ) -> Result<filament_exact::ValueType, ExpansionStop> {
+        self.admit_copy(value, identity_limits(), key_budget::admit_type_clone)?;
+        value
+            .try_clone_with_funding(&mut |_| self.reserve(0))
+            .map_err(|error| funding_stop(error, self))
+    }
+
+    pub(in crate::simulation::model) fn copy_unit(
+        &mut self,
+        value: &filament_exact::UnitId,
+    ) -> Result<filament_exact::UnitId, ExpansionStop> {
+        self.work(1).map_err(|_| self.stop())?;
+        self.admit_copy(value, identity_limits(), key_budget::admit_unit_clone)?;
+        Ok(value.clone())
+    }
+
+    fn admit_copy<T>(
+        &mut self,
+        value: &T,
+        identity: filament_semantic_value::identity_limits::IdentityLimits,
+        admit: impl FnOnce(&T, Option<&dyn key_budget::KeyPolicy>) -> Result<(), ExpansionStop>,
+    ) -> Result<(), ExpansionStop> {
+        let cancel = self.cancel.clone();
+        let scope = key_budget::KeyScope {
+            identity,
+            budget: std::cell::RefCell::new(&mut *self),
+            cancel: &cancel,
+            refused: std::cell::RefCell::new(None),
+        };
+        let result = admit(value, Some(&scope));
+        let result = scope.finish_key(result);
+        drop(scope);
+        result.map_err(|error| key_stop(error, self))
+    }
+
+    /// Read-only membership and comparison use one canonical cursor cell
+    /// per initialized task or sort-index event. Numeric scratch reports
+    /// its actual initialized base-2^32 limbs separately.
+    pub(in crate::simulation::model) fn fund_comparison(
         &mut self,
         request: ValueFundingRequest,
     ) -> Result<(), ReservationDenied> {
         match request {
             ValueFundingRequest::Work { units } => self.work(units),
-            ValueFundingRequest::Reserve { bytes } => self.reserve(bytes),
-            ValueFundingRequest::InitializeInteger { .. }
-            | ValueFundingRequest::InitializePayload { .. } => Ok(()),
+            ValueFundingRequest::Reserve { .. } => self.reserve(0),
+            ValueFundingRequest::InitializeInteger {
+                previous_limbs32,
+                initialized_limbs32,
+            } => self.initialize_integer(previous_limbs32, initialized_limbs32),
+            ValueFundingRequest::InitializePayload { .. } => self.kernel_storage(32),
         }
     }
 
@@ -148,13 +212,34 @@ impl Admission<'_> {
 }
 
 impl Reservation for Admission<'_> {
-    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
+    fn reserve(&mut self, _: usize) -> Result<(), ReservationDenied> {
         if self.cancel.poll() {
-            return Err(ReservationDenied);
+            Err(ReservationDenied)
+        } else {
+            Ok(())
         }
-        // The key writer requests its entire next workspace block before
-        // allocating. Bill the request, independently of allocator rounding.
-        self.capacity(u64::try_from(bytes).map_err(|_| ReservationDenied)?)
+    }
+
+    fn initialize_integer(
+        &mut self,
+        _: usize,
+        initialized_limbs32: usize,
+    ) -> Result<(), ReservationDenied> {
+        let bytes = u64::try_from(initialized_limbs32)
+            .ok()
+            .and_then(|limbs| limbs.checked_mul(4))
+            .ok_or(ReservationDenied)?;
+        self.kernel_storage(bytes)
+    }
+
+    fn initialize_payload(
+        &mut self,
+        _: filament_exact::ValueRetention,
+        initialized_bytes: usize,
+    ) -> Result<(), ReservationDenied> {
+        // The direct native numeric/UTF-8 factories initialize octet
+        // payloads, not native task or descriptor records.
+        self.kernel_storage(u64::try_from(initialized_bytes).map_err(|_| ReservationDenied)?)
     }
 
     fn mechanical_work(&mut self, units: u64) -> Result<(), ReservationDenied> {
@@ -175,6 +260,9 @@ impl IntegerDecimalBudget for Admission<'_> {
 }
 
 impl ModelKeyBudget for Admission<'_> {
+    fn reference_key_storage(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+        self.kernel_storage(bytes)
+    }
     fn integer(&mut self, value: &Integer) -> Result<(), ReservationDenied> {
         self.meter
             .charge(
@@ -292,6 +380,7 @@ pub(in crate::simulation::model) fn with_admission<T, E>(
         meter,
         cancel,
         compute_remaining: 0,
+        kernel_capacity_remaining: 0,
         denied: None,
     };
     let result = read(&mut admission);
@@ -465,6 +554,89 @@ mod tests {
 
     #[trace("FR-120-AC-36")]
     #[test]
+    fn reference_and_descriptor_copies_pay_canonical_chain_slots() {
+        use filament_exact::{
+            EffectiveId, ObjectId, ObjectReference, OriginalDeclarationKey, ValueType,
+        };
+        let world = World::new(&world::link());
+        let mut system = world.system();
+        let mut limits = system.meter_limits();
+        limits.work_units = 2;
+        let mut effective = None;
+        for _ in 0..16 {
+            effective = Some(EffectiveId::new(
+                effective,
+                OriginalDeclarationKey::new("p", "n"),
+            ));
+        }
+        let effective = effective.expect("a sixteen-entry owner chain");
+        let reference = ObjectReference::new(
+            crate::test_ids::universe_id([1]),
+            effective.clone(),
+            ObjectId::new("o").expect("an object key"),
+        );
+        let value = Value::Reference(reference.clone());
+        let value_type = ValueType::Reference(effective);
+        // One compute block and one capacity block: a sixteen-entry
+        // canonical chain is 16 * 16 bytes plus its thirty-two text bytes.
+        for route in [0, 1, 2] {
+            let scope = WorkScope::new(limits);
+            system.probability_work = Some(scope.clone());
+            with_admission(
+                &system,
+                None,
+                |_| {},
+                |admission| {
+                    match route {
+                        0 => assert_eq!(admission.copy_reference(&reference)?, reference),
+                        1 => assert_eq!(
+                            admission.copy_value(&value, system.identity_limits())?,
+                            value
+                        ),
+                        _ => assert_eq!(admission.copy_type(&value_type)?, value_type),
+                    }
+                    Ok::<(), ExpansionStop>(())
+                },
+            )
+            .expect("the canonical owned-copy grants cover this chain");
+            assert_eq!(scope.consumed_work(), 2);
+        }
+    }
+
+    #[trace("FR-120-AC-36")]
+    #[test]
+    fn comparison_slot_grants_ignore_the_native_request_size() {
+        let world = World::new(&world::link());
+        let mut system = world.system();
+        let mut limits = system.meter_limits();
+        limits.work_units = 1;
+        for native in [32, 65_536] {
+            let scope = WorkScope::new(limits);
+            system.probability_work = Some(scope.clone());
+            with_admission(
+                &system,
+                None,
+                |_| {},
+                |admission| {
+                    admission
+                        .fund_comparison(ValueFundingRequest::InitializePayload {
+                            retention: filament_exact::ValueRetention::Temporary,
+                            initialized_bytes: native,
+                        })
+                        .map_err(|_| admission.stop())?;
+                    admission
+                        .fund_comparison(ValueFundingRequest::Reserve { bytes: native })
+                        .map_err(|_| admission.stop())?;
+                    Ok::<(), ExpansionStop>(())
+                },
+            )
+            .expect("one canonical cursor cell fits");
+            assert_eq!(scope.consumed_work(), 1);
+        }
+    }
+
+    #[trace("FR-120-AC-36")]
+    #[test]
     fn singleton_result_domain_funds_the_nested_rank_before_materialization() {
         use filament_exact::{CollectionKind, CollectionType, ValueType};
         let world = World::new(&world::link());
@@ -521,8 +693,10 @@ fn compare_bytes(
     right: &[u8],
     admission: &mut Admission<'_>,
 ) -> Result<Ordering, ExpansionStop> {
-    filament_exact::compare_bytes_with_funding(left, right, &mut |request| admission.fund(request))
-        .map_err(|error| funding_stop(error, admission))
+    filament_exact::compare_bytes_with_funding(left, right, &mut |request| {
+        admission.fund_comparison(request)
+    })
+    .map_err(|error| funding_stop(error, admission))
 }
 
 fn compare(
@@ -536,7 +710,7 @@ fn compare(
             left.total_order_key().cmp(&right.total_order_key())
         }
         (left, right) => filament_exact::compare_keys_with_funding(left, right, &mut |request| {
-            admission.fund(request)
+            admission.fund_comparison(request)
         })
         .map_err(|error| funding_stop(error, admission))?
         .ok_or_else(|| super::stop(BROKEN))?,

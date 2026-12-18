@@ -297,7 +297,7 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
                     if admitted.len() as u128 == RESULT_ORDER_LIMIT {
                         return Err(stop(EXHAUSTED));
                     }
-                    let value = admission.copy_value(system, value)?;
+                    let value = admission.copy_value(value, system.identity_limits())?;
                     admitted.push(value, admission)?;
                 }
             }

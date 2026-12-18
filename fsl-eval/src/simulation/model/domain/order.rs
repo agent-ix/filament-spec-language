@@ -2,10 +2,8 @@
 //! The reference result-order cursor's access to the shared native ranker.
 
 use super::values::Values;
-use crate::simulation::model::frames::result_order::{
-    allocation, funding_stop, key_stop, Admission,
-};
-use crate::simulation::model::{identity_limits, key_budget, walk::stop, BROKEN, EXHAUSTED};
+use crate::simulation::model::frames::result_order::{allocation, funding_stop, Admission};
+use crate::simulation::model::{identity_limits, walk::stop, BROKEN, EXHAUSTED};
 use crate::simulation::ExpansionStop;
 use filament_exact::{
     ClockPlaceReference, Integer, IntegerDecimalBudget, IntegerReserveError, NodeKey,
@@ -116,31 +114,17 @@ impl OrderValues<'_, '_> {
     }
 
     pub fn copy_type(&mut self, value: &ValueType) -> Option<ValueType> {
-        let result = value
-            .try_clone_with_funding(&mut |request| self.admission.fund(request))
-            .map_err(|error| funding_stop(error, self.admission));
+        let result = self.admission.copy_type(value);
         self.finish(result)
     }
 
     pub fn copied_value(&mut self, value: &Value) -> Option<Value> {
-        let cancel = self.admission.cancel_handle();
-        let scope = key_budget::KeyScope {
-            identity: identity_limits(),
-            budget: std::cell::RefCell::new(&mut *self.admission),
-            cancel: &cancel,
-            refused: std::cell::RefCell::new(None),
-        };
-        let result = key_budget::admit_value_clone(value, Some(&scope)).map(|()| value.clone());
-        let result = scope.finish_key(result);
-        drop(scope);
-        let result = result.map_err(|error| key_stop(error, self.admission));
+        let result = self.admission.copy_value(value, identity_limits());
         self.finish(result)
     }
 
     pub fn reference_copy(&mut self, value: &ObjectReference) -> Option<ObjectReference> {
-        let result = value
-            .try_clone_with_funding(&mut |request| self.admission.fund(request))
-            .map_err(|error| funding_stop(error, self.admission));
+        let result = self.admission.copy_reference(value);
         self.finish(result)
     }
 
@@ -195,7 +179,9 @@ impl OrderValues<'_, '_> {
     }
     pub fn integer_order(&mut self, left: &Integer, right: &Integer) -> Option<std::cmp::Ordering> {
         let result = left
-            .compare_with_funding(right, &mut |request| self.admission.fund(request))
+            .compare_with_funding(right, &mut |request| {
+                self.admission.fund_comparison(request)
+            })
             .map_err(|error| funding_stop(error, self.admission));
         self.finish(result)
     }
@@ -246,24 +232,14 @@ impl OrderValues<'_, '_> {
     }
 
     pub fn copied_unit(&mut self, unit: &UnitId) -> Option<UnitId> {
-        self.work(1)?;
-        if let UnitId::Compound(terms) = unit {
-            self.storage(terms.len().checked_mul(CELL_BYTES as usize)?)?;
-            for (node, exponent) in terms.iter() {
-                self.node_copy_room(node)?;
-                self.integer_room(exponent)?;
-            }
-        } else if let UnitId::Declared(node) = unit {
-            self.node_copy_room(node)?;
-        }
-        Some(unit.clone())
+        let result = self.admission.copy_unit(unit);
+        self.finish(result)
     }
 
     pub fn admitted_text(&mut self, text_type: &TextType, text: &str) -> Option<Value> {
-        self.text_room(text)?;
         let result =
-            filament_exact::TextPayload::from_utf8_reserved(text.as_bytes(), self.admission)
-                .map_err(|error| match error {
+            filament_exact::TextPayload::from_str_reserved(text, self.admission).map_err(|error| {
+                match error {
                     filament_exact::TextPayloadError::Reservation(
                         filament_exact::TextReservationError::Denied,
                     ) => self.admission.stop(),
@@ -271,7 +247,8 @@ impl OrderValues<'_, '_> {
                         filament_exact::TextReservationError::Allocation { requested },
                     ) => allocation(requested),
                     _ => stop(BROKEN),
-                });
+                }
+            });
         let payload = self.finish(result)?;
         match filament_exact::admit_text(&payload, text_type, self.admission.meter()) {
             filament_exact::Outcome::Completed(value) => Some(Value::Text(value)),
