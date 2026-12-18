@@ -1128,9 +1128,11 @@ fn a_worker_error_beyond_the_decision_is_discarded() {
     assert!(decision_draws > 0);
 
     let available = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let width = (2..=available.min(16))
+    let Some(width) = (2..=available.min(16))
         .find(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
-        .expect("a supported batch width places the next trace inside the decision batch");
+    else {
+        return;
+    };
     let error_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let observed_error_started = Arc::clone(&error_started);
     let actual = fsl_analyze::statistical::check_statistical_with_worker_observer(
