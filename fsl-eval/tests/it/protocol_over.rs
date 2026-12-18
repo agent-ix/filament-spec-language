@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use filament_exact::{Cancel, EffectiveId, OriginalDeclarationKey, ScalarLimits};
+use filament_exact::{EffectiveId, OriginalDeclarationKey, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -15,7 +15,6 @@ use fsl_eval::simulation::protocol::{
     over_reference, ProtocolSystem, Reachable, ResolvedMemory, Sc, StepKind,
 };
 use fsl_eval::simulation::{Location, TransitionSystem};
-use fsl_foundation::budget::Budget;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -203,6 +202,7 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
     ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
 }
 
+#[trace("FR-520-AC-7", "FR-533-AC-9")]
 #[test]
 fn accounting_repeated_protocol_slots_share_the_item_work() {
     let source = SOURCE.replace(
@@ -214,14 +214,9 @@ fn accounting_repeated_protocol_slots_share_the_item_work() {
         &tc1070::document(),
         json!({"total": {"integer": "5"}}),
     );
-    let budget = Budget::from_settings(
-        &fsl_foundation::IntakeLimits::default(),
-        METER,
-        &Cancel::new(),
-    );
-    let system = system(&fixture).with_slot_budget(&budget);
+    let system = system(&fixture);
     let state = system.initial_iter().next().unwrap().unwrap();
-    let spent = || budget.work_scope().consumed_work();
+    let spent = || system.slot_work_for_test();
     let before = spent();
     let expand = || {
         let expanded = system.successors(&state).unwrap();
@@ -234,7 +229,10 @@ fn accounting_repeated_protocol_slots_share_the_item_work() {
     let first = spent();
     assert!(first > before, "the fixture reaches a paid protocol slot");
     expand();
-    assert_eq!(spent() - first, first - before);
+    let second = spent();
+    assert_eq!(second - first, first - before);
+    expand();
+    assert_eq!(spent() - second, second - first);
 }
 
 fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {

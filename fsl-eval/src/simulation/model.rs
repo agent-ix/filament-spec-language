@@ -2154,6 +2154,23 @@ impl ModelSystem<'_> {
         }
     }
 
+    /// The protocol slot owner for this model request. Slots draw cumulative
+    /// work from one budget for the lifetime of their transition system.
+    pub(crate) fn protocol_slot_budget(&self) -> fsl_foundation::budget::Budget {
+        let cancel = self
+            .request_cancel
+            .lock()
+            .expect("request cancellation lock")
+            .clone()
+            .or_else(|| self.probability_cancel.clone())
+            .unwrap_or_else(filament_exact::Cancel::new);
+        fsl_foundation::budget::Budget::from_settings(
+            &fsl_foundation::IntakeLimits::default(),
+            self.meter,
+            &cancel,
+        )
+    }
+
     /// Set the ordered admission for the sample currently using this worker.
     #[implements("FR-191-AC-8")]
     pub fn set_probability_admission(&self, admission: Option<filament_exact::WorkScopeAdmission>) {
