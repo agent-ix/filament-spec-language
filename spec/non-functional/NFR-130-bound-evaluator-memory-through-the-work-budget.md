@@ -99,15 +99,31 @@ high-water count. A run-level test drives the same function through the
 ### Successor memory ownership
 
 For `filament.value.accounting/v2`, keep the live-occurrence limit and
-pre-bind denial after the call grant. The live-occurrence envelope covers
-structural frames, handles and pending-value metadata plus admitted inputs.
-Independent semantic-size and named storage gates bound other retained
-state. Oversized evaluation-owned capacity is admitted through the
-successor policy before allocation. The v1 bytes-per-work-unit argument and
-its original qualification remain specific to v1. The successor memory
-qualification must establish the combined live and separately funded
-capacity envelope on the representation it admits before the evaluator
-claims that qualification.
+pre-bind denial after the call grant. Each live frame SHALL account for its
+fixed header, its declared binding and operand slots including unused
+capacity, and its admitted continuation footprint. Count inline slot and
+operand storage using the shipped layouts on each supported target.
+Immutable admitted inputs are outside the evaluation-owned envelope.
+
+Each shipped interpreted task and host body SHALL declare and demonstrate
+its worst-case continuation footprint per live frame, including its inline
+state and all owned backing reachable across suspension on any branch.
+Preflight under FR-262 SHALL refuse a missing, unverified or out-of-envelope
+declaration before any plan selection or factory invocation. Qualification
+SHALL check the inventory of shipped tasks and host bodies, including
+generated bodies and the checked-package interpreter.
+
+Attribute all evaluation-owned pending payloads and scratch to their
+originating paid ordinary span or bulk capacity grant under the selected
+policy. The span envelope includes additional canonical capacity for each
+ordinary action and the physical allowance for pending entries. Sum all
+live payloads and their backing. Binding or suspending may transfer the
+ownership of an admitted payload, and any new owned copy needs its own
+applicable grant. Charge oversized capacity through the selected policy
+before allocation. Check paid span capacity, separately funded bulk
+capacity and structural frame capacity independently. The v1
+bytes-per-work-unit measure and original qualification remain specific to
+v1.
 
 ## Acceptance Criteria
 
@@ -119,6 +135,7 @@ claims that qualification.
 | NFR-130-AC-4 | Through the `run` operation under default limits, `d` called with `n = 1000` completes with `0`; with `call.evaluation.live_occurrences` 0 it stops incomplete at its first call, because zero is a real limit; a `call.evaluation` with `live_occurrences` `-1`, `1.5` or `"x"`, or with an unknown member, refuses `invalid-request` at stage `request`, exit 20, naming the member. | Test (TC-2165) |
 | NFR-130-AC-5 | An application whose root frame holds 3 live occurrences calls a function whose frame holds 4, and that function calls one whose frame holds 4, under an `evaluation.live_occurrences` limit of 10. Whether the root is an interpreted function or a registered host body, the application stops `incomplete` at the third call with the limit 10 and the count 7 reached before it, and the two outcomes are equal; with the middle frame holding 3 both complete, reaching 10. | Test (TC-3124) |
 | NFR-130-AC-6 | Under v2 with ample work, a call that would exceed the live-occurrence bound stops before binding and keeps the granted call unit in the prefix. Retrying with a fresh account and sufficient live allowance succeeds. | Test |
+| NFR-130-AC-7 | For each shipped v2 task and host body, layout and suspension evidence accounts for the frame header, declared slots, and the bounded continuation. Pending payloads remain attributable to their paid spans or bulk capacity across suspension, resumption and return. A task declaring unaccounted backing beyond its envelope fails FR-262 preflight with zero spend. | Test and inspection |
 
 ## Dependencies
 

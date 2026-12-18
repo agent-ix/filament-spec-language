@@ -147,7 +147,11 @@ reached dereference, lookup, navigation hop and population occurrence in
 checked traversal order. Reachability SHALL charge the first expansion of
 each reached full storage identity and each examined adjacency in authored
 order. An examined duplicate adjacency still pays. A reached identity
-already scheduled or expanded is not expanded again. Reachability remains
+already scheduled or expanded is not expanded again. Before consuming
+adjacency, the evaluator SHALL use shape information from funded input
+admission or admit validation work under the selected policy's bounded
+preparation schedule (FR-046 and FR-255). A first-edge denial or completion
+does not fund a scan of the unvisited sequence. Reachability remains
 positive-length. Admitting a growth allocation, a checked semantic size
 or a retained result uses the respective capacity, size or retention gate
 before its effect. A physical lookup cache may skip work only if it can

@@ -170,14 +170,14 @@ root comparison belongs to the member test or the enclosing scalar span.
 A predicate or fold stops at the decisive occurrence, so later inputs pay
 nothing. A zero-element traversal pays no visit.
 
-The traversal owner SHALL admit the checked size and reference growth
-envelope before allocating oversized work or result capacity. Bulk grants
-apply in reference order when either the whole compute envelope exceeds
-256 bounded updates or the additional canonical capacity exceeds 512
-bytes. Capacity is granted before allocation. The result retention gate
-is distinct from capacity and compute. No completed collection escapes a
-denial of the applicable limits. Cache reuse is permitted only when it
-preserves the same ordered events, first denials and typed stops.
+The traversal owner SHALL use the selected accounting policy's checked size,
+reference envelope and bulk grant schedule (FR-255). When bulk work applies,
+the owner admits each successive compute block before that block runs and
+additional capacity before its allocation, in the order specified by the
+policy. The owner admits result retention after construction and before
+publication. A denial of any applicable gate returns no completed
+collection. Cache reuse is permitted only when it preserves the same
+ordered events, first denials and typed stops.
 
 ## Acceptance Criteria
 

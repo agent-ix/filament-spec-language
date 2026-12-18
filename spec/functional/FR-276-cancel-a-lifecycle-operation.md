@@ -76,9 +76,14 @@ A `filament.value.accounting/v2` evaluation SHALL poll the caller handle
 at grant boundaries, within its applicable bounded work and before
 publication. At a grant the owner fixes the next cancellation descriptor,
 including a static checked continuation when the next action depends on the
-paid work. Once grant k commits, an observed cancellation before the next
-grant reports pending slot k+1 and the paid snapshot through k. At final
-settlement the descriptor is the checked return or route settlement boundary.
+paid work. Before a condition or short-circuit test selects its arm, the
+static continuation names the checked conditional node. When a child
+body's last grant completes, the pending continuation names the saved
+caller call site. When a root call's last grant completes, its pending
+settlement names the checked body root in the declaring graph. Route-owned
+settlement uses its admitted route settlement boundary. Once grant k
+commits, a poll inside the work, at a handoff, or before the next grant
+reports the same pending slot k+1 and paid snapshot through k.
 The cancellation cause is Requested or Deadline with effective limit equal
 to consumed work and no next charge. A typed failure already latched or
 result already authenticated retains its precedence. Pre-entry cancellation
@@ -99,7 +104,7 @@ position therefore do not select the pending descriptor.
 | FR-276-AC-6 | `call` of FR-262-AC-1's `count` with `3`, over a meter whose installed handle is already cancelled with `Requested`, returns an evaluation whose outcome is `incomplete` at the `function.call` charge with `limit_kind: work_units` and `limit` equal to `consumed`, with no admitted charge, and the handle's `tripped()` returns `Requested`. `execute` of the same function with the same handle returns `CallFailure::Cancelled(Requested)` and no value. | Test (TC-757) |
 | FR-276-AC-7 | For each lifecycle operation listed in FR-276-AC-1, cancellation immediately before a work-meter or stage-limit charge stops at that charge and returns the operation's cancelled failure carrying the exact cause installed on the handle; no charge after cancellation is admitted and no partial output artifact is returned. | Test (TC-757) |
 | FR-276-AC-8 | In v2, cancellation just after a paid host transition reports the predeclared next child continuation, no next charge, and the unchanged prefix through the host grant. An in-work poll and pre-admission poll report the same record when both observe cancellation before the next grant. | Test |
-| FR-276-AC-9 | Cancellation before the first v2 grant after Begin names the root checked entry. Cancellation after the final grant and before publication names the fixed settlement position, and no value is published. Cancellation after authentication preserves the completed result. | Test |
+| FR-276-AC-9 | Cancellation before the first v2 grant after Begin names the root checked entry. After a paid condition whose Boolean is still unknown, cancellation names the checked conditional node. At a child's final grant it names the saved caller call site. At a root call's final grant it names the body root in the declaring graph. In-work and handoff polls before the same next grant return equal pending records and paid prefixes, with no published value. Cancellation after authentication preserves the completed result. | Test |
 
 ## Dependencies
 

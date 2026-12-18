@@ -898,14 +898,15 @@ value; check 6 does not apply to it.
 
 ### Shared accounting and determinism
 
-- The evaluator SHALL retain no state between calls except the caller's meter.
+- For `filament.value.accounting/v1`, the evaluator SHALL retain no state
+  between calls except the caller's meter.
   Calls that pass the same `&mut Meter` accumulate their charges in it; calls
   that pass fresh meters are accounted separately. The charge a call makes
   depends on the package, the slot and the supply alone, never on an earlier
   call, so the total of several calls is the sum of their charges whatever
   order they run in.
-- The evaluator SHALL be deterministic: the same package, slot, supply and
-  meter budget give the same `ProtocolSlotEvaluation` and the same charge log.
+- On v1, the same package, slot, supply and meter budget SHALL give the same
+  `ProtocolSlotEvaluation` and the same charge log.
 - The evaluator SHALL read no path, environment variable, clock or search
   location.
 
@@ -916,9 +917,12 @@ scope, the checked entry SHALL accept a borrow of the caller's v2 account.
 All reached slots of that scope reborrow that same account in the protocol's
 canonical order. Slot projection, supplied-value admission and frame
 preparation keep their owning limits. Nested function calls and checked
-traversals pay only for events under the selected policy. Saving a slot
-continuation or re-entering the evaluator to resume it leaves the paid
-prefix and ordinal intact.
+traversals pay only for events under the selected policy. The v2 checked
+session owner SHALL retain any suspended slot continuation. The native or
+admitted-reader resume entry SHALL use that saved continuation and the
+same account, with the paid prefix and ordinal intact. A new slot entry
+cannot resume a suspended slot. Given the same admitted state, input,
+account and cancellation observation, both entries are deterministic.
 
 A work denial in a slot reports its first denied descriptor, configured
 bound, paid prefix and attempted increment under the selected policy. It

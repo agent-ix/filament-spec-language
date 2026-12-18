@@ -333,6 +333,12 @@ explicit new account. An unsupported policy or a reachable host binding
 without the selected policy capability SHALL refuse before any body runs or
 any grant is committed. Use admitted checked target metadata under the
 existing admission and preparation limits to validate capability.
+Before selecting a v2 plan or invoking a body factory, the selected policy
+owner SHALL validate the continuation footprint declaration for every
+reachable interpreted task and host body under
+[NFR-130](../non-functional/NFR-130-bound-evaluator-memory-through-the-work-budget.md).
+A missing, unverified or out-of-envelope declaration SHALL refuse preflight
+with zero execution spend and no factory invocation.
 
 After admitting arguments left to right, the scheduler SHALL grant one
 checked call at the root body location or nested call site before checking
@@ -342,7 +348,9 @@ frame bookkeeping and delivery of a child value add no grant. A resumed
 body uses the continuation it saved and pays only for subsequently reached
 events. A body fixes the next cancellation locus from its admitted checked
 continuation before each grant that it proposes. The scheduler fixes that
-locus at a boundary that it operates.
+locus at a boundary that it operates. The checked conditional node, saved
+caller call site and declaring-graph body root follow the anchoring rules
+of [FR-276](FR-276-cancel-a-lifecycle-operation.md).
 
 The evaluator records scalar spans in the reached checked order before
 optimization. A span admits at most 64 checked scalar node entries. Its
@@ -383,6 +391,7 @@ continue to govern the v1 path and its exact-stop criteria.
 | FR-262-AC-15 | A v2-capable host yields after a paid transition, then calls an interpreted child and resumes once with its value. A v1-only reachable binding instead refuses during capability admission with zero spend. An explicit fresh retry starts at the initial grant. | Test |
 | FR-262-AC-16 | With 65 reached scalar entries between charged boundaries, the exact v2 allowance completes and one short denies at the 65th entry, with the body root as the first span's anchor. For a selected branch the corresponding one-short run names the entry to that arm, and the skipped arm consumes nothing. The reference and folded execution report the same checked stop. | Test |
 | FR-262-AC-17 | A v2 checked dispatch grants before selection and a separate call grants before binding the selected body. With ample work but a short live allowance the call grant stays paid and the stopped frame never binds. | Test |
+| FR-262-AC-18 | The v2 evaluator refuses a reachable task or host body with a missing, unverified or out-of-envelope continuation declaration before selecting any plan, invoking a factory or paying a grant. The same entry with an admitted declaration reaches the first grant. | Test |
 
 ## Dependencies
 
