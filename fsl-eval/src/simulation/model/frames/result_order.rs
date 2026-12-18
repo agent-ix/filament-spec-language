@@ -12,15 +12,21 @@ use ix_trace_rs::implements;
 
 use super::{ExpansionStop, Walk, BROKEN, RESULT_ORDER_LIMIT};
 use crate::simulation::model::encode::SingleOwnerRunBudget;
-use crate::simulation::model::{EvaluationMeter, ModelKeyBudget, ModelKeyError, EXHAUSTED};
+use crate::simulation::model::{
+    EvaluationMeter, ModelKeyBudget, ModelKeyError, ModelSystem, EXHAUSTED,
+};
 use crate::simulation::ExpansionLimit;
 
 const UPDATE_BLOCK: u64 = 256;
 const CAPACITY_BLOCK: u64 = 512;
 // Reference order slots hold the ordinal and a reference to the encoded key.
 const ORDER_SLOT_BYTES: u64 = 16;
+// A reference to a result in the ordered output.
+const RESULT_SLOT_BYTES: u64 = 8;
+// A reference traversal slot contains a node cursor or a borrowed literal.
+const REFERENCE_SLOT_BYTES: u64 = 16;
 
-struct Admission<'a> {
+pub(in crate::simulation::model) struct Admission<'a> {
     meter: EvaluationMeter<'a>,
     cancel: Cancel,
     compute_remaining: u64,
@@ -35,6 +41,64 @@ impl Admission<'_> {
                 self.denied = Some(denied);
                 ReservationDenied
             })
+    }
+
+    pub(in crate::simulation::model) fn visit(&mut self) -> Result<(), ExpansionStop> {
+        self.charge(ChargePoint::CollectionVisit)
+            .map_err(|_| self.stop())
+    }
+
+    fn capacity(&mut self, bytes: u64) -> Result<(), ReservationDenied> {
+        for _ in 0..bytes.div_ceil(CAPACITY_BLOCK) {
+            self.charge(ChargePoint::OrderingArithmetic)?;
+        }
+        Ok(())
+    }
+
+    // Charge the canonical slot representation before requesting the native
+    // backing buffer. A failed allocator does not change the paid prefix.
+    fn reserve_slots<T>(
+        &mut self,
+        buffer: &mut Vec<T>,
+        count: usize,
+        slot_bytes: u64,
+    ) -> Result<(), ExpansionStop> {
+        let bytes = u64::try_from(count)
+            .ok()
+            .and_then(|count| count.checked_mul(slot_bytes))
+            .ok_or_else(|| super::stop(EXHAUSTED))?;
+        self.capacity(bytes).map_err(|_| self.stop())?;
+        let requested = count
+            .checked_mul(std::mem::size_of::<T>())
+            .ok_or_else(|| super::stop(EXHAUSTED))?;
+        buffer
+            .try_reserve_exact(count - buffer.len())
+            .map_err(|_| allocation(requested))
+    }
+
+    pub(in crate::simulation::model) fn meter(&mut self) -> &mut filament_exact::Meter {
+        &mut self.meter
+    }
+
+    pub(in crate::simulation::model) fn admits(
+        &mut self,
+        value_type: &filament_exact::ValueType,
+        value: &Value,
+    ) -> Result<bool, ExpansionStop> {
+        value_type
+            .admits_with_funding(value, &mut |request| self.fund(request))
+            .map_err(|error| funding_stop(error, self))
+    }
+
+    pub(in crate::simulation::model) fn copy_value(
+        &mut self,
+        system: &ModelSystem<'_>,
+        value: &Value,
+    ) -> Result<Value, ExpansionStop> {
+        let cancel = self.cancel.clone();
+        system
+            .clone_value_with_budget(value, system.identity_limits(), self, &cancel)
+            .map_err(|error| key_stop(error, self))
     }
 
     fn fund(&mut self, request: ValueFundingRequest) -> Result<(), ReservationDenied> {
@@ -56,12 +120,13 @@ impl Admission<'_> {
 }
 
 impl Reservation for Admission<'_> {
-    fn reserve(&mut self, _bytes: usize) -> Result<(), ReservationDenied> {
+    fn reserve(&mut self, bytes: usize) -> Result<(), ReservationDenied> {
         if self.cancel.poll() {
-            Err(ReservationDenied)
-        } else {
-            Ok(())
+            return Err(ReservationDenied);
         }
+        // The key writer requests its entire next workspace block before
+        // allocating. Bill the request, independently of allocator rounding.
+        self.capacity(u64::try_from(bytes).map_err(|_| ReservationDenied)?)
     }
 }
 
@@ -92,15 +157,102 @@ impl ModelKeyBudget for Admission<'_> {
     }
 }
 
+/// A reference buffer whose growth schedule is independent of the native
+/// allocator's returned capacity. Traversal stacks and literal handles use
+/// fixed reference slots, including when rejected clauses are inspected.
+pub(in crate::simulation::model) struct ReferenceBuffer<T> {
+    values: Vec<T>,
+    capacity: usize,
+}
+
+impl<T> ReferenceBuffer<T> {
+    pub(in crate::simulation::model) fn new() -> Self {
+        Self {
+            values: Vec::new(),
+            capacity: 0,
+        }
+    }
+
+    pub(in crate::simulation::model) fn push(
+        &mut self,
+        value: T,
+        admission: &mut Admission<'_>,
+    ) -> Result<(), ExpansionStop> {
+        if self.values.len() == self.capacity {
+            let capacity = self
+                .capacity
+                .max(1)
+                .checked_mul(2)
+                .ok_or_else(|| super::stop(EXHAUSTED))?;
+            admission.reserve_slots(&mut self.values, capacity, REFERENCE_SLOT_BYTES)?;
+            self.capacity = capacity;
+        }
+        self.values.push(value);
+        Ok(())
+    }
+
+    pub(in crate::simulation::model) fn pop(&mut self) -> Option<T> {
+        self.values.pop()
+    }
+
+    pub(in crate::simulation::model) fn into_values(self) -> Vec<T> {
+        self.values
+    }
+
+    pub(in crate::simulation::model) fn len(&self) -> usize {
+        self.values.len()
+    }
+}
+
 struct Entry {
     bytes: Vec<u8>,
     value: Value,
     ordinal: usize,
 }
 
-#[implements("FR-120-AC-36", "FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
+pub(in crate::simulation::model) fn with_admission<T, E>(
+    system: &ModelSystem<'_>,
+    cancellation: Option<&Cancel>,
+    record: impl FnOnce(fsl_foundation::budget::DiagnosticStop),
+    read: impl FnOnce(&mut Admission<'_>) -> Result<T, E>,
+) -> Result<T, E> {
+    let mut meter = system.evaluation_meter();
+    if let Some(cancel) = cancellation {
+        meter = meter.with_cancel(cancel.clone());
+    }
+    let cancel = meter.cancel().cloned().unwrap_or_default();
+    let mut admission = Admission {
+        meter,
+        cancel,
+        compute_remaining: 0,
+        denied: None,
+    };
+    let result = read(&mut admission);
+    if let Some(denied) = admission.denied.take() {
+        drop(admission);
+        record(fsl_foundation::budget::BudgetStop::Accounting(denied).into());
+    }
+    result
+}
+
+#[implements("FR-120-AC-36")]
 pub(super) fn admitted(
     walk: &Walk<'_, '_>,
+    count: u128,
+    values: impl Iterator<Item = Result<Value, ExpansionStop>>,
+) -> Result<Vec<Value>, ExpansionStop> {
+    with_admission(
+        walk.system,
+        walk.cancel.as_ref(),
+        |stop| walk.record_scalar_stop(stop),
+        |admission| order(walk.system, admission, count, values),
+    )
+}
+
+#[implements("FR-120-AC-36", "FSpec-FR-804-AC-6", "FSpec-FR-804-AC-9")]
+pub(super) fn order(
+    system: &ModelSystem<'_>,
+    admission: &mut Admission<'_>,
     count: u128,
     mut values: impl Iterator<Item = Result<Value, ExpansionStop>>,
 ) -> Result<Vec<Value>, ExpansionStop> {
@@ -111,78 +263,101 @@ pub(super) fn admitted(
     if count == 0 {
         return Ok(Vec::new());
     }
-    let mut meter = walk.system.evaluation_meter();
-    if let Some(cancel) = &walk.cancel {
-        meter = meter.with_cancel(cancel.clone());
+    let cancel = admission.cancel.clone();
+    let mut keyed = Vec::new();
+    admission.reserve_slots(&mut keyed, count, ORDER_SLOT_BYTES)?;
+    for ordinal in 0..count {
+        admission.visit()?;
+        let value = values.next().ok_or_else(|| super::stop(BROKEN))??;
+        let bytes = super::super::encode::bounded::value_bytes(
+            &value,
+            system.typing(),
+            system.identity_limits(),
+            &mut SingleOwnerRunBudget::new(admission),
+            &cancel,
+        )
+        .map_err(|error| key_stop(error, admission))?;
+        keyed.push(Entry {
+            bytes,
+            value,
+            ordinal,
+        });
     }
-    let cancel = meter.cancel().cloned().unwrap_or_default();
-    let mut admission = Admission {
-        meter,
-        cancel: cancel.clone(),
-        compute_remaining: 0,
-        denied: None,
-    };
-    let result = (|| {
-        for _ in 0..filament_exact::length_amount(count)
-            .saturating_mul(ORDER_SLOT_BYTES)
-            .div_ceil(CAPACITY_BLOCK)
-        {
-            admission
-                .charge(ChargePoint::OrderingArithmetic)
-                .map_err(|_| admission.stop())?;
-        }
-        let mut keyed = Vec::new();
-        keyed
-            .try_reserve_exact(count)
-            .map_err(|_| allocation(count.saturating_mul(std::mem::size_of::<Entry>())))?;
-        for ordinal in 0..count {
-            admission
-                .charge(ChargePoint::CollectionVisit)
-                .map_err(|_| admission.stop())?;
-            let value = values.next().ok_or_else(|| super::stop(BROKEN))??;
-            let bytes = super::super::encode::bounded::value_bytes(
-                &value,
-                walk.system.typing(),
-                walk.system.identity_limits(),
-                &mut SingleOwnerRunBudget::new(&mut admission),
-                &cancel,
-            )
-            .map_err(|error| match error {
-                ModelKeyError::Denied | ModelKeyError::Cancelled(_) => admission.stop(),
-                ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => {
-                    allocation(requested)
-                }
-                _ => super::stop(BROKEN),
-            })?;
-            keyed.push(Entry {
-                bytes,
-                value,
-                ordinal,
-            });
-        }
-        heap_sort(&mut keyed, &mut admission)?;
-        let mut ordered = Vec::new();
-        ordered
-            .try_reserve_exact(count)
-            .map_err(|_| allocation(count.saturating_mul(std::mem::size_of::<Value>())))?;
-        let mut previous: Option<Vec<u8>> = None;
-        for entry in keyed {
-            if let Some(bytes) = &previous {
-                if compare_bytes(bytes, &entry.bytes, &mut admission)? == Ordering::Equal {
-                    continue;
-                }
+    heap_sort(&mut keyed, admission)?;
+    let mut ordered = Vec::new();
+    admission.reserve_slots(&mut ordered, count, RESULT_SLOT_BYTES)?;
+    let mut previous: Option<Vec<u8>> = None;
+    for entry in keyed {
+        if let Some(bytes) = &previous {
+            if compare_bytes(bytes, &entry.bytes, admission)? == Ordering::Equal {
+                continue;
             }
-            admission.work(1).map_err(|_| admission.stop())?;
-            previous = Some(entry.bytes);
-            ordered.push(entry.value);
         }
-        Ok(ordered)
-    })();
-    if let Some(denied) = admission.denied.take() {
-        drop(admission);
-        walk.record_scalar_stop(fsl_foundation::budget::BudgetStop::Accounting(denied).into());
+        admission.work(1).map_err(|_| admission.stop())?;
+        previous = Some(entry.bytes);
+        ordered.push(entry.value);
     }
-    result
+    Ok(ordered)
+}
+
+fn key_stop(error: ModelKeyError, admission: &Admission<'_>) -> ExpansionStop {
+    match error {
+        ModelKeyError::Denied | ModelKeyError::Cancelled(_) => admission.stop(),
+        ModelKeyError::Encoding(EncodingRefusal::Allocation { requested }) => allocation(requested),
+        _ => super::stop(BROKEN),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::simulation::sampled::world::{self, World};
+    use filament_exact::WorkScope;
+    use ix_trace_rs::trace;
+
+    #[trace("FR-120-AC-36")]
+    #[test]
+    fn result_order_capacity_denies_before_key_and_output_buffer_growth() {
+        let world = World::new(&world::link());
+        let mut system = world.system();
+        let mut limits = system.meter_limits();
+        limits.work_units = 1;
+
+        let scope = WorkScope::new(limits);
+        system.probability_work = Some(scope.clone());
+        with_admission(
+            &system,
+            None,
+            |_| {},
+            |admission| {
+                assert!(admission.reserve(513).is_err());
+                assert_eq!(
+                    admission.stop().limit,
+                    Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+                );
+                Ok::<(), ExpansionStop>(())
+            },
+        )
+        .expect("the capacity denial is observed");
+        assert_eq!(scope.consumed_work(), 1);
+
+        let scope = WorkScope::new(limits);
+        system.probability_work = Some(scope.clone());
+        let mut output = Vec::<Value>::new();
+        let stopped = with_admission(
+            &system,
+            None,
+            |_| {},
+            |admission| admission.reserve_slots(&mut output, 65, RESULT_SLOT_BYTES),
+        )
+        .expect_err("the second output capacity block is unfunded");
+        assert_eq!(
+            stopped.limit,
+            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+        );
+        assert_eq!(scope.consumed_work(), 1);
+        assert_eq!(output.capacity(), 0);
+    }
 }
 
 fn allocation(requested: usize) -> ExpansionStop {

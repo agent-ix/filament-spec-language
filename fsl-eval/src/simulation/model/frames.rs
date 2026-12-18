@@ -69,7 +69,7 @@ type ComputedCollection = (Value, ReferenceOrigins, Vec<(Value, Provenance)>);
 /// order; a larger one stops the expansion.
 const RESULT_ORDER_LIMIT: u128 = 1 << 16;
 
-mod result_order;
+pub(super) mod result_order;
 
 #[cfg(test)]
 thread_local! {
@@ -144,24 +144,39 @@ mod result_order_tests {
 /// can satisfy the finite fragment.
 #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9")]
 pub(super) fn finite_result_constants<'a>(
+    system: &ModelSystem<'_>,
     clauses: impl IntoIterator<Item = &'a CheckedOperationClause>,
+    declaring: &filament_exact::EffectiveId,
+    operation: &str,
     result_type: &ValueType,
-) -> Option<Vec<Value>> {
+    admission: &mut result_order::Admission<'_>,
+) -> Result<Option<Vec<Value>>, ExpansionStop> {
     for clause in clauses {
-        if clause.kind() != OperationClauseKind::Ensures || !clause.has_result() {
+        admission.visit()?;
+        if clause.declaring() != declaring
+            || clause.operation_name() != operation
+            || clause.kind() != OperationClauseKind::Ensures
+            || !clause.has_result()
+        {
             continue;
         }
-        let result_slot = clause
+        let Some(result_slot) = clause
             .parameters()
             .iter()
-            .position(|(name, _)| name == "result")?;
+            .position(|(name, _)| name == "result")
+        else {
+            return Ok(None);
+        };
+        let Some(body) = StatePredicate::body(clause) else {
+            return Ok(None);
+        };
         if let Some(values) =
-            finite_result_conjunct(StatePredicate::body(clause)?, result_slot, result_type)
+            finite_result_conjunct(system, body, result_slot, result_type, admission)?
         {
-            return Some(values);
+            return Ok(Some(values));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The authored predicate locus of the first checked `ensures` that reads
@@ -191,26 +206,41 @@ pub(super) fn result_contract_locus<'a>(
 
 /// The finite constant set proved by an operation-bound source postcondition.
 pub(super) fn finite_state_result_constants<'a>(
+    system: &ModelSystem<'_>,
     clauses: impl IntoIterator<Item = &'a CheckedStateClause>,
+    declaring: &filament_exact::EffectiveId,
+    operation: &str,
     result_type: &ValueType,
-) -> Option<Vec<Value>> {
+    admission: &mut result_order::Admission<'_>,
+) -> Result<Option<Vec<Value>>, ExpansionStop> {
     for clause in clauses {
+        admission.visit()?;
         if clause.kind() != filament_semantic_value::temporal::StateClauseKind::Postcondition
-            || clause.operation().is_none()
+            || !clause.operation().is_some_and(|selected| {
+                selected.declaring() == declaring && selected.declaration().name() == operation
+            })
             || !clause.binds_result()
         {
             continue;
         }
-        let result_slot = clause
+        let Some(result_slot) = clause
             .parameters()
             .iter()
-            .position(|(name, _)| name == "result")?;
-        if let Some(values) = finite_result_conjunct(clause.body().root(), result_slot, result_type)
-        {
-            return Some(values);
+            .position(|(name, _)| name == "result")
+        else {
+            return Ok(None);
+        };
+        if let Some(values) = finite_result_conjunct(
+            system,
+            clause.body().root(),
+            result_slot,
+            result_type,
+            admission,
+        )? {
+            return Ok(Some(values));
         }
     }
-    None
+    Ok(None)
 }
 
 /// The authored locus of an operation-bound source postcondition that reads
@@ -245,23 +275,36 @@ pub(super) fn state_result_contract_locus<'a>(
 /// conjunct restricts the result slot to a nonempty authored set.
 #[implements("FSpec-FR-804-AC-7", "FSpec-FR-806-AC-9", "FR-1012-AC-18")]
 pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
+    system: &ModelSystem<'_>,
     root: N,
     result_slot: usize,
     result_type: &ValueType,
-) -> Option<Vec<Value>> {
-    let mut pending = vec![root];
+    admission: &mut result_order::Admission<'_>,
+) -> Result<Option<Vec<Value>>, ExpansionStop> {
+    let mut pending = result_order::ReferenceBuffer::new();
+    pending.push(root, admission)?;
     while let Some(node) = pending.pop() {
+        admission.visit()?;
         if let NodeKind::Connective(Connective::And, _, left, right) = node.kind() {
-            pending.push(node.at(*right));
-            pending.push(node.at(*left));
+            pending.push(node.at(*right), admission)?;
+            pending.push(node.at(*left), admission)?;
             continue;
         }
-        if let Some(mut values) = result_constant_disjunction(node, result_slot) {
-            values.retain(|value| result_type.admits(value));
-            return Some(values);
+        if let Some(values) = result_constant_disjunction(node, result_slot, admission)? {
+            let mut admitted = result_order::ReferenceBuffer::new();
+            for value in values {
+                if admission.admits(result_type, value)? {
+                    if admitted.len() as u128 == RESULT_ORDER_LIMIT {
+                        return Err(stop(EXHAUSTED));
+                    }
+                    let value = admission.copy_value(system, value)?;
+                    admitted.push(value, admission)?;
+                }
+            }
+            return Ok(Some(admitted.into_values()));
         }
     }
-    None
+    Ok(None)
 }
 
 /// A finite disjunction whose every leaf equates the result slot with a
@@ -269,59 +312,69 @@ pub(super) fn finite_result_conjunct<'a, N: crate::value::plan_nodes::PlanNode<'
 fn result_constant_disjunction<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
     node: N,
     result_slot: usize,
-) -> Option<Vec<Value>> {
-    let mut pending = vec![node];
-    let mut values = Vec::new();
+    admission: &mut result_order::Admission<'_>,
+) -> Result<Option<Vec<&'a Value>>, ExpansionStop> {
+    let mut pending = result_order::ReferenceBuffer::new();
+    let mut values = result_order::ReferenceBuffer::new();
+    pending.push(node, admission)?;
     while let Some(node) = pending.pop() {
-        match node.kind() {
+        admission.visit()?;
+        let (left, right) = match node.kind() {
             NodeKind::Connective(Connective::Or, _, left, right) => {
-                pending.push(node.at(*right));
-                pending.push(node.at(*left));
+                pending.push(node.at(*right), admission)?;
+                pending.push(node.at(*left), admission)?;
+                continue;
             }
-            NodeKind::Equality(EqualityOperator::Equal, _, left, right) => {
-                let constant = if result_local(node.at(*left), result_slot) {
-                    node.at(*right)
-                } else if result_local(node.at(*right), result_slot) {
-                    node.at(*left)
-                } else {
-                    return None;
-                };
-                values.push(typed_literal(constant)?);
-            }
-            NodeKind::IeeeBitIdentical(left, right) => {
-                let constant = if result_local(node.at(*left), result_slot) {
-                    node.at(*right)
-                } else if result_local(node.at(*right), result_slot) {
-                    node.at(*left)
-                } else {
-                    return None;
-                };
-                values.push(typed_literal(constant)?);
-            }
-            _ => return None,
-        }
+            NodeKind::Equality(EqualityOperator::Equal, _, left, right)
+            | NodeKind::IeeeBitIdentical(left, right) => (node.at(*left), node.at(*right)),
+            _ => return Ok(None),
+        };
+        let constant = if result_local(left, result_slot, admission)? {
+            right
+        } else if result_local(right, result_slot, admission)? {
+            left
+        } else {
+            return Ok(None);
+        };
+        let Some(value) = typed_literal(constant, admission)? else {
+            return Ok(None);
+        };
+        values.push(value, admission)?;
     }
-    (!values.is_empty()).then_some(values)
+    let values = values.into_values();
+    Ok((!values.is_empty()).then_some(values))
 }
 
 fn result_local<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
-    node: N,
+    mut node: N,
     result_slot: usize,
-) -> bool {
-    match node.kind() {
-        NodeKind::Local(slot) => *slot == result_slot,
-        NodeKind::Coerce(inner, _) => result_local(node.at(*inner), result_slot),
-        _ => false,
+    admission: &mut result_order::Admission<'_>,
+) -> Result<bool, ExpansionStop> {
+    loop {
+        admission.visit()?;
+        match node.kind() {
+            NodeKind::Local(slot) => return Ok(*slot == result_slot),
+            NodeKind::Coerce(inner, _) => node = node.at(*inner),
+            _ => return Ok(false),
+        }
     }
 }
 
-fn typed_literal<'a, N: crate::value::plan_nodes::PlanNode<'a>>(node: N) -> Option<Value> {
-    match node.kind() {
-        NodeKind::Literal(value) if node.value_type().admits(N::literal(value)) => {
-            Some(N::literal(value).clone())
+fn typed_literal<'a, N: crate::value::plan_nodes::PlanNode<'a>>(
+    mut node: N,
+    admission: &mut result_order::Admission<'_>,
+) -> Result<Option<&'a Value>, ExpansionStop> {
+    loop {
+        admission.visit()?;
+        match node.kind() {
+            NodeKind::Literal(value)
+                if admission.admits(node.value_type(), N::literal(value))? =>
+            {
+                return Ok(Some(N::literal(value)));
+            }
+            NodeKind::Coerce(inner, _) => node = node.at(*inner),
+            _ => return Ok(None),
         }
-        NodeKind::Coerce(inner, _) => typed_literal(node.at(*inner)),
-        _ => None,
     }
 }
 
@@ -2937,26 +2990,42 @@ impl Run<'_, '_, '_> {
             let system = self.walk.system;
             let declaring = &self.application.declaring;
             let name = &self.application.name;
-            let values = match system.source_package() {
-                Some(package) => {
-                    system.finite_native_result_values(package, declaring, name, result_type)
-                }
-                None if self.walk.candidate_visitor.is_some() => system
-                    .finite_package_result_values(declaring, name, result_type)
-                    .map_err(|original| {
-                        self.walk
-                            .plan_candidate_failure
-                            .borrow_mut()
-                            .get_or_insert(super::NativeCandidateError::Preparation(original));
-                        stop(BROKEN)
-                    })?,
-                None => None,
-            }
-            .ok_or_else(|| stop(BROKEN))?;
-            let values = result_order::admitted(
-                self.walk,
-                values.len() as u128,
-                values.into_iter().map(Ok),
+            let values = result_order::with_admission(
+                system,
+                self.walk.cancel.as_ref(),
+                |stop| self.walk.record_scalar_stop(stop),
+                |admission| {
+                    let values = match system.source_package() {
+                        Some(package) => system.finite_native_result_values_using(
+                            package,
+                            declaring,
+                            name,
+                            result_type,
+                            admission,
+                        )?,
+                        None if self.walk.candidate_visitor.is_some() => system
+                            .finite_package_result_values_using(
+                                declaring,
+                                name,
+                                result_type,
+                                admission,
+                            )
+                            .map_err(|original| {
+                                self.walk.plan_candidate_failure.borrow_mut().get_or_insert(
+                                    super::NativeCandidateError::Preparation(original),
+                                );
+                                stop(BROKEN)
+                            })??,
+                        None => None,
+                    }
+                    .ok_or_else(|| stop(BROKEN))?;
+                    result_order::order(
+                        system,
+                        admission,
+                        values.len() as u128,
+                        values.into_iter().map(Ok),
+                    )
+                },
             )?;
             return Ok(Some(OrderedResults::Ordinary(values)));
         };

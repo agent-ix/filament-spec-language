@@ -11,7 +11,6 @@ use ix_trace_rs::implements;
 use filament_exact::{EffectiveId, NodeKey, ObjectReference, Value};
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_semantics::model::observation::Observation;
-use fsl_semantics::model::state::ModelState;
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;

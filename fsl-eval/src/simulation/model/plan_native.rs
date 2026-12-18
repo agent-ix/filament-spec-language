@@ -78,12 +78,39 @@ impl ModelSystem<'_> {
         declaring: &EffectiveId,
         operation: &str,
         result_type: &ValueType,
-    ) -> Result<Option<Vec<Value>>, PendingPackageForm> {
+    ) -> Result<Result<Option<Vec<Value>>, crate::simulation::ExpansionStop>, PendingPackageForm>
+    {
+        frames::result_order::with_admission(
+            self,
+            None,
+            |stop| super::walk::record_scalar_stop(self, None, stop),
+            |admission| {
+                self.finite_package_result_values_using(
+                    declaring,
+                    operation,
+                    result_type,
+                    admission,
+                )
+            },
+        )
+    }
+
+    pub(super) fn finite_package_result_values_using(
+        &self,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+        admission: &mut frames::result_order::Admission<'_>,
+    ) -> Result<Result<Option<Vec<Value>>, crate::simulation::ExpansionStop>, PendingPackageForm>
+    {
         use crate::value::plan_nodes::ReaderNode;
         let Some(input) = self.input.package_owner() else {
-            return Ok(None);
+            return Ok(Ok(None));
         };
         for entry in input.state_clauses() {
+            if let Err(stop) = admission.visit() {
+                return Ok(Err(stop));
+            }
             if entry.observation != Observation::Post
                 || !entry
                     .operation
@@ -92,8 +119,7 @@ impl ModelSystem<'_> {
             {
                 continue;
             }
-            let projected =
-                input.project_plan_postcondition(entry, &mut self.evaluation_meter())?;
+            let projected = input.project_plan_postcondition(entry, admission.meter())?;
             let Some((_, result_slot)) = projected
                 .parameters()
                 .iter()
@@ -102,11 +128,12 @@ impl ModelSystem<'_> {
                 continue;
             };
             let root = ReaderNode::root(projected.projection());
-            if let Some(values) = frames::finite_result_conjunct(root, *result_slot, result_type) {
-                return Ok(Some(values));
+            match frames::finite_result_conjunct(self, root, *result_slot, result_type, admission) {
+                Ok(None) => continue,
+                result => return Ok(result),
             }
         }
-        Ok(None)
+        Ok(Ok(None))
     }
 }
 
@@ -151,7 +178,9 @@ pub(super) fn plan_transition(
             texts,
             limits,
             &mut |requested| {
-                budget.permit_key_allocation(requested).map_err(ModelKeyError::from)
+                budget
+                    .permit_key_allocation(requested)
+                    .map_err(ModelKeyError::from)
             },
         )
         .map_err(|original| match original {

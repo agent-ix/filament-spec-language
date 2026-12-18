@@ -5536,7 +5536,6 @@ fn first_value_bound_cut(
         initial_state: usize,
         steps: Vec<SimulationTraceStep<ModelTransition>>,
     }
-    system.forget_applications();
     let mut visited = HashSet::<Vec<u8>>::new();
     let mut queue = VecDeque::new();
     let initial = match ordered_initial_states(system, limits.max_states) {
@@ -5685,7 +5684,6 @@ fn first_sampled_cut(
         };
         let shorter = found.as_ref().map_or(states.len(), |cut| cut.prefix.len());
         for (depth, state) in states.iter().enumerate().take(shorter) {
-            system.forget_applications();
             system.capture_cut_transitions(true);
             let expanded = crate::simulation::order::expand(
                 &super::ModelRunView::new(system, sampled.omitted_clause.cloned()),

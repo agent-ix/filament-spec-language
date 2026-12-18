@@ -5222,22 +5222,49 @@ impl<'a> ModelSystem<'a> {
         declaring: &EffectiveId,
         operation: &str,
         result_type: &ValueType,
-    ) -> Option<Vec<Value>> {
-        let operation_clauses = package
-            .checked()
-            .operation_clauses()
-            .iter()
-            .filter(|clause| {
-                clause.declaring() == declaring && clause.operation_name() == operation
-            });
-        frames::finite_result_constants(operation_clauses, result_type).or_else(|| {
-            let state_clauses = package.checked().state_clauses().iter().filter(|clause| {
-                clause.operation().is_some_and(|selected| {
-                    selected.declaring() == declaring && selected.declaration().name() == operation
-                })
-            });
-            frames::finite_state_result_constants(state_clauses, result_type)
-        })
+    ) -> Result<Option<Vec<Value>>, ExpansionStop> {
+        frames::result_order::with_admission(
+            self,
+            None,
+            |stop| walk::record_scalar_stop(self, None, stop),
+            |admission| {
+                self.finite_native_result_values_using(
+                    package,
+                    declaring,
+                    operation,
+                    result_type,
+                    admission,
+                )
+            },
+        )
+    }
+
+    fn finite_native_result_values_using(
+        &self,
+        package: &CheckedPackage,
+        declaring: &EffectiveId,
+        operation: &str,
+        result_type: &ValueType,
+        admission: &mut frames::result_order::Admission<'_>,
+    ) -> Result<Option<Vec<Value>>, ExpansionStop> {
+        if let Some(values) = frames::finite_result_constants(
+            self,
+            package.checked().operation_clauses(),
+            declaring,
+            operation,
+            result_type,
+            admission,
+        )? {
+            return Ok(Some(values));
+        }
+        frames::finite_state_result_constants(
+            self,
+            package.checked().state_clauses(),
+            declaring,
+            operation,
+            result_type,
+            admission,
+        )
     }
 
     /// The source locus of the first result-bearing checked postcondition
@@ -5282,7 +5309,7 @@ impl<'a> ModelSystem<'a> {
     ) -> Result<bool, ExpansionStop> {
         Ok(self.has_native_result_domain(result_type)?
             || self
-                .finite_native_result_values(package, declaring, operation, result_type)
+                .finite_native_result_values(package, declaring, operation, result_type)?
                 .is_some())
     }
 
@@ -7659,6 +7686,8 @@ pub fn sample_model_runs(
         stop_limits,
     })
 }
+
+type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 
 /// Expand the visited model state and order its successors under live cancellation.
 #[implements("FR-166-AC-1")]
