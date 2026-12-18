@@ -79,7 +79,7 @@ fn admitted_timed_root_fixture() -> (
     (base, typed, evidence)
 }
 
-#[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]
+#[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120", "FR-096-AC-26")]
 #[test]
 fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
     let (base, mut typed, _) = admitted_timed_root_fixture();
@@ -247,6 +247,9 @@ fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
     .expect("the unchanged timed model is admitted again")
     .into_value()
     .admitted;
+    assert_eq!(reread.contract_version(), filament_contract_model::CHECKED_PACKAGE);
+    assert_eq!(reread.accounting_policy(), filament_contract_model::ACCOUNTING_POLICY);
+    assert_eq!(reread.lock(), base.lock());
     assert_eq!(TimedModelNodes::from_admitted(&reread).unwrap(), typed);
 }
 
