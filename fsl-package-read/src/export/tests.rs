@@ -525,9 +525,7 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
         .as_array()
         .expect("the package has a source map")
         .iter()
-        .find(|entry| {
-            entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated"
-        })
+        .find(|entry| entry["node_id"] == emitted_frame["node_id"] && entry["role"] == "generated")
         .expect("the operation frame has a generated source entry");
     let frame_region = &frame_source["regions"][0];
     assert_eq!(frame_region["start"], binding_start);
@@ -1297,19 +1295,43 @@ fn admitted_entry_values_use_the_selected_source_operation_witness() {
 
     let model = fixture::document();
     let source = package_with_model(
-        "object Wallet { balance: Int[0, 9]; operation grow(amount: Int[0, 4]): Integer; }\n\
+        "object Wallet { balance: Int[0, 9]; operation grow(time: Clock, amount: Int[0, 4]): Integer; }\n\
          pre Ready using v on Wallet::grow { self.balance >= amount }\n\
-         post Updated using v on Wallet::grow { result >= amount }\n\
-         body Grow using v on Wallet::grow(amount) { amount }\n",
+         post Updated using v on Wallet::grow { result >= amount }\n",
         &model,
     );
     let (emitted, admitted) = emit_entry_value_fixture(&source, &model);
-    let mut budget = NativeJoinBudget::new(200_000, 200_000);
-    let identities = crate::source_read::identity_rows(&emitted, &admitted, &mut budget)
+    let mut witness_budget = NativeJoinBudget::new(200_000, 200_000);
+    let identities = crate::source_read::identity_rows(&emitted, &admitted, &mut witness_budget)
         .expect("the emitted native source identities read");
     let selected = identities
         .selected_source_operations(&admitted, 65_536)
         .expect("source operation witness joins the admitted package");
+    let selected_objects = identities
+        .selected_source_objects(&admitted)
+        .expect("source object signature witness joins the admitted package");
+    let [wallet] = identities.source_objects() else {
+        panic!("the identity rows have one source object");
+    };
+    let [grow] = wallet.operations.as_slice() else {
+        panic!("the source object has one operation");
+    };
+    assert_eq!(grow.clock_parameters.len(), 1);
+    assert_eq!(&*grow.clock_parameters[0], "time");
+    let [clock, data] = grow.parameters.as_slice() else {
+        panic!("the operation has a clock then a data parameter");
+    };
+    assert_eq!(clock.name.as_ref(), "time");
+    assert!(clock.type_node.is_none());
+    assert_eq!(
+        clock.member_type.as_deref(),
+        Some("ix://filament/native/Clock")
+    );
+    assert!(clock.collections.is_empty());
+    assert_eq!(data.name.as_ref(), "amount");
+    assert!(data.type_node.is_some());
+    assert!(data.member_type.is_none());
+    assert!(data.collections.is_empty());
     let pre = clause_item(&source, "Ready");
     let post = clause_item(&source, "Updated");
     let frame = source
@@ -1323,13 +1345,17 @@ fn admitted_entry_values_use_the_selected_source_operation_witness() {
         })
         .expect("the source check also records the operation frame");
     let cancel = Cancel::new();
+    let mut frame_work = None;
     for item in [&pre, &post, frame] {
+        let mut budget = NativeJoinBudget::new(200_000, 200_000);
         let projection = admitted_entry_values(
             &admitted,
             item,
             AdmittedEntryEvidence {
                 identities: None,
                 source_operations: Some(&selected),
+                source_objects: Some(&selected_objects),
+                source_census: None,
             },
             &mut budget,
             &cancel,
@@ -1340,11 +1366,24 @@ fn admitted_entry_values_use_the_selected_source_operation_witness() {
             .iter()
             .filter(|value| matches!(value.slot(), EntryValueSlot::Parameter { .. }))
             .collect();
-        let [parameter] = formals.as_slice() else {
-            panic!("one declared parameter, apart from self and the post result");
+        let parameter = if item == frame {
+            let [clock, parameter] = formals.as_slice() else {
+                panic!("the frame contains both the clock and data parameters");
+            };
+            assert!(
+                matches!(clock.slot(), EntryValueSlot::Parameter { name, position: 0, anchor: Some(_), .. } if name == "time")
+            );
+            parameter
+        } else {
+            let [parameter] = formals.as_slice() else {
+                panic!("the pre/post expression reads only its data parameter");
+            };
+            parameter
         };
         assert!(
-            matches!(parameter.slot(), EntryValueSlot::Parameter { name, position: 0, anchor: Some(_), .. } if name == "amount")
+            matches!(parameter.slot(), EntryValueSlot::Parameter { name, position: 1, anchor: Some(_), .. } if name == "amount"),
+            "item={item:?}; actual slot={:?}",
+            parameter.slot(),
         );
         assert_eq!(
             parameter.domain(),
@@ -1353,13 +1392,47 @@ fn admitted_entry_values_use_the_selected_source_operation_witness() {
             }
         );
         assert!(parameter.declaration(&admitted).is_ok());
+        if item == frame {
+            frame_work = Some(budget.consumed().work);
+        }
     }
+    let successful_work = frame_work.expect("the frame projection completed");
+    assert_eq!(successful_work, 0, "replace with the fixed measured work");
+    let mut denied_budget = NativeJoinBudget::new(successful_work - 1, 200_000);
+    assert!(matches!(
+        admitted_entry_values(
+            &admitted,
+            frame,
+            AdmittedEntryEvidence {
+                identities: None,
+                source_operations: Some(&selected),
+                source_objects: Some(&selected_objects),
+                source_census: None,
+            },
+            &mut denied_budget,
+            &cancel,
+        ),
+        Err(ProofInputError::Stopped(_)),
+    ));
+    assert_eq!(denied_budget.consumed().work, successful_work - 1);
+    let denied = denied_budget
+        .first_unpaid()
+        .expect("the final work unit is denied");
+    assert_eq!(
+        denied.kind,
+        filament_contract_model::NativeJoinChargeKind::Work
+    );
+    assert_eq!(denied.amount, 1);
 
     let (_, foreign) = emit_entry_value_fixture(&source, &model);
+    let mut foreign_budget = NativeJoinBudget::new(200_000, 200_000);
     assert!(matches!(
         admitted_entry_values(&foreign, &pre, AdmittedEntryEvidence {
-            identities: None, source_operations: Some(&selected),
-        }, &mut budget, &cancel),
+            identities: None,
+            source_operations: Some(&selected),
+            source_objects: Some(&selected_objects),
+            source_census: None,
+        }, &mut foreign_budget, &cancel),
         Err(ProofInputError::SourceOperation(error)) if error.code == SelectedOperationMemberErrorCode::ForeignPackage,
     ));
 }

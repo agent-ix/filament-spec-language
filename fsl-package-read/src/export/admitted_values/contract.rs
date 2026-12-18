@@ -4,14 +4,14 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::{key::DeclarationKey, model::operation::OperationKey};
 use filament_contract_model::{
-    CheckedAbstractionFrame, CheckedAbstractionObject, CheckedCallableReadErrorCode,
-    CheckedLiteralValue, CheckedModelFieldReadError, CheckedModelFieldsError,
-    CheckedModelOperation, CheckedModelOperationMeter, CheckedModelOperations,
-    CheckedNativeTraversalBudget,
+    CheckedAbstractionFrame, CheckedAbstractionObject, CheckedLiteralValue,
+    CheckedModelFieldReadError, CheckedModelFieldsError, CheckedModelOperation,
+    CheckedModelOperationMeter, CheckedModelOperations, CheckedNativeTraversalBudget,
     CheckedNodeComparisonError, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
-    CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2,
-    CheckedTerm, CompositeTypeForm, NativeJoinChargeKind, NativeJoinBudget, OperationBody,
-    OperationContractRecord, RequirementItemRow, SelectedOperationMemberError,
+    CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedTraversalBudget, CheckedTraversalCharge, CheckedTraversalFootprint, CompositeTypeForm,
+    NativeJoinBudget, NativeJoinChargeKind, OperationBody, OperationContractRecord,
+    RequirementItemRow, RequirementRecord, SelectedOperationMemberError,
     SelectedOperationMemberErrorCode, StateClauseKind,
 };
 use filament_exact::Identifier;
@@ -24,13 +24,187 @@ use crate::export::{
 };
 use crate::reader_protocol_projection::function_parts;
 
+fn source_operation_formals<'a, 'c>(
+    package: &'a CheckedPackageV2,
+    budget: &mut NativeJoinBudget,
+    cancel: &filament_exact::Cancel,
+    census: &filament_contract_model::CheckedSourceOperations<'c>,
+    anchor: &CheckedNodeId,
+    name: &str,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+) -> ProjectionResult<(&'a [CheckedTerm], &'a CheckedNodeId, &'a CheckedOccurrence)> {
+    CheckedNativeTraversalBudget::new(budget, cancel)
+        .charge(CheckedTraversalCharge::Work {
+            units: 1,
+            locus: LOCUS,
+        })
+        .map_err(ProofInputError::Stopped)?;
+    let operation = census
+        .operations()
+        .iter()
+        .find(|operation| operation.anchor() == anchor)
+        .ok_or_else(|| ProofInputError::ProjectionUnavailable(claim.clone()))?;
+    if operation
+        .identity()
+        .rsplit_once("::")
+        .map(|(_, operation)| operation)
+        != Some(name)
+        || operation.anchor() != anchor
+    {
+        return Err(ProofInputError::ProjectionUnavailable(claim.clone()));
+    }
+    source_clause_formals(
+        package,
+        budget,
+        cancel,
+        anchor,
+        claim,
+        operation.parameters(),
+    )
+}
+
+fn source_clause_formals<'a>(
+    package: &'a CheckedPackageV2,
+    budget: &mut NativeJoinBudget,
+    cancel: &filament_exact::Cancel,
+    anchor: &CheckedNodeId,
+    claim: &filament_semantic_value::provenance::OccurrenceKey,
+    parameters: &[filament_contract_model::SelectedSourceObjectMember],
+) -> ProjectionResult<(&'a [CheckedTerm], &'a CheckedNodeId, &'a CheckedOccurrence)> {
+    use filament_contract_model::{CheckedTraversalCharge, ScalarTypeForm};
+
+    for row in package.requirement_items() {
+        CheckedNativeTraversalBudget::new(budget, cancel)
+            .charge(CheckedTraversalCharge::Work {
+                units: 1,
+                locus: LOCUS,
+            })
+            .map_err(ProofInputError::Stopped)?;
+        let Some(RequirementRecord::OperationContract(record)) = row.record.as_ref() else {
+            continue;
+        };
+        if record.invariant || record.operation.as_ref() != Some(anchor) {
+            continue;
+        }
+        let Some(CheckedTerm::Application {
+            operation,
+            arguments,
+            ..
+        }) = package.term(&row.claim)
+        else {
+            continue;
+        };
+        let kind = operation
+            .state_clause_kind()
+            .map_err(|_| ProofInputError::ProjectionUnavailable(claim.clone()))?;
+        if !matches!(
+            kind,
+            Some(StateClauseKind::Precondition | StateClauseKind::Postcondition)
+        ) {
+            continue;
+        }
+        let [CheckedTerm::Aggregate { members, .. }, CheckedTerm::Reference { target }, _] =
+            arguments.as_slice()
+        else {
+            continue;
+        };
+        if target != anchor {
+            continue;
+        }
+        let [_, formals @ ..] = members.as_slice() else {
+            continue;
+        };
+        let mut formals = formals;
+        if kind == Some(StateClauseKind::Postcondition) {
+            if let Some(node) = formals.first().and_then(reference) {
+                if package
+                    .parameter_declaration(node)
+                    .is_ok_and(|declaration| declaration.name.as_ref() == "result")
+                {
+                    formals = &formals[1..];
+                }
+            }
+        }
+        if formals.len() != parameters.len() {
+            continue;
+        }
+        let mut matches = true;
+        for (formal, parameter) in formals.iter().zip(parameters) {
+            CheckedNativeTraversalBudget::new(budget, cancel)
+                .charge(CheckedTraversalCharge::Work {
+                    units: 1,
+                    locus: LOCUS,
+                })
+                .map_err(ProofInputError::Stopped)?;
+            let Some(node) = reference(formal) else {
+                matches = false;
+                break;
+            };
+            let Ok(declaration) = package.parameter_declaration(node) else {
+                matches = false;
+                break;
+            };
+            if declaration.name.as_ref() != parameter.name.as_ref() {
+                matches = false;
+                break;
+            }
+            let mut semantic_type = None;
+            for checked_node in &package.resolved_graph().nodes {
+                CheckedNativeTraversalBudget::new(budget, cancel)
+                    .charge(CheckedTraversalCharge::Work {
+                        units: 1,
+                        locus: LOCUS,
+                    })
+                    .map_err(ProofInputError::Stopped)?;
+                if &checked_node.node_id == node {
+                    semantic_type = Some(&checked_node.semantic_type);
+                    break;
+                }
+            }
+            let Some(semantic_type) = semantic_type else {
+                matches = false;
+                break;
+            };
+            match (
+                parameter.type_node.as_ref(),
+                parameter.member_type.as_deref(),
+                parameter.collections.as_slice(),
+            ) {
+                (Some(expected), None, []) => {
+                    if semantic_type != expected {
+                        matches = false;
+                        break;
+                    }
+                }
+                (None, Some("ix://filament/native/Clock"), []) => {
+                    if package.node_kind(semantic_type)
+                        != Some(CheckedNodeKind::ScalarType(ScalarTypeForm::ClockReference))
+                    {
+                        matches = false;
+                        break;
+                    }
+                }
+                // A collection clock signature needs a checked type-shape
+                // comparison not exposed by the parameter declaration read.
+                // Refuse it rather than discarding or guessing its layers.
+                _ => {
+                    matches = false;
+                    break;
+                }
+            }
+        }
+        if matches {
+            return Ok((formals, &row.claim, &row.occurrence));
+        }
+    }
+    Err(ProofInputError::ProjectionUnavailable(claim.clone()))
+}
+
 struct CensusMeter<'a>(&'a mut NativeJoinBudget);
 
 impl CheckedModelOperationMeter for CensusMeter<'_> {
     fn remaining_work(&self) -> u64 {
-        self.0
-            .work_limit()
-            .saturating_sub(self.0.consumed().work)
+        self.0.work_limit().saturating_sub(self.0.consumed().work)
     }
 
     fn charge_work(&mut self, work: u64) -> bool {
@@ -57,7 +231,7 @@ impl<'a> Reader<'a, '_> {
             }
             let mut values = self.receiver_fields(context, None)?;
             if self.source_owned(context)? {
-                values.extend(self.source_frame_parameters(anchor, context, name, frame)?);
+                values.extend(self.source_frame_parameters(anchor, context, name)?);
             } else {
                 let census = self.operations(context)?;
                 let operation = self.operation(&census, context, name)?;
@@ -183,7 +357,10 @@ impl<'a> Reader<'a, '_> {
         context: &CheckedNodeId,
     ) -> ProjectionResult<CheckedModelOperations<'a>> {
         let mut meter = CensusMeter(self.budget);
-        let census = match self.package.model_operations_with_meter(context, &mut meter) {
+        let census = match self
+            .package
+            .model_operations_with_meter(context, &mut meter)
+        {
             Ok(census) => census,
             Err(error) => {
                 return Err(ProofInputError::Export(ExportRefusal::OperationCensus(
@@ -192,12 +369,6 @@ impl<'a> Reader<'a, '_> {
             }
         };
         Ok(census)
-    }
-
-    fn remaining_work(&self) -> u64 {
-        self.budget
-            .work_limit()
-            .saturating_sub(self.budget.consumed().work)
     }
 
     fn source_owned(&mut self, declaring: &CheckedNodeId) -> ProjectionResult<bool> {
@@ -269,50 +440,48 @@ impl<'a> Reader<'a, '_> {
         anchor: &CheckedNodeId,
         declaring: &CheckedNodeId,
         name: &str,
-        frame: &CheckedNodeId,
     ) -> ProjectionResult<Vec<EntryValue>> {
-        self.check_source_operation(anchor)?;
-        let witness = self.source_operations.ok_or_else(|| self.unavailable())?;
-        let limit = self.remaining_work();
-        let read = match self
-            .package
-            .source_operation_callable(witness, anchor, limit)
-        {
-            Ok(read) => read,
-            Err(error) => {
-                if error.code == CheckedCallableReadErrorCode::WorkLimit {
-                    // The callable budget charges one unit per visit and
-                    // reports the denied visit in the cumulative attempt.
-                    self.work(u128::from(error.work.saturating_sub(1)))?;
-                    self.work(1)?;
-                } else {
-                    self.work(u128::from(error.work))?;
-                }
-                return Err(ProofInputError::SourceCallable(error));
+        let (formals, clause, occurrence) = {
+            if let Some(census) = self.source_census {
+                source_operation_formals(
+                    self.package,
+                    self.budget,
+                    self.cancel,
+                    census,
+                    anchor,
+                    name,
+                    self.claim,
+                )?
+            } else {
+                let source_objects = self.source_objects.ok_or_else(|| self.unavailable())?;
+                let source_operations = self.source_operations.ok_or_else(|| self.unavailable())?;
+                let mut meter = CensusMeter(self.budget);
+                let census = self
+                    .package
+                    .source_operations_with_meter(
+                        source_objects,
+                        source_operations,
+                        declaring,
+                        &mut meter,
+                    )
+                    .map_err(ProofInputError::SourceOperationCensus)?;
+                source_operation_formals(
+                    self.package,
+                    self.budget,
+                    self.cancel,
+                    &census,
+                    anchor,
+                    name,
+                    self.claim,
+                )?
             }
         };
-        self.work(u128::from(read.work()))?;
-        let callable = read.callable().ok_or_else(|| self.unavailable())?;
-        if callable.context.as_ref() != Some(declaring) || callable.frame.as_ref() != Some(frame) {
-            return Err(self.unavailable());
-        }
-        let owner = self.body_owner(anchor, declaring, name)?;
-        let (formals, body) = function_parts(self.term(owner)?)
-            .ok_or_else(|| ProofInputError::MissingBody(owner.clone()))?;
-        if reference(body) != Some(&callable.body) || formals.len() != callable.parameters.len() {
-            return Err(self.unavailable());
-        }
         let mut values = Vec::new();
-        for (at, (formal, node)) in formals.iter().zip(&callable.parameters).enumerate() {
+        for (position, formal) in formals.iter().enumerate() {
             self.work(1)?;
-            if reference(formal) != Some(node) {
-                return Err(self.unavailable());
-            }
-            if let Some(position) = at.checked_sub(1) {
-                let locus =
-                    self.formal_locus(node, owner, FormalOwner::OperationBody(&callable.body))?;
-                self.parameter(node, position, Some(anchor), locus, None, &mut values)?;
-            }
+            let node = reference(formal).ok_or_else(|| self.unavailable())?;
+            let locus = self.formal_locus(node, clause, FormalOwner::Clause(occurrence))?;
+            self.parameter(node, position, Some(anchor), locus, None, &mut values)?;
         }
         Ok(values)
     }

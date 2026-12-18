@@ -2062,6 +2062,7 @@ fn abstraction_term(
                     .iter()
                     .map(|part| part.as_str().into())
                     .collect(),
+                identity: None,
                 fields: object
                     .fields()
                     .map(|(name, rust_field)| {
@@ -2152,6 +2153,7 @@ fn abstraction_term(
         objects,
         populations,
         frames,
+        relationships: Vec::new(),
     };
     term.map_node_ids(|id| {
         Some(

@@ -5,8 +5,8 @@ use filament_contract_model::{
     CheckedNodeComparisonError, CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, CheckedTraversalBudget,
     CheckedTraversalCharge, CheckedTraversalFootprint, NativeJoinBudget, NativeJoinLocus,
-    NativeJoinLocusSource, RequirementRecord, SelectedExactIdentities, SelectedSourceOperations,
-    ValueValidityRecord,
+    NativeJoinLocusSource, RequirementRecord, SelectedExactIdentities, SelectedSourceObjects,
+    SelectedSourceOperations, ValueValidityRecord,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -35,6 +35,10 @@ pub struct AdmittedEntryEvidence<'a> {
     pub identities: Option<&'a SelectedExactIdentities>,
     /// The validated selection of operations authored in FSL source.
     pub source_operations: Option<&'a SelectedSourceOperations<'a>>,
+    /// The validated source-object signatures from the same identity rows.
+    pub source_objects: Option<&'a SelectedSourceObjects<'a>>,
+    /// A complete census already charged to the same caller meter.
+    pub source_census: Option<&'a filament_contract_model::CheckedSourceOperations<'a>>,
 }
 
 /// Read the entry values of one selected proof item directly from its admitted package.
@@ -61,6 +65,8 @@ pub fn admitted_entry_values(
         claim,
         identities: evidence.identities.unwrap_or(&scalar_identities),
         source_operations: evidence.source_operations,
+        source_objects: evidence.source_objects,
+        source_census: evidence.source_census,
         budget,
         cancel,
     };
@@ -103,7 +109,9 @@ struct Reader<'a, 'b> {
     package: &'a CheckedPackageV2,
     claim: &'a OccurrenceKey,
     identities: &'a SelectedExactIdentities,
+    source_objects: Option<&'a SelectedSourceObjects<'a>>,
     source_operations: Option<&'a SelectedSourceOperations<'a>>,
+    source_census: Option<&'a filament_contract_model::CheckedSourceOperations<'a>>,
     budget: &'b mut NativeJoinBudget,
     cancel: &'a Cancel,
 }

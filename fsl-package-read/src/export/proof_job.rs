@@ -338,9 +338,18 @@ pub enum ProofInputError {
     /// The admitted package could not join a source operation to its selected witness.
     #[error(transparent)]
     SourceOperation(filament_contract_model::SelectedOperationMemberError),
+    /// The admitted package could not join source identity rows to the package.
+    #[error(transparent)]
+    IdentityRows(crate::IdentityFileRefusal),
+    /// The admitted package could not join source-object rows to the package.
+    #[error(transparent)]
+    SourceObject(filament_contract_model::SelectedSourceObjectError),
     /// The admitted source operation could not provide its callable.
     #[error(transparent)]
     SourceCallable(filament_contract_model::CheckedCallableReadError),
+    /// The complete source-operation signature census was unavailable.
+    #[error(transparent)]
+    SourceOperationCensus(filament_contract_model::CheckedSourceOperationReadError),
     /// The checked input projection is unavailable.
     #[error("proof input projection unavailable for {0:?}")]
     ProjectionUnavailable(OccurrenceKey),

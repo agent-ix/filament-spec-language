@@ -165,11 +165,12 @@ pub use fsl_package_read::evaluation_view::{
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::export::{
-    admitted_operation_contract, export_bindings, export_invariant_operation_bindings,
-    AdmittedOperationContract, BoundItem, EntryDeclaration, EntryDeclarationRefusal, EntryValue,
-    EntryValueDomain, EntryValueSlot, EntryValues, ExportRefusal, InitialCase,
-    InvariantOperationBinding, PremiseTarget, PreservationEntryValues, ProofInputError, ProofJob,
-    ProofJobRefusal, ProviderBoundItem, RulePremise, UnboundElement,
+    admitted_entry_values, admitted_operation_contract, export_bindings,
+    export_invariant_operation_bindings, AdmittedEntryEvidence, AdmittedOperationContract,
+    BoundItem, EntryDeclaration, EntryDeclarationRefusal, EntryValue, EntryValueDomain,
+    EntryValueSlot, EntryValues, ExportRefusal, InitialCase, InvariantOperationBinding,
+    PremiseTarget, PreservationEntryValues, ProofInputError, ProofJob, ProofJobRefusal,
+    ProviderBoundItem, RulePremise, UnboundElement,
 };
 #[cfg(feature = "std")]
 pub use fsl_package_read::refusal_text;

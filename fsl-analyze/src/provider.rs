@@ -31,11 +31,15 @@ use fsl_semantics::check::capability_wire;
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::capability::Capability;
-use filament_contract_model::CheckedOccurrence;
+use filament_contract_model::{
+    CheckedModelOperationMeter, CheckedNativeTraversalBudget, CheckedOccurrence,
+    CheckedTraversalBudget, CheckedTraversalCharge, NativeJoinBudget, NativeJoinChargeKind,
+    NativeJoinLocus, NativeJoinLocusSource, SelectedSourceObjects, SelectedSourceOperations,
+};
 use filament_exact::NodeKey;
 use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::InternalFault;
-use filament_semantic_value::provenance::OccurrenceKey;
+use filament_semantic_value::provenance::{OccurrenceKey, Origin, Role};
 use fsl_foundation::bound::DomainKind;
 use fsl_foundation::bound::{FiniteBound, ProofBound};
 use fsl_foundation::{BackendId, RequestIndex};
@@ -56,6 +60,53 @@ use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::ModelPackageInput;
 use ix_trace_rs::implements;
 use serde_json::Value as JsonValue;
+
+const SOURCE_CENSUS_LOCUS: NativeJoinLocus = NativeJoinLocus {
+    source: NativeJoinLocusSource::Package,
+    form: "source_operation_census",
+};
+
+struct SourceCensusMeter<'a>(&'a mut NativeJoinBudget);
+
+impl CheckedModelOperationMeter for SourceCensusMeter<'_> {
+    fn remaining_work(&self) -> u64 {
+        self.0.work_limit().saturating_sub(self.0.consumed().work)
+    }
+
+    fn charge_work(&mut self, work: u64) -> bool {
+        self.0
+            .accounted_charge(
+                NativeJoinChargeKind::Work,
+                u128::from(work),
+                SOURCE_CENSUS_LOCUS,
+            )
+            .is_ok()
+    }
+}
+
+fn source_owned_context(
+    package: &filament_contract_model::CheckedPackageV2,
+    context: &filament_contract_model::CheckedNodeId,
+    claim: &OccurrenceKey,
+    budget: &mut NativeJoinBudget,
+    cancel: &Cancel,
+) -> Result<bool, ProofInputError> {
+    for node in &package.resolved_graph().nodes {
+        CheckedNativeTraversalBudget::new(budget, cancel)
+            .charge(CheckedTraversalCharge::Work {
+                units: 1,
+                locus: SOURCE_CENSUS_LOCUS,
+            })
+            .map_err(ProofInputError::Stopped)?;
+        if &node.node_id == context {
+            return Ok(matches!(
+                node.owner.as_ref(),
+                Some(filament_contract_model::CheckedNodeOwner::Source { .. })
+            ));
+        }
+    }
+    Err(ProofInputError::ProjectionUnavailable(claim.clone()))
+}
 
 use crate::analyze::{AnalyzeItem, Engine, EngineReport, Refusal};
 use crate::claim_family::claim_family;
@@ -3476,6 +3527,8 @@ pub(crate) struct Shared<'r> {
     /// The package as the strict reader admitted it, with what it was read
     /// from and under.
     pub(crate) read: fsl_package::SourceRead<'r>,
+    /// The exact admitted read, retaining its source emission and identity rows.
+    pub(crate) admitted_read: &'r fsl_package::AdmittedPackageRead<'r>,
     /// The bytes that were read.
     pub(crate) emitted: &'r EmittedPackage,
 }
@@ -3490,6 +3543,7 @@ impl<'r> Shared<'r> {
     ) -> Self {
         Self {
             read: fsl_package::SourceRead::new(read, domain_packages, selections),
+            admitted_read: read,
             emitted: read.emission().package(),
         }
     }
@@ -3583,7 +3637,7 @@ pub(crate) fn settle_items(
             continue;
         };
         let owned;
-        let (bytes, dependencies, source_read) = match package {
+        let (bytes, dependencies, source_read, retained_read) = match package {
             WorkPackage::Admitted(admitted) => (
                 PackageBytes {
                     bytes: &admitted.bytes,
@@ -3591,16 +3645,22 @@ pub(crate) fn settle_items(
                 },
                 Some(admitted.dependencies.clone()),
                 None,
+                None,
             ),
             WorkPackage::Checked(package) => {
-                let (bytes, read) = match first.shared {
-                    Some(shared) => (PackageBytes::of(shared.emitted), shared.read.admitted()),
+                let (bytes, read, retained) = match first.shared {
+                    Some(shared) => (
+                        PackageBytes::of(shared.emitted),
+                        shared.read.admitted(),
+                        shared.admitted_read,
+                    ),
                     None => match read_package(package, first.packages, first.emit, first.read) {
                         Ok(read) => {
                             owned = read;
                             (
                                 PackageBytes::of(owned.emission().package()),
                                 owned.admitted(),
+                                &owned,
                             )
                         }
                         Err(_) => {
@@ -3615,6 +3675,7 @@ pub(crate) fn settle_items(
                     bytes,
                     crate::analyze::dependency_packages(package, first.emit),
                     Some(fsl_package::BarePackage::new(read)),
+                    Some(retained),
                 )
             }
         };
@@ -3635,6 +3696,52 @@ pub(crate) fn settle_items(
             WorkPackage::Checked(_) => source_read.as_ref().map(fsl_package::BarePackage::package),
         };
         let checked_dependencies = checked.map_or_else(Vec::new, checked_dependency_closure);
+        let mut premise_budget = first.read.native_join_budget();
+        let mut source_witness_failure = None;
+        let source_rows = match retained_read {
+            Some(read) => match fsl_package::source_read::identity_rows::identity_rows(
+                read.emission(),
+                read.admitted(),
+                &mut premise_budget,
+            ) {
+                Ok(rows) => Some(rows),
+                Err(error) => {
+                    source_witness_failure = Some(SourceWitnessFailure::IdentityRows(error));
+                    None
+                }
+            },
+            None => None,
+        };
+        let source_objects = match source_rows.as_ref().zip(checked) {
+            Some((rows, package)) => match rows.selected_source_objects(package) {
+                Ok(objects) => Some(objects),
+                Err(error) => {
+                    source_witness_failure = Some(SourceWitnessFailure::SourceObjects(error));
+                    None
+                }
+            },
+            None => None,
+        };
+        let source_operations = match source_rows
+            .as_ref()
+            .zip(checked)
+            .filter(|_| source_witness_failure.is_none())
+        {
+            Some((rows, package)) => {
+                let selected_work_limit = premise_budget
+                    .work_limit()
+                    .saturating_sub(premise_budget.consumed().work);
+                match rows.selected_source_operations(package, selected_work_limit) {
+                    Ok(operations) => Some(operations),
+                    Err(error) => {
+                        source_witness_failure =
+                            Some(SourceWitnessFailure::SourceOperations(error));
+                        None
+                    }
+                }
+            }
+            None => None,
+        };
         let entries = if engine.dispatches_provider() {
             let dependencies = dependencies
                 .iter()
@@ -3650,7 +3757,6 @@ pub(crate) fn settle_items(
                 }
                 continue;
             };
-            let mut premise_budget = first.read.native_join_budget();
             selections
                 .iter()
                 .map(|selection| {
@@ -3662,6 +3768,9 @@ pub(crate) fn settle_items(
                         first.read.work,
                         &mut premise_budget,
                         cancel,
+                        source_objects.as_ref(),
+                        source_operations.as_ref(),
+                        source_witness_failure.as_ref(),
                     )
                 })
                 .collect()
@@ -3917,6 +4026,23 @@ struct PreparedEntryValues {
     rule_premises: Option<Vec<RulePremise>>,
 }
 
+#[derive(Clone, Debug)]
+enum SourceWitnessFailure {
+    IdentityRows(fsl_package::IdentityFileRefusal),
+    SourceObjects(filament_contract_model::SelectedSourceObjectError),
+    SourceOperations(filament_contract_model::SelectedOperationMemberError),
+}
+
+impl SourceWitnessFailure {
+    fn proof_input_error(&self) -> ProofInputError {
+        match self {
+            Self::IdentityRows(error) => ProofInputError::IdentityRows(error.clone()),
+            Self::SourceObjects(error) => ProofInputError::SourceObject(error.clone()),
+            Self::SourceOperations(error) => ProofInputError::SourceOperation(error.clone()),
+        }
+    }
+}
+
 impl PreparedEntryValues {
     #[implements("FSpec-FR-331-AC-95")]
     fn read(
@@ -3927,6 +4053,9 @@ impl PreparedEntryValues {
         operation_work_limit: u64,
         premise_budget: &mut filament_contract_model::NativeJoinBudget,
         cancel: &Cancel,
+        source_objects: Option<&SelectedSourceObjects<'_>>,
+        source_operations: Option<&SelectedSourceOperations<'_>>,
+        source_witness_failure: Option<&SourceWitnessFailure>,
     ) -> Self {
         let mut identity_error = None;
         let obligation = selection.target().and_then(|target| {
@@ -3946,21 +4075,28 @@ impl PreparedEntryValues {
                 graph,
                 dependencies,
                 operation_work_limit,
+                premise_budget,
+                cancel,
                 &mut missing_declaration,
+                source_objects,
+                source_operations,
             )
         });
         let rule_premises = package.zip(values.as_ref()).and_then(|(package, values)| {
             rule_premises(selection, package, graph, values, premise_budget, cancel)
         });
-        let projection_error = identity_error.or(missing_declaration).or_else(|| {
-            if values.is_some() && rule_premises.is_some() {
-                return None;
-            }
-            let target = selection.target()?;
-            Some(ProofInputError::ProjectionUnavailable(
-                target.claim().clone(),
-            ))
-        });
+        let projection_error = identity_error
+            .or(missing_declaration)
+            .or_else(|| source_witness_failure.map(SourceWitnessFailure::proof_input_error))
+            .or_else(|| {
+                if values.is_some() && rule_premises.is_some() {
+                    return None;
+                }
+                let target = selection.target()?;
+                Some(ProofInputError::ProjectionUnavailable(
+                    target.claim().clone(),
+                ))
+            });
         Self {
             obligation,
             values,
@@ -4091,7 +4227,11 @@ fn entry_values(
     graph: &WireGraph,
     dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
     operation_work_limit: u64,
+    premise_budget: &mut NativeJoinBudget,
+    cancel: &Cancel,
     missing_declaration: &mut Option<ProofInputError>,
+    source_objects: Option<&SelectedSourceObjects<'_>>,
+    source_operations: Option<&SelectedSourceOperations<'_>>,
 ) -> Option<EntryValues> {
     use filament_contract_model::{CheckedModelFieldsError, CheckedTerm};
     use fsl_replay::contract_check::ContractSubject;
@@ -4175,7 +4315,11 @@ fn entry_values(
         graph,
         dependencies,
         operation_work_limit,
+        premise_budget,
+        cancel,
         missing_declaration,
+        source_objects,
+        source_operations,
     )
 }
 
@@ -4200,6 +4344,8 @@ pub fn contract_entry_values(
         })
         .collect::<Option<BTreeMap<_, _>>>()?;
     let mut missing_declaration = None;
+    let mut native_budget = NativeJoinBudget::new(operation_work_limit, 0);
+    let cancel = Cancel::new();
     contract_entry_values_for(
         claim,
         subject,
@@ -4208,7 +4354,11 @@ pub fn contract_entry_values(
         graph,
         &dependencies,
         operation_work_limit,
+        &mut native_budget,
+        &cancel,
         &mut missing_declaration,
+        None,
+        None,
     )
 }
 
@@ -4220,7 +4370,11 @@ fn contract_entry_values_for(
     graph: &WireGraph,
     dependencies: &BTreeMap<&str, (JsonValue, WireGraph)>,
     operation_work_limit: u64,
+    native_budget: &mut NativeJoinBudget,
+    cancel: &Cancel,
     missing_declaration: &mut Option<ProofInputError>,
+    source_objects: Option<&SelectedSourceObjects<'_>>,
+    source_operations: Option<&SelectedSourceOperations<'_>>,
 ) -> Option<EntryValues> {
     use filament_contract_model::{CheckedModelFieldsError, CheckedTerm};
     use fsl_replay::contract_check::ContractSubject;
@@ -4259,10 +4413,15 @@ fn contract_entry_values_for(
             input,
             package,
             graph,
+            claim,
             &context_id,
             &effective_context,
             operation_work_limit,
             missing_declaration,
+            native_budget,
+            cancel,
+            source_objects,
+            source_operations,
         )?,
         _ => Vec::new(),
     };
@@ -4427,19 +4586,66 @@ fn contract_entry_values_for(
         }
     }
     if let Some((anchor, context, name)) = frame_anchor {
-        let operation = input
-            .operations
-            .declared_by(effective_context)
-            .iter()
-            .find(|operation| operation.name() == name)?;
-        values.extend(operation_entry_parameters(
-            package,
-            graph,
-            &context,
-            &anchor,
-            operation,
-            missing_declaration,
-        )?);
+        let source_owned =
+            match source_owned_context(package, &context, claim, native_budget, cancel) {
+                Ok(source_owned) => source_owned,
+                Err(error) => {
+                    *missing_declaration = Some(error);
+                    return None;
+                }
+            };
+        if source_owned {
+            let source_objects = source_objects?;
+            let source_operations = source_operations?;
+            let census = match package.source_operations_with_meter(
+                source_objects,
+                source_operations,
+                &context,
+                &mut SourceCensusMeter(native_budget),
+            ) {
+                Ok(census) => census,
+                Err(error) => {
+                    *missing_declaration = Some(ProofInputError::SourceOperationCensus(error));
+                    return None;
+                }
+            };
+            let member = census
+                .operations()
+                .iter()
+                .find(|member| member.anchor() == &anchor)?;
+            if member.identity().rsplit_once("::")?.1 != name {
+                return None;
+            }
+            let parameters = admitted_source_frame_parameters(
+                package,
+                graph,
+                &anchor,
+                source_objects,
+                source_operations,
+                &census,
+                native_budget,
+                cancel,
+            )
+            .or_else(|| {
+                *missing_declaration = Some(ProofInputError::ProjectionUnavailable(claim.clone()));
+                None
+            })?;
+            values.extend(parameters);
+        } else {
+            let operation = input
+                .operations
+                .declared_by(effective_context)
+                .iter()
+                .find(|operation| operation.name() == name)?;
+            values.extend(operation_entry_parameters(
+                package,
+                graph,
+                &context,
+                &anchor,
+                operation,
+                missing_declaration,
+            )?);
+        }
     }
     Some(EntryValues::new(values, preservation))
 }
@@ -4472,14 +4678,26 @@ fn invariant_preservation_operations(
     input: &fsl_eval::simulation::model::ModelCheckInput<'_>,
     package: &filament_contract_model::CheckedPackageV2,
     graph: &WireGraph,
+    claim: &OccurrenceKey,
     context: &CheckedId,
     effective_context: &filament_exact::EffectiveId,
     operation_work_limit: u64,
     missing_declaration: &mut Option<ProofInputError>,
+    native_budget: &mut NativeJoinBudget,
+    cancel: &Cancel,
+    source_objects: Option<&SelectedSourceObjects<'_>>,
+    source_operations: Option<&SelectedSourceOperations<'_>>,
 ) -> Option<Vec<PreservationEntryValues>> {
     use filament_contract_model::{CheckedOperationReadErrorCode, CheckedTerm};
 
     let view = fsl_package::BarePackage::new(package);
+    let source_owned = match source_owned_context(package, context, claim, native_budget, cancel) {
+        Ok(source_owned) => source_owned,
+        Err(error) => {
+            *missing_declaration = Some(error);
+            return None;
+        }
+    };
     let mut objects = BTreeMap::new();
     let mut frames = BTreeMap::new();
     for node in &package.resolved_graph().nodes {
@@ -4505,7 +4723,97 @@ fn invariant_preservation_operations(
         }
     }
     if frames.is_empty() {
-        return Some(Vec::new());
+        if !source_owned {
+            return Some(Vec::new());
+        }
+    }
+    if source_owned {
+        let source_objects = source_objects?;
+        let source_operations = source_operations?;
+        let census = match package.source_operations_with_meter(
+            source_objects,
+            source_operations,
+            context,
+            &mut SourceCensusMeter(native_budget),
+        ) {
+            Ok(census) => census,
+            Err(error) => {
+                *missing_declaration = Some(ProofInputError::SourceOperationCensus(error));
+                return None;
+            }
+        };
+        let effective = input
+            .operations
+            .effective(input.types, effective_context.clone());
+        let receiver = objects.get(context).copied()?;
+        let declaring_object = objects.get(context).copied()?;
+        let mut operations = Vec::with_capacity(census.operations().len());
+        for member in census.operations() {
+            let identity = member.identity();
+            let name = identity.rsplit_once("::")?.1;
+            let declaration = effective.iter().find_map(|(owner, operation)| {
+                (operation.name() == name
+                    && context_node_id(package, graph, input, owner).as_ref() == Some(context))
+                .then_some(operation)
+            })?;
+            if declaration.result().is_some() != member.has_result()
+                || declaration.parameters().len() != member.parameters().len()
+                || !declaration
+                    .parameters()
+                    .iter()
+                    .zip(member.parameters())
+                    .all(|((expected, _), selected)| expected == selected.name.as_ref())
+            {
+                return None;
+            }
+            let key = (context, name);
+            let Some(binding) = frames.get(&key).copied() else {
+                *missing_declaration = Some(ProofInputError::Export(
+                    fsl_package::ExportRefusal::MissingOperationFrame {
+                        item: claim.clone(),
+                        operation: identity.to_owned(),
+                    },
+                ));
+                return None;
+            };
+            let anchor = member.anchor().clone();
+            if view.operation_anchor(&anchor).as_ref() != Some(&(context, name.to_owned())) {
+                return None;
+            }
+            let CheckedTerm::OperationAnchorBody(body) = package.term(&anchor)? else {
+                return None;
+            };
+            let CheckedTerm::Binding { value, .. } = &body.members[2] else {
+                return None;
+            };
+            let CheckedTerm::Reference { target: frame } = value.as_ref() else {
+                return None;
+            };
+            let parameters = admitted_source_frame_parameters(
+                package,
+                graph,
+                &anchor,
+                source_objects,
+                source_operations,
+                &census,
+                native_budget,
+                cancel,
+            )
+            .or_else(|| {
+                *missing_declaration = Some(ProofInputError::ProjectionUnavailable(claim.clone()));
+                None
+            })?;
+            operations.push(PreservationEntryValues {
+                identity: identity.into(),
+                receiver: (*receiver).clone(),
+                declaring: (*declaring_object).clone(),
+                binding: binding.clone(),
+                anchor,
+                operation_node: frame.clone(),
+                parameters,
+            });
+        }
+        return Some(operations);
     }
     let census = match package.model_operations(context, operation_work_limit) {
         Ok(census) => census,
@@ -4567,6 +4875,55 @@ fn invariant_preservation_operations(
         });
     }
     Some(operations)
+}
+
+fn admitted_source_frame_parameters(
+    package: &filament_contract_model::CheckedPackageV2,
+    graph: &WireGraph,
+    anchor: &CheckedId,
+    source_objects: &SelectedSourceObjects<'_>,
+    source_operations: &SelectedSourceOperations<'_>,
+    census: &filament_contract_model::CheckedSourceOperations<'_>,
+    budget: &mut NativeJoinBudget,
+    cancel: &Cancel,
+) -> Option<Vec<EntryValue>> {
+    use filament_contract_model::{CheckedOccurrenceRole, RequirementRecord};
+
+    let row = package.requirement_items().iter().find(|row| {
+        matches!(
+            row.record.as_ref(),
+            Some(RequirementRecord::OperationContract(record))
+                if !record.invariant && record.operation.as_ref() == Some(anchor)
+        ) && row.occurrence.role != CheckedOccurrenceRole::Claim
+    })?;
+    let item = OccurrenceKey::new(
+        graph.key(&row.claim).ok()?,
+        Origin::new(
+            Role::new(row.occurrence.role.as_wire()),
+            row.occurrence.ordinal,
+        ),
+    );
+    let values = fsl_package::admitted_entry_values(
+        package,
+        &item,
+        fsl_package::AdmittedEntryEvidence {
+            identities: None,
+            source_operations: Some(source_operations),
+            source_objects: Some(source_objects),
+            source_census: Some(census),
+        },
+        budget,
+        cancel,
+    )
+    .ok()?;
+    Some(
+        values
+            .values()
+            .iter()
+            .filter(|value| matches!(value.slot(), EntryValueSlot::Parameter { .. }))
+            .cloned()
+            .collect(),
+    )
 }
 
 #[implements("FSpec-FR-331-AC-95")]

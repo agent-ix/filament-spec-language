@@ -31,6 +31,7 @@ impl PackageAbstractionBindings {
                 objects,
                 populations,
                 frames,
+                ..
             } = &node.body
             else {
                 return Err(AbstractionBindingRefusal::MalformedNode(
