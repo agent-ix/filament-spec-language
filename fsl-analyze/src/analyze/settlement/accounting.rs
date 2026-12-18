@@ -21,7 +21,7 @@ pub(crate) fn finish(
     *record.accounting = capture(record, engine, previous, output_owner);
 }
 
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FSpec-FR-331-AC-99")]
 fn capture(
     record: &AnalyzeRecord,
     engine: &Engine,
@@ -78,7 +78,10 @@ fn capture(
             accounting.push_warning_once(warning, output_owner)?;
         }
     }
-    if engine.provider.is_none() && accounting.tool().is_none() {
+    // Linked providers own their tool evidence per result row. FSL's local
+    // no-call precondition check must not inherit the configured provider's
+    // tool identity when no provider result or execution exists.
+    if engine.provider.is_none() && engine.linked_results.is_none() && accounting.tool().is_none() {
         accounting.set_tool(engine.tool.clone())?;
     }
     accounting.validate_native()?;

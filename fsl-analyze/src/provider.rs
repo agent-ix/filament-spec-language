@@ -2441,6 +2441,7 @@ pub struct ProviderAnswer {
     plugin: Option<ProviderPluginInput>,
     linked: Option<Box<LinkedResult>>,
     disposition: Option<Box<LinkedDisposition>>,
+    no_call_precondition: bool,
     cross_check: Option<fsl_replay::CrossCheckRun>,
     accounting: fsl_replay::outcome::accounting::AccountingRecord<fsl_replay::RecordedWarning>,
 }
@@ -2461,6 +2462,7 @@ impl ProviderAnswer {
             plugin: None,
             linked: None,
             disposition: None,
+            no_call_precondition: false,
             cross_check: None,
             accounting: fsl_replay::outcome::accounting::AccountingRecord::new(
                 local_request_index,
@@ -5481,7 +5483,7 @@ fn dependency_declaration_locus(
     ))
 }
 
-#[implements("FR-621-AC-37")]
+#[implements("FR-621-AC-37", "FSpec-FR-331-AC-99")]
 fn linked_result_answers(
     stage: Result<JsonValue, ToolFailure>,
     request: &ProviderRequest<'_>,
@@ -5585,6 +5587,77 @@ fn linked_result_answers(
                 })
             };
             use fsl_replay::planner::EntryCause;
+            let no_call_precondition = result.is_none()
+                && disposition.is_some_and(|row| row.value["disposition"] == "supported")
+                && matches!(
+                    selections[position],
+                    ProviderSelection::Contract(Ok(contract), _)
+                        if !contract.claim.bound()
+                            && matches!(contract.claim.subject(),
+                                fsl_replay_base::contract_check::vocabulary::ContractSubject::Precondition { .. })
+                );
+            if no_call_precondition {
+                let Some(row) = disposition else { unreachable!("checked above") };
+                if row.value.as_object().is_none_or(|members| members.len() != 2) {
+                    return defect(
+                        format!("/dispositions/{}", row.offset),
+                        EntryCause::UnknownMember,
+                    );
+                }
+                let Some(accounting_row) = accounting.get(&position) else {
+                    return defect("/accounting".to_owned(), EntryCause::MissingMember);
+                };
+                let accounting_pointer = || format!("/accounting/{}", accounting_row.offset);
+                if accounting_row
+                    .value
+                    .get("trust_assumption")
+                    .is_some_and(|value| value.as_str() != Some("user_code_runs_as_written"))
+                {
+                    return defect(
+                        format!("{}/trust_assumption", accounting_pointer()),
+                        EntryCause::InvalidValue,
+                    );
+                }
+                let Ok(accounting_record) =
+                    AccountingRecord::read_provider(accounting_row.value.clone())
+                else {
+                    return defect(accounting_pointer(), EntryCause::InvalidValue);
+                };
+                if accounting_record
+                    .validate_identity(local, AccountingSettlement::Result)
+                    .is_err()
+                {
+                    return defect(
+                        format!("{}/settled_by", accounting_pointer()),
+                        EntryCause::InvalidValue,
+                    );
+                }
+                if accounting_record.trust_assumption().is_some()
+                    || accounting_record.failure_detail().is_some()
+                    || accounting_record.tool().is_some()
+                {
+                    let member = if accounting_record.trust_assumption().is_some() {
+                        "trust_assumption"
+                    } else if accounting_record.failure_detail().is_some() {
+                        "failure_detail"
+                    } else {
+                        "tool"
+                    };
+                    return defect(
+                        format!("{}/{member}", accounting_pointer()),
+                        if member == "trust_assumption" {
+                            EntryCause::UnknownMember
+                        } else {
+                            EntryCause::InvalidValue
+                        },
+                    );
+                }
+                let mut answer = ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
+                    .expect("provider request indices fit accounting")
+                    .with_accounting(accounting_record);
+                answer.no_call_precondition = true;
+                return answer;
+            }
             let disposition = match disposition {
                 Some(row) if row.value["disposition"] == "supported" => {
                     if row
@@ -5616,6 +5689,16 @@ fn linked_result_answers(
                 return defect("/accounting".to_owned(), EntryCause::MissingMember);
             };
             let accounting_pointer = || format!("/accounting/{}", accounting_row.offset);
+            if accounting_row
+                .value
+                .get("trust_assumption")
+                .is_some_and(|value| value.as_str() != Some("user_code_runs_as_written"))
+            {
+                return defect(
+                    format!("{}/trust_assumption", accounting_pointer()),
+                    EntryCause::InvalidValue,
+                );
+            }
             let Ok(accounting_record) =
                 AccountingRecord::read_provider(accounting_row.value.clone())
             else {
@@ -5630,12 +5713,114 @@ fn linked_result_answers(
                     EntryCause::InvalidValue,
                 );
             }
+            let selected_contract_allows_call = match selections[position] {
+                ProviderSelection::Contract(Ok(contract), _) => matches!(
+                    contract.claim.subject(),
+                    fsl_replay_base::contract_check::vocabulary::ContractSubject::Postcondition { .. }
+                        | fsl_replay_base::contract_check::vocabulary::ContractSubject::Invariant { .. }
+                ),
+                _ => false,
+            };
+            let failed_execution_has_observation = entry
+                .value
+                .get("counterexample")
+                .and_then(JsonValue::as_u64)
+                .and_then(|index| usize::try_from(index).ok())
+                .and_then(|index| counterexamples.get(index))
+                .and_then(|row| row.get("counterexample"))
+                .and_then(|document| document.get("executions"))
+                .and_then(JsonValue::as_array)
+                .is_some_and(|executions| {
+                    executions.iter().any(|execution| {
+                        execution.get("concrete").is_some_and(|value| !value.is_null())
+                    })
+                });
+            let native_call_attempted = (selected_contract_allows_call
+                && failed_execution_has_observation)
+                || accounting_record
+                    .failure_detail()
+                    .is_some_and(|detail| detail.records_native_attempt());
+            let result_cause = entry
+                .value
+                .get("cause")
+                .and_then(|cause| cause.get("type"))
+                .and_then(JsonValue::as_str);
+            let replay_failure = matches!(result_cause, Some("replay-refused" | "replay-parity"));
+            if replay_failure && accounting_record.failure_detail().is_none() {
+                return defect(
+                    format!("{}/failure_detail", accounting_pointer()),
+                    EntryCause::MissingMember,
+                );
+            }
+            if let Some(detail) = accounting_record.failure_detail() {
+                let proved_with_final_probe_refusal = entry
+                    .value
+                    .get("result")
+                    .and_then(JsonValue::as_str)
+                    == Some("proved")
+                    && matches!(
+                        detail,
+                        fsl_replay_base::outcome::accounting::LinkedFailureDetail::Stopped {
+                            phase
+                        } | fsl_replay_base::outcome::accounting::LinkedFailureDetail::Unavailable {
+                            phase
+                        } if phase == "final_probe"
+                    );
+                if proved_with_final_probe_refusal {
+                    return defect(
+                        format!("{}/failure_detail", accounting_pointer()),
+                        EntryCause::InvalidValue,
+                    );
+                }
+                let matching_cause = match detail {
+                    fsl_replay_base::outcome::accounting::LinkedFailureDetail::ReplayParity { .. } => result_cause == Some("replay-parity"),
+                    fsl_replay_base::outcome::accounting::LinkedFailureDetail::ReplayRefused { .. }
+                    | fsl_replay_base::outcome::accounting::LinkedFailureDetail::SourceCaptureRefused { .. }
+                    | fsl_replay_base::outcome::accounting::LinkedFailureDetail::DidNotReturn { .. }
+                    | fsl_replay_base::outcome::accounting::LinkedFailureDetail::Aborted { .. }
+                    | fsl_replay_base::outcome::accounting::LinkedFailureDetail::ExitedWithoutRecord { .. }
+                    | fsl_replay_base::outcome::accounting::LinkedFailureDetail::InvalidRecord { .. }
+                    | fsl_replay_base::outcome::accounting::LinkedFailureDetail::StaleRecord { .. }
+                    | fsl_replay_base::outcome::accounting::LinkedFailureDetail::Panicked { .. } => result_cause == Some("replay-refused"),
+                    _ => true,
+                };
+                if !matching_cause {
+                    return defect(
+                        format!("{}/failure_detail/type", accounting_pointer()),
+                        EntryCause::InvalidValue,
+                    );
+                }
+            }
+            if native_call_attempted && !selected_contract_allows_call {
+                return defect(
+                    format!("{}/trust_assumption", accounting_pointer()),
+                    EntryCause::InvalidValue,
+                );
+            }
+            if native_call_attempted && accounting_record.trust_assumption().is_none() {
+                return defect(
+                    format!("{}/trust_assumption", accounting_pointer()),
+                    EntryCause::MissingMember,
+                );
+            }
+            if accounting_record.trust_assumption().is_some()
+                && (!selected_contract_allows_call || !native_call_attempted)
+            {
+                return defect(
+                    format!("{}/trust_assumption", accounting_pointer()),
+                    EntryCause::UnknownMember,
+                );
+            }
             let tool_unavailable = entry.value["result"] == "unsupported"
                 && entry.value["diagnostic"]["code"] == "unsupported_projection"
                 && entry.value["diagnostic"]["cause"] == "tool-unavailable";
+            let prelaunch = accounting_record
+                .failure_detail()
+                .is_some_and(|detail| detail.is_prelaunch());
             if settlement == AccountingSettlement::Result
                 && accounting_record.tool().is_none()
                 && !tool_unavailable
+                && !prelaunch
             {
                 return defect(
                     format!("{}/tool", accounting_pointer()),
@@ -6045,6 +6230,7 @@ pub(crate) fn finish(
         }
     };
     let verdict = (answer.verdict, answer.induction);
+    let no_call_precondition = answer.no_call_precondition;
     let accounting = answer.accounting;
     let cross_check = answer.cross_check;
     if let Some(disposition) = answer.disposition {
@@ -6089,13 +6275,21 @@ pub(crate) fn finish(
             assignments,
         } = *linked;
         if let (Some(request), Some(counterexample)) = (contract, counterexample.as_ref()) {
-            let Ok(document) = serde_json::from_value(counterexample.clone()) else {
+            let Ok(document) = serde_json::from_value::<
+                fsl_replay_base::contract_check::vocabulary::ContractCounterexampleDocument,
+            >(counterexample.clone()) else {
                 return Ok(account_report(
                     ProviderReport::Failed(ToolFailure::MalformedBody),
                     accounting,
                 ));
             };
-            if request.claim.bound()
+            let selected_precondition = matches!(
+                request.claim.subject(),
+                fsl_replay_base::contract_check::vocabulary::ContractSubject::Precondition { .. }
+            ) && document.obligation
+                == fsl_replay_base::contract_check::vocabulary::ContractObligation::Definedness;
+            if selected_precondition
+                || request.claim.bound()
                 || fsl_engine_arms::contract_check::routes_to_implementation_contract(
                     &request.claim,
                     &document,
@@ -6114,12 +6308,10 @@ pub(crate) fn finish(
                 )?
                 .with_accounting(Ok(accounting)));
             }
-            if document.bound {
-                return Ok(account_report(
-                    ProviderReport::Failed(ToolFailure::MalformedBody),
-                    accounting,
-                ));
-            }
+            return Ok(account_report(
+                ProviderReport::Failed(ToolFailure::MalformedBody),
+                accounting,
+            ));
         }
         if let (Some(target), Some(assignments)) = (target.as_ref(), assignments.as_deref()) {
             let budget = engine
@@ -6178,6 +6370,23 @@ pub(crate) fn finish(
                 counterexample,
             )))
             .with_accounting(Ok(accounting)),
+        );
+    }
+    if no_call_precondition {
+        let Some(request) = contract else {
+            return Ok(EngineReport::Refused(Refusal::Failed(
+                InternalFault::new("linked-provider", "no-call-precondition-without-contract")
+                    .catalog_code(),
+            )));
+        };
+        return crate::analyze::check_linked_precondition(
+            index,
+            engine.id().clone(),
+            request,
+            universe_selectors,
+            work.prepared_replay.as_ref(),
+            cancel,
+            output,
         );
     }
     if let Some(plugin) = answer.plugin {

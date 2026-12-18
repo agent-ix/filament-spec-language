@@ -23,6 +23,7 @@ use fsl_replay::{
 };
 use fsl_route::BackendDescriptor;
 use fsl_semantics::check::capability_wire;
+use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
 use super::{BackendTool, EngineReport, HybridExchangeError, Refusal};
@@ -177,7 +178,11 @@ pub(super) fn compose(
     let mut context = HybridProcessPackageContext::new();
     context.support_feature(SUPPORTED_FEATURE);
     match packages {
-        ProcessPackages::Selected { claim, dependencies, budget } => HybridProcessRequest::compose_selected(
+        ProcessPackages::Selected {
+            claim,
+            dependencies,
+            budget,
+        } => HybridProcessRequest::compose_selected(
             call.package,
             &mut context,
             call.deadline_ms,
@@ -193,7 +198,10 @@ pub(super) fn compose(
                 let package = context.read_dependency_package(&dependency.package)?;
                 context.insert_dependency_package(dependency.identity.as_str(), package)?;
             }
-            let stage = HybridProcessStage { manifest: call.manifest.to_vec(), dependencies };
+            let stage = HybridProcessStage {
+                manifest: call.manifest.to_vec(),
+                dependencies,
+            };
             HybridProcessRequest::compose(call.package, &context, call.deadline_ms, &[item], &stage)
         }
     }
@@ -215,6 +223,7 @@ pub(super) fn malformed_request() -> EngineReport {
     reason = "failure directly settles the item with its existing EngineReport API rather than an intermediate error"
 )]
 #[ix_trace_rs::string_edge]
+#[implements("FSpec-FR-331-AC-99")]
 fn item_entry<'a>(
     outcome: &'a Value,
     backend: &BackendId,
@@ -238,6 +247,22 @@ fn item_entry<'a>(
         .all(|name| members[*name].is_array());
     if !stage {
         return Err(tool_failed(body));
+    }
+    if let Some((offset, _)) = members["accounting"]
+        .as_array()
+        .expect("accounting array checked")
+        .iter()
+        .enumerate()
+        .find(|(_, row)| {
+            row.get("request_index").and_then(Value::as_u64) == Some(0)
+                && row.get("trust_assumption").is_some()
+        })
+    {
+        return Err(invalid(
+            "invalid_result",
+            "unknown-member",
+            Some(&format!("/accounting/{offset}/trust_assumption")),
+        ));
     }
     let mut answering = None;
     for entry in members["results"].as_array().into_iter().flatten() {
@@ -346,6 +371,32 @@ fn invalid_at(code: &'static str, cause: &'static str, pointer: &str) -> EngineR
 
 /// The FSpec FR-331 `BackendDescriptor` of a registered backend: the
 /// snapshot member FSL writes for it in a process request.
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[trace("FSpec-FR-331-AC-99")]
+    #[test]
+    fn process_origin_rejects_linked_replay_trust_at_accounting_pointer() {
+        let outcome = json!({
+            "contract_version": CONTRACT_VERSION,
+            "capability_vocabulary": CAPABILITY_VOCABULARY,
+            "dispositions": [], "artifacts": [],
+            "results": [{"request_index":0,"backend":"kani","kind":"temporal-satisfaction","result":"inconclusive","cause":{"type":"replay-refused"}}],
+            "counterexamples": [],
+            "accounting": [{"request_index":0,"settled_by":"result","trust_assumption":"user_code_runs_as_written"}]
+        });
+        let refusal = item_entry(&outcome, &BackendId::new("kani"))
+            .expect_err("process origin cannot assert linked replay trust");
+        let EngineReport::Refused(Refusal::FailedWithDetail(code, detail)) = refusal else {
+            panic!("process trust rejection must retain its exact diagnostic");
+        };
+        assert_eq!(code, CatalogCode::new("invalid_result", "unknown-member"));
+        assert_eq!(detail["pointer"], "/accounting/0/trust_assumption");
+    }
+}
+
 pub(super) fn descriptor_wire(descriptor: &BackendDescriptor, tool: &BackendTool) -> Value {
     let mut advertises: Vec<(&str, &str)> = descriptor
         .advertises()

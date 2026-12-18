@@ -1110,7 +1110,7 @@ dependencies = [
 [[package]]
 name = "filament-specification-qualification"
 version = "0.1.2"
-source = "git+https://github.com/agent-ix/filament-specification?rev=5e7d59707416a5884577856c209088df4d62a291#5e7d59707416a5884577856c209088df4d62a291"
+source = "git+https://github.com/agent-ix/filament-specification?rev=c74f52f459b6537197c6451f58d641e2e45e4f1c#c74f52f459b6537197c6451f58d641e2e45e4f1c"
 dependencies = [
  "ix-trace-rs",
  "serde_json",
@@ -2295,6 +2295,7 @@ dependencies = [
  "filament-eval",
  "filament-exact",
  "filament-semantic-value",
+ "filament-specification-qualification",
  "fsl-cst",
  "fsl-engine-arms",
  "fsl-engine-protocol",

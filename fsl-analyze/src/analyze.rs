@@ -63,6 +63,7 @@ mod task_product_item;
 pub use task_product_item::TaskProductReport;
 mod operation_contract_item;
 pub(crate) mod package_input;
+pub(crate) use operation_contract_item::check_linked_precondition;
 pub(crate) use operation_contract_item::prepare_replay_request as prepare_contract_replay_request;
 pub(crate) use operation_contract_item::read_item as read_contract_item;
 pub(crate) mod simulation_item;

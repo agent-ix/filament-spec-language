@@ -175,6 +175,85 @@ struct FullKaniStage {
     range: KaniRange,
 }
 
+#[derive(Debug)]
+struct LinkedResultSequenceStage {
+    results: Vec<Value>,
+    accounting: Vec<Value>,
+}
+
+#[derive(Debug)]
+struct LinkedResultDocumentStage(Value);
+
+#[derive(Debug)]
+struct SupportedWithoutResultStage;
+
+impl fsl_analyze::analyze::LinkedResultProvider for SupportedWithoutResultStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        let rows = request
+            .items()
+            .iter()
+            .map(|item| item.index().get())
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":rows.iter().map(|index| json!({"request_index":index,"disposition":"supported"})).collect::<Vec<_>>(),
+            "artifacts":[], "results":[], "counterexamples":[],
+            "accounting":rows.iter().map(|index| json!({"request_index":index,"settled_by":"result"})).collect::<Vec<_>>()
+        }))
+    }
+}
+
+impl fsl_analyze::analyze::LinkedResultProvider for LinkedResultSequenceStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        let row_at = |rows: &[Value], index: usize| {
+            let mut row = rows[index].clone();
+            row["request_index"] = json!(index);
+            row
+        };
+        let results = request
+            .items()
+            .iter()
+            .map(|item| row_at(&self.results, item.index().get() as usize))
+            .collect::<Vec<_>>();
+        let accounting = request
+            .items()
+            .iter()
+            .map(|item| row_at(&self.accounting, item.index().get() as usize))
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":request.items().iter().map(|item| json!({
+                "request_index":item.index().get(), "disposition":"supported"
+            })).collect::<Vec<_>>(),
+            "artifacts":[], "results":results, "counterexamples":[],
+            "accounting":accounting
+        }))
+    }
+}
+
+impl fsl_analyze::analyze::LinkedResultProvider for LinkedResultDocumentStage {
+    fn settle(
+        &self,
+        _request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        Ok(self.0.clone())
+    }
+}
+
 impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
     fn settle(
         &self,
@@ -274,11 +353,16 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullKaniStage {
 #[derive(Debug)]
 enum FullVerusStage {
     Proved,
+    ProvedFinalProbeStopped,
+    ProvedFinalProbeUnavailable,
+    ProvedSelectionProbeStopped,
+    ProvedSelectionProbeUnavailable,
     SourceContract {
         wrong_role: bool,
         wrong_premises: bool,
     },
     Unproved,
+    EvaluationStopped(Value),
     GenericBasis,
     RequiresBound,
     InvalidRequest,
@@ -305,6 +389,13 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullVerusStage {
                         "request_index": item.index().get(), "backend": "verus",
                         "kind":"operation-contract", "result":"inconclusive",
                         "cause":{"type":"verus-obligation-unproved"}
+                    });
+                }
+                if let Self::EvaluationStopped(cause) = self {
+                    return json!({
+                        "request_index": item.index().get(), "backend": "verus",
+                        "kind":"operation-contract", "result":"inconclusive",
+                        "cause": cause
                     });
                 }
                 if matches!(self, Self::GenericBasis) {
@@ -438,8 +529,27 @@ impl fsl_analyze::analyze::LinkedResultProvider for FullVerusStage {
                 if matches!(self, Self::ToolUnavailable) {
                     return json!({"request_index":item.index().get(), "settled_by":"result"});
                 }
-                json!({"request_index":item.index().get(), "settled_by":"result",
-                    "tool":{"name":request.backend().as_str(), "version":"0.2026.12.17"}})
+                let mut row = json!({"request_index":item.index().get(), "settled_by":"result",
+                    "tool":{"name":request.backend().as_str(), "version":"0.2026.12.17"}});
+                match self {
+                    Self::ProvedFinalProbeStopped => {
+                        row["failure_detail"] = json!({"type":"stopped", "phase":"final_probe"});
+                    }
+                    Self::ProvedFinalProbeUnavailable => {
+                        row["failure_detail"] =
+                            json!({"type":"unavailable", "phase":"final_probe"});
+                    }
+                    Self::ProvedSelectionProbeStopped => {
+                        row["failure_detail"] =
+                            json!({"type":"stopped", "phase":"selection_probe"});
+                    }
+                    Self::ProvedSelectionProbeUnavailable => {
+                        row["failure_detail"] =
+                            json!({"type":"unavailable", "phase":"selection_probe"});
+                    }
+                    _ => {}
+                }
+                row
             })
             .collect::<Vec<_>>();
         Ok(json!({
@@ -1165,10 +1275,15 @@ impl fsl_analyze::analyze::LinkedResultProvider for RefutedKaniStage {
 }
 
 #[test]
-#[trace("FSpec-FR-331-AC-95")]
+#[trace("FSpec-FR-331-AC-95", "FSpec-FR-331-AC-99")]
 fn prove_linked_kani_complete_entries_survive_source_and_package() {
     let (case, _) = prepare_source_case();
-    case.write("workflow.fsl", kani_scope_source().as_bytes());
+    let source = format!(
+        "{}post AppendOne using values on Queue::Counter::inc {{ self.value - pre(self.value) = 1 }}\n\
+         post AppendNonnegative using values on Queue::Counter::inc {{ self.value >= pre(self.value) }}\n",
+        kani_scope_source()
+    );
+    case.write("workflow.fsl", source.as_bytes());
     let compile = json!({"format":"native-compile/1","request":{
         "models":[model_selection()], "program":{"source":source_selection()},
         "output":{"package":"package.json"},
@@ -1212,6 +1327,75 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
         assert_eq!(item["record"]["scope"][0]["upper"], "3");
         assert_eq!(item["record"]["scope"].as_array().unwrap().len(), 1);
         assert_eq!(item["accounting"]["tool"]["version"], "0.67.0");
+
+        let vectors: Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/vectors.json")
+                .expect("the pinned FSpec publishes BP-98 vectors"),
+        )
+        .expect("provider vectors are JSON");
+        let bp98 = vectors["kani_member_settlement"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["id"] == "vacuous-first-later-evaluation-stop")
+            .expect("BP-98 sequence vector");
+        assert_eq!(bp98["members"][0]["outcome"], "vacuous");
+        assert_eq!(bp98["members"][1]["outcome"], "evaluation-stopped");
+        let positive = |name: &str| {
+            vectors["positive"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|vector| vector["name"] == name)
+                .unwrap_or_else(|| panic!("missing linked vector {name}"))["document"]
+                .clone()
+        };
+        let vacuous = positive("linked-kani-vacuous-member");
+        let stopped = positive("linked-kani-evaluation-accounting-stop");
+        let mut sequence_request = request.clone();
+        let operation = |claim: &str| {
+            json!({
+                "claim":claim, "kind":"operation-contract", "backend":"kani",
+                "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
+            })
+        };
+        sequence_request["request"]["items"] =
+            json!([operation("AppendOne"), operation("AppendNonnegative")]);
+        let sequence_path = case.json(&format!("linked-kani-{route}-bp98.json"), &sequence_request);
+        let mut vacuous_accounting = vacuous["accounting"][0].clone();
+        vacuous_accounting
+            .as_object_mut()
+            .unwrap()
+            .remove("failure_detail");
+        let stage = LinkedResultSequenceStage {
+            results: vec![vacuous["results"][0].clone(), stopped["results"][0].clone()],
+            accounting: vec![vacuous_accounting, stopped["accounting"][0].clone()],
+        };
+        let sequence = command::prove_with_providers_and_limits(
+            &sequence_path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![linked_kani_backend_with(Box::new(stage))],
+            &ProviderOptions {
+                engine_set: fsl_analyze::provider::EngineSet::Empty,
+                ..ProviderOptions::default()
+            },
+            &Cancel::new(),
+        )
+        .unwrap_or_else(|error| panic!("{route} BP-98 linked settlement: {error:?}"));
+        let [first, second] = sequence.outcome.items() else {
+            panic!("BP-98 settles both operation-contract members in request order");
+        };
+        assert_eq!(
+            first["record"]["cause"]["kind"], "kani-vacuous-proof",
+            "BP-98 first item: {first}"
+        );
+        assert_eq!(second["record"]["cause"]["kind"], "evaluation-stopped");
+        assert_eq!(
+            second["record"]["cause"]["stop"],
+            stopped["results"][0]["cause"]["stop"]
+        );
 
         for range in [
             KaniRange::WrongLocus,
@@ -1331,10 +1515,234 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
 }
 
 #[test]
+#[trace("FSpec-FR-331-AC-99", "FSpec-FR-485-AC-13")]
+fn linked_unbound_precondition_checks_without_a_provider_result() {
+    let (case, _) = prepare_source_case();
+    case.write(
+        "workflow.fsl",
+        format!(
+            "{SOURCE}pre EntrySafe using values on Queue::Counter::inc {{ self.value >= 0 }}\n"
+        )
+        .as_bytes(),
+    );
+    let mut request = prove_request(false);
+    request["request"]["items"] = json!([{
+        "claim":"EntrySafe", "kind":"operation-contract", "backend":"kani",
+        "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
+    }]);
+    case.write(
+        "proof-crate/Cargo.toml",
+        b"[package]\nname=\"proof-crate\"\n",
+    );
+    case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+    case.write("bin/cargo-kani", b"tool\n");
+    let path = case.json("prove-no-result-precondition.json", &request);
+    let result = command::prove_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![linked_kani_backend_with(Box::new(
+            SupportedWithoutResultStage,
+        ))],
+        &ProviderOptions {
+            engine_set: fsl_analyze::provider::EngineSet::Empty,
+            ..ProviderOptions::default()
+        },
+        &Cancel::new(),
+    )
+    .expect("FSL checks an unbound precondition without a provider result row");
+    let item = &result.outcome.items()[0];
+    assert_eq!(item["result"], "proved", "{item}");
+    assert_eq!(item["accounting"]["settled_by"], "result");
+    assert!(item["accounting"].get("tool").is_none(), "{item}");
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-99")]
+fn linked_replay_accounting_vectors_retain_attempt_and_trust_rules() {
+    let vectors: Value = serde_json::from_slice(
+        filament_specification::published_file("proposals/backend-provider-v1/vectors.json")
+            .expect("the pinned FSpec publishes linked accounting vectors"),
+    )
+    .expect("provider vectors are JSON");
+    let positive = |name: &str| {
+        vectors["positive"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["name"] == name)
+            .unwrap_or_else(|| panic!("missing linked accounting vector {name}"))["document"]
+            .clone()
+    };
+    let refusal_vector = |id: &str| {
+        let refusal = vectors["reader_refusals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["id"] == id)
+            .unwrap_or_else(|| panic!("missing linked accounting refusal {id}"));
+        let mut document = positive(refusal["base"].as_str().unwrap());
+        for mutation in refusal["mutation"].as_array().unwrap() {
+            match mutation["op"].as_str().unwrap() {
+                "remove" => {
+                    let path = mutation["path"].as_str().unwrap();
+                    let parts = path.trim_start_matches('/').split('/').collect::<Vec<_>>();
+                    let mut cursor = &mut document;
+                    for part in &parts[..parts.len() - 1] {
+                        cursor = if let Ok(index) = part.parse::<usize>() {
+                            &mut cursor[index]
+                        } else {
+                            &mut cursor[*part]
+                        };
+                    }
+                    let part = parts.last().unwrap();
+                    if let Ok(index) = part.parse::<usize>() {
+                        cursor.as_array_mut().unwrap().remove(index);
+                    } else {
+                        cursor.as_object_mut().unwrap().remove(*part);
+                    }
+                }
+                "add" => {
+                    let path = mutation["path"].as_str().unwrap();
+                    let (parent_path, member) = path.rsplit_once('/').unwrap();
+                    let mut parent_value = &mut document;
+                    for part in parent_path.trim_start_matches('/').split('/') {
+                        parent_value = if let Ok(index) = part.parse::<usize>() {
+                            &mut parent_value[index]
+                        } else {
+                            &mut parent_value[part]
+                        };
+                    }
+                    if let Ok(index) = member.parse::<usize>() {
+                        parent_value
+                            .as_array_mut()
+                            .unwrap()
+                            .insert(index, mutation["value"].clone());
+                    } else {
+                        parent_value[member] = mutation["value"].clone();
+                    }
+                }
+                operation => panic!("unsupported authored mutation {operation}"),
+            }
+        }
+        (document, refusal["expected"].clone())
+    };
+    let run = |claim: &str, source: &str, document: Value| {
+        let (case, _) = prepare_source_case();
+        case.write("workflow.fsl", format!("{SOURCE}{source}\n").as_bytes());
+        case.write(
+            "proof-crate/Cargo.toml",
+            b"[package]\nname=\"proof-crate\"\n",
+        );
+        case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+        case.write("bin/cargo-kani", b"tool\n");
+        let mut request = prove_request(false);
+        request["request"]["items"] = json!([{
+            "claim":claim, "kind":"operation-contract", "backend":"kani",
+            "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
+        }]);
+        let path = case.json("linked-accounting-vector.json", &request);
+        command::prove_with_providers_and_limits(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![linked_kani_backend_with(Box::new(
+                LinkedResultDocumentStage(document),
+            ))],
+            &ProviderOptions {
+                engine_set: fsl_analyze::provider::EngineSet::Empty,
+                ..ProviderOptions::default()
+            },
+            &Cancel::new(),
+        )
+        .expect("the FSL linked-result reader settles the vector")
+    };
+    let post =
+        "post AppendOne using values on Queue::Counter::inc { self.value - pre(self.value) = 1 }";
+    let pre = "pre EntrySafe using values on Queue::Counter::inc { self.value >= 0 }";
+
+    for name in [
+        "linked-kani-replay-source-capture-refused",
+        "linked-kani-replay-exited-without-record",
+    ] {
+        let document = positive(name);
+        let result = run("AppendOne", post, document.clone());
+        let item = &result.outcome.items()[0];
+        assert_eq!(item["result"], "inconclusive", "{name}: {item}");
+        assert_eq!(
+            item["accounting"]["failure_detail"], document["accounting"][0]["failure_detail"],
+            "{name}: {item}"
+        );
+        assert_eq!(
+            item["accounting"].get("trust_assumption"),
+            document["accounting"][0].get("trust_assumption"),
+            "{name}: {item}"
+        );
+    }
+
+    for (id, claim, source) in [
+        (
+            "FR331-R24-refutation-without-attempted-call-trust",
+            "AppendOne",
+            post,
+        ),
+        ("FR331-R25-trust-on-proof", "EntrySafe", pre),
+        ("FR331-R26-trust-on-no-call-witness", "EntrySafe", pre),
+    ] {
+        let (document, expected) = refusal_vector(id);
+        let result = run(claim, source, document);
+        let pointer = expected["pointer"].as_str().unwrap();
+        let code = expected["code"].as_str().unwrap();
+        let cause = expected["cause"].as_str().unwrap();
+        assert!(
+            result.outcome.diagnostics().iter().any(|diagnostic| {
+                diagnostic["code"] == code
+                    && diagnostic["cause"] == cause
+                    && diagnostic.to_string().contains(pointer)
+            }),
+            "{id}: {:?}",
+            result.outcome.diagnostics()
+        );
+    }
+
+    let mut malformed_occurrence = positive("linked-kani-observed-replay-parity");
+    malformed_occurrence["accounting"][0]["failure_detail"]["where"]["locus"]["occurrence"]
+        ["role"] = json!("not-a-checked-occurrence-role");
+    let result = run("AppendOne", post, malformed_occurrence);
+    assert!(
+        result.outcome.diagnostics().iter().any(|diagnostic| {
+            diagnostic["code"] == "invalid_result"
+                && diagnostic["cause"] == "invalid-value"
+                && diagnostic.to_string().contains("/accounting/0")
+        }),
+        "malformed occurrence role: {:?}",
+        result.outcome.diagnostics()
+    );
+
+    let mut malformed = positive("linked-kani-replay-exited-without-record");
+    malformed["accounting"][0]["trust_assumption"] = json!("unrecognized-runner-trust");
+    let result = run("AppendOne", post, malformed);
+    assert!(
+        result.outcome.diagnostics().iter().any(|diagnostic| {
+            diagnostic["code"] == "invalid_result"
+                && diagnostic["cause"] == "invalid-value"
+                && diagnostic
+                    .to_string()
+                    .contains("/accounting/0/trust_assumption")
+        }),
+        "malformed trust: {:?}",
+        result.outcome.diagnostics()
+    );
+}
+
+#[test]
 #[trace(
     "FSpec-FR-331-AC-2",
     "FSpec-FR-331-AC-91",
     "FSpec-FR-331-AC-92",
+    "FSpec-FR-331-AC-99",
     "FR-621-AC-37"
 )]
 fn prove_linked_verus_complete_entries_survive_source_and_package() {
@@ -1405,6 +1813,76 @@ fn prove_linked_verus_complete_entries_survive_source_and_package() {
         assert_eq!(item["record"]["certification"], "uncertified");
         assert_eq!(item["record"]["scope"], json!([]));
         assert_eq!(item["accounting"]["tool"]["version"], "0.2026.12.17");
+        for stage in [
+            FullVerusStage::ProvedSelectionProbeStopped,
+            FullVerusStage::ProvedSelectionProbeUnavailable,
+        ] {
+            let selection_probe = prove(&path, stage)
+                .unwrap_or_else(|error| panic!("{route} selection-probe result: {error:?}"));
+            assert_eq!(
+                selection_probe.outcome.items()[0]["result"],
+                "proved",
+                "{route}: {:?}",
+                selection_probe.outcome.items()[0]
+            );
+        }
+        for (stage, kind) in [
+            (FullVerusStage::ProvedFinalProbeStopped, "stopped"),
+            (FullVerusStage::ProvedFinalProbeUnavailable, "unavailable"),
+        ] {
+            let invalid = prove(&path, stage)
+                .unwrap_or_else(|error| panic!("{route} final-probe {kind}: {error:?}"));
+            assert_eq!(
+                invalid.outcome.items()[0]["result"],
+                "failed",
+                "{route} final-probe {kind}: {:?}",
+                invalid.outcome.items()[0]
+            );
+            assert!(
+                invalid.outcome.diagnostics().iter().any(|diagnostic| {
+                    diagnostic["code"] == "invalid_result"
+                        && diagnostic
+                            .to_string()
+                            .contains("/accounting/0/failure_detail")
+                }),
+                "{route} final-probe {kind}: {:?}",
+                invalid.outcome.diagnostics()
+            );
+        }
+        let vectors: Value = serde_json::from_slice(
+            filament_specification::published_file("proposals/backend-provider-v1/vectors.json")
+                .expect("the pinned FSpec publishes the linked evaluation-stop vectors"),
+        )
+        .expect("provider vectors are JSON");
+        let stop_vector = vectors["positive"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["name"] == "linked-kani-evaluation-accounting-stop")
+            .expect("linked operation-contract evaluation-stop vector");
+        let supplied_cause = stop_vector["document"]["results"][0]["cause"].clone();
+        let stopped = prove(
+            &path,
+            FullVerusStage::EvaluationStopped(supplied_cause.clone()),
+        )
+        .unwrap_or_else(|error| panic!("{route} evaluation-stopped Verus result: {error:?}"));
+        let stopped_item = &stopped.outcome.as_json()["items"][0];
+        assert_eq!(
+            stopped_item["result"], "inconclusive",
+            "{route}: {stopped_item}"
+        );
+        assert_eq!(
+            stopped_item["record"]["cause"]["kind"],
+            "evaluation-stopped"
+        );
+        assert_eq!(
+            stopped_item["record"]["cause"]["where"],
+            supplied_cause["where"]
+        );
+        assert_eq!(
+            stopped_item["record"]["cause"]["stop"],
+            supplied_cause["stop"]
+        );
         request["request"]["require_certified"] = json!(true);
         let guarded_path = case.json(&format!("linked-verus-{route}-guarded.json"), &request);
         let guarded = prove(&guarded_path, FullVerusStage::Proved).unwrap();
