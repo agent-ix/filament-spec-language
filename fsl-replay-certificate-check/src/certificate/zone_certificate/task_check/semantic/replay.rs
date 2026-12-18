@@ -546,16 +546,24 @@ impl<R: ReplayResources> Replay<'_, '_, '_, '_, R> {
             }));
         }
         if !frame.miss {
+            let mut first = None;
             for (index, job) in frame.live.iter().enumerate() {
                 self.charge(1)?;
                 if self.cmp(&frame.elapsed, &job.deadline)?.is_ge()
                     && self.cmp(&job.service, &job.demand)?.is_lt()
                 {
-                    return Ok(Some(Scheduled {
+                    let scheduled = Scheduled {
                         index,
                         action: TaskTransitionAction::DeadlineMiss,
-                    }));
+                    };
+                    let order = (self.task(job.task_index)?.name().as_bytes(), job.occurrence);
+                    if first.as_ref().is_none_or(|(held, _)| order < *held) {
+                        first = Some((order, scheduled));
+                    }
                 }
+            }
+            if let Some((_, scheduled)) = first {
+                return Ok(Some(scheduled));
             }
         }
         if let Some(index) = frame.processor {

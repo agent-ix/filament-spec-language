@@ -42,7 +42,7 @@
 use std::collections::VecDeque;
 
 use filament_checked::model::temporal::{Activation, CheckedTemporalClause, TemporalProfile};
-use filament_exact::{Charge, ChargePoint, Meter};
+use filament_exact::{Cancel, CancelCause, Charge, ChargePoint, LimitKind, Meter};
 use filament_semantic_value::fairness::FairnessConstraint;
 use filament_walk::drop_children;
 use fsl_foundation::walk::{debug_tree, fold, DebugField, DebugNode, Entered, Fold, Kids};
@@ -302,6 +302,17 @@ enum Reading {
 /// Why a position could not be read; the stream is unchanged.
 #[derive(Debug)]
 pub enum StreamStop {
+    /// The caller cancelled while the next position was pending.
+    Cancelled {
+        /// The original caller cancellation.
+        cause: CancelCause,
+        /// The stream cursor awaiting publication.
+        pending: TemporalPosition,
+        /// The last position published by the stream, if any.
+        last_paid: Option<TemporalPosition>,
+        /// All work granted before cancellation, including pending work.
+        consumed_work: u64,
+    },
     /// An authored population bound denied advancing the stream.
     PopulationRefused {
         /// The position that did not enter the stream.
@@ -513,14 +524,42 @@ impl ClauseStream {
         at: TemporalPosition,
         meter: &mut Meter,
     ) -> Result<(), StreamStop> {
+        let poll = |meter: &Meter| {
+            let cancel = meter.cancel()?;
+            cancel.poll().then(|| cancel.tripped()).flatten()
+        };
+        let cancelled = |cause, meter: &Meter| StreamStop::Cancelled {
+            cause,
+            pending: TemporalPosition::new(self.len),
+            last_paid: self.len.checked_sub(1).map(TemporalPosition::new),
+            consumed_work: meter.consumed(LimitKind::WorkUnits),
+        };
+        if let Some(cause) = poll(meter) {
+            return Err(cancelled(cause, meter));
+        }
         let mut next = self.clone();
-        match next.advance(clause, source, at, meter) {
+        let result = next.advance(clause, source, at, meter);
+        let cause = match &result {
+            Ok(()) => poll(meter),
+            Err(Stop::Incomplete(_)) => meter.cancel().and_then(Cancel::tripped),
+            Err(_) => None,
+        };
+        if let Some(cause) = cause {
+            return Err(cancelled(cause, meter));
+        }
+        self.commit_position(next, result)
+    }
+
+    fn commit_position(&mut self, next: Self, result: Result<(), Stop>) -> Result<(), StreamStop> {
+        match result {
             Ok(()) => {
                 *self = next;
                 Ok(())
             }
             Err(Stop::NativeConstruction(outcome)) => Err(StreamStop::NativeConstruction(outcome)),
-            Err(Stop::PopulationRefused(at, refusal)) => Err(StreamStop::PopulationRefused { at, refusal }),
+            Err(Stop::PopulationRefused(at, refusal)) => {
+                Err(StreamStop::PopulationRefused { at, refusal })
+            }
             Err(Stop::Incomplete(incomplete)) => Err(StreamStop::Incomplete(incomplete)),
             Err(Stop::FamilyIncomplete(cause)) => {
                 self.ended = Some(Ended::FamilyIncomplete(std::sync::Arc::from(cause)));
@@ -535,7 +574,9 @@ impl ClauseStream {
                     Stop::NativeConstruction(outcome) => {
                         return Err(StreamStop::NativeConstruction(outcome))
                     }
-                    Stop::PopulationRefused(at, refusal) => return Err(StreamStop::PopulationRefused { at, refusal }),
+                    Stop::PopulationRefused(at, refusal) => {
+                        return Err(StreamStop::PopulationRefused { at, refusal })
+                    }
                     Stop::WindowLimit(limit) => Ended::WindowLimit(limit),
                     Stop::Window(refusal) => Ended::Window(refusal),
                     Stop::Encoding(error) => Ended::Encoding(error),
@@ -572,10 +613,14 @@ impl ClauseStream {
                 captured: clause.capture_site(),
                 deferred: &[],
             };
-            reader.read(source, at, TemporalPosition::new(index), meter).map_err(|stop| match stop {
-                Stop::PopulationRefused(_, refusal) => Stop::PopulationRefused(TemporalPosition::new(index), refusal),
-                stop => stop,
-            })?
+            reader
+                .read(source, at, TemporalPosition::new(index), meter)
+                .map_err(|stop| match stop {
+                    Stop::PopulationRefused(_, refusal) => {
+                        Stop::PopulationRefused(TemporalPosition::new(index), refusal)
+                    }
+                    stop => stop,
+                })?
         } else {
             super::engine::PositionLetter::default()
         };

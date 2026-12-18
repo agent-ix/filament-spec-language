@@ -975,7 +975,7 @@ fn an_en6_only_registry_keeps_unnamed_schedule_requests_bounded() {
 /// the search; the item settles `incomplete` with `limit-reached` for
 /// `max_task_product_work` and FR-331 `task_search` evidence that holds the
 /// missed deadline, and never refutes.
-#[trace("TC-704", "FR-249-AC-12")]
+#[trace("TC-704", "FR-249-AC-12", "FR-239-AC-6")]
 #[test]
 fn a_work_limit_stop_settles_incomplete_with_task_search_evidence() {
     let at = |work: u64| {
@@ -1256,7 +1256,7 @@ fn a_dual_wcet_mode_switch_set_settles_certificate_unchecked() {
 /// FR-418: the fixed-work single task that the dual-WCET set above shares its
 /// shape with proves through an accepted certificate, and the item carries
 /// FR-621's `certificate` members with the `task_product` part beside them.
-#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20")]
+#[trace("FSpec-TC-371", "FSpec-FR-418-AC-20", "FR-239-AC-6")]
 #[test]
 #[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
 fn a_fixed_work_single_task_set_proves_at_the_default_check_work() {

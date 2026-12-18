@@ -230,14 +230,8 @@ impl Outcome {
 
 fn incomplete_of(stop: EvidenceStop) -> EvidenceIncomplete {
     match stop {
+        EvidenceStop::Cancelled(stop) => EvidenceIncomplete::Cancelled(stop),
         EvidenceStop::Limit(reached) => EvidenceIncomplete::Limit(reached),
-        EvidenceStop::Meter {
-            incomplete,
-            instance,
-        } => EvidenceIncomplete::Meter {
-            incomplete,
-            instance,
-        },
     }
 }
 
@@ -1070,6 +1064,20 @@ fn halted(limit: &LimitReached) -> Incomplete {
     }
 }
 
+/// Interrupt the window walk while retaining the original, typed route stop.
+fn halt_for(stop: &EvidenceStop) -> Incomplete {
+    match stop {
+        EvidenceStop::Limit(limit) => halted(limit),
+        EvidenceStop::Cancelled(stop) => Incomplete {
+            limit_kind: LimitKind::WorkUnits,
+            limit: stop.consumed_work,
+            consumed: stop.consumed_work,
+            next_charge: filament_exact::Integer::from(0_u64),
+            charge_point: ChargePoint::TemporalVisit,
+        },
+    }
+}
+
 /// Charges the evaluator's units on the call's counters and evaluator meter.
 struct UnitCharger<'c, 'm> {
     call: &'c mut CallMeter<'m>,
@@ -1089,10 +1097,7 @@ impl WindowCharge for UnitCharger<'_, '_> {
         match self.call.visit(visit) {
             Ok(()) => Ok(()),
             Err(stop) => {
-                let incomplete = match &stop {
-                    EvidenceStop::Limit(limit) => halted(limit),
-                    EvidenceStop::Meter { incomplete, .. } => incomplete.clone(),
-                };
+                let incomplete = halt_for(&stop);
                 self.stop = Some(stop);
                 Err(incomplete)
             }
@@ -1103,10 +1108,7 @@ impl WindowCharge for UnitCharger<'_, '_> {
         match self.call.visit_with_meter(Visit::Lookup, meter) {
             Ok(()) => Ok(()),
             Err(stop) => {
-                let incomplete = match &stop {
-                    EvidenceStop::Limit(limit) => halted(limit),
-                    EvidenceStop::Meter { incomplete, .. } => incomplete.clone(),
-                };
+                let incomplete = halt_for(&stop);
                 self.stop = Some(stop);
                 Err(incomplete)
             }
@@ -1775,9 +1777,6 @@ fn run_instance(
         anchor_tick,
         owner,
     } = prepared;
-    if let Some(trigger) = &request.trigger {
-        call.assess(trigger.as_bytes());
-    }
     let (bytes, longest) = request_bytes(request);
     if let Err(limit) = call.charge(&[
         (EvidenceCounter::RequestBytes, bytes),
@@ -1797,6 +1796,9 @@ fn run_instance(
             return Ok(Outcome::stopped(EvidenceIncomplete::Limit(limit)));
         }
         Err(ClauseStop::Unreadable(_)) => return Err(fault("clause-reach-is-finite")),
+    }
+    if let Some(trigger) = &request.trigger {
+        call.assess(trigger.as_bytes());
     }
     let Some(lineage) = facts.lineage else {
         return Ok(Outcome::stopped(EvidenceIncomplete::Limit(LimitReached {
@@ -1894,13 +1896,13 @@ fn run_instance(
     if outcome.incomplete.is_none() {
         outcome.ledger = Some(activation.ledger);
         let (bytes, longest) = result_bytes(&outcome, facts);
-        let charged = call.charge(&[
+        let charged = call.settle(&[
             (EvidenceCounter::Support, outcome.support.len() as u64),
             (EvidenceCounter::ResultBytes, bytes),
             (EvidenceCounter::MemberBytes, longest),
         ]);
-        if let Err(limit) = charged {
-            outcome = Outcome::stopped(EvidenceIncomplete::Limit(limit));
+        if let Err(stop) = charged {
+            outcome = Outcome::stopped(incomplete_of(stop));
         }
     }
     Ok(outcome)
@@ -1992,16 +1994,18 @@ fn evaluate(
         insufficient: Vec::new(),
     };
     let mut scratch = Meter::new(*call.meter().limits());
-    let mut charger = UnitCharger { call, stop: None };
-    let evaluation = evaluate_finite_window_at(
-        clause_facts,
-        trace,
-        activation_position,
-        &mut letters,
-        &mut charger,
-        &mut scratch,
-    );
-    let stop = charger.stop.take();
+    let (evaluation, stop) = {
+        let mut charger = UnitCharger { call, stop: None };
+        let evaluation = evaluate_finite_window_at(
+            clause_facts,
+            trace,
+            activation_position,
+            &mut letters,
+            &mut charger,
+            &mut scratch,
+        );
+        (evaluation, charger.stop)
+    };
     let evaluation = match evaluation {
         Ok(evaluation) => evaluation,
         Err(refused) => {
@@ -2171,7 +2175,7 @@ fn evaluate(
             request
                 .positions
                 .get(index)
-                .map(|position| (index, position.observation.clone()))
+                .map(|position| (index, &position.observation))
         }) else {
             continue;
         };
@@ -2191,9 +2195,12 @@ fn evaluate(
         {
             continue;
         }
+        if let Err(stop) = call.retain_support(outcome.support.len()) {
+            return Ok(Outcome::stopped(incomplete_of(stop)));
+        }
         outcome.support.push(SupportRef {
             position,
-            observation,
+            observation: observation.clone(),
             atom,
         });
     }
@@ -2419,8 +2426,8 @@ mod tests {
         use super::super::activation::{ActivationDisposition, ExecutionDisposition};
         use super::super::trigger::{TriggerEvidence, TriggerRecord, TriggerScope};
         use super::{empty_scope_outcome, instance_is_active, state_disposition};
-        use fsl_foundation::progress::ProgressClosure;
         use filament_observation::authority::activation::{ActivationState, EvidenceState};
+        use fsl_foundation::progress::ProgressClosure;
         let scope = |evidence| TriggerScope {
             closure: ProgressClosure::Closed,
             evidence,

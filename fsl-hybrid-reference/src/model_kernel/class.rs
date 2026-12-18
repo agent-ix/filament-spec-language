@@ -5,7 +5,7 @@
 //! context. Arguments and let bindings still visit every node the expansion
 //! visits, even when the result does not use their value.
 
-use super::resources::{poll_handles, Resources, Stop};
+use super::resources::{poll_handles, Deadlines, Resources, Stop};
 use super::source::Source;
 use filament_checked::model::function::CheckedFunctions;
 use filament_checked::node::{Arithmetic, NodeKind};
@@ -16,7 +16,6 @@ use fsl_semantics::check::{
     ArithmeticOp, CheckedFunctionRef, HybridTerm, ModeIndex, VariableIndex,
 };
 use ix_trace_rs::implements;
-use std::time::Instant;
 
 #[derive(Clone, Copy)]
 enum Context {
@@ -415,7 +414,7 @@ struct SourceWalk<'t, 'c, F> {
     paths: Vec<Path>,
     call: F,
     cancel: &'c Cancel,
-    deadline: Option<Instant>,
+    deadline: Option<Deadlines>,
     term: std::marker::PhantomData<&'t HybridTerm>,
 }
 
@@ -508,7 +507,7 @@ fn scan<'t>(
     context: Context,
     call: impl FnMut(&'t HybridTerm, Context) -> Result<Option<Gap>, Stop>,
     cancel: &Cancel,
-    deadline: Option<Instant>,
+    deadline: Option<Deadlines>,
 ) -> Result<Option<Gap>, Stop> {
     let mut walk = SourceWalk {
         paths: vec![Path { parent: 0, edge: 0 }],

@@ -8,11 +8,8 @@ use filament_semantic_value::provenance::OccurrenceKey;
 use ix_trace_rs::implements;
 
 use super::{disagreement, ModelTraceObservation, ModelTraceSettlement, ModelTraceValue};
-use crate::certificate::task_product::TaskProductTraceReplayRefusal;
-use crate::{
-    replay_task_product_trace, CheckedSubject, TaskProductTransition, TaskTransitionAction,
-    TemporalCounterexample,
-};
+use crate::certificate::task_product::{replay_task_product_trace, TaskProductTraceReplayRefusal};
+use crate::{CheckedSubject, TaskProductTransition, TaskTransitionAction, TemporalCounterexample};
 
 /// Replay a schedulability refutation from its checked claim and subject.
 /// An honest finite sequence alone supplies no refutation. A refutation
@@ -33,14 +30,16 @@ pub fn replay_task_product_counterexample(
 ) -> Result<ModelTraceSettlement, TaskProductTraceReplayRefusal> {
     replay_task_product_trace(subject, claim, max_clocks, payload, resources)?;
     let Some(miss) = decisive_miss(payload) else {
-        return Ok(ModelTraceSettlement::new(ModelTraceObservation::Inconclusive(disagreement(
-            Category::Success,
-        ))));
+        return Ok(ModelTraceSettlement::new(
+            ModelTraceObservation::Inconclusive(disagreement(Category::Success)),
+        ));
     };
-    Ok(ModelTraceSettlement::new(ModelTraceObservation::Reproduced {
-        value: ModelTraceValue::Truth(false),
-        trace_position: u64::try_from(miss).ok(),
-    }))
+    Ok(ModelTraceSettlement::new(
+        ModelTraceObservation::Reproduced {
+            value: ModelTraceValue::Truth(false),
+            trace_position: u64::try_from(miss).ok(),
+        },
+    ))
 }
 
 #[implements("FR-249-AC-9", "FR-249-AC-11")]

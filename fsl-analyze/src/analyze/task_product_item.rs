@@ -16,10 +16,9 @@
 //! - The concrete search runs first because the symbolic quotient of a large
 //!   refutable set can exhaust its work budget before reaching a miss, while
 //!   the concrete search refutes within its own small bound.
-//! - An accepted proof overrides a bounded concrete stop. The run-time
-//!   cross-check between the shared S3 `TaskAutomaton` lowering and the
-//!   concrete FR-419 `TaskProductSystem` is only the concrete search not
-//!   refuting; the S3 sampled cross-check tests are the guard for agreement.
+//! - A denied expansion fixes the task-search frontier. The S3 sampled
+//!   cross-check tests guard agreement between the shared
+//!   `TaskAutomaton` lowering and the concrete FR-419 `TaskProductSystem`.
 //! - The pass stops at the first reachable miss and builds no certificate,
 //!   including a miss FR-418 would allow as a time-locked `locked` node: a
 //!   completeness loss only, the concrete search then decides.
@@ -349,7 +348,7 @@ pub(super) fn prepared_item<'a>(
 }
 
 /// Borrow only the original premises already selected by the shared frontend.
-#[implements("FR-940-AC-76", "FR-940-AC-67")]
+#[implements("FR-940-AC-76", "FR-940-AC-67", "FR-239-AC-6")]
 pub(super) fn prepared_item_selected<'a>(
     simulation: fsl_eval::simulation::model::ModelSimulationRequest<'a>,
     limits: super::AnalyzeLimits,
@@ -402,8 +401,8 @@ pub(super) fn prepared_item_selected<'a>(
                 // The concrete search first: `max_task_product_work` bounds it and
                 // only it refutes, so a refutable set never waits on the symbolic
                 // pass's far larger quotient. The pass runs only for a search that
-                // neither refuted nor was cancelled, and an accepted proof settles
-                // the item `proved` over whatever bounded stop the search ended on.
+                // neither refuted nor was cancelled. Denied work fixes the
+                // incomplete result before that pass.
                 let search_limits = crate::zone_check::TaskProductSearchLimits {
                     max_work: max_work.map_or(DEFAULT_MAX_WORK, std::num::NonZeroU64::get),
                 };
@@ -436,6 +435,14 @@ pub(super) fn prepared_item_selected<'a>(
                     crate::zone_check::TaskProductSearchOutcome::Refuted(_)
                     | crate::zone_check::TaskProductSearchOutcome::Stopped {
                         cause: crate::zone_check::TaskProductSearchStop::Cancelled(_),
+                        ..
+                    } => TaskProof {
+                        verdict: ProofVerdict::Uncertified,
+                        certificate: None,
+                        native_certificate: None,
+                    },
+                    crate::zone_check::TaskProductSearchOutcome::Stopped {
+                        cause: crate::zone_check::TaskProductSearchStop::WorkLimit(_),
                         ..
                     } => TaskProof {
                         verdict: ProofVerdict::Uncertified,

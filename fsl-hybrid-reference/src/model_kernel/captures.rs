@@ -101,10 +101,7 @@ pub(super) fn context<'g, 'a>(
         let above =
             matches!((&bound.upper, &value.lower), (Some(upper), Some(lower)) if lower > upper);
         if below || above {
-            return Ok((
-                context,
-                Status::Undefined,
-            ));
+            return Ok((context, Status::Undefined));
         }
         let inside = bound
             .lower

@@ -208,11 +208,7 @@ protocol Flow using p over (input: Boolean) on origin {
             }),
             true,
         ),
-        (
-            "unprepared refusal",
-            Err(ModelCheckRefusal::Workers),
-            false,
-        ),
+        ("unprepared refusal", Err(ModelCheckRefusal::Workers), false),
         (
             "model-prepared",
             Ok(fsl_replay::ModelCheckOutcome::BoundReached {
@@ -870,7 +866,10 @@ fn statistical_refusals_follow_the_table() {
     let outside = CatalogCode::new("integer_out_of_domain", "outside-domain");
     let family =
         settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::FamilyRefused(outside)));
-    assert!(matches!(family.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        family.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(family.diagnostic(), Some(outside));
 
     let exhausted = settled(&|| {
@@ -888,7 +887,10 @@ fn statistical_refusals_follow_the_table() {
     ));
 
     let broken = settled(&|| StatisticalRefusal::PredicateRefused(ClauseOutcome::NotBoolean));
-    assert!(matches!(broken.value().native_value(), TerminalValue::Failed));
+    assert!(matches!(
+        broken.value().native_value(),
+        TerminalValue::Failed
+    ));
     assert_eq!(broken.diagnostic(), Some(BROKEN));
 
     let class = |refusal: StatisticalRefusal| match statistical_refusal(refusal) {

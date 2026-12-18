@@ -24,7 +24,7 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::mem::size_of;
 use std::rc::Rc;
 
@@ -220,7 +220,12 @@ pub fn explore(
     }
     let mut scale = BigInt::one();
     loop {
-        match Explorer::run(automaton, &scale, budget, same_identity) {
+        match Explorer::run(
+            automaton,
+            &scale,
+            budget,
+            same_identity,
+        ) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
             Err(Failure::Rescale(Rescale(denominator))) => {
@@ -315,6 +320,8 @@ struct Explorer<'t, 's, 'a, 'c> {
     index: BTreeMap<(StateKey, Fingerprint), usize>,
     /// The position in `graph.identities` of each identity.
     identities: BTreeMap<IdentityKey, usize>,
+    discrete: BTreeSet<SymbolicEdge>,
+    time: BTreeSet<(usize, usize)>,
     graph: SymbolicGraph,
 }
 
@@ -830,6 +837,8 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             locations: Vec::new(),
             index: BTreeMap::new(),
             identities: BTreeMap::new(),
+            discrete: BTreeSet::new(),
+            time: BTreeSet::new(),
             graph: SymbolicGraph {
                 scale: scale.clone(),
                 vertices: Vec::new(),
@@ -911,6 +920,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if let Some(found) = self.data.get(&key) {
             return Ok((key, std::rc::Rc::clone(found)));
         }
+        self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
         let info = self.automaton.location_info(location)?;
         let (edges, overflows) = if location.control().missed {
             (None, Vec::new())
@@ -919,7 +929,6 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             (Some(successors.edges), successors.overflows)
         };
         let count = edges.as_ref().map_or(0, Vec::len);
-        self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
         let data = std::rc::Rc::new(LocationData {
             info,
             edges,
@@ -933,7 +942,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
 
     /// The vertex of `zone` at `location`, stored once its state, zone bytes
     /// and retained bytes are charged.
-    #[implements("FR-239-AC-8")]
+    #[implements("FR-239-AC-8", "FR-239-AC-14")]
     fn vertex(
         &mut self,
         location: &TaskLocation,
@@ -947,12 +956,19 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if location.control().missed {
             return Err(Failure::Stop(SymbolicStop::Missed));
         }
-        self.charge(Setting::ZoneCheckMaxSymbolicStates, 1)?;
-        self.charge(Setting::ZoneCheckMaxZoneBytes, zone_bytes(&zone))?;
-        self.charge(
-            Setting::AnalysisRetainedBytes,
-            retained_bytes(location, key, &zone),
-        )?;
+        self.budget
+            .charge(Setting::ZoneCheckMaxSymbolicStates, 1)
+            .and_then(|()| {
+                self.budget.charge(
+                    Setting::AnalysisRetainedBytes,
+                    retained_bytes(location, key, &zone),
+                )
+            })
+            .and_then(|()| {
+                self.budget
+                    .charge(Setting::ZoneCheckMaxZoneBytes, zone_bytes(&zone))
+            })
+            .map_err(|stop| Failure::Stop(SymbolicStop::Budget(stop)))?;
         let id = self.graph.vertices.len();
         self.graph.vertices.push(SymbolicVertex {
             key: key.clone(),
@@ -1074,13 +1090,12 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                     if new {
                         queue.push_back(to);
                     }
-                    self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-                    self.graph.discrete.push(SymbolicEdge {
+                    self.retain_discrete(SymbolicEdge {
                         from: at,
                         identity,
                         to,
                         effect,
-                    });
+                    })?;
                 }
             }
         }
@@ -1218,8 +1233,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
                 if new {
                     queue.push_back(to);
                 }
-                self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-                self.graph.time.push((at, to));
+                self.retain_time(at, to)?;
             }
         }
         // A region whose every live clock is saturated lets time pass
@@ -1237,9 +1251,31 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             }
         }
         if saturated {
-            self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
-            self.graph.time.push((at, at));
+            self.retain_time(at, at)?;
         }
+        Ok(())
+    }
+
+    #[implements("FR-239-AC-8")]
+    fn retain_discrete(&mut self, edge: SymbolicEdge) -> Done<()> {
+        if self.discrete.contains(&edge) {
+            return Ok(());
+        }
+        self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
+        self.discrete.insert(edge);
+        self.graph.discrete.push(edge);
+        Ok(())
+    }
+
+    #[implements("FR-239-AC-8")]
+    fn retain_time(&mut self, from: usize, to: usize) -> Done<()> {
+        let edge = (from, to);
+        if self.time.contains(&edge) {
+            return Ok(());
+        }
+        self.charge(Setting::ZoneCheckMaxSymbolicTransitions, 1)?;
+        self.time.insert(edge);
+        self.graph.time.push(edge);
         Ok(())
     }
 }

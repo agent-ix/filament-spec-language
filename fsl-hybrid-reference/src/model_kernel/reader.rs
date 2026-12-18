@@ -9,12 +9,11 @@ use fsl_replay::{
 use fsl_semantics::check::SourceCheckedGraph;
 use fsl_semantics::check::{CheckedHybridModel, CompareOp, HybridTerm};
 use ix_trace_rs::implements;
-use std::time::Instant;
 
 use super::definedness::{self, Def};
 use super::expression::{self, Reads};
 use super::interval;
-use super::resources::{Resources, Stop};
+use super::resources::{Deadlines, Resources, Stop};
 use super::source::{Cursor, Head, Instruction, Source};
 use super::structure;
 
@@ -43,7 +42,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         model: &'g CheckedHybridModel,
         meter: &'r mut HybridReplayMeter,
         cancel: &'r Cancel,
-        deadline: Option<Instant>,
+        deadline: Option<Deadlines>,
     ) -> Result<Self, Stop> {
         Self::with_functions(
             Some(graph.checked().functions()),
@@ -59,7 +58,7 @@ impl<'g, 'r> Reader<'g, 'r> {
         model: &'g CheckedHybridModel,
         meter: &'r mut HybridReplayMeter,
         cancel: &'r Cancel,
-        deadline: Option<Instant>,
+        deadline: Option<Deadlines>,
     ) -> Result<Self, Stop> {
         let mut reader = Self {
             functions,
@@ -126,7 +125,7 @@ impl<'g, 'r> Reader<'g, 'r> {
 
     /// Install the caller's already-computed original solver deadline after
     /// preparation. This changes neither the meter nor the cancellation token.
-    pub(crate) fn set_deadline(&mut self, deadline: Option<Instant>) {
+    pub(crate) fn set_deadline(&mut self, deadline: Option<Deadlines>) {
         self.resources.deadline = deadline;
     }
 
@@ -736,5 +735,4 @@ impl<'g, 'r> Reader<'g, 'r> {
             .root(&self.model.modes[mode].transitions[transition].guard);
         super::flow::guard_instants(&mut self.source, guard, solution, &self.resources)
     }
-
 }

@@ -84,6 +84,10 @@ pub(super) fn timed_route_with_limits(
     route_of(system, timed, claim, limits, cancel, false, observe)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the EN-5 route and its fairness-free projection share the EN-6 limits"
+)]
 fn route_of(
     system: &ModelSystem<'_>,
     timed: &TimedSystem<'_, '_>,

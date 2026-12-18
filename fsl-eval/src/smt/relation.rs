@@ -27,6 +27,7 @@ use ix_trace_rs::implements;
 use crate::simulation::model::{ParameterValues, ResultValues, SymbolicOperation, SymbolicSubject};
 use crate::smt::expression::{Reader, Sym, Views};
 use crate::smt::layout::{value_term, FieldSort, FieldTerms, StateCopy, StateLayout, StateRef};
+use crate::smt::limits::Candidates;
 use crate::smt::script::Term;
 use crate::smt::{Measure, Refusal, SmtEncodingRefusal};
 
@@ -247,13 +248,13 @@ impl CopyFacts {
     /// application's reading meets: [`Refusal::FieldDomain`],
     /// [`Refusal::TooLarge`] for `candidates`, or
     /// [`Refusal::OutOfFragment`].
-    pub(crate) fn read(
+    pub(super) fn read(
         subject: &SymbolicSubject<'_>,
         layout: &StateLayout,
         applications: &[Application<'_, '_>],
         copy: &StateCopy,
         terminal: bool,
-        max_candidates: u64,
+        candidates: Candidates,
     ) -> Result<Self, SmtEncodingRefusal> {
         let mut best = None;
         let facts = Self::read_each(
@@ -262,7 +263,7 @@ impl CopyFacts {
             applications,
             copy,
             terminal,
-            max_candidates,
+            candidates,
             &mut best,
         );
         match best {
@@ -277,7 +278,7 @@ impl CopyFacts {
         applications: &[Application<'_, '_>],
         copy: &StateCopy,
         terminal: bool,
-        max_candidates: u64,
+        candidates: Candidates,
         best: &mut Option<SmtEncodingRefusal>,
     ) -> Self {
         let before = Views::of(StateRef::Copy(copy.clone()));
@@ -292,7 +293,7 @@ impl CopyFacts {
                 copy,
                 &before,
                 terminal,
-                max_candidates,
+                candidates,
             ) {
                 Ok((pre, post, enable)) => {
                     precondition_failures.push(pre);
@@ -319,7 +320,7 @@ impl CopyFacts {
         copy: &StateCopy,
         before: &Views,
         terminal: bool,
-        max_candidates: u64,
+        candidates: Candidates,
     ) -> Result<(Term, Term, Option<Term>), SmtEncodingRefusal> {
         let mut earlier: Vec<Term> = Vec::new();
         let mut failures = Vec::new();
@@ -354,7 +355,7 @@ impl CopyFacts {
         }
         let mut ready = Vec::new();
         let mut broken = Vec::new();
-        for candidate in application.candidates(subject, layout, copy, max_candidates)? {
+        for candidate in application.candidates(subject, layout, copy, candidates)? {
             let views = Views {
                 pre: StateRef::Copy(copy.clone()),
                 post: candidate.clone(),
@@ -652,12 +653,13 @@ impl<'a> Application<'_, 'a> {
     /// [`Refusal::FieldDomain`] for the first written field, in
     /// object and field order, with no finite domain, then
     /// [`Refusal::TooLarge`] for `candidates`.
+    #[implements("FR-315-AC-44")]
     fn candidates(
         &self,
         subject: &SymbolicSubject<'_>,
         layout: &StateLayout,
         base: &StateCopy,
-        max_candidates: u64,
+        allowance: Candidates,
     ) -> Result<Vec<StateRef>, SmtEncodingRefusal> {
         for (index, object) in subject.objects.iter().enumerate() {
             for (field, symbolic) in object.fields.iter().enumerate() {
@@ -686,11 +688,11 @@ impl<'a> Application<'_, 'a> {
                     .unwrap_or(0)
                     .saturating_add(u128::from(symbolic.optional));
                 count = count.saturating_mul(u64::try_from(radix).unwrap_or(u64::MAX));
-                if count > max_candidates {
+                if count > allowance.limit {
                     return Err(Refusal::TooLarge {
                         measure: Measure::Candidates,
                         value: count,
-                        limit: max_candidates,
+                        limit: allowance.limit,
                         setting: Measure::Candidates.setting(),
                     }
                     .into());
@@ -721,6 +723,17 @@ impl<'a> Application<'_, 'a> {
         let mut digits = vec![0usize; dimensions.len()];
         if dimensions.iter().any(|(_, options)| options.is_empty()) {
             return Ok(candidates);
+        }
+        if dimensions.is_empty() && allowance.limit == 0 {
+            // A frame that writes no fields still has one candidate: its
+            // unchanged post-state. Admit it before constructing the term.
+            return Err(Refusal::TooLarge {
+                measure: Measure::Candidates,
+                value: 1,
+                limit: 0,
+                setting: Measure::Candidates.setting(),
+            }
+            .into());
         }
         loop {
             let written: Vec<((usize, usize), FieldTerms)> = dimensions

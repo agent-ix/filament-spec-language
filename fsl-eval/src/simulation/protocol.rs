@@ -67,6 +67,7 @@ use filament_semantic_value::bound::DomainKey;
 use filament_semantic_value::catalog::{CatalogCode, InternalFault};
 use filament_semantic_value::memory::MemoryModelName;
 use fsl_foundation::bound::DomainKind;
+use fsl_foundation::budget::Budget;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::family::ClaimExtent;
 
@@ -76,7 +77,6 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::footprint::Location;
 use crate::simulation::key;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::encode::{
     self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
 };
@@ -88,6 +88,7 @@ use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Requi
 use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::model::observation::Observation;
 pub use step_position::protocol_step_position;
 use steps::ProtocolExpansion;
@@ -1940,6 +1941,8 @@ pub type ProtocolSuccessorsAndTerminal<M> = (
 /// FR-215: the transition system of a protocol subject.
 pub struct ProtocolSystem<'a, M: MemoryModel> {
     model: ModelSystem<'a>,
+    /// The request's work and cancellation owner for reached protocol slots.
+    slot_budget: Budget,
     #[cfg(feature = "test-support")]
     constructed_initial: std::sync::atomic::AtomicU64,
     evaluator: &'a dyn ModelEvaluator,
@@ -2172,7 +2175,8 @@ pub fn definition_activates_on_each(
     match definition {
         ProtocolDefinition::Source(protocol) => activates_on_each(protocol),
         ProtocolDefinition::Package(form) => {
-            form.protocol.activation_kind() == fsl_package_read::protocol_view::ClauseActivation::Each
+            form.protocol.activation_kind()
+                == fsl_package_read::protocol_view::ClauseActivation::Each
         }
     }
 }
@@ -2187,9 +2191,28 @@ pub const fn live_instance_bound(requested: Option<u64>) -> u64 {
 }
 
 impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
+    /// Use the route's shared allowance for reached protocol slots.
+    #[doc(hidden)]
+    pub fn with_slot_budget(mut self, budget: &Budget) -> Self {
+        self.slot_budget = budget.clone();
+        self
+    }
+
+    #[implements("FR-520-AC-7")]
+    fn slot_meter(&self) -> filament_exact::Meter {
+        self.slot_budget.meter()
+    }
+
     #[cfg(test)]
     pub(super) fn set_empty_over_values_for_test(&mut self) {
         self.over_values = crate::simulation::model::BoundedDomain::empty_for_test();
+    }
+
+    /// Cumulative protocol-slot work on the system's shared owner.
+    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub fn slot_work_for_test(&self) -> u64 {
+        self.slot_budget.work_scope().consumed_work()
     }
 
     /// Capture the compact data needed to restore a protocol state without
@@ -2500,6 +2523,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
+            let slot_budget = owned_model
+                .as_ref()
+                .expect("construction retains its model until fields are assembled")
+                .protocol_slot_budget();
             let system = Self {
                 model: owned_model
                     .take()
@@ -2531,6 +2558,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 whole_model_roles: prepared.whole_model_roles,
                 universes,
                 max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
+                slot_budget,
                 model_footprints: std::sync::Mutex::default(),
                 #[cfg(feature = "test-support")]
                 constructed_initial: std::sync::atomic::AtomicU64::new(0),
@@ -2782,6 +2810,10 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             let prepared = owned_execution
                 .take()
                 .expect("construction moves its actual execution products once");
+            let slot_budget = owned_model
+                .as_ref()
+                .expect("construction retains its model until fields are assembled")
+                .protocol_slot_budget();
             let system = Self {
                 model: owned_model
                     .take()
@@ -2813,6 +2845,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 whole_model_roles: prepared.whole_model_roles,
                 universes,
                 max_live_instances: DEFAULT_MAX_LIVE_INSTANCES,
+                slot_budget,
                 model_footprints: std::sync::Mutex::default(),
                 #[cfg(feature = "test-support")]
                 constructed_initial: std::sync::atomic::AtomicU64::new(0),
@@ -3616,7 +3649,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut self.model.fresh_meter(),
+                &mut self.slot_meter(),
             )
             .map_err(|_| broken())?;
         self.model.check_replay_evaluation(&evaluation.outcome)?;
@@ -3653,7 +3686,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .map_err(|_| broken())?;
         let evaluated = self
             .evaluator
-            .evaluate_package_protocol_proof(proof, &supply, &mut self.model.fresh_meter())
+            .evaluate_package_protocol_proof(proof, &supply, &mut self.slot_meter())
             .map_err(|_| broken())?;
         let crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) = evaluated else {
             return Err(broken());
@@ -3679,7 +3712,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                         body,
                         frame,
                         &observation.environment,
-                        &mut self.model.fresh_meter(),
+                        &mut self.slot_meter(),
                     )
                     .map_err(|_| broken())
             }
@@ -3692,7 +3725,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     .supply_for_slot(slot, values, Some(&observation))
                     .map_err(|_| broken())?;
                 match package
-                    .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+                    .evaluate_slot(slot, &supply, &mut self.slot_meter())
                     .map_err(|_| broken())?
                 {
                     crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
@@ -3732,7 +3765,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut self.model.fresh_meter(),
+                &mut self.slot_meter(),
             )
             .map_err(|_| broken())?;
         evaluation_verdict(&self.model, evaluation)
@@ -3754,7 +3787,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                 body,
                 frame,
                 &observation.environment,
-                &mut self.model.fresh_meter(),
+                &mut self.slot_meter(),
             )
             .map_err(|_| broken())?;
         self.model.check_replay_evaluation(&evaluation.outcome)?;
@@ -3777,7 +3810,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+            .evaluate_slot(slot, &supply, &mut self.slot_meter())
             .map_err(|_| broken())?;
         match result {
             crate::value::ProtocolSlotEvaluation::Evaluated(evaluation, _) => {
@@ -3847,7 +3880,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_slot(slot, &supply, &mut self.model.fresh_meter())
+            .evaluate_slot(slot, &supply, &mut self.slot_meter())
             .map_err(|_| broken())?;
         package_slot_verdict(&self.model, Some(result))
     }
@@ -3872,7 +3905,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
             .supply_for_slot(slot, binders, Some(&observation))
             .map_err(|_| broken())?;
         let result = package
-            .evaluate_finish(&supply, &mut self.model.fresh_meter())
+            .evaluate_finish(&supply, &mut self.slot_meter())
             .map_err(|_| broken())?;
         result
             .map(|evaluation| package_slot_verdict(&self.model, Some(evaluation)))
@@ -4009,7 +4042,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         };
         let subject = self.package_subject.ok_or_else(broken)?;
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let mut selected = BTreeMap::<NodeKey, (filament_contract_model::CheckedNodeId, Option<Value>)>::new();
+        let mut selected =
+            BTreeMap::<NodeKey, (filament_contract_model::CheckedNodeId, Option<Value>)>::new();
         for (binder, value) in binders {
             let key = self.evaluator.package_node_key(binder).ok_or_else(broken)?;
             if !required.contains(&key) {
@@ -4103,11 +4137,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                             .map_err(|_| broken())?;
                         let result = self
                             .evaluator
-                            .evaluate_package_protocol_slot(
-                                slot,
-                                &supply,
-                                &mut self.model.fresh_meter(),
-                            )
+                            .evaluate_package_protocol_slot(slot, &supply, &mut self.slot_meter())
                             .map_err(|_| broken())?;
                         package_slot_verdict(&self.model, Some(result))?
                     }

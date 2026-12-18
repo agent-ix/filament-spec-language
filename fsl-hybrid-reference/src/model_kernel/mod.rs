@@ -20,4 +20,4 @@ mod test_support;
 
 pub(crate) use class::polynomial_class_gap;
 pub(crate) use reader::Reader;
-pub(crate) use resources::{Resources, Stop};
+pub(crate) use resources::{Deadlines, Resources, Stop};

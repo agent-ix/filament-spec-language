@@ -19,10 +19,8 @@ use fsl_package::CheckedPackage;
 use fsl_replay::settle::{settle_statistical, settle_statistical_refusal};
 use fsl_replay::statistical::{StatisticalOutcome, SubjectLimits};
 use fsl_replay::{
-    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode,
-    ProofRefusalCause, ReplayRefusal,
-    SubjectRefusal, TerminalValue, UnavailabilityCause,
-    ZoneCertificateRequest,
+    settle_hyper_form, CertificateCheckLimits, CertificateRequest, DeclineCode, ProofRefusalCause,
+    ReplayRefusal, SubjectRefusal, TerminalValue, UnavailabilityCause, ZoneCertificateRequest,
 };
 use fsl_replay::{
     ClauseRootRefusal, ItemRefusal, ModelCheckItem, ModelCheckLimits, ProtocolCertificateRequest,
@@ -2556,8 +2554,10 @@ fn refinement_owner_refusal(refusal: &fsl_replay::ProtocolSystemsRefusal) -> Ref
     };
     match refusal {
         ProtocolSystemsRefusal::Package(package) => match package.as_ref() {
-            PendingPackageForm::InvalidBinding => Refusal::Failed(
-                CatalogCode::new("invalid_model_binding", "malformed-declaration")),
+            PendingPackageForm::InvalidBinding => Refusal::Failed(CatalogCode::new(
+                "invalid_model_binding",
+                "malformed-declaration",
+            )),
             PendingPackageForm::ImportedUse(failure) => Refusal::Failed(failure.catalog_code()),
             PendingPackageForm::Preparation(failure) => preparation_refusal(failure),
             PendingPackageForm::Task(failure) => match failure.as_ref() {

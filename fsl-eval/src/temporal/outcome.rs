@@ -332,7 +332,9 @@ impl TemporalRefusal {
             Self::ConditionRefused { .. } => {
                 CatalogCode::new("runtime_invariant", "established-invariant-broken")
             }
-            Self::PopulationRefused { .. } => CatalogCode::new("cardinality_out_of_bound", "above-maximum"),
+            Self::PopulationRefused { .. } => {
+                CatalogCode::new("cardinality_out_of_bound", "above-maximum")
+            }
             Self::Encoding(error) => match error {
                 fsl_foundation::diagnostic::EncodingRefusal::Limit(limit) => {
                     filament_semantic_value::catalog::CatalogCoded::catalog_code(limit)

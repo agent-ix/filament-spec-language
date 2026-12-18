@@ -195,13 +195,22 @@ fn task_native_seal_keeps_the_original_output_retention_first_denial() {
     let Err(Refusal::ReplayMaterialization(original)) = refused else {
         panic!("retaining the checked context must return its original owner refusal");
     };
-    assert!(matches!(*original, fsl_replay::ReplayRefusal::OutputAdmission(
-        fsl_foundation::budget::OutputAdmissionFailure::Work { limit: 3, consumed: 3, requested: 1 }
-    )));
+    assert!(matches!(
+        *original,
+        fsl_replay::ReplayRefusal::OutputAdmission(
+            fsl_foundation::budget::OutputAdmissionFailure::Work {
+                limit: 3,
+                consumed: 3,
+                requested: 1
+            }
+        )
+    ));
     assert_eq!(output.work_units(), 3);
     assert_eq!(output.output_bytes(), 0);
-    assert!(meter.consumed(filament_exact::LimitKind::WorkUnits) > 0,
-        "the one independent replay precedes the new retained context");
+    assert!(
+        meter.consumed(filament_exact::LimitKind::WorkUnits) > 0,
+        "the one independent replay precedes the new retained context"
+    );
 }
 
 #[trace("FR-237-AC-16")]

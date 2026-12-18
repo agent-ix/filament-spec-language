@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::num::NonZeroUsize;
 
-use filament_exact::{EffectiveId, OriginalDeclarationKey, ScalarLimits};
+use filament_exact::{Cancel, EffectiveId, OriginalDeclarationKey, ScalarLimits};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_eval::model_subject::{ModelInstance, ModelSubject, ProtocolSubject, RoleBinding};
 use fsl_eval::simulation::model::{
@@ -14,7 +14,8 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::protocol::{
     over_reference, ProtocolSystem, Reachable, ResolvedMemory, Sc, StepKind,
 };
-use fsl_eval::simulation::Location;
+use fsl_eval::simulation::{Location, TransitionSystem};
+use fsl_foundation::budget::Budget;
 use fsl_package::CheckedPackage;
 use fsl_semantics::check::PackageDeclarations;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
@@ -200,6 +201,65 @@ fn system(fixture: &Fixture) -> ProtocolSystem<'_, Sc> {
         memory: ResolvedMemory::resolve(protocol, &[]).expect("SC memory selected"),
     };
     ProtocolSystem::new(model, &subject, Sc).expect("protocol subject built")
+}
+
+#[trace("FR-520-AC-7", "FR-533-AC-9")]
+#[test]
+fn accounting_repeated_protocol_slots_share_the_item_work() {
+    let source = SOURCE.replace(
+        "as (ready: M::Flag) { true }",
+        "as (ready: M::Flag) { view.total + 1 > view.total }",
+    );
+    let fixture = fixture_of(
+        &source,
+        &tc1070::document(),
+        json!({"total": {"integer": "5"}}),
+    );
+    let system = system(&fixture);
+    let state = system.initial_iter().next().unwrap().unwrap();
+    let spent = || system.slot_work_for_test();
+    let before = spent();
+    let expand = || {
+        let expanded = system.successors(&state).unwrap();
+        assert!(expanded
+            .successors
+            .iter()
+            .any(|(transition, _)| transition.kind() == StepKind::Event));
+    };
+    expand();
+    let first = spent();
+    assert!(first > before, "the fixture reaches a paid protocol slot");
+    expand();
+    let second = spent();
+    assert_eq!(second - first, first - before);
+    expand();
+    assert_eq!(spent() - second, second - first);
+
+    let first_call_work = first - before;
+    let mut one_call = METER;
+    one_call.work_units = first_call_work;
+    let budget = Budget::from_settings(
+        &fsl_foundation::IntakeLimits::default(),
+        one_call,
+        &Cancel::new(),
+    );
+    let limited = system(&fixture).with_slot_budget(&budget);
+    let limited_state = limited.initial_iter().next().unwrap().unwrap();
+    let admitted = limited.successors(&limited_state).expect("the paid slot fits");
+    assert!(admitted
+        .successors
+        .iter()
+        .any(|(transition, _)| transition.kind() == StepKind::Event));
+    assert_eq!(budget.work_scope().consumed_work(), first_call_work);
+    let denied = limited.successors(&limited_state);
+    assert!(match denied {
+        Err(_) => true,
+        Ok(expanded) => !expanded
+            .successors
+            .iter()
+            .any(|(transition, _)| transition.kind() == StepKind::Event),
+    });
+    assert_eq!(budget.work_scope().consumed_work(), first_call_work);
 }
 
 fn terminal_event_paths(reachable: &Reachable<Sc>) -> Vec<Vec<String>> {

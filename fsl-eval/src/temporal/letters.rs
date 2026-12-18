@@ -18,8 +18,13 @@ pub(super) fn enter_position(
     position: TemporalPosition,
     meter: &mut Meter,
 ) -> Result<(), LetterStop> {
-    if meter.cancel().is_some_and(|cancel| cancel.cause().is_some()) {
-        meter.charge(filament_exact::Charge::new(filament_exact::ChargePoint::TemporalVisit))?;
+    if meter
+        .cancel()
+        .is_some_and(|cancel| cancel.cause().is_some())
+    {
+        meter.charge(filament_exact::Charge::new(
+            filament_exact::ChargePoint::TemporalVisit,
+        ))?;
     }
     letters.begin_position(position)
 }

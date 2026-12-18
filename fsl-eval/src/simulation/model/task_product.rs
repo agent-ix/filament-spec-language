@@ -1049,15 +1049,23 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
             }];
         }
         if !state.missed {
-            for job in &state.jobs {
-                if state.now >= job.deadline && job.service < job.demand {
-                    let mut reached = state.clone();
-                    reached.missed = true;
-                    return vec![TaskProductDerivedStep {
-                        identity: self.identity(job, TaskTransitionAction::DeadlineMiss),
-                        state: reached,
-                    }];
-                }
+            let due = state
+                .jobs
+                .iter()
+                .filter(|job| state.now >= job.deadline && job.service < job.demand);
+            let first = due.min_by_key(|job| {
+                (
+                    self.plan.task_set.tasks()[job.task_index].name(),
+                    job.occurrence,
+                )
+            });
+            if let Some(job) = first {
+                let mut reached = state.clone();
+                reached.missed = true;
+                return vec![TaskProductDerivedStep {
+                    identity: self.identity(job, TaskTransitionAction::DeadlineMiss),
+                    state: reached,
+                }];
             }
         }
         if let Some((task_index, slot)) = state.running {
@@ -1189,8 +1197,9 @@ impl<'s, 'a> TaskProductSystem<'s, 'a> {
     pub fn replay_trace_observed(
         &self,
         trace: &TaskProductTrace,
-        mut observe: impl FnMut(usize, &TaskProductState) -> Result<(), TaskProductReplayRefusal>,
+        observe: impl FnMut(usize, &TaskProductState) -> Result<(), TaskProductReplayRefusal>,
     ) -> Result<Vec<TaskProductState>, TaskProductReplayRefusal> {
+        let mut observe = observe;
         let mut state = self
             .initial()
             .map_err(TaskProductReplayRefusal::TimedSource)?

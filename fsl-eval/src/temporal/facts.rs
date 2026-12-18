@@ -23,13 +23,13 @@ use filament_checked::model::temporal::{
     Activation, CaptureSite, CheckedFormula, CheckedTemporalClause, FormulaNode, FormulaNodeId,
     TemporalProfile,
 };
-use filament_exact::{ComparisonOperator, Integer, Rational, ValueType};
-use filament_semantic_value::catalog::InternalFault;
-use fsl_package_read::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedIntervalEnd, CheckedLiteralValue, CheckedOperationInterval,
     CheckedOperationRational, CheckedTerm,
 };
+use filament_exact::{ComparisonOperator, Integer, Rational, ValueType};
+use filament_semantic_value::catalog::InternalFault;
+use fsl_package_read::checked_views::{FormulaNodeUse, FormulaOperation, OperatorDirection};
 
 use super::evidence::ClauseWork;
 use super::evidence::{shape, NodeReach, NodeShape, ReachFault};
@@ -736,10 +736,11 @@ mod tests {
     use crate::temporal::plan::{Base, Node, Scan, Window};
 
     fn id(ordinal: u64) -> &'static filament_contract_model::CheckedNodeId {
-        let id: filament_contract_model::CheckedNodeId = serde_json::from_value(serde_json::json!({
-            "package": "p", "path": ["n"], "ordinal": ordinal
-        }))
-        .expect("a node id");
+        let id: filament_contract_model::CheckedNodeId =
+            serde_json::from_value(serde_json::json!({
+                "package": "p", "path": ["n"], "ordinal": ordinal
+            }))
+            .expect("a node id");
         Box::leak(Box::new(id))
     }
 

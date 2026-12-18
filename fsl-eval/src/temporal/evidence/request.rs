@@ -13,7 +13,7 @@ use filament_contract_model::{
 
 use super::activation::{ExecutionDisposition, Instance};
 use super::binding::{AuthenticatedBinding, TraceBinding};
-use super::counters::LimitReached;
+use super::counters::{EvidenceCancellation, LimitReached};
 use super::identity::{InputIdentity, ResultIdentity};
 use super::ledger::EvidenceLedger;
 use super::limits::{EvidenceUsage, TemporalEvidenceLimits};
@@ -320,6 +320,8 @@ pub enum Indeterminate {
 /// Why a call returned no truth although it ran (FR-523, FR-524).
 #[derive(Debug)]
 pub enum EvidenceIncomplete {
+    /// The caller cancelled with a paid prefix and a pending evidence event.
+    Cancelled(EvidenceCancellation),
     /// A semantic family result was incomplete independently of the meter.
     Family(crate::semantic_incomplete::SemanticIncomplete),
     /// A counter reached its ceiling.

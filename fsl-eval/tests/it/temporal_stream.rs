@@ -5,10 +5,11 @@
 //! dual, under the closed (event-position) and prefix (infinite-trace)
 //! readings, `on origin` and `on each`.
 
-use filament_exact::{LimitKind, Meter};
+use filament_checked::model::temporal::FormulaNodeId;
+use filament_exact::{Cancel, CancelCause, LimitKind, Meter};
 use fsl_eval::temporal::{
-    evaluate, ClauseStream, TemporalOutcome, TemporalOutcomeView, TemporalPosition,
-    TemporalRefusal, TemporalTrace,
+    evaluate, AtomReading, ClauseStream, LetterStop, StreamStop, TemporalLetters, TemporalOutcome,
+    TemporalOutcomeView, TemporalPosition, TemporalRefusal, TemporalTrace,
 };
 use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::runtime_value_path::semantic_incomplete_equal_with_funding;
@@ -114,6 +115,74 @@ fn corpus(profile: &str, activation: &str, body: &str, len: u32) {
 
 const ORIGIN: &str = "on origin";
 const EACH: &str = "on each (q: Counter)";
+
+#[trace("FR-820-AC-3", "FR-276-AC-7")]
+#[test]
+fn accounting_cancellation_leaves_the_stream_pending() {
+    struct FalseAtom;
+    impl TemporalLetters for FalseAtom {
+        fn atom(
+            &mut self,
+            _: FormulaNodeId,
+            _: TemporalPosition,
+            _: &mut Meter,
+        ) -> Result<AtomReading, LetterStop> {
+            Ok(AtomReading::False)
+        }
+
+        fn activation(
+            &mut self,
+            _: TemporalPosition,
+            _: &mut Meter,
+        ) -> Result<AtomReading, LetterStop> {
+            unreachable!("the clause activates at the origin")
+        }
+    }
+
+    let built = fixture(
+        EVENT,
+        "c: Counter",
+        ORIGIN,
+        "eventually[0,2] holds(c.level = 2)",
+    );
+    let cancel = Cancel::new();
+    let mut meter = Meter::new(SCALAR_LIMITS_UNLIMITED).with_cancel(cancel.clone());
+    let mut stream = ClauseStream::open(&built.clause, &mut meter)
+        .unwrap()
+        .unwrap();
+    stream
+        .push(
+            &built.clause,
+            &mut FalseAtom,
+            TemporalPosition::new(0),
+            &mut meter,
+        )
+        .unwrap();
+    assert!(stream.has_open());
+    assert_eq!(stream.len(), 1);
+
+    cancel.cancel(CancelCause::Deadline);
+    let stopped = stream
+        .push(
+            &built.clause,
+            &mut FalseAtom,
+            TemporalPosition::new(1),
+            &mut meter,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        stopped,
+        StreamStop::Cancelled {
+            cause: CancelCause::Deadline,
+            pending,
+            last_paid: Some(last),
+            consumed_work: 3,
+        } if pending.index() == 1 && last.index() == 0
+    ));
+    assert!(stream.has_open());
+    assert_eq!(stream.len(), 1);
+    assert_eq!(stream.violated(), None);
+}
 
 /// FR-820-AC-1, "Equality": `eventually` and its dual `always`, bounded,
 /// shifted and open, nested and under `implies`.

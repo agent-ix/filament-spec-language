@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use filament_contract_model::{CheckedNodeId, ClockConfiguration, ClockExactNumber};
 use filament_eval::CallFailure;
 use filament_observation::authority::{
     observation, partial, population, AuthoritySelection, Context, History, Limits,
@@ -14,7 +15,6 @@ use filament_observation::{
     ScopeKind, ScopeSelection, SubjectIdentity, SubjectKind, ValueState, Visibility,
 };
 use filament_semantic_value::catalog::InternalFault;
-use filament_contract_model::{CheckedNodeId, ClockConfiguration, ClockExactNumber};
 use serde_json::{json, Map, Value};
 use sha2::{Digest as _, Sha256};
 
@@ -1625,10 +1625,10 @@ mod tests {
     fn optional_activation_histories_classify_empty_scopes_and_instance_captures() {
         use super::activation::{ActivationCapture, ActivationInstance};
         use crate::temporal::evidence::{TriggerEvidence, TriggerRecord, TriggerScope};
-        use fsl_foundation::progress::ProgressClosure;
         use filament_observation::authority::activation::{
             ActivationState, EvidenceState, ExecutionState,
         };
+        use fsl_foundation::progress::ProgressClosure;
         let anchor = position("anchor", 3, Valuation::True);
         let owner = admitted(std::slice::from_ref(&anchor), ClockCover::Exact, false)
             .expect("trace history");

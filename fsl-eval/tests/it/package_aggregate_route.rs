@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use filament_exact::{Integer, Meter, Rational, ScalarLimits, Undefined};
+use filament_exact::{Integer, LimitKind, Meter, Rational, ScalarLimits, Undefined};
 use filament_semantic_value::checking::CheckMode;
 use filament_semantic_value::checking::CheckingLimits;
 use fsl_eval::temporal::evidence::{
@@ -8,10 +8,7 @@ use fsl_eval::temporal::evidence::{
 };
 use fsl_eval::temporal::{AggregateSample, UndefinedCause};
 use fsl_foundation::SourceIdentity;
-use fsl_package::{
-    read_evaluation_emission, ClockConfiguration,
-    V2ReadLimits,
-};
+use fsl_package::{read_evaluation_emission, ClockConfiguration, V2ReadLimits};
 use fsl_semantics::check::{PackageDeclarations, SCALAR_LIMITS_UNLIMITED};
 use fsl_semantics::library::LibraryName;
 use fsl_semantics::model::intake::SelectedModels;
@@ -413,6 +410,39 @@ fn denied_aggregate_window_visit_keeps_counters_at_the_successful_prefix() {
             assert_eq!(result.usage.get(EvidenceCounter::Valuations), 17);
             assert_eq!(result.usage.get(EvidenceCounter::EvaluationSteps), 24);
             assert_eq!(result.usage.get(EvidenceCounter::Visited), 24);
+        },
+    );
+}
+
+#[trace("FR-523-AC-15", "FR-516-AC-50")]
+#[test]
+fn successor_accounting_keeps_window_visits_in_the_call_scope() {
+    with_routes(
+        "always[0,4] (sum of e over past[0,4] <= 100)",
+        |routes, clause, env| {
+            let mut meter = Meter::new(ScalarLimits {
+                work_units: 12,
+                ..SCALAR_LIMITS_UNLIMITED
+            });
+            let result = routes
+                .from_read
+                .evaluate_temporal_evidence(
+                    &crate::temporal_activation::producer(),
+                    clause,
+                    &asked(env, &values(&[3, 4, 5, 6, 7])),
+                    &mut meter,
+                )
+                .expect("the aggregate request is valid");
+            let result = result.result();
+            assert_eq!(result.truth, None);
+            assert!(result.support.is_empty());
+            assert!(matches!(
+                result.incomplete,
+                Some(EvidenceIncomplete::Meter { ref incomplete, .. })
+                    if incomplete.consumed == 12
+            ));
+            assert_eq!(result.usage.get(EvidenceCounter::EvaluationSteps), 12);
+            assert_eq!(meter.consumed(LimitKind::WorkUnits), 12);
         },
     );
 }

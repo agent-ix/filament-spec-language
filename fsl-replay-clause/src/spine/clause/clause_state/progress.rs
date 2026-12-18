@@ -7,12 +7,12 @@ use serde::{Deserialize, Serialize};
 
 use super::{canonical_order, AdmittedPosition, ClauseRefusal, ClauseState, ClauseTraceKind, Seen};
 use crate::spine::clause::temporal::{admit_progress, sample_fingerprint_with};
+use crate::spine::clause::ClauseDisposition;
 use fsl_eval::temporal::ProgressLedger;
 use fsl_replay_spine::spine::progress::{LedgerBinding, ObservedPosition, ProgressAssertion};
 use fsl_replay_spine::spine::trace_input::{
     document_identity, indexed_sample, sample_index, TimestampedOrderKey,
 };
-use crate::spine::clause::ClauseDisposition;
 use fsl_replay_spine::spine::SAMPLE_AUTHORITY;
 use fsl_semantics::model::observation::DocumentRef;
 

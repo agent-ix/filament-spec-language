@@ -505,6 +505,83 @@ fn encoding_limits_apply_at_zero_exact_and_one_short_values() {
     ));
 }
 
+#[trace("FR-315-AC-40", "FR-315-AC-44")]
+#[test]
+fn encoding_stops_at_the_first_unpaid_constant() {
+    let world = counter(INFINITE, &["always holds(c.value <= 3)"]);
+    let subject = world.subject(&["c"]);
+    let run = |depth, max_constants| {
+        encode_smt_query(
+            &subject,
+            SmtItem::Clause(&world.clauses[0]),
+            SmtQueryKind::InductionBase { depth },
+            &SmtEncodingLimits {
+                max_constants,
+                ..SmtEncodingLimits::default()
+            },
+        )
+    };
+    let stop = |value| {
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::Constants,
+            value,
+            limit: 1,
+            setting: "smt_encoding.max_constants",
+        }))
+    };
+    assert_eq!(run(1, 1), stop(2));
+    assert_eq!(run(3, 1), stop(2));
+    run(1, 2).expect("both emissions fit");
+    assert!(matches!(
+        run(u64::MAX, u64::MAX),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::Constants,
+            limit: u64::MAX,
+            ..
+        }))
+    ));
+}
+
+#[trace("FR-315-AC-40", "FR-315-AC-44")]
+#[test]
+fn encoding_admits_the_unchanged_candidate_of_an_empty_frame() {
+    let document = document(
+        "Counter",
+        vec![field("Counter", "value", &ident("Level"), "required")],
+        vec![operation("Counter", "stay", &[])],
+    );
+    let world = world(
+        ("Counter", "c"),
+        &document,
+        "",
+        BOUNDED,
+        &["always[0,1] holds(c.value <= 3)"],
+        &[("c", json!({"value": {"integer": "0"}}))],
+    );
+    let subject = world.subject(&["c"]);
+    let run = |max_candidates| {
+        encode_smt_query(
+            &subject,
+            SmtItem::Clause(&world.clauses[0]),
+            SmtQueryKind::Unrolling { depth: 1 },
+            &SmtEncodingLimits {
+                max_candidates,
+                ..SmtEncodingLimits::default()
+            },
+        )
+    };
+    assert_eq!(
+        run(0),
+        Err(SmtEncodingRefusal::Refused(Refusal::TooLarge {
+            measure: Measure::Candidates,
+            value: 1,
+            limit: 0,
+            setting: "smt_encoding.max_candidates",
+        }))
+    );
+    run(1).expect("the unchanged candidate fits");
+}
+
 /// FR-315-AC-44: monitor atom and state caps are supplied by the same request.
 #[trace("TC-1250", "FR-315-AC-40", "FR-315-AC-44")]
 #[test]

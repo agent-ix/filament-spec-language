@@ -18,22 +18,22 @@ use filament_checked::model::temporal::{
     Activation, BinaryTemporal, CheckedFormula, CheckedInterval, FormulaNode, TemporalProfile,
     UnaryTemporal,
 };
-use filament_eval::CallFailure;
-use filament_exact::Meter;
-use fsl_package_read::checked_views::{
-    activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
-    ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
-    TemporalSubjectView, ViewRefusal,
-};
 use filament_contract_model::{
     CheckedNodeId, CheckedNodeKind, CheckedOccurrence, CheckedPackageV2, CheckedSelection,
     ExactTypeProjection, ExactTypeProjectionError, NativeJoinBudget, SelectedExactIdentities,
     TemporalBinding,
 };
+use filament_eval::CallFailure;
+use filament_exact::Meter;
 use fsl_package_base::Emission;
-use fsl_package_read::BarePackage;
-use fsl_package_read::source_read::AdmittedPackageRead;
 use fsl_package_base::TemporalClauseRef;
+use fsl_package_read::checked_views::{
+    activation_relation, instance_bound_atoms as view_bound_atoms, temporal_subject,
+    ActivationArgument as WireActivation, ClauseOccurrence, FormulaNodeUse, FormulaOperation,
+    TemporalSubjectView, ViewRefusal,
+};
+use fsl_package_read::source_read::AdmittedPackageRead;
+use fsl_package_read::BarePackage;
 
 use super::call::{
     evaluate_temporal_evidence, fault, refusal, select_occurrence, EvaluatedEvidence,
@@ -275,7 +275,9 @@ impl<'p> EvidencePackage<'p> {
                 fsl_package_base::internal::temporal_clause_ref_fields(found);
             let source_name = graph
                 .temporal_clauses()
-                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
+                .get(fsl_package_base::internal::temporal_clause_ref_position(
+                    found,
+                ))
                 .map(|node| node.clause().name());
             rows.names.iter().any(|row| {
                 row.declaration == *declaration
@@ -661,7 +663,9 @@ impl<'p> EvidencePackage<'p> {
                 .source()
                 .checked()
                 .temporal_clauses()
-                .get(fsl_package_base::internal::temporal_clause_ref_position(found))
+                .get(fsl_package_base::internal::temporal_clause_ref_position(
+                    found,
+                ))
                 .ok_or_else(unresolved)?;
             let evaluator_clause = node.clause();
             if !same_formula(graph, evaluator_clause.formula()) {

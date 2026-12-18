@@ -8,16 +8,16 @@
 //! `certification`, `backend`), `counterexample`, `replay`, `certificate`
 //! and the echoed `request`.
 
-use fsl_semantics::check::capability_wire;
 use std::path::{Path, PathBuf};
 
 use fsl_analyze::analyze::{Engine, Engines};
+use fsl_replay::HybridProvider;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 use crate::analyze_cli_support::{analyze_with_providers, Workspace};
 use crate::hybrid_requests::{
-    braking, braking_pair, claim, find, first_item, hybrid_fixture, interval, rational,
+    answering, braking, braking_pair, claim, find, first_item, hybrid_fixture, interval, rational,
 };
 
 const REFERENCE: &str = "fsl-hybrid-reference";
@@ -411,6 +411,84 @@ fn the_reference_provider_stops_at_its_step_budget() {
         "hybrid.max_solver_steps",
     ] {
         assert!(text.contains(member), "{member}: {item}");
+    }
+}
+
+#[test]
+#[trace("FR-1019-AC-6")]
+fn hybrid_never_proves_an_unfinished_branch() {
+    let (provider, _) = answering("hybrid-fixture", |request| {
+        let answer =
+            fsl_hybrid_reference::ReferenceProvider.solve(request, &filament_exact::Cancel::new());
+        assert!(matches!(
+            answer.verdict,
+            fsl_replay::HybridVerdict::Solved(fsl_replay::SolverResult {
+                outcome: fsl_replay::SolverOutcome::Stopped(fsl_replay::SolverStop::Steps(1)),
+                ..
+            })
+        ));
+        assert!(answer.certificate.is_none());
+        answer
+    });
+    let item = first_item(
+        "ref-partial",
+        &braking_pair(),
+        json!([{
+            "claim": "SlowEnough",
+            "backend": "hybrid-fixture",
+            "hybrid": {"limits": {"max_solver_steps": 1}},
+        }]),
+        json!({}),
+        vec![provider],
+    )
+    .1;
+    assert_eq!(item["record"]["result"], "incomplete", "{item}");
+    assert!(item.get("certificate").is_none_or(Value::is_null), "{item}");
+    assert!(
+        item.get("counterexample").is_none_or(Value::is_null),
+        "{item}"
+    );
+}
+
+#[test]
+#[trace("FR-250-AC-3")]
+fn hybrid_provider_timeout_and_unknown_keep_distinct_terminal_causes() {
+    for (name, outcome, result, cause) in [
+        (
+            "ref-physical-timeout",
+            fsl_replay::SolverOutcome::Stopped(fsl_replay::SolverStop::Time),
+            "incomplete",
+            "timed-out",
+        ),
+        (
+            "ref-physical-unknown",
+            fsl_replay::SolverOutcome::Unknown(None),
+            "inconclusive",
+            "solver-inconclusive",
+        ),
+    ] {
+        let (provider, _) = answering("hybrid-fixture", move |_| {
+            fsl_replay::HybridAnswer::solved(fsl_replay::SolverResult {
+                method: fsl_replay::SolverMethod::Unclassified,
+                outcome: outcome.clone(),
+                coverage: fsl_replay::SolverCoverage::Inductive,
+            })
+        });
+        let item = first_item(
+            name,
+            &braking_pair(),
+            json!([{"claim": "SlowEnough", "backend": "hybrid-fixture"}]),
+            json!({}),
+            vec![provider],
+        )
+        .1;
+        assert_eq!(item["record"]["result"], result, "{item}");
+        assert_eq!(item["record"]["cause"]["kind"], cause, "{item}");
+        assert!(item.get("certificate").is_none_or(Value::is_null), "{item}");
+        assert!(
+            item.get("counterexample").is_none_or(Value::is_null),
+            "{item}"
+        );
     }
 }
 

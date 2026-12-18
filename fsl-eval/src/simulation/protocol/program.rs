@@ -599,7 +599,9 @@ pub(super) fn package_templates<'a>(
                 .and_then(|node| member(&node.body, "name"))
                 .and_then(|term| term.literal_read())
                 .and_then(|literal| match literal.value {
-                    filament_contract_model::CheckedLiteralValue::Text(name) => Some(name.to_owned()),
+                    filament_contract_model::CheckedLiteralValue::Text(name) => {
+                        Some(name.to_owned())
+                    }
                     _ => None,
                 })
                 .ok_or_else(absent)
@@ -1417,8 +1419,12 @@ impl<'a> Program<'a> {
         let mut controls = BTreeMap::new();
         for control in package.controls.values() {
             let step = match control.operation {
-                fsl_package_read::protocol_view::ControlOperation::Sequence => ControlStep::Sequence,
-                fsl_package_read::protocol_view::ControlOperation::Parallel => ControlStep::Parallel,
+                fsl_package_read::protocol_view::ControlOperation::Sequence => {
+                    ControlStep::Sequence
+                }
+                fsl_package_read::protocol_view::ControlOperation::Parallel => {
+                    ControlStep::Parallel
+                }
                 fsl_package_read::protocol_view::ControlOperation::Choice => ControlStep::Choice,
                 fsl_package_read::protocol_view::ControlOperation::Attempt => ControlStep::Attempt,
                 fsl_package_read::protocol_view::ControlOperation::Recommend

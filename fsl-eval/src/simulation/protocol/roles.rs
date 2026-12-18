@@ -119,7 +119,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
                     let supply = package
                         .supply_for_slot(slot, binders, Some(&observation))
                         .map_err(|_| super::broken())?;
-                    let mut meter = self.model.fresh_meter();
+                    let mut meter = self.slot_meter();
                     let result = self
                         .evaluator
                         .evaluate_package_protocol_slot(slot, &supply, &mut meter)
@@ -442,7 +442,7 @@ impl<M: MemoryModel> ProtocolSystem<'_, M> {
         record: &Value,
         state: &ProtocolState<M>,
     ) -> Result<filament_eval::Evaluation, ExpansionStop> {
-        let mut meter = self.model.fresh_meter();
+        let mut meter = self.slot_meter();
         match guard {
             super::program::ActivationGuard::Source(body) => {
                 let observation = self.model.observation_of(&state.model)?;

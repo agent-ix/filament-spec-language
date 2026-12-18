@@ -839,6 +839,26 @@ pub(super) struct Spent {
     bytes: u64,
 }
 
+fn check_zone_storage(paid: u64, bound: u64, bytes: u64) -> Result<(), ZoneCheckLimit> {
+    if paid.checked_add(bytes).is_none_or(|next| next > bound) {
+        return Err(ZoneCheckLimit::MaxZoneBytes(bound));
+    }
+    Ok(())
+}
+
+fn admit_symbolic_vertex(
+    paid: Spent,
+    limits: ZoneCheckLimits,
+    bytes: u64,
+) -> Result<(), ZoneCheckLimit> {
+    if paid.states >= limits.max_symbolic_states {
+        return Err(ZoneCheckLimit::MaxSymbolicStates(
+            limits.max_symbolic_states,
+        ));
+    }
+    check_zone_storage(paid.bytes, limits.max_zone_bytes, bytes)
+}
+
 /// One plan's end, before the item's outcome is settled over every plan.
 enum PlanEnd {
     /// The plan holds, with the certificate of its run.
@@ -2012,34 +2032,20 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// `max_symbolic_states` and `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_vertex(&mut self, bytes: u64) -> Result<(), Halt> {
-        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxSymbolicStates, 1) {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxSymbolicStates(self.limits.max_symbolic_states),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
-        self.charge_bytes(bytes)
+        self.poll()?;
+        let paid = self.spent();
+        admit_symbolic_vertex(paid, self.limits, bytes)
+            .map_err(|limit| self.stop(ZoneStop::LimitReached(limit)))?;
+        self.zone_bytes += bytes;
+        Ok(())
     }
 
     /// Charge `bytes` of stored zones against `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Halt> {
-        if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxZoneBytes, bytes) {
-            return Err(match stop {
-                BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
-                BudgetStop::Limit(_) => self.stop(ZoneStop::LimitReached(
-                    ZoneCheckLimit::MaxZoneBytes(self.limits.max_zone_bytes),
-                )),
-                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
-                    ZoneCheckRefusal::Fault("zone-budget-accounting").into()
-                }
-            });
-        }
+        self.poll()?;
+        check_zone_storage(self.spent().bytes, self.limits.max_zone_bytes, bytes)
+            .map_err(|limit| self.stop(ZoneStop::LimitReached(limit)))?;
         self.zone_bytes += bytes;
         Ok(())
     }
