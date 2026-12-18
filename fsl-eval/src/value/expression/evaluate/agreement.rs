@@ -92,10 +92,16 @@ fn unexpected_decimal(_: &super::Integer, _: u64, _: &super::Integer) -> core::c
     unexpected_general_conversion
 )]
 #[kani::stub(filament_exact::compare_shifted, unexpected_decimal)]
+// Exact's inline_compare proves this comparison for every pair of i128 endpoints.
+#[kani::stub(
+    filament_exact::Integer::compare_funded,
+    filament_exact::Integer::inline_order
+)]
 fn integer_refusal_mapping() {
     use super::{
         standalone_refusal, Integer, IntegerInterval, Refusal, Stop, UnitScope, Value, ValueType,
     };
+    use filament_exact::kani_decimal::coefficient;
     use filament_exact::CheckedInvariantCause::{
         EqualityOperandSourceNotAdmitted, EqualityOperandTargetNotAdmitted,
     };
@@ -116,27 +122,31 @@ fn integer_refusal_mapping() {
     let accepted_target = c <= n && n <= d;
     // Concrete type tags keep unrelated recursive variants out of the formula.
     let check = |source: &ValueType, target: &ValueType, source_ok: bool, target_ok: bool| {
-        let input = ManuallyDrop::new(if !source_ok {
-            Err(Stop::Refused(Refusal::CheckedInvariant {
+        // Keep the three input variants concrete through the decision.
+        let replacement = |input| {
+            let input = ManuallyDrop::new(input);
+            ManuallyDrop::new(standalone_refusal(&input, source, target, &units))
+        };
+        if !source_ok {
+            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandSourceNotAdmitted,
-            }))
+            }));
+            assert!(replacement(input).is_none());
         } else if !target_ok {
-            Err(Stop::Refused(Refusal::CheckedInvariant {
+            let input = Err(Stop::Refused(Refusal::CheckedInvariant {
                 cause: EqualityOperandTargetNotAdmitted,
-            }))
+            }));
+            let actual = replacement(input);
+            let Some(Stop::Refused(Refusal::IntegerOutOfDomain { target: refused })) = &*actual
+            else {
+                panic!("missing integer target refusal")
+            };
+            // Both bounded target calls use the very same symbolic c..=d.
+            assert!(matches!(target, ValueType::Int(_)));
+            assert!(coefficient(refused.lower()) == Some(c));
+            assert!(coefficient(refused.upper()) == Some(d));
         } else {
-            Ok(Value::Integer(Integer::from(n)))
-        });
-        // None preserves the original result. Only a target rejection
-        // after source admission can be replaced by a domain refusal.
-        let replacement = ManuallyDrop::new(standalone_refusal(&input, source, target, &units));
-        match &*replacement {
-            Some(Stop::Refused(Refusal::IntegerOutOfDomain { target: refused })) => {
-                assert!(source_ok && !target_ok);
-                assert!(matches!(target, ValueType::Int(bounds) if refused.as_ref() == bounds));
-            }
-            None => assert!(!source_ok || target_ok),
-            _ => panic!("unexpected standalone refusal"),
+            assert!(replacement(Ok(Value::Integer(Integer::from(n)))).is_none());
         }
     };
     check(&unbounded, &unbounded, true, true);
