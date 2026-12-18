@@ -30,6 +30,7 @@ use filament_exact::Integer;
 use filament_semantic_value::fairness::PropertyForm;
 use fsl_package_read::source_read::PackageTerminalDeclaration;
 
+use super::limits::{admit_constants, Candidates};
 use crate::automaton::{bounded_shape, closure_shape, invariant_atom, BoundedKind};
 use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
@@ -315,6 +316,15 @@ pub fn encode_smt_query(
     kind: SmtQueryKind,
     limits: &SmtEncodingLimits,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
+    encode_query(subject, item, kind, limits).map_err(super::limits::encoding_stop)
+}
+
+fn encode_query(
+    subject: &ModelSubject<'_>,
+    item: SmtItem<'_>,
+    kind: SmtQueryKind,
+    limits: &SmtEncodingLimits,
+) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let clause = match item {
         SmtItem::Clause(clause) => Some(clause),
         SmtItem::DeadlockFreedom => None,
@@ -465,7 +475,9 @@ pub fn encode_smt_query(
             &built,
             &StateCopy::at(0),
             expands,
-            limits.max_candidates,
+            Candidates {
+                limit: limits.max_candidates,
+            },
         );
         if let Err(refusal @ SmtEncodingRefusal::Refused(Refusal::FieldDomain { .. })) = &read {
             return Err(refusal.clone());
@@ -526,14 +538,7 @@ pub fn encode_smt_query(
         })
         .unwrap_or(u64::MAX)
         + u64::from(!infinite);
-    let constants = depth.saturating_add(1).saturating_mul(per_position);
-    if constants > limits.max_constants {
-        return Err(too_large(
-            Measure::Constants,
-            constants,
-            limits.max_constants,
-        ));
-    }
+    admit_constants(depth, per_position, limits.max_constants)?;
     let applications_count = count_applications(&symbolic);
     if applications_count > limits.max_applications {
         return Err(too_large(
@@ -677,7 +682,9 @@ impl Query<'_, '_> {
             &self.apps,
             &StateCopy::at(position),
             !self.infinite || matches!(self.property, Property::Deadlock),
-            self.limits.max_candidates,
+            Candidates {
+                limit: self.limits.max_candidates,
+            },
         )
     }
 

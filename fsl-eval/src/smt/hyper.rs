@@ -31,6 +31,7 @@ use crate::model_subject::ModelSubject;
 use crate::simulation::model::{ModelSystem, SymbolicSubject};
 use crate::smt::expression::{Components, Reader, Sym, Views};
 use crate::smt::layout::{StateCopy, StateLayout, StateRef};
+use crate::smt::limits::{admit_constants, Candidates};
 use crate::smt::monitor::MonitorTable;
 use crate::smt::query::{
     joined, letter_term, monitor_constant, script_bytes, too_large, Disjuncts,
@@ -87,6 +88,10 @@ struct Joint {
 pub fn encode_hyper_script(
     request: HyperScriptRequest<'_, '_>,
 ) -> Result<Vec<u8>, SmtEncodingRefusal> {
+    encode_script(request).map_err(super::limits::encoding_stop)
+}
+
+fn encode_script(request: HyperScriptRequest<'_, '_>) -> Result<Vec<u8>, SmtEncodingRefusal> {
     let HyperScriptRequest {
         clause,
         subjects,
@@ -170,14 +175,7 @@ pub fn encode_hyper_script(
                 .ok_or_else(|| FAULT("a subject reading for each trace variable"))?,
         );
     }
-    let constants = depth.saturating_add(1).saturating_mul(per_position);
-    if constants > limits.max_constants {
-        return Err(too_large(
-            Measure::Constants,
-            constants,
-            limits.max_constants,
-        ));
-    }
+    admit_constants(depth, per_position, limits.max_constants)?;
 
     // `field-sort`, `parameter-domain` and `field-domain`, per copy.
     let mut layouts = Vec::new();
@@ -210,7 +208,9 @@ pub fn encode_hyper_script(
             apps,
             &StateCopy::hyper(0, quantifier.variable()),
             false,
-            limits.max_candidates,
+            Candidates {
+                limit: limits.max_candidates,
+            },
         );
         if let Err(refusal @ SmtEncodingRefusal::Refused(Refusal::FieldDomain { .. })) = &read {
             return Err(refusal.clone());
@@ -287,6 +287,7 @@ pub fn encode_hyper_script(
     }
     let matcher = CheckedStepMatch::new(first_package, clause);
     let mut kept: Vec<Joint> = Vec::new();
+    let mut denied = false;
     let mut digits = vec![0usize; variables];
     loop {
         let tuple = |digits: &[usize]| -> Vec<String> {
@@ -329,20 +330,14 @@ pub fn encode_hyper_script(
                 .collect();
             matcher.universal(&bindings, &labels, meter)
         };
-        match reading {
-            Ok(MatchReading::Holds) => kept.push(Joint {
-                digits: digits.clone(),
-                undefined: false,
-            }),
-            Ok(MatchReading::Fails) => {}
+        let undefined = match reading {
+            Ok(MatchReading::Holds) => Some(false),
+            Ok(MatchReading::Fails) => None,
             Ok(MatchReading::Undefined { conjunct, .. }) => {
                 if conjunct >= universal.len() {
                     return Err(FAULT("an undefined conjunct is a conjunct of mu_universal"));
                 }
-                kept.push(Joint {
-                    digits: digits.clone(),
-                    undefined: true,
-                });
+                Some(true)
             }
             Ok(MatchReading::Refused {
                 outcome: crate::simulation::model::ClauseOutcome::Allocation { requested, .. },
@@ -351,6 +346,18 @@ pub fn encode_hyper_script(
             Ok(MatchReading::Refused { conjunct, .. }) => return Err(refused(conjunct, &digits)),
             Ok(MatchReading::Fault(internal)) => return Err(SmtEncodingRefusal::Fault(internal)),
             Err(incomplete) => return Err(refused(incomplete.conjunct, &digits)),
+        };
+        if let Some(undefined) = undefined {
+            if kept.len() as u64 >= limits.max_applications {
+                // Match-expression refusals have precedence over an encoding
+                // cap. Finish checking matches without retaining unpaid rows.
+                denied = true;
+            } else {
+                kept.push(Joint {
+                    digits: digits.clone(),
+                    undefined,
+                });
+            }
         }
         // The first variable varies slowest.
         let mut position = variables;
@@ -372,10 +379,10 @@ pub fn encode_hyper_script(
 
     // `too-large` for `applications`, over the joint disjuncts of one step.
     let joint_count = kept.len() as u64;
-    if joint_count > limits.max_applications {
+    if denied || joint_count > limits.max_applications {
         return Err(too_large(
             Measure::Applications,
-            joint_count,
+            joint_count.saturating_add(u64::from(denied)),
             limits.max_applications,
         ));
     }
@@ -729,7 +736,9 @@ impl Product<'_, '_> {
                     self.applications(variable)?,
                     &self.copy(position, variable),
                     false,
-                    self.limits.max_candidates,
+                    Candidates {
+                        limit: self.limits.max_candidates,
+                    },
                 )?);
             }
             facts.push(at_position);

@@ -29,7 +29,7 @@ use serde_json::Value;
 
 use crate::arith::{bounded, box_round, widen};
 use crate::box_arithmetic::{box_hull, box_tube, box_within};
-use crate::model_kernel::{Reader, Stop};
+use crate::model_kernel::{Deadlines, Reader, Stop};
 use crate::options::Settings;
 use crate::wire::{self, HybridReferenceWireStep};
 
@@ -114,10 +114,46 @@ pub(crate) struct Run<'a, 'w> {
     pub(crate) req: &'a HybridSolveRequest<'a>,
     pub(crate) reader: Reader<'a, 'w>,
     pub(crate) set: Settings,
-    steps_max: u64,
-    used: u64,
-    pub(crate) deadline: Option<Instant>,
+    attempts: AttemptBudget,
+    deadline: Deadlines,
     pub(crate) cancel: &'a Cancel,
+}
+
+/// The provider owns these Picard attempts independently of expression reading
+/// and certificate checking. Advancing the native solver spends no scalar W.
+struct AttemptBudget {
+    limit: u64,
+    consumed: u64,
+}
+
+impl AttemptBudget {
+    #[implements("FR-1019-AC-6", "FR-276-AC-7")]
+    fn admit(&mut self, cancel: &Cancel, deadline: Deadlines) -> Result<(), Halt> {
+        poll_cancel(cancel, deadline)?;
+        if self.consumed >= self.limit {
+            return Err(Halt::Stop(SolverStop::Steps(self.limit)));
+        }
+        poll_timeout(deadline)?;
+        self.consumed += 1;
+        Ok(())
+    }
+}
+
+fn poll_cancel(cancel: &Cancel, deadline: Deadlines) -> Result<(), Halt> {
+    deadline.observe_caller(cancel);
+    if cancel.poll() {
+        return Err(Halt::Cancelled(
+            cancel.tripped().expect("denied poll records its cause"),
+        ));
+    }
+    Ok(())
+}
+
+fn poll_timeout(deadline: Deadlines) -> Result<(), Halt> {
+    if deadline.provider_expired() {
+        return Err(Halt::Stop(SolverStop::Time));
+    }
+    Ok(())
 }
 
 pub(crate) fn half(value: &Rational) -> Rational {
@@ -144,16 +180,19 @@ pub(crate) fn stopped(stop: SolverStop) -> HybridAnswer {
     })
 }
 
-/// The existing request budget produces one absolute solver deadline.
+/// Start the provider clock after preparation. The request's deadline still
+/// stops direct callers, with its own cause.
 #[implements("FSpec-FR-193-AC-8")]
-fn deadline(request: &HybridSolveRequest<'_>) -> Option<Instant> {
+fn deadlines(request: &HybridSolveRequest<'_>) -> Deadlines {
     let seconds = request.budget.time_seconds().map(Duration::from_secs);
+    let caller = request.deadline_ms.map(Duration::from_millis);
     // A limit too large for the clock to represent is no deadline.
-    [seconds, request.deadline_ms.map(Duration::from_millis)]
-        .into_iter()
-        .flatten()
-        .min()
-        .and_then(|limit| Instant::now().checked_add(limit))
+    let now = Instant::now();
+    let absolute = |limit: Duration| now.checked_add(limit);
+    Deadlines {
+        caller: caller.and_then(absolute),
+        provider: seconds.and_then(absolute),
+    }
 }
 
 /// The lifecycle's existing post-engine guard (analyze.rs's verdict_cancel)
@@ -179,14 +218,16 @@ pub(crate) fn solve(request: &HybridSolveRequest<'_>, cancel: &Cancel) -> Hybrid
         Err(Stop::Deadline) => return stopped(SolverStop::Time),
         Err(Stop::Native(_)) => return unknown(),
     };
-    let deadline = deadline(request);
-    reader.set_deadline(deadline);
+    let deadline = deadlines(request);
+    reader.set_deadline(Some(deadline));
     let mut run = Run {
         req: request,
         reader,
         set: Settings::read(&request.options),
-        steps_max: request.budget.steps().unwrap_or(u64::MAX),
-        used: 0,
+        attempts: AttemptBudget {
+            limit: request.budget.steps().unwrap_or(u64::MAX),
+            consumed: 0,
+        },
         deadline,
         cancel,
     };
@@ -202,27 +243,13 @@ impl<'a> Run<'a, '_> {
     /// Stop on cancellation or the wall-clock budget, charging no step.
     #[implements("FSpec-FR-193-AC-8", "FR-276-AC-7")]
     pub(crate) fn tick(&self) -> Result<(), Halt> {
-        if self.cancel.poll() {
-            return Err(Halt::Cancelled(
-                self.cancel
-                    .tripped()
-                    .expect("denied poll records its cause"),
-            ));
-        }
-        if self.deadline.is_some_and(|limit| Instant::now() >= limit) {
-            return Err(Halt::Stop(SolverStop::Time));
-        }
-        Ok(())
+        poll_cancel(self.cancel, self.deadline)?;
+        poll_timeout(self.deadline)
     }
 
     /// One Picard attempt: the unit the step and time budgets count.
     pub(crate) fn attempt(&mut self) -> Result<(), Halt> {
-        self.tick()?;
-        if self.used >= self.steps_max {
-            return Err(Halt::Stop(SolverStop::Steps(self.steps_max)));
-        }
-        self.used += 1;
-        Ok(())
+        self.attempts.admit(self.cancel, self.deadline)
     }
 
     /// The a-priori box of one step from `bx` over `h` (FR-1019 "Dwells"),
@@ -338,17 +365,31 @@ impl<'a> Run<'a, '_> {
         }
     }
 
-    /// Check `value` as `expect`'s form against the claim with the solver's
-    /// own meter; `None` when the reader refuses it.
+    /// Check the complete candidate against the claim using a checker-owned
+    /// allowance. A physical stop leaves the candidate unaccepted.
+    #[implements("FR-276-AC-7")]
     pub(crate) fn check(
         &self,
         expect: HybridCertificateExpect<'_>,
         value: &Value,
         coverage: Option<&HybridProofCoverage>,
-    ) -> Option<HybridCertificateOutcome> {
-        let certificate = read_hybrid_certificate(self.req.input.model(), expect, value).ok()?;
-        let mut meter = HybridReplayMeter::new(WORK_UNITS).with_cancel(self.cancel);
-        check_hybrid_certificate_for(self.req.input, &certificate, coverage, None, &mut meter).ok()
+    ) -> Result<Option<HybridCertificateOutcome>, Halt> {
+        self.tick()?;
+        let checked = read_hybrid_certificate(self.req.input.model(), expect, value)
+            .ok()
+            .and_then(|certificate| {
+                let mut meter = HybridReplayMeter::new(WORK_UNITS).with_cancel(self.cancel);
+                check_hybrid_certificate_for(
+                    self.req.input,
+                    &certificate,
+                    coverage,
+                    None,
+                    &mut meter,
+                )
+                .ok()
+            });
+        self.tick()?;
+        Ok(checked)
     }
 
     /// The claim rule of `flowpipe` for a sub-box of the initial states:
@@ -567,7 +608,8 @@ impl<'a> Run<'a, '_> {
         let pipe = self.pipe(starts, &cap)?;
         let coverage = Self::coverage(&pipe, &cap);
         let value = wire::flowpipe(self.req.input.model(), &pipe.steps);
-        let Some(outcome) = self.check(HybridCertificateExpect::Bounded, &value, Some(&coverage))
+        let Some(outcome) =
+            self.check(HybridCertificateExpect::Bounded, &value, Some(&coverage))?
         else {
             return Err(Halt::Give);
         };
@@ -674,7 +716,7 @@ impl<'a> Run<'a, '_> {
             all.push(bx);
         }
         let value = wire::inductive(self.req.input.model(), &all);
-        match self.check(HybridCertificateExpect::Inductive, &value, None) {
+        match self.check(HybridCertificateExpect::Inductive, &value, None)? {
             Some(HybridCertificateOutcome::Accepted(_)) => Ok(HybridAnswer {
                 verdict: fsl_replay::HybridVerdict::Solved(SolverResult {
                     method: SolverMethod::InductiveEnclosure,
@@ -685,5 +727,54 @@ impl<'a> Run<'a, '_> {
             }),
             _ => Err(Halt::Give),
         }
+    }
+}
+
+#[cfg(test)]
+mod accounting_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-1019-AC-6", "FR-276-AC-7")]
+    fn solver_attempt_keeps_logical_and_physical_stops_distinct() {
+        let cancel = Cancel::new();
+        let now = Instant::now();
+        let expired = Deadlines {
+            caller: None,
+            provider: Some(now),
+        };
+        let mut attempts = AttemptBudget {
+            limit: 1,
+            consumed: 0,
+        };
+        assert!(matches!(
+            attempts.admit(&cancel, expired),
+            Err(Halt::Stop(SolverStop::Time))
+        ));
+        assert_eq!(attempts.consumed, 0);
+        attempts
+            .admit(
+                &cancel,
+                Deadlines {
+                    caller: None,
+                    provider: None,
+                },
+            )
+            .unwrap();
+        assert!(matches!(
+            attempts.admit(&cancel, expired),
+            Err(Halt::Stop(SolverStop::Steps(1)))
+        ));
+        assert_eq!(attempts.consumed, 1);
+        let caller_expired = Deadlines {
+            caller: Some(now),
+            ..expired
+        };
+        assert!(matches!(
+            attempts.admit(&cancel, caller_expired),
+            Err(Halt::Cancelled(CancelCause::Deadline))
+        ));
+        assert_eq!(attempts.consumed, 1);
     }
 }

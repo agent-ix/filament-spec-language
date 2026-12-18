@@ -53,8 +53,8 @@ use crate::certificate::subject::{
     own_item_clause, CheckedSubject, OwnClause, SubjectBinding, SubjectPackage, SubjectRunLimits,
 };
 use fsl_replay_base::model_check::item::CheckItem;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::result::terminal_data::IncompleteCause;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 
 /// The bases an SMT backend may report for a temporal proof (FR-127).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -79,7 +79,9 @@ impl SmtProofBasis {
             Self::BoundedComplete { depth } => {
                 fsl_replay_base::proof_result::ProofBasis::BoundedComplete { depth }
             }
-            Self::Inductive { depth } => fsl_replay_base::proof_result::ProofBasis::Inductive { depth },
+            Self::Inductive { depth } => {
+                fsl_replay_base::proof_result::ProofBasis::Inductive { depth }
+            }
         }
     }
 }
@@ -207,6 +209,7 @@ impl Budget<'_> {
         Ok(())
     }
 
+    #[implements("FR-314-AC-5")]
     fn charge(
         &self,
         counter: &Cell<u64>,
@@ -215,18 +218,19 @@ impl Budget<'_> {
         count: u64,
     ) -> Result<(), Halt> {
         self.poll()?;
-        let total = counter.get().saturating_add(count);
-        if total > value {
-            return Err(Halt::Check(SmtProofCheck::Stopped(
+        match counter.get().checked_add(count) {
+            Some(total) if total <= value => {
+                counter.set(total);
+                Ok(())
+            }
+            _ => Err(Halt::Check(SmtProofCheck::Stopped(
                 IncompleteCause::LimitReached {
                     limit,
                     value,
                     required: None,
                 },
-            )));
+            ))),
         }
-        counter.set(total);
-        Ok(())
     }
 
     fn bytes(&self, count: usize) -> Result<(), Halt> {
@@ -245,6 +249,54 @@ impl Budget<'_> {
             self.limits.max_certificate_edges,
             count,
         )
+    }
+}
+
+#[cfg(test)]
+mod accounting_tests {
+    use super::*;
+    use ix_trace_rs::trace;
+
+    #[test]
+    #[trace("FR-314-AC-5")]
+    fn smt_checker_preserves_its_paid_edge_prefix() {
+        let cancel = Cancel::new();
+        let mut budget = Budget {
+            limits: CertificateCheckLimits {
+                max_certificate_edges: 1,
+                ..CertificateCheckLimits::default()
+            },
+            bytes: Cell::new(0),
+            edges: Cell::new(0),
+            cancel: &cancel,
+        };
+        assert!(budget.edges(1).is_ok());
+        assert!(matches!(
+            budget.edges(1),
+            Err(Halt::Check(SmtProofCheck::Stopped(
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::CertificateMaxEdges,
+                    value: 1,
+                    required: None,
+                }
+            )))
+        ));
+        assert_eq!(budget.edges.get(), 1);
+        assert_eq!(budget.bytes.get(), 0);
+
+        budget.limits.max_certificate_edges = u64::MAX;
+        budget.edges.set(u64::MAX);
+        assert!(matches!(
+            budget.edges(1),
+            Err(Halt::Check(SmtProofCheck::Stopped(
+                IncompleteCause::LimitReached {
+                    limit: ModelCheckLimit::CertificateMaxEdges,
+                    value: u64::MAX,
+                    required: None,
+                }
+            )))
+        ));
+        assert_eq!(budget.edges.get(), u64::MAX);
     }
 }
 

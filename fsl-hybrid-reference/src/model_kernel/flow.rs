@@ -133,9 +133,7 @@ fn poly_of_inner<'a>(
                     pending.push(PolyTask::Negate);
                     pending.push(PolyTask::Read(value));
                 }
-                Head::Node(Instruction::Ranged(value, ..)) => {
-                    pending.push(PolyTask::Read(value))
-                }
+                Head::Node(Instruction::Ranged(value, ..)) => pending.push(PolyTask::Read(value)),
                 Head::Node(Instruction::Arithmetic(ArithmeticOp::Div, left, right)) => {
                     let Some(divisor) = constant(source, right, resources)? else {
                         values.push(None);

@@ -16,9 +16,9 @@ use fsl_foundation::RequestIndex;
 use fsl_package::{CheckedPackage, EmitLimits};
 use fsl_package_base::wire_id::WireGraph;
 use fsl_replay::{
-    hybrid_locus_wire, Certification, ExactGap, HybridCounterexample, HybridCounterexampleKind,
-    HybridInput, HybridReplayMeter, HybridReplayRefusal, HybridSettlement, HybridSolveRequest,
-    HybridVerdict, IncompleteCause, ModelCheckLimit, TerminalValue, UnsupportedConstruct,
+    hybrid_locus_wire, ExactGap, HybridCounterexample, HybridCounterexampleKind, HybridInput,
+    HybridReplayMeter, HybridReplayRefusal, HybridSolveRequest, IncompleteCause, ModelCheckLimit,
+    TerminalValue, UnsupportedConstruct,
 };
 use fsl_route::Mode;
 use fsl_semantics::check::CheckedHybridModel;

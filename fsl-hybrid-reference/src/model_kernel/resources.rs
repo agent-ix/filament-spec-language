@@ -31,19 +31,38 @@ impl From<ExpansionGap> for Stop {
     }
 }
 
+/// The caller's cancellation deadline and the provider's physical timeout.
+#[derive(Clone, Copy)]
+pub(crate) struct Deadlines {
+    pub(crate) caller: Option<Instant>,
+    pub(crate) provider: Option<Instant>,
+}
+
+impl Deadlines {
+    pub(crate) fn observe_caller(self, cancel: &Cancel) {
+        if self.caller.is_some_and(|at| Instant::now() >= at) {
+            cancel.cancel(CancelCause::Deadline);
+        }
+    }
+
+    pub(crate) fn provider_expired(self) -> bool {
+        self.provider.is_some_and(|at| Instant::now() >= at)
+    }
+}
+
 /// The caller supplies its already-used meter, original cancellation handle
 /// and already-computed solver deadline. No allowance or timer starts here.
 pub(crate) struct Resources<'a> {
     pub(super) meter: &'a mut HybridReplayMeter,
     pub(super) cancel: &'a Cancel,
-    pub(super) deadline: Option<Instant>,
+    pub(super) deadline: Option<Deadlines>,
 }
 
 impl<'a> Resources<'a> {
     pub(crate) fn new(
         meter: &'a mut HybridReplayMeter,
         cancel: &'a Cancel,
-        deadline: Option<Instant>,
+        deadline: Option<Deadlines>,
     ) -> Self {
         Self {
             meter,
@@ -60,6 +79,9 @@ impl<'a> Resources<'a> {
     /// One original expression-reading charge, before that read begins.
     #[implements("FR-276-AC-7")]
     pub(super) fn unit(&mut self) -> Result<(), Stop> {
+        if let Some(deadline) = self.deadline {
+            deadline.observe_caller(self.cancel);
+        }
         if self.cancel.poll() {
             return Err(Stop::Cancelled(
                 self.cancel
@@ -78,12 +100,15 @@ impl<'a> Resources<'a> {
     }
 }
 
-pub(super) fn poll_handles(cancel: &Cancel, deadline: Option<Instant>) -> Result<(), Stop> {
+pub(super) fn poll_handles(cancel: &Cancel, deadline: Option<Deadlines>) -> Result<(), Stop> {
+    if let Some(deadline) = deadline {
+        deadline.observe_caller(cancel);
+    }
     if let Some(cause) = cancel.cause() {
         cancel.poll();
         return Err(Stop::Cancelled(cause));
     }
-    if deadline.is_some_and(|deadline| Instant::now() >= deadline) {
+    if deadline.is_some_and(Deadlines::provider_expired) {
         return Err(Stop::Deadline);
     }
     Ok(())
