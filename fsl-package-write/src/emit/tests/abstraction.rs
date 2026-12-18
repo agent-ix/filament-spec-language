@@ -12,9 +12,9 @@ use filament_exact::{Identifier, NodeKey, PathSegment};
 use filament_semantic_value::checking::CheckMode;
 use fsl_foundation::diagnostic::Code;
 use fsl_semantics::check::{
-    AbstractionKey, AuthoredBinding, BindingValueViews, CheckCause, FrameBinding, ObjectBinding,
-    PopulationBinding, RustField, RustParameter, RustPath, RustReceiver, ValueView,
-    SemanticCheckRefusal,
+    AbstractionKey, AbstractionRefusal, AuthoredBinding, BindingValueViews, CheckCause,
+    FrameBinding, MalformedEntry, ObjectBinding, PopulationBinding, RustField, RustParameter,
+    RustPath, RustReceiver, ValueView, SemanticCheckRefusal,
 };
 use filament_contract_model::CheckedNodeId;
 use fsl_package_read::PackageAbstractionBindings;
@@ -109,6 +109,22 @@ fn linked_with_abstraction(abstraction: &str) -> (Vec<u8>, CheckedPackage) {
         .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"))
 }
 
+fn single_abstraction_refusal(refusals: Vec<SemanticCheckRefusal>) -> AbstractionRefusal {
+    assert_eq!(refusals.len(), 1, "one binding refusal: {refusals:#?}");
+    let refusal = refusals.into_iter().next().unwrap();
+    assert_eq!(refusal.cause.code(), Code::InvalidModelBinding);
+    match *refusal.cause {
+        CheckCause::Abstraction(cause) => *cause,
+        other => panic!("an abstraction binding refusal: {other:#?}"),
+    }
+}
+
+fn relationship_source(name: &str, selectors: &str) -> String {
+    format!(
+        "abstraction Bad using v {{ type M::ConfigVersion to \"Version\" {{ version to \"version\"; }}; type M::Base to \"Base\" {{ f to \"f\"; }}; population M::configs to \"state::configs\"; relationship {name} to \"state::owns\" {{ {selectors} }}; }}"
+    )
+}
+
 fn checked_with_abstraction(
     abstraction: &str,
 ) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
@@ -118,6 +134,22 @@ fn checked_with_abstraction(
 fn checked_with_abstraction_result_type(
     abstraction: &str,
     result_type: Option<&str>,
+) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
+    checked_with_abstraction_options(abstraction, result_type, None)
+}
+
+fn checked_with_abstraction_relationship_order(
+    abstraction: &str,
+    source_ordered: bool,
+    target_ordered: bool,
+) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
+    checked_with_abstraction_options(abstraction, None, Some((source_ordered, target_ordered)))
+}
+
+fn checked_with_abstraction_options(
+    abstraction: &str,
+    result_type: Option<&str>,
+    relationship_order: Option<(bool, bool)>,
 ) -> Result<(Vec<u8>, CheckedPackage), Vec<SemanticCheckRefusal>> {
     let mut document_value = fixture::document();
     if !abstraction.is_empty() {
@@ -137,6 +169,7 @@ fn checked_with_abstraction_result_type(
             .expect("ConfigVersion.note is in the fixture");
         note["typeRef"] = fixture::id("Metadata").into();
         if abstraction.contains("relationship M::owns") {
+            let (source_ordered, target_ordered) = relationship_order.unwrap_or((true, true));
             config["relationships"] = json!([{
                 "identity": fixture::id("relationship/ConfigVersion-owns-Base"),
                 "category": "structural",
@@ -146,12 +179,12 @@ fn checked_with_abstraction_result_type(
                 "sourceEnd": {
                     "type": fixture::id("ConfigVersion"),
                     "role": "owner",
-                    "multiplicity": {"lower": 0, "upper": 8, "ordered": true, "unique": false}
+                    "multiplicity": {"lower": 0, "upper": 8, "ordered": source_ordered, "unique": false}
                 },
                 "targetEnd": {
                     "type": fixture::id("Base"),
                     "role": "base",
-                    "multiplicity": {"lower": 0, "upper": 8, "ordered": true, "unique": false}
+                    "multiplicity": {"lower": 0, "upper": 8, "ordered": target_ordered, "unique": false}
                 }
             }]);
         }
@@ -821,6 +854,98 @@ fn source_relationship_extent_requires_positions_for_ordered_ends() {
         format!("{refusals:?}").contains("MissingRelationshipSelector(\"source_position\")"),
         "{refusals:?}"
     );
+}
+
+/// Relationship selector omissions and malformed combinations refuse at the
+/// authored binding, including positions that do not match end ordering.
+#[trace("FSpec-FR-450-AC-12")]
+#[test]
+fn source_relationship_selector_refusals_cover_ac12() {
+    enum Expected {
+        Malformed(MalformedEntry),
+        InvalidRustField(&'static str),
+    }
+
+    let cases = [
+        (
+            "missing source endpoint",
+            "target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::MissingRelationshipSelector("source")),
+        ),
+        (
+            "missing target endpoint",
+            "source field \"owner\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::MissingRelationshipSelector("target")),
+        ),
+        (
+            "repeated source endpoint",
+            "source field \"owner\"; source field \"owner_again\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::DuplicateRelationshipSelector("source")),
+        ),
+        (
+            "repeated target endpoint",
+            "source field \"owner\"; target field \"base\"; target field \"base_again\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::DuplicateRelationshipSelector("target")),
+        ),
+        (
+            "duplicate position selector",
+            "source field \"owner\"; target field \"base\"; source_position field \"owner_index\"; source_position field \"owner_index_again\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::Malformed(MalformedEntry::DuplicateRelationshipSelector("source_position")),
+        ),
+        (
+            "position on unordered source end",
+            "source field \"owner\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            Some((false, true)),
+            "M::owns",
+            Expected::Malformed(MalformedEntry::UnexpectedRelationshipPosition("source_position")),
+        ),
+        (
+            "malformed Rust field spelling",
+            "source field \"bad-name\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::owns",
+            Expected::InvalidRustField("bad-name"),
+        ),
+        (
+            "wrong-kind relationship target",
+            "source field \"owner\"; target field \"base\"; source_position field \"owner_index\"; target_position field \"base_index\";",
+            None,
+            "M::ConfigVersion",
+            Expected::Malformed(MalformedEntry::NotARelationship),
+        ),
+    ];
+
+    for (label, selectors, order, name, expected) in cases {
+        let source = relationship_source(name, selectors);
+        let result = match order {
+            Some((source_ordered, target_ordered)) => {
+                checked_with_abstraction_relationship_order(&source, source_ordered, target_ordered)
+            }
+            None => checked_with_abstraction(&source),
+        };
+        let cause =
+            single_abstraction_refusal(result.expect_err("the selector shape is inadmissible"));
+        match expected {
+            Expected::Malformed(expected) => assert!(
+                matches!(&cause, AbstractionRefusal::MalformedDeclaration { entry, .. } if entry == &expected),
+                "{label}: {cause:#?}"
+            ),
+            Expected::InvalidRustField(expected) => assert!(
+                matches!(&cause, AbstractionRefusal::InvalidRustSpelling { segment, .. } if segment.as_str() == expected),
+                "{label}: {cause:#?}"
+            ),
+        }
+    }
 }
 
 /// FSpec FR-353/FR-450: absent required views and incompatible or unstable pointer
