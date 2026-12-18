@@ -102,3 +102,19 @@ pub(crate) fn run_file_with_limits(path: &Path, limits: RunLimits) -> Output {
         Err(error) => refusal(&error, false),
     }
 }
+
+/// `command::analyze` over the request file at `path`.
+pub(crate) fn analyze_file(path: &Path) -> Output {
+    match command::analyze(
+        path,
+        &crate::negotiation::Fr290,
+        &filament_exact::Cancel::new(),
+    ) {
+        Ok(result) => Output {
+            status: Status(result.exit_code),
+            stdout: format!("{}\n", result.value).into_bytes(),
+            stderr: Vec::new(),
+        },
+        Err(error) => refusal(&error, false),
+    }
+}
