@@ -2546,9 +2546,6 @@ pub struct ModelSystem<'a> {
     bounded: std::sync::OnceLock<bool>,
 }
 
-/// One model transition expansion, shared with the model-probability layer.
-pub(super) type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
-
 /// A worker-local model system whose checked scalar calls use one prepared
 /// whole-run evaluator binding. The underlying [`ModelSystem`] remains
 /// thread-safe for the legacy interpreter routes.
@@ -5936,11 +5933,6 @@ impl<'a> ModelSystem<'a> {
             .find(|application| application.declaring == declaring && application.name == name)
             .map(|application| application.text.as_str())
     }
-
-    /// Clear retained expansion data for this model run. The admitted
-    /// application table contains immutable declarations only; successors
-    /// and their per-state application results are never memoized here.
-    pub(crate) fn forget_applications(&self) {}
 
     /// Borrow an operation's existing declaration text under the original
     /// caller's work and cancellation prefix. No declaration is cloned.
