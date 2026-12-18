@@ -126,7 +126,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
                 fsl_eval::simulation::subject::InitialStateRefusal::Expansion(stop),
             )) => {
                 return Ok(StepResult {
-                    verdict: stop_verdict(abstract_system.model(), stop),
+                    verdict: stop_verdict(abstract_system, stop),
                     abstract_successors: 0,
                 });
             }

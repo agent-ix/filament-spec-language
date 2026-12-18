@@ -3012,6 +3012,12 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     return Some(Err(ProtocolInitialAdmissionError::Admission(error)));
                 }
                 if model.is_none() {
+                    let Some(candidate) = candidate.take() else {
+                        done = true;
+                        return Some(Err(ProtocolInitialAdmissionError::Initial(
+                            InitialStateRefusal::Expansion(stop(BROKEN)),
+                        )));
+                    };
                     match candidate.materialize() {
                         Ok(state) => *model = Some(state),
                         Err(refusal) => {
@@ -3035,7 +3041,7 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     return Some(Err(ProtocolInitialAdmissionError::Initial(refusal)));
                 }
             };
-            current = Some((candidate, None, Box::new(self.over_values.iter())));
+            current = Some((Some(candidate), None, Box::new(self.over_values.iter())));
         }))
     }
 

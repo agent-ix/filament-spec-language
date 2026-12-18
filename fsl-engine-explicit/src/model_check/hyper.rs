@@ -601,6 +601,8 @@ struct Totals {
     automaton_states: u64,
     depth: u64,
     fingerprint_key_inputs: u64,
+    #[cfg(feature = "test-support")]
+    generated_model_initial_states: u64,
     /// The product states the state constraint cut a successor at.
     boundary: u64,
 }
@@ -625,7 +627,7 @@ impl Totals {
     fn stats(&self) -> RunStats {
         RunStats {
             #[cfg(feature = "test-support")]
-            generated_model_initial_states: 0,
+            generated_model_initial_states: self.generated_model_initial_states,
             #[cfg(feature = "test-support")]
             constructed_protocol_initial_states: 0,
             product_states: self.states,
@@ -1175,6 +1177,15 @@ struct Run<'r, 'a> {
 }
 
 impl<'a> Run<'_, 'a> {
+    #[cfg(feature = "test-support")]
+    fn sync_generated_initial_states(&self, totals: &mut Totals) {
+        totals.generated_model_initial_states = self
+            .systems
+            .iter()
+            .map(|system| system.generated_initial_count())
+            .fold(0, u64::saturating_add);
+    }
+
     fn decide(
         mut self,
         instances: &[Vec<ParameterBinding>],
@@ -1873,7 +1884,7 @@ impl<'a> Run<'_, 'a> {
     fn build<'x>(
         &'x self,
         instance: &'x [ParameterBinding],
-        totals: &Totals,
+        totals: &mut Totals,
     ) -> Result<Result<Built<'x, 'a>, HyperOutcome>, ModelCheckRefusal> {
         let clause = self.request.clause;
         let evaluator_clause = self.request.evaluator_clause;
@@ -1977,6 +1988,8 @@ impl<'a> Run<'_, 'a> {
             Built::Witness(product) => product.start(),
             Built::Projected(product) => product.start(),
         };
+        #[cfg(feature = "test-support")]
+        self.sync_generated_initial_states(totals);
         if started.is_err() {
             return self.halted(&built, totals).map(Err);
         }
@@ -2146,6 +2159,8 @@ impl<'a> Run<'_, 'a> {
                 self.retained(product, &group, cap, totals, || product.take_halt())?
             }
         };
+        #[cfg(feature = "test-support")]
+        self.sync_generated_initial_states(totals);
         let transitions = match &exploration.outcome {
             Outcome::Exhaustive(stats) => stats.transitions,
             Outcome::BoundReached { stats, .. }

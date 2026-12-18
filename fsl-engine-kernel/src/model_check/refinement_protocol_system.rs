@@ -189,6 +189,28 @@ impl<'a> AbstractProtocolSystem<'a> {
         }
     }
 
+    /// Number of initial model candidates materialized by this protocol
+    /// system during the current test-support run.
+    #[cfg(feature = "test-support")]
+    pub fn generated_model_initial_states(&self) -> u64 {
+        match &self.0.inner {
+            ProtocolSystemKind::Sc(system) => system.generated_model_initial_states(),
+            ProtocolSystemKind::Tso(system) => system.generated_model_initial_states(),
+            ProtocolSystemKind::Ra(system) => system.generated_model_initial_states(),
+        }
+    }
+
+    /// Number of protocol roots constructed by this system during the
+    /// current test-support run.
+    #[cfg(feature = "test-support")]
+    pub fn constructed_protocol_initial_states(&self) -> u64 {
+        match &self.0.inner {
+            ProtocolSystemKind::Sc(system) => system.constructed_protocol_initial_states(),
+            ProtocolSystemKind::Tso(system) => system.constructed_protocol_initial_states(),
+            ProtocolSystemKind::Ra(system) => system.constructed_protocol_initial_states(),
+        }
+    }
+
     /// Initial states of the abstract protocol, settled one at a time.
     pub fn initial(
         &self,

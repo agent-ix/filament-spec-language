@@ -2413,11 +2413,42 @@ impl Run<'_, '_> {
         reason = "fsl-replay may be built with its test-support counts while this crate is not"
     )]
     fn stats(&self) -> RunStats {
+        #[cfg(feature = "test-support")]
+        let (generated_model_initial_states, constructed_protocol_initial_states) = {
+            let mut models = vec![self.concrete, self.abstract_system];
+            if let Some(protocol) = self.concrete_protocol {
+                models.push(protocol.model());
+            }
+            if let Some(protocol) = self.abstract_protocol {
+                models.push(protocol.model());
+            }
+            let mut seen_models = BTreeSet::new();
+            let generated = models
+                .into_iter()
+                .filter(|model| seen_models.insert(std::ptr::from_ref(*model) as usize))
+                .map(|model| model.generated_initial_count())
+                .fold(0, u64::saturating_add);
+
+            let mut protocols = Vec::new();
+            if let Some(protocol) = self.concrete_protocol {
+                protocols.push(protocol);
+            }
+            if let Some(protocol) = self.abstract_protocol {
+                protocols.push(protocol);
+            }
+            let mut seen_protocols = BTreeSet::new();
+            let constructed = protocols
+                .into_iter()
+                .filter(|protocol| seen_protocols.insert(std::ptr::from_ref(*protocol) as usize))
+                .map(|protocol| protocol.constructed_protocol_initial_states())
+                .fold(0, u64::saturating_add);
+            (generated, constructed)
+        };
         RunStats {
             #[cfg(feature = "test-support")]
-            generated_model_initial_states: 0,
+            generated_model_initial_states,
             #[cfg(feature = "test-support")]
-            constructed_protocol_initial_states: 0,
+            constructed_protocol_initial_states,
             product_states: widen(self.nodes.len()),
             product_edges: widen(self.edges),
             stutter_edges: 0,

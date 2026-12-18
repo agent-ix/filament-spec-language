@@ -1015,6 +1015,194 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
     ));
 }
 
+/// A finite model with two self-composed traces has four joint states and
+/// nine canonical successor tuples per state (step(0), step(1), or reset for
+/// each trace). The exact shared-W schedule retains a complete liveness graph;
+/// one fewer grant stops before its final tuple and withholds loop evidence.
+#[trace("TC-601", "FR-176-AC-3", "FR-255-AC-43")]
+#[test]
+fn hyper_self_composition_liveness_complete_graph_needs_every_tuple_grant() {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = World::new(
+        Vault::Secure,
+        true,
+        &[(0, 0)],
+        "hyper Returns using inf over behaviours (v: V::Vault) \\
+         forall trace a of V forall trace b of V \\
+         { always eventually holds(v.l @ a = 0 and v.l @ b = 0) }",
+    );
+    let seams = world.seams();
+    let run = |work_units| {
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let mut accounting = Ok(ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        ));
+        let result = fsl_analyze::model_check::check_hyper_with_owner(
+            fsl_analyze::model_check::HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                clause: &world.extra.clause,
+                evaluator_clause: &world.extra.evaluator_clause,
+                subjects: vec![world.subject()],
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: None,
+                max_depth: None,
+            },
+            &Cancel::new(),
+            &mut output_owner,
+            &mut accounting,
+        )
+        .expect("the liveness product has a typed outcome");
+        (output_owner, result)
+    };
+
+    // Two initial roots, the initial joint tuple, and nine candidates from
+    // each of the four model-state tuples.
+    const COMPLETE_WORK: u64 = 3 + 4 * 9;
+    let (exact_owner, exact) = run(COMPLETE_WORK);
+    assert_eq!(exact_owner.work_units(), COMPLETE_WORK);
+    let (counterexample, stats) = match exact {
+        HyperOutcome::Violated {
+            counterexample,
+            stats,
+        } => (counterexample, stats),
+        other => panic!("the complete liveness product finds a fair lasso: {other:?}"),
+    };
+    let fsl_replay::HyperCounterexampleKind::Lockstep { loop_entry } = &counterexample.kind else {
+        panic!("the liveness counterexample contains a lockstep loop");
+    };
+    let loop_entry = usize::try_from(*loop_entry).expect("the loop entry is small");
+    assert!(counterexample
+        .traces
+        .iter()
+        .all(|trace| trace.steps.len() > loop_entry));
+    assert_eq!(stats.product_states, 4);
+    assert_eq!(stats.product_edges, 36);
+
+    let (short_owner, short) = run(COMPLETE_WORK - 1);
+    assert_eq!(short_owner.work_units(), COMPLETE_WORK - 1);
+    assert!(matches!(
+        short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 38,
+            }),
+            count: None,
+            stats: RunStats {
+                product_edges: 35,
+                ..
+            },
+        }
+    ));
+}
+
+/// A complete self-composition liveness product pays the canonical initial
+/// prefix and every joint successor tuple. One grant short cannot publish its
+/// lasso proof or loop evidence.
+#[trace("TC-3011", "FR-255-AC-43")]
+#[test]
+fn hyper_self_composition_liveness_exact_fit_and_one_short() {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = World::new(
+        SECURE_CONSTRAINED,
+        false,
+        &[(0, 0)],
+        "hyper L using inf over behaviours (v: V::Vault) \\
+         forall trace a of V fair weak each V::Vault::step; \\
+         forall trace b of V fair weak each V::Vault::step; \\
+         { eventually holds(v.l @ a = 1 and v.l @ b = 1) }",
+    );
+    let seams = world.seams();
+    let run = |work_units| {
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units,
+                output_bytes: u64::MAX,
+            },
+        );
+        let mut accounting = Ok(ItemAccounting::new(
+            fsl_foundation::RequestIndex::new(0),
+            AccountingSettlement::Result,
+        ));
+        let result = fsl_analyze::model_check::check_hyper_with_owner(
+            fsl_analyze::model_check::HyperCheckRequest {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                clause: &world.extra.clause,
+                evaluator_clause: &world.extra.evaluator_clause,
+                subjects: vec![world.subject()],
+                letters: &seams,
+                matcher: &seams,
+                limits: ModelCheckLimits::default(),
+                meter: UNLIMITED,
+                reductions: Reductions::default(),
+                retained: None,
+                max_depth: None,
+            },
+            &Cancel::new(),
+            &mut output_owner,
+            &mut accounting,
+        )
+        .expect("the liveness product has a typed outcome");
+        (output_owner, result)
+    };
+
+    // Two root candidates, one initial joint tuple, then four successor
+    // tuples from each of the four reachable joint states.
+    const COMPLETE_WORK: u64 = 3 + 4 * 4;
+    let (exact_owner, exact) = run(COMPLETE_WORK);
+    assert_eq!(exact_owner.work_units(), COMPLETE_WORK);
+    let HyperOutcome::Violated {
+        counterexample,
+        stats,
+    } = exact
+    else {
+        panic!("the complete liveness product finds a fair counterexample: {exact:?}");
+    };
+    assert!(matches!(
+        counterexample.kind,
+        fsl_replay::HyperCounterexampleKind::Lockstep { loop_entry: 0 }
+    ));
+    assert_eq!(stats.product_states, 4);
+    assert_eq!(stats.product_edges, 16);
+
+    let (short_owner, short) = run(COMPLETE_WORK - 1);
+    assert_eq!(short_owner.work_units(), COMPLETE_WORK - 1);
+    assert!(matches!(
+        short,
+        HyperOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: LimitKind::WorkUnits,
+                },
+                value: 18,
+            }),
+            count: None,
+            stats: RunStats {
+                product_edges: 15,
+                ..
+            },
+        }
+    ));
+}
+
 const FINITE_PAIR: &str = "hyper Bounded using ep over behaviours (v: V::Vault) \
     forall trace a of V forall trace b of V \
     { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }";
