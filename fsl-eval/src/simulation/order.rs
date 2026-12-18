@@ -69,7 +69,7 @@ type PendingSuccessor<T, S> = (Vec<u8>, OrderedSuccessor<T, S>);
 pub(crate) enum Expanded<T, S, F> {
     /// The state expanded.
     Successors {
-        /// Every successor, in FR-101's canonical order.
+        /// Every distinct successor, in FR-101's canonical order.
         successors: Vec<OrderedSuccessor<T, S>>,
         /// The state's findings, in the system's own order.
         findings: Vec<F>,
@@ -84,12 +84,13 @@ type ExpandResult<T, S, F> = Result<Expanded<T, S, F>, EncodingRefusal>;
 /// Expand `state` once. Its successors come back in ascending JCS byte
 /// order of their transition identity; successors with equal transition
 /// identities are ordered by ascending post-state key bytes (FR-101-AC-1).
+/// Equal transition and post-state keys denote one successor (FSpec FR-181).
 ///
 /// # Errors
 ///
 /// [`EncodingRefusal`] when any successor's transition identity or
 /// `TransitionSystem::Key` has no RFC 8785 encoding.
-#[implements("FR-101-AC-1", "FR-101-AC-2")]
+#[implements("FR-101-AC-1", "FR-101-AC-2", "FSpec-FR-181-AC-16")]
 pub(crate) fn expand<S: TransitionSystem>(
     system: &S,
     state: &S::State,
@@ -119,6 +120,9 @@ pub(crate) fn expand<S: TransitionSystem>(
         a_bytes
             .cmp(b_bytes)
             .then_with(|| a_item.key.as_bytes().cmp(b_item.key.as_bytes()))
+    });
+    items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
+        a_bytes == b_bytes && a_item.key == b_item.key
     });
     Ok(Expanded::Successors {
         successors: items.into_iter().map(|(_, item)| item).collect(),
