@@ -67,7 +67,9 @@ impl Position<'_> {
                 crate::reference_codec::ReferenceCodecError::Key {
                     pointer: String::new(),
                     source: fsl_eval::simulation::model::ModelKeyError::Encoding(
-                        fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: bytes,
+                        },
                     ),
                 },
             ))))
@@ -94,7 +96,9 @@ impl Position<'_> {
                     crate::reference_codec::ReferenceCodecError::Key {
                         pointer: String::new(),
                         source: fsl_eval::simulation::model::ModelKeyError::Encoding(
-                            fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested: bytes },
+                            fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                                requested: bytes,
+                            },
                         ),
                     },
                 ))))

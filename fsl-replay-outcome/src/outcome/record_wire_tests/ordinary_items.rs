@@ -23,12 +23,19 @@ fn ordinary_item_fraction_and_exponent_follow_the_shared_outcome_reader(
             output_bytes: u64::MAX,
         },
     );
-    let item =
-        crate::outcome::OutcomeItem::from_analyze_using(
-            &mut terminal, Some(serde_json::json!({})), None, &mut output_owner,
-        ).expect("the test owner admits the ordinary observed item");
-    let document = crate::outcome::OutcomeDocument::settled(fsl_replay_base::outcome::label::Operation::Analyze, None, vec![item])
-        .with_empty_analyze_members();
+    let item = crate::outcome::OutcomeItem::from_analyze_using(
+        &mut terminal,
+        Some(serde_json::json!({})),
+        None,
+        &mut output_owner,
+    )
+    .expect("the test owner admits the ordinary observed item");
+    let document = crate::outcome::OutcomeDocument::settled(
+        fsl_replay_base::outcome::label::Operation::Analyze,
+        None,
+        vec![item],
+    )
+    .with_empty_analyze_members();
     let original = serde_json::json!({
         "format": fsl_replay_base::outcome::label::OUTCOME_FORMAT,
         "operation": "analyze",

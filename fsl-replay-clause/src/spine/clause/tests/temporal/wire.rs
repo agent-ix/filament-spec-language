@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-1160 (FR-267 "Temporal disposition wire", FR-266-AC-4, FR-285-AC-7):
 //! every temporal report `run_clause` returns is written as
-//! `native-run-result/2` with its `disposition.temporal` row and read back
+//! `native-run-result/3` with its `disposition.temporal` row and read back
 //! by the strict reader; each edit the ACs list refuses naming the member.
 
 use serde_json::{json, Value};

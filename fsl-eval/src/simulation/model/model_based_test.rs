@@ -20,8 +20,8 @@ use fsl_foundation::Setting;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use serde::{Deserialize, Serialize};
 
-mod graph_reads;
 mod capture_storage;
+mod graph_reads;
 mod plan_clause;
 pub use plan_clause::{read_clause, read_prepared_plan_clause, read_prepared_tick_plan_clause};
 mod value_target;
@@ -31,9 +31,9 @@ use temporal_target::TemporalTarget;
 mod input_failure;
 mod source_input;
 mod value_bound;
-pub use value_bound::{model_based_test_types_need_value_bits, ModelBasedTestValueBits};
-use value_bound::install_value_bits;
 use source_input::source_owner;
+use value_bound::install_value_bits;
+pub use value_bound::{model_based_test_types_need_value_bits, ModelBasedTestValueBits};
 pub(in crate::simulation::model) mod preparation;
 use graph_reads::{function_name, state_clause_of};
 
@@ -671,7 +671,9 @@ fn entry_error(error: ModelBasedTestError) -> ModelBasedTestError {
             fsl_semantics::family::ClassifyFailure::Fault(original),
         ))
         | ModelBasedTestError::Sample(ModelSampleError::NotSimulated(
-            crate::simulation::NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Fault(original)),
+            crate::simulation::NotSimulated::Extent(fsl_semantics::family::ClassifyFailure::Fault(
+                original,
+            )),
         )) => return ModelBasedTestError::Fault(original),
         original => return original,
     };
@@ -813,16 +815,35 @@ fn run_selected_package_clause(
             return Err(request_error(cancelled()));
         }
         return run_model_based_value_function_entry(
-            &target, identity, &request.profile, request.seed, request.max_cases,
-            request.max_trace_length.map(|length| length.min(request.max_steps)),
-            request.max_value_bits, request.accounting, request.expansion,
-            request.exploration, request.position_limit, admission,
-        ).map_err(entry_error);
+            &target,
+            identity,
+            &request.profile,
+            request.seed,
+            request.max_cases,
+            request
+                .max_trace_length
+                .map(|length| length.min(request.max_steps)),
+            request.max_value_bits,
+            request.accounting,
+            request.expansion,
+            request.exploration,
+            request.position_limit,
+            admission,
+        )
+        .map_err(entry_error);
     }
-    let frame = match selected { preparation::Selection::State { frame, .. } => frame, _ => None };
+    let frame = match selected {
+        preparation::Selection::State { frame, .. } => frame,
+        _ => None,
+    };
     run_model_subject(
-        package.input(), request, identity,
-        frame, model, admission, cancel,
+        package.input(),
+        request,
+        identity,
+        frame,
+        model,
+        admission,
+        cancel,
     )
 }
 
@@ -842,11 +863,7 @@ fn run_selected_clause(
     // anchor is separate evidence, not this entry's clause selector.
     let frame = declaring_packages
         .clone()
-        .find_map(|declaring| {
-            declaring
-                .checked()
-                .operation_frame_by_identity(identity)
-        })
+        .find_map(|declaring| declaring.checked().operation_frame_by_identity(identity))
         .map(|frame| frame.operation())
         .filter(|operation| !operation.declaration().effect().is_empty());
     let is_state = frame.is_some()
@@ -893,7 +910,8 @@ fn run_selected_clause(
         if cancel.cause().is_some() {
             return Err(request_error(cancelled()));
         }
-        let target = ValueTarget::source(declaring, identity).ok_or_else(|| request_error(refuse("clause", "unknown-member")))?;
+        let target = ValueTarget::source(declaring, identity)
+            .ok_or_else(|| request_error(refuse("clause", "unknown-member")))?;
         return run_model_based_value_function_entry(
             &target,
             identity,
@@ -1529,8 +1547,12 @@ fn clause_name(system: &ModelSystem<'_>, identity: &NodeKey) -> Option<String> {
     }
     if let Some(package) = system.input().package_owner() {
         use fsl_package_read::analysis_view::AnalysisView;
-        if let Some(row) = package.package().clause_names().iter()
-            .find(|row| package.package().node_key(&row.declaration).as_ref() == Some(identity)) {
+        if let Some(row) = package
+            .package()
+            .clause_names()
+            .iter()
+            .find(|row| package.package().node_key(&row.declaration).as_ref() == Some(identity))
+        {
             return Some(row.name.to_string());
         }
     }
@@ -1613,8 +1635,16 @@ fn dispatch_model_based_test(
     let temporal = if let Some(package) = system.input().package_owner() {
         package.prepared_temporal_target(identity, position_limit)?
     } else {
-        system.source_package().and_then(|package| package.checked().temporal_clauses().iter()
-            .find(|clause| *clause.identity() == *identity)).map(TemporalTarget::Source)
+        system
+            .source_package()
+            .and_then(|package| {
+                package
+                    .checked()
+                    .temporal_clauses()
+                    .iter()
+                    .find(|clause| *clause.identity() == *identity)
+            })
+            .map(TemporalTarget::Source)
     };
     if let Some(clause) = temporal {
         validate_limits(max_cases, max_trace_length)?;
@@ -1632,9 +1662,11 @@ fn dispatch_model_based_test(
             step_cut,
         );
     }
-    let package = system.source_package().ok_or_else(|| ModelBasedTestError::InvalidClause {
-        clause: format!("{identity:?}"),
-    })?;
+    let package = system
+        .source_package()
+        .ok_or_else(|| ModelBasedTestError::InvalidClause {
+            clause: format!("{identity:?}"),
+        })?;
     if let Some(function) = ValueTarget::source(package, identity) {
         validate_case_limit(max_cases)?;
         let parameter_types: Vec<ValueType> = function
@@ -1953,13 +1985,18 @@ fn model_size_bounded_roots(
 }
 
 fn validate_value_bound<'a>(
-    parameters: impl Iterator<Item = &'a ValueType>, max_value_bits: Option<u64>,
+    parameters: impl Iterator<Item = &'a ValueType>,
+    max_value_bits: Option<u64>,
 ) -> Result<(), ModelBasedTestError> {
-    let requires = parameters.into_iter().any(|ty| matches!(ty, ValueType::Integer));
+    let requires = parameters
+        .into_iter()
+        .any(|ty| matches!(ty, ValueType::Integer));
     match (requires, max_value_bits) {
         (true, None) => Err(ModelBasedTestError::MissingValueBits),
         (false, Some(_)) => Err(ModelBasedTestError::UnknownValueBits),
-        (_, Some(bits)) if !(1..=64).contains(&bits) => Err(ModelBasedTestError::InvalidLimit { member: "max_value_bits" }),
+        (_, Some(bits)) if !(1..=64).contains(&bits) => Err(ModelBasedTestError::InvalidLimit {
+            member: "max_value_bits",
+        }),
         _ => Ok(()),
     }
 }
@@ -1999,10 +2036,9 @@ fn run_model_based_value_function_entry(
         }
     })?;
     let mut meter = Meter::new(accounting);
-    if let Err(stop) = prepare_text_roots(
-        function.parameters().map(|(_, ty)| ty.clone()),
-        &mut meter,
-    ) {
+    if let Err(stop) =
+        prepare_text_roots(function.parameters().map(|(_, ty)| ty.clone()), &mut meter)
+    {
         return Ok(limit_record(
             None,
             limits,
@@ -5009,8 +5045,11 @@ pub enum ClauseReading {
 }
 
 fn read_temporal_target(
-    system: &ModelSystem<'_>, node: &TemporalTarget<'_>, states: &[super::ModelSimState],
-    closed: bool, meter: &mut Meter,
+    system: &ModelSystem<'_>,
+    node: &TemporalTarget<'_>,
+    states: &[super::ModelSimState],
+    closed: bool,
+    meter: &mut Meter,
 ) -> Result<ClauseReading, ModelBasedTestError> {
     let undetermined = |outcome: String| ModelBasedTestError::ClauseUndetermined {
         clause: node.clause().name().to_owned(),
@@ -5082,7 +5121,7 @@ struct ModelTemporalLetters<'l, 's, 'a, 'n> {
     selected_activation: Option<u64>,
 }
 
-impl ModelTemporalLetters<'_, '_, '_ , '_> {
+impl ModelTemporalLetters<'_, '_, '_, '_> {
     fn state(
         &self,
         position: crate::temporal::TemporalPosition,
@@ -5106,12 +5145,16 @@ impl ModelTemporalLetters<'_, '_, '_ , '_> {
     }
 }
 
-impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_ , '_> {
+impl crate::temporal::TemporalLetters for ModelTemporalLetters<'_, '_, '_, '_> {
     fn begin_position(
         &mut self,
         position: crate::temporal::TemporalPosition,
     ) -> Result<(), crate::temporal::LetterStop> {
-        crate::model_subject::ModelLetters::begin_temporal_position(self.letters, self.state(position)?, position)
+        crate::model_subject::ModelLetters::begin_temporal_position(
+            self.letters,
+            self.state(position)?,
+            position,
+        )
     }
 
     fn atom(

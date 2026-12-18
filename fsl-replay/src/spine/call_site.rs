@@ -8,14 +8,14 @@ mod tests {
     use fsl_foundation::SourceIdentity;
     use ix_trace_rs::trace;
 
-    use crate::call_site;
     use super::{CallSite, CallSiteContext, CallSiteRefusal, FunctionSite};
+    use crate::call_site;
     use crate::request::decoder::ReplayRequestWire;
     use crate::request::StateEnvironment;
     use crate::spine::DependencyInput;
-    use fsl_replay_base::result::ReplaySource;
     use crate::witness::CanonicalAssignment;
     use fsl_foundation::QualifiedName;
+    use fsl_replay_base::result::ReplaySource;
 
     /// The TC-452 fixture unit `F`: one function `f` of one parameter `x`.
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -180,7 +180,10 @@ mod tests {
                 value: crate::witness::WitnessValue::Integer(3),
             }],
         );
-        let result = crate::replay_packages::replay_with_fixture_packages(request, crate::ReplayLimits::default());
+        let result = crate::replay_packages::replay_with_fixture_packages(
+            request,
+            crate::ReplayLimits::default(),
+        );
         assert!(
             result.is_ok(),
             "call_site's node id for x must be the one replay accepts: {result:?}"

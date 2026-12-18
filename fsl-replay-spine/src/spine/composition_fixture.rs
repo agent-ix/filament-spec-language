@@ -1,15 +1,15 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // Test-only composition of the four public lifecycle operations.
+use filament_exact::Cancel;
+use filament_semantic_value::checking::CheckMode;
+use fsl_foundation::{source::Source, SourceIdentity};
+use fsl_package_base as pkg;
 use fsl_replay_spine::spine::lifecycle::{check_units_controlled, CheckControls};
 use fsl_replay_spine::spine::{
     admit_parsed_unit_list, check, package, parse, refusal_or_fault, select, select_units,
     AdmittedModels, CheckedUnit, CompileRefusal, DependencyInput, EmittedUnit, ParseRequest,
     SpineLimits, UnitCheckOptions,
 };
-use filament_exact::Cancel;
-use filament_semantic_value::checking::CheckMode;
-use fsl_foundation::{source::Source, SourceIdentity};
-use fsl_package_base as pkg;
 use std::{collections::BTreeMap, sync::Arc};
 
 /// One unit through all four operations, over a handle nobody cancels: the

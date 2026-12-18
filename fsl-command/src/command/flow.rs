@@ -268,7 +268,8 @@ mod tests {
         let denied =
             analyze_flow_report(&report(false), &Supported, &cancel).expect("native analysis");
         let denied = denied.value.as_value();
-        assert_eq!(denied["format"], "filament-outcome/1");
+        assert_eq!(denied["format"], "filament-outcome/2");
+        assert_eq!(denied["accounting_policy"], "filament.value.accounting/v2");
         assert_eq!(denied["items"][0]["record"]["result"], "refuted");
         let claim_name = denied["items"][0]["claim_name"]
             .as_str()

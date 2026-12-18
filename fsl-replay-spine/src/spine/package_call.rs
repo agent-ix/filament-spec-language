@@ -11,7 +11,6 @@
 //! is built; the package's `lock` supplies every law the call evaluates under,
 //! the integer-division law included (FR-767).
 
-use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use filament_eval::FamilyOutcome;
 use filament_exact::{Cancel, Meter, Outcome, Value, ValueType};
 use filament_semantic_value::catalog::InternalFault;
@@ -19,7 +18,10 @@ use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_eval::execution::SuppliedBackends;
 use fsl_eval::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
-use fsl_package_read::{reader_protocol_projection::UnsupportedReason, BarePackage, BareSelectionFailure};
+use fsl_package_read::{
+    reader_protocol_projection::UnsupportedReason, BarePackage, BareSelectionFailure,
+};
+use fsl_replay_base::reference_codec::ReferenceCodecExt as _;
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -248,14 +250,18 @@ fn run_package_resolving(
     };
     let catalog = match (call.canonical_values, views, joins.as_deref_mut()) {
         (true, Some(models), Some(joins)) => Some(
-            fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(package.package(), models, joins)
-                .map_err(|cause| {
-                    cancel.poll();
-                    match cancel.tripped() {
-                        Some(cause) => Box::new(RunRefusal::Cancelled(cause)),
-                        None => super::run_value::catalog_refusal(cause),
-                    }
-                })?,
+            fsl_package_read::reference_catalog::ReferenceCatalog::from_admitted_call(
+                package.package(),
+                models,
+                joins,
+            )
+            .map_err(|cause| {
+                cancel.poll();
+                match cancel.tripped() {
+                    Some(cause) => Box::new(RunRefusal::Cancelled(cause)),
+                    None => super::run_value::catalog_refusal(cause),
+                }
+            })?,
         ),
         _ => None,
     };
@@ -298,7 +304,9 @@ fn run_package_resolving(
         }
     };
     let encode = |value: &Value| {
-        let admission = catalog.as_ref().map(super::run_value::NormalizationReferenceBudget::snapshot);
+        let admission = catalog
+            .as_ref()
+            .map(super::run_value::NormalizationReferenceBudget::snapshot);
         super::run_value::write_run_value(
             value,
             (world.types(), &[], &[], Some(world.enum_members())),
@@ -495,10 +503,9 @@ mod tests {
     #[ix_trace_rs::trace("FR-945-AC-1")]
     fn admitted_config_version_package_returns_typed_call_refusals() {
         let source = crate::reference_fixture::unit_text();
-        let models = fsl_model_intake::package_input([
-            crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
-        ])
-        .expect("the ConfigVersion model is valid");
+        let models =
+            fsl_model_intake::package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+                .expect("the ConfigVersion model is valid");
         let identity = SourceIdentity::new("fsl-bench", "config_version");
         let path = "config_version";
         let limits = super::super::SpineLimits::default();
@@ -537,19 +544,23 @@ mod tests {
         .expect("ConfigVersion package emits")
         .into_value();
         let bytes = emitted.package().bytes();
-        let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(&models, &BTreeMap::new())
-            .expect("the seed model is admissible evidence");
+        let evidence = fsl_package_read::internal::package_admission::checked_package_evidence(
+            &models,
+            &BTreeMap::new(),
+        )
+        .expect("the seed model is admissible evidence");
         let read_limits =
             fsl_package_base::V2ReadLimits::bounded(16_777_216).with_artifact_bytes(1_048_576);
         let mut budget = read_limits.native_join_budget();
-        let admitted = fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
-            bytes,
-            &evidence,
-            &fsl_semantics::library::bundle::DefinitionCatalog::default(),
-            read_limits,
-            &mut budget,
-        )
-        .expect("the emitted ConfigVersion bytes are admitted");
+        let admitted =
+            fsl_package_read::internal::package_admission::admit_checked_package_with_catalog(
+                bytes,
+                &evidence,
+                &fsl_semantics::library::bundle::DefinitionCatalog::default(),
+                read_limits,
+                &mut budget,
+            )
+            .expect("the emitted ConfigVersion bytes are admitted");
         let empty_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,
             Vec::new(),
@@ -573,20 +584,22 @@ mod tests {
             crate::spine::default_accounting(10_000),
             SuppliedLimits::default(),
         );
-        let source_result = crate::spine::run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
-            crate::CompileUnit {
-                source: identity,
-                package_name: "config_version".to_owned(),
-                path,
-                bytes: source.as_bytes(),
-            },
-            &models,
-            &crate::spine::DependencyInput::default(),
-            limits,
-            &call,
-            &ObjectEnvironment::default(),
-            &cancel,
-        )).map(|execution| execution.outcome);
+        let source_result =
+            crate::spine::run::<fsl_package::UseEmissionBudget>(crate::RunRequest::new(
+                crate::CompileUnit {
+                    source: identity,
+                    package_name: "config_version".to_owned(),
+                    path,
+                    bytes: source.as_bytes(),
+                },
+                &models,
+                &crate::spine::DependencyInput::default(),
+                limits,
+                &call,
+                &ObjectEnvironment::default(),
+                &cancel,
+            ))
+            .map(|execution| execution.outcome);
         assert!(
             matches!(&source_result, Err(refusal) if matches!(refusal.as_ref(), RunRefusal::UnboundParameter { .. })),
             "source route: {source_result:?}"
@@ -616,9 +629,12 @@ mod tests {
         assert_eq!(package_refusal.code().category().exit_code(), 21);
 
         let mut aligned_budget = read_limits.native_join_budget();
-        let equality =
-            fsl_package_read::source_read::equality_witness(emitted.emission(), &admitted, &mut aligned_budget)
-                .expect("the genuine emission supplies its equality witness");
+        let equality = fsl_package_read::source_read::equality_witness(
+            emitted.emission(),
+            &admitted,
+            &mut aligned_budget,
+        )
+        .expect("the genuine emission supplies its equality witness");
         let aligned_identities = fsl_package_read::ReadIdentityRows::of_rows(
             &admitted,
             selected.selected_models().exact_declaration_rows().to_vec(),

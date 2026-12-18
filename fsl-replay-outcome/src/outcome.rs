@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-286 (ADR-029 CB-4): the typed outcome data for every FSL lifecycle
-//! operation. The command edge owns its `filament-outcome/1` encoding.
+//! operation. The command edge owns its `filament-outcome/2` encoding.
 //!
 //! A driver writes a document with a constructor over the operation's own
 //! outcome ([`OutcomeDocument::from_parse`], [`OutcomeDocument::from_format`],
@@ -23,15 +23,13 @@ use self::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
     RecordingDocumentDiagnostics,
 };
-use self::label::{
-    undefined_reason, ItemLabel, Operation, ResultLimit,
-};
+use self::label::{undefined_reason, ItemLabel, Operation, ResultLimit};
 #[cfg(test)]
-use self::label::{OUTCOME_FORMAT, OUTCOME_SCHEMA_1};
+use self::label::{OUTCOME_FORMAT, OUTCOME_SCHEMA_2};
 use self::locus::{OutcomeLocus, WireLocus, WireNode};
 use self::statistical_wire::statistical_verdict_wire;
 use self::wire_values::StateGraphInstance;
-use fsl_foundation::budget::{AccountingPolicy, DiagnosticReadContext};
+use fsl_foundation::budget::DiagnosticReadContext;
 use fsl_replay_base::bounds::ReplayLimits;
 use fsl_replay_base::model_check::bound::verdict::UndecidedCauseExt as _;
 use fsl_replay_base::outcome::accounting;
@@ -65,15 +63,16 @@ use fsl_replay_certificate_check::execute::refusal::ReplayAllocation;
 use fsl_replay_certificate_check::model_check::replay::native_wire::clone_recording_read_json;
 use fsl_replay_certificate_check::model_check::replay::native_wire::project_native_protocol_output;
 use fsl_replay_settle::recording_accounting;
-use fsl_replay_settle::result::wire::replay::ReplayReportV2;
 use fsl_replay_spine::spine::call::RunRefusalExt as _;
 use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 pub(crate) use locus::snapshot_admission_locus;
 
+use filament_semantic_value::catalog::CatalogCoded;
 #[cfg(test)]
 use fsl_replay_base::outcome::attempt_outcome::ConformanceAttemptOutcomeOutput;
-use filament_semantic_value::catalog::CatalogCoded;
 pub(crate) use fsl_replay_base::outcome::counterexample;
+#[cfg(test)]
+use fsl_replay_base::outcome::recording::read_recording_result_entry;
 use fsl_replay_base::outcome::recording_header;
 use fsl_replay_base::outcome::recording_header::{
     RecordingHeaderDetail, RecordingHeaderScalar, RecordingHeaderValue,
@@ -81,23 +80,21 @@ use fsl_replay_base::outcome::recording_header::{
 pub(crate) use fsl_replay_base::outcome::recording_vocabulary;
 use fsl_replay_base::outcome::schema::outcome_schema;
 #[cfg(test)]
-use fsl_replay_base::outcome::recording::read_recording_result_entry;
-use recording_vocabulary::{
-    ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput, ConformanceObligationOutput,
-    OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
-    PublishedRecording, RecordingConformanceOutput,
-};
-#[cfg(test)]
 use recording_vocabulary::{
     ConformanceClosureOutput, ConformanceMessageBoundOutput, ConformanceProjectionOutput,
     ConformanceRecordingIdentity, ConformanceRecoveryOutcome, ConformanceReplayOutput,
     RecordingResultCause,
 };
+use recording_vocabulary::{
+    ConformanceGlobalOutput, ConformanceInstanceRecoveryOutput, ConformanceObligationOutput,
+    OutcomeReadError, ProtocolConformanceFrame, PublishedGlobal, PublishedPrefix,
+    PublishedRecording, RecordingConformanceOutput,
+};
 mod proof_basis_funding;
 mod refinement_replay;
-use counterexample::CounterexampleWireError;
 #[cfg(test)]
 use counterexample::task_source_transition_wire;
+use counterexample::CounterexampleWireError;
 #[cfg(test)]
 use fsl_replay_base::outcome::hint;
 pub use refinement_replay::{RefinementReplayOutput, RefinementReplayTarget};
@@ -1544,7 +1541,10 @@ struct UnsupportedSelection {
 
 impl OutcomeItemRecord {
     #[implements("FR-286-AC-3", "FR-990-AC-20", "FR-621-AC-42")]
-    fn from_terminal<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>, diagnostic: Option<ItemDiagnostic>) -> Self {
+    fn from_terminal<A>(
+        record: &fsl_replay_base::proof_result::TerminalStorage<A>,
+        diagnostic: Option<ItemDiagnostic>,
+    ) -> Self {
         let settled_by = if record.settled_by_disposition() {
             accounting::AccountingSettlement::Disposition
         } else {
@@ -3768,7 +3768,9 @@ fn measured(verdict: &StatisticalVerdict) -> (&'static str, Option<ItemCause>) {
 /// native cause or consuming the record's diagnostic fields.
 #[doc(hidden)]
 #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-pub fn cause_value<A>(record: &fsl_replay_base::proof_result::TerminalStorage<A>) -> Option<serde_json::Value> {
+pub fn cause_value<A>(
+    record: &fsl_replay_base::proof_result::TerminalStorage<A>,
+) -> Option<serde_json::Value> {
     let item = OutcomeItem::terminal_item(record);
     let ItemCauseMember::Present { cause: Some(cause) } = item.cause else {
         return None;
@@ -3859,7 +3861,9 @@ impl OutcomeItem {
     #[implements("FR-159-AC-3")]
     #[implements("FR-621-AC-15")]
     #[implements("FR-226-AC-13", "FSpec-FR-331-AC-79", "FSpec-FR-331-AC-82")]
-    pub fn from_terminal<A>(record: &mut fsl_replay_base::proof_result::TerminalStorage<A>) -> Self {
+    pub fn from_terminal<A>(
+        record: &mut fsl_replay_base::proof_result::TerminalStorage<A>,
+    ) -> Self {
         let mut item = Self::terminal_item(record);
         item.load_buffering_diagnostics = take_load_buffering_diagnostics(record);
         item
@@ -5243,7 +5247,6 @@ enum OutcomeResult {
     Exported(ExportedOutcome),
     Packaged(PackagedOutcome),
     Replayed(ReplayedOutcome),
-    ReplayedV2(ReplayReportV2),
     #[cfg(feature = "test-support")]
     Raw(serde_json::Value),
 }
@@ -5276,7 +5279,7 @@ struct ExportedOutcome {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
 struct ReplayedOutcome {
     kind: &'static str,
-    results: Vec<serde_json::Value>,
+    report: serde_json::Value,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq, Serialize)]
@@ -5336,7 +5339,7 @@ impl From<&fsl_replay_base::outcome::front_end_values::ParseReport> for ParsedOu
     }
 }
 
-/// The `filament-outcome/1` document (FR-286).
+/// The `filament-outcome/2` document (FR-286).
 ///
 /// `items` is always written, an empty array for an operation with no
 /// requested items. `last_stage` is `null` when no stage is known to have
@@ -5349,7 +5352,6 @@ pub struct OutcomeDocument {
     #[cfg(feature = "filament-extraction")]
     filament_fences: Option<fsl_replay_spine::spine::FenceReport>,
     operation: Operation,
-    accounting_policy: AccountingPolicy,
     last_stage: Option<OutcomeStage>,
     category: Category,
     items: Vec<OutcomeItem>,
@@ -5362,13 +5364,14 @@ pub struct OutcomeDocument {
     empty_lifecycle_members: bool,
 }
 
-/// A complete, schema-validated `filament-outcome/1` document read from wire.
+/// A complete, schema-validated `filament-outcome/2` document read from wire.
 /// Variable payloads retain their JSON values because their shapes are defined
 /// by the published outcome schema and their owning format readers.
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct OutcomeDocumentRead {
     format: String,
+    accounting_policy: String,
     operation: Operation,
     last_stage: Option<OutcomeStage>,
     category: String,
@@ -5384,7 +5387,7 @@ pub struct OutcomeDocumentRead {
     accounting: Vec<Option<accounting::ItemAccounting>>,
 }
 
-/// The terminal result of one `native-generate/1` request item (FR-286-AC-44).
+/// The terminal result of one `native-generate/2` request item (FR-286-AC-44).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum GenerateItemResult {
     /// The selected target produced its requested artifacts.
@@ -5774,7 +5777,7 @@ impl OutcomeDocumentRead {
     }
 }
 
-/// Strict-read the complete `filament-outcome/1` document.
+/// Strict-read the complete `filament-outcome/2` document.
 ///
 /// The exact bytes are parsed as canonical JSON, validated against the
 /// published draft 2020-12 schema, then decoded into the top-level read model.
@@ -5968,7 +5971,10 @@ fn read_outcome_document_owned_in_context(
                 .map(|(_, stream, legacy)| (stream.as_ref(), *legacy))
         })?;
     }
-    if let Some(rows) = wire.pointer("/result/results").and_then(serde_json::Value::as_array) {
+    if let Some(rows) = wire
+        .pointer("/result/results")
+        .and_then(serde_json::Value::as_array)
+    {
         for (index, row) in rows.iter().enumerate() {
             refinement_replay::validate_row(row).map_err(|error| {
                 let pointer = match &error {
@@ -6063,26 +6069,6 @@ struct RequirementItems {
 }
 
 impl OutcomeDocument {
-    /// The policy selected by operation admission.
-    #[must_use]
-    pub const fn accounting_policy(&self) -> AccountingPolicy {
-        if let Some(OutcomeResult::ReplayedV2(_)) = self.result.as_ref() {
-            return AccountingPolicy::V2;
-        }
-        if let Some(OutcomeResult::Replayed(_)) = self.result.as_ref() {
-            return AccountingPolicy::V1;
-        }
-        self.accounting_policy
-    }
-
-    /// Preserve the selected request policy on an outcome. A replay result's
-    /// report binds its own policy, independently of the request.
-    #[must_use]
-    pub fn with_accounting_policy(mut self, policy: AccountingPolicy) -> Self {
-        self.accounting_policy = policy;
-        self
-    }
-
     /// The operation that produced this document.
     pub fn operation(&self) -> Operation {
         self.operation
@@ -6332,7 +6318,6 @@ impl OutcomeDocument {
             #[cfg(feature = "filament-extraction")]
             filament_fences: None,
             operation,
-            accounting_policy: AccountingPolicy::V1,
             last_stage,
             category,
             items: Vec::new(),
@@ -6350,7 +6335,7 @@ impl OutcomeDocument {
         self.last_stage
     }
 
-    /// Build the typed `native-generate/1` outcome with ordered item artifacts,
+    /// Build the typed `native-generate/2` outcome with ordered item artifacts,
     /// a backend registry and the required aggregate (FR-286-AC-44).
     #[implements("FR-286-AC-44")]
     pub fn from_generate(
@@ -6735,27 +6720,12 @@ impl OutcomeDocument {
     /// category `success`; or the refusal's category and diagnostic.
     pub fn from_replay(result: &Result<ReplayResult, ReplayRefusal>) -> Self {
         match result {
-            Ok(arm) => {
-                let row = fsl_replay_settle::settle::replay_result_function_json(arm, None)
-                    .and_then(|row| serde_json::from_str(&row).map_err(Into::into));
-                Self::from_replay_row(arm, 0, row)
-            }
+            Ok(arm) => match fsl_replay_settle::settle::ReplayReport::from_result(arm, None) {
+                Ok(report) => Self::from_replay_report(report),
+                Err(error) => replay_row_output_failure(0, &error),
+            },
             Err(refusal) => Self::from_replay_refusal(refusal),
         }
-    }
-
-    /// A successful replay outcome document with its already encoded result
-    /// row. Callers that need the row in a separate result document can encode
-    /// it once and pass the parsed value here.
-    pub fn from_replay_with_row(result: &ReplayResult, row: serde_json::Value) -> Self {
-        Self::from_replay_row(result, 0, Ok(row))
-    }
-
-    /// A settled v2 replay outcome. Embed the entire report, keeping its
-    /// version and policy even when the evaluation completed without a stop.
-    #[implements("FR-862-AC-16")]
-    pub fn from_successor_replay_report(result: &ReplayResult, report: ReplayReportV2) -> Self {
-        Self::replay_result_document(result, OutcomeResult::ReplayedV2(report))
     }
 
     /// An FR-286 outcome when one FR-323 result row failed to serialize.
@@ -6763,6 +6733,17 @@ impl OutcomeDocument {
     /// row position identifies the failed row, without a partial result.
     pub fn from_replay_output_failure(row_position: usize, error: &CauseCodecError) -> Self {
         replay_row_output_failure(row_position, error)
+    }
+
+    /// Build the outcome from the typed complete replay report.
+    pub fn from_replay_report(report: fsl_replay_settle::settle::ReplayReport) -> Self {
+        let category = report.category();
+        let mut document = Self::new(Operation::Replay, Some(OutcomeStage::S8), category);
+        document.result = Some(OutcomeResult::Replayed(ReplayedOutcome {
+            kind: "replayed",
+            report: serde_json::to_value(report).expect("report is serializable"),
+        }));
+        document
     }
 
     /// Supply a raw result solely to exercise malformed outcome handling in
@@ -6827,10 +6808,7 @@ impl OutcomeDocument {
             }
         }
         let locus = match refusal {
-            ReplayRefusal::Request(
-                ReplayRequestRefusal::PackageMember { .. }
-                | ReplayRequestRefusal::UnsupportedAccountingPolicy { .. },
-            )
+            ReplayRefusal::Request(ReplayRequestRefusal::PackageMember { .. })
             | ReplayRefusal::PackageSources(_)
             | ReplayRefusal::DependencySources { .. }
             | ReplayRefusal::DependencySelections(_)
@@ -6899,21 +6877,20 @@ impl OutcomeDocument {
         )
         .with_selection(refusal.selection())
         .with_details(match refusal {
-            ReplayRefusal::Request(ReplayRequestRefusal::UnsupportedAccountingPolicy {
-                identity,
-                supported,
-            }) => Some(serde_json::Map::from_iter([
-                ("accounting_policy".to_owned(), serde_json::json!(identity)),
-                ("supported_accounting_policies".to_owned(), serde_json::json!(supported)),
-            ])),
             ReplayRefusal::ObservedTemporalRefusal(
                 fsl_eval::temporal::TemporalRefusal::PopulationRefused { at, refusal },
             ) => fsl_foundation::diagnostic::kernel_refusal_record(refusal, None).map(|record| {
-                record.fields().iter().map(|(name, value)| {
-                    ((*name).to_owned(), serde_json::Value::String(value.clone()))
-                }).chain(std::iter::once((
-                    "position".to_owned(), serde_json::Value::String(at.index().to_string()),
-                ))).collect()
+                record
+                    .fields()
+                    .iter()
+                    .map(|(name, value)| {
+                        ((*name).to_owned(), serde_json::Value::String(value.clone()))
+                    })
+                    .chain(std::iter::once((
+                        "position".to_owned(),
+                        serde_json::Value::String(at.index().to_string()),
+                    )))
+                    .collect()
             }),
             ReplayRefusal::ModelTrace(trace) => match trace.as_ref() {
                 fsl_replay_certificate_check::model_check::replay::ModelTraceRefusal::Identity(
@@ -6969,39 +6946,6 @@ impl OutcomeDocument {
             ),
             _ => None,
         })])
-    }
-
-    #[implements("FR-862-AC-16")]
-    fn from_replay_row(
-        arm: &ReplayResult,
-        row_position: usize,
-        row: Result<serde_json::Value, CauseCodecError>,
-    ) -> Self {
-        match row {
-            Ok(row) => Self::replay_result_document(
-                arm,
-                OutcomeResult::Replayed(ReplayedOutcome {
-                    kind: "replayed",
-                    results: vec![row],
-                }),
-            ),
-            Err(error) => replay_row_output_failure(row_position, &error),
-        }
-    }
-
-    fn replay_result_document(arm: &ReplayResult, result: OutcomeResult) -> Self {
-        let category = match arm {
-            ReplayResult::Input(input)
-                if input.settlement()
-                    == fsl_replay_base::result::InputSettlement::ReproducedWithoutWitness =>
-            {
-                Category::Success
-            }
-            _ => arm.category(),
-        };
-        let mut document = Self::new(Operation::Replay, Some(OutcomeStage::S8), category);
-        document.result = Some(result);
-        document
     }
 
     /// The document of an `execute` outcome, last reaching S6a. A refused
@@ -7492,7 +7436,7 @@ mod tests {
             .expect("a result item keeps its constraint");
         let document = |item: Value| {
             let mut document: OutcomeDocumentRead = serde_json::from_value(json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "analyze",
                 "last_stage": null,
                 "category": "ok",
@@ -7614,7 +7558,7 @@ mod tests {
         );
 
         let mut bad_role = json!({
-            "format": OUTCOME_FORMAT,
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2",
             "operation": "generate",
             "last_stage": "S5",
             "category": document.category().as_str(),
@@ -7635,7 +7579,7 @@ mod tests {
         ));
 
         let mut extra_detail = json!({
-            "format": OUTCOME_FORMAT,
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2",
             "operation": "generate",
             "last_stage": "S5",
             "category": document.category().as_str(),
@@ -7657,7 +7601,7 @@ mod tests {
         let non_generate = OutcomeDocument::new(Operation::Check, None, Category::Unsupported)
             .with_diagnostics(vec![diagnostic]);
         let non_generate_bytes = fsl_foundation::canonical_json::encode(&json!({
-            "format": OUTCOME_FORMAT,
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2",
             "operation": "check",
             "last_stage": null,
             "category": "unsupported",
@@ -8457,7 +8401,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "execute",
                 "last_stage": "S6a",
                 "category": "success",
@@ -8500,7 +8444,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "execute",
                 "last_stage": "S6a",
                 "category": "incomplete",
@@ -8611,8 +8555,10 @@ mod tests {
         use std::sync::Arc;
 
         let make = || IncompleteCause::TimedOut;
-        let owned =
-            fsl_replay_base::proof_result::TerminalRecord::from_value(RequestIndex::new(0), TerminalValue::Incomplete(make()));
+        let owned = fsl_replay_base::proof_result::TerminalRecord::from_value(
+            RequestIndex::new(0),
+            TerminalValue::Incomplete(make()),
+        );
         let shared = fsl_replay_base::proof_result::TerminalRecord::from_value(
             RequestIndex::new(0),
             TerminalValue::IncompleteShared(Arc::new(make())),
@@ -8659,7 +8605,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "execute",
                 "last_stage": "S6a",
                 "category": "undefined",
@@ -8686,7 +8632,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "execute",
                 "last_stage": null,
                 "category": "incomplete",
@@ -8707,7 +8653,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "execute",
                 "last_stage": null,
                 "category": "incomplete",
@@ -8745,7 +8691,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "parse",
                 "last_stage": "S2",
                 "category": "success",
@@ -8777,7 +8723,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "format",
                 "last_stage": "S2",
                 "category": "success",
@@ -8799,7 +8745,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "export",
                 "last_stage": "S4",
                 "category": "success",
@@ -8823,7 +8769,7 @@ mod tests {
         assert_outcome_round_trip(
             &document,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "package",
                 "last_stage": "S4",
                 "category": "success",
@@ -8989,7 +8935,7 @@ mod tests {
                 )])])
             .with_empty_analyze_members();
         let mut wire = json!({
-            "format": OUTCOME_FORMAT,
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2",
             "operation": "analyze",
             "last_stage": null,
             "category": "refusal",
@@ -9036,7 +8982,7 @@ mod tests {
         let document =
             OutcomeDocument::settled(Operation::Prove, None, items).with_empty_lifecycle_members();
         let mut wire = json!({
-            "format": OUTCOME_FORMAT,
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2",
             "operation": "prove",
             "last_stage": null,
             "category": "success",
@@ -9071,7 +9017,7 @@ mod tests {
         let document =
             OutcomeDocument::settled(Operation::Prove, None, items).with_empty_lifecycle_members();
         let base = json!({
-            "format": OUTCOME_FORMAT,
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2",
             "operation": "prove",
             "last_stage": null,
             "category": "success",
@@ -9159,7 +9105,7 @@ mod tests {
             .with_items(vec![OutcomeItem::from_terminal(&mut terminal)])
             .with_empty_analyze_members();
         let mut base = json!({
-            "format": OUTCOME_FORMAT,
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2",
             "operation": "analyze",
             "last_stage": null,
             "category": "refusal",
@@ -9176,7 +9122,7 @@ mod tests {
         )
         .expect("accounting writes");
 
-        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("the schema is JSON");
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_2).expect("the schema is JSON");
         let schema = jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft202012)
             .compile(&schema)
@@ -9211,10 +9157,12 @@ mod tests {
     }
 
     fn record(index: usize, value: TerminalValue) -> OutcomeItem {
-        OutcomeItem::from_terminal(&mut fsl_replay_base::proof_result::TerminalRecord::from_value(
-            RequestIndex::new(index),
-            value,
-        ))
+        OutcomeItem::from_terminal(
+            &mut fsl_replay_base::proof_result::TerminalRecord::from_value(
+                RequestIndex::new(index),
+                value,
+            ),
+        )
     }
 
     /// This fixture funds one retained point; request-owner reuse is exercised
@@ -9385,7 +9333,7 @@ mod tests {
         assert_outcome_round_trip(
             &check,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "check",
                 "last_stage": "S4",
                 "category": "success",
@@ -9400,7 +9348,7 @@ mod tests {
         assert_outcome_round_trip(
             &package,
             json!({
-                "format": "filament-outcome/1",
+                "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
                 "operation": "package",
                 "last_stage": "S4",
                 "category": "success",
@@ -10981,7 +10929,7 @@ mod tests {
                 });
                 assert_eq!(diagnostic.details(), details.as_object());
                 let wire = json!({
-                    "format": "filament-outcome/1", "operation": "replay",
+                    "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2", "operation": "replay",
                     "category": "incomplete", "last_stage": "S8",
                     "diagnostics": outcome.diagnostics(), "items": [], "artifacts": [], "result": null,
                 });
@@ -11141,18 +11089,9 @@ mod tests {
     /// output-failure diagnostic names the failed row, and the result is null.
     #[test]
     fn replay_row_encoding_failure_is_an_unstaged_output_failure_without_partial_result() {
-        let result = ReplayResult::ProtocolAnalysis(
-            fsl_replay_engine::protocol_analysis::ProtocolReplayResult {
-                settlement:
-                    fsl_replay_engine::protocol_analysis::ProtocolReplaySettlement::Reproduced,
-            },
-        );
-        let document = OutcomeDocument::from_replay_row(
-            &result,
+        let document = OutcomeDocument::from_replay_output_failure(
             2,
-            Err(fsl_replay_base::result::CauseCodecError::Empty(
-                "result row",
-            )),
+            &fsl_replay_base::result::CauseCodecError::Empty("replay report"),
         );
         assert_eq!(document.category(), Category::InternalFailure);
         assert_eq!(document.last_stage(), None);
@@ -11327,12 +11266,12 @@ mod tests {
         assert_eq!(diagnostics.as_array().unwrap().len(), 1);
         assert_eq!(diagnostics[0]["locus"], Value::Null);
         let mut wire = json!({
-            "format": OUTCOME_FORMAT, "operation": document.operation(),
+            "format": OUTCOME_FORMAT, "accounting_policy": "filament.value.accounting/v2", "operation": document.operation(),
             "last_stage": document.last_stage(), "category": document.category().as_str(),
             "items": item_values_of(&document), "diagnostics": diagnostics,
             "result": result_value_of(&document), "artifacts": [],
         });
-        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_1).unwrap();
+        let schema: Value = serde_json::from_str(OUTCOME_SCHEMA_2).unwrap();
         let schema = jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft202012)
             .compile(&schema)

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-644: the `native-monitor/1` request and the record stream it runs. The
+//! FR-644: the `native-monitor/2` request and the record stream it runs. The
 //! command compiles the program once, opens FR-643's [`MonitorSession`] and
 //! hands the caller one event per clause status change, then a summary.
 //! Nothing here writes to the process streams.
@@ -654,7 +654,7 @@ fn read_record(
 
 /// FR-644 "Provider-routed items": the request's `items` with the
 /// `subject`, `documents` and `deadline_ms` beside them, each read as FR-620
-/// reads it in a `native-analyze/1` request; `None` for a request without
+/// reads it in a `native-analyze/2` request; `None` for a request without
 /// `items`, which carries none of the three; `require_certified` is read the
 /// same way (FR-1052).
 #[implements("FR-1052-AC-14")]
@@ -884,20 +884,13 @@ fn drive(
         caller,
         overrides,
     } = request_input;
-    use fsl_foundation::{budget::AccountingPolicy, wire_format::WireFormat};
-    super::accounting_policy::refuse_unimplemented(
+    use fsl_foundation::wire_format::WireFormat;
+    super::accounting_binding::refuse_unimplemented(
         bytes,
         WireFormat::MonitorRequest,
         caller.has_explicit_work(),
-        "the monitor route cannot bind observations and evidence to successor accounting",
+        "the monitor route does not yet supply the accounting scheduler cohort for observations and evidence",
     )?;
-    if let Some(explicit) = caller.accounting_policy() {
-        super::accounting_policy::check_association(
-            AccountingPolicy::V1,
-            explicit,
-            "--accounting-policy",
-        )?;
-    }
     let mut request: wire::MonitorRequest = request_with_overrides(bytes, overrides)?;
     let integer_division = request_integer_division(request.integer_division.take())?;
     let records_file = request.records.clone();
@@ -909,7 +902,7 @@ fn drive(
         (true, None) => {
             return Err(invalid(
                 "records",
-                "a native-monitor/1 request run through run needs a records file",
+                "a native-monitor/2 request run through run needs a records file",
             ));
         }
         (false, Some(_)) => {
@@ -966,7 +959,7 @@ fn drive(
         |intake, checked, selections, _, packages, libraries, _, _, _, catalog, _| {
             if let Some(protocol) = protocol {
                 // FR-644 "Protocol obligations": `documents` and `subject` are
-                // read as FR-620 reads them in a `native-analyze/1` request.
+                // read as FR-620 reads them in a `native-analyze/2` request.
                 let (documents, _) =
                     super::analyze::read_documents(intake, &request.documents, None)?;
                 let subject = super::analyze::read_subject(request.subject.take(), &documents)?;
@@ -1344,7 +1337,7 @@ impl<'a> MonitorPreparation<'a> {
     }
 }
 
-/// FR-644: run the `native-monitor/1` request at `path` over `records`,
+/// FR-644: run the `native-monitor/2` request at `path` over `records`,
 /// handing each event to `sink` before the next record is read. It writes
 /// nothing to the process streams.
 ///
@@ -1505,7 +1498,7 @@ where
     })
 }
 
-/// FR-644 batch form: a `native-monitor/1` request whose `records` file is the
+/// FR-644 batch form: a `native-monitor/2` request whose `records` file is the
 /// whole stream, run to its end as one `filament.monitor-run/1` document. Its
 /// `items` settle through the run's registry and negotiator (`settle`).
 #[implements("FR-350-AC-86")]
@@ -1552,12 +1545,12 @@ pub(super) fn run_bytes(
     })
 }
 
-/// Whether `bytes` is an envelope of the `native-monitor/1` format.
+/// Whether `bytes` is an envelope of the `native-monitor/2` format.
 pub(super) fn is_monitor_request(bytes: &[u8]) -> bool {
     use fsl_foundation::wire_format::WireFormat;
     matches!(
-        super::accounting_policy::format(bytes),
-        Some(WireFormat::MonitorRequest | WireFormat::MonitorRequestV2)
+        super::accounting_binding::format(bytes),
+        Some(WireFormat::MonitorRequest)
     )
 }
 

@@ -1362,9 +1362,9 @@ mod idle_tail_tests {
                 };
                 !left || right
             }
-            FormulaNode::Aggregate
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => return Ok(None),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                return Ok(None)
+            }
         };
         Ok(Some(value))
     }
@@ -1408,9 +1408,9 @@ mod idle_tail_tests {
                     _ => !tail,
                 })
             }
-            FormulaNode::Aggregate
-            | FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. } => Ok(false),
+            FormulaNode::Aggregate | FormulaNode::Unary { .. } | FormulaNode::Binary { .. } => {
+                Ok(false)
+            }
         }
     }
 

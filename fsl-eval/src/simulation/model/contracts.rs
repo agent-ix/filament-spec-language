@@ -12,7 +12,10 @@ use fsl_semantics::model::observation::{AdmissionUsage, AdmittedObservations, Se
 use ix_trace_rs::implements;
 
 use super::walk::{exhausted, rows_of, stop, Row, Walk};
-use super::{ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError, BROKEN};
+use super::{
+    ClauseInfo, ClauseOutcome, ModelFinding, ModelSimState, ModelSystem, NativeCandidateError,
+    BROKEN,
+};
 use crate::simulation::expansion::{ExpansionLimit, ExpansionStop};
 use crate::value::{ClauseEvaluation, ClauseHost, ClauseSetOutcome, OperationClause};
 use fsl_foundation::QualifiedName;
@@ -214,7 +217,10 @@ fn visit_invariants(
             }
             let observations = invariant_observations(walk, clause, *row);
             #[cfg(feature = "test-support")]
-            super::finite_replay_probe::visit(system, super::finite_replay_probe::ReplayWorkEvent::Invariant);
+            super::finite_replay_probe::visit(
+                system,
+                super::finite_replay_probe::ReplayWorkEvent::Invariant,
+            );
             let evaluation = match system.evaluator().evaluate_clause(
                 &clause.qualified,
                 &observations,
@@ -531,7 +537,12 @@ pub(super) fn conjunction(
     if walk.candidate_visitor.is_some() {
         let package: &dyn ClauseHost = match walk.system.source_package() {
             Some(source) => source,
-            None => walk.system.input().package_owner().ok_or_else(|| stop(BROKEN))?.package(),
+            None => walk
+                .system
+                .input()
+                .package_owner()
+                .ok_or_else(|| stop(BROKEN))?
+                .package(),
         };
         let evaluation = crate::value::evaluate_plan_clause_set(
             package,
@@ -557,7 +568,10 @@ pub(super) fn conjunction(
         walk,
         clauses,
         evaluation.outcome,
-        evaluation.results.into_iter().map(|entry| (entry.name, entry.evaluation)),
+        evaluation
+            .results
+            .into_iter()
+            .map(|entry| (entry.name, entry.evaluation)),
     )
 }
 
@@ -572,9 +586,12 @@ fn conjunction_outcome(
         ClauseSetOutcome::Incomplete => {
             for (_, entry) in results {
                 if walk.candidate_visitor.is_none() && walk.system.replay_denial.is_some() {
-                    walk.system.check_replay_evaluation(&entry.evaluation.outcome)?;
+                    walk.system
+                        .check_replay_evaluation(&entry.evaluation.outcome)?;
                 }
-                if let FamilyOutcome::Evaluated(Outcome::Incomplete(original)) = entry.evaluation.outcome {
+                if let FamilyOutcome::Evaluated(Outcome::Incomplete(original)) =
+                    entry.evaluation.outcome
+                {
                     return Err(contract_accounting_stop(walk, original));
                 }
             }
@@ -601,10 +618,9 @@ fn conjunction_outcome(
         ClauseSetOutcome::Undecided => {
             let mut undecided = Vec::new();
             for (qualified, entry) in results {
-                if let ClauseEvaluationVerdict::Undecided(outcome) = verdict(
-                    entry.evaluation.outcome,
-                    entry.evaluation.location.as_ref(),
-                ) {
+                if let ClauseEvaluationVerdict::Undecided(outcome) =
+                    verdict(entry.evaluation.outcome, entry.evaluation.location.as_ref())
+                {
                     if let Some(stop) = outcome.allocation_stop() {
                         return Err(stop);
                     }
@@ -625,12 +641,17 @@ fn conjunction_outcome(
 fn contract_accounting_stop(walk: &Walk<'_, '_>, original: Incomplete) -> ExpansionStop {
     let expansion = exhausted(ExpansionLimit::EvaluationMeter(original.limit_kind));
     if walk.candidate_visitor.is_some() {
-        let cause = walk.cancel.as_ref().and_then(filament_exact::Cancel::tripped);
+        let cause = walk
+            .cancel
+            .as_ref()
+            .and_then(filament_exact::Cancel::tripped);
         let failure = match cause {
             Some(cause) => NativeCandidateError::Cancelled(cause),
             None => NativeCandidateError::ContractAccounting(original),
         };
-        walk.plan_candidate_failure.borrow_mut().get_or_insert(failure);
+        walk.plan_candidate_failure
+            .borrow_mut()
+            .get_or_insert(failure);
     }
     expansion
 }

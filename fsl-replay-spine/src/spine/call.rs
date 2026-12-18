@@ -113,7 +113,7 @@ impl std::fmt::Debug for CallSnapshot {
     }
 }
 
-/// The `call` member of a 1-draft native-run/1 request (FR-100 Inputs):
+/// The `call` member of a 1-draft native-run/2 request (FR-100 Inputs):
 /// which function to call, its arguments, and the S6a accounting limits the
 /// call runs under.
 #[derive(Clone, Debug)]

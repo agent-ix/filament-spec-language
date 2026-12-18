@@ -2,16 +2,19 @@
 //! Solver results observed through the outcome document and package facade.
 use crate::hybrid::*;
 use crate::hybrid_replay::*;
-use crate::proof_result::*;
-use fsl_replay_base::proof_result::TerminalRecord;
-use crate::proof_result::solver_basis::{ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome, SolverStop};
-use crate::proof_result::bound_dimension::BoundDimension;
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use crate::outcome::OutcomeItem;
+use crate::proof_result::bound_dimension::BoundDimension;
+use crate::proof_result::solver_basis::{
+    ClaimHorizon, NegativeHorizon, SolverCoverage, SolverHorizon, SolverMethod, SolverOutcome,
+    SolverStop,
+};
+use crate::proof_result::*;
 use filament_exact::{CancelCause, Integer, Rational};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_foundation::{RequestIndex, SourceIdentity};
-use fsl_semantics::check::{SourceCheckedGraph, CheckedHybridClaim, PackageDeclarations};
+use fsl_replay_base::proof_result::TerminalRecord;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
+use fsl_semantics::check::{CheckedHybridClaim, PackageDeclarations, SourceCheckedGraph};
 use ix_trace_rs::trace;
 use serde_json::json;
 use std::collections::BTreeSet;
@@ -299,9 +302,7 @@ fn a_stopped_solver_settles_incomplete_by_the_budget_that_stopped_it() {
 #[trace("TC-705", "FR-250-AC-2")]
 #[test]
 fn every_method_and_outcome_settles_as_the_table_states() {
-    use SolverMethod::{
-        DeltaComplete as D, FlowpipeOutwardRounded as O, FlowpipeUnrounded as U,
-    };
+    use SolverMethod::{DeltaComplete as D, FlowpipeOutwardRounded as O, FlowpipeUnrounded as U};
     use SolverOutcome::{EnclosureDisjoint, Unsat};
     let delta_sat = || SolverOutcome::DeltaSat(None);
     let meets_unsafe = || SolverOutcome::EnclosureMeetsUnsafe(None);
@@ -484,9 +485,8 @@ fn process_requests_distinguish_genuine_clauses_with_identical_slot_ids() {
     let resolved =
         fsl_package_base::wire_id::resolved_package_value(package.package().bytes()).unwrap();
     let raw_nodes = raw["semantic_graph"]["nodes"].as_array().unwrap();
-    let graph =
-        fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
-            .unwrap();
+    let graph = fsl_package_base::wire_id::WireGraph::read_package_bytes(package.package().bytes())
+        .unwrap();
     let positions: Vec<_> = raw_nodes
         .iter()
         .enumerate()
@@ -540,8 +540,7 @@ fn process_requests_distinguish_genuine_clauses_with_identical_slot_ids() {
             Some(position as u64)
         );
         let mut ambiguous: serde_json::Value = serde_json::from_slice(request.bytes()).unwrap();
-        ambiguous["request"]["items"][0]["claim"]["node"] =
-            raw_nodes[position]["node_id"].clone();
+        ambiguous["request"]["items"][0]["claim"]["node"] = raw_nodes[position]["node_id"].clone();
         assert!(
             matches!(
                 HybridProcessRequest::read(&serde_json::to_vec(&ambiguous).unwrap(), &context),
@@ -566,18 +565,13 @@ fn process_request_composes_and_reads_v2_package_bytes_with_hybrid_limits() {
     )
     .expect("the package emits");
     let package_bytes = emission.package().bytes();
-    let budget = SolverBudget::from_request(Some(&ratio(3, 2)), Some(1000))
-        .expect("the budget is admitted");
+    let budget =
+        SolverBudget::from_request(Some(&ratio(3, 2)), Some(1000)).expect("the budget is admitted");
     let item = process_item(package_bytes, budget);
     let context = process_package_context();
-    let request = HybridProcessRequest::compose(
-        package_bytes,
-        &context,
-        20_000,
-        &[item],
-        &process_stage(),
-    )
-    .expect("the process request composes");
+    let request =
+        HybridProcessRequest::compose(package_bytes, &context, 20_000, &[item], &process_stage())
+            .expect("the process request composes");
     let wire: serde_json::Value =
         serde_json::from_slice(request.bytes()).expect("the request is JSON");
     use base64::Engine as _;
@@ -732,14 +726,9 @@ fn no_initial_state_is_inconclusive_for_in_process_and_plugin_results() {
     let unset = SolverBudget::from_request(None, None).expect("unset budget is valid");
     let item = process_item(package_bytes, unset);
     let context = process_package_context();
-    let request = HybridProcessRequest::compose(
-        package_bytes,
-        &context,
-        20_000,
-        &[item],
-        &process_stage(),
-    )
-    .expect("the process request composes");
+    let request =
+        HybridProcessRequest::compose(package_bytes, &context, 20_000, &[item], &process_stage())
+            .expect("the process request composes");
     let admitted = HybridProcessRequest::read(request.bytes(), &context)
         .expect("the process request admits its v2 package");
     let request_wire: serde_json::Value =

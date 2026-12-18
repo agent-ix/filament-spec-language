@@ -247,7 +247,7 @@ mod tests {
     #[trace("FR-1061-AC-6")]
     fn ordinary_native_authority_and_query_inputs_do_not_select_without_named_manifest() {
         for original in [
-            br#"{"format":"native-run/1"}"#.as_slice(),
+            br#"{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2"}"#.as_slice(),
             br#"{"fixture":"plan-authority"}"#,
             br#"{"fixture":"closed-population-query"}"#,
             br#"{"contract_version":"filament.effect-decision/v1"}"#,

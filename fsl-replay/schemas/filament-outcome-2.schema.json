@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "urn:filament:outcome:1",
-  "title": "filament-outcome/1",
+  "$id": "urn:filament:outcome:2",
+  "title": "filament-outcome/2",
   "type": "object",
-  "required": ["format", "operation", "last_stage", "category", "items", "diagnostics", "artifacts", "result"],
+  "required": ["format", "accounting_policy", "operation", "last_stage", "category", "items", "diagnostics", "artifacts", "result"],
   "properties": {
-    "format": {"const": "filament-outcome/1"},
+    "format": {"const": "filament-outcome/2"},
+    "accounting_policy": {"const": "filament.value.accounting/v2"},
     "operation": {"enum": ["parse", "format", "select", "check", "check_fences", "package", "execute", "monitor", "analyze", "lower", "generate", "prove", "replay", "inspect", "render", "export"]},
     "last_stage": {"type": ["string", "null"], "enum": ["S0", "S1", "S2", "I1", "S3", "S4", "S5", "S6a", "S6b", "S6c", "S7", "S8", null]},
     "category": {"enum": ["success", "violation", "refusal", "unsupported", "incomplete", "inconclusive", "pending", "indeterminate", "undefined", "internal-failure"]},

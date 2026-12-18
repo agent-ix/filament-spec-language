@@ -11,9 +11,9 @@
 //! declaration's profile.
 
 use fsl_replay_base::shared_wire::request_clocks::RequestClocksExt as _;
-use std::collections::BTreeSet;
 #[cfg(test)]
 use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::temporal::TemporalProfile;
@@ -22,13 +22,13 @@ use filament_exact::ValueType;
 use fsl_foundation::source::provenance::{RawSourceRef, SourceRegion};
 use fsl_foundation::Span;
 use fsl_package_base as pkg;
+use fsl_package_base::ClockSelectionCause;
 use fsl_package_base::{clock_kind, is_model_binding_name, profile_clock_kind};
 use fsl_package_base::{ClockSelectionRefusal, EmitRefusal, TemporalClockSelection};
-use fsl_package_base::ClockSelectionCause;
 use ix_trace_rs::implements;
 
-use crate::shared_wire::request_clocks::RequestClocks;
 use super::{region, CheckedUnit, CompileRefusal, ParsedUnitSource};
+use crate::shared_wire::request_clocks::RequestClocks;
 
 #[derive(Clone, Copy)]
 enum MissingSelections {
@@ -59,11 +59,9 @@ fn is_program_source(
     clocks: &RequestClocks,
     source: &fsl_foundation::source::provenance::RawSourceRef,
 ) -> bool {
-    clocks
-        .program_source()
-        .is_none_or(|(authority, identity)| {
-            source.authority() == authority && source.identity() == identity
-        })
+    clocks.program_source().is_none_or(|(authority, identity)| {
+        source.authority() == authority && source.identity() == identity
+    })
 }
 
 /// The selections S3 reads before the checked graph exists: each
@@ -100,9 +98,7 @@ pub fn request_check_selections<W: super::SourceWriter>(
                 clock,
                 ClockConfiguration::TimestampedEvent { .. } | ClockConfiguration::Timed { .. }
             )
-            .then(|| {
-                W::selection(source.clone(), form.span(), clock.clone())
-            })
+            .then(|| W::selection(source.clone(), form.span(), clock.clone()))
         })
         .collect()
 }
@@ -232,11 +228,7 @@ pub fn request_model_selections<W: super::SourceWriter>(
             continue;
         };
         for (trace, clock) in derived_configurations(&declaration, traces)?.unwrap_or_default() {
-            let selection = W::selection(
-                declaration.source.clone(),
-                declaration.span,
-                clock,
-            );
+            let selection = W::selection(declaration.source.clone(), declaration.span, clock);
             selections.push(
                 fsl_package_base::internal::temporal_clock_selection_with_trace(
                     selection,
@@ -353,11 +345,7 @@ fn selections<W: super::SourceWriter>(
             vec![(None, clock.clone())]
         };
         for (trace, clock) in clocks {
-            let selection = W::selection(
-                declaration.source.clone(),
-                declaration.span,
-                clock,
-            );
+            let selection = W::selection(declaration.source.clone(), declaration.span, clock);
             selections.push(
                 fsl_package_base::internal::temporal_clock_selection_with_trace(
                     selection,

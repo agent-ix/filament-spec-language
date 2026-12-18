@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FSpec FR-805 and FR-1010: the strict reader of a plan request carried by
-//! a `native-run/1` request's `synthesis` member, and the writer of the
+//! a `native-run/2` request's `synthesis` member, and the writer of the
 //! `filament.plan-outcome/v1` document.
 //!
 //! The reader admits the closed member list before any search and names
 //! the first defect by its RFC 6901 pointer, prefixed by the pointer of the
 //! member that carries the plan request (`/request/synthesis` in a
-//! `native-run/1` document). The writer writes every outcome member for
+//! `native-run/2` document). The writer writes every outcome member for
 //! every status, `null` where the status gives it no value, with every
 //! value in FSpec FR-181's typed value form.
 
@@ -24,7 +24,7 @@ use fsl_foundation::AccountingSetting;
 use ix_trace_rs::implements;
 use serde_json::{json, Map, Value};
 
-/// The pointer of the `synthesis` member in a `native-run/1` document.
+/// The pointer of the `synthesis` member in a `native-run/2` document.
 pub const NATIVE_RUN_POINTER: &str = "/request/synthesis";
 
 /// An admitted plan request (FSpec FR-805 "Request").

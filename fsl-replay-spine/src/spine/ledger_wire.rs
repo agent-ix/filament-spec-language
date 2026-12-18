@@ -259,7 +259,10 @@ pub fn read_ledger(bytes: &[u8]) -> Result<ProgressLedger, LocatedReason> {
             scope: entry.scope.into(),
             execution: entry.execution.into(),
         };
-        entries.push((binding, LedgerEntry::new(assertion, covered.into_iter().collect())));
+        entries.push((
+            binding,
+            LedgerEntry::new(assertion, covered.into_iter().collect()),
+        ));
     }
     Ok(ProgressLedger::from_entries(entries))
 }

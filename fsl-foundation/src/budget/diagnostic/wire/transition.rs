@@ -219,7 +219,10 @@ pub(super) fn serialize_transition<S: Serializer, Where: Serialize>(
         code: transition_code(record),
         detail: DetailRef::Transition(detail),
     };
-    if matches!(record.cause(), TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver) {
+    if matches!(
+        record.cause(),
+        TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver
+    ) {
         serialize_refused(serializer, diagnostic)
     } else {
         serialize_native_stopped(serializer, "stopped", diagnostic, at)
@@ -232,9 +235,9 @@ fn transition_detail(record: &InvalidModelTransition) -> Result<Detail, Diagnost
     Ok(match record.cause() {
         TransitionCause::NotCanonicalJson | TransitionCause::NullReceiver => Detail::Site(site),
         TransitionCause::InputBytes { bound, required } => Detail::InputBytes {
-                site: Some(site),
-                bound: *bound,
-                required: *required,
+            site: Some(site),
+            bound: *bound,
+            required: *required,
         },
         TransitionCause::Allocation { requested } => Detail::Allocation {
             site: Some(site),
@@ -248,7 +251,9 @@ fn transition_detail(record: &InvalidModelTransition) -> Result<Detail, Diagnost
 /// # Errors
 /// The native argument index has no unsigned wire representation.
 #[implements("FR-259-AC-7", "FSpec-FR-331-AC-84")]
-pub fn transition_details(record: &InvalidModelTransition) -> Result<impl Serialize, DiagnosticWireError> {
+pub fn transition_details(
+    record: &InvalidModelTransition,
+) -> Result<impl Serialize, DiagnosticWireError> {
     transition_detail(record)
 }
 

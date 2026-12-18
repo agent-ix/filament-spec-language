@@ -619,7 +619,7 @@ impl<'v> AdmittedProtocolMonitor<'v> {
     }
 
     /// Settle the run's item over the stream's `recording` bytes, exactly as
-    /// a `native-analyze/1` package request settles that item over a supplied
+    /// a `native-analyze/2` package request settles that item over a supplied
     /// recording document.
     ///
     /// # Errors
@@ -757,9 +757,6 @@ fn with_package_settlement<R>(
         invocation,
         source_observation,
     } = run;
-    limits
-        .admit_accounting_policy()
-        .map_err(AnalyzeDocumentError::from)?;
     let explicit_items = items.is_some();
     let defaults = items
         .is_none()

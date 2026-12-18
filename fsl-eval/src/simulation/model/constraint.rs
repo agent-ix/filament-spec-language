@@ -181,19 +181,23 @@ mod identity_tests {
                  constraint Restrict using v on M::ConfigVersion at current {{ true }}\n\
                  invariant SameBody using v on M::ConfigVersion at current {{ true }}\n"
             );
-            super::super::key_purpose_tests::fixture_with_source(source.as_bytes(), |source, package| {
-                for system in [source, package] {
-                    let states = system.initial_states().unwrap();
-                    let result = system.constraint_value(&states[0], "Restrict");
-                    if maximum == 0 {
-                        let refusal = result.expect_err("one object exceeds the authored maximum");
-                        assert_eq!(refusal.cause.code(), "cardinality_out_of_bound");
-                        assert_eq!(refusal.cause.cause(), "above-maximum");
-                    } else {
-                        assert!(matches!(result, Ok(ConstraintValue::Holds)), "{result:?}");
+            super::super::key_purpose_tests::fixture_with_source(
+                source.as_bytes(),
+                |source, package| {
+                    for system in [source, package] {
+                        let states = system.initial_states().unwrap();
+                        let result = system.constraint_value(&states[0], "Restrict");
+                        if maximum == 0 {
+                            let refusal =
+                                result.expect_err("one object exceeds the authored maximum");
+                            assert_eq!(refusal.cause.code(), "cardinality_out_of_bound");
+                            assert_eq!(refusal.cause.cause(), "above-maximum");
+                        } else {
+                            assert!(matches!(result, Ok(ConstraintValue::Holds)), "{result:?}");
+                        }
                     }
-                }
-            });
+                },
+            );
         }
     }
 

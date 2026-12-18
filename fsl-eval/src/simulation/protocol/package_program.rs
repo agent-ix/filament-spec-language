@@ -486,13 +486,17 @@ impl<'a> PackageProtocolProgram<'a> {
                     .and_then(|node| match &node.body {
                         filament_contract_model::CheckedTerm::Application { arguments, .. } => {
                             arguments.iter().find_map(|argument| match argument {
-                                filament_contract_model::CheckedTerm::Binding { name, value, .. }
-                                    if &**name == "mode" =>
-                                {
+                                filament_contract_model::CheckedTerm::Binding {
+                                    name,
+                                    value,
+                                    ..
+                                } if &**name == "mode" => {
                                     match value.literal_read().map(|literal| literal.value) {
-                                        Some(filament_contract_model::CheckedLiteralValue::Text(mode)) => {
-                                            Some(mode)
-                                        }
+                                        Some(
+                                            filament_contract_model::CheckedLiteralValue::Text(
+                                                mode,
+                                            ),
+                                        ) => Some(mode),
                                         _ => None,
                                     }
                                 }
@@ -550,7 +554,9 @@ impl<'a> PackageProtocolProgram<'a> {
                 let name = member(&binder_node.body, "name")
                     .and_then(|term| term.literal_read())
                     .and_then(|literal| match literal.value {
-                        filament_contract_model::CheckedLiteralValue::Text(name) => Some(name.to_owned()),
+                        filament_contract_model::CheckedLiteralValue::Text(name) => {
+                            Some(name.to_owned())
+                        }
                         _ => None,
                     })
                     .ok_or_else(|| PackageProgramRefusal::MissingIdentity(binder.clone()))?;
@@ -680,7 +686,9 @@ impl<'a> PackageProtocolProgram<'a> {
                 .map_err(|_| {
                     PackageProgramRefusal::MissingIdentity(form.protocol.clause().clone())
                 })?;
-            let edge_to = |kind: EdgeKind, from: &filament_contract_model::CheckedNodeId, port: Port| {
+            let edge_to = |kind: EdgeKind,
+                           from: &filament_contract_model::CheckedNodeId,
+                           port: Port| {
                 relation
                     .edges()
                     .iter()
@@ -1296,7 +1304,9 @@ impl<'a> PackageProtocolProgram<'a> {
                         member(replication, name)
                             .and_then(|term| term.literal_read())
                             .and_then(|literal| match literal.value {
-                                filament_contract_model::CheckedLiteralValue::Text(text) => Some(text),
+                                filament_contract_model::CheckedLiteralValue::Text(text) => {
+                                    Some(text)
+                                }
                                 _ => None,
                             })
                     };
@@ -1546,7 +1556,12 @@ impl<'a> PackageProtocolProgram<'a> {
     /// checks them against the selected slot.
     pub fn supply<'obs>(
         &self,
-        binders: impl IntoIterator<Item = (filament_contract_model::CheckedNodeId, ProtocolSuppliedValue)>,
+        binders: impl IntoIterator<
+            Item = (
+                filament_contract_model::CheckedNodeId,
+                ProtocolSuppliedValue,
+            ),
+        >,
         observation: Option<
             &'obs filament_semantic_value::admission::ObservationAdmission<
                 fsl_package_read::evaluation_view::AdmittedProtocolObservation<'obs>,
@@ -1575,7 +1590,12 @@ impl<'a> PackageProtocolProgram<'a> {
     pub fn supply_for_slot<'obs>(
         &self,
         slot: &ProtocolSlot,
-        binders: impl IntoIterator<Item = (filament_contract_model::CheckedNodeId, ProtocolSuppliedValue)>,
+        binders: impl IntoIterator<
+            Item = (
+                filament_contract_model::CheckedNodeId,
+                ProtocolSuppliedValue,
+            ),
+        >,
         observation: Option<
             &'obs filament_semantic_value::admission::ObservationAdmission<
                 fsl_package_read::evaluation_view::AdmittedProtocolObservation<'obs>,
@@ -1681,7 +1701,10 @@ impl<'a> PackageProtocolProgram<'a> {
 impl PackageProtocolProgram<'_> {
     /// The protocol node of the control that the package node `node` is.
     #[must_use]
-    pub fn protocol_node_of(&self, node: &filament_contract_model::CheckedNodeId) -> Option<ProtocolNodeId> {
+    pub fn protocol_node_of(
+        &self,
+        node: &filament_contract_model::CheckedNodeId,
+    ) -> Option<ProtocolNodeId> {
         self.form
             .controls
             .iter()

@@ -76,7 +76,6 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::footprint::Location;
 use crate::simulation::key;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::encode::{
     self, map_enc, value_enc, Canonicalizer, Enc, EncOwnership,
 };
@@ -88,6 +87,7 @@ use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Requi
 use crate::simulation::reduction::OfferedReductions;
 use crate::simulation::subject::ConstraintError;
 use crate::simulation::subject::{Bounded, Cut, InitialStateRefusal, SubjectSystem};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_semantics::model::observation::Observation;
 pub use step_position::protocol_step_position;
 use steps::ProtocolExpansion;
@@ -2172,7 +2172,8 @@ pub fn definition_activates_on_each(
     match definition {
         ProtocolDefinition::Source(protocol) => activates_on_each(protocol),
         ProtocolDefinition::Package(form) => {
-            form.protocol.activation_kind() == fsl_package_read::protocol_view::ClauseActivation::Each
+            form.protocol.activation_kind()
+                == fsl_package_read::protocol_view::ClauseActivation::Each
         }
     }
 }
@@ -4009,7 +4010,8 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         };
         let subject = self.package_subject.ok_or_else(broken)?;
         let package = self.package_program.as_ref().ok_or_else(broken)?;
-        let mut selected = BTreeMap::<NodeKey, (filament_contract_model::CheckedNodeId, Option<Value>)>::new();
+        let mut selected =
+            BTreeMap::<NodeKey, (filament_contract_model::CheckedNodeId, Option<Value>)>::new();
         for (binder, value) in binders {
             let key = self.evaluator.package_node_key(binder).ok_or_else(broken)?;
             if !required.contains(&key) {

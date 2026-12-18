@@ -13,7 +13,6 @@ use crate::fairness::{Constraint, Identity, Strength};
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::model::{ModelFinding, ModelSimState, ModelSystem, TerminalClass};
 use crate::simulation::protocol::{
     AccessRecord, BlockedThread, DataRace, ProtocolFairness, ProtocolFairnessError,
@@ -22,6 +21,7 @@ use crate::simulation::protocol::{
 use filament_checked::model::protocol::CheckedProtocolFairness;
 use filament_semantic_value::fairness::{FairnessConstraint, FairnessGranularity};
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// What a method bound left of a state unexpanded: a store the memory bound
 /// cut (ADR-025 MB-3), or an `activate` step the instance bound did not

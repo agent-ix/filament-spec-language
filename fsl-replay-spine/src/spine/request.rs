@@ -22,9 +22,8 @@ use serde_json::value::RawValue;
 
 use super::{
     sample_position, ClauseArgument, ClauseArgumentValue, ClauseRunRequest, ClauseRunSelection,
-    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject,
-    ProgressLowerBoundary, RunRelation,
-    SpineLimits, TimedObservation, TimestampedCover, TimestampedMissingValuation,
+    ClauseRunSource, DependencyInput, LateInputs, OperationName, OverObject, ProgressLowerBoundary,
+    RunRelation, SpineLimits, TimedObservation, TimestampedCover, TimestampedMissingValuation,
     TimestampedObservation, TimestampedOrderKey, TimestampedWindow, TraceInput,
 };
 use fsl_eval::temporal::evidence::TraceBinding;

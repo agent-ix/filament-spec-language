@@ -376,7 +376,7 @@ mod tests {
     use ix_trace_rs::trace;
 
     /// FR-267-AC-8, FR-931-AC-20: the lowering document carries its own
-    /// label, so the `native-run-result/2` reader refuses it at its format.
+    /// label, so the `native-run-result/3` reader refuses it at its format.
     #[trace("FR-267-AC-8")]
     #[test]
     fn the_lowering_document_is_refused_by_the_run_result_reader() {

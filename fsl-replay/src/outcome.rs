@@ -25,22 +25,21 @@ pub use fsl_replay_base::outcome::counterexample::{
     package_graph_undefined_occurrence, probabilistic_undefined_wire, probabilistic_wire,
     protocol_temporal_wire, read_model_counterexample_wire, read_protocol_counterexample,
     read_protocol_step, read_protocol_step_owned, read_protocol_step_owned_with_budget,
-    ProtocolStepReadContext,
     read_task_temporal_counterexample, read_task_temporal_document, read_temporal_counterexample,
     read_temporal_counterexample_in, replay_model_trace_document, state_key_wire,
     task_product_transition_wire, task_source_transition_wire, task_temporal_wire,
     task_temporal_wire_with_queue_growth, task_transition_wire, temporal_wire,
     temporal_wire_from_initial, test_trace_wire, CounterexampleWireError, ModelCounterexampleWire,
-    ProbabilisticValueSchema, ProtocolCounterexampleWire, ProtocolSubjectRead, ProtocolWire,
-    ProtocolWireStep, ReadCounterexample, TaskProductCounterexampleDocument,
-    Spelling, TemporalCounterexampleReadRefusal, TraceAlphabet,
+    ProbabilisticValueSchema, ProtocolCounterexampleWire, ProtocolStepReadContext,
+    ProtocolSubjectRead, ProtocolWire, ProtocolWireStep, ReadCounterexample, Spelling,
+    TaskProductCounterexampleDocument, TemporalCounterexampleReadRefusal, TraceAlphabet,
 };
 pub use fsl_replay_base::outcome::diagnostic::{
     native_allocation_details, ItemDiagnostic, OutcomeDiagnostic, RecordingDiagnostic,
     RecordingDocumentDiagnostics,
 };
 pub use fsl_replay_base::outcome::label::{
-    undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_1,
+    undefined_reason, ItemLabel, Operation, ResultLimit, Stop, OUTCOME_FORMAT, OUTCOME_SCHEMA_2,
 };
 pub use fsl_replay_base::outcome::locus::{DocumentObjectLocus, OutcomeLocus, WireLocus, WireNode};
 pub use fsl_replay_base::outcome::recording::read_recording_result_entry;

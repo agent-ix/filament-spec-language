@@ -13,24 +13,29 @@ use super::frame_replay::{
     config_version_unit, packet, unit_for, unit_for_with_function_modes, witness_source, Unit,
 };
 use super::*;
-pub(super) use crate::witness_fixture::{Snapshot, run, decisive_witness_wire};
-use crate::witness_fixture::{witness_unit_text, selection, clause_request};
-use fsl_replay_engine::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
-use fsl_replay_engine::model_check::derivation::derive_separating_witness;
-use fsl_replay_base::proof_result::SettlementBasis;
-use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
-use fsl_replay_base::result::{CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ReplayResult, ReplayResultVerdict, SeparationReason, WitnessFailure, WitnessSettlement};
-use fsl_replay_base::result::{ReplaySource, StateClauseCounterexample};
-use fsl_replay_base::witness::WitnessEnvelope;
-use filament_semantic_value::value_path::{ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject};
-use fsl_foundation::witness::SeparationStep;
-use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
 use crate::spine::clause::StateClauseReplayResult;
+use crate::witness_fixture::{clause_request, selection, witness_unit_text};
+pub(super) use crate::witness_fixture::{decisive_witness_wire, run, Snapshot};
 use filament_checked::model::semantic_graph::Operator;
 use filament_checked::node::{Connective, ConnectiveOrigin, NodeKind};
+use filament_semantic_value::value_path::{
+    ObservationIdentity, RuntimeValuePath, ValuePathStep, ValuePathSubject,
+};
 use filament_semantic_value::{catalog::Category, checking::CheckMode, provenance::OccurrenceKey};
 use fsl_eval::value::ClauseEvaluation;
 use fsl_foundation::value_wire::ValueWireError;
+use fsl_foundation::witness::SeparationStep;
+use fsl_replay_base::proof_result::SettlementBasis;
+use fsl_replay_base::result::{
+    CauseCodecError::ValueWire, DisagreementCause, InputSettlement, ReplayResult,
+    ReplayResultVerdict, SeparationReason, WitnessFailure, WitnessSettlement,
+};
+use fsl_replay_base::result::{DecidingElement, SeparatingWitnessRecord};
+use fsl_replay_base::result::{ReplaySource, StateClauseCounterexample};
+use fsl_replay_base::witness::WitnessEnvelope;
+use fsl_replay_certificate_check::execute::refusal::ReplayRefusal;
+use fsl_replay_engine::execute::{separate, settle_separation, stopped_reason, SeparationOutcome};
+use fsl_replay_engine::model_check::derivation::derive_separating_witness;
 use fsl_semantics::check::{ApplicationTerm, BodyTerm};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 
@@ -50,8 +55,10 @@ pub(super) fn records_equal(
     match (actual, expected) {
         (None, None) => true,
         (Some(actual), Some(expected)) => {
-            fsl_replay_engine::execute::separating_records_equal_with_funding(actual, expected, owner)
-                .expect("the fixture comparison stays within its supplied output owner")
+            fsl_replay_engine::execute::separating_records_equal_with_funding(
+                actual, expected, owner,
+            )
+            .expect("the fixture comparison stays within its supplied output owner")
         }
         _ => false,
     }
@@ -221,7 +228,6 @@ fn derive_state_clause_witness(
     let packages = crate::replay_packages::package_input_for_wire(&wire);
     crate::derive_state_clause_witness(wire, &packages, envelope, limits)
 }
-
 
 fn witness_unit() -> Unit {
     unit_for(witness_unit_text(), config_version_domain_document())
@@ -478,8 +484,6 @@ fn private_witness_and_codec_sources_keep_format_identity() {
     let _ = codec_unit();
 }
 
-
-
 /// Run the witness unit after editing its current snapshot document.
 fn run_with_snapshot_edit(
     edit: impl FnOnce(&mut serde_json::Value),
@@ -686,7 +690,6 @@ fn a_refused_field_value_locus_names_the_object_and_the_member() {
     );
 }
 
-
 /// FR-267-AC-2: a structurally valid deciding value still refuses when its
 /// scalar payload or path identity is outside the canonical domain.
 #[trace("TC-742", "FR-267-AC-2")]
@@ -721,9 +724,10 @@ fn native_result_two_reader_rejects_invalid_witness_scalar_and_path() {
                 subject["universe"] = json!("bad-digest");
             }
         }
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
-            .err()
-            .expect("malformed witness scalar or path must refuse");
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+                .err()
+                .expect("malformed witness scalar or path must refuse");
         assert!(error.to_string().contains(member), "{member}: {error}");
     }
 }
@@ -758,7 +762,7 @@ fn native_result_two_writes_decisive_closed_and_unavailable_reports() {
                 .unwrap()
         );
         let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-        assert_eq!(value["format"], "native-run-result/2");
+        assert_eq!(value["format"], "native-run-result/3");
         assert_eq!(value["basis"], basis);
         assert_eq!(value.get("witness").is_some(), has_witness);
         if report.disposition.truth().is_some() {
@@ -825,7 +829,7 @@ fn native_result_two_one_declared_type_round_trips_the_writer_bytes() {
 /// one strict reader, and so is a changed format label.
 #[trace("FR-267-AC-8")]
 #[test]
-fn native_result_two_declared_type_refuses_an_injected_member_and_label() {
+fn native_result_three_declared_type_refuses_an_injected_member_and_label() {
     let report = run("AllBelow", Snapshot::Low, "child");
     let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -833,7 +837,7 @@ fn native_result_two_declared_type_refuses_an_injected_member_and_label() {
     let injected = fsl_foundation::canonical_json::encode(&value).unwrap();
     assert!(fsl_replay_spine::spine::read_native_run_result(&injected).is_err());
     let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
-    value["format"] = serde_json::json!("native-run-result/3");
+    value["format"] = serde_json::json!("native-run-result/2");
     let relabelled = fsl_foundation::canonical_json::encode(&value).unwrap();
     assert!(matches!(
         fsl_replay_spine::spine::read_native_run_result(&relabelled),
@@ -927,9 +931,10 @@ fn native_result_two_reader_rejects_category_verdict_mismatch() {
         let mut value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
         value["disposition"]["truth"] = json!(wrong_value);
         value["disposition"]["outcome"]["value"]["value"] = json!(wrong_value);
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
-            .err()
-            .expect("a mismatched category and completion must refuse");
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+                .err()
+                .expect("a mismatched category and completion must refuse");
         assert!(error.to_string().contains("disposition.outcome"), "{error}");
     }
 }
@@ -1019,9 +1024,11 @@ fn native_result_two_member_inventory_refuses_independent_edits() {
             json!([])
         };
         for (edit, value) in [("deleted", deleted), ("null", null), ("wrong", wrong)] {
-            let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
-                .err()
-                .expect("assigned member mutation must refuse");
+            let error = fsl_replay_spine::spine::read_native_run_result(
+                &serde_json::to_vec(&value).unwrap(),
+            )
+            .err()
+            .expect("assigned member mutation must refuse");
             assert!(
                 error.to_string().contains(member),
                 "{pointer} {edit}: {error}"
@@ -1118,9 +1125,12 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
     }]);
 
     let report = run("AllBelow", Snapshot::High, "mid");
-    let bytes =
-        fsl_replay_spine::spine::write_clause_run_result_for_with_extraction(&report, None, Some(record))
-            .unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result_for_with_extraction(
+        &report,
+        None,
+        Some(record),
+    )
+    .unwrap();
     let written: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     assert_eq!(written["extraction"], expected);
 
@@ -1137,7 +1147,8 @@ fn native_result_two_writer_round_trips_extraction_diagnostics_and_clauses() {
         .unwrap()
         .remove("targetSpan");
     let fsl_replay_spine::spine::NativeRunResult::Clause(read) =
-        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&absent).unwrap()).unwrap()
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&absent).unwrap())
+            .unwrap()
     else {
         panic!("expected the record without optional targetSpan");
     };
@@ -1175,9 +1186,12 @@ fn native_result_two_refuses_an_extraction_map_with_no_segments() {
     }))
     .unwrap();
     let report = run("AllBelow", Snapshot::High, "mid");
-    let bytes =
-        fsl_replay_spine::spine::write_clause_run_result_for_with_extraction(&report, None, Some(record))
-            .unwrap();
+    let bytes = fsl_replay_spine::spine::write_clause_run_result_for_with_extraction(
+        &report,
+        None,
+        Some(record),
+    )
+    .unwrap();
     assert!(fsl_replay_spine::spine::read_native_run_result(&bytes).is_ok());
 
     let mut document: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -1223,7 +1237,7 @@ fn native_result_two_reader_refuses_witness_basis_and_version_edits() {
             v.as_object_mut().unwrap().remove("witness");
         }),
         ("format", |v| v["format"] = json!("native-run-result/1")),
-        ("format", |v| v["format"] = json!("native-run-result/3")),
+        ("format", |v| v["format"] = json!("native-run-result/2")),
         ("format", |v| {
             v.as_object_mut().unwrap().remove("format");
         }),
@@ -1231,9 +1245,10 @@ fn native_result_two_reader_refuses_witness_basis_and_version_edits() {
     for (member, edit) in edits {
         let mut value = valid.clone();
         edit(&mut value);
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
-            .err()
-            .expect("the edited document must refuse");
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+                .err()
+                .expect("the edited document must refuse");
         assert!(
             error.to_string().contains(member),
             "{member} edit refused at {error}"
@@ -1294,13 +1309,14 @@ fn native_result_two_command_details_keep_deep_wire_diagnostic() {
         details = json!({"nested":details});
     }
     let envelope = json!({
-        "format":"native-run-result/2", "stage":"call",
+        "format":"native-run-result/3", "stage":"call",
         "code":"runtime_invariant", "cause":"wrong-cause",
         "message":"broken", "details":details, "basis":"unavailable"
     });
-    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&envelope).unwrap())
-        .err()
-        .expect("the wrong catalog cause must refuse");
+    let error =
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&envelope).unwrap())
+            .err()
+            .expect("the wrong catalog cause must refuse");
     assert!(error.to_string().contains("cause"), "{error}");
 }
 
@@ -1309,11 +1325,11 @@ fn native_result_two_command_details_keep_deep_wire_diagnostic() {
 #[trace("TC-742", "FR-267-AC-9")]
 #[test]
 fn native_result_two_retains_refused_outcome_members() {
-    use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::location::{
         ExpressionLocation as Location, ExpressionOwner as Origin,
     };
+    use fsl_replay_spine::spine::{CallOutcome, CallRefusal};
 
     let mut report = run("AllBelow", Snapshot::Low, "child");
     report.disposition = ClauseDisposition::Evaluate(CallOutcome::Refused(CallRefusal::Record {
@@ -1389,9 +1405,10 @@ fn native_result_two_retains_refused_outcome_members() {
             .as_object_mut()
             .unwrap()
             .insert(edit.into(), serde_json::Value::Null);
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
-            .err()
-            .unwrap();
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
+                .err()
+                .unwrap();
         assert!(
             error.to_string().contains("disposition.outcome"),
             "{edit}: {error}"
@@ -1403,16 +1420,18 @@ fn native_result_two_retains_refused_outcome_members() {
             .as_object_mut()
             .unwrap()
             .remove(removed);
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
-            .err()
-            .expect("an assigned outcome member cannot be deleted");
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&mutated).unwrap())
+                .err()
+                .expect("an assigned outcome member cannot be deleted");
         assert!(error.to_string().contains(removed), "{removed}: {error}");
     }
     let mut fabricated = value.clone();
     fabricated["disposition"]["outcome"]["cause"] = json!("fabricated-cause");
-    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&fabricated).unwrap())
-        .err()
-        .expect("a kernel refusal must retain its catalog cause");
+    let error =
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&fabricated).unwrap())
+            .err()
+            .expect("a kernel refusal must retain its catalog cause");
     assert!(error.to_string().contains("cause"), "{error}");
 }
 
@@ -1443,7 +1462,10 @@ fn native_result_two_retains_internal_fault() {
         .as_object_mut()
         .unwrap()
         .remove("invariant");
-    assert!(fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap()).is_err());
+    assert!(
+        fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&value).unwrap())
+            .is_err()
+    );
 }
 
 /// FR-267-AC-9: selection failures retain the FR-109 refusal record.
@@ -1470,9 +1492,10 @@ fn native_result_two_retains_selection_refusal_record() {
             .as_object_mut()
             .unwrap()
             .remove(member);
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
-            .err()
-            .unwrap();
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+                .err()
+                .unwrap();
         assert!(error.to_string().contains(member), "{member}: {error}");
     }
     let mut missing_name = value.clone();
@@ -1480,15 +1503,19 @@ fn native_result_two_retains_selection_refusal_record() {
         .as_object_mut()
         .unwrap()
         .remove("name");
-    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&missing_name).unwrap())
-        .err()
-        .expect("selection's assigned name must not disappear");
+    let error = fsl_replay_spine::spine::read_native_run_result(
+        &serde_json::to_vec(&missing_name).unwrap(),
+    )
+    .err()
+    .expect("selection's assigned name must not disappear");
     assert!(error.to_string().contains("fields"), "{error}");
     let mut wrong_category = value.clone();
     wrong_category["disposition"]["category"] = json!("unsupported");
-    let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&wrong_category).unwrap())
-        .err()
-        .expect("selection category must follow its catalog code");
+    let error = fsl_replay_spine::spine::read_native_run_result(
+        &serde_json::to_vec(&wrong_category).unwrap(),
+    )
+    .err()
+    .expect("selection category must follow its catalog code");
     assert!(error.to_string().contains("category"), "{error}");
 }
 
@@ -1498,13 +1525,14 @@ fn native_result_two_retains_selection_refusal_record() {
 #[test]
 fn native_result_two_retains_compile_limit_fields() {
     let mut report = run("AllBelow", Snapshot::Low, "child");
-    report.disposition = ClauseDisposition::Compile(Box::new(fsl_replay_spine::spine::CompileRefusal::Limit(
-        fsl_foundation::diagnostic::LimitExceeded::new(
-            fsl_foundation::Setting::S3Nodes,
-            5,
-            u128::from(u64::MAX) + 1,
-        ),
-    )));
+    report.disposition =
+        ClauseDisposition::Compile(Box::new(fsl_replay_spine::spine::CompileRefusal::Limit(
+            fsl_foundation::diagnostic::LimitExceeded::new(
+                fsl_foundation::Setting::S3Nodes,
+                5,
+                u128::from(u64::MAX) + 1,
+            ),
+        )));
     report.basis = fsl_replay_base::proof_result::SettlementBasis::Unavailable;
     let bytes = fsl_replay_spine::spine::write_clause_run_result(&report).unwrap();
     let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
@@ -1531,17 +1559,19 @@ fn native_result_two_retains_compile_limit_fields() {
             .as_object_mut()
             .unwrap()
             .remove(member);
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
-            .err()
-            .expect("missing compile limit field must refuse");
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+                .err()
+                .expect("missing compile limit field must refuse");
         assert!(error.to_string().contains("fields"), "{member}: {error}");
     }
     for member in ["kind", "bound", "actual", "setting"] {
         let mut edited = value.clone();
         edited["disposition"]["refusal"]["fields"][member] = json!(7);
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
-            .err()
-            .expect("wrongly typed compile limit field must refuse");
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&edited).unwrap())
+                .err()
+                .expect("wrongly typed compile limit field must refuse");
         assert!(error.to_string().contains("fields"), "{member}: {error}");
     }
 }
@@ -1591,7 +1621,12 @@ fn evaluate(
 }
 
 /// FR-265's derivation of `clause` over `snapshot`, self `self_key`.
-fn derive(unit: &Unit, clause: &str, snapshot: Snapshot, self_key: &str) -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
+fn derive(
+    unit: &Unit,
+    clause: &str,
+    snapshot: Snapshot,
+    self_key: &str,
+) -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
     let (_, evaluation, _) = evaluate(unit, clause, snapshot, self_key, 1_000_000);
     let declaration = unit.state_clause(clause);
     let record = unit.compiled.package.checker_record();
@@ -1681,7 +1716,10 @@ fn all_below_record(unit: &Unit) -> SeparatingWitnessRecord {
     )
 }
 
-fn decisive(basis: SettlementBasis, record: SeparatingWitnessRecord) -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
+fn decisive(
+    basis: SettlementBasis,
+    record: SeparatingWitnessRecord,
+) -> Option<(SettlementBasis, Option<SeparatingWitnessRecord>)> {
     Some((basis, Some(record)))
 }
 
@@ -1791,7 +1829,8 @@ fn tc_740_a_satisfied_exists_or_negated_forall_derives_a_decisive_witness() {
             .is_some(),
         "its forall stopped"
     );
-    let Some((SettlementBasis::DecisiveCounterexample, Some(equals))) = derive(&unit, "EqualsAll", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(equals))) =
+        derive(&unit, "EqualsAll", Snapshot::High, "mid")
     else {
         panic!("EqualsAll over high ends at its root `=`: FR-265-AC-2");
     };
@@ -1922,7 +1961,8 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         },
     );
     let unit = witness_unit();
-    let Some((SettlementBasis::DecisiveCounterexample, Some(guarded))) = derive(&unit, "GuardedAll", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(guarded))) =
+        derive(&unit, "GuardedAll", Snapshot::High, "mid")
     else {
         panic!("GuardedAll over high with a parent is decisive");
     };
@@ -1964,7 +2004,8 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         .as_ref(),
         &mut comparison_owner,
     );
-    let Some((SettlementBasis::DecisiveCounterexample, Some(or_all))) = derive(&unit, "OrAll", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(or_all))) =
+        derive(&unit, "OrAll", Snapshot::High, "mid")
     else {
         panic!("OrAll over high ends at its right operand `=`: FR-265-AC-3");
     };
@@ -1978,8 +2019,14 @@ fn tc_740_the_decision_path_reaches_the_decisive_quantifier() {
         ])
     );
     let operands = or_all.operands.as_ref().expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(&operands[0], &integer(600)));
-    assert!(fsl_replay_base::result::same_element(&operands[1], &integer(0)));
+    assert!(fsl_replay_base::result::same_element(
+        &operands[0],
+        &integer(600)
+    ));
+    assert!(fsl_replay_base::result::same_element(
+        &operands[1],
+        &integer(0)
+    ));
     assert!(or_all.quantifier.is_none());
 }
 
@@ -2476,8 +2523,14 @@ fn parent_implication_witness_is_independent_of_the_fixture_runner() {
         .expect("the violating comparison has a witness");
     assert_eq!(witness.decision_path, Some(vec![implication, comparison]));
     let operands = witness.operands.as_ref().expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(&operands[0], &integer(3)));
-    assert!(fsl_replay_base::result::same_element(&operands[1], &integer(2)));
+    assert!(fsl_replay_base::result::same_element(
+        &operands[0],
+        &integer(3)
+    ));
+    assert!(fsl_replay_base::result::same_element(
+        &operands[1],
+        &integer(2)
+    ));
 }
 
 /// TC-741 step 3 (FR-266-AC-3): a `Frame` violation carries `closed-scope`
@@ -2557,7 +2610,8 @@ fn replay_case_with_observation(
     Result<WitnessEnvelope<StateClauseCounterexample>, fsl_replay_base::witness::WitnessRefusal>,
 ) {
     let target = fsl_replay_base::target::ReplayTarget::state_clause(
-        fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new(clause).unwrap()]).unwrap(),
+        fsl_foundation::QualifiedName::new(vec![filament_exact::Identifier::new(clause).unwrap()])
+            .unwrap(),
     );
     let wire = super::frame_replay::request_from_package(
         unit.compiled.emitted.bytes(),
@@ -2623,9 +2677,13 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
     );
     let envelope = envelope.expect("the envelope reconstructs");
     let derive = || {
-        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-            .expect("the public derivation completes")
-            .expect("MatchesParent has a decisive comparison")
+        derive_state_clause_witness(
+            wire.clone(),
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect("the public derivation completes")
+        .expect("MatchesParent has a decisive comparison")
     };
     let record = derive();
     let repeated = derive();
@@ -2817,8 +2875,12 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         &mut comparison_owner
     ));
 
-    let replay =
-        replay_state_clause(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let replay = replay_state_clause(
+        wire.clone(),
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .unwrap();
     let replay_record = witness_arm(&replay)
         .record()
         .expect("the absent comparison record settles with the derived record");
@@ -2838,8 +2900,12 @@ fn tc_3121_public_derivation_matches_clause_run_and_replay_records() {
         input_source(),
     );
     let input_envelope = input_envelope.expect("the input envelope reconstructs");
-    let input_replay =
-        replay_state_clause(input_wire, &input_envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let input_replay = replay_state_clause(
+        input_wire,
+        &input_envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .unwrap();
     let ReplayResult::Input(input) = input_replay.result() else {
         panic!("the input arm stays an input result");
     };
@@ -2891,7 +2957,12 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
         witness_source(),
     );
     let envelope = envelope.expect("the envelope reconstructs");
-    let replay = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let replay = replay_state_clause(
+        wire,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .unwrap();
     let arm = witness_arm(&replay);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
     let DisagreementCause::Witness {
@@ -2907,10 +2978,12 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
     };
     assert!(records_equal(
         Some(derived.as_ref()),
-        Some(&derive(&unit, "AllBelow", Snapshot::High, "mid")
-            .expect("AllBelow derives a quantifier record")
-            .1
-            .expect("the AllBelow record is decisive")),
+        Some(
+            &derive(&unit, "AllBelow", Snapshot::High, "mid")
+                .expect("AllBelow derives a quantifier record")
+                .1
+                .expect("the AllBelow record is decisive")
+        ),
         &mut comparison_owner
     ));
 
@@ -2928,7 +3001,12 @@ fn tc_3121_absent_quantifier_and_different_comparison_records_still_mismatch() {
         witness_source(),
     );
     let envelope = envelope.expect("the envelope reconstructs");
-    let replay = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let replay = replay_state_clause(
+        wire,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .unwrap();
     let DisagreementCause::Witness {
         given: Some(given),
         derived: Some(derived),
@@ -2989,8 +3067,12 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
     let is_reproduced = |work_units| {
         let mut wire = base_wire.clone();
         wire.accounting_limits = default_accounting(work_units);
-        let result = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-            .expect("the limited replay settles");
+        let result = replay_state_clause(
+            wire,
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect("the limited replay settles");
         matches!(
             result.result(),
             ReplayResult::Witness(arm)
@@ -3016,8 +3098,12 @@ fn tc_3121_absent_comparison_record_is_no_value_one_unit_below_need() {
 
     let mut one_short_wire = base_wire.clone();
     one_short_wire.accounting_limits = default_accounting(low);
-    let one_short = replay_state_clause(one_short_wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("the one-unit-short replay settles");
+    let one_short = replay_state_clause(
+        one_short_wire,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the one-unit-short replay settles");
     let arm = witness_arm(&one_short);
     assert_eq!(arm.settlement(), WitnessSettlement::Inconclusive);
     assert!(disagreements_equal(
@@ -3047,12 +3133,19 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     );
     let envelope = envelope.expect("the envelope reconstructs");
     let derive_not_refuted = || {
-        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-            .expect_err("AtLeastParent holds over the high snapshot")
+        derive_state_clause_witness(
+            wire.clone(),
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect_err("AtLeastParent holds over the high snapshot")
     };
     let refusal = derive_not_refuted();
     let repeated_refusal = derive_not_refuted();
-    assert_eq!(refusal.code(), fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str());
+    assert_eq!(
+        refusal.code(),
+        fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str()
+    );
     assert_eq!(refusal.cause(), Some("invalid-value"));
     assert_eq!(
         refusal.pointer().as_deref(),
@@ -3071,12 +3164,19 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
     );
     let envelope = envelope.expect("the undefined-domain envelope reconstructs");
     let derive_undefined = || {
-        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-            .expect_err("u(x) evaluates undefined under Kernel")
+        derive_state_clause_witness(
+            wire.clone(),
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect_err("u(x) evaluates undefined under Kernel")
     };
     let first = derive_undefined();
     let second = derive_undefined();
-    assert_eq!(first.code(), fsl_foundation::diagnostic::Code::UndefinedExpression.as_str());
+    assert_eq!(
+        first.code(),
+        fsl_foundation::diagnostic::Code::UndefinedExpression.as_str()
+    );
     assert_eq!(first.cause(), Some("division-by-zero"));
     assert_eq!(
         first.pointer().as_deref(),
@@ -3137,8 +3237,11 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
             .identity()
             .clone(),
     );
-    let stale_envelope = WitnessEnvelope::reconstruct(stale_packet, fsl_replay_base::bounds::ReplayLimits::default())
-        .expect("the stale-node envelope is structurally complete");
+    let stale_envelope = WitnessEnvelope::reconstruct(
+        stale_packet,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .expect("the stale-node envelope is structurally complete");
     let stale_refusal = || {
         derive_state_clause_witness(
             wire.clone(),
@@ -3153,7 +3256,10 @@ fn tc_3121_public_derivation_refusals_keep_catalog_metadata() {
         first_stale,
         crate::spine::clause::DerivationRefusal::Replay(ReplayRefusal::ClauseIdentity(_))
     ));
-    assert_eq!(first_stale.code(), fsl_foundation::diagnostic::Code::StaleDependency.as_str());
+    assert_eq!(
+        first_stale.code(),
+        fsl_foundation::diagnostic::Code::StaleDependency.as_str()
+    );
     assert_eq!(first_stale.cause(), Some("content-mismatch"));
     assert_eq!(first_stale.to_string(), second_stale.to_string());
 }
@@ -3174,12 +3280,19 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
     );
     let envelope = envelope.expect("the refusal envelope reconstructs");
     let derive_refused = || {
-        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-            .expect_err("the RefusedDomain expression refuses during evaluation")
+        derive_state_clause_witness(
+            wire.clone(),
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect_err("the RefusedDomain expression refuses during evaluation")
     };
     let refused = derive_refused();
     let repeated_refused = derive_refused();
-    assert!(matches!(refused, crate::spine::clause::DerivationRefusal::Refused(_)));
+    assert!(matches!(
+        refused,
+        crate::spine::clause::DerivationRefusal::Refused(_)
+    ));
     assert_eq!(refused.code(), "integer_out_of_domain", "{refused:?}");
     assert_eq!(refused.cause(), Some("outside-domain"), "{refused:?}");
     assert_eq!(
@@ -3207,13 +3320,23 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
     wire.accounting_limits = default_accounting(need.saturating_sub(1));
     let envelope = envelope.expect("the exhausted envelope reconstructs");
     let derive_exhausted = || {
-        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default())
-            .expect_err("the one-unit-short accounting budget exhausts evaluation")
+        derive_state_clause_witness(
+            wire.clone(),
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default(),
+        )
+        .expect_err("the one-unit-short accounting budget exhausts evaluation")
     };
     let exhausted = derive_exhausted();
     let repeated_exhausted = derive_exhausted();
-    assert!(matches!(exhausted, crate::spine::clause::DerivationRefusal::Exhausted));
-    assert_eq!(exhausted.code(), fsl_foundation::diagnostic::Code::ResourceExhausted.as_str());
+    assert!(matches!(
+        exhausted,
+        crate::spine::clause::DerivationRefusal::Exhausted
+    ));
+    assert_eq!(
+        exhausted.code(),
+        fsl_foundation::diagnostic::Code::ResourceExhausted.as_str()
+    );
     assert_eq!(exhausted.cause(), Some("insufficient-next-charge"));
     assert_eq!(
         exhausted.pointer().as_deref(),
@@ -3223,7 +3346,12 @@ fn tc_3121_public_derivation_refused_and_exhausted_cases_keep_metadata() {
 
     wire.accounting_limits = default_accounting(need);
     assert!(
-        derive_state_clause_witness(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).is_ok(),
+        derive_state_clause_witness(
+            wire,
+            &envelope,
+            fsl_replay_base::bounds::ReplayLimits::default()
+        )
+        .is_ok(),
         "the measured WorkUnits need itself completes"
     );
 }
@@ -3255,7 +3383,10 @@ fn tc_3121_public_derivation_range_violations_win_first() {
             fsl_replay_base::bounds::ReplayLimits::default(),
         )
         .expect_err("an out-of-range post state refuses before the clause outcome");
-        assert_eq!(refusal.code(), fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str());
+        assert_eq!(
+            refusal.code(),
+            fsl_foundation::diagnostic::Code::InvalidRuntimeInput.as_str()
+        );
         assert_eq!(refusal.cause(), Some("invalid-value"));
         assert_eq!(
             refusal.pointer().as_deref(),
@@ -3286,8 +3417,11 @@ fn tc_3121_no_parent_closed_scope_returns_none() {
         witness_source(),
     );
     let envelope = envelope.expect("the no-parent envelope reconstructs");
-    let result =
-        derive_state_clause_witness(wire.clone(), &envelope, fsl_replay_base::bounds::ReplayLimits::default());
+    let result = derive_state_clause_witness(
+        wire.clone(),
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    );
     assert!(result.unwrap().is_none());
 
     let (label, bytes) = Snapshot::High.document();
@@ -3307,7 +3441,12 @@ fn tc_3121_no_parent_closed_scope_returns_none() {
     let report = run_clause(run_request).expect("the no-parent clause run reports");
     assert!(report.witness.is_none(), "NoParent writes no witness");
 
-    let replay = replay_state_clause(wire, &envelope, fsl_replay_base::bounds::ReplayLimits::default()).unwrap();
+    let replay = replay_state_clause(
+        wire,
+        &envelope,
+        fsl_replay_base::bounds::ReplayLimits::default(),
+    )
+    .unwrap();
     let arm = witness_arm(&replay);
     assert_eq!(
         arm.settlement(),
@@ -3900,7 +4039,10 @@ fn tc_744_a_failed_separation_check_disagrees_naming_its_step() {
         )
         .expect("separation has funded output"))
         .as_ref(),
-        (Some(fsl_replay_base::result::WitnessCheck::Agrees(Some(Box::new(record.clone()))))).as_ref(),
+        (Some(fsl_replay_base::result::WitnessCheck::Agrees(Some(
+            Box::new(record.clone()),
+        ))))
+        .as_ref(),
         &mut comparison_owner,
     );
     assert_witness_check(
@@ -4128,10 +4270,7 @@ fn tc_744_every_deciding_element_kind_round_trips() {
         ("text", text("cafe\u{301}")),
         (
             "enum",
-            Value::Enum(filament_exact::EnumMember::new(
-                variant(9),
-                1,
-            )),
+            Value::Enum(filament_exact::EnumMember::new(variant(9), 1)),
         ),
         (
             "present option",
@@ -4541,7 +4680,7 @@ fn tc_743_long_text_or_object_identity_exceeds_the_reader_bound() {
 /// quantifier and index round-trips unchanged through the amended record type
 /// and the cause codec; a protocol record omits both and round-trips; each
 /// mismatched combination and each missing component is refused with its own
-/// cause. The `native-run-result/2` reader stays state-only until the
+/// cause. The `native-run-result/3` reader stays state-only until the
 /// producer lands (QSL-1895).
 #[trace("FR-574-AC-2", "FR-574-AC-6", "TC-1414")]
 #[test]
@@ -4574,20 +4713,23 @@ fn a_state_record_round_trips_unchanged_and_a_protocol_record_omits_quantifier_a
         &mut comparison_owner
     ));
 
-    let node =
-        fsl_replay_base::shared_wire::node_id_text::node_text(&filament_contract_model::CheckedNodeId {
+    let node = fsl_replay_base::shared_wire::node_id_text::node_text(
+        &filament_contract_model::CheckedNodeId {
             package: "pkg".into(),
             path: vec![filament_contract_model::CheckedNodePathSegment::Name(
                 "c".into(),
             )],
             ordinal: 0,
-        })
-        .unwrap();
+        },
+    )
+    .unwrap();
     let protocol = SeparatingWitnessRecord {
         quantifier: None,
         deciding_element: DecidingElement::Protocol(node.clone()),
         index: None,
-        trace_position: Some(fsl_replay_base::identity::TracePosition::new("2".to_owned())),
+        trace_position: Some(fsl_replay_base::identity::TracePosition::new(
+            "2".to_owned(),
+        )),
         ..state.clone()
     };
     let text = cause(protocol.clone()).to_json(None).unwrap();
@@ -4787,15 +4929,22 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         },
     );
     let unit = comparison_witness_unit();
-    let Some((SettlementBasis::DecisiveCounterexample, Some(record))) = derive(&unit, "MatchesParent", Snapshot::High, "mid")
+    let Some((SettlementBasis::DecisiveCounterexample, Some(record))) =
+        derive(&unit, "MatchesParent", Snapshot::High, "mid")
     else {
         panic!("MatchesParent over high ends at its `=` and is decisive");
     };
     let equality = occurrence(&unit, "MatchesParent", &[1], Operator::Binary);
     assert_eq!(record.deciding_comparison, Some(equality.clone()));
     let operands = record.operands.as_ref().expect("comparison operands");
-    assert!(fsl_replay_base::result::same_element(&operands[0], &integer(600)));
-    assert!(fsl_replay_base::result::same_element(&operands[1], &integer(0)));
+    assert!(fsl_replay_base::result::same_element(
+        &operands[0],
+        &integer(600)
+    ));
+    assert!(fsl_replay_base::result::same_element(
+        &operands[1],
+        &integer(0)
+    ));
     assert_eq!(
         record.decision_path,
         Some(vec![
@@ -4940,9 +5089,10 @@ fn tc_2981_a_path_ending_at_a_comparison_records_the_comparison_and_its_operands
         2
     );
     let refuses_member = |invalid: serde_json::Value, member: &str| {
-        let error = fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
-            .err()
-            .expect("a malformed comparison witness member is refused");
+        let error =
+            fsl_replay_spine::spine::read_native_run_result(&serde_json::to_vec(&invalid).unwrap())
+                .err()
+                .expect("a malformed comparison witness member is refused");
         assert!(error.to_string().contains(member), "{member}: {error}");
     };
     let mut missing_operands = wire.clone();

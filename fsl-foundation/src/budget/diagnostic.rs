@@ -36,8 +36,8 @@ pub use preparation::{
 };
 pub use stop::{diagnostic_configured_limit, DiagnosticContextUnavailable, DiagnosticStop};
 pub use wire::{
-    DiagnosticCause, DiagnosticMeasurement, DiagnosticProjectionError, DiagnosticWireError,
-    identity_code, identity_details, transition_code, transition_details,
+    identity_code, identity_details, transition_code, transition_details, DiagnosticCause,
+    DiagnosticMeasurement, DiagnosticProjectionError, DiagnosticWireError,
 };
 pub use wire_context::{DiagnosticItemContext, DiagnosticReadContext};
 

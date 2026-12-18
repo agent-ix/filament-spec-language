@@ -383,9 +383,8 @@ pub fn check_fences<W: super::SourceWriter>(
                             let cause = refusal
                                 .type_invariant_cause()
                                 .unwrap_or_else(|| refusal.cause.as_ref());
-                            if let fsl_semantics::check::CheckCause::MissingQualifiedName(
-                                name,
-                            ) = cause
+                            if let fsl_semantics::check::CheckCause::MissingQualifiedName(name) =
+                                cause
                             {
                                 if name.span.start >= CLAUSE_TEXT_OFFSET {
                                     return Some(name.span);

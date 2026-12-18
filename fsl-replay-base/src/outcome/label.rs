@@ -22,9 +22,9 @@ pub enum Stop {
 
 /// The document's `format` member.
 pub const OUTCOME_FORMAT: &str = fsl_foundation::wire_format::WireFormat::Outcome.as_str();
-/// FR-286's published draft 2020-12 schema for `filament-outcome/1`.
-pub const OUTCOME_SCHEMA_1: &str =
-    include_str!("../../../fsl-replay/schemas/filament-outcome-1.schema.json");
+/// FR-286's published draft 2020-12 schema for `filament-outcome/2`.
+pub const OUTCOME_SCHEMA_2: &str =
+    include_str!("../../../fsl-replay/schemas/filament-outcome-2.schema.json");
 
 /// The library operation that produced the document (ADR-029 LC-1).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]

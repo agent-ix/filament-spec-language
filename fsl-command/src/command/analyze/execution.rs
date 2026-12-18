@@ -143,7 +143,7 @@ pub(super) mod outcome_read_tests {
             scalar_limits: fsl_replay::spine::default_accounting(1_000_000),
             max_candidates: 1_000_000,
         };
-        let request = json!({"format":"native-prove/1","request":{
+        let request = json!({"format":"native-prove/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":[model],"documents":[{"file":"start.json"}],
             "program":{"source":source},
             "subject":{"protocol":{"protocol":"P",

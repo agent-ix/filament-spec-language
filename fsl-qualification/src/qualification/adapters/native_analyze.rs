@@ -202,7 +202,8 @@ mod tests {
     #[trace("FR-350-AC-27")]
     fn package_request_reaches_public_analyze_with_its_listed_handoff_files() {
         let bytes = serde_json::to_vec(&json!({
-            "format":"native-analyze/1",
+            "format":"native-analyze/2",
+            "accounting_policy":"filament.value.accounting/v2",
             "request":{"package":{"directory":"handoff"},"items":[{"claim":"Pay","kind":"global-conformance","recording":{"authority":"test","identity":"selected"}}]}
         }))
         .unwrap();

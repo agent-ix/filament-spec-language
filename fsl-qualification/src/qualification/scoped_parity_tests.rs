@@ -16,13 +16,13 @@ fn fixture() -> tempfile::TempDir {
         br#"{"function":"Keep","arguments":[],"accounting":{}}"#,
     )
     .unwrap();
-    std::fs::write(root.path().join("native.json"), br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{"work_units":0}}}}"#).unwrap();
+    std::fs::write(root.path().join("native.json"), br#"{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{"work_units":0}}}}"#).unwrap();
     let vector = |id, files| json!({"id":id,"subject":{"consumer_type":"runtime","operation":"run"},"applicability":{"consumer_types":["runtime"]},"input":{"files":files},"expected":{"disposition":"value","value":null}});
     let mut native = vector(
         "outside-native",
         json!([{"kind":"input","path":"native.json"},{"kind":"source","path":"good.native"}]),
     );
-    native["expected"]["value"] = json!({"format":"filament-outcome/1","category":"incomplete","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"incomplete","limit":{"kind":"work_units","field":"work_units","setting":"accounting.work_units","bound":"0","counter":"1"}}});
+    native["expected"]["value"] = json!({"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","category":"incomplete","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"incomplete","limit":{"kind":"work_units","field":"work_units","setting":"accounting.work_units","bound":"0","counter":"1"}}});
     let document = json!({"vectors":[
         vector("selected-function",json!([{"kind":"source","path":"good.native"},{"kind":"call","path":"call.json"}])),
         {"id":"selected-nonfunction","subject":{"consumer_type":"tool","operation":"format"}},

@@ -72,7 +72,8 @@ impl Case {
 
 fn prove_request() -> String {
     serde_json::json!({
-        "format": "native-prove/1",
+        "format": "native-prove/2",
+        "accounting_policy": "filament.value.accounting/v2",
         "request": {
             "models": [{
                 "format": "semantic-ir/2.0.0",

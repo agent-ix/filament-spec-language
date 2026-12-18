@@ -42,7 +42,7 @@ pub(super) fn execute(
         inputs,
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     )?
-    .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
+    .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/2 request"))?;
     let request = fsl_foundation::unique_json::read(bytes)
         .map_err(|error| Failure::decode("/request", error))?;
     let requested = super::array(&request["request"]["items"], "/request/items")?;

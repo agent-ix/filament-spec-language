@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Shared request wire inputs for checker and facade tests.
 #![cfg(test)]
-use fsl_replay_base::identity::{ProfileSelection, SourceRefWire};
-use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
-use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
-use fsl_replay_base::target::RequestTargetWire;
-use fsl_replay_base::result::ReplaySource;
 use filament_exact::{Identifier, ScalarLimits};
 use filament_semantic_value::value_path::ObservationIdentity;
 use fsl_foundation::QualifiedName;
+use fsl_replay_base::identity::{ProfileSelection, SourceRefWire};
+use fsl_replay_base::request::{ReplayPackage, StateEnvironment};
+use fsl_replay_base::result::ReplaySource;
+use fsl_replay_base::target::RequestTargetWire;
+use fsl_replay_certificate_check::request::decoder::ReplayRequestWire;
 use std::collections::BTreeMap;
 
 /// Partial JSON descriptor for decoder and claim-receipt tests only; never native authority.
@@ -48,7 +48,6 @@ pub(crate) fn source_bytes(fill: u8, len: usize) -> Vec<u8> {
     vec![fill; len]
 }
 
-
 pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
     let source_bytes = source_bytes(0xAB, 64);
     let invocation = fsl_replay_base::test_support::test_invocation_ref();
@@ -56,7 +55,8 @@ pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
         authority: "test".to_owned(),
         identity: "request-test-observation".to_owned(),
     };
-    let documents = fsl_replay_base::test_support::function_source_documents(&invocation, &observation);
+    let documents =
+        fsl_replay_base::test_support::function_source_documents(&invocation, &observation);
     ReplayRequestWire {
         certificate: None,
         package: raw_package_descriptor("fixture", &[("registry".to_owned(), "pkg-a".to_owned())]),
@@ -85,7 +85,11 @@ pub(crate) fn wire(stage_seed: u64) -> ReplayRequestWire {
         invocation: Some(invocation.clone()),
         observation: Some(observation),
         source_invocation: Some(invocation),
-        obligation_identity: fsl_package_base::ObligationIdentity::new(fsl_replay_base::test_support::fixture_node(1), None, 0),
+        obligation_identity: fsl_package_base::ObligationIdentity::new(
+            fsl_replay_base::test_support::fixture_node(1),
+            None,
+            0,
+        ),
         backend: "kani-backend-1".to_owned(),
         state_environment: StateEnvironment::new(vec![("x".to_owned(), "1".to_owned())]),
         accounting_limits: scalar_limits(128),

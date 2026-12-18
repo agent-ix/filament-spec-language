@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The `language/export` subject: one listed `native-run/1` request carrying
+//! The `language/export` subject: one listed `native-run/2` request carrying
 //! an `export` member, executed through the public explicit-export route.
 
 use fsl_command::command::{self, ExportSelection, RequestOverrides, RunLimits};
@@ -22,7 +22,7 @@ pub(super) fn execute(
             .ok_or_else(|| {
                 Failure::decode(
                     "/input/files",
-                    "export requires one native-run/1 request with an export member",
+                    "export requires one native-run/2 request with an export member",
                 )
             })?;
     let document = fsl_foundation::unique_json::read(bytes)

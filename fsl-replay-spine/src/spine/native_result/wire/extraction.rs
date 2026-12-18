@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-267-AC-17: the source extraction record of a `native-run-result/2`
+//! FR-267-AC-17: the source extraction record of a `native-run-result/3`
 //! clause-run document (FSpec FR-352), the one declared type its writer
 //! (`fsl-command`) constructs and the strict reader decodes.
 

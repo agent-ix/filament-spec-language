@@ -81,7 +81,7 @@ fn stage(
 ) -> Result<tempfile::TempDir, Failure> {
     let document = unique_json::read(bytes).map_err(|error| Failure::decode(&file.path, error))?;
     if document.get("format").and_then(Value::as_str) != Some(WireFormat::MonitorRequest.as_str()) {
-        return Err(Failure::decode("/format", "expected native-monitor/1"));
+        return Err(Failure::decode("/format", "expected native-monitor/2"));
     }
     for (pointer, reason) in [
         (

@@ -710,6 +710,7 @@ fn outcome_document_projection(
         .map_err(|_| fault("outcome JSON serialization failed"))?;
     Ok(OutcomeDocumentProjection {
         format: fsl_replay::OUTCOME_FORMAT,
+        accounting_policy: Some("filament.value.accounting/v2"),
         operation: document.operation(),
         last_stage: document.last_stage(),
         category: document.category().as_str(),
@@ -1062,6 +1063,8 @@ struct OutcomeJson<'a> {
 #[derive(Serialize)]
 struct OutcomeDocumentProjection {
     format: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    accounting_policy: Option<&'static str>,
     operation: fsl_replay::Operation,
     last_stage: Option<fsl_replay::OutcomeStage>,
     category: &'static str,
@@ -1849,8 +1852,8 @@ mod tests {
     use ix_trace_rs::trace;
 
     const EXPECTED_JSON: &[&str] = &[
-        r#"refusal: {"format":"filament.inspect-view/v1","view":{"kind":"outcome","data":{"document":{"format":"filament-outcome/1","operation":"analyze","last_stage":null,"category":"refusal","items":[],"diagnostics":[{"cause":null,"code":"ill_typed","details":null,"locus":{"kind":"region","source":{"authority":"tests","identity":"ref-inv"},"start":4,"end":5},"message":"bad value"}],"artifacts":[],"result":null},"loci":[{"locus":{"kind":"region","source":{"authority":"tests","identity":"ref-inv"},"start":4,"end":5},"regions":[{"source_authority":"tests","source_identity":"ref-inv","start":4,"end":5}]}]}}}"#,
-        r#"proved: {"format":"filament.inspect-view/v1","view":{"kind":"outcome","data":{"document":{"format":"filament-outcome/1","operation":"prove","last_stage":null,"category":"success","items":[{"request_index":0,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"inductive","depth":0},"certification":"trusted","accounting":{"request_index":0,"settled_by":"result"},"category":"success"},{"request_index":1,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"bounded-proof","checks":1},"certification":"certified","accounting":{"request_index":1,"settled_by":"result"},"category":"success"},{"request_index":2,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"exhaustive"},"certification":"uncertified","accounting":{"request_index":2,"settled_by":"result"},"category":"success"},{"request_index":3,"record":{"settled_by":"result"},"result":"failed","cause":null,"accounting":{"request_index":3,"settled_by":"result"},"category":"internal-failure"}],"diagnostics":[],"artifacts":[],"result":null},"loci":[]}}}"#,
+        r#"refusal: {"format":"filament.inspect-view/v1","view":{"kind":"outcome","data":{"document":{"format":"filament-outcome/2","operation":"analyze","last_stage":null,"category":"refusal","items":[],"diagnostics":[{"cause":null,"code":"ill_typed","details":null,"locus":{"kind":"region","source":{"authority":"tests","identity":"ref-inv"},"start":4,"end":5},"message":"bad value"}],"artifacts":[],"result":null},"loci":[{"locus":{"kind":"region","source":{"authority":"tests","identity":"ref-inv"},"start":4,"end":5},"regions":[{"source_authority":"tests","source_identity":"ref-inv","start":4,"end":5}]}]}}}"#,
+        r#"proved: {"format":"filament.inspect-view/v1","view":{"kind":"outcome","data":{"document":{"format":"filament-outcome/2","operation":"prove","last_stage":null,"category":"success","items":[{"request_index":0,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"inductive","depth":0},"certification":"trusted","accounting":{"request_index":0,"settled_by":"result"},"category":"success"},{"request_index":1,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"bounded-proof","checks":1},"certification":"certified","accounting":{"request_index":1,"settled_by":"result"},"category":"success"},{"request_index":2,"record":{"settled_by":"result"},"result":"proved","cause":null,"basis":{"type":"exhaustive"},"certification":"uncertified","accounting":{"request_index":2,"settled_by":"result"},"category":"success"},{"request_index":3,"record":{"settled_by":"result"},"result":"failed","cause":null,"accounting":{"request_index":3,"settled_by":"result"},"category":"internal-failure"}],"diagnostics":[],"artifacts":[],"result":null},"loci":[]}}}"#,
         r#"counterexample: {"format":"filament.inspect-view/v1","view":{"kind":"counterexample","data":{"function":"module.check","assignments":[{"parameter":"p","declaration_order":0,"identity":"fixture:[\"x\",]:0","value_text":"{\"type\":\"boolean\",\"value\":true}"}],"certification":"trusted"}}}"#,
         r#"lasso: {"format":"filament.inspect-view/v1","view":{"kind":"trace","data":{"shape":{"kind":"lasso","prefix":2,"loop_len":2},"positions":[{"position":0,"authority":"tests","identity":"s0"},{"position":1,"authority":"tests","identity":"s1"},{"position":2,"authority":"tests","identity":"s2"},{"position":3,"authority":"tests","identity":"s3"}],"loop_start":2,"deciding_position":1}}}"#,
         r#"graph: {"format":"filament.inspect-view/v1","view":{"kind":"state_graph","data":{"states":[{"index":0,"key_hex":"30","depth":0,"expanded":true,"findings":0},{"index":1,"key_hex":"31","depth":1,"expanded":true,"findings":0},{"index":2,"key_hex":"32","depth":2,"expanded":true,"findings":0}],"transitions":[{"source":0,"target":1,"transition_hex":"227374657022"},{"source":1,"target":2,"transition_hex":"227374657022"}],"completion":{"kind":"exhaustive","stats":{"states":3,"transitions":2,"depth":2},"horizon":null,"limit":null,"cause":null},"partial":false}}}"#,
@@ -1858,6 +1861,23 @@ mod tests {
 
     type V<'a> = View<'a, usize, String, usize>;
     type Doc = fsl_semantics::model::observation::DocumentRef;
+
+    #[test]
+    fn outcome_rendering_uses_the_one_accounting_format() {
+        let document = OutcomeDocument::new(fsl_replay::Operation::Replay, None, Category::Unsupported);
+        let rendered = render_outcome(
+            &document,
+            RenderForm::Json,
+            &RenderSources::from_sources([]),
+            RenderLimits::default(),
+            &Cancel::new(),
+        )
+        .expect("successor refusal renders");
+        assert_eq!(
+            rendered.value().bytes(),
+            br#"{"accounting_policy":"filament.value.accounting/v2","artifacts":[],"category":"unsupported","diagnostics":[],"format":"filament-outcome/2","items":[],"last_stage":null,"operation":"replay","result":null}"#,
+        );
+    }
 
     fn source_under(identity: &str, path: &str, text: &str) -> Source {
         Source::read_typed(
@@ -2301,7 +2321,7 @@ mod tests {
         .expect("outcome JSON renders");
         assert_eq!(
             rendered.value().bytes(),
-            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","result":null}"#
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[],"last_stage":null,"operation":"analyze","result":null}"#
         );
     }
 
@@ -2334,7 +2354,7 @@ mod tests {
         assert_eq!(json(&with_a), json(&with_b));
         let wire: serde_json::Value =
             serde_json::from_slice(&json(&with_a)).expect("outcome projection is JSON");
-        assert_eq!(wire["format"], "filament-outcome/1");
+        assert_eq!(wire["format"], "filament-outcome/2");
         assert_eq!(wire["operation"], "analyze");
         assert_eq!(wire["category"], "refusal");
         assert_eq!(wire["diagnostics"][0]["message"], "m");

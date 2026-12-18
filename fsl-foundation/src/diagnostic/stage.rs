@@ -287,7 +287,7 @@ impl CatalogCoded for LimitExceeded {
 /// active request schema defines it.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum RequestKind {
-    /// A native-run/1 request, a closed schema with no `stage_limits` member:
+    /// A native-run/2 request, a closed schema with no `stage_limits` member:
     /// the advice names only the CLI `--limit` option.
     NativeRun,
     /// A replay request, whose `stage_limits` entry carries every stage
@@ -502,8 +502,8 @@ mod tests {
         }
     }
 
-    /// FR-255-AC-2's native-run/1 rendering: the facts and the CLI advice,
-    /// and no request entry, because the native-run/1 schema has none.
+    /// FR-255-AC-2's native-run/2 rendering: the facts and the CLI advice,
+    /// and no request entry, because the native-run/2 schema has none.
     #[trace("TC-720", "FR-255-AC-2")]
     #[test]
     fn a_native_run_limit_names_the_cli_option_and_no_request_entry() {

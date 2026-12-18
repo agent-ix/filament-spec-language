@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! QSL-4199 and QSL-4200: function-claim resolution and request-member
-//! admission of `native-generate/1`, at the FSL lifecycle. A recording
+//! admission of `native-generate/2`, at the FSL lifecycle. A recording
 //! executor stands in for the driver: it resolves every item through
 //! `claim_route` as the driver does and records what the lifecycle hands it.
 
@@ -160,7 +160,7 @@ fn try_compile(
     extra: Value,
 ) -> Result<Vec<u8>, Box<crate::command::RunError>> {
     std::fs::write(directory.join("unit.native"), unit).unwrap();
-    let mut request = json!({"format":"native-compile/1","request":{
+    let mut request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":{"file":"unit.native","authority":"agent-ix",
             "identity":"test:claims","document":"Claims","formal_revision":1}},
@@ -184,7 +184,7 @@ fn write_request(directory: &Path, request: Value) -> PathBuf {
     let path = directory.join("generate.json");
     std::fs::write(
         &path,
-        json!({"format":"native-generate/1","request":request}).to_string(),
+        json!({"format":"native-generate/2", "accounting_policy":"filament.value.accounting/v2","request":request}).to_string(),
     )
     .unwrap();
     path
@@ -510,19 +510,19 @@ fn generate_admits_every_shared_request_member_and_adds_only_kani() {
             .collect::<BTreeSet<_>>()
     );
     for name in &listed {
-        let document = json!({"format":"native-generate/1","request":{ name: null }});
+        let document = json!({"format":"native-generate/2", "accounting_policy":"filament.value.accounting/v2","request":{ name: null }});
         let refused = GenerateRequest::admit(document).err();
         assert!(
             refused.is_none_or(|error| error.message != "unknown request member"),
             "`{name}` is a shared member"
         );
     }
-    let document = json!({"format":"native-generate/1","request":{"no-such-member":1}});
+    let document = json!({"format":"native-generate/2", "accounting_policy":"filament.value.accounting/v2","request":{"no-such-member":1}});
     assert_eq!(
         GenerateRequest::admit(document).unwrap_err().message,
         "unknown request member"
     );
-    let document = json!({"format":"native-generate/1","request":{"engine_set":"empty"}});
+    let document = json!({"format":"native-generate/2", "accounting_policy":"filament.value.accounting/v2","request":{"engine_set":"empty"}});
     assert_eq!(
         GenerateRequest::admit(document).unwrap_err().message,
         "unknown request member"
@@ -816,7 +816,7 @@ fn analyze_text(directory: &Path, extensions: Option<Value>) -> (Option<u8>, Str
     let path = directory.join("analyze.json");
     std::fs::write(
         &path,
-        json!({"format":"native-analyze/1","request":request}).to_string(),
+        json!({"format":"native-analyze/2", "accounting_policy":"filament.value.accounting/v2","request":request}).to_string(),
     )
     .unwrap();
     match crate::command::analyze::analyze(&path, &NoProvider, &Cancel::new()) {

@@ -563,32 +563,6 @@ pub fn decode(
     decode_with(wire, limits, Provision::Sources)
 }
 
-/// Admit an explicitly selected policy before opening the replay route.
-///
-/// A carrier selecting another policy cannot enter the legacy meter or
-/// checked-package route. Check carrier identity and cross-document
-/// associations at the operation's intake boundary before calling this.
-///
-/// # Errors
-/// Returns the unsupported policy refusal or the original replay admission
-/// refusal for the implemented policy.
-#[implements("FR-862-AC-2", "FSpec-FR-323-AC-54")]
-pub fn decode_with_accounting_policy(
-    wire: ReplayRequestWire,
-    limits: ReplayLimits,
-    policy: fsl_foundation::budget::AccountingPolicy,
-) -> Result<ReplayRequest, ReplayRequestRefusal> {
-    use fsl_foundation::budget::AccountingPolicy;
-
-    match policy {
-        AccountingPolicy::V1 => decode(wire, limits),
-        AccountingPolicy::V2 => Err(ReplayRequestRefusal::UnsupportedAccountingPolicy {
-            identity: policy.identity(),
-            supported: &[AccountingPolicy::V1.identity()],
-        }),
-    }
-}
-
 /// FR-850, FR-940: `decode_replay_request` for a replay over checked package
 /// bytes. The request's documents supply package inputs; source entries do
 /// not resolve or compile package sources, but remain available for the

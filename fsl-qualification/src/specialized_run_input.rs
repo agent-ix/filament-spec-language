@@ -96,7 +96,7 @@ mod tests {
     #[trace("FR-350-AC-37")]
     fn specialized_selection_is_exclusive_and_source_backed() {
         for selector in ["model_based_test", "verification_plan", "synthesis"] {
-            let mut document = json!({"format":"native-run/1", "request":{
+            let mut document = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
                 "models":[], "program":{"source":{"file":"unit.native"}}, selector:{}
             }});
             assert!(selects(&document));
@@ -107,11 +107,11 @@ mod tests {
             document["request"]["package"] = json!({"file":"package.json"});
             assert!(!admits_subset(&document));
         }
-        let mixed = json!({"format":"native-run/1","request":{
+        let mixed = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
             "program":{}, "model_based_test":{},"verification_plan":{}
         }});
         assert!(!admits_subset(&mixed));
-        let emit_only = json!({"format":"native-run/1","request":{
+        let emit_only = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
             "program":{}, "verification_plan":{"execute":false,"emit":true}
         }});
         assert!(!admits_subset(&emit_only));

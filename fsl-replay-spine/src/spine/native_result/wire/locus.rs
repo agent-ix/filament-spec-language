@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-663 and FR-096: the refusal locus of a `native-run-result/2` disposition,
+//! FR-663 and FR-096: the refusal locus of a `native-run-result/3` disposition,
 //! its six tagged forms (FR-267 "Refusal locus wire").
 
 use serde::{Deserialize, Serialize};
@@ -144,7 +144,7 @@ pub struct SourceRef {
 }
 
 impl From<crate::outcome::OutcomeLocus> for RefusalLocus {
-    /// The one conversion from the `filament-outcome/1` diagnostic locus the
+    /// The one conversion from the `filament-outcome/2` diagnostic locus the
     /// producers build to this wire type; every variant is matched.
     fn from(locus: crate::outcome::OutcomeLocus) -> Self {
         use crate::outcome::OutcomeLocus as Outcome;

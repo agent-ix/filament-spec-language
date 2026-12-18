@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-use crate::spine::{default_accounting, run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue, DependencyInput, RunRefusal, SpineLimits, WireArgument};
-use crate::Operation;
 use crate::spine::call_fixtures::{fixture_unit, lookup_driver_context, lookup_driver_fixture};
+use crate::spine::{
+    default_accounting, run, Call, CallArgument, CallOutcome, CallSnapshot, CallValue,
+    DependencyInput, RunRefusal, SpineLimits, WireArgument,
+};
+use crate::Operation;
 use filament_exact::{Cancel, Value};
 use filament_semantic_value::catalog::Category;
 use ix_trace_rs::trace;
@@ -231,8 +234,8 @@ fn tc_792_reference_completions_serialize_the_returned_reference() {
 #[trace("TC-781", "FR-296-AC-2")]
 fn an_unsupplied_backend_refusal_reaches_the_outcome_document() {
     use crate::outcome::OutcomeDocument;
-    use fsl_foundation::{Code, SourceIdentity};
     use filament_eval::ExecutionBackendChoice;
+    use fsl_foundation::{Code, SourceIdentity};
     use fsl_semantics::model::object_environment::ObjectEnvironment;
     // No stage runs: empty bytes would refuse at the source stage.
     let mut call = Call::new(

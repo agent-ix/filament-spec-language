@@ -11,9 +11,9 @@
 //! whether it is included.
 
 use crate::simulation::model::{ModelKeyBudget, ModelKeyError};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_exact::Cancel;
 use filament_exact::{Integer, NonZeroInteger, Rational};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use std::convert::Infallible;
 
 use filament_checked::model::probabilistic::DelayDistribution;

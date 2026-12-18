@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1038 (FSpec FR-824): a `native-run/1` request's `verification_plan`
+//! FR-1038 (FSpec FR-824): a `native-run/2` request's `verification_plan`
 //! member. [`request`] is its strict reader and [`outcome`] the writer of the
 //! `filament.verification-plan-outcome/v1` document; `run_bytes` compiles
 //! the program, selects one emitted plan, hands its inputs to FR-753's
@@ -12,7 +12,9 @@ use std::path::Path;
 
 use fsl_analyze::analyze::document::SubjectSelection;
 use fsl_analyze::analyze::{GraphUnavailable, SourceProvision};
-use fsl_analyze::plan::{execute_plan, plan_consumers, PlanInputs, PlanRefusal, PlanPackage, ResolvedPlan};
+use fsl_analyze::plan::{
+    execute_plan, plan_consumers, PlanInputs, PlanPackage, PlanRefusal, ResolvedPlan,
+};
 use fsl_foundation::diagnostic::StageFailure;
 use fsl_foundation::Code;
 use fsl_package::verification_plan::{VerificationPlan, VerificationPlanRefusal};
@@ -27,7 +29,7 @@ use super::{
     FileCounts, NativeResult, RequestOverrides, Result, RunCause, RunLimits, RunResult,
 };
 
-/// Read the `verification_plan` member of the `native-run/1` request in
+/// Read the `verification_plan` member of the `native-run/2` request in
 /// `bytes`, when it carries one, before any stage runs. A request with a
 /// `package` member is a run over a selected checked package, which carries
 /// the plan `document`; any other request is a source run.
@@ -40,7 +42,7 @@ pub(super) fn check_member(bytes: &[u8]) -> Result<()> {
 }
 
 /// The request's route and its read `verification_plan` member, when the
-/// document is a `native-run/1` request carrying one.
+/// document is a `native-run/2` request carrying one.
 fn member(bytes: &[u8]) -> Result<Option<(request::Route, request::PlanRequest)>> {
     let document: Value = serde_json::from_slice(bytes).map_err(RunCause::Json)?;
     if document.get("format").and_then(Value::as_str)
@@ -167,9 +169,22 @@ pub(super) fn run_bytes(
                 ),
                 overrides,
             );
-            let plan = ResolvedPlan::admit(PlanPackage::Source(package), plan, &analyze_limits, settle.cancel)
-                .map_err(plan_refusal)?;
-            run_selected(&plan, &plan_request, &packages, inputs, intake, &analyze_limits, settle)
+            let plan = ResolvedPlan::admit(
+                PlanPackage::Source(package),
+                plan,
+                &analyze_limits,
+                settle.cancel,
+            )
+            .map_err(plan_refusal)?;
+            run_selected(
+                &plan,
+                &plan_request,
+                &packages,
+                inputs,
+                intake,
+                &analyze_limits,
+                settle,
+            )
         },
     )?;
     let sources = crate::Sources::from_sources(intake.sources.iter().cloned());
@@ -179,10 +194,13 @@ pub(super) fn run_bytes(
 /// Load consumed inputs and execute the one admitted coordinator on either route.
 #[implements("FR-1038-AC-2", "FR-1038-AC-4", "FR-753-AC-8", "FR-753-AC-10")]
 pub(super) fn run_selected(
-    plan: &ResolvedPlan<'_>, plan_request: &request::PlanRequest,
+    plan: &ResolvedPlan<'_>,
+    plan_request: &request::PlanRequest,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
-    inputs: PlanInputs<'_>, intake: &mut super::Intake<'_>,
-    analyze_limits: &fsl_analyze::analyze::AnalyzeLimits, settle: &Settle<'_>,
+    inputs: PlanInputs<'_>,
+    intake: &mut super::Intake<'_>,
+    analyze_limits: &fsl_analyze::analyze::AnalyzeLimits,
+    settle: &Settle<'_>,
 ) -> Result<RunResult> {
     let input = plan.model_input();
     if plan_request.universe_snapshot.is_some()
@@ -259,16 +277,13 @@ pub(super) fn run_selected(
                     }
                 }
                 refuse(
-                    Code::from_code(record.catalog.code())
-                        .unwrap_or(Code::InvalidRuntimeInput),
+                    Code::from_code(record.catalog.code()).unwrap_or(Code::InvalidRuntimeInput),
                     &pointer,
                     record.catalog.cause(),
                     format!("universe snapshot admission: {record:?}"),
                 )
             }
-            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => {
-                RunCause::AnalyzeFault
-            }
+            fsl_semantics::model::observation::AdmissionFailure::Fault(_) => RunCause::AnalyzeFault,
         })?;
     }
     if let Some(file) = &plan_request.initial {
@@ -309,11 +324,7 @@ pub(super) fn run_selected(
         }];
     }
     let mut binding = selection
-        .binding_with_source_packages(
-            packages,
-            &documents,
-            input.source_packages,
-        )
+        .binding_with_source_packages(packages, &documents, input.source_packages)
         .map_err(|ambiguity| {
             refuse(
                 Code::AmbiguousDeclaration,
@@ -324,11 +335,14 @@ pub(super) fn run_selected(
         })?;
     binding.initial = initial;
     let inputs = PlanInputs {
-        bindings: plan.nodes.iter().map(|node| (node.name.clone(), binding.clone())).collect(),
+        bindings: plan
+            .nodes
+            .iter()
+            .map(|node| (node.name.clone(), binding.clone()))
+            .collect(),
         ..inputs
     };
-    let consumers =
-        plan_consumers(plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
+    let consumers = plan_consumers(plan, &inputs, &analyze_limits).map_err(plan_refusal)?;
     plan_request.close_by_plan(&request::Consumers {
         initial: first(&consumers.initial),
         universe: first(&consumers.state_tester_universe),
@@ -362,9 +376,7 @@ pub(super) fn run_selected(
             Some(
                 fsl_foundation::unique_json::read(&write_verification_plan(plan)?)
                     .map_err(|message| {
-                        RunCause::Output(serde_json::Error::io(std::io::Error::other(
-                            message,
-                        )))
+                        RunCause::Output(serde_json::Error::io(std::io::Error::other(message)))
                     })?
                     .into_inner(),
             )
@@ -630,8 +642,12 @@ fn non_plan_declaration_form(
 #[implements("FR-1039-AC-22")]
 pub(super) fn plan_refusal(failure: StageFailure<PlanRefusal>) -> RunCause {
     let refusal = match failure {
-        StageFailure::Fault(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original))),
-        StageFailure::Cancelled(original) => return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(original))),
+        StageFailure::Fault(original) => {
+            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Fault(original)))
+        }
+        StageFailure::Cancelled(original) => {
+            return RunCause::SpineRun(Box::new(fsl_replay::spine::RunRefusal::Cancelled(original)))
+        }
         StageFailure::Refused(refusal) => refusal,
         _ => return RunCause::AnalyzeFault,
     };
@@ -805,9 +821,9 @@ mod tests {
             filament_exact::CancelCause::Requested,
             filament_exact::CancelCause::Deadline,
         ] {
-            let cause = super::plan_refusal(
-                fsl_foundation::diagnostic::StageFailure::Cancelled(original),
-            );
+            let cause = super::plan_refusal(fsl_foundation::diagnostic::StageFailure::Cancelled(
+                original,
+            ));
             assert_eq!(cause.code(), Code::Cancelled);
             let RunCause::SpineRun(failure) = cause else {
                 panic!("the original cancellation retains the existing spine owner");

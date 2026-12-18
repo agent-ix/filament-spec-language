@@ -51,7 +51,7 @@ impl Driver {
                 .register(descriptor.clone())
                 .map_err(|error| refusal(error.to_string()))?;
         }
-        let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1)
+        let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2)
             .map_err(|error| refusal(error.to_string()))?;
         let outcome_schema = jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft202012)

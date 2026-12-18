@@ -1,16 +1,16 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Diagnostic streams carried from a terminal record into the outcome document.
 
-use fsl_replay_base::bounds::ReplayLimits;
-use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
-use fsl_replay_settle::settle::cross_check::TerminalRecordCrossCheck;
-use fsl_replay_base::proof_result::diagnostic_transport_tests::{grant, source, with_stop};
-use fsl_replay_base::proof_result::*;
-use fsl_replay_settle::TerminalRecord;
 use filament_exact::CancelCause;
 use fsl_foundation::budget::VerdictCancellation;
 use fsl_foundation::budget::{DiagnosticCause, DiagnosticStop, DiagnosticWarningStream};
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::bounds::ReplayLimits;
+use fsl_replay_base::proof_result::diagnostic_transport_tests::{grant, source, with_stop};
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream;
+use fsl_replay_settle::settle::cross_check::TerminalRecordCrossCheck;
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::trace;
 
 #[trace("FR-226-AC-6", "FR-226-AC-16", "FSpec-FR-331-AC-87")]
@@ -46,8 +46,9 @@ fn funded_outcome_moves_original_diagnostics_only_after_admission() {
         terminal.load_buffering_diagnostics().unwrap().native(),
         original
     ));
-    let item = crate::outcome::OutcomeItem::from_analyze_using(&mut terminal, None, None, &mut funded)
-        .expect("funded diagnostic handoff");
+    let item =
+        crate::outcome::OutcomeItem::from_analyze_using(&mut terminal, None, None, &mut funded)
+            .expect("funded diagnostic handoff");
     assert!(terminal.load_buffering_diagnostics().is_none());
     let item = item
         .try_map_load_buffering_diagnostics(|stream| {
@@ -112,11 +113,13 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
             _ => panic!("the native frame storage failure retains its exact typed payload"),
         }
         let stream =
-            fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream::from_inline(DiagnosticWarningStream::Incomplete {
-                warnings: Vec::new(),
-                cause: cause_record,
-                usage: before,
-            })
+            fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream::from_inline(
+                DiagnosticWarningStream::Incomplete {
+                    warnings: Vec::new(),
+                    cause: cause_record,
+                    usage: before,
+                },
+            )
             .expect("fixed native data needs no Arc envelope or emergency grant");
         let value = TerminalValue::Proved {
             basis: ProofBasis::BoundedComplete { depth: 1 },
@@ -127,8 +130,8 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
             fsl_foundation::BackendId::new("diagnostic-fixture"),
             value,
         )
-            .expect("the original failed observation is nonrefuting")
-            .with_load_buffering_diagnostics(stream);
+        .expect("the original failed observation is nonrefuting")
+        .with_load_buffering_diagnostics(stream);
         assert!(matches!(
             terminal.value(),
             TerminalValue::Proved {
@@ -165,7 +168,10 @@ fn native_frame_storage_stops_move_through_zero_grant_terminal_transport() {
                 .as_object_mut()
                 .unwrap()
                 .remove("detail");
-            assert!(serde_json::from_value::<fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream>(malformed).is_err());
+            assert!(serde_json::from_value::<
+                fsl_replay_base::shared_wire::diagnostic::RecordedDiagnosticStream,
+            >(malformed)
+            .is_err());
         }
         assert!(diagnostic["cause"].get("setting").is_none());
         assert!(diagnostic["cause"].get("limit").is_none());
@@ -235,13 +241,19 @@ fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority()
         fsl_foundation::budget::BudgetStop::Cancelled(CancelCause::Deadline),
     ));
     let mut stream = None;
-    let _ = observed.try_map_load_buffering_diagnostics(|original| {
-        stream = original;
-        Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(None::<()>)
-    }).unwrap();
+    let _ = observed
+        .try_map_load_buffering_diagnostics(|original| {
+            stream = original;
+            Ok::<_, (Option<RecordedDiagnosticStream>, core::convert::Infallible)>(None::<()>)
+        })
+        .unwrap();
     let record = TerminalRecord::proved_by_provider(
-        RequestIndex::new(0), fsl_foundation::BackendId::new("en-1"), Certification::Uncertified,
-    ).with_load_buffering_diagnostics(stream.unwrap()).with_verdict_cancellation(snapshot);
+        RequestIndex::new(0),
+        fsl_foundation::BackendId::new("en-1"),
+        Certification::Uncertified,
+    )
+    .with_load_buffering_diagnostics(stream.unwrap())
+    .with_verdict_cancellation(snapshot);
     let before = serde_json::to_value(record.load_buffering_diagnostics()).unwrap();
     cancel.cancel(CancelCause::Requested);
     let mut settled = record
@@ -260,7 +272,8 @@ fn cross_check_reconstruction_keeps_stream_and_genuine_verdict_phase_authority()
         serde_json::to_value(settled.load_buffering_diagnostics()).unwrap(),
         before
     );
-    let item = serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&mut settled)).unwrap();
+    let item =
+        serde_json::to_value(crate::outcome::OutcomeItem::from_terminal(&mut settled)).unwrap();
     assert_eq!(item["load_buffering_diagnostics"]["status"], "incomplete");
     assert_eq!(
         item["load_buffering_diagnostics"]["warnings"],
@@ -315,7 +328,8 @@ fn outcome_contextual_reader_keeps_empty_incomplete_and_checks_the_actual_grant(
             fsl_replay_base::shared_wire::diagnostic::DiagnosticReadError::ContextRequired
         ))
     ));
-    let read = crate::outcome::read_outcome_document_with_diagnostics(&bytes, limits, &context).unwrap();
+    let read =
+        crate::outcome::read_outcome_document_with_diagnostics(&bytes, limits, &context).unwrap();
     assert_eq!(
         read.items()[0]["load_buffering_diagnostics"]["status"],
         "incomplete"

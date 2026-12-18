@@ -149,13 +149,18 @@ pub(crate) fn fixed_packages() -> Result<ModelPackageInput, String> {
     document
         .check_collection_maxima(u32::MAX)
         .map_err(|error| format!("counter collection limit: {error:?}"))?;
-    if document.tree().pointer("/package/identity").and_then(serde_json::Value::as_str)
+    if document
+        .tree()
+        .pointer("/package/identity")
+        .and_then(serde_json::Value::as_str)
         != Some(PACKAGE)
     {
         return Err("counter fixture has the wrong package identity".into());
     }
     let mut packages = ModelPackageInput::new();
-    packages.insert(PACKAGE.to_owned(), document, length).map_err(|error| error.to_string())?;
+    packages
+        .insert(PACKAGE.to_owned(), document, length)
+        .map_err(|error| error.to_string())?;
     Ok(packages)
 }
 

@@ -17,12 +17,12 @@ pub(super) fn cause(cause: &RunCause) -> Option<&str> {
     use fsl_foundation::diagnostic::EncodingRefusal;
 
     match cause {
-        RunCause::PlanTimedPredicate(_) => {
-            cause.plan_timed_predicate_catalog().map(|original| original.cause())
-        }
-        RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => {
-            cause.plan_transition_catalog().map(|original| original.cause())
-        }
+        RunCause::PlanTimedPredicate(_) => cause
+            .plan_timed_predicate_catalog()
+            .map(|original| original.cause()),
+        RunCause::PlanTransition(_) | RunCause::PlanTransitionIdentity(_) => cause
+            .plan_transition_catalog()
+            .map(|original| original.cause()),
         RunCause::PlanEncoding(original) => Some(match original {
             EncodingRefusal::Limit(limit) => limit.kind().catalog_cause(),
             EncodingRefusal::Allocation { .. } => "allocation-failed",

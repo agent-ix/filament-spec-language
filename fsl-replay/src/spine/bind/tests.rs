@@ -2,27 +2,32 @@
 //! TC-1053: FR-367's binding of a call's named values to a scalar
 //! application occurrence.
 
+use crate::spine::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
 use filament_contract_model::{
     read_checked_package, CheckedOccurrence, CheckedPackageDispatchResult, CheckedPackageReadLimits,
 };
+use filament_contract_model::{
+    CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
+    CheckedScalarOperandRange,
+};
 use filament_exact::{Cancel, Integer, Origin, Role, Value};
-use fsl_semantics::model::object_environment::ObjectEnvironment;
-use ix_trace_rs::trace;
-use filament_contract_model::{CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError, CheckedScalarOperandRange};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::{location::ExpressionOwner as BodyOrigin, provenance::OccurrenceKey};
 use fsl_foundation::Code;
 use fsl_package_base::wire_id::WireGraph;
-use crate::spine::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
-use fsl_replay_spine::{execute::scalar_site::walk::applies, scalar::operator::ScalarOperator, spine::call::select};
+use fsl_replay_spine::{
+    execute::scalar_site::walk::applies, scalar::operator::ScalarOperator, spine::call::select,
+};
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+use ix_trace_rs::trace;
 
 use super::*;
 use fsl_replay_spine::spine::call_site::value_identity::callable_parameter_keys;
 
 use crate::spine::call_fixtures::{lookup_driver_context, lookup_driver_fixture};
 use crate::spine::{
-    bind_scalar_operands, check, default_accounting, package as emit, parse, run, select as select_models, CallArgument,
-    CallOutcome, DependencyInput, ParseRequest, SpineLimits,
+    bind_scalar_operands, check, default_accounting, package as emit, parse, run,
+    select as select_models, CallArgument, CallOutcome, DependencyInput, ParseRequest, SpineLimits,
 };
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
@@ -641,7 +646,10 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
     let mut wrong_role = sub.clone();
     wrong_role.occurrence = OccurrenceKey::new(
         node.clone(),
-        Origin::new(Role::new("not-an-occurrence-role"), sub.occurrence.origin().ordinal()),
+        Origin::new(
+            Role::new("not-an-occurrence-role"),
+            sub.occurrence.origin().ordinal(),
+        ),
     );
     assert_eq!(
         refused(&unit, &values(), &wrong_role),
@@ -664,7 +672,11 @@ fn tc_1053_step_4_occurrence_identity_refusals() {
     assert_eq!(bound(&unit, &under_other, &other).values(), [7, 2]);
 
     // A node outside the called function's body.
-    let equality = occurrences_in(&unit, "eq", |node| node.body().application_term().is_some_and(|term| term.operation.identity() == "filament.op.integer.eq"));
+    let equality = occurrences_in(&unit, "eq", |node| {
+        node.body()
+            .application_term()
+            .is_some_and(|term| term.operation.identity() == "filament.op.integer.eq")
+    });
     assert_eq!(equality.len(), 1);
     let outside = ScalarOccurrence {
         function: "sub".to_owned(),

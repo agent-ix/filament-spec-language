@@ -1331,7 +1331,7 @@ mod tests {
         item["request_index"] = json!(0);
         item["result"] = json!("refuted");
         item["category"] = json!("violation");
-        let mut document = json!({"format":"filament-outcome/1","operation":"parse","last_stage":null,"category":"violation","items":[item],"diagnostics":[],"artifacts":[],"result":null});
+        let mut document = json!({"format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2","operation":"parse","last_stage":null,"category":"violation","items":[item],"diagnostics":[],"artifacts":[],"result":null});
         assert!(schema.is_valid(&document));
         let mut duplicate = document.clone();
         duplicate["items"][0]["obligations"] = duplicate_effect_rows();

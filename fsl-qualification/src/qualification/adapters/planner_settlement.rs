@@ -64,7 +64,7 @@ pub(super) fn execute(
         inputs,
         fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     )?
-    .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 context"))?;
+    .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/2 context"))?;
     let context = fsl_foundation::unique_json::read(bytes)
         .map_err(|error| Failure::decode("/request", error))?;
     let items = super::array(&context["request"]["items"], "/request/items")?;

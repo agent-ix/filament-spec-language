@@ -7,10 +7,10 @@ use filament_semantic_value::model_transition::ModelTransition;
 use ix_trace_rs::implements;
 
 use super::{GuardedStep, ModelSimState, PlaceConstraint, TimedState, TimedStop, TimedSystem};
-use crate::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 use crate::automaton::{
     copy_policy_delay, subtract_policy_times, AutomatonError, PolicyStateError,
 };
+use crate::simulation::model::plan_zone::{restrict_clock, JointClockZone};
 
 #[derive(Clone, Copy)]
 enum Offset {
@@ -221,14 +221,17 @@ pub fn advance_native_plan_frontier(
         let Some(delayed) = timed.delay(valuation, delay)? else {
             continue;
         };
-        for (step, reached) in timed.steps_for_candidate(
-            &delayed, invocation, receiver, arguments, post,
-        )? {
-            if !policy_states_equal(
-                system, step.post(), post, &mut system.evaluation_meter(),
-            )? || !policy_states_equal(
-                system, reached.discrete(), post, &mut system.evaluation_meter(),
-            )? {
+        for (step, reached) in
+            timed.steps_for_candidate(&delayed, invocation, receiver, arguments, post)?
+        {
+            if !policy_states_equal(system, step.post(), post, &mut system.evaluation_meter())?
+                || !policy_states_equal(
+                    system,
+                    reached.discrete(),
+                    post,
+                    &mut system.evaluation_meter(),
+                )?
+            {
                 continue;
             }
             let mut duplicate = false;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Local orchestration for the `1-draft` spine compiler and runner.
 
-mod accounting_policy;
+mod accounting_binding;
 mod analyze;
 mod cause;
 mod clause;
@@ -39,7 +39,7 @@ mod tl;
 mod transfer;
 mod wire;
 
-pub use accounting_policy::{request_accounting_policy, AccountingRequestRefusal};
+pub use accounting_binding::{validate_request_accounting_binding, AccountingRequestRefusal};
 pub use analyze::{
     analyze, analyze_with_limits, analyze_with_providers, analyze_with_providers_and_limits,
     prepare_analyze, with_analyze_execution, AnalyzeCompute, AnalyzeExecution, AnalyzeFacts,
@@ -280,7 +280,7 @@ pub struct RunResult {
     /// FR-285's exit code of the outcome's category, or the most severe
     /// item code of a multi-item outcome.
     pub exit_code: u8,
-    /// Structured `native-run-result/2` or current spine call observations.
+    /// Structured `native-run-result/3` or current spine call observations.
     pub value: NativeResult,
     /// The typed FR-286 lifecycle outcome when the command retains it.
     pub outcome: Option<fsl_replay::OutcomeDocument>,
@@ -1292,17 +1292,15 @@ pub enum RunCause {
         /// The formats the entry reads, in FR-1047's order.
         accepted: Vec<&'static str>,
     },
-    /// An accounting policy declaration or association prevents execution.
+    /// A malformed fixed accounting binding or an unavailable route prevents execution.
     #[error("{reason} at {member}")]
     AccountingRequest {
         /// The typed refusal class.
         kind: AccountingRequestRefusal,
         /// The failed binding's member.
         member: String,
-        /// The refused or conflicting identity and supporting details.
+        /// The fixed binding or route refusal details.
         reason: String,
-        /// The recognized bound request policy, when one was established.
-        policy: Option<fsl_foundation::budget::AccountingPolicy>,
     },
     /// A command intake ceiling stopped the request.
     #[error("{0} limit exceeded")]
@@ -1433,7 +1431,7 @@ pub enum RunCause {
         /// The caller-input location of the malformed extension member.
         locus: Box<fsl_replay::OutcomeLocus>,
     },
-    /// FR-100: a `1-draft` native-run/1 request carries a member the run
+    /// FR-100: a `1-draft` native-run/2 request carries a member the run
     /// command does not admit for it, or carries no `call`.
     #[error("a 1-draft program runs through the spine; the request selects {0}")]
     CompleteRunSelection(CompleteRunSelection),
@@ -1455,7 +1453,7 @@ pub enum RunCause {
     /// FR-100: the spine run entry refused, at its own stage and cause code.
     #[error("{0}")]
     SpineRun(Box<fsl_replay::spine::RunRefusal>),
-    /// FR-620: a `native-analyze/1` request member is unknown, forbidden,
+    /// FR-620: a `native-analyze/2` request member is unknown, forbidden,
     /// mistyped or inconsistent, or a document of another format was
     /// handed to the analyze reader or an analyze document to another
     /// reader.
@@ -1466,7 +1464,7 @@ pub enum RunCause {
         /// Why it is refused.
         reason: String,
     },
-    /// FSpec FR-833: a `native-prove/1` request member is unknown,
+    /// FSpec FR-833: a `native-prove/2` request member is unknown,
     /// forbidden, mistyped or inconsistent. Prove shares the analyze
     /// reader; this is its refusal under the prove request's own name.
     #[error("invalid prove request member {member}: {reason}")]
@@ -1601,7 +1599,7 @@ pub enum RunCause {
     /// FR-644: a monitor run faulted.
     #[error("the monitor run faulted")]
     MonitorFault,
-    /// FR-862: a `native-replay/1` request member is outside FSpec
+    /// FR-862: a `native-replay/2` request member is outside FSpec
     /// FR-336's replay request mapping, missing, or does not decode.
     #[error("invalid replay request: {0}")]
     ReplayRequest(crate::replay_request::RequestDefect),
@@ -1691,7 +1689,7 @@ pub struct ModelUnitFailure {
 }
 
 /// A request selection FR-100 does not admit for a `1-draft` program's
-/// native-run/1 request.
+/// native-run/2 request.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[non_exhaustive]
 pub enum CompleteRunSelection {
@@ -2371,12 +2369,7 @@ impl RunError {
                     .with_details(self.cause.request_details()),
                 ])
             }
-            RunCause::AccountingRequest {
-                kind,
-                member,
-                policy,
-                ..
-            } => {
+            RunCause::AccountingRequest { kind, member, .. } => {
                 let document = OutcomeDocument::new(operation, None, self.category())
                     .with_diagnostics(vec![OutcomeDiagnostic::new(
                         Some(kind.cause()),
@@ -2388,10 +2381,7 @@ impl RunError {
                         "path".to_owned(),
                         serde_json::Value::String(member.clone()),
                     )])))]);
-                match policy {
-                    Some(policy) => document.with_accounting_policy(*policy),
-                    None => document,
-                }
+                document
             }
             RunCause::ExportProtocolRequest { path, .. } => {
                 OutcomeDocument::new(operation, None, self.category()).with_diagnostics(vec![
@@ -2931,7 +2921,7 @@ pub enum ExportSelection {
 
 pub use execution::{preflight_execution, LinkedExecution, RunExecution};
 
-/// One `native-run/1` job: the request file, what the caller supplies beside
+/// One `native-run/2` job: the request file, what the caller supplies beside
 /// it, and how its requirement items are settled (FR-961).
 ///
 /// Which entry reads which member:
@@ -3002,7 +2992,7 @@ impl<'a> RunRequest<'a> {
     }
 }
 
-/// Read a native-run/1 job and execute it locally with fresh, bounded stage
+/// Read a native-run/2 job and execute it locally with fresh, bounded stage
 /// state, the one run entry (FR-961). A call carrying `requirements` (FR-960)
 /// settles its items against the starting registry selected by
 /// `options.engine_set` (FR-964) with `providers` registered beside it; the
@@ -3060,7 +3050,7 @@ pub fn run(request: &RunRequest<'_>) -> std::result::Result<RunResult, Box<RunEr
             path,
             limits.request_bytes,
             |bytes| {
-                accounting_policy::refuse_unimplemented(
+                accounting_binding::refuse_unimplemented(
                     bytes,
                     WireFormat::RunRequest,
                     false,
@@ -3125,7 +3115,7 @@ fn run_configured(
     let execution_backend = execution.map(|selected| selected.backend);
     let compiled =
         execution_backend.filter(|kind| *kind != fsl_replay::ExecutionBackendChoice::Interpreter);
-    // FR-644: a `native-monitor/1` request runs its record file as the batch
+    // FR-644: a `native-monitor/2` request runs its record file as the batch
     // stream. FR-961 admits the request envelope before building the provider
     // registry, then fixes the registry before any stage runs.
     // FR-865: the sources an items request admitted locate its refusal.
@@ -3133,7 +3123,7 @@ fn run_configured(
     let maximum = limits.request_bytes;
     let special_request_outcome =
         execution::with_input(execution, path, maximum, |directory, bytes, operation| {
-            accounting_policy::refuse_unimplemented(
+            accounting_binding::refuse_unimplemented(
                 bytes,
                 WireFormat::RunRequest,
                 overrides.accounting.is_some_and(|entries| {
@@ -3165,7 +3155,7 @@ fn run_configured(
                 monitor::run_bytes(directory, bytes, limits.dependent_bytes, overrides, &settle)
                     .map(|result| (Some(result), engines))
             } else if replay::is_replay_request(bytes) {
-                // FR-862: a `native-replay/1` request replays its FR-336 request.
+                // FR-862: a `native-replay/2` request replays its FR-336 request.
                 let caller = overrides::command_limits(
                     overrides::RunRoute::Replay,
                     CommandLimits::replay(),
@@ -3993,7 +3983,7 @@ fn prepare_selected(
         limits.request_bytes,
         request_shape::Family::RunReader,
         |directory, bytes, _| {
-            accounting_policy::refuse_unimplemented(
+            accounting_binding::refuse_unimplemented(
                 bytes,
                 WireFormat::RunRequest,
                 overrides.accounting.is_some_and(|entries| {
@@ -4028,7 +4018,7 @@ pub fn read_clause_run_request(
 ) -> std::result::Result<fsl_replay::spine::ClauseRunRequest, ClauseRunRequestRefusal> {
     with_request(path, |directory, bytes| {
         request_shape::admit(request_shape::Family::RunReader, bytes)?;
-        accounting_policy::refuse_unimplemented(
+        accounting_binding::refuse_unimplemented(
             bytes,
             WireFormat::RunRequest,
             false,
@@ -4405,7 +4395,7 @@ fn compile_outcome_inner(
     let maximum = run_limits.request_bytes;
     let result = with_request_limits(operation, path, maximum, move |directory, bytes| {
         request_shape::admit(request_shape::Family::Compile, bytes)?;
-        accounting_policy::refuse_unimplemented(
+        accounting_binding::refuse_unimplemented(
             bytes,
             WireFormat::CompileRequest,
             false,
@@ -6409,7 +6399,7 @@ fn validate_transfer_member(
     Ok(())
 }
 
-/// The route of a `native-run/1` request's run member over its source or
+/// The route of a `native-run/2` request's run member over its source or
 /// package form, or `None` when it names no run member.
 fn selected_route(request: &wire::Request) -> Option<overrides::RunRoute> {
     use overrides::RunRoute;

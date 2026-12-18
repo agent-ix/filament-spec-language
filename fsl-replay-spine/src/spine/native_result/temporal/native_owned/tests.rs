@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Native identity ingress and the retained shallow Serde contracts.
 
-use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 use core::fmt::{self, Write};
+use fsl_replay_base::result::wire::fairness::EffectiveIdReadExt as _;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
@@ -100,9 +100,7 @@ struct Prior<'a> {
 
 fn prior(value: &EffectiveIdRead) -> Prior<'_> {
     Prior {
-        owner_effective_type: value
-            .fixture_owner()
-            .map(|owner| Box::new(prior(owner))),
+        owner_effective_type: value.fixture_owner().map(|owner| Box::new(prior(owner))),
         original: value.fixture_original(),
     }
 }
@@ -179,7 +177,7 @@ fn counterexample(identity: Value, in_binding: bool, undefined: bool) -> Value {
 
 fn envelope(temporal: Value, model: bool, undefined: bool) -> Value {
     let mut value = json!({
-        "format": "native-run-result/2", "basis": if model { "closed-scope" } else { "unavailable" },
+        "format": "native-run-result/3", "basis": if model { "closed-scope" } else { "unavailable" },
         "usage": {"admission": {"document_bytes": 0, "objects": 0, "values": 0}, "evaluation_admissions": 0, "evaluation_consumed": []},
         "axes": {"activation": "unavailable", "execution": null, "truth": null, "settlement": "unavailable"},
         "disposition": {"stage": "evaluate", "category": if model { "violation" } else { "unsupported" }, "temporal": temporal},

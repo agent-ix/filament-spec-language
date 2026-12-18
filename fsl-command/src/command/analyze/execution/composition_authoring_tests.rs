@@ -102,7 +102,7 @@ fn composition_paths(
     let compile_path = directory.path().join("compile-composition.json");
     std::fs::write(
         &compile_path,
-        serde_json::to_vec(&json!({"format":"native-compile/1", "request":compile})).unwrap(),
+        serde_json::to_vec(&json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request":compile})).unwrap(),
     )
     .unwrap();
     command::compile(&crate::command::CompileRequest::new(&compile_path))

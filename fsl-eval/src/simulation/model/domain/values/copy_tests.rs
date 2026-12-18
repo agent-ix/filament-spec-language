@@ -18,8 +18,8 @@ use ix_trace_rs::trace;
 use super::text_tests::{CopyAdmission, LIMITS};
 use super::Values;
 use crate::simulation::model::{ModelKeyError, ModelKeyExpansionError};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::value::CheckedPackageEvaluation;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::QualifiedName;
 
 pub(super) fn with_native_routes(use_value: impl FnMut(&str, Value)) {

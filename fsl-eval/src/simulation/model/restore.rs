@@ -190,8 +190,10 @@ impl From<fsl_eval_kernel::probabilistic::ProbabilisticRestoreError> for ModelRe
 fn read_error(error: filament_canonical::ReadError, identity: IdentityLimits) -> ModelRestoreError {
     match error {
         filament_canonical::ReadError::Allocation { requested } => {
-            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested })
-                .into()
+            ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                requested,
+            })
+            .into()
         }
         filament_canonical::ReadError::ReservationDenied { .. } => ModelKeyError::Denied.into(),
         filament_canonical::ReadError::Limit(limit) => {
@@ -276,10 +278,13 @@ impl Restore<'_, '_, '_> {
         let system = self.system;
         for selected in &system.clock_size_places {
             self.tick(1)?;
-            let [_, filament_checked::model::timed::ClockPlaceStep::Slot(shape)] = selected.field.path() else {
+            let [_, filament_checked::model::timed::ClockPlaceStep::Slot(shape)] =
+                selected.field.path()
+            else {
                 continue;
             };
-            if shape.is_map() && field.key == *selected.field.field()
+            if shape.is_map()
+                && field.key == *selected.field.field()
                 && system.model.type_identity(owner).is_some_and(|owner| {
                     system.types.conforms(owner, selected.field.owner().clone())
                 })
@@ -402,9 +407,11 @@ impl Restore<'_, '_, '_> {
             values
                 .try_reserve_exact(target - values.len())
                 .map_err(|_| {
-                    ModelKeyError::Encoding(fsl_foundation::diagnostic::EncodingRefusal::Allocation {
-                        requested: bytes,
-                    })
+                    ModelKeyError::Encoding(
+                        fsl_foundation::diagnostic::EncodingRefusal::Allocation {
+                            requested: bytes,
+                        },
+                    )
                 })?;
         }
         values.push(value);
@@ -705,19 +712,17 @@ impl Restore<'_, '_, '_> {
                         ValueType::String if tag == "string" => {
                             Value::String(text(member(node, "value")?)?.to_owned())
                         }
-                        ValueType::Text(declared) if tag == "text" => {
-                            Value::Text(completed(
-                                filament_exact::admit_text(
-                                    &filament_exact::TextPayload::from_utf8(
-                                        text(member(node, "value")?)?.as_bytes(),
-                                    )
-                                    .map_err(|_| bad())?,
-                                    declared,
-                                    self.budget.meter(),
-                                ),
-                                self.cancel,
-                            )?)
-                        }
+                        ValueType::Text(declared) if tag == "text" => Value::Text(completed(
+                            filament_exact::admit_text(
+                                &filament_exact::TextPayload::from_utf8(
+                                    text(member(node, "value")?)?.as_bytes(),
+                                )
+                                .map_err(|_| bad())?,
+                                declared,
+                                self.budget.meter(),
+                            ),
+                            self.cancel,
+                        )?),
                         ValueType::Bytes if tag == "bytes" => {
                             let encoded = text(member(node, "value")?)?;
                             let (pairs, remainder) = encoded.as_bytes().as_chunks::<2>();
@@ -1463,8 +1468,8 @@ mod scalar_stop_tests {
         cancel_handle
             .set(cancel.clone())
             .expect("the observed cancellation handle initializes once");
-        let mut meter = Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED)
-            .with_cancel(cancel.clone());
+        let mut meter =
+            Meter::new(fsl_semantics::check::SCALAR_LIMITS_UNLIMITED).with_cancel(cancel.clone());
         let outcome = filament_exact::evaluate_rational_arithmetic(
             RationalArithmetic::Divide(&numerator, &denominator),
             None,

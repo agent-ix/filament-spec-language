@@ -948,8 +948,14 @@ impl ModelSystem<'_> {
     /// # Errors
     ///
     /// [`fsl_foundation::diagnostic::EncodingRefusal`] when `value` has no encoding.
-    pub fn value_key(&self, value: &Value) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
-        key::canonical_bytes(&encode::value_enc(value, self.typing()), self.identity_limits())
+    pub fn value_key(
+        &self,
+        value: &Value,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        key::canonical_bytes(
+            &encode::value_enc(value, self.typing()),
+            self.identity_limits(),
+        )
     }
 
     /// Whether the object type `concrete` is `ancestor` or a subtype of it;
@@ -1019,7 +1025,8 @@ impl ModelSystem<'_> {
     pub fn state_key_of(
         &self,
         state: &ModelState,
-    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal> {
+    ) -> Result<(Vec<u8>, crate::simulation::StateKey), fsl_foundation::diagnostic::EncodingRefusal>
+    {
         self.encode_state_key(state, identity_limits())
             .map(|key| (key.as_bytes().to_vec(), key))
     }

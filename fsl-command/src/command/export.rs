@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1015 (FSpec FR-817): a `native-run/1` request's `export` member asks for
+//! FR-1015 (FSpec FR-817): a `native-run/2` request's `export` member asks for
 //! a TLA+ or Lean text of the program's checked package. This module reads the
 //! member, compiles the program, runs the mapper, writes the
 //! `filament.export-outcome/v1` document and, when a file is named and a
@@ -286,7 +286,7 @@ fn request_without_export(
     .map_err(RunCause::Output)
 }
 
-/// FR-1047: a `native-run/1` envelope whose `request` is not a JSON object is
+/// FR-1047: a `native-run/2` envelope whose `request` is not a JSON object is
 /// refused naming `/request`, before the request members are read.
 pub(super) fn require_object_request(bytes: &[u8]) -> Result<()> {
     let Ok(super::Object(envelope)) =
@@ -833,9 +833,9 @@ mod tests {
     #[trace("TC-104")]
     fn duplicate_envelope_members_refuse_before_source_io() {
         for bytes in [
-            br#"{"format":"native-run/1","request":{"models":[],"models":[{}],"program":{"source":{"file":"absent.native"}},"export":{}}}"#.as_slice(),
-            br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"absent.native"}},"export":{"profile":"a","profile":"b"}}}"#.as_slice(),
-            br#"{"format":"native-run/1","request":{},"request":{"export":{}}}"#.as_slice(),
+            br#"{"format":"native-run/2","request":{"models":[],"models":[{}],"program":{"source":{"file":"absent.native"}},"export":{}}}"#.as_slice(),
+            br#"{"format":"native-run/2","request":{"models":[],"program":{"source":{"file":"absent.native"}},"export":{"profile":"a","profile":"b"}}}"#.as_slice(),
+            br#"{"format":"native-run/2","request":{},"request":{"export":{}}}"#.as_slice(),
         ] {
             let directory = tempfile::tempdir().unwrap();
             let cause = run_bytes(
@@ -856,7 +856,7 @@ mod tests {
     #[trace("TC-104")]
     fn unknown_envelope_member_refuses_before_export_selection() {
         let cause =
-            admitted_document(br#"{"format":"native-run/1","request":{"export":{}},"extra":true}"#)
+            admitted_document(br#"{"format":"native-run/2","request":{"export":{}},"extra":true}"#)
                 .expect_err("closed envelope");
         assert_eq!(cause.code(), Code::InvalidRequest);
         assert!(cause.to_string().contains("extra"), "{cause}");
@@ -868,7 +868,7 @@ mod tests {
     #[trace("FR-286")]
     fn ordinary_unlowered_refusals_retain_the_catalog_payload() {
         let schema_value: Value =
-            serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+            serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
         let schema = jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft202012)
             .compile(&schema_value)

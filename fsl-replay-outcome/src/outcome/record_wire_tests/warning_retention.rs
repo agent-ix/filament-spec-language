@@ -2,13 +2,13 @@
 //! Retained load-buffering warnings written as outcome items.
 
 use crate::outcome::accounting::{AccountingError, AccountingSettlement, ItemAccounting};
-use fsl_replay_base::proof_result::warning_retention_fixtures::{owner, transition, warnings};
-use fsl_replay_base::proof_result::*;
-use fsl_replay_settle::TerminalRecord;
 use crate::outcome::OutcomeItem;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::proof_result::warning_retention_fixtures::{owner, transition, warnings};
+use fsl_replay_base::proof_result::*;
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::trace;
 
 fn terminal(source: RetainedWarningSource) -> TerminalRecord {

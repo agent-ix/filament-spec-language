@@ -6,11 +6,11 @@ use super::*;
 use crate::simulation::protocol::history::admission::ProjectionStop;
 use crate::simulation::protocol::history::native::{self, Stop};
 use crate::simulation::protocol::history::values::BaselineRoots;
+use crate::simulation::protocol::LoadBufferingDiagnostics;
 use filament_checked::key::DeclarationKey;
 use filament_exact::Value;
 use filament_semantic_value::admission::PathStep;
 use fsl_semantics::model::observation::{AdmissionFailure, Observation};
-use crate::simulation::protocol::LoadBufferingDiagnostics;
 
 mod fixture;
 
@@ -429,10 +429,10 @@ fn genuine_cached_observer_error_precedes_first_state_and_origin_preparation_fee
             let diagnostics = LoadBufferingDiagnostics::new(&owner, &grant);
             let stream: crate::simulation::protocol::OwnedDiagnosticStream<()> = diagnostics
                 .produce_unprepared_model_context(
-                diagnostic,
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-                SESSION,
-            );
+                    diagnostic,
+                    filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    SESSION,
+                );
             let projected = stream.try_into_projected().unwrap_or_else(|_| {
                 panic!("{route}: the production codec preserves the cached native O failure")
             });

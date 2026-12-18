@@ -30,11 +30,11 @@ pub enum LimitedOperation {
     Analyze,
     /// `prove`: the request's program or package and its claim items.
     Prove,
-    /// `generate`: a native-generate/1 request and its item targets.
+    /// `generate`: a native-generate/2 request and its item targets.
     Generate,
     /// `monitor`: the request's program, its trace and its clauses.
     Monitor,
-    /// `replay`: the `native-replay/1` request.
+    /// `replay`: the `native-replay/2` request.
     Replay,
 }
 
@@ -290,7 +290,6 @@ pub struct CommandLimits {
     pub protocol_selection_bound: Option<u64>,
     stage: BTreeMap<Setting, u64>,
     accounting: BTreeMap<AccountingSetting, u64>,
-    accounting_policy: Option<fsl_foundation::budget::AccountingPolicy>,
     preparation: MonitorPreparationLimits,
 }
 
@@ -302,24 +301,8 @@ impl CommandLimits {
             protocol_selection_bound: None,
             stage: BTreeMap::new(),
             accounting: BTreeMap::new(),
-            accounting_policy: None,
             preparation,
         }
-    }
-
-    /// Select an accounting policy alongside a command request. An authored
-    /// identity must agree with this selection.
-    #[must_use]
-    pub fn with_accounting_policy(
-        mut self,
-        policy: fsl_foundation::budget::AccountingPolicy,
-    ) -> Self {
-        self.accounting_policy = Some(policy);
-        self
-    }
-
-    pub(super) fn accounting_policy(&self) -> Option<fsl_foundation::budget::AccountingPolicy> {
-        self.accounting_policy
     }
 
     pub(super) fn has_explicit_work(&self) -> bool {

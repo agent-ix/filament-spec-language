@@ -7,9 +7,9 @@ use super::text_tests::{CopyAdmission, LIMITS};
 use crate::simulation::model::probabilistic::{RandomSupport, SupportItem};
 use crate::simulation::model::{DiagnosticValueBuild, ModelKeyError, ModelKeyExpansionError};
 use crate::simulation::ExpansionStop;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_exact::{Cancel, CancelCause, Integer, Rational, Value};
 use fsl_foundation::budget::{BudgetStop, DiagnosticBudget, DiagnosticUsage};
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::trace;
 use std::cell::RefCell;
 

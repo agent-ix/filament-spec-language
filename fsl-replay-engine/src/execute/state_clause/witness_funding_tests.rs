@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The funded copy and comparison of a replay result's separating records.
 
-use fsl_replay_base::bounds::DEFAULT_INPUT_BYTES;
-use fsl_replay_base::identity::TracePosition;
 use crate::result_fixtures::{agrees, charges, record, regions};
-use fsl_replay_base::result::*;
 use filament_semantic_value::catalog::Category;
 use fsl_foundation::budget::OutputAdmission;
+use fsl_replay_base::bounds::DEFAULT_INPUT_BYTES;
+use fsl_replay_base::identity::TracePosition;
+use fsl_replay_base::result::*;
 use ix_trace_rs::trace;
 
 /// FR-072-AC-3 (TC-191): a decisive `Witness`-arm result's nested
@@ -14,7 +14,7 @@ use ix_trace_rs::trace;
 /// `settle`, "serialize" by reading the record's own typed fields back
 /// out, "read" by re-`settle`ing a *second, independent* result from
 /// those read-back fields (since #231 builds no separate
-/// `native-run-result/2` wire serializer -- that is #186's,
+/// `native-run-result/3` wire serializer -- that is #186's,
 /// FR-072-CON-1) -- and comparing two results reads only those typed
 /// fields: two results with the same rendered text but different value
 /// paths compare unequal. N2: this is a real construct/serialize/read

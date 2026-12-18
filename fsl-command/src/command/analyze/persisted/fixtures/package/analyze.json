@@ -1,5 +1,5 @@
 {
-  "format": "native-analyze/1",
+  "format": "native-analyze/2",
   "request": {
     "documents": [
       {
@@ -82,5 +82,6 @@
         }
       }
     }
-  }
+  },
+  "accounting_policy": "filament.value.accounting/v2"
 }

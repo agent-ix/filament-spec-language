@@ -28,9 +28,9 @@ pub(super) enum Family {
     Compile,
     /// `prepare_analyze` and the analyze entries.
     Analyze,
-    /// `prove` and its native-prove/1 request.
+    /// `prove` and its native-prove/2 request.
     Prove,
-    /// `native-generate/1` request and per-item target selection.
+    /// `native-generate/2` request and per-item target selection.
     Generate,
     /// `monitor`.
     Monitor,
@@ -147,9 +147,9 @@ fn missing_message(missing: &[Missing], shape: Option<&str>) -> String {
 }
 
 /// FR-1015: the member `export` carries.
-const ORDINARY_SHAPE: &str = "export reads a native-run/1 request whose request holds an export object with at least profile and obligations";
+const ORDINARY_SHAPE: &str = "export reads a native-run/2 request whose request holds an export object with at least profile and obligations";
 /// FR-1022: the member `export_evidence` carries.
-const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export";
+const EVIDENCE_SHAPE: &str = "export evidence reads a native-run/2 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export";
 
 /// One missing entry: a required member, or a one-of group none of whose
 /// members is present.
@@ -305,10 +305,10 @@ const RUN: &[Entry] = &[
 ];
 
 /// A run request carrying a member that selects another reading of
-/// `native-run/1` lacks no `call` / `clause` / `items` group (FR-1047).
+/// `native-run/2` lacks no `call` / `clause` / `items` group (FR-1047).
 const RUN_SELECTED: &[Entry] = &[models(), PROGRAM_OR_PACKAGE, libraries()];
 
-/// The members that select another reading of `native-run/1` than a call
+/// The members that select another reading of `native-run/2` than a call
 /// (the export members have their own shapes below).
 const SELECTORS: [&str; 5] = [
     "tl_lowering",
@@ -560,7 +560,7 @@ fn export_shape(selection: ExportSelection) -> &'static [Entry] {
 }
 
 /// The run reading of a request: a member selecting another reading of
-/// `native-run/1` than a call lacks no `call` / `clause` / `items` group.
+/// `native-run/2` than a call lacks no `call` / `clause` / `items` group.
 fn run_shape(request: &BTreeMap<String, &RawValue>) -> &'static [Entry] {
     if SELECTORS.iter().any(|name| request.contains_key(*name)) {
         RUN_SELECTED
@@ -704,21 +704,16 @@ pub(super) fn admit(family: Family, bytes: &[u8]) -> Result<Operation> {
     let Ok(format) = serde_json::from_str::<String>(format.get()) else {
         return Ok(entry);
     };
-    let Some(wire_format) = WireFormat::from_label(&format).filter(|known| {
-        family
-            .formats()
-            .contains(&known.legacy_request().unwrap_or(*known))
-    }) else {
+    let Some(wire_format) =
+        WireFormat::from_label(&format).filter(|known| family.formats().contains(known))
+    else {
         return Err(RunCause::FormatNotRead {
             message: not_read_message(family, &format),
             accepted: accepted(family),
         });
     };
-    if wire_format.legacy_request().is_some() {
-        super::accounting_policy::read(bytes)?;
-    }
-    let format = wire_format.legacy_request().unwrap_or(wire_format);
-    debug_assert!(family.formats().contains(&format));
+    super::accounting_binding::read(bytes)?;
+    let format = wire_format;
     let whole_document = matches!(
         format,
         WireFormat::RunRequest | WireFormat::ReplayRequest | WireFormat::GenerateRequest
@@ -1118,8 +1113,8 @@ pub enum RequestExampleError {
         /// The request formats, in FR-1047's order.
         known: Vec<&'static str>,
     },
-    /// An export selection was given for a format other than `native-run/1`.
-    #[error("an export selection reads native-run/1, not {format}")]
+    /// An export selection was given for a format other than `native-run/2`.
+    #[error("an export selection reads native-run/2, not {format}")]
     SelectionNeedsRunFormat {
         /// The format asked for.
         format: String,
@@ -1198,7 +1193,7 @@ fn write_object(entries: &[Entry], depth: usize, out: &mut String) {
 ///
 /// [`RequestExampleError::UnknownFormat`] for a format that is no request
 /// format; [`RequestExampleError::SelectionNeedsRunFormat`] for a selection
-/// with any format but `native-run/1`.
+/// with any format but `native-run/2`.
 pub fn request_example(
     format: &str,
     selection: Option<ExportSelection>,
@@ -1281,7 +1276,7 @@ mod tests {
             }),
         ] {
             let bytes = serde_json::to_vec(&serde_json::json!({
-                "format":"native-prove/1", "request":request
+                "format":"native-prove/2", "request":request
             }))
             .unwrap();
             let error = admit(Family::Prove, &bytes).expect_err("invalid prove shape is refused");
@@ -1332,7 +1327,7 @@ mod tests {
         use crate::command::{ExportSelection, RequestOverrides, RunLimits};
 
         let text =
-            super::super::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap();
+            super::super::request_example("native-run/2", Some(ExportSelection::Evidence)).unwrap();
         let positions = ["\"models\":", "\"program\":", "\"export_evidence\":"].map(|member| {
             text.find(member)
                 .expect("evidence example member is present")

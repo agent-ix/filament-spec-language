@@ -8,10 +8,9 @@ pub(crate) fn with_carrier_codec(
     };
     use serde_json::json;
 
-    let packages = fsl_model_intake::package_input([
-        crate::reference_fixture::DOMAIN_PACKAGE.as_bytes(),
-    ])
-    .expect("fixture model package");
+    let packages =
+        fsl_model_intake::package_input([crate::reference_fixture::DOMAIN_PACKAGE.as_bytes()])
+            .expect("fixture model package");
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\nmodel Config = {:?};\nfunction keep using v(x: Config::ConfigVersion): Config::ConfigVersion pure {{ x }}\n",
         crate::reference_fixture::PACKAGE_IDENTITY

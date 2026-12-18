@@ -11,7 +11,7 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 #[cfg(target_has_atomic = "64")]
 use super::DiagnosticBudget;
 
-/// FR-331's closed request diagnostic selections, also used by native-analyze/1.
+/// FR-331's closed request diagnostic selections, also used by native-analyze/2.
 /// The supplied grant is explicit even when every bound is zero.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize)]
 pub struct RequestDiagnostics {

@@ -462,7 +462,7 @@ pub(super) struct ClauseRun {
     pub observation_limits: Option<fsl_replay::spine::ObservationLimitsWire>,
 }
 
-/// The `call` member of a `1-draft` native-run/1 request (FR-100): which
+/// The `call` member of a `1-draft` native-run/2 request (FR-100): which
 /// function to call, its arguments, and an optional closed `accounting`
 /// object. A top-level `work_units` is no member: `deny_unknown_fields`
 /// refuses it.
@@ -761,7 +761,7 @@ pub(super) const SHARED_ANALYZE_REQUEST_MEMBERS: &[&str] = &[
     "source_observation",
 ];
 
-/// FR-620's closed `native-analyze/1` request (FSpec FR-520 "Document
+/// FR-620's closed `native-analyze/2` request (FSpec FR-520 "Document
 /// members").
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1426,7 +1426,7 @@ mod item_selection_decode_tests {
     }
 }
 
-/// FSpec FR-834's strict `native-generate/1` request shape. Shared input
+/// FSpec FR-834's strict `native-generate/2` request shape. Shared input
 /// members are retained for the existing source/package admission path; the
 /// generation-specific item members are closed here.
 #[derive(Deserialize)]
@@ -1468,7 +1468,7 @@ pub(super) struct GenerateRequestWire {
     pub deadline_ms: Option<u64>,
     #[serde(default)]
     pub invocation: Option<serde_json::Value>,
-    /// FR-620-AC-22: source observation shared with `native-analyze/1`.
+    /// FR-620-AC-22: source observation shared with `native-analyze/2`.
     #[serde(default)]
     pub source_observation: Option<serde_json::Value>,
     #[serde(default)]
@@ -1818,7 +1818,7 @@ impl RequestKind for MonitorRequest {
         fsl_foundation::wire_format::WireFormat::MonitorRequest;
 }
 
-/// FR-644's closed `native-monitor/1` request.
+/// FR-644's closed `native-monitor/2` request.
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct MonitorRequest {
@@ -1863,7 +1863,7 @@ pub(super) struct MonitorRequest {
     #[serde(default)]
     pub records: Option<String>,
     /// The provider-routed FSpec FR-520 analysis items (FR-644
-    /// "Provider-routed items"), read as a `native-analyze/1` request reads
+    /// "Provider-routed items"), read as a `native-analyze/2` request reads
     /// them.
     #[serde(default, deserialize_with = "deserialize_item_selections")]
     pub items: Option<Vec<fsl_analyze::analyze::document::ItemSelection>>,

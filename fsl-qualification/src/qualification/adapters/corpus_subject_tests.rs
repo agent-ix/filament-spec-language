@@ -105,7 +105,7 @@ temporal Low using t over (s: Sample) clock "steps" on origin {
     always[0,3] holds(s.x <= 2)
 }
 "#;
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":{"file":"unit.native","authority":"test","identity":"lowering","document":"Lowering","formal_revision":1}},
         "clocks":{"steps":{"kind":"event_position","sequence_authority":"steps"}},
         "tl_lowering":member
@@ -223,7 +223,7 @@ fn lowering_owner_error_retains_complete_public_execute_outcome_and_diagnostic()
     // OutcomeDiagnostic::new has no catalog hint for missing_declaration/None;
     // its serializer consequently omits hint rather than writing a null value.
     let expected = json!({
-        "format":"filament-outcome/1","operation":"execute","category":"refusal",
+        "format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","operation":"execute","category":"refusal",
         "last_stage":null,"result":null,"items":[],"artifacts":[],
         "diagnostics":[{"cause":null,"code":"missing_declaration","details":null,
             "locus":null,
@@ -589,7 +589,7 @@ hybrid Tank using p {
 type Lengths = Int[0,1];
 synthesis Reach using p grammar Tank domain Lengths satisfies { Reach.final.mode = Tank::Mode::Drain };
 "#;
-    let request = json!({"format":"native-run/1","request":{"models":[],
+    let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],
         "program":{"source":{"file":"hybrid.native","authority":"test","identity":"hybrid-subject","document":"Hybrid","formal_revision":1}},
         "synthesis":{"declaration":"Reach","dwell_grid":{"type":"rational","numerator":"1","denominator":"1"}}}});
     let files = [

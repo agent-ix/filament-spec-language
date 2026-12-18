@@ -33,12 +33,12 @@ use filament_semantic_value::identity_limits::IdentityLimits;
 
 use crate::simulation::explore::{TransitionSystem, CANCELLED_STOP};
 use crate::simulation::key::{canonical_bytes, StateKey, StateKeyMap};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sorted_initial, Expanded, OrderedSuccessor};
 use crate::simulation::trace::Trace;
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::declaration::TypeEnvironment;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The bounds of one enumeration (FSpec FR-181), each a positive count.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -190,7 +190,7 @@ fn analyze(
     .ok_or_else(|| {
         Failure::decode(
             "/input/files",
-            "analyze requires one native-analyze/1 request",
+            "analyze requires one native-analyze/2 request",
         )
     })?;
     super::native_analyze::execute(inputs, file, bytes, operands, analysis, cancel)
@@ -198,7 +198,7 @@ fn analyze(
 
 /// Execute `fsl prove` through the library route the driver calls
 /// (`fsl_command::command::prove_with_limits`). The request is exactly one
-/// listed `native-prove/1` input (staged with the duplicate-path and
+/// listed `native-prove/2` input (staged with the duplicate-path and
 /// unlisted-reference checks of the other native adapters), or, when the
 /// vector lists none, exactly one `source` file given to the route as the
 /// request operand, as `fsl prove <file>` would. The actual value is the

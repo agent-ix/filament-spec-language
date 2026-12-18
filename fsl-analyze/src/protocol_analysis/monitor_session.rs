@@ -101,7 +101,7 @@ pub struct ProtocolSummary<'a> {
     /// The limit that settled the stream `incomplete`, if one did.
     pub limit: Option<&'a SessionLimit>,
     /// The FR-621 entry of the finite recording item the stream settled as:
-    /// its raw rows and typed record, as `native-analyze/1` writes them.
+    /// its raw rows and typed record, as `native-analyze/2` writes them.
     pub item: Option<&'a Value>,
 }
 

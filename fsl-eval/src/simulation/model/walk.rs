@@ -2133,7 +2133,7 @@ pub(super) fn visit_plan_candidates(
 }
 
 /// One model state's expansion.
-type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
+pub(crate) type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 
 /// Expand `state`: its findings and every successor (FR-120).
 ///

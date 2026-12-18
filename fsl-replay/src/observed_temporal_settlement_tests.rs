@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Original observed-temporal settlement and wire retention oracle.
 use crate::observed_temporal_fixture::{
-    observed_replay_request, replay_observed, rewrite_observed_payload,
-    ObservedReplayExpectation,
+    observed_replay_request, replay_observed, rewrite_observed_payload, ObservedReplayExpectation,
 };
 use crate::temporal_input_fixture::Unit;
 use filament_semantic_value::catalog::Category;

@@ -1767,14 +1767,19 @@ pub(super) fn parse_inventory_clause(
     body: &str,
     limits: SourceLimits,
     cancel: &Cancel,
-) -> Result<Staged<Result<fsl_forms::StateClauseForm, fsl_forms::ClauseTextRefusal>>, FrontEndFailure> {
-    let input_bytes = fsl_forms::CLAUSE_TEXT_OFFSET.saturating_add(body.len()).saturating_add(3);
+) -> Result<Staged<Result<fsl_forms::StateClauseForm, fsl_forms::ClauseTextRefusal>>, FrontEndFailure>
+{
+    let input_bytes = fsl_forms::CLAUSE_TEXT_OFFSET
+        .saturating_add(body.len())
+        .saturating_add(3);
     stage(cancel, &|_| Some(input_bytes), |work| {
         let parsed = charged(cancel, &mut work.s1, || {
             fsl_forms::parse_clause_form(context, body, limits, cancel)
         });
         match parsed {
-            Err(fsl_forms::ClauseTextRefusal::Source(diagnostic)) if diagnostic.limit().is_some() => {
+            Err(fsl_forms::ClauseTextRefusal::Source(diagnostic))
+                if diagnostic.limit().is_some() =>
+            {
                 Err(Box::new(CompileRefusal::Source(diagnostic)))
             }
             other => Ok(other),
@@ -2494,11 +2499,14 @@ pub fn package_with_temporal_selections_and_probe(
     probe: &mut dyn fsl_package::test_support::EmitProbe,
 ) -> Result<Staged<EmittedUnit>, FrontEndFailure> {
     package_with_temporal_selections_impl::<fsl_package::UseEmissionBudget>(
-        checked, selections, limits, cancel,
+        checked,
+        selections,
+        limits,
+        cancel,
         |owner, package, selections, limits, cancel, output| {
             let probe = std::cell::RefCell::new(probe);
-            let produced = fsl_package::source_emission_operation(package, owner)?
-                .emit(&fsl_package::EmitRequest::new(limits)
+            let produced = fsl_package::source_emission_operation(package, owner)?.emit(
+                &fsl_package::EmitRequest::new(limits)
                     .selections(selections)
                     .cancel(cancel)
                     .probe(&probe)
@@ -2847,9 +2855,10 @@ fn observe_source_tokens(parsed: &ParsedUnitSource, observation: &AuthoringObser
     let tokens = parsed.syntax().cst().tokens();
     let point = observation.byte_offset();
     let index = tokens.partition_point(|token| token.span().end <= point);
-    if let Some(token) = tokens.get(index).filter(|token| {
-        token.class() == fsl_cst::TokenClass::Token && token.span().start <= point
-    }) {
+    if let Some(token) = tokens
+        .get(index)
+        .filter(|token| token.class() == fsl_cst::TokenClass::Token && token.span().start <= point)
+    {
         observation.token_at_query(token.span());
         if token.kind() == fsl_cst::TokenKind::Identifier {
             observation.identifier_at_query();
@@ -3476,8 +3485,8 @@ fn admit_models(
     cancel: &Cancel,
 ) -> Result<SelectedModels, Box<CompileRefusal>> {
     let raw = parsed.source().reference();
-    admit_unit_with_cancel(&parsed.unit.selections().models, packages, limits, cancel)
-        .map_err(|refusal| {
+    admit_unit_with_cancel(&parsed.unit.selections().models, packages, limits, cancel).map_err(
+        |refusal| {
             Box::new(CompileRefusal::Intake {
                 region: region(raw, refusal.span),
                 refusal,
@@ -3583,8 +3592,8 @@ fn emit_unit<W: SourceWriter>(
     cancel: &Cancel,
     limits: PackageEmissionLimits,
 ) -> Result<Emission, Box<CompileRefusal>> {
-    let emission = W::dependency(package, selections, limits.emit(), cancel)
-        .map_err(emit_refusal)?;
+    let emission =
+        W::dependency(package, selections, limits.emit(), cancel).map_err(emit_refusal)?;
     if !emission.omitted().is_empty() {
         return Err(Box::new(CompileRefusal::Omitted(
             emission.omitted().to_vec(),
@@ -3769,7 +3778,11 @@ fn authoring_member_tokens(cst: &fsl_cst::LosslessCst, observation: &AuthoringOb
                         return;
                     }
                     if let CstElement::Node(index) = element {
-                        if let Some(node) = cst.nodes().get(*index).filter(|node| node.production() == Production::QualifiedName) {
+                        if let Some(node) = cst
+                            .nodes()
+                            .get(*index)
+                            .filter(|node| node.production() == Production::QualifiedName)
+                        {
                             qualified = Some(node.span());
                             break;
                         }
@@ -3785,8 +3798,16 @@ fn authoring_member_tokens(cst: &fsl_cst::LosslessCst, observation: &AuthoringOb
             if !observation.admit_source_work() {
                 return;
             }
-            let CstElement::Node(index) = element else { continue };
-            let Some(field) = cst.nodes().get(*index).filter(|field| field.production() == field_kind) else { continue };
+            let CstElement::Node(index) = element else {
+                continue;
+            };
+            let Some(field) = cst
+                .nodes()
+                .get(*index)
+                .filter(|field| field.production() == field_kind)
+            else {
+                continue;
+            };
             if let Some(token) = name(field) {
                 observation.record_field_token(record, position, token);
             }
@@ -3811,10 +3832,16 @@ fn authoring_dispatch_tokens(
         if !observation.admit_source_work() {
             return;
         }
-        let fsl_cst::CstElement::Token(index) = element else { continue };
-        let Some(token) = cst.tokens().get(*index)
+        let fsl_cst::CstElement::Token(index) = element else {
+            continue;
+        };
+        let Some(token) = cst
+            .tokens()
+            .get(*index)
             .filter(|token| token.class() == fsl_cst::TokenClass::Token)
-        else { continue };
+        else {
+            continue;
+        };
         suffix = match (suffix, token.spelling()) {
             // The parsed postfix grammar has already admitted this token as
             // MemberName, which includes words such as `size`.
@@ -3822,7 +3849,10 @@ fn authoring_dispatch_tokens(
             (Suffix::Member(member), b"(") => Suffix::Call(member),
             (Suffix::Call(member), b")") => {
                 observation.dispatch_token(
-                    fsl_foundation::Span { start: postfix.span().start, end: token.span().end },
+                    fsl_foundation::Span {
+                        start: postfix.span().start,
+                        end: token.span().end,
+                    },
                     member,
                 );
                 Suffix::Other
@@ -3875,13 +3905,20 @@ fn authoring_function_tokens(
                 }
             }
             if imported.is_none() {
-                for (slot, span) in declaration.parameter_spans().into_iter().flatten().enumerate() {
+                for (slot, span) in declaration
+                    .parameter_spans()
+                    .into_iter()
+                    .flatten()
+                    .enumerate()
+                {
                     if !observation.admit_source_work() {
                         return;
                     }
                     let start = tokens.partition_point(|token| token.span().start < span.start);
                     if let Some(token) = tokens.get(start) {
-                        if token.kind() == fsl_cst::TokenKind::Identifier && token.span().end <= span.end {
+                        if token.kind() == fsl_cst::TokenKind::Identifier
+                            && token.span().end <= span.end
+                        {
                             observation.formal_definition(index, slot, token.span());
                         }
                     }
@@ -4324,7 +4361,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 declarations.function_modes = modes.clone();
             }
             if let Some(observation) = self.authoring {
-                declarations = PackageDeclarations::with_authoring(declarations, observation.clone());
+                declarations =
+                    PackageDeclarations::with_authoring(declarations, observation.clone());
             }
         }
         // FR-354: the extensions the package's units were parsed against are
@@ -4568,7 +4606,8 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                 .and_then(|import| region(&parent.raw, import.span));
             let view = W::dependencies(&package, self.limits.package.emit(), Some(&self.admitted))
                 .and_then(|dependencies| {
-                    let closure = pkg::ClosureProvision::new(dependencies, emission.evidence().clone());
+                    let closure =
+                        pkg::ClosureProvision::new(dependencies, emission.evidence().clone());
                     fsl_package_read::read_import_view(
                         emission.package(),
                         package.checker_record().source().clone(),
@@ -4580,17 +4619,17 @@ impl<'a, W: SourceWriter> Resolution<'a, W> {
                     )
                 })
                 .map_err(|refusal| {
-                unwind(
-                    &libraries,
-                    Box::new(CompileRefusal::Import {
-                        refusal: ImportRefusal::View {
-                            identity: done.identity.clone(),
-                            refusal: Box::new(refusal),
-                        },
-                        region: at_import,
-                    }),
-                )
-            })?;
+                    unwind(
+                        &libraries,
+                        Box::new(CompileRefusal::Import {
+                            refusal: ImportRefusal::View {
+                                identity: done.identity.clone(),
+                                refusal: Box::new(refusal),
+                            },
+                            region: at_import,
+                        }),
+                    )
+                })?;
             let library = Arc::new(ResolvedLibrary {
                 package: Arc::new(package),
                 view,

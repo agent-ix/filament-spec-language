@@ -71,8 +71,8 @@
       "unevaluatedProperties": false
     },
     "outcomeRefusal": {
-      "type": "object", "required": ["format", "operation", "last_stage", "category", "items", "diagnostics", "artifacts", "result"],
-      "properties": {"format": {"const": "filament-outcome/1"}, "operation": {"type": "string"}, "last_stage": {"type": ["string", "null"]}, "category": {"type": "string"}, "items": {"type": "array"}, "diagnostics": {"type": "array"}, "artifacts": {"type": "array"}, "result": {"type": ["object", "null"]}, "aggregate": {"type": "object"}, "registry": {"type": "array"}},
+      "type": "object", "required": ["format", "accounting_policy", "operation", "last_stage", "category", "items", "diagnostics", "artifacts", "result"],
+      "properties": {"format": {"const": "filament-outcome/2"}, "accounting_policy": {"const": "filament.value.accounting/v2"}, "operation": {"type": "string"}, "last_stage": {"type": ["string", "null"]}, "category": {"type": "string"}, "items": {"type": "array"}, "diagnostics": {"type": "array"}, "artifacts": {"type": "array"}, "result": {"type": ["object", "null"]}, "aggregate": {"type": "object"}, "registry": {"type": "array"}},
       "unevaluatedProperties": false
     }
   }

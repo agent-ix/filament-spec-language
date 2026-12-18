@@ -483,13 +483,13 @@ mod tests {
     #[trace("FR-1045-AC-8")]
     #[test]
     fn duplicate_object_member_survives_raw_request_preflight() {
-        let request = br#"{"format":"native-run/1","request":{"call":{"relationships":{"records":[{"identity":"first","identity":"second"}]}}}}"#;
+        let request = br#"{"format":"native-run/2","request":{"call":{"relationships":{"records":[{"identity":"first","identity":"second"}]}}}}"#;
         assert_eq!(
             duplicate_selection_member(request).unwrap().as_deref(),
             Some("/call/relationships/records/0/identity")
         );
         let unrelated =
-            br#"{"format":"native-run/1","request":{"call":{"function":"x","function":"y"}}}"#;
+            br#"{"format":"native-run/2","request":{"call":{"function":"x","function":"y"}}}"#;
         assert_eq!(duplicate_selection_member(unrelated).unwrap(), None);
     }
 }

@@ -665,11 +665,11 @@ pub use fsl_replay_planner::planner;
 mod proof_result;
 /// Protocol-analysis producer types available through the replay facade.
 pub mod protocol_analysis {
-    pub use fsl_replay_engine::protocol_analysis::*;
     pub use fsl_replay_base::protocol_analysis::refusal::{
         RealizabilityOutcome, RealizabilityRefusal,
     };
     pub use fsl_replay_base::protocol_analysis::request::RealizabilityRequest;
+    pub use fsl_replay_engine::protocol_analysis::*;
 }
 /// Public refinement paths for checker operations and producer witnesses.
 pub mod refinement {
@@ -728,32 +728,30 @@ pub use fsl_replay_spine::source_inventory;
 /// Source operations and higher replay operations at the public facade.
 pub mod spine {
     pub use clause::{
-        assertion_json, assertion_of, authenticate_emission,
-        authenticate_package_trace, disposition_report, incomplete_json,
-        incomplete_of, name_clause_atom, package_function_claim_refusal,
-        package_function_claim_report, package_function_claim_snapshot_refusal, pending_report,
-        profile_reads, render_clause_atom, run_bare_value_invariants, run_clause, run_clause_batch,
-        run_package_behaviours, run_package_frame, run_package_sampled, run_package_snapshots,
-        run_package_state_clause, run_package_temporal, run_package_trace_subject,
-        run_package_valuation, run_program_batch, run_temporal_behaviours, run_temporal_valuation,
-        run_trace_subject_clause, run_value_invariants, settle_correction, settle_run_correction,
-        temporal_batch_exit_code, temporal_batch_outcome, AdmittedLate, AdmittedPosition,
-        AdmittedValue, Advance, AuthenticatedTemporalSelection, AuthenticationFailure,
-        CarriedClauseLimits, ClauseDisposition, ClauseMark,
-        ClauseRefusal, ClauseRun, ClauseRunBatchOutcome, ClauseRunBatchRefusal, ClauseRunRefusal,
-        ClauseRunUsage, ClauseTraceKind, ConsequentContext, ConsequentContextKind,
-        ConsequentContextRef, ConsequentEventRefusal, ConsequentObservationLimits,
-        ConsequentSourceEvent, ConsequentSourceEvents, ConsequentState, CorrectionRecord,
-        FiniteWindowPremises, FiniteWindowReport, FiniteWindowReportView, FiniteWindowSupport,
-        LateEntry, PackageAuthentication, PackageBehaviours, PackageFrameRun,
-        PackageSampledRequest,
-        PackageSelectionNotRead, PackageSnapshotRequest, PackageStateClauseRequest,
-        PackageTraceSubjectRequest, PackagesStage, ProgramBatchCallOutcome,
-        ProgramBatchItemResult, ProgramBatchOutcome, ProgramBatchRefusal, ProgramBatchSelection,
-        ProgramCompilationRequest, RenderedClauseAtom, RunBinding, SharedFiniteWindowReport,
-        TemporalAuthentication, TemporalBounds, TemporalValuation, TraceRefusal,
-        TraceSubjectClauseRequest, ValueInvariantsBatchFailure, ValueInvariantsBatchOutcome,
-        ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
+        assertion_json, assertion_of, authenticate_emission, authenticate_package_trace,
+        disposition_report, incomplete_json, incomplete_of, name_clause_atom,
+        package_function_claim_refusal, package_function_claim_report,
+        package_function_claim_snapshot_refusal, pending_report, profile_reads, render_clause_atom,
+        run_bare_value_invariants, run_clause, run_clause_batch, run_package_behaviours,
+        run_package_frame, run_package_sampled, run_package_snapshots, run_package_state_clause,
+        run_package_temporal, run_package_trace_subject, run_package_valuation, run_program_batch,
+        run_temporal_behaviours, run_temporal_valuation, run_trace_subject_clause,
+        run_value_invariants, settle_correction, settle_run_correction, temporal_batch_exit_code,
+        temporal_batch_outcome, AdmittedLate, AdmittedPosition, AdmittedValue, Advance,
+        AuthenticatedTemporalSelection, AuthenticationFailure, CarriedClauseLimits,
+        ClauseDisposition, ClauseMark, ClauseRefusal, ClauseRun, ClauseRunBatchOutcome,
+        ClauseRunBatchRefusal, ClauseRunRefusal, ClauseRunUsage, ClauseTraceKind,
+        ConsequentContext, ConsequentContextKind, ConsequentContextRef, ConsequentEventRefusal,
+        ConsequentObservationLimits, ConsequentSourceEvent, ConsequentSourceEvents,
+        ConsequentState, CorrectionRecord, FiniteWindowPremises, FiniteWindowReport,
+        FiniteWindowReportView, FiniteWindowSupport, LateEntry, PackageAuthentication,
+        PackageBehaviours, PackageFrameRun, PackageSampledRequest, PackageSelectionNotRead,
+        PackageSnapshotRequest, PackageStateClauseRequest, PackageTraceSubjectRequest,
+        PackagesStage, ProgramBatchCallOutcome, ProgramBatchItemResult, ProgramBatchOutcome,
+        ProgramBatchRefusal, ProgramBatchSelection, ProgramCompilationRequest, RenderedClauseAtom,
+        RunBinding, SharedFiniteWindowReport, TemporalAuthentication, TemporalBounds,
+        TemporalValuation, TraceRefusal, TraceSubjectClauseRequest, ValueInvariantsBatchFailure,
+        ValueInvariantsBatchOutcome, ValueInvariantsBatchRequest, CLAUSE_STATE_FORMAT,
     };
     pub(crate) use fsl_replay_clause::spine::clause;
     pub(crate) use fsl_replay_engine::spine::protocol_premises;
@@ -766,19 +764,21 @@ pub mod spine {
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_engine::spine::{check_fences, check_native_fences};
     #[cfg(feature = "test-support")]
+    #[doc(hidden)]
+    pub use fsl_replay_spine::spine::lifecycle::UNIT_FINISHES as POSITION_UNIT_FINISHES;
+    #[cfg(feature = "test-support")]
     pub use fsl_replay_spine::spine::package_with_temporal_selections_and_probe;
     pub use fsl_replay_spine::spine::{
         admit_canonical_value_form, admit_parsed_unit_list, canonical_function_arguments,
-        classify_clause_run, classify_compile, classify_refusal,
-        core_vocabulary, default_accounting, effective_form, extension_forms,
-        from_source_diagnostic, invalid_snapshot_relationship_identity, item_run_disposition_value,
-        item_run_result_value, node_key_form, parse,
-        parse_selecting_extensions, parse_selecting_extensions_context, parse_with_context,
-        parse_with_extensions, parse_with_extensions_context, preflight_unit_list, query_proof,
-        read_canonical_clause_run_request, read_clause_run_request,
-        read_cover, read_evidence_ledger, read_labelled, read_lower_boundary,
-        read_native_run_result, read_native_run_result_bounded, read_outcome_diagnostics,
-        read_progress_assertion, read_route_result, read_sample_text,
+        classify_clause_run, classify_compile, classify_refusal, core_vocabulary,
+        default_accounting, effective_form, extension_forms, from_source_diagnostic,
+        invalid_snapshot_relationship_identity, item_run_disposition_value, item_run_result_value,
+        node_key_form, parse, parse_selecting_extensions, parse_selecting_extensions_context,
+        parse_with_context, parse_with_extensions, parse_with_extensions_context,
+        preflight_unit_list, query_proof, read_canonical_clause_run_request,
+        read_clause_run_request, read_cover, read_evidence_ledger, read_labelled,
+        read_lower_boundary, read_native_run_result, read_native_run_result_bounded,
+        read_outcome_diagnostics, read_progress_assertion, read_route_result, read_sample_text,
         refusal_or_fault, relationship_call_outcome, relationship_package_selection, run_package,
         same_clause_run_disposition, sample_position, select, select_units,
         snapshot_relationship_member, temporal_disposition_json, tl_support_of,
@@ -791,14 +791,13 @@ pub mod spine {
         CallLocation, CallLocus, CallLocusRecord, CallOrigin, CallOutcome, CallRefusal,
         CallSnapshot, CallValue, CanonicalValueReadError, CheckRefusals, CheckSubject, CheckedUnit,
         CheckingLimits, Classification, ClauseArgument, ClauseArgumentValue, ClauseArgumentWire,
-        ClauseRef, ClauseRunRecord, ClauseRunRequest,
-        ClauseRunSelectionWire, ClauseRunSource, ClauseRunStage, ClauseSelectionParts,
-        ClauseSelectionPartsKind, ClauseSelectionWire, ClockSelectionCause,
-        ClockSelectionDeclaration, ClockSelectionRefusal, ClosureRead, CommandErrorRecord,
-        CompileRefusal, ComponentKind, CorrectionRefusal, CounterexampleRead, CoverWire,
-        DeclarationProfileComponent, DependencyComponent, DependencyInput, DependencyInputRefusal,
-        DependencyLimits, DependencyReferenceComponent, DimensionRead, DocumentObject,
-        DomainPackages, EffectiveIdRead, EmitRefusal, EmittedUnit, EvaluationUsage,
+        ClauseRef, ClauseRunRecord, ClauseRunRequest, ClauseRunSelectionWire, ClauseRunSource,
+        ClauseRunStage, ClauseSelectionParts, ClauseSelectionPartsKind, ClauseSelectionWire,
+        ClockSelectionCause, ClockSelectionDeclaration, ClockSelectionRefusal, ClosureRead,
+        CommandErrorRecord, CompileRefusal, ComponentKind, CorrectionRefusal, CounterexampleRead,
+        CoverWire, DeclarationProfileComponent, DependencyComponent, DependencyInput,
+        DependencyInputRefusal, DependencyLimits, DependencyReferenceComponent, DimensionRead,
+        DocumentObject, DomainPackages, EffectiveIdRead, EmitRefusal, EmittedUnit, EvaluationUsage,
         EvidenceLedgerFile, EvidenceLedgerReadError, EvidenceLimits, ExportLimits,
         ExtractionBinding, ExtractionBody, ExtractionMap, ExtractionOriginal, ExtractionOutcome,
         ExtractionPosition, ExtractionRecord, ExtractionRegion, ExtractionSegment,
@@ -816,15 +815,14 @@ pub mod spine {
         PackageCallResult, PackageEmissionLimits, PackageRun, PackageSourceAttributionFailure,
         PackageViews, ParseReport, ParseRequest, ParsedUnitSource, PendingObligation,
         ProfileCatalogInput, ProfileCheckFailure, ProfileClosureStatus, ProfileComponent,
-        ProfileUseAdmission, ProfileUseKind, ProfileUseResult,
-        ProgressLimitReached, ProgressLimits, ProgressLowerBoundary, ProgressRefusal,
-        ProgressValueRead, ProgressWire, ProtocolAnalysisKind,
-        ProtocolAnalysisRecord, ProtocolAnalysisSettlement, ProtocolCheckSite,
-        ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis, ProtocolProofCause,
-        ProtocolProofCorrespondence, ProtocolProofDisposition, ProtocolProofRequest,
-        ProtocolProofResult, ProtocolRecordError, ProtocolResult, ProtocolSettlementEntry,
-        ReachedLimit, RefinementClass, RefusalCause, RefusalLocus, RelationWire,
-        RelationshipSelection, RequestClocks, RoleComponent, RoleKind, RouteResult,
+        ProfileUseAdmission, ProfileUseKind, ProfileUseResult, ProgressLimitReached,
+        ProgressLimits, ProgressLowerBoundary, ProgressRefusal, ProgressValueRead, ProgressWire,
+        ProtocolAnalysisKind, ProtocolAnalysisRecord, ProtocolAnalysisSettlement,
+        ProtocolCheckSite, ProtocolIncompleteCause, ProtocolInconclusiveCause, ProtocolProofBasis,
+        ProtocolProofCause, ProtocolProofCorrespondence, ProtocolProofDisposition,
+        ProtocolProofRequest, ProtocolProofResult, ProtocolRecordError, ProtocolResult,
+        ProtocolSettlementEntry, ReachedLimit, RefinementClass, RefusalCause, RefusalLocus,
+        RelationWire, RelationshipSelection, RequestClocks, RoleComponent, RoleKind, RouteResult,
         RunClassification, RunPosition, RunRefusal, RunRelation, RunRequest, RunSpan,
         ScalarOccurrence, SemanticDiagnostic, SemanticSeverity, SourceComponent, SourceHolder,
         SourceLocus, SourceRef, SpineLimits, SpineStage, StampInterval, StateClauseExecutionPoints,
@@ -833,17 +831,13 @@ pub mod spine {
         TemporalPositionRefusal, TemporalRecord, TemporalRefusal, TemporalTraceParts,
         TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
         TimedObservation, TimestampedCover, TimestampedMissingValuation, TimestampedObservation,
-        TimestampedOrderKey, TimestampedParts, TlClosure, TlSupport, TlTarget,
-        TlUnmatched, TypeDeclaration, TypeReport, TypeRequirement,
-        UndefinedLocusRead, UnitBoundDefect, UnitCheckOptions, UnitListRefusal,
-        UnsupportedDiagnostic, ValueInvariantEvaluation, WireArgument, DEFAULT_LIVE_OCCURRENCES,
-        DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS, EMIT_OUTPUT_BYTES_DEFAULT,
-        EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT, SAMPLE_AUTHORITY,
+        TimestampedOrderKey, TimestampedParts, TlClosure, TlSupport, TlTarget, TlUnmatched,
+        TypeDeclaration, TypeReport, TypeRequirement, UndefinedLocusRead, UnitBoundDefect,
+        UnitCheckOptions, UnitListRefusal, UnsupportedDiagnostic, ValueInvariantEvaluation,
+        WireArgument, DEFAULT_LIVE_OCCURRENCES, DEFAULT_MODEL_MAX_CANDIDATES, DEFAULT_WORK_UNITS,
+        EMIT_OUTPUT_BYTES_DEFAULT, EVIDENCE_LEDGER_FORMAT, I2_NATIVE_JOIN_STORAGE_DEFAULT,
+        SAMPLE_AUTHORITY,
     };
-    pub use fsl_replay_spine::spine::{PositionCheckOptions, PreparedPositionInputs};
-    #[cfg(feature = "test-support")]
-    #[doc(hidden)]
-    pub use fsl_replay_spine::spine::lifecycle::UNIT_FINISHES as POSITION_UNIT_FINISHES;
     pub(crate) use fsl_replay_spine::spine::{call_requirements, compile};
     #[cfg(feature = "filament-extraction")]
     pub use fsl_replay_spine::spine::{
@@ -855,6 +849,7 @@ pub mod spine {
         FenceArtifact, FenceArtifactMetadata, FenceCheckRequest, FenceDiagnostic, FenceReport,
         FenceResult, FilamentFenceCheckCause,
     };
+    pub use fsl_replay_spine::spine::{PositionCheckOptions, PreparedPositionInputs};
     pub use protocol_premises::protocol_premises_from_view;
     pub use protocol_structure::{arena_names, replay_protocol_analysis, ProtocolReplayRefusal};
     #[cfg(test)]
@@ -1004,13 +999,12 @@ pub use certificate::task_product::wire::{
 };
 pub use certificate::task_product::{
     task_product_closed_finite_product, task_product_closed_no_release_product,
-    task_product_no_release_from_plan,
-    task_queue_bound_candidate_max_jobs, task_queue_bounds_from_evaluator_task_set,
-    TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling, TaskClosureEvidence, TaskClosureMethod,
-    TaskDiagonalConstraint, TaskDiagonalOperator, TaskJobPhase, TaskLiveJob,
-    TaskPendingBudgetChange, TaskProductCertificate, TaskProductShapeReason,
-    TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl, TaskSubtraction,
-    TaskTimeProgress, TaskTransitionTemplateWire,
+    task_product_no_release_from_plan, task_queue_bound_candidate_max_jobs,
+    task_queue_bounds_from_evaluator_task_set, TaskArrivalKind, TaskArrivalPhase, TaskClockCeiling,
+    TaskClosureEvidence, TaskClosureMethod, TaskDiagonalConstraint, TaskDiagonalOperator,
+    TaskJobPhase, TaskLiveJob, TaskPendingBudgetChange, TaskProductCertificate,
+    TaskProductShapeReason, TaskProductShapeRefusal, TaskQueueBound, TaskSchedulerControl,
+    TaskSubtraction, TaskTimeProgress, TaskTransitionTemplateWire,
 };
 pub use certificate::zone::{LuBounds, Zone, ZoneError};
 pub use certificate::zone_certificate::retention::ZoneCertificateScope;
@@ -1022,13 +1016,13 @@ pub use certificate::zone_certificate::{
     check_free_delay_zone_certificate, check_state_graph_certificate, check_zone_certificate,
     check_zone_certificate_accounted, read_stored_certificate, AcceptanceSet, CertEdge, CertNode,
     CertifiedItem, CheckedStateGraphCertificate, CheckerFault, ComponentReason, Components,
-    DivergenceWitness, DivergentTarget,
-    EdgeEffect, FairnessMember, ItemIdentity, NonZeno, ProductMark, QuotientEdge, QuotientIdentity,
-    QuotientInitial, QuotientStop, QuotientVertex, RefinementIdentity, RefinementPart, SilentMove,
-    StateGraphCertificateDecision, StateGraphCertificateForm, StateGraphPart, StoredCertNode,
-    StoredZone, StoredZoneCertificate, TaskProductQuotient, TaskReplayResourceRefusal,
-    TaskReplayResources, ZoneCertificate, ZoneCertificateRefusal, ZoneCertificateRequest,
-    ZoneCertificateVerdict, ZoneCertificateWire, ZoneObligation, UNDEFINED_POSITION_STATE,
+    DivergenceWitness, DivergentTarget, EdgeEffect, FairnessMember, ItemIdentity, NonZeno,
+    ProductMark, QuotientEdge, QuotientIdentity, QuotientInitial, QuotientStop, QuotientVertex,
+    RefinementIdentity, RefinementPart, SilentMove, StateGraphCertificateDecision,
+    StateGraphCertificateForm, StateGraphPart, StoredCertNode, StoredZone, StoredZoneCertificate,
+    TaskProductQuotient, TaskReplayResourceRefusal, TaskReplayResources, ZoneCertificate,
+    ZoneCertificateRefusal, ZoneCertificateRequest, ZoneCertificateVerdict, ZoneCertificateWire,
+    ZoneObligation, UNDEFINED_POSITION_STATE,
 };
 pub use certificate::{CertificateMember, CertificateRule};
 pub use fsl_foundation::ident::{PopulationName, PopulationRef};
@@ -1139,15 +1133,16 @@ pub use hybrid_replay::ProbeOutcome as HybridProbeOutcome;
 pub use hybrid_replay::{
     admit as admit_hybrid_trace, check_certificate as check_hybrid_certificate,
     check_certificate_for as check_hybrid_certificate_for, exact_replay, exact_replay_for,
-    polynomial_class_gap, read_certificate as read_hybrid_certificate, static_replay, static_replay_for,
-    Acceptance as HybridCertificateAcceptance, CertificateOutcome as HybridCertificateOutcome,
-    CertificateRefusal as HybridCertificateRefusal, Decisive as HybridDecisive, ExactGap,
-    ExactInterval, ExactReal, ExactReplay, ExpansionGap, Expect as HybridCertificateExpect,
-    ExpressionLocus, ExpressionSite, Fired as HybridFired, HybridBox, HybridCertificate,
-    HybridCertificateBody, HybridCertificateBox, HybridCertificateRule, HybridCertificateStep,
-    HybridCounterexample, HybridCounterexampleKind, HybridInput, HybridReplayMeter, HybridReplayRefusal,
-    HybridTrace, HybridWireRefusal, InitialHull as HybridInitialHull, Interval as HybridInterval,
-    JsonPointer, ModelReader as HybridModelReader, ProofCoverage as HybridProofCoverage,
+    polynomial_class_gap, read_certificate as read_hybrid_certificate, static_replay,
+    static_replay_for, Acceptance as HybridCertificateAcceptance,
+    CertificateOutcome as HybridCertificateOutcome, CertificateRefusal as HybridCertificateRefusal,
+    Decisive as HybridDecisive, ExactGap, ExactInterval, ExactReal, ExactReplay, ExpansionGap,
+    Expect as HybridCertificateExpect, ExpressionLocus, ExpressionSite, Fired as HybridFired,
+    HybridBox, HybridCertificate, HybridCertificateBody, HybridCertificateBox,
+    HybridCertificateRule, HybridCertificateStep, HybridCounterexample, HybridCounterexampleKind,
+    HybridInput, HybridReplayMeter, HybridReplayRefusal, HybridTrace, HybridWireRefusal,
+    InitialHull as HybridInitialHull, Interval as HybridInterval, JsonPointer,
+    ModelReader as HybridModelReader, ProofCoverage as HybridProofCoverage,
     ReadStop as HybridReadStop, Rejection as HybridCertificateRejection, Root, TermLocus,
     TraceBefore, TraceFault, TraceJump, TraceRefusal, TraceState, Tri as HybridTri, UndefinedCause,
     UndefinedInstant, UndefinedPackage,
@@ -1256,12 +1251,12 @@ pub use model_check::replay::{
     replay_checked_source_model_trace, replay_model_subject_from_package,
     replay_model_trace_from_package, replay_model_wire, replay_protocol_model_subject_from_package,
     replay_protocol_trace_from_model_subject_package, replay_protocol_trace_from_package,
-    replay_protocol_wire, replay_task_product_counterexample,
-    BehaviourValuationEnd, BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar,
-    HandoffSupply, ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence,
-    ModelTraceObservation, ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun,
-    ModelTraceSettlement, ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd,
-    ProtocolTraceRun, ProtocolTraceSubject, ReplayControls, ReplayRequestInput, StrongFairnessHint,
+    replay_protocol_wire, replay_task_product_counterexample, BehaviourValuationEnd,
+    BehaviourValuations, CheckedItemSource, ClosureRule, DelayBar, HandoffSupply,
+    ModelSubjectReplayEvidence, ModelTraceEnd, ModelTraceEvidence, ModelTraceObservation,
+    ModelTraceRefusal, ModelTraceReplayResult, ModelTraceRun, ModelTraceSettlement,
+    ModelTraceValue, NativeProtocolPrefixView, ProtocolTraceEnd, ProtocolTraceRun,
+    ProtocolTraceSubject, ReplayControls, ReplayRequestInput, StrongFairnessHint,
 };
 pub use model_check::settle::{
     cancelled_model_terminal, model_terminal, model_terminal_with_owner,
@@ -1292,8 +1287,8 @@ pub use model_check::step_safety::{
     StepCertificationError, StepRecordVerdict, StepRecordsSettlement, StepSafety,
 };
 pub use model_check::step_settle::{
-    BackendCertificate, OtherBackendResult, StepBackendOutcome,
-    StepSimulationSettlement, STEP_INDUCTION_DEPTH,
+    BackendCertificate, OtherBackendResult, StepBackendOutcome, StepSimulationSettlement,
+    STEP_INDUCTION_DEPTH,
 };
 pub use model_check::subject_identity::SubjectIdentity;
 pub use model_check::trace_engine::{
@@ -1335,19 +1330,18 @@ pub use fsl_replay_base::refinement::read::vocabulary::{
 };
 pub use proof_result::refinement_values::RefinementTraceSettlement;
 pub use refinement::{
-    AbstractClass, AbstractInitial, AssumptionIdentity, AssumptionOrigin,
-    AssumptionSelectedMember, AssumptionSide, AssumptionTarget, CandidateFairHop,
-    CandidateFairState, CandidateFairStep, CandidateLivenessError, CandidateStep, ConcreteStep,
-    EvalFailure, HiddenSlot, HistoryValues, LivenessHalf, MappedState, MappingFailure,
-    MappingUndetermined, OpenArgumentRows, PackageRefinement, PackageRefinementRefusal,
-    PairedAssumptionPath, PairedAssumptionStep, ProtocolAssumptionFairness,
-    ProtocolAssumptionReason, ProtocolAssumptionWitness, ProtocolBindingData, ProtocolCandidate,
-    ProtocolClassKey, ProtocolPathNode, ProtocolPathRef, ProtocolRelationError,
-    ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps, ProtocolSystemsRefusal,
-    ProtocolTrace, RefinementOutcome, RefinementPosition, RefinementReplayRequest,
-    RefinementSystems, RequiredTemporalFairness, SafetyOutcome, SafetyUndecided, SourceRefinement,
-    StateIndex, StepResult, StepVerdict, StepViewRefusal, SubjectRefusal, Taken, Undetermined,
-    UnsteppedConstruct,
+    AbstractClass, AbstractInitial, AssumptionIdentity, AssumptionOrigin, AssumptionSelectedMember,
+    AssumptionSide, AssumptionTarget, CandidateFairHop, CandidateFairState, CandidateFairStep,
+    CandidateLivenessError, CandidateStep, ConcreteStep, EvalFailure, HiddenSlot, HistoryValues,
+    LivenessHalf, MappedState, MappingFailure, MappingUndetermined, OpenArgumentRows,
+    PackageRefinement, PackageRefinementRefusal, PairedAssumptionPath, PairedAssumptionStep,
+    ProtocolAssumptionFairness, ProtocolAssumptionReason, ProtocolAssumptionWitness,
+    ProtocolBindingData, ProtocolCandidate, ProtocolClassKey, ProtocolPathNode, ProtocolPathRef,
+    ProtocolRelationError, ProtocolStateRelation, ProtocolStep, ProtocolStepView, ProtocolSteps,
+    ProtocolSystemsRefusal, ProtocolTrace, RefinementOutcome, RefinementPosition,
+    RefinementReplayRequest, RefinementSystems, RequiredTemporalFairness, SafetyOutcome,
+    SafetyUndecided, SourceRefinement, StateIndex, StepResult, StepVerdict, StepViewRefusal,
+    SubjectRefusal, Taken, Undetermined, UnsteppedConstruct,
 };
 // The equality operator a composite parity claim names (FR-358).
 pub use filament_semantic_value::declaration::EqualityOperator;
@@ -1565,7 +1559,7 @@ pub use spine::{
     Call, CallArgument, CallIncomplete, CallLocus, CallOutcome, CallRefusal, CallValue,
     ClauseRunStage, CompileRefusal, NestedRefusal, RunRefusal, RunRequest, SpineLimits,
 };
-// FR-535: the bounded `native-run-result/2` consumer boundary, so CG reads and
+// FR-535: the bounded `native-run-result/3` consumer boundary, so CG reads and
 // writes the exact result bytes without naming `spine` (ADR-011 FB-05).
 pub use spine::{
     read_native_run_result_bounded, same_clause_run_disposition, temporal_disposition_json,
@@ -1608,7 +1602,6 @@ pub use object_environment::{
 pub use object_reference_witness::{object_reference_witness, ObjectReferenceError};
 pub use request::decoder::{
     decode as decode_replay_request, decode_package_route as decode_replay_request_package_route,
-    decode_with_accounting_policy as decode_replay_request_with_policy,
     to_wire as replay_request_to_wire, ReplayRequestWire,
 };
 pub use request::{
@@ -1617,7 +1610,7 @@ pub use request::{
     ReplayRequestRefusal, StateEnvironment,
 };
 
-pub use result::accounting_v2::AccountingStopV2;
+pub use fsl_replay_base::result::accounting_v2::AccountingStopV2;
 pub use result::{
     incomplete_fields_json, projected_fields_json, read_bounded, runtime_value_path_json,
     CauseCodecError, DecidingElement, DisagreementCause, EvaluatedValue, FailureEvidence,

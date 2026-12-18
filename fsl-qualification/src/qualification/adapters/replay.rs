@@ -7,7 +7,7 @@ use std::path::{Component, Path};
 
 use fsl_foundation::unique_json::{self, Deep};
 use fsl_foundation::{SettingLimits, SettingName};
-use fsl_replay::settle::replay_result_function_json;
+use fsl_replay::settle::ReplayReport;
 use fsl_replay::{OutcomeDiagnostic, OutcomeLocus, ReplayRefusal};
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -104,8 +104,8 @@ pub(super) fn execute(
     let mut outcome_document = None;
     let actual = match &result {
         Ok(result) => {
-            let row = match replay_result_function_json(result, Some(&mut output_owner)) {
-                Ok(row) => row,
+            let report = match ReplayReport::from_result(result, Some(&mut output_owner)) {
+                Ok(report) => report,
                 Err(error) => {
                     return from_document(
                         fsl_replay::OutcomeDocument::from_replay_output_failure(0, &error),
@@ -113,21 +113,14 @@ pub(super) fn execute(
                     );
                 }
             };
-            let row =
-                unique_json::read(row.as_bytes()).map_err(|error| Failure::decode("", error))?;
-            outcome_document = Some(fsl_replay::OutcomeDocument::from_replay_with_row(
-                result,
-                row.into_inner(),
-            ));
-            let row = match replay_result_function_json(result, Some(&mut output_owner)) {
-                Ok(row) => row,
-                Err(error) => {
-                    return from_document(
-                        fsl_replay::OutcomeDocument::from_replay_output_failure(0, &error),
-                        None,
-                    );
-                }
-            };
+            let report_json = report
+                .to_json()
+                .map_err(|error| Failure::decode("", error.to_string()))?;
+            let report_value = unique_json::read(report_json.as_bytes())
+                .map_err(|error| Failure::decode("", error))?
+                .into_inner();
+            let row = report_value["results"][0].to_string();
+            outcome_document = Some(fsl_replay::OutcomeDocument::from_replay_report(report));
             Some(replay_value(&row)?)
         }
         Err(refusal @ (ReplayRefusal::Package(_) | ReplayRefusal::PackageWithIdentity { .. })) => {

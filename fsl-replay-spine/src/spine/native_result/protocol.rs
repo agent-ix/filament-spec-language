@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! ADR-036 PA-24, FSpec FR-352 "Protocol-analysis result": the
-//! `native-run-result/2` record of one local-projection or realizability
+//! `native-run-result/3` record of one local-projection or realizability
 //! result, its writer and its strict reader.
 //!
 //! The record carries the result's key, its FR-360 label with the FR-241,
@@ -23,8 +23,8 @@ use super::{
 use crate::proof_result::protocol_key::ProtocolAnalysisKey;
 use crate::proof_result::verdict_label::{Execution, ResultLabel, Truth};
 use crate::proof_result::SettlementBasis;
-use crate::result::{CauseCodecError, SeparatingWitnessRecord};
 use crate::result::wire::witness_record::ProtocolWitnessWire;
+use crate::result::{CauseCodecError, SeparatingWitnessRecord};
 
 /// The kind of `key`'s analysis.
 fn kind_of(key: &ProtocolAnalysisKey) -> ProtocolAnalysisKind {
@@ -165,7 +165,7 @@ impl ProtocolAnalysisRecord {
         }
     }
 
-    /// This record as RFC 8785 `native-run-result/2` bytes.
+    /// This record as RFC 8785 `native-run-result/3` bytes.
     ///
     /// # Errors
     ///
@@ -174,6 +174,7 @@ impl ProtocolAnalysisRecord {
     pub fn to_bytes(&self) -> Result<Vec<u8>, ProtocolRecordError> {
         let document = DocumentWire {
             format: RunResultFormat::new(),
+            accounting_policy: super::label::AccountingIdentity::new(),
             analysis: AnalysisWire {
                 kind: self.kind(),
                 key: RawValue::from_string(self.key.to_json()?)?,
@@ -302,6 +303,7 @@ fn max_depth(key: &ProtocolAnalysisKey) -> u64 {
 #[serde(deny_unknown_fields)]
 struct DocumentWire {
     format: RunResultFormat,
+    accounting_policy: super::label::AccountingIdentity,
     analysis: AnalysisWire,
     basis: SettlementBasis,
     #[serde(

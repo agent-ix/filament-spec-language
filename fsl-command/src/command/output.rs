@@ -809,20 +809,9 @@ pub(super) fn error(error: &RunError, artifact: bool) -> Result<Value, serde_jso
         }
         (_, details) => details,
     };
-    use fsl_foundation::budget::AccountingPolicy;
-    let policy = match &error.cause {
-        RunCause::AccountingRequest { policy, .. } => *policy,
-        RunCause::Replay(failure) => Some(failure.outcome.accounting_policy()),
-        _ => None,
-    };
-    let successor = policy == Some(AccountingPolicy::V2);
     let mut failure = types::Failure {
-        format: if successor {
-            types::Format::RunResultV3
-        } else {
-            types::Format::RunResult
-        },
-        accounting_policy: successor.then(|| AccountingPolicy::V2.identity()),
+        format: types::Format::RunResult,
+        accounting_policy: Some("filament.value.accounting/v2"),
         stage,
         code: plan::original_code(&error.cause).unwrap_or_else(|| error.cause.code().as_str()),
         cause: match &error.cause {
@@ -2804,7 +2793,7 @@ mod tests {
             "obligations":[{"obligation":{"kind":"compensation","node":"P::Effect"},
                 "verdict":"violated","cause":"missing","basis":"observed","witness":[],"attempt_outcomes":[],"bad~/member":true}]
         });
-        let bytes=serde_json::to_vec(&serde_json::json!({"format":"filament-outcome/1","operation":"analyze","items":[entry]})).unwrap();
+        let bytes=serde_json::to_vec(&serde_json::json!({"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","operation":"analyze","items":[entry]})).unwrap();
         let refusal = fsl_replay::read_outcome_document(&bytes)
             .expect_err("actual strict recording byte reader must refuse the unknown member");
         let fsl_replay::OutcomeReadError::Recording {
@@ -2998,7 +2987,7 @@ mod recording_origin_tests {
     fn native_result_origin_is_private_and_never_serializes_or_accepts_a_foreign_session() {
         let original = Rc::new(());
         let foreign = Rc::new(());
-        let value = serde_json::json!({"format":"filament-outcome/1","items":[]});
+        let value = serde_json::json!({"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","items":[]});
         let result = NativeResult::analyze_document_bound(
             Rc::new(super::OriginalAnalyzeDocument(value.clone())),
             original.clone(),

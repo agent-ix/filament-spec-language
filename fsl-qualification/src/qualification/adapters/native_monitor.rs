@@ -188,7 +188,7 @@ pub(super) fn execute(
     if document.get("format").and_then(Value::as_str) != Some(WireFormat::MonitorRequest.as_str()) {
         return Err(Failure::decode(
             "/format",
-            "expected native-monitor/1 request",
+            "expected native-monitor/2 request",
         ));
     }
     let references = listed_references(&document);
@@ -458,7 +458,7 @@ temporal FalseBounded using t over (s: Sample) clock "steps" on origin {
 "#;
 
     fn fixture(records: &[u8], records_path: &str) -> (Vec<InputFile>, Vec<Vec<u8>>) {
-        let request = json!({"format":"native-monitor/1","request":{
+        let request = json!({"format":"native-monitor/2","accounting_policy":"filament.value.accounting/v2","request":{
             "program":{"source":{"file":"source.native","authority":"test","identity":"trace","document":"Trace","formal_revision":1}},
             "models":[],"clauses":[{"name":"TrueAtEnd"},{"name":"FalseBounded"}],
             "clocks":{"steps":{"kind":"event_position","sequence_authority":"steps"}},
@@ -502,7 +502,7 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin {
 "#;
         let records =
             b"{\"observation\":\"s0\"}\n{\"observation\":\"s1\"}\n{\"observation\":\"s2\"}\n";
-        let request = json!({"format":"native-monitor/1","request":{
+        let request = json!({"format":"native-monitor/2","accounting_policy":"filament.value.accounting/v2","request":{
             "program":{"source":{"file":"source.native","authority":"test","identity":"counter-monitor","document":"CounterMonitor","formal_revision":1}},
             "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter-model.json","authority":"test","identity":"counter-model","document":"CounterModel","formal_revision":1}}],
             "clauses":[{"name":"Reach","over":{"reference":{"population":"ix://test/counter/counters","key":"c1"}}}],

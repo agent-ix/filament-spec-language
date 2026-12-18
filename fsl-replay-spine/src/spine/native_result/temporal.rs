@@ -4,41 +4,41 @@
 //! writer and its strict reader.
 
 use crate::spine::temporal_verdict::SharedWindowEvaluationExt as _;
-use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
 use fsl_replay_base::result::wire::fairness::FairnessReadExt as _;
+use fsl_replay_base::result::wire::temporal::CallLocationExt as _;
 use std::collections::BTreeMap;
 
-use serde::Deserialize;
-use serde_json::Value;
 #[cfg(test)]
 use crate::result::CauseCodecError;
 #[cfg(test)]
 use fsl_eval::temporal::TemporalOutcome;
+use serde::Deserialize;
+use serde_json::Value;
 
 use super::wire::{present, Category, Disposition, Outcome, Stage};
-use crate::result::wire::temporal::{
-    CallLocation, CounterexampleKindRead, CounterexampleWire, DocumentRefWire, EnvelopeTag,
-    FormulaTag, IntervalWire, ObservedCounterexampleWire, ProgressValueWire, StepWire,
-    UndefinedEnvelope, UndefinedPoint,
-};
-pub(crate) use crate::result::wire::temporal::{
-    MAX_WINDOW_VALUES, ReasonWire, TemporalWire, retained_family_wire, semantic_incomplete_fields,
-};
-pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
-#[cfg(test)]
-use crate::result::wire::temporal::replay_outcome_wire;
 use super::{NativeRunReadError, NativeRunResultError};
 use crate::limits::AccountingLimits;
 use crate::model_check::counterexample::{
     CounterexampleKind, ObservedTemporalCounterexample, ObservedTemporalKind, UndefinedLocus,
 };
-use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
+use crate::result::terminal_data::ModelCheckLimit;
 use crate::result::wire::fairness::nullable;
 pub(crate) use crate::result::wire::fairness::{fairness_wire, DeclarationKeyWire};
 pub use crate::result::wire::fairness::{
     EffectiveIdRead, FairnessGranularityRead, FairnessKindRead, FairnessOperationRead, FairnessRead,
 };
+#[cfg(test)]
+use crate::result::wire::temporal::replay_outcome_wire;
+pub(crate) use crate::result::wire::temporal::{
+    retained_family_wire, semantic_incomplete_fields, ReasonWire, TemporalWire, MAX_WINDOW_VALUES,
+};
+use crate::result::wire::temporal::{
+    CallLocation, CounterexampleKindRead, CounterexampleWire, DocumentRefWire, EnvelopeTag,
+    FormulaTag, IntervalWire, ObservedCounterexampleWire, ProgressValueWire, StepWire,
+    UndefinedEnvelope, UndefinedPoint,
+};
+pub use crate::result::wire::temporal::{GuardRead, UndefinedLocusRead};
 use crate::spine::{
     ProgressLimitReached, ProgressRefusal, TemporalIndeterminateReason, TemporalPositionRefusal,
     TemporalTraceRefusal, TemporalUndefinedCause, TemporalVerdict, TemporalWindowRefusal,
@@ -528,10 +528,7 @@ pub fn verdict_wire(
             else {
                 return Err(NativeRunResultError::Counterexample);
             };
-            (
-                retained_family_wire(cause, output_owner)?,
-                None,
-            )
+            (retained_family_wire(cause, output_owner)?, None)
         }
         TemporalVerdict::SharedWindowUndefined(evaluation) => {
             let fsl_eval::temporal::WindowVerdict::Undefined(undefined) =

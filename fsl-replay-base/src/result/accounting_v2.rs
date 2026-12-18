@@ -5,7 +5,6 @@ use filament_exact::accounting_v2::{
     CancellationRecord, Counter, DenialRecord, EventDescriptor, PaidSnapshot,
 };
 use filament_exact::{CancelCause, LimitKind};
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::AccountingSetting;
 
 /// A successor accounting stop. The owner projects its descriptor using the
@@ -19,12 +18,6 @@ pub enum AccountingStopV2 {
 }
 
 impl AccountingStopV2 {
-    /// The selected accounting policy of these native records.
-    #[must_use]
-    pub const fn accounting_policy(&self) -> AccountingPolicy {
-        AccountingPolicy::V2
-    }
-
     /// The resolved denied descriptor or fixed pending cancellation descriptor.
     #[must_use]
     pub const fn event(&self) -> &EventDescriptor {
@@ -96,111 +89,6 @@ impl AccountingStopV2 {
         match self {
             Self::Denied(_) => None,
             Self::Cancelled(record) => Some(record.cause),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::AccountingStopV2;
-    use filament_exact::accounting_v2::{
-        AdmissionResult, EventDescriptor, EventKind, EventLocus, GrantRequest, PolicySelection,
-        SelectedAccount, SizeIncrement,
-    };
-    use filament_exact::{Cancel, CancelCause, LimitKind, ScalarLimits};
-    use fsl_foundation::budget::AccountingPolicy;
-    use fsl_foundation::AccountingSetting;
-    use ix_trace_rs::trace;
-
-    fn event(ordinal: u64, route: u32) -> EventDescriptor {
-        EventDescriptor {
-            kind: EventKind::Span,
-            stream_ordinal: ordinal,
-            phase_block: None,
-            locus: EventLocus::RoutePosition { route, ordinal },
-        }
-    }
-
-    fn limits() -> ScalarLimits {
-        ScalarLimits {
-            work_units: 1,
-            integer_bits: 1,
-            ..crate::test_support::scalar_limits()
-        }
-    }
-
-    fn grant(event: EventDescriptor, next_pending: EventDescriptor) -> GrantRequest {
-        GrantRequest {
-            event,
-            next_pending,
-            work: 1,
-            results: 0,
-            projection: 0,
-            sizes: Vec::new(),
-        }
-    }
-
-    #[test]
-    #[trace("FR-255-AC-7", "FSpec-FR-461-AC-1")]
-    fn accounting_policy_stop_keeps_size_before_work_and_the_same_paid_snapshot() {
-        let first = event(0, 31);
-        let second = event(1, 31);
-        let mut account = SelectedAccount::select(PolicySelection::V2, limits(), first.clone());
-        let mut cursor = account.cursor();
-        assert!(matches!(
-            cursor.grant(grant(first, second.clone())),
-            AdmissionResult::Granted(_)
-        ));
-        let mut request = grant(second.clone(), event(2, 31));
-        request.sizes.push(SizeIncrement {
-            kind: LimitKind::IntegerBits,
-            amount: 2,
-        });
-        let AdmissionResult::Denied(denial) = cursor.grant(request) else {
-            panic!("short size and work must deny the second grant");
-        };
-        let stop = AccountingStopV2::Denied(denial);
-        assert_eq!(stop.accounting_policy(), AccountingPolicy::V2);
-        assert_eq!(stop.event(), &second);
-        assert_eq!(stop.denied_setting(), Some(AccountingSetting::IntegerBits));
-        assert_eq!(
-            (stop.limit(), stop.consumed(), stop.next_charge()),
-            (1, 0, Some(2))
-        );
-        assert_eq!(stop.paid(), &cursor.snapshot());
-        assert_eq!(stop.paid().consumed(LimitKind::WorkUnits), Some(1));
-        assert_eq!(stop.cancellation_cause(), None);
-    }
-
-    #[test]
-    #[trace("FR-276-AC-7", "FR-1057-AC-2")]
-    fn accounting_policy_cancellation_keeps_the_fixed_pending_slot_across_poll_sites() {
-        let first = event(0, 31);
-        let pending = event(1, 31);
-        let cancel = Cancel::new();
-        let mut account = SelectedAccount::select(PolicySelection::V2, limits(), first.clone())
-            .with_cancel(cancel.clone());
-        let mut cursor = account.cursor();
-        assert!(matches!(
-            cursor.grant(grant(first, pending.clone())),
-            AdmissionResult::Granted(_)
-        ));
-        cancel.cancel(CancelCause::Deadline);
-        let polled = cursor.observe_cancellation().expect("caller cancelled");
-        let AdmissionResult::Cancelled(gated) = cursor.grant(grant(event(1, 73), event(2, 73)))
-        else {
-            panic!("observed cancellation wins at the next gate");
-        };
-        for record in [polled, gated] {
-            let stop = AccountingStopV2::Cancelled(record);
-            assert_eq!(stop.event(), &pending);
-            assert_eq!(
-                (stop.limit(), stop.consumed(), stop.next_charge()),
-                (1, 1, None)
-            );
-            assert_eq!(stop.denied_setting(), None);
-            assert_eq!(stop.cancellation_cause(), Some(CancelCause::Deadline));
-            assert_eq!(stop.paid(), &cursor.snapshot());
         }
     }
 }

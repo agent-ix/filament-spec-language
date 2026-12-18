@@ -288,7 +288,7 @@ fn protocol_refinement_source_and_real_package_match_independent_oracles() {
         let compile_path = directory.path().join("compile-package.json");
         std::fs::write(
             &compile_path,
-            serde_json::to_vec(&json!({"format":"native-compile/1","request":compile})).unwrap(),
+            serde_json::to_vec(&json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":compile})).unwrap(),
         )
         .unwrap();
         command::compile(&fsl_command::command::CompileRequest::new(&compile_path))

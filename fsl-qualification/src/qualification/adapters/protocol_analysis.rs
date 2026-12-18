@@ -28,7 +28,7 @@ pub(super) fn execute(
     cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(inputs, WireFormat::AnalyzeRequest)?
-        .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
+        .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/2 request"))?;
     let document = fsl_foundation::unique_json::read(bytes)
         .map_err(|message| Failure::decode("/input/files", message))?;
     let items = super::array(&document["request"]["items"], "/request/items")?;

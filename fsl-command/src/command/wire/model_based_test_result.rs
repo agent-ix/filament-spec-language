@@ -829,7 +829,7 @@ impl ModelBasedTestResultRecord {
 }
 
 /// Read the result of a direct model-based test run: its own document, or the
-/// `native-run-result/2` command error of a refused request.
+/// `native-run-result/3` command error of a refused request.
 ///
 /// # Errors
 ///

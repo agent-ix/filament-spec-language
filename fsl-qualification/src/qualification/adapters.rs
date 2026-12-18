@@ -289,7 +289,7 @@ impl<'a> Inputs<'a> {
             if request.is_some() {
                 return Err(Failure::decode(
                     "/input/files",
-                    "more than one native-compile/1 request input",
+                    "more than one native-compile/2 request input",
                 ));
             }
             request = Some((*file, bytes.as_slice()));
@@ -713,7 +713,7 @@ fn execute(
             .ok_or_else(|| {
                 Failure::decode(
                     "/input/files",
-                    "analyze requires one native-analyze/1 request",
+                    "analyze requires one native-analyze/2 request",
                 )
             })?;
             native_analyze::execute(inputs, file, bytes, overrides, analysis, cancel)
@@ -1305,7 +1305,7 @@ mod native_compile_request_tests {
         .expect("write source fixture");
         fs::write(
             inputs_directory.join("src-016-refusal-compile.json"),
-            br#"{"format":"native-compile/1","request":{"extensions":[{"authority":"agent-ix","capabilities":[],"depends_on":[],"file":"retention-definition-missing-member.json","identity":"ext.retention"}],"models":[],"program":{"source":{"authority":"agent-ix","document":"src-016-refusal","file":"src-016-refusal.native","formal_revision":1,"identity":"inputs/src-016-refusal.native"}}}}"#,
+            br#"{"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{"extensions":[{"authority":"agent-ix","capabilities":[],"depends_on":[],"file":"retention-definition-missing-member.json","identity":"ext.retention"}],"models":[],"program":{"source":{"authority":"agent-ix","document":"src-016-refusal","file":"src-016-refusal.native","formal_revision":1,"identity":"inputs/src-016-refusal.native"}}}}"#,
         )
         .expect("write native-compile request");
         fs::write(

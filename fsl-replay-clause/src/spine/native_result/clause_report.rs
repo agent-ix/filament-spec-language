@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The clause rank's side of the native writer: what `native-run-result/2`
+//! The clause rank's side of the native writer: what `native-run-result/3`
 //! and a monitor item read from a [`ClauseRunReport`].
-use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 use super::ClauseDispositionWire;
+use fsl_replay_spine::spine::temporal_verdict::SharedWindowEvaluationExt as _;
 
 use fsl_replay_base::outcome::locus::WireLocusExt as _;
 #[cfg(test)]
@@ -19,11 +19,11 @@ use super::{
     run_limits, temporal, ClauseItemSource, ExtractionRecord, ItemRecord, NativeClauseRun,
     NativeRunResultError,
 };
-use fsl_replay_base::result::wire::witness_record::RecordWire;
 use crate::spine::clause::{run_correction, ClauseDisposition, ClauseRunReport};
+use fsl_replay_base::result::wire::witness_record::RecordWire;
 use fsl_replay_spine::spine::{
-    ClauseRunSelection, TemporalIndeterminateReason as Reason,
-    TemporalUndefinedCause, TemporalVerdict,
+    ClauseRunSelection, TemporalIndeterminateReason as Reason, TemporalUndefinedCause,
+    TemporalVerdict,
 };
 
 impl ClauseItemSource for ClauseRunReport {
@@ -249,7 +249,9 @@ fn write_document(
     let ledger = report
         .ledger
         .as_ref()
-        .map(|ledger| fsl_replay_spine::spine::write_ledger(ledger).map_err(NativeRunResultError::Ledger))
+        .map(|ledger| {
+            fsl_replay_spine::spine::write_ledger(ledger).map_err(NativeRunResultError::Ledger)
+        })
         .transpose()?;
     let window = report.finite_window.as_ref();
     // FR-526: the result's place in its correction chain, settled from the
@@ -271,6 +273,7 @@ fn write_document(
     });
     let document = ClauseRunDocument {
         format: RunResultFormat::new(),
+        accounting_policy: fsl_replay_spine::spine::AccountingIdentity::new(),
         disposition: Disposition::of(
             &report.disposition,
             report.counterexample.as_ref(),

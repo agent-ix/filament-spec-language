@@ -28,7 +28,7 @@ pub use counterexample::{
 };
 pub use diagnostic::{OutcomeDiagnostic, RecordingDiagnostic, RecordingDocumentDiagnostics, native_allocation_details};
 pub(crate) use counterexample::binding_wire;
-pub use label::{undefined_reason, ItemLabel, ResultLimit, Stop, OUTCOME_SCHEMA_1};
+pub use label::{undefined_reason, ItemLabel, ResultLimit, Stop, OUTCOME_SCHEMA_2};
 pub use locus::OutcomeLocus;
 pub use crate::shared_wire::{StateGraphInstance, TaskTransitionWire, WireLocus};
 pub use recording::read_recording_result_entry;

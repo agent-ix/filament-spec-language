@@ -18,9 +18,9 @@ use fsl_replay::spine::{
     ClauseDisposition, ObservedValuation, PackageBehaviours, PackageSampledRequest,
     SuppliedObservation,
 };
-use fsl_replay_spine::spine::{read_clause_selection, ClauseRunSelection, TraceInput};
 use fsl_replay::BehaviourValuations;
 use fsl_replay_clause::spine::clause::ClauseRunReport;
+use fsl_replay_spine::spine::{read_clause_selection, ClauseRunSelection, TraceInput};
 use fsl_semantics::model::accounting::ModelNormalizationLimits;
 use fsl_semantics::model::intake::ModelPackageInput;
 use fsl_semantics::model::observation::DocumentProvision;

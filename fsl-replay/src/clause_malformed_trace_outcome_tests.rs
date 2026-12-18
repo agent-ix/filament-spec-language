@@ -4,11 +4,11 @@
 
 use crate::clause_temporal_outcome_tests::item_json;
 use crate::temporal_input_fixture::{finite, lasso, report, Unit};
-use ix_trace_rs::trace;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
 use fsl_replay_spine::spine::CompileRefusal;
 use fsl_semantics::check::Edge;
+use ix_trace_rs::trace;
 
 #[trace("FR-286-AC-9")]
 #[test]
@@ -38,7 +38,8 @@ fn timed_clause_over_snapshots_has_a_specific_item_message() {
         frame_field_values: None,
         disposition: ClauseDisposition::Compile(Box::new(refusal)),
         usage: fsl_replay_clause::spine::clause::ClauseRunUsage::default(),
-        consequent_source_events: fsl_replay_clause::spine::clause::ConsequentSourceEvents::Unavailable,
+        consequent_source_events:
+            fsl_replay_clause::spine::clause::ConsequentSourceEvents::Unavailable,
         finite_window: None,
         counterexample: None,
         decisive: None,

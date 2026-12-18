@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Terminal records written as outcome items.
 
-use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
-use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
-use fsl_replay_base::proof_result::measured_encoded_bytes;
-use fsl_replay_base::proof_result::tests::source;
-use fsl_replay_base::proof_result::*;
-use fsl_replay_settle::TerminalRecord;
-use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
-use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
 use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessConstraint;
 use fsl_eval::temporal::TemporalOutcome;
 use fsl_foundation::BackendId;
 use fsl_foundation::RequestIndex;
+use fsl_replay_base::bounds::{BoundExceeded, ReplayLimits};
+use fsl_replay_base::proof_result::measured_encoded_bytes;
+use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParityExt as _;
+use fsl_replay_base::proof_result::tests::source;
+use fsl_replay_base::proof_result::*;
+use fsl_replay_base::result::terminal_data::{IncompleteCause, RetainedClauseSemanticIncomplete};
+use fsl_replay_base::result::{DisagreementCause, ReplayResultVerdict};
+use fsl_replay_settle::TerminalRecord;
 use ix_trace_rs::trace;
 
 /// The temporal and terminal views keep one original semantic diagnostic.
@@ -148,7 +148,8 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
         work_units: 768, // cumulative over the three encodings below
         output_bytes: 65_536,
     });
-    let wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
+    let wire =
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&terminal, &mut owner).unwrap();
     assert_eq!(
         wire,
         crate::outcome::OutcomeItem::wire_from_terminal_using(&owned, &mut owner).unwrap(),
@@ -190,12 +191,16 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
         original_pointer,
     ));
     let index = terminal.request_index();
-    let backend = terminal.backend().expect("the original temporal record names its backend").clone();
+    let backend = terminal
+        .backend()
+        .expect("the original temporal record names its backend")
+        .clone();
     let value = match terminal.into_value() {
         TerminalValue::Incomplete(cause) => TerminalValue::IncompleteShared(Arc::new(cause)),
         _ => unreachable!(),
     };
-    let outer = fsl_replay_base::proof_result::TerminalRecord::decoded_observation(index, backend, value);
+    let outer =
+        fsl_replay_base::proof_result::TerminalRecord::decoded_observation(index, backend, value);
     assert_eq!(lifetime.strong_count(), 1);
     assert_eq!(
         wire,
@@ -221,9 +226,9 @@ fn existing_shared_semantic_cause_moves_once_and_keeps_all_wire_fields() {
 #[test]
 #[ix_trace_rs::trace("FR-630-AC-14", "FR-069-AC-4", "FSpec-FR-331-AC-87")]
 fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
+    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use fsl_replay_base::proof_result::refinement_values::RefinementTraceSettlement;
     use fsl_replay_base::proof_result::refinement_values::RetainedRefinementReplayParity;
-    use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
     use std::sync::Arc;
 
     let parity = || DisagreementCause::Witness {
@@ -233,11 +238,13 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         derived: None,
         failure: fsl_replay_base::result::WitnessFailure::Separation {
             step: fsl_foundation::witness::SeparationStep::Body,
-            reason: fsl_replay_base::result::SeparationReason::Refused(fsl_replay_base::result::SeparationRefusal {
-                code: "invalid_runtime_input".to_owned(),
-                cause: "original-refinement-parity".repeat(64),
-                fields: std::collections::BTreeMap::new(),
-            }),
+            reason: fsl_replay_base::result::SeparationReason::Refused(
+                fsl_replay_base::result::SeparationRefusal {
+                    code: "invalid_runtime_input".to_owned(),
+                    cause: "original-refinement-parity".repeat(64),
+                    fields: std::collections::BTreeMap::new(),
+                },
+            ),
         },
     };
     // The fixture supplies an already shared native source. Admission of
@@ -256,12 +263,14 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         RequestIndex::new(0),
         BackendId::new("kani-backend-1"),
         TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(retained)),
-    ).expect("the retained parity cause is nonrefuting")]);
+    )
+    .expect("the retained parity cause is nonrefuting")]);
     let owned = source(vec![TerminalRecord::from_nonrefuting_value(
         RequestIndex::new(0),
         BackendId::new("kani-backend-1"),
         TerminalValue::Inconclusive(InconclusiveCause::ReplayParity(parity())),
-    ).expect("the owned parity cause is nonrefuting")]);
+    )
+    .expect("the owned parity cause is nonrefuting")]);
     let TerminalValue::Inconclusive(InconclusiveCause::RetainedRefinementReplayParity(handle)) =
         retained.items[0].value()
     else {
@@ -311,8 +320,9 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
     let retained_wire =
         crate::outcome::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut owner)
             .expect("the caller funds projection of the retained native cause");
-    let owned_wire = crate::outcome::OutcomeItem::wire_from_terminal_using(&owned.items[0], &mut owner)
-        .expect("the same caller funds the existing owned projection");
+    let owned_wire =
+        crate::outcome::OutcomeItem::wire_from_terminal_using(&owned.items[0], &mut owner)
+            .expect("the same caller funds the existing owned projection");
     assert_eq!(retained_wire, owned_wire);
     assert_eq!(retained_wire["cause"]["kind"], "replay-parity");
     assert_eq!(retained_wire["cause"]["parity"]["reason"], "witness");
@@ -322,7 +332,10 @@ fn retained_refinement_parity_keeps_native_identity_wire_and_reader_bound() {
         output_bytes: 0,
     });
     assert!(matches!(
-        crate::outcome::OutcomeItem::wire_from_terminal_using(&retained.items[0], &mut denied_output),
+        crate::outcome::OutcomeItem::wire_from_terminal_using(
+            &retained.items[0],
+            &mut denied_output
+        ),
         Err(fsl_replay_base::result::CauseCodecError::OutputAdmission(
             fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { consumed: 0, .. }
         ))
@@ -391,7 +404,10 @@ fn fairness(
     use filament_semantic_value::fairness::FairnessOperation;
     FairnessConstraint::new(
         kind,
-        FairnessOperation::new(fsl_replay_base::test_support::fixture_effective(7), name.to_owned()),
+        FairnessOperation::new(
+            fsl_replay_base::test_support::fixture_effective(7),
+            name.to_owned(),
+        ),
         granularity,
     )
 }

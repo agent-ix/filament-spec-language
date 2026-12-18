@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Cause codec failures written as outcome documents.
 
-use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
-use fsl_replay_base::result::{CauseCodecError, IncompleteProjectionNativeFailure};
 use filament_exact::{IntegerReserveError, ValueFundingError};
 use filament_semantic_value::declaration::EnvironmentFailure;
 use fsl_foundation::budget::OutputAdmissionFailure;
 use fsl_foundation::value_wire::ValueWireError;
 use fsl_foundation::Code;
+use fsl_replay_base::result::{CauseCodecError, IncompleteProjectionNativeFailure};
+use fsl_replay_certificate_check::execute::refusal::ReplayAllocation as _;
 use ix_trace_rs::trace;
 
 /// Owner-denied rows publish no partial result and retain native counters.
@@ -56,8 +56,10 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
                 requested,
             } => ("emit.output_bytes", limit, consumed, requested),
         };
-        let (code, cause) = fsl_replay_base::shared_wire::diagnostic::output_admission_catalog(original);
-        let diagnostic = fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error);
+        let (code, cause) =
+            fsl_replay_base::shared_wire::diagnostic::output_admission_catalog(original);
+        let diagnostic =
+            fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error);
         let wire = serde_json::to_value(&diagnostic).expect("canonical diagnostic");
         assert_eq!(wire["code"], code.as_str());
         assert_eq!(wire["cause"], cause);
@@ -91,10 +93,14 @@ fn codec_diagnostic_keeps_direct_and_nested_owner_denials() {
             std::ptr::from_ref(error.output_admission_failure().unwrap()),
             pointer
         );
-        let refusal = fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WitnessCodec(error);
+        let refusal =
+            fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WitnessCodec(error);
         let original = std::ptr::from_ref(refusal.output_admission_failure().unwrap());
         let document = crate::outcome::OutcomeDocument::from_replay_refusal(&refusal);
-        assert_eq!(document.last_stage(), Some(crate::outcome::OutcomeStage::S8));
+        assert_eq!(
+            document.last_stage(),
+            Some(crate::outcome::OutcomeStage::S8)
+        );
         assert!(!document.has_result());
         assert_eq!(document.category(), code.category());
         assert_eq!(
@@ -163,8 +169,10 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
             error.native_allocation_requested(),
             (cause == "allocation-failed").then_some(requested)
         );
-        let wire =
-            serde_json::to_value(fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error)).unwrap();
+        let wire = serde_json::to_value(
+            fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error),
+        )
+        .unwrap();
         assert_eq!(wire["code"], "resource_exhausted");
         assert_eq!(wire["cause"], cause);
         if cause == "allocation-failed" {
@@ -188,13 +196,17 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
             );
             assert_eq!(error.native_requested_bytes(), Some(requested));
         }
-        let refusal = fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WitnessCodec(error);
+        let refusal =
+            fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WitnessCodec(error);
         let document = crate::outcome::OutcomeDocument::from_replay_refusal(&refusal);
         assert_eq!(
             refusal.native_allocation_requested(),
             (cause == "allocation-failed").then_some(requested)
         );
-        assert_eq!(document.last_stage(), Some(crate::outcome::OutcomeStage::S8));
+        assert_eq!(
+            document.last_stage(),
+            Some(crate::outcome::OutcomeStage::S8)
+        );
         assert!(!document.has_result());
         assert_eq!(
             serde_json::to_value(&document.diagnostics()[0]).unwrap(),
@@ -222,8 +234,9 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
         CauseCodecError::Shape("record"),
         CauseCodecError::OutputAdmissionUnavailable,
     ] {
-        let document =
-            crate::outcome::OutcomeDocument::from_replay_refusal(&fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WitnessCodec(error));
+        let document = crate::outcome::OutcomeDocument::from_replay_refusal(
+            &fsl_replay_certificate_check::execute::refusal::ReplayRefusal::WitnessCodec(error),
+        );
         assert!(
             document.last_stage().is_none(),
             "internal failures have no fabricated stage"
@@ -241,8 +254,10 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
             StorageUnit::AdditionalElements,
         )),
     });
-    let wire =
-        serde_json::to_value(fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&storage)).unwrap();
+    let wire = serde_json::to_value(
+        fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&storage),
+    )
+    .unwrap();
     assert_eq!(wire["cause"], "reservation-size-overflow");
     assert!(
         wire["details"].is_null(),
@@ -286,8 +301,10 @@ fn codec_diagnostic_distinguishes_native_allocation_and_capacity() {
             member: "record",
             failure,
         };
-        let wire =
-            serde_json::to_value(fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error)).unwrap();
+        let wire = serde_json::to_value(
+            fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::from_cause_codec_error(&error),
+        )
+        .unwrap();
         assert_eq!(
             wire["details"], expected,
             "no added native-storage wire members"

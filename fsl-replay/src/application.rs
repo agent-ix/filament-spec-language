@@ -1,10 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
-use fsl_semantics::model::object_environment::ObjectEnvironment;
+use crate::spine::EmittedUnit;
 #[cfg(test)]
 use filament_checked::node::NodeKind;
-#[cfg(test)]
-use std::{collections::BTreeSet, sync::Arc};
 #[cfg(test)]
 use filament_eval::{Admission, BodyFactory, CallFailure, Evaluation, SessionLimits, Signature};
 #[cfg(test)]
@@ -13,19 +11,21 @@ use filament_exact::{Meter, NodeKey, Presence, Value};
 use filament_semantic_value::{declaration::CompositeShape, object_closure::ObjectClosure};
 #[cfg(test)]
 use fsl_package::CheckedPackage;
+pub(crate) use fsl_replay_engine::application::*;
 #[cfg(test)]
 use fsl_semantics::library::LibraryName;
 #[cfg(test)]
-use crate::spine::EmittedUnit;
-pub(crate) use fsl_replay_engine::application::*;
+use fsl_semantics::model::object_environment::ObjectEnvironment;
+#[cfg(test)]
+use std::{collections::BTreeSet, sync::Arc};
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::acquire_checked_closure;
     use crate::bounds::ReplayLimits;
     use crate::limits::spine_limits::StageLimits;
     use crate::spine::{DependencyInput, SuppliedLibrary};
-    use crate::acquire_checked_closure;
     use filament_eval::{Body, BodyFailure, ChildRequest, FamilyOutcome, Resume, Transition};
     use filament_exact::{
         Cancel, CancelCause, Integer, LimitKind, Outcome, ScalarLimits, ValueType,
@@ -168,7 +168,10 @@ mod tests {
         .expect("admitted");
         let spine_runs = fsl_replay_certificate_check::execute::recompile::spine_run_count();
         let acquired = acquire(&text, &input);
-        assert_eq!(fsl_replay_certificate_check::execute::recompile::spine_run_count(), spine_runs + 1);
+        assert_eq!(
+            fsl_replay_certificate_check::execute::recompile::spine_run_count(),
+            spine_runs + 1
+        );
         assert_eq!(
             acquired.package().package().bytes(),
             expected.package().bytes()
@@ -1262,7 +1265,14 @@ mod tests {
         assert_eq!(sorted(&sites), oracle(dependency, &outer));
         let own_functions: Vec<_> = ["f", "g", "twice", "k"]
             .iter()
-            .map(|name| select(handle, handle.package_name(), handle.fixture_package(), name))
+            .map(|name| {
+                select(
+                    handle,
+                    handle.package_name(),
+                    handle.fixture_package(),
+                    name,
+                )
+            })
             .collect();
         for (_, site) in &sites {
             assert_eq!(site.owner_package_name(), &dependency_id);
@@ -1318,7 +1328,10 @@ mod tests {
             handle.nested_call_site(&g, k_call.clone()),
             handle.nested_call_site(&g, NestedCallOccurrence::new(wire(&package, "g"), 0)),
             handle.nested_call_site(&g, NestedCallOccurrence::new(crate::fixture_node(7), 0)),
-            handle.nested_call_site(&g, NestedCallOccurrence::new(g_call.fixture_node().clone(), 99)),
+            handle.nested_call_site(
+                &g,
+                NestedCallOccurrence::new(g_call.fixture_node().clone(), 99),
+            ),
         ]
         .map(|result| result.expect_err("refused"));
         assert_eq!(
@@ -1489,7 +1502,10 @@ mod tests {
         let handle = acquired.handle();
         let graph = handle.fixture_package().checker_record();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "consume"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "consume"),
+            )
             .expect("the function selection is checked");
         let composite_id = |name: &str| {
             let node = graph
@@ -1694,7 +1710,10 @@ mod tests {
         let handle = acquired.handle();
         let graph = handle.fixture_package().checker_record();
         let selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "consume"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "consume"),
+            )
             .expect("the function selection is checked");
         let composite_id = |name: &str| {
             graph
@@ -1833,7 +1852,10 @@ mod tests {
             Err(ClosureOwnerRefusal::OwnUnit)
         );
         let own = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "own_fn"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "own_fn"),
+            )
             .expect("own callable");
         assert_eq!(
             handle.selection_owner_package_bytes(&own),
@@ -1871,7 +1893,10 @@ mod tests {
         let acquired = acquire(&source, &dependencies);
         let handle = acquired.handle();
         let own_selection = handle
-            .lookup_callable(handle.package_name(), &wire(handle.fixture_package(), "own_fn"))
+            .lookup_callable(
+                handle.package_name(),
+                &wire(handle.fixture_package(), "own_fn"),
+            )
             .expect("own callable");
         let own_id = handle
             .fixture_package()

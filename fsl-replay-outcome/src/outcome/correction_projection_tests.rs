@@ -15,7 +15,7 @@ use ix_trace_rs::trace;
 // test exercises the public edge writer of the complete document.
 fn schema_frame(document: &OutcomeDocument) -> serde_json::Value {
     let mut wire = serde_json::json!({
-        "format": "filament-outcome/1",
+        "format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2",
         "operation": document.operation(),
         "last_stage": document.last_stage(),
         "category": document.category().as_str(),
@@ -169,8 +169,12 @@ fn clause_schema_change_preserves_non_clause_item_routes() {
         },
     );
     let item = OutcomeItem::from_analyze_using(
-        &mut record, Some(serde_json::json!({})), None, &mut output,
-    ).unwrap();
+        &mut record,
+        Some(serde_json::json!({})),
+        None,
+        &mut output,
+    )
+    .unwrap();
     let document =
         OutcomeDocument::settled(Operation::Analyze, None, vec![item]).with_empty_analyze_members();
     let mut wire = schema_frame(&document);

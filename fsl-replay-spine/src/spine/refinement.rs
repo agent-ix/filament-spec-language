@@ -54,7 +54,6 @@ pub struct Classification {
 }
 
 impl Classification {
-
     /// For an `incomplete` class, the limit each limit cause names and that
     /// limit's value, in cause order; empty for every other class.
     pub fn limits(&self) -> Vec<ReachedLimit> {

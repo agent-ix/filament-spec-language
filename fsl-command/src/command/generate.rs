@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSpec FR-834: the FSL-owned lifecycle for `native-generate/1`.
+//! FSpec FR-834: the FSL-owned lifecycle for `native-generate/2`.
 //!
 //! The driver implements [`GenerateExecutor`]. It lowers the admitted
 //! checked package and resolves FR-290 candidates for every item before this
 //! lifecycle dispatches any selected item-target call. This crate owns request
 //! admission, ordered settlements, limit/cancellation checks and the strict
-//! `filament-outcome/1` result boundary.
+//! `filament-outcome/2` result boundary.
 
 use std::{
     fs::{self, OpenOptions},
@@ -16,7 +16,7 @@ use std::{
 
 use filament_exact::{Cancel, CancelCause};
 use filament_semantic_value as semantic_value;
-use fsl_foundation::{budget::AccountingPolicy, wire_format::WireFormat};
+use fsl_foundation::wire_format::WireFormat;
 use fsl_replay::{read_outcome_document, OutcomeDocumentRead};
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -70,7 +70,7 @@ pub struct GenerateKaniContext {
     pub unwind: u16,
 }
 
-/// An admitted native-generate/1 request.
+/// An admitted native-generate/2 request.
 #[derive(Clone, Debug)]
 pub struct GenerateRequest {
     /// The original closed request object, retained only by the FSL lifecycle
@@ -79,7 +79,6 @@ pub struct GenerateRequest {
     /// Request items in their admitted order.
     pub items: Vec<GenerateRequestItem>,
     request_limits: RequestGenerateLimits,
-    accounting_policy: AccountingPolicy,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -2240,7 +2239,7 @@ impl<'a> GenerateValueValidityRecord<'a> {
 
 /// A native-generate request admission error.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
-#[error("invalid native-generate/1 request at {pointer}: {message}")]
+#[error("invalid native-generate/2 request at {pointer}: {message}")]
 pub struct GenerateAdmissionError {
     /// JSON pointer naming the first invalid member.
     pub pointer: String,
@@ -2249,7 +2248,7 @@ pub struct GenerateAdmissionError {
 }
 
 impl GenerateRequest {
-    /// Read and admit one native-generate/1 request document through the
+    /// Read and admit one native-generate/2 request document through the
     /// shared FSL request-shape reader.
     #[implements("FR-280-AC-12")]
     #[implements("FSpec-FR-834-AC-3")]
@@ -2287,29 +2286,27 @@ impl GenerateRequest {
         let Some(object) = document.as_object() else {
             return Err(invalid("", "document must be an object"));
         };
-        let successor = object.get("format").and_then(Value::as_str)
-            == Some(WireFormat::GenerateRequestV2.as_str());
-        if object.keys().any(|key| {
-            !matches!(key.as_str(), "format" | "request")
-                && !(successor && key == "accounting_policy")
-        }) {
-            if let Some(key) = object.keys().find(|key| {
-                !matches!(key.as_str(), "format" | "request")
-                    && !(successor && *key == "accounting_policy")
-            }) {
+        if object
+            .keys()
+            .any(|key| !matches!(key.as_str(), "format" | "request" | "accounting_policy"))
+        {
+            if let Some(key) = object
+                .keys()
+                .find(|key| !matches!(key.as_str(), "format" | "request" | "accounting_policy"))
+            {
                 return Err(invalid(&format!("/{key}"), "unknown outer member"));
             }
         }
-        if !successor && object.get("format").and_then(Value::as_str) != Some(FORMAT) {
-            return Err(invalid("/format", "format must be `native-generate/1`"));
+        if object.get("format").and_then(Value::as_str) != Some(FORMAT) {
+            return Err(invalid("/format", "format must be `native-generate/2`"));
         }
-        if successor {
-            let identity = object
-                .get("accounting_policy")
-                .and_then(Value::as_str)
-                .ok_or_else(|| invalid("/accounting_policy", "expected a required string"))?;
-            super::accounting_policy::require_v2_identity(identity, "/accounting_policy")
-                .map_err(|error| invalid("/accounting_policy", &error.to_string()))?;
+        if object.get("accounting_policy").and_then(Value::as_str)
+            != Some("filament.value.accounting/v2")
+        {
+            return Err(invalid(
+                "/accounting_policy",
+                "expected fixed identity filament.value.accounting/v2",
+            ));
         }
         let Some(request) = object.get("request").and_then(Value::as_object) else {
             return Err(invalid("/request", "request must be an object"));
@@ -2432,11 +2429,6 @@ impl GenerateRequest {
             document,
             items: admitted,
             request_limits,
-            accounting_policy: if successor {
-                AccountingPolicy::V2
-            } else {
-                AccountingPolicy::V1
-            },
         })
     }
 
@@ -3061,7 +3053,7 @@ impl Default for GenerateLimits {
 pub struct GenerateResult {
     /// FR-301 exit code from the aggregate result category.
     pub exit_code: u8,
-    /// Canonical `filament-outcome/1` bytes.
+    /// Canonical `filament-outcome/2` bytes.
     pub bytes: Vec<u8>,
     /// Strict-read outcome document.
     pub outcome: OutcomeDocumentRead,
@@ -3135,13 +3127,6 @@ fn generate_admitted<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    if request.accounting_policy == AccountingPolicy::V2 {
-        return Err(GenerateRunFailure::InputAdmission(Box::new(
-            super::accounting_policy::unsupported_route(
-                "the generation route cannot bind its prepared package and artifacts to successor accounting",
-            ),
-        )));
-    }
     if let Some(path) = output {
         match fs::symlink_metadata(path) {
             Ok(_) => {
@@ -3372,7 +3357,7 @@ fn cancelled_result(
     strict_result_with(items, registry, Vec::new())
 }
 
-/// Read, admit and settle a native-generate/1 request document.
+/// Read, admit and settle a native-generate/2 request document.
 #[implements("FR-280-AC-12")]
 #[implements("FSpec-FR-834-AC-9")]
 #[implements("FR-255-AC-16")]
@@ -3386,21 +3371,13 @@ pub fn generate_bytes<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    super::accounting_policy::refuse_unimplemented(
+    super::accounting_binding::refuse_unimplemented(
         bytes,
         WireFormat::GenerateRequest,
         caller_limits.has_explicit_work(),
-        "the generation route cannot bind its prepared package and artifacts to successor accounting",
+        "the generation route does not yet supply the accounting scheduler cohort for prepared packages and artifacts",
     )
     .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
-    if let Some(explicit) = caller_limits.accounting_policy() {
-        super::accounting_policy::check_association(
-            AccountingPolicy::V1,
-            explicit,
-            "--accounting-policy",
-        )
-        .map_err(|cause| GenerateRunFailure::InputAdmission(Box::new(cause)))?;
-    }
     let request = GenerateRequest::read(bytes)?;
     let limits = request.effective_limits(caller_limits)?;
     let inputs = match super::analyze::admit_generate_inputs(
@@ -3813,14 +3790,14 @@ mod tests {
         );
     }
 
-    const REQUEST: &str = r#"{"format":"native-generate/1","request":{"program":{"source":{"file":"input.fsl","authority":"test","identity":"input","document":"Input","formal_revision":1}},"kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},"items":[{"claim":"Counter::step","kind":"temporal-satisfaction","target":"proof-harness"},{"claim":"Counter::step","kind":"temporal-satisfaction","target":"aot-crate"}]}}"#;
+    const REQUEST: &str = r#"{"format":"native-generate/2","request":{"program":{"source":{"file":"input.fsl","authority":"test","identity":"input","document":"Input","formal_revision":1}},"kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},"items":[{"claim":"Counter::step","kind":"temporal-satisfaction","target":"proof-harness"},{"claim":"Counter::step","kind":"temporal-satisfaction","target":"aot-crate"}]}}"#;
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
         record Sample { ok: Boolean; }\n\
         temporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
 
-    const PACKAGE_REQUEST: &str = r#"{"format":"native-generate/1","request":{"models":[],"package":{"directory":"handoff"},"items":[{"claim":"Unused","kind":"temporal-satisfaction","target":"aot-crate"},{"claim":"Unused","kind":"temporal-satisfaction","target":"runtime-monitor"}]}}"#;
+    const PACKAGE_REQUEST: &str = r#"{"format":"native-generate/2","request":{"models":[],"package":{"directory":"handoff"},"items":[{"claim":"Unused","kind":"temporal-satisfaction","target":"aot-crate"},{"claim":"Unused","kind":"temporal-satisfaction","target":"runtime-monitor"}]}}"#;
 
     struct FakePrepared(filament_contract_model::CheckedPackageV2);
 
@@ -3841,7 +3818,7 @@ mod tests {
 
     fn package_request_unit(directory: &Path, unit: &str) -> PathBuf {
         std::fs::write(directory.join("unit.native"), unit).expect("fixture source");
-        let compile_request = json!({"format":"native-compile/1","request":{
+        let compile_request = json!({"format":"native-compile/2","request":{
             "models":[],
             "program":{"source":{"file":"unit.native","authority":"agent-ix",
                 "identity":"test:requirements","document":"Requirements","formal_revision":1}},
@@ -4549,13 +4526,13 @@ mod tests {
             cases.push(missing);
         }
         let mut wrong_format = original.clone();
-        wrong_format["format"] = json!("native-analyze/1");
+        wrong_format["format"] = json!("native-analyze/2");
         cases.push(wrong_format);
         let mut extra_outer = original.clone();
         extra_outer["extra"] = json!(0);
         cases.push(extra_outer);
-        cases.push(json!({"format":"native-generate/1"}));
-        cases.push(json!({"format":"native-generate/1","request":[]}));
+        cases.push(json!({"format":"native-generate/2"}));
+        cases.push(json!({"format":"native-generate/2","request":[]}));
         let directory = tempfile::tempdir().unwrap();
         for document in cases {
             let mut executor = FakeExecutor {
@@ -4579,7 +4556,7 @@ mod tests {
         }
         assert_eq!(std::fs::read_dir(directory.path()).unwrap().count(), 0);
         assert!(GenerateRequest::read(
-            br#"{"format":"native-generate/1","request":{"package":{},"items":[],"items":[]}}"#
+            br#"{"format":"native-generate/2","request":{"package":{},"items":[],"items":[]}}"#
         )
         .is_err());
     }

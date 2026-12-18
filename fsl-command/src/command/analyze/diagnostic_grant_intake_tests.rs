@@ -28,7 +28,7 @@ fn document(package: bool, grant: Value) -> Value {
             "identity": "diagnostic-intake", "document": "Diagnostics", "formal_revision": 1
         }});
     }
-    json!({"format": "native-analyze/1", "request": request})
+    json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": request})
 }
 
 #[trace("FR-226-AC-13", "FSpec-FR-520-AC-11")]
@@ -57,13 +57,7 @@ fn source_and_package_request_readers_retain_explicit_exact_diagnostic_caps() {
                 RunLimits::default().dependent_bytes,
             )
             .unwrap();
-            let members = read_run_members(
-                &read,
-                &mut intake,
-                &CommandLimits::analyze(),
-                fsl_foundation::budget::AccountingPolicy::V1,
-            )
-            .unwrap();
+            let members = read_run_members(&read, &mut intake, &CommandLimits::analyze()).unwrap();
             assert_eq!(members.limits.diagnostics, Some(grant));
         }
     }

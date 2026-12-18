@@ -21,7 +21,7 @@ pub mod settlement;
 pub use cross_check::TerminalRecordCrossCheck;
 pub use plugin::plugin_counterexample_record;
 pub use settlement::{ProofBasisSettlement, TerminalRecordSettlement};
-pub use crate::result::wire::replay::replay_result_function_json;
+pub use crate::result::wire::replay::{replay_report_json, replay_result_function_json, ReplayReport};
 pub use crate::statistical::settle::vocabulary::UnsettledRefusal;
 pub use crate::statistical::settle::{
     settle_statistical, settle_statistical_refusal, statistical_terminal_record,

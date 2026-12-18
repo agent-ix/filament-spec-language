@@ -5,15 +5,15 @@
 //! been mapped to it; FR-331-AC-87 instead specifies a semantic-incomplete
 //! diagnostic and is not a resource-funding criterion.
 
-use fsl_replay_base::result::CauseCodecError;
-use fsl_replay_base::proof_result::solver_basis::SolverMethod;
 use super::*;
-use fsl_replay_base::model_check::outcome::AppliedReduction;
-use fsl_replay_base::proof_result::{ExactBound, ExactEntry, ExactOrBounds};
-use fsl_replay_base::result::terminal_data::ExactRational;
 use filament_exact::{ObjectReference, ValueFundingRequest};
 use fsl_eval::simulation::{SampleProvenance, SymmetryClass};
 use fsl_foundation::budget::OutputAdmission;
+use fsl_replay_base::model_check::outcome::AppliedReduction;
+use fsl_replay_base::proof_result::solver_basis::SolverMethod;
+use fsl_replay_base::proof_result::{ExactBound, ExactEntry, ExactOrBounds};
+use fsl_replay_base::result::terminal_data::ExactRational;
+use fsl_replay_base::result::CauseCodecError;
 use std::sync::Arc;
 
 #[cfg(test)]
@@ -48,9 +48,7 @@ impl Serialize for FundedBasis {
 
 fn work(owner: &mut OutputAdmission, count: usize) -> Result<(), CauseCodecError> {
     owner
-        .admit_work(
-            u64::try_from(count).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?,
-        )
+        .admit_work(u64::try_from(count).map_err(|_| CauseCodecError::PathAdmissionSizeOverflow)?)
         .map_err(CauseCodecError::OutputAdmission)
 }
 
@@ -76,11 +74,11 @@ fn text(source: &str, owner: &mut OutputAdmission) -> Result<String, CauseCodecE
     )?;
     storage(owner, source.len())?;
     let mut copied = String::new();
-    copied.try_reserve_exact(source.len()).map_err(|_| {
-        CauseCodecError::ProofBasisAllocation {
+    copied
+        .try_reserve_exact(source.len())
+        .map_err(|_| CauseCodecError::ProofBasisAllocation {
             requested: source.len(),
-        }
-    })?;
+        })?;
     copied.push_str(source);
     Ok(copied)
 }
@@ -122,10 +120,7 @@ fn exact(
     rational(source.value(), owner).map(ExactRational::new)
 }
 
-fn bound(
-    source: &ExactBound,
-    owner: &mut OutputAdmission,
-) -> Result<ExactBound, CauseCodecError> {
+fn bound(source: &ExactBound, owner: &mut OutputAdmission) -> Result<ExactBound, CauseCodecError> {
     work(owner, 1)?;
     match source {
         ExactBound::Finite(value) => exact(value, owner).map(ExactBound::Finite),
@@ -147,10 +142,7 @@ fn reference(
         })
 }
 
-fn entry(
-    source: &ExactEntry,
-    owner: &mut OutputAdmission,
-) -> Result<ExactEntry, CauseCodecError> {
+fn entry(source: &ExactEntry, owner: &mut OutputAdmission) -> Result<ExactEntry, CauseCodecError> {
     work(owner, 1)?;
     let value = match &source.value {
         ExactOrBounds::Exact { value } => ExactOrBounds::Exact {
@@ -248,7 +240,9 @@ pub(super) fn project(
 ) -> Result<ProofBasisOutput, CauseCodecError> {
     work(owner, 1)?;
     owner
-        .admit_output_materialization(fsl_replay_base::proof_result::shared_storage_bytes::<FundedBasis>())
+        .admit_output_materialization(fsl_replay_base::proof_result::shared_storage_bytes::<
+            FundedBasis,
+        >())
         .map_err(CauseCodecError::OutputAdmission)?;
     let copied = match source {
         ProofBasis::Checks { success_checks } => FundedBasis::Native(ProofBasis::Checks {

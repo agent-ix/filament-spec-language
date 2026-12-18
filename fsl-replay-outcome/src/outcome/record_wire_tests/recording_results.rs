@@ -2,13 +2,13 @@
 //! Recording results the outcome writer produces and the complete document
 //! reader admits.
 
-use crate::outcome::{read_recording_result_entry, OutcomeReadError, RecordingResultCause};
 use crate::outcome::read_outcome_document;
+use crate::outcome::{read_recording_result_entry, OutcomeReadError, RecordingResultCause};
 use fsl_replay_base::test_support::recording_result_entry as entry;
 #[path = "../../../../fsl-replay-base/src/outcome/recording/refusal_fixture.rs"]
 mod refusal_fixture;
-use refusal_fixture::recording_result_refusal as refusal;
 use ix_trace_rs::trace;
+use refusal_fixture::recording_result_refusal as refusal;
 use serde_json::{json, Value};
 
 fn native_item(
@@ -65,7 +65,7 @@ fn typed_item(
 }
 
 fn analyze_document(item: Value) -> Value {
-    json!({"format":"filament-outcome/1","operation":"analyze","last_stage":null,
+    json!({"format": "filament-outcome/2", "accounting_policy": "filament.value.accounting/v2","operation":"analyze","last_stage":null,
         "category":item["category"],"items":[item],"diagnostics":[],"artifacts":[],"result":null,
         "aggregate":{"status":"incomplete","gaps":[]},"registry":[]})
 }
@@ -73,11 +73,11 @@ fn analyze_document(item: Value) -> Value {
 #[trace("FR-990-AC-20", "FR-621-AC-42")]
 #[test]
 fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
-    use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_settle::TerminalRecord;
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
-    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_foundation::diagnostic::CatalogCode;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause};
+    use fsl_replay_settle::TerminalRecord;
 
     let identity = json!({
         "recording": {"authority": "test", "identity": "recording"}
@@ -137,11 +137,11 @@ fn recording_identity_echo_without_result_payload_is_not_a_result_entry() {
 }
 
 fn evidence_item(selection: bool) -> Value {
-    use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_settle::TerminalRecord;
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
-    use fsl_replay_base::outcome::{diagnostic::OutcomeDiagnostic, locus::OutcomeLocus};
     use fsl_foundation::diagnostic::CatalogCode;
+    use fsl_foundation::{BackendId, RequestIndex};
+    use fsl_replay_base::outcome::{diagnostic::OutcomeDiagnostic, locus::OutcomeLocus};
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause};
+    use fsl_replay_settle::TerminalRecord;
     let pointer = if selection {
         "/request/items/0/recording/selection"
     } else {
@@ -401,9 +401,9 @@ fn recording_disposition_serializes_its_diagnostic_in_the_record_and_reads_back(
 fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_context_for_accounting_omission(
 ) {
     use fsl_foundation::{BackendId, RequestIndex};
-    use fsl_replay_settle::TerminalRecord;
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause};
     use fsl_replay_base::result::terminal_data::{IncompleteCause, ModelCheckLimit};
+    use fsl_replay_settle::TerminalRecord;
 
     use fsl_foundation::diagnostic::CatalogCode;
     let backend = || BackendId::new("fsl-analyze");
@@ -453,18 +453,20 @@ fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_contex
         refusal(&omitted, RecordingResultCause::MissingMember, "/accounting");
         let mut failure = analyze_document(omitted);
         failure["category"] = json!("refusal");
-        failure["diagnostics"] = serde_json::to_value(vec![fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
-            Some("invalid-value"),
-            "invalid_result",
-            None,
-            "original contextual acquisition refused",
-        )
-        .with_details(Some(
-            json!({"pointer":"/items/0/record","locus":""})
-                .as_object()
-                .expect("details")
-                .clone(),
-        ))])
+        failure["diagnostics"] = serde_json::to_value(vec![
+            fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic::new(
+                Some("invalid-value"),
+                "invalid_result",
+                None,
+                "original contextual acquisition refused",
+            )
+            .with_details(Some(
+                json!({"pointer":"/items/0/record","locus":""})
+                    .as_object()
+                    .expect("details")
+                    .clone(),
+            )),
+        ])
         .expect("original diagnostic writes");
         let admitted =
             read_outcome_document(&serde_json::to_vec(&failure).expect("failure frame writes"))
@@ -499,10 +501,10 @@ fn recording_finite_native_stop_shapes_retain_actual_terminal_and_require_contex
 #[test]
 fn recording_acquisition_display_requires_exact_disposition_accounting_and_carrying_failure_frame()
 {
-    use fsl_foundation::RequestIndex;
-    use fsl_replay_settle::TerminalRecord;
-    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
     use fsl_foundation::diagnostic::CatalogCode;
+    use fsl_foundation::RequestIndex;
+    use fsl_replay_base::outcome::diagnostic::OutcomeDiagnostic;
+    use fsl_replay_settle::TerminalRecord;
     let detail = json!({"pointer":"/obligations/0/bad~0~1member","locus":"/items/0"})
         .as_object()
         .expect("original read details")
@@ -602,9 +604,9 @@ fn recording_acquisition_display_requires_exact_disposition_accounting_and_carry
 }
 
 fn unsupported_item() -> Value {
+    use fsl_foundation::diagnostic::CatalogCode;
     use fsl_foundation::{BackendId, RequestIndex};
     use fsl_replay_settle::TerminalRecord;
-    use fsl_foundation::diagnostic::CatalogCode;
     let mut terminal = TerminalRecord::disposition_unsupported_by(
         RequestIndex::new(0),
         Some(BackendId::new("fsl-analyze")),
@@ -721,10 +723,10 @@ fn complete_outcome_reader_preserves_entry_pointer_and_outer_locus_before_schema
 #[test]
 fn incremental_prefix_omission_requires_its_own_native_incomplete_terminal() {
     use crate::outcome::ConformancePrefixOutput;
-    use fsl_replay_settle::TerminalRecord;
-    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause, };
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::{BackendId, Code, RequestIndex};
+    use fsl_replay_base::proof_result::{DeclineCode, ProofRefusalCause};
+    use fsl_replay_settle::TerminalRecord;
     let prefix = || ConformancePrefixOutput {
         observations: 1,
         label: "inconclusive".to_owned(),

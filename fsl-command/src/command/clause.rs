@@ -189,7 +189,8 @@ fn read_with_source(
         .ledger_path()
         .map(|path| {
             let bytes = intake.file(path, intake.remaining)?;
-            fsl_replay_spine::spine::read_ledger(&bytes).map_err(|error| invalid(error.at, error.reason))
+            fsl_replay_spine::spine::read_ledger(&bytes)
+                .map_err(|error| invalid(error.at, error.reason))
         })
         .transpose()?;
     // The selection is decoded first, so a correction member off a

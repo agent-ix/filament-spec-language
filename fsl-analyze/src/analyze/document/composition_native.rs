@@ -797,9 +797,9 @@ mod tests {
             json!({"record": {"backend": "fsl-composition"}, "discharge": {"run": null}}),
             json!({"record": {"backend": "en-1"}, "discharge": {"run": null}}),
         ];
-        let request = br#"{ "request": {"b": 1, "a": [2]}, "format": "native-analyze/1" }"#;
+        let request = br#"{ "request": {"b": 1, "a": [2]}, "format": "native-analyze/2" }"#;
         bind_run_digest(&mut items, request).expect("a JSON request");
-        let canonical = br#"{"format":"native-analyze/1","request":{"a":[2],"b":1}}"#;
+        let canonical = br#"{"format":"native-analyze/2","request":{"a":[2],"b":1}}"#;
         assert_eq!(
             items[0]["discharge"]["run"],
             json!({"digest": fsl_replay::planner::content_digest(canonical)})

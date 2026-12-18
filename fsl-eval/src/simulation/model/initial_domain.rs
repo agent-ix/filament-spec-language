@@ -304,8 +304,8 @@ mod tests {
         assert!(Arc::ptr_eq(&objects["a"], &objects["b"]));
         assert!(objects["a"].fields.is_empty());
         use crate::simulation::{SymmetryClass, SymmetryGroup};
-        use fsl_foundation::diagnostic::EncodingRefusal;
         use filament_semantic_value::identity_limits::IdentityLimits;
+        use fsl_foundation::diagnostic::EncodingRefusal;
         let population = system.initial_base[0]
             .state()
             .populations

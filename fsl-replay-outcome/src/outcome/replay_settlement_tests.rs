@@ -3,7 +3,6 @@
 use filament_exact::{ChargePoint, Incomplete, Integer, LimitKind, Rational};
 use filament_semantic_value::catalog::Category::{self, Inconclusive, Success, Violation};
 use fsl_eval::temporal::{TemporalOutcome, TemporalPosition};
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_replay_base::hybrid_replay::counterexample::{
     HybridCounterexample, HybridCounterexampleKind,
 };
@@ -22,8 +21,7 @@ use fsl_replay_base::result::{
     ReplayResultVerdict, WitnessArmResult, WitnessCheck,
 };
 use fsl_replay_base::test_support::scalar_limits;
-use fsl_replay_settle::result::wire::replay::ReplayReportV2;
-use fsl_replay_settle::settle::replay_result_function_json;
+use fsl_replay_settle::settle::{replay_report_json, replay_result_function_json};
 use fsl_semantics::check::ModeIndex;
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
@@ -33,59 +31,20 @@ use super::{Operation, OutcomeDocument, OutcomeStage};
 const REPRODUCED: &str = "reproduced-with-evaluated-witness";
 const DISAGREED: &str = "inconclusive";
 
-#[test]
-#[trace("FR-862-AC-16")]
-fn accounting_policy_outcome_keeps_the_complete_v2_replay_report() {
-    let violation = ReplayResultVerdict::from_category(Violation);
-    let counterexample = ReplayResult::Input(InputArmResult::settle(
-        violation,
-        violation,
-        Violation,
-        Some(EvaluatedValue::Boolean(false)),
-        WitnessCheck::Agrees(None),
-        Vec::new(),
-        scalar_limits(),
-    ));
-    let observation = json!({
-        "arm": "input",
-        "settlement": "reproduced-without-witness",
-        "category": "violation",
-        "value": false
-    });
-    let report = ReplayReportV2::from_v2_rows(vec![
-        observation.as_object().expect("fixture row").clone(),
-    ]);
-    let document = OutcomeDocument::from_successor_replay_report(&counterexample, report);
-    assert_eq!(document.accounting_policy(), AccountingPolicy::V2);
-    assert_eq!(document.category(), Success);
-    assert_eq!(document.category().exit_code(), 0);
-    assert_eq!(
-        serde_json::to_value(document.result_data()).expect("outcome result encodes"),
-        json!({
-            "format": "native-replay-report/2",
-            "accounting_policy": "filament.value.accounting/v2",
-            "results": [observation]
-        })
-    );
-    let legacy = OutcomeDocument::from_replay_with_row(&counterexample, observation.clone());
-    assert_eq!(legacy.accounting_policy(), AccountingPolicy::V1);
-    assert_eq!(
-        serde_json::to_value(legacy.result_data()).expect("legacy outcome result encodes"),
-        json!({"kind": "replayed", "results": [observation]})
-    );
-}
-
 fn encoded_row(result: &ReplayResult) -> Value {
     let row = replay_result_function_json(result, None).expect("replay result encodes");
     serde_json::from_str(&row).expect("encoded replay row is JSON")
 }
 
 fn assert_documents(result: ReplayResult, row: &Value, category: Category, exit: u8) {
-    let supplied = OutcomeDocument::from_replay_with_row(&result, row.clone());
     let encoded = OutcomeDocument::from_replay(&Ok(result));
-    let expected_result = json!({"kind": "replayed", "results": [row]});
+    let expected_result = json!({"kind": "replayed", "report": {
+        "accounting_policy": "filament.value.accounting/v2",
+        "format": "native-replay-report/2",
+        "results": [row]
+    }});
     let case = format!("{} {}", row["arm"], row["settlement"]);
-    for (constructor, document) in [("from_replay", encoded), ("from_replay_with_row", supplied)] {
+    for (constructor, document) in [("from_replay", encoded)] {
         assert_eq!(
             document.operation(),
             Operation::Replay,

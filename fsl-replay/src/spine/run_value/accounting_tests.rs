@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
+use super::fixture::fixture;
 use crate::TaskTransitionTemplateWire as _;
 use filament_exact::Value;
-use super::fixture::fixture;
 
 /// Review FND-001: unmigrated certificate consumers retain their original IO.
 #[test]

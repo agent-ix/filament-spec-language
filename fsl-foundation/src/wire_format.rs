@@ -29,43 +29,25 @@ macro_rules! formats {
 
 formats! {
     /// File-driven native execution request.
-    RunRequest => "native-run/1",
+    RunRequest => "native-run/2",
     /// Source-only native compilation request.
-    CompileRequest => "native-compile/1",
+    CompileRequest => "native-compile/2",
     /// FR-620: an analyze request over every behaviour of a subject.
-    AnalyzeRequest => "native-analyze/1",
+    AnalyzeRequest => "native-analyze/2",
     /// FSpec FR-833: a prove request over selected claims of a subject.
-    ProveRequest => "native-prove/1",
+    ProveRequest => "native-prove/2",
     /// FSpec FR-834: a request to generate target artifacts for selected claims.
-    GenerateRequest => "native-generate/1",
+    GenerateRequest => "native-generate/2",
     /// FR-644: a monitor request over a stream of observation records.
-    MonitorRequest => "native-monitor/1",
+    MonitorRequest => "native-monitor/2",
     /// FR-862: a replay request in FSpec FR-336's replay request mapping.
-    ReplayRequest => "native-replay/1",
+    ReplayRequest => "native-replay/2",
     /// Retained frame replay request under legacy accounting.
-    FrameReplayRequest => "native-frame-replay/1",
-    /// Native execution request under successor accounting.
-    RunRequestV2 => "native-run/2",
-    /// Native compilation request bound to successor accounting.
-    CompileRequestV2 => "native-compile/2",
-    /// Analyze request under successor accounting.
-    AnalyzeRequestV2 => "native-analyze/2",
-    /// Prove request under successor accounting.
-    ProveRequestV2 => "native-prove/2",
-    /// Generate request bound to successor accounting.
-    GenerateRequestV2 => "native-generate/2",
-    /// Monitor request under successor accounting.
-    MonitorRequestV2 => "native-monitor/2",
-    /// Replay request under successor accounting.
-    ReplayRequestV2 => "native-replay/2",
-    /// Retained frame request under successor accounting.
-    FrameReplayRequestV2 => "native-frame-replay/2",
+    FrameReplayRequest => "native-frame-replay/2",
     /// Closed replay report under successor accounting.
-    ReplayReportV2 => "native-replay-report/2",
+    ReplayReport => "native-replay-report/2",
     /// Native clause-run result or command-error envelope.
-    RunResult => "native-run-result/2",
-    /// Native clause-run result or command-error envelope under successor accounting.
-    RunResultV3 => "native-run-result/3",
+    RunResult => "native-run-result/3",
     /// FR-752: the direct model-based test result document.
     ModelBasedTestResult => "native-model-based-test-result/1",
     /// FR-931: the temporal-lowering result document.
@@ -81,8 +63,8 @@ formats! {
     /// FR-100: the spine `run` outcome document for a `1-draft` program's
     /// named function call.
     SpineRunResult => "spine-run-result/1",
-    /// FSpec FR-301: the `filament-outcome/1` outcome document.
-    Outcome => "filament-outcome/1",
+    /// FSpec FR-301: the `filament-outcome/2` outcome document.
+    Outcome => "filament-outcome/2",
     /// Item stream of a native run.
     RunItems => "native-run-items/1",
     /// A model unit accepted by `fsl run`.
@@ -137,20 +119,6 @@ impl core::fmt::Display for UnsupportedLabel {
 }
 
 impl WireFormat {
-    /// The legacy request whose members a successor envelope selects.
-    pub const fn legacy_request(self) -> Option<Self> {
-        Some(match self {
-            Self::RunRequestV2 => Self::RunRequest,
-            Self::CompileRequestV2 => Self::CompileRequest,
-            Self::AnalyzeRequestV2 => Self::AnalyzeRequest,
-            Self::ProveRequestV2 => Self::ProveRequest,
-            Self::GenerateRequestV2 => Self::GenerateRequest,
-            Self::MonitorRequestV2 => Self::MonitorRequest,
-            Self::ReplayRequestV2 => Self::ReplayRequest,
-            _ => return None,
-        })
-    }
-
     /// The one label rule: `found` is exactly this format's label.
     ///
     /// # Errors

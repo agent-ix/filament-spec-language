@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-960: the `call.requirements` member of a native-run/1 call, which asks
+//! FR-960: the `call.requirements` member of a native-run/2 call, which asks
 //! the run to settle the call's requirement items and names the backend of
 //! each, read into a typed selection before any source is compiled.
 //! Verification-plan callers reuse its named-backend grammar at `/requirements`.

@@ -13,6 +13,7 @@
 //! abstract system's own expansion and the two never disagree.
 
 use ix_trace_rs::implements;
+use std::cell::RefCell;
 
 use filament_canonical::Limits as CanonicalLimits;
 use filament_checked::key::DeclarationKey;

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-620 and FR-621 (FSpec FR-520): the items of a `native-analyze/1`
+//! FR-620 and FR-621 (FSpec FR-520): the items of a `native-analyze/2`
 //! request document and the `analyze` result document.
 //!
 //! A document item names its claim by declared name and never carries the
@@ -5204,7 +5204,7 @@ pub enum TemporalSmtOutcomeRefusal {
 }
 
 /// Negotiate `run`'s items with `negotiate`, analyze them under `cancel`
-/// and write FR-621's `filament-outcome/1` document with its FR-285 exit
+/// and write FR-621's `filament-outcome/2` document with its FR-285 exit
 /// code.
 ///
 /// # Errors
@@ -5508,9 +5508,6 @@ fn with_settlement<'a, R>(
         invocation,
         source_observation,
     } = run;
-    limits
-        .admit_accounting_policy()
-        .map_err(AnalyzeDocumentError::from)?;
     limits
         .engines
         .admit_source_items(package, &binding, selections, &items)

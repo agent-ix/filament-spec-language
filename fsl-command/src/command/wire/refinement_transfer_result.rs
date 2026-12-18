@@ -139,7 +139,7 @@ pub struct RefinementTransferRecord {
 }
 
 /// Read the result of a refinement-transfer run: its own document, or the
-/// `native-run-result/2` command error of a refused request.
+/// `native-run-result/3` command error of a refused request.
 ///
 /// # Errors
 ///

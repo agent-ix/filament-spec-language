@@ -4,7 +4,7 @@
 //! filament-protocol FR-302.
 //!
 //! The record is the protocol family's record that ADR-036 PA-24 writes on
-//! `native-run-result/2`, with the same writer and the same strict reader,
+//! `native-run-result/3`, with the same writer and the same strict reader,
 //! so a carried witness has one shape whichever protocol claim decided it.
 
 use filament_contract_model::CheckedNodeId;
@@ -12,8 +12,8 @@ use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use crate::protocol_analysis::{AssessedRoot, MissingMember};
-use fsl_replay_base::result::{CauseCodecError, SeparatingWitnessRecord};
 use fsl_replay_base::result::wire::witness_record::ProtocolWitnessWire;
+use fsl_replay_base::result::{CauseCodecError, SeparatingWitnessRecord};
 
 /// Why a refinement witness was not built, written or read.
 #[derive(Debug, thiserror::Error)]

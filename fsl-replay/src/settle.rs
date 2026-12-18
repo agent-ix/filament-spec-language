@@ -3,7 +3,7 @@
 
 pub use fsl_replay_base::statistical::settle::vocabulary::UnsettledRefusal;
 pub use fsl_replay_settle::result::wire::replay::{
-    replay_result_function_json, ReplayReportV2, REPLAY_REPORT_V2_FORMAT,
+    replay_report_json, replay_result_function_json, ReplayReport,
 };
 pub use fsl_replay_settle::settle::closed_form::{closed_form_terminal, ClosedFormTerminalRefusal};
 pub use fsl_replay_settle::settle::zone_check;

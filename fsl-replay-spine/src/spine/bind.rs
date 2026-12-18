@@ -13,8 +13,7 @@
 
 use crate::spine::lifecycle::AdmittedModelsExt as _;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageEvidence,
-    CheckedPackageV2, CheckedParameterDeclarationError,
+    CheckedNodeId, CheckedPackageEvidence, CheckedPackageV2, CheckedParameterDeclarationError,
     CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
     CheckedScalarOperandRange,
 };
@@ -23,8 +22,8 @@ use filament_exact::{Cancel, Integer, Value, ValueType};
 use filament_semantic_value::location::ExpressionOwner as BodyOrigin;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_foundation::diagnostic::Code;
-use fsl_package_base::CheckedPackage;
 use fsl_package_base::wire_id::WireGraph;
+use fsl_package_base::CheckedPackage;
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use fsl_semantics::model::state::CompositeBounds;
 use ix_trace_rs::implements;
@@ -33,9 +32,9 @@ use super::call::{
     admit_model_arguments, admit_unit_bounds, bind_arguments, convert_call_failure, select,
 };
 use super::{AdmittedModels, Call, CheckedUnit, EmittedUnit, RunRefusal};
-use crate::spine::call_site::value_identity::callable_parameter_keys;
 use crate::execute::scalar_site::walk::{applies, in_body};
 use crate::scalar::operator::{CatalogOperator as _, ScalarOperator};
+use crate::spine::call_site::value_identity::callable_parameter_keys;
 
 /// The scalar claim's location (FR-357 Inputs, operator level).
 #[derive(Clone, Debug, Eq, PartialEq)]

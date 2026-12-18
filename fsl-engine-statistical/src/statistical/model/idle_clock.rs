@@ -326,9 +326,9 @@ mod direction_tests {
                     _ => Err(()),
                 }
             }
-            FormulaNode::Unary { .. }
-            | FormulaNode::Binary { .. }
-            | FormulaNode::Aggregate => Err(()),
+            FormulaNode::Unary { .. } | FormulaNode::Binary { .. } | FormulaNode::Aggregate => {
+                Err(())
+            }
         }
     }
 

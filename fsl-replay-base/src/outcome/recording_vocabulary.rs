@@ -140,7 +140,7 @@ pub struct ConformanceClosureOutput {
     pub producer: String,
 }
 
-/// Why a complete `filament-outcome/1` document could not be read.
+/// Why a complete `filament-outcome/2` document could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum OutcomeReadError {
     /// A new diagnostic stream lacks or contradicts actual caller context.

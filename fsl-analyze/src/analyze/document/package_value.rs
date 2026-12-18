@@ -164,7 +164,7 @@ fn item(
 
 /// What a function name denotes as a `value-validity` claim over an admitted
 /// package (FSpec FR-484 "Claim"; FSL FR-940 "Claim names"). Analyze's
-/// value-validity resolver and `native-generate/1` both read it; neither
+/// value-validity resolver and `native-generate/2` both read it; neither
 /// holds a second copy of the occurrence selection or the `Boolean` test.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum ValueClaim {

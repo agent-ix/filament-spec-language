@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Whole temporal monitor assertions above clause and outcome owners.
 use crate::temporal_input_fixture::{
-    assert_undecided, assert_temporal_metadata, finite, ghost, lasso, outcome, report, timestamped, Unit,
+    assert_temporal_metadata, assert_undecided, finite, ghost, lasso, outcome, report, timestamped,
+    Unit,
 };
 use filament_semantic_value::catalog::Category;
 use fsl_replay_base::proof_result::SettlementBasis;
 use fsl_replay_clause::spine::clause::{ClauseDisposition, ClauseRunReport};
-use fsl_replay_spine::spine::TemporalVerdict;
 use fsl_replay_spine::spine::default_accounting;
+use fsl_replay_spine::spine::TemporalVerdict;
 use ix_trace_rs::trace;
 fn monitor_json(runs: &[(&str, &ClauseRunReport)]) -> (crate::OutcomeDocument, serde_json::Value) {
     let document = crate::OutcomeDocument::from_clause_runs(None, runs.iter().copied())
@@ -385,7 +386,7 @@ fn window_and_next_event_pending_runs_are_bare_pending_items() {
 
 /// FR-286-AC-10 (TC-770 step 9): a violated item carries a `witness` member
 /// exactly when the report holds a separating witness record, in the
-/// `native-run-result/2` writer's spelling; the closed-scope run holds none.
+/// `native-run-result/3` writer's spelling; the closed-scope run holds none.
 #[trace("TC-770", "FR-286-AC-10")]
 #[test]
 fn a_violated_item_carries_a_witness_exactly_when_the_report_holds_one() {

@@ -216,7 +216,7 @@ fn each_protocol_analysis_result_round_trips_as_its_record() {
                 &["analysis", "basis", "format"]
             };
             assert_eq!(members, expected, "{kind} {label}");
-            assert_eq!(value["format"], "native-run-result/2");
+            assert_eq!(value["format"], "native-run-result/3");
             assert_eq!(value["basis"], basis, "{kind} {label}");
             let analysis = &value["analysis"];
             assert_eq!(analysis["kind"], kind);

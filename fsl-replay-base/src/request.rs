@@ -228,14 +228,6 @@ fn join_members(members: &[TargetMember]) -> String {
 /// ```
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum ReplayRequestRefusal {
-    /// The request's selected accounting policy has no replay implementation.
-    #[error("unsupported accounting policy {identity:?}; replay supports {supported:?}")]
-    UnsupportedAccountingPolicy {
-        /// The policy selected by the request's admitted carrier.
-        identity: &'static str,
-        /// Policies implemented by this replay route.
-        supported: &'static [&'static str],
-    },
     /// The replay job differs from the request's original route or input allowance.
     #[error("invalid_runtime_input/invalid-value: replay route or limit differs from admission")]
     AdmissionMismatch,
@@ -451,7 +443,6 @@ impl ReplayRequestRefusal {
     /// The catalog code of this refusal.
     pub fn code(&self) -> Code {
         match self {
-            Self::UnsupportedAccountingPolicy { .. } => Code::UnsupportedProjection,
             Self::PackageMember { .. } => Code::InvalidPackage,
             Self::UnknownSemanticProfile { .. } => Code::UnknownProfile,
             Self::IncompleteByteProvision { .. } => Code::MissingImport,
@@ -482,7 +473,6 @@ impl ReplayRequestRefusal {
     /// rule 1); `None` for every other refusal, whose text names its own.
     pub fn cause(&self) -> Option<&'static str> {
         match self {
-            Self::UnsupportedAccountingPolicy { .. } => Some("unsupported-requested-capability"),
             Self::PackageMember { cause, .. } => Some(cause.as_str()),
             Self::MissingReplayTarget | Self::MissingOccurrenceKey => Some("missing-member"),
             Self::ConflictingReplayTarget { .. } => Some("invalid-value"),
@@ -505,7 +495,6 @@ impl ReplayRequestRefusal {
     /// other refusal.
     pub fn pointer(&self) -> Option<&str> {
         match self {
-            Self::UnsupportedAccountingPolicy { .. } => Some("/accounting_policy"),
             Self::PackageMember { pointer, .. } => Some(pointer),
             Self::MissingReplayTarget => Some("/replay"),
             Self::MissingOccurrenceKey => Some("/replay/occurrence_key"),

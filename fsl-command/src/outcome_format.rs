@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Edge-owned writer for the `filament-outcome/1` output document.
+//! Edge-owned writer for the FR-286 output document.
 
 use ix_trace_rs::implements;
 use serde::ser::SerializeStruct;
@@ -13,7 +13,7 @@ pub(crate) fn settled_run_bytes(
     fsl_foundation::canonical_json::encode(&run.document)
 }
 
-/// Encode an outcome document as canonical `filament-outcome/1` bytes.
+/// Encode an outcome document as canonical `filament-outcome/2` bytes.
 #[implements(
     "FR-286-AC-44",
     "FR-355-AC-1",
@@ -75,8 +75,9 @@ impl Serialize for OutcomeDocumentWriter<'_> {
         } else {
             8
         };
-        let mut output = serializer.serialize_struct("OutcomeDocument", fields)?;
+        let mut output = serializer.serialize_struct("OutcomeDocument", fields + 1)?;
         output.serialize_field("format", fsl_replay::OUTCOME_FORMAT)?;
+        output.serialize_field("accounting_policy", "filament.value.accounting/v2")?;
         output.serialize_field("operation", &document.operation())?;
         output.serialize_field("last_stage", &document.last_stage())?;
         output.serialize_field("category", document.category().as_str())?;
@@ -152,12 +153,34 @@ mod tests {
 
         assert_eq!(
             bytes,
-            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[],"last_stage":"S4","operation":"check","result":null}"#
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[],"last_stage":"S4","operation":"check","result":null}"#
         );
         assert_eq!(
             bytes,
             outcome_document_bytes(&document).expect("same document encodes identically")
         );
+    }
+
+    // Successor intake is not executable on this cohort. Check its actual
+    // refusal on the public writer, rather than relabelling a legacy result.
+    #[test]
+    fn route_capability_refusal_uses_the_one_accounting_format() {
+        let refusal = crate::command::RunError::new(
+            Operation::Analyze,
+            crate::command::RunCause::AccountingRequest {
+                kind: crate::command::AccountingRequestRefusal::Unsupported,
+                member: "/format".to_owned(),
+                reason: "the execution route is not yet available".to_owned(),
+            },
+            crate::Sources::default(),
+        );
+        let document = refusal.outcome_document();
+        let bytes = outcome_document_bytes(&document).unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(json["format"], "filament-outcome/2");
+        assert_eq!(json["accounting_policy"], "filament.value.accounting/v2");
+        assert_eq!(json["diagnostics"][0]["cause"], "unsupported-requested-capability");
+        assert!(json["result"].is_null());
     }
 
     /// FR-286-AC-44: generated items, artifact bytes, registry and aggregate
@@ -191,7 +214,7 @@ mod tests {
 
         assert_eq!(
             outcome_document_bytes(&document).expect("generated outcome encodes"),
-            br#"{"aggregate":{"gaps":[],"status":"complete"},"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"artifacts":[{"bytes":"Zm4gaGFybmVzcygpIHt9","identity":"Counter::step","kind":"proof-harness","request_index":0,"source_map":[{"end":15,"node":"test/input/Counter/step","occurrence":"declaration:0","start":0}]}],"category":"success","diagnostics":[],"record":{"backend":"kani","settled_by":"backend"},"request_index":0,"required":true,"result":"generated","target":"proof-harness"}],"last_stage":"S5","operation":"generate","registry":[],"result":null}"#
+            br#"{"aggregate":{"gaps":[],"status":"complete"},"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[{"artifacts":[{"bytes":"Zm4gaGFybmVzcygpIHt9","identity":"Counter::step","kind":"proof-harness","request_index":0,"source_map":[{"end":15,"node":"test/input/Counter/step","occurrence":"declaration:0","start":0}]}],"category":"success","diagnostics":[],"record":{"backend":"kani","settled_by":"backend"},"request_index":0,"required":true,"result":"generated","target":"proof-harness"}],"last_stage":"S5","operation":"generate","registry":[],"result":null}"#
         );
     }
 
@@ -209,7 +232,7 @@ mod tests {
 
         assert_eq!(
             outcome_document_bytes(&document).expect("requirements outcome encodes"),
-            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"request_index":0}],"last_stage":null,"operation":"execute","registry":{"backend":"native"},"result":null}"#
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[{"request_index":0}],"last_stage":null,"operation":"execute","registry":{"backend":"native"},"result":null}"#
         );
     }
 
@@ -223,7 +246,7 @@ mod tests {
 
         assert_eq!(
             outcome_document_bytes(&document).expect("empty lifecycle outcome encodes"),
-            br#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"prove","registry":[],"result":null}"#
+            br#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[],"last_stage":null,"operation":"prove","registry":[],"result":null}"#
         );
     }
 
@@ -246,7 +269,7 @@ mod tests {
 
         assert_eq!(
             outcome_document_bytes(&document).expect("fence outcome encodes"),
-            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"category":"success","clause":"Invariant","diagnostics":[],"first_line":3,"path":"src/example.fsl","request_index":0,"result":"checked"}],"last_stage":"S3","operation":"check_fences","result":null}"#
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[{"category":"success","clause":"Invariant","diagnostics":[],"first_line":3,"path":"src/example.fsl","request_index":0,"result":"checked"}],"last_stage":"S3","operation":"check_fences","result":null}"#
         );
     }
 
@@ -270,7 +293,7 @@ mod tests {
 
         assert_eq!(
             outcome_document_bytes(&document).expect("native fence outcome encodes"),
-            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"category":"success","diagnostics":[],"first_line":3,"unit":{"body":{"authority":"test","identity":"body"},"clause":"Invariant","document":{"authority":"test","identity":"doc"},"path":"src/example.md"}}],"last_stage":"S4","operation":"check","result":null}"#
+            br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","items":[{"category":"success","diagnostics":[],"first_line":3,"unit":{"body":{"authority":"test","identity":"body"},"clause":"Invariant","document":{"authority":"test","identity":"doc"},"path":"src/example.md"}}],"last_stage":"S4","operation":"check","result":null}"#
         );
     }
 
@@ -296,7 +319,7 @@ mod tests {
                 position: 3,
                 failure: Box::new(record()),
             }),
-            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"trace"},"locus":null,"message":"trace position 3: admission refused: invalid_runtime_input/invalid-value (member=trace)"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
+            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"trace"},"locus":null,"message":"trace position 3: admission refused: invalid_runtime_input/invalid-value (member=trace)"}],"format":"filament-outcome/2","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
         );
         assert_eq!(
             bytes(MonitorRefusal::ClauseRefused {
@@ -306,7 +329,7 @@ mod tests {
                     "a-broken-invariant"
                 ))),
             }),
-            r#"{"artifacts":[],"category":"internal-failure","diagnostics":[{"cause":"established-invariant-broken","code":"runtime_invariant","details":null,"locus":null,"message":"clause `c`: internal fault in admission: test: a-broken-invariant"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
+            r#"{"artifacts":[],"category":"internal-failure","diagnostics":[{"cause":"established-invariant-broken","code":"runtime_invariant","details":null,"locus":null,"message":"clause `c`: internal fault in admission: test: a-broken-invariant"}],"format":"filament-outcome/2","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
         );
         assert_eq!(
             bytes(MonitorRefusal::State {
@@ -317,7 +340,7 @@ mod tests {
                     kernel: None,
                 }))),
             }),
-            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":null,"locus":null,"message":"the checkpoint does not fit the package and request"}],"format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
+            r#"{"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":null,"locus":null,"message":"the checkpoint does not fit the package and request"}],"format":"filament-outcome/2","items":[],"last_stage":"S6a","operation":"monitor","result":null}"#
         );
     }
 
@@ -340,11 +363,11 @@ mod tests {
         };
         assert_eq!(
             bytes(AnalyzeRefusal::Document(failure())),
-            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
+            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/2","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
         );
         assert_eq!(
             bytes(AnalyzeRefusal::Binding(failure())),
-            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/1","items":[],"last_stage":"S4","operation":"analyze","registry":[],"result":null}"#
+            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"refusal","diagnostics":[{"cause":"invalid-value","code":"invalid_runtime_input","details":{"member":"items"},"locus":null,"message":"admission refused: invalid_runtime_input/invalid-value"}],"format":"filament-outcome/2","items":[],"last_stage":"S4","operation":"analyze","registry":[],"result":null}"#
         );
         let exhausted = AdmissionFailure::Incomplete(Box::new(AdmissionRecord {
             catalog: CatalogCode::new("resource_exhausted", "allocation-failed"),
@@ -354,7 +377,7 @@ mod tests {
         }));
         assert_eq!(
             bytes(AnalyzeRefusal::Document(exhausted)),
-            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"incomplete","diagnostics":[{"cause":"allocation-failed","code":"resource_exhausted","details":null,"locus":null,"message":"admission incomplete: resource_exhausted/allocation-failed"}],"format":"filament-outcome/1","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
+            r#"{"aggregate":{"gaps":[],"status":"incomplete"},"artifacts":[],"category":"incomplete","diagnostics":[{"cause":"allocation-failed","code":"resource_exhausted","details":null,"locus":null,"message":"admission incomplete: resource_exhausted/allocation-failed"}],"format":"filament-outcome/2","items":[],"last_stage":null,"operation":"analyze","registry":[],"result":null}"#
         );
     }
 }

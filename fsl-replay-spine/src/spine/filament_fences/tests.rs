@@ -510,11 +510,14 @@ fn package_owned_unit_and_type_argument_keep_their_meaning_under_importer_aliase
         "identity": second, "name": "s", "dimension": time, "scale": "1", "offset": "0",
         "origin": origin,
     }]);
-    document["types"].as_array_mut().expect("types").push(json!({
-        "identity": measure, "displayName": "MeasureType", "kind": "alias", "roles": [],
-        "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject",
-        "target": "ix://filament/unit/s",
-    }));
+    document["types"]
+        .as_array_mut()
+        .expect("types")
+        .push(json!({
+            "identity": measure, "displayName": "MeasureType", "kind": "alias", "roles": [],
+            "origin": origin, "constraints": [], "extensions": [], "unknownPolicy": "reject",
+            "target": "ix://filament/unit/s",
+        }));
     let bytes = serde_json::to_vec(&document).expect("neutral bytes");
     admitted.input = fsl_model_intake::package_input([bytes.as_slice()]).expect("neutral intake");
 

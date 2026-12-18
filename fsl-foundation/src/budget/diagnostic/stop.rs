@@ -124,7 +124,6 @@ pub enum DiagnosticStop {
     ContextUnavailable(DiagnosticContextUnavailable),
 }
 
-
 impl From<BudgetStop> for DiagnosticStop {
     #[implements("FR-226-AC-13")]
     fn from(stop: BudgetStop) -> Self {

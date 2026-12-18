@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-267: canonical clause-run result production from the FR-109 report.
 
-use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_replay_base::outcome::locus::WireLocusExt as _;
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
@@ -14,18 +14,17 @@ use fsl_foundation::wire_format::WireFormat;
 use serde::Deserialize;
 use serde_json::value::RawValue;
 
-
 use crate::limits::AccountingLimits;
-use crate::result::terminal_data::ModelCheckLimit;
 use crate::proof_result::SettlementBasis;
+use crate::result::terminal_data::ModelCheckLimit;
 use crate::shared_wire::LocatedReason;
 use fsl_semantics::model::observation::FrameWitness;
 use ix_trace_rs::implements;
 
 pub mod wire;
 use wire::{
-    present, AdmissionUsage, Category, ClauseRunDocument, Disposition, FrameWitnessRecord, Outcome, OutcomeValue, RefusalRecord, RunResultFormat, Stage,
-    Usage,
+    present, AdmissionUsage, Category, ClauseRunDocument, Disposition, FrameWitnessRecord, Outcome,
+    OutcomeValue, RefusalRecord, RunResultFormat, Stage, Usage,
 };
 use wire::{source_identity_uri, validate_extraction};
 pub use wire::{
@@ -36,7 +35,10 @@ pub use wire::{
 };
 
 mod label;
-pub use label::{read_labelled, read_route_result, FormatMarker, Label, Labelled, RouteResult};
+pub use label::{
+    read_labelled, read_route_result, AccountingIdentity, FormatMarker, Label, Labelled,
+    RouteResult, ACCOUNTING_IDENTITY,
+};
 mod protocol;
 pub use protocol::ProtocolAnalysisRecord;
 mod protocol_entry;
@@ -115,7 +117,9 @@ impl core::fmt::Display for NativeRunResultError {
                 f,
                 "cannot read clause-run result for canonical encoding: {error}",
             ),
-            Self::Canonical(error) => write!(f, "cannot encode clause-run result canonically: {error}"),
+            Self::Canonical(error) => {
+                write!(f, "cannot encode clause-run result canonically: {error}")
+            }
             Self::IncompleteProjection(state) => write!(
                 f,
                 "semantic-incomplete projection has not been admitted by its owner: {state:?}",
@@ -174,7 +178,7 @@ impl From<filament_canonical::Error> for NativeRunResultError {
     }
 }
 
-/// A refused `native-run-result/2` read, with the failing wire member named.
+/// A refused `native-run-result/3` read, with the failing wire member named.
 #[derive(Debug, thiserror::Error)]
 pub enum NativeRunReadError {
     /// The identifier is absent or is not the one supported version.
@@ -696,6 +700,8 @@ impl CommandErrorRecord {
 #[serde(deny_unknown_fields)]
 struct CommandErrorRead {
     format: String,
+    #[serde(rename = "accounting_policy")]
+    _accounting_policy: label::AccountingIdentity,
     stage: String,
     code: String,
     #[serde(default, deserialize_with = "present")]
@@ -1324,7 +1330,8 @@ mod refusal_locus_tests {
 
     fn clause_document(locus: Value) -> Value {
         json!({
-            "format": "native-run-result/2",
+            "format": "native-run-result/3",
+            "accounting_policy": "filament.value.accounting/v2",
             "basis": "unavailable",
             "usage": {
                 "admission": {"document_bytes": 0, "objects": 0, "values": 0},
@@ -1351,7 +1358,7 @@ mod refusal_locus_tests {
     }
 
     fn diagnostic_document(locus: Value) -> Value {
-        json!({"format":"filament-outcome/1","diagnostics":[{
+        json!({"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","diagnostics":[{
             "code":"unsupported_projection","cause":"unbounded-extent","details":null,
             "locus":locus,"message":"operation move parameter n: Integer"}]})
     }
@@ -1496,7 +1503,7 @@ mod refusal_locus_tests {
     fn imported_command_details_are_closed_without_native_labels_or_bytes() {
         let locus = imported_locus();
         let details = json!({"path":locus["file"],"sourceIdentity":locus["sourceIdentity"],"span":locus["span"]});
-        let document = |details| json!({"format":"native-run-result/2","stage":"check","code":"unsupported_projection","cause":"unbounded-extent","message":"parameter n: Integer","basis":"unavailable","details":details});
+        let document = |details| json!({"format":"native-run-result/3","accounting_policy":"filament.value.accounting/v2","stage":"check","code":"unsupported_projection","cause":"unbounded-extent","message":"parameter n: Integer","basis":"unavailable","details":details});
         let NativeRunResult::CommandError(record) =
             read_native_run_result(&serde_json::to_vec(&document(details.clone())).unwrap())
                 .unwrap()
@@ -2201,7 +2208,7 @@ impl OutcomeDiagnosticRead {
     }
 }
 
-/// Read only the diagnostics of `filament-outcome/1`, under explicit input
+/// Read only the diagnostics of `filament-outcome/2`, under explicit input
 /// and working-byte bounds. Loci use the same closed decoder as native results.
 /// This does not validate or admit items, results, registry or other payloads,
 /// and does not construct an admitted [`crate::OutcomeDocument`].
@@ -2233,6 +2240,18 @@ pub fn read_outcome_diagnostics(
         .unwrap_or("<missing>");
     if format != crate::outcome::label::OUTCOME_FORMAT {
         return Err(NativeRunReadError::UnsupportedFormat(format.to_owned()));
+    }
+    let identity = root
+        .get("accounting_policy")
+        .and_then(|node| match node.node() {
+            Node::String(value) => Some(value.as_ref()),
+            _ => None,
+        });
+    if identity != Some("filament.value.accounting/v2") {
+        return Err(NativeRunReadError::invalid(
+            "accounting_policy",
+            "the fixed accounting identity is required",
+        ));
     }
     let diagnostics = root.get("diagnostics").ok_or_else(|| {
         NativeRunReadError::invalid("diagnostics", "a diagnostic array is required")
@@ -2510,10 +2529,9 @@ pub fn read_native_run_result_bounded(
     }
 }
 
-
 /// The members of FR-283's record a monitor item carries besides its label
 /// and cause (FR-286 "Monitor documents from clause runs"), each written by
-/// the one `native-run-result/2` writer.
+/// the one `native-run-result/3` writer.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct ItemRecord {
@@ -2543,9 +2561,7 @@ pub trait ClauseItemSource {
 }
 
 #[doc(hidden)]
-pub fn item_record<R: ClauseItemSource>(
-    report: &R,
-) -> Result<ItemRecord, NativeRunResultError> {
+pub fn item_record<R: ClauseItemSource>(report: &R) -> Result<ItemRecord, NativeRunResultError> {
     report.item_record()
 }
 
@@ -2785,7 +2801,7 @@ pub fn undefined_item_disposition_value(
     Ok(value)
 }
 
-/// FR-652, FSpec FR-352: the `native-run-result/2` clause-run document of one
+/// FR-652, FSpec FR-352: the `native-run-result/3` clause-run document of one
 /// value-invariant item, written through the one declared document type.
 /// `usage` is the admission consumed.
 ///
@@ -2801,6 +2817,7 @@ pub fn item_run_result_value(
     let (disposition, basis, axes) = item_run_parts(outcome)?;
     let document = ClauseRunDocument {
         format: RunResultFormat::new(),
+        accounting_policy: AccountingIdentity::new(),
         disposition,
         usage: Usage {
             admission: AdmissionUsage {
@@ -2834,7 +2851,7 @@ pub fn item_run_result_value(
 /// A clause run this writer reads. The clause rank implements it for its
 /// report, so the writer's entry points name no clause-rank type.
 pub trait NativeClauseRun {
-    /// The `native-run-result/2` bytes of this run, after the refusals every
+    /// The `native-run-result/3` bytes of this run, after the refusals every
     /// writer applies before it writes.
     fn write_native(
         &self,
@@ -2864,7 +2881,7 @@ pub fn same_clause_run_disposition<R: NativeClauseRun>(
     before.same_native_disposition(after, selection)
 }
 
-/// Serialize one FR-109 report as RFC 8785 `native-run-result/2` bytes.
+/// Serialize one FR-109 report as RFC 8785 `native-run-result/3` bytes.
 /// A carried model witness requires [`write_clause_run_result_for`] with its
 /// actual model selection; this entry refuses rather than guessing its limits.
 pub fn write_clause_run_result<R: NativeClauseRun>(

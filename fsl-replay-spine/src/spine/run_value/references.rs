@@ -61,8 +61,13 @@ impl fsl_eval::simulation::model::ModelKeyBudget for PlainValueBudget {
 }
 
 impl fsl_eval::simulation::model::RunValueBudget for PlainValueBudget {
-    fn begin_reference(&mut self, _: &filament_exact::ObjectReference) -> Result<(), ModelKeyError> {
-        Err(ModelKeyError::Unsupported("reference has no admitted normalization owner"))
+    fn begin_reference(
+        &mut self,
+        _: &filament_exact::ObjectReference,
+    ) -> Result<(), ModelKeyError> {
+        Err(ModelKeyError::Unsupported(
+            "reference has no admitted normalization owner",
+        ))
     }
     fn end_reference(&mut self) {}
 }
@@ -210,7 +215,8 @@ pub fn reference_helper_details(
 mod tests {
     use super::*;
     use crate::reference_codec::refusal::{
-        reference_cancel_cause, reference_error_cause, reference_error_code, reference_error_pointer,
+        reference_cancel_cause, reference_error_cause, reference_error_code,
+        reference_error_pointer,
     };
     use crate::reference_codec::ReferenceFailure;
     use fsl_foundation::diagnostic::Code;

@@ -228,9 +228,12 @@ impl<'s> ClauseSource<'s> {
     pub fn monitor_context(self) -> Option<(&'s NodeKey, &'s filament_exact::Origin, &'s NodeKey)> {
         match self {
             Self::Source(node) => Some((node.identity(), node.claim(), node.over())),
-            Self::Package { key, use_claim: Some(claim), parameter: Some(parameter), .. } => {
-                Some((key, claim.origin(), parameter))
-            }
+            Self::Package {
+                key,
+                use_claim: Some(claim),
+                parameter: Some(parameter),
+                ..
+            } => Some((key, claim.origin(), parameter)),
             Self::Package { .. } => None,
         }
     }
@@ -355,11 +358,23 @@ impl<'a> ModelSystem<'a> {
                     &budget,
                 )?)
             }
-            (ClauseSource::Package { clause, key, use_claim: Some(claim), .. }, None)
-                if claim.node() == key => {
-                let package = self.input().package_owner()
-                    .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?.package();
-                let (ledger, _) = self.input().reference_budget()
+            (
+                ClauseSource::Package {
+                    clause,
+                    key,
+                    use_claim: Some(claim),
+                    ..
+                },
+                None,
+            ) if claim.node() == key => {
+                let package = self
+                    .input()
+                    .package_owner()
+                    .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?
+                    .package();
+                let (ledger, _) = self
+                    .input()
+                    .reference_budget()
                     .ok_or(LettersRefusal::NativeJoinBudgetUnavailable)?;
                 let Ok(mut native) = ledger.lock() else {
                     return Err(LettersRefusal::NativeJoinBudgetUnavailable.into());
@@ -370,7 +385,8 @@ impl<'a> ModelSystem<'a> {
                     if !matches!(node, filament_checked::model::temporal::FormulaNode::Holds) {
                         continue;
                     }
-                    let term = package.project_holds_for_use(claim, position, &mut native)
+                    let term = package
+                        .project_holds_for_use(claim, position, &mut native)
                         .map_err(LettersRefusal::from)?;
                     let mut captures = false;
                     for &(_, binder) in term.binders() {
@@ -389,12 +405,15 @@ impl<'a> ModelSystem<'a> {
                     }
                     retain_policy_literals(&term, &mut literals, &budget)?;
                 }
-                if let Some(term) = package.project_guard_for_use(claim, &mut native)
-                    .map_err(LettersRefusal::from)? {
+                if let Some(term) = package
+                    .project_guard_for_use(claim, &mut native)
+                    .map_err(LettersRefusal::from)?
+                {
                     retain_policy_literals(&term, &mut literals, &budget)?;
                 }
                 for index in 0..clause.captures().len() {
-                    let term = package.project_capture_for_use(claim, index, &mut native)
+                    let term = package
+                        .project_capture_for_use(claim, index, &mut native)
                         .map_err(LettersRefusal::from)?;
                     retain_policy_literals(&term, &mut literals, &budget)?;
                 }
@@ -624,8 +643,17 @@ fn retain_policy_literals(
     let mut index = 0;
     while let Some(node) = term.projection().kind(index) {
         budget.work(1)?;
-        if let filament_checked::node::NodeKind::ReferenceLiteral { object_type, identity } = node {
-            super::reference_bindings::retain_policy_literal(literals, object_type, identity, budget)?;
+        if let filament_checked::node::NodeKind::ReferenceLiteral {
+            object_type,
+            identity,
+        } = node
+        {
+            super::reference_bindings::retain_policy_literal(
+                literals,
+                object_type,
+                identity,
+                budget,
+            )?;
         }
         index += 1;
     }
@@ -655,10 +683,14 @@ impl<'s, 'a> ClauseLetters<'s, 'a> {
 
     pub(super) fn plan_atom_reads_captures(&self, atom: FormulaNodeId) -> bool {
         match self.preparation.node {
-            ClauseSource::Source(node) => node.atom_reads_captures(
-                FormulaNodeId::from_arena_index(atom.index()),
-            ),
-            ClauseSource::Package { .. } => self.preparation.capture_atoms.binary_search(&atom.index()).is_ok(),
+            ClauseSource::Source(node) => {
+                node.atom_reads_captures(FormulaNodeId::from_arena_index(atom.index()))
+            }
+            ClauseSource::Package { .. } => self
+                .preparation
+                .capture_atoms
+                .binary_search(&atom.index())
+                .is_ok(),
         }
     }
     #[implements("FSpec-FR-803-AC-3", "FR-205-AC-17")]
@@ -1203,14 +1235,20 @@ impl ModelLetters for ClauseLetters<'_, '_> {
     fn begin_position(&self, state: &ModelSimState) -> Result<(), AtomStop> {
         let evaluator = self.preparation.system.evaluator();
         let (clause, key, claim) = match self.preparation.node {
-            ClauseSource::Source(node) => (node.clause(), node.identity(), Some(
-                filament_semantic_value::provenance::OccurrenceKey::new(
-                    node.identity().clone(), node.claim().clone(),
-                ),
-            )),
-            ClauseSource::Package { clause, key, use_claim, .. } => {
-                (clause, key, use_claim.cloned())
-            }
+            ClauseSource::Source(node) => (
+                node.clause(),
+                node.identity(),
+                Some(filament_semantic_value::provenance::OccurrenceKey::new(
+                    node.identity().clone(),
+                    node.claim().clone(),
+                )),
+            ),
+            ClauseSource::Package {
+                clause,
+                key,
+                use_claim,
+                ..
+            } => (clause, key, use_claim.cloned()),
         };
         let count_for = |model: &str, population: &str| {
             state.state().populations.iter().find_map(|(key, objects)| {
@@ -1222,7 +1260,9 @@ impl ModelLetters for ClauseLetters<'_, '_> {
             .temporal_population_refusal(clause, key, claim.as_ref(), &count_for)
             .map_err(AtomStop::Fault)?;
         if let Some(refusal) = refusal {
-            return Err(AtomStop::Refused(Box::new(ClauseOutcome::KernelRefused(refusal))));
+            return Err(AtomStop::Refused(Box::new(ClauseOutcome::KernelRefused(
+                refusal,
+            ))));
         }
         Ok(())
     }

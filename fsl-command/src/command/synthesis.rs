@@ -896,7 +896,7 @@ fn value_limits(selection: &Selection) -> RequestLimits {
     }
 }
 
-/// Run the native-run/1 synthesis selection when present.
+/// Run the native-run/2 synthesis selection when present.
 #[implements("FR-255-AC-32", "FR-255-AC-33")]
 #[implements("FR-755-AC-2", "FR-755-AC-4")]
 #[implements("FSpec-FR-819-AC-1", "FSpec-FR-819-AC-2", "FSpec-FR-819-AC-3")]

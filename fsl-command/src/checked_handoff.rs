@@ -314,7 +314,7 @@ impl Error {
         }
     }
 
-    /// The wire-safe name used by `filament-outcome/1` inspect refusals.
+    /// The wire-safe name used by `filament-outcome/2` inspect refusals.
     #[implements("FR-665-AC-7")]
     pub fn code_name(&self) -> &'static str {
         match self.code() {
@@ -420,7 +420,7 @@ pub fn write_with(
 }
 
 /// Write a handoff from the checked inputs and package already produced by
-/// `native-compile/1`. The byte equality guard runs before read-back or any
+/// `native-compile/2`. The byte equality guard runs before read-back or any
 /// filesystem write.
 pub(crate) fn write_compiled_from_command(
     request: &CheckedHandoffRequest,

@@ -12,7 +12,6 @@ use fsl_semantics::model::accounting::{NormalizationChargePoint, NormalizationLi
 use fsl_semantics::model::intake::ModelPackageInput;
 use serde_json::json;
 
-
 use super::fixture::fixture;
 
 #[derive(Default)]
@@ -39,9 +38,12 @@ fn canonical_run_conversion_and_execution_share_one_limit() {
         models,
         NormalizationChargePoint::ReferenceCatalog,
     );
-    let catalog =
-        ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &mut catalog_budget)
-            .unwrap();
+    let catalog = ReferenceCatalog::from_checked_call(
+        &fixture._compiled.package,
+        models,
+        &mut catalog_budget,
+    )
+    .unwrap();
     let codec = ReferenceCodec::for_checked_call(
         &catalog,
         &fixture._compiled.package,
@@ -245,7 +247,8 @@ fn review_fix_codec_depth_policy_has_no_implicit_ceiling() {
         NormalizationChargePoint::ReferenceCatalog,
     );
     let catalog =
-        ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &mut owner).unwrap();
+        ReferenceCatalog::from_checked_call(&fixture._compiled.package, models, &mut owner)
+            .unwrap();
     let codec = ReferenceCodec::for_checked_call(
         &catalog,
         &fixture._compiled.package,

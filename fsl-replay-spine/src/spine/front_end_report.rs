@@ -2,12 +2,12 @@
 //! FR-286: the category and diagnostics a stopped front-end operation
 //! reports, read by the outcome document and the fence checkers.
 
-use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
 use filament_exact::CancelCause;
 use filament_semantic_value::catalog::{Category, InternalFault};
-use fsl_foundation::diagnostic::{Code, StageFailure};
 #[cfg(feature = "filament-extraction")]
 use fsl_foundation::diagnostic::Staged;
+use fsl_foundation::diagnostic::{Code, StageFailure};
+use fsl_replay_base::outcome::diagnostic::OutcomeDiagnosticExt as _;
 
 #[cfg(feature = "filament-extraction")]
 use super::CheckedUnit;
@@ -44,10 +44,7 @@ pub(crate) fn check_category_and_diagnostics(
 
 /// The report of a front-end `operation`'s failure.
 #[doc(hidden)]
-pub fn front_end_failure_report(
-    operation: Operation,
-    failure: &FrontEndFailure,
-) -> FrontEndReport {
+pub fn front_end_failure_report(operation: Operation, failure: &FrontEndFailure) -> FrontEndReport {
     match failure {
         StageFailure::Refused(refusal) => FrontEndReport {
             stage: Some(refusal.stage()),

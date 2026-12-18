@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-267: the one declared type of the `native-run-result/2` clause-run
+//! FR-267: the one declared type of the `native-run-result/3` clause-run
 //! document (FSpec FR-352 `Members`, `Outcome axes` and the disposition
 //! members), ADR-037's FSL wire module for this format.
 //!
@@ -961,12 +961,13 @@ pub struct AdmittedWire {
     pub observation: String,
 }
 
-/// The clause-run form of `native-run-result/2` (FSpec FR-352 `Members`).
+/// The clause-run form of `native-run-result/3` (FSpec FR-352 `Members`).
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 #[doc(hidden)]
 pub struct ClauseRunDocument {
     pub format: RunResultFormat,
+    pub accounting_policy: super::label::AccountingIdentity,
     pub disposition: Disposition,
     pub usage: Usage,
     pub basis: SettlementBasis,

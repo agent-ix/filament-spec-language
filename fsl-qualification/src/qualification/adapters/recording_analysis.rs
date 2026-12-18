@@ -44,7 +44,7 @@ pub(super) fn execute(
     cancel: &fsl_replay::Cancel,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(inputs, WireFormat::AnalyzeRequest)?
-        .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/1 request"))?;
+        .ok_or_else(|| Failure::decode("/input/files", "requires one native-analyze/2 request"))?;
     let execution =
         super::native_analyze::execute_recording(inputs, file, bytes, operands, analysis, cancel)?;
     let bytes = execution
@@ -172,7 +172,7 @@ mod tests {
     use std::path::Path;
 
     fn envelope(items: Vec<Value>) -> Vec<u8> {
-        serde_json::to_vec(&json!({"format":"filament-outcome/1","operation":"analyze",
+        serde_json::to_vec(&json!({"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","operation":"analyze",
             "last_stage":null,"category":"success","items":items,
             "diagnostics":[],"artifacts":[],"result":null,
             "aggregate":{"status":"incomplete","gaps":[]},"registry":[]}))
@@ -390,7 +390,7 @@ mod tests {
         }
     }
     fn request(package: Option<&str>) -> Value {
-        let mut value = json!({"format":"native-analyze/1","request":{"items":[{"claim":"Pay","kind":"global-conformance","recording":{"authority":"test","identity":"selected-A"}}]}});
+        let mut value = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":{"items":[{"claim":"Pay","kind":"global-conformance","recording":{"authority":"test","identity":"selected-A"}}]}});
         value["request"][if package.is_some() {
             "package"
         } else {

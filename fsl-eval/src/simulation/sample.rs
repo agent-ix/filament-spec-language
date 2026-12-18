@@ -14,11 +14,13 @@ use crate::simulation::choice::{choose, ChoicePoint, Weights};
 use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
-use crate::simulation::order::{expand, expand_under, sorted_initial, Expanded, OrderedSuccessor, SuccessorOrder};
+use crate::simulation::order::{
+    expand, expand_under, sorted_initial, Expanded, OrderedSuccessor, SuccessorOrder,
+};
 use crate::simulation::trace::{SampleProvenance, SimulationTraceStep, StopReason, Trace};
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 
 /// The one generator `sample_request` runs (FR-101).
 const SAMPLER_IDENTITY: &str = "filament.simulation.sampler/v1";
@@ -314,7 +316,8 @@ fn sample<S: TransitionSystem, E: SampleExpansionSource<S::TransitionId, S::Stat
                     return Err(NotSimulated::native_construction(*stop));
                 }
                 let state_findings = system.findings_at_stop(&current);
-                if let Ok(state_findings) = fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
+                if let Ok(state_findings) =
+                    fsl_foundation::NonEmptyVec::try_from_vec(state_findings)
                 {
                     findings.push(StateFindings {
                         state: current_key.clone(),

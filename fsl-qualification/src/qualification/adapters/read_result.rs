@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! The `tool/read-result` subject: one typed result document read through the
-//! strict `native-run-result/2` reader (FR-350-AC-60).
+//! strict `native-run-result/3` reader (FR-350-AC-60).
 
 use fsl_foundation::unique_json::Deep;
 use fsl_replay::protocol_analysis::KeyReadError;

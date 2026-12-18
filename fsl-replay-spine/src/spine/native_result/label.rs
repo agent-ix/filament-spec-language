@@ -6,7 +6,7 @@
 //! [`FormatMarker`], so the label is written and admitted by one rule
 //! ([`WireFormat::admit`]) and never as a literal. [`read_labelled`] is the
 //! one bounded byte stage; [`read_route_result`] is the one dispatch of a
-//! route whose result is its own document or a `native-run-result/2` command
+//! route whose result is its own document or a `native-run-result/3` command
 //! error.
 
 use core::fmt;
@@ -17,6 +17,37 @@ use filament_canonical::{Document, Node};
 use fsl_foundation::wire_format::WireFormat;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+
+/// The fixed accounting identity carried by accounting-bearing run results.
+pub const ACCOUNTING_IDENTITY: &str = "filament.value.accounting/v2";
+
+/// A required fixed accounting identity member.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct AccountingIdentity;
+
+impl AccountingIdentity {
+    /// The fixed accounting identity.
+    pub const fn new() -> Self {
+        Self
+    }
+}
+
+impl Serialize for AccountingIdentity {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(ACCOUNTING_IDENTITY)
+    }
+}
+
+impl<'de> Deserialize<'de> for AccountingIdentity {
+    fn deserialize<D: serde::Deserializer<'de>>(decoder: D) -> Result<Self, D::Error> {
+        let found = String::deserialize(decoder)?;
+        if found == ACCOUNTING_IDENTITY {
+            Ok(Self)
+        } else {
+            Err(serde::de::Error::custom("unsupported accounting identity"))
+        }
+    }
+}
 
 use super::{
     read_native_run_result_bounded, read_typed, CommandErrorRecord, NativeRunLimits,
@@ -177,16 +208,16 @@ pub fn read_labelled<T: Labelled>(
 }
 
 /// What a route that has its own result document returns: that record, or the
-/// `native-run-result/2` command error of a refused request.
+/// `native-run-result/3` command error of a refused request.
 pub enum RouteResult<R> {
     /// The route's own document.
     Record(R),
-    /// A command error of the `native-run-result/2` format (FR-267).
+    /// A command error of the `native-run-result/3` format (FR-267).
     CommandError(Box<CommandErrorRecord>),
 }
 
 /// Read a route's result: its own document under [`Labelled::FORMAT`], or a
-/// `native-run-result/2` command error. A clause-run or protocol document of
+/// `native-run-result/3` command error. A clause-run or protocol document of
 /// that format is not a result of the route and is refused.
 ///
 /// # Errors

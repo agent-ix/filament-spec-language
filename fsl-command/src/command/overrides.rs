@@ -34,9 +34,9 @@ pub enum RunRoute {
     ModelBasedTest,
     /// A `refinement_transfer` member.
     RefinementTransfer,
-    /// A batch `native-monitor/1` run.
+    /// A batch `native-monitor/2` run.
     Monitor,
-    /// A `native-replay/1` run.
+    /// A `native-replay/2` run.
     Replay,
     /// A `call` run from source.
     Call,
@@ -280,7 +280,11 @@ impl RunRoute {
             Self::ValueSynthesis => evaluates(compiling!()),
             Self::PackageSynthesis => evaluates(StageSettings::Families(&[Family::Imports])),
             Self::PackagePlanSynthesis => evaluates(StageSettings::Families(&[
-                Family::Imports, Family::Model, Family::Observation, Family::Emit, Family::Identity,
+                Family::Imports,
+                Family::Model,
+                Family::Observation,
+                Family::Emit,
+                Family::Identity,
             ])),
             Self::ModelBasedTest => evaluates(compiling!(Observation, Expansion)),
             Self::RefinementTransfer | Self::TlLowering | Self::ValueInvariants => {

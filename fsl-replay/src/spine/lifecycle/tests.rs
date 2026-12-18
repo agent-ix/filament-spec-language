@@ -61,30 +61,39 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 #[test]
 #[trace("FSpec-TC-223", "FSpec-FR-303-AC-5")]
 fn authoring_observes_one_check_without_changing_stage_work_or_emission() {
-    let types = format!("{HEADER}type Small = Int[0, 9]; function f using v(x: Small): Small pure {{ x }}");
+    let types =
+        format!("{HEADER}type Small = Int[0, 9]; function f using v(x: Small): Small pure {{ x }}");
     let (_, answer) = authoring_completion_preserves_check(
         &types,
         types.find("x: Small").unwrap() + "x: ".len(),
         None,
     );
-    let [small] = answer.candidates.as_slice() else { panic!("one admitted alias: {answer:?}"); };
+    let [small] = answer.candidates.as_slice() else {
+        panic!("one admitted alias: {answer:?}");
+    };
     assert_eq!(small.spelling, "Small");
     assert!(matches!(
         small.resolved_type,
-        fsl_semantics::check::ResolvedDeclarationType::AdmittedValue(filament_exact::ValueType::Int(_))
+        fsl_semantics::check::ResolvedDeclarationType::AdmittedValue(
+            filament_exact::ValueType::Int(_)
+        )
     ));
 
-    let model = format!("{HEADER}profile m = \"filament.model.complete/v1\";
+    let model = format!(
+        "{HEADER}profile m = \"filament.model.complete/v1\";
         object Order identity (total) {{
             total: Int[0, 9]; population orders;
             operation size(): Integer; operation count(): Integer;
         }}
         body Size using m on Order::size() {{ 1 }}
         body Count using m on Order::count() {{ 2 }}
-        invariant Check using m on Order at current {{ self.size() = 1 }}");
+        invariant Check using m on Order at current {{ self.size() = 1 }}"
+    );
     let point = model.find("self.size()").unwrap() + "self.".len();
     let (_, answer) = authoring_completion_preserves_check(&model, point, None);
-    let [count, size] = answer.candidates.as_slice() else { panic!("both admitted dispatch families: {answer:?}"); };
+    let [count, size] = answer.candidates.as_slice() else {
+        panic!("both admitted dispatch families: {answer:?}");
+    };
     assert_eq!((&*count.spelling, &*size.spelling), ("count", "size"));
     assert_eq!(answer.replacement.start, point);
     assert_eq!(answer.replacement.end, point + "size".len());
@@ -153,7 +162,10 @@ fn authoring_completion_preserves_check(
     bytes: &str,
     point: usize,
     clock: Option<fsl_package::ClockConfiguration>,
-) -> (Option<fsl_semantics::check::PositionProfile>, fsl_semantics::check::CompletionAnswer) {
+) -> (
+    Option<fsl_semantics::check::PositionProfile>,
+    fsl_semantics::check::CompletionAnswer,
+) {
     use fsl_foundation::budget::OutputAdmissionLimits;
     use fsl_semantics::check::{AuthoringObservation, AuthoringQueryKind, AuthoringQueryOutput};
 

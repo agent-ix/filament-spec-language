@@ -6,9 +6,9 @@ use filament_exact::{Cancel, ScalarLimits};
 use fsl_foundation::SourceIdentity;
 use fsl_semantics::model::observation::{ClauseSelection, DocumentRef, ObservationLimits};
 
-use fsl_eval::temporal::ProgressLedger;
 use super::trace_input::{OverObject, TraceInput};
 use super::{DependencyInput, OperationName, RequestClocks, SpineLimits};
+use fsl_eval::temporal::ProgressLedger;
 
 /// FR-109's `Function` selection argument value: FR-100's canonical
 /// integer, or an object reference resolved in the selection's current

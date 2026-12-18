@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The `simulation` item of a `native-analyze/1` request (FR-634): an
+//! The `simulation` item of a `native-analyze/2` request (FR-634): an
 //! enumeration or a seeded sampling of the subject's nondeterministic
 //! behaviour through FR-120's simulator, within explicit bounds (FSpec
 //! FR-181). It settles no claim and is not negotiated: it runs in process,

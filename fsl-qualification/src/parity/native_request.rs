@@ -491,7 +491,9 @@ fn hex_decode(text: &str) -> Option<String> {
         return None;
     }
     encoded
-        .as_chunks::<2>().0.iter()
+        .as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| Some((nibble(pair[0])? << 4) | nibble(pair[1])?))
         .collect::<Option<Vec<_>>>()
         .and_then(|bytes| String::from_utf8(bytes).ok())
@@ -643,7 +645,7 @@ mod corpus_subject_tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("unit.native"),
             "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction f using v(): Boolean pure { true }\n").unwrap();
-        let base = json!({"format":"native-run/1","request":{"models":[],
+        let base = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],
             "program":{"source":{"file":"unit.native","authority":"test","identity":"parity","document":"Parity","formal_revision":1}}}});
         std::fs::write(root.path().join("start.json"), b"{}").unwrap();
         let mut vectors = Vec::new();
@@ -708,8 +710,8 @@ mod corpus_subject_tests {
         for bytes in [
             serde_json::to_vec(&mixed).unwrap(),
             b"{invalid-json".to_vec(),
-            br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":null}}"#.to_vec(),
-            br#"{"format":"native-run/1","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":{}}}"#.to_vec(),
+            br#"{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":null}}"#.to_vec(),
+            br#"{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":{"source":{"file":"unit.native"}},"tl_lowering":{}}}"#.to_vec(),
         ] {
             std::fs::write(root.path().join("mixed.json"), bytes).unwrap();
             let mut inputs = CaseInputs::default();
@@ -729,7 +731,7 @@ mod corpus_subject_tests {
         let root = tempfile::tempdir().unwrap();
         std::fs::write(root.path().join("unit.native"), b"owner checks semantics").unwrap();
         std::fs::write(root.path().join("start.json"), b"{}").unwrap();
-        let base = json!({"format":"native-run/1","request":{"models":[],
+        let base = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],
             "program":{"source":{"file":"unit.native","authority":"test","identity":"parity","document":"Parity","formal_revision":1}},
             "tl_lowering":{"clause":"Low","cross_evaluate":{"initial":"start.json","max_steps":1}}}});
         let files = json!([
@@ -853,7 +855,7 @@ mod i11_tests {
             ("descriptor", b"{}"),
             (
                 "second",
-                br#"{"format":"native-run/1","request":{"call":{}}}"#,
+                br#"{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"call":{}}}"#,
             ),
             ("call", b"{}"),
         ] {
@@ -929,7 +931,7 @@ mod i11_tests {
     #[trace("FR-563-AC-17")]
     fn selected_function_defects_without_named_manifest_remain_unbuildable() {
         let root = tempfile::tempdir().unwrap();
-        let request = json!({"format":"native-run/1","request":{"program":{"source":{"file":"unlisted.native"}},"models":[],"call":{"function":"inc","arguments":[]}}});
+        let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"program":{"source":{"file":"unlisted.native"}},"models":[],"call":{"function":"inc","arguments":[]}}});
         std::fs::write(
             root.path().join("function"),
             serde_json::to_vec(&request).unwrap(),

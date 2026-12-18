@@ -112,14 +112,13 @@ pub(crate) use lifecycle::check_for_continuation;
 #[cfg(feature = "test-support")]
 pub use lifecycle::package_with_temporal_selections_and_probe;
 pub use lifecycle::{
-    admit_parsed_unit_list, check, check_units, check_with_profile_catalog,
-    core_vocabulary, extension_forms, package, package_with_temporal_selections, parse,
-    parse_selecting_extensions, parse_selecting_extensions_context,
-    parse_with_context, parse_with_extensions, parse_with_extensions_context, preflight_unit_list,
-    refusal_or_fault, select, select_units, AdmittedModels, AdmittedUnitList, CheckSubject,
-    CheckedUnit, EmittedUnit, FrontEndFailure, FrontEndFailurePayload, ObligationState,
-    ParseRequest, ParsedUnitSource, PendingObligation, PositionCheckOptions, PreparedPositionInputs,
-    ProfileCatalogInput, ProfileCheckFailure,
+    admit_parsed_unit_list, check, check_units, check_with_profile_catalog, core_vocabulary,
+    extension_forms, package, package_with_temporal_selections, parse, parse_selecting_extensions,
+    parse_selecting_extensions_context, parse_with_context, parse_with_extensions,
+    parse_with_extensions_context, preflight_unit_list, refusal_or_fault, select, select_units,
+    AdmittedModels, AdmittedUnitList, CheckSubject, CheckedUnit, EmittedUnit, FrontEndFailure,
+    FrontEndFailurePayload, ObligationState, ParseRequest, ParsedUnitSource, PendingObligation,
+    PositionCheckOptions, PreparedPositionInputs, ProfileCatalogInput, ProfileCheckFailure,
     ProtocolCheckSite, TypeDeclaration, TypeReport, TypeRequirement, UnitCheckOptions,
 };
 pub use subject::{
@@ -308,9 +307,9 @@ pub use native_result::{
     item_run_disposition_value, item_run_result_value, read_labelled, read_native_run_result,
     read_native_run_result_bounded, read_outcome_diagnostics, read_route_result,
     same_clause_run_disposition, temporal_disposition_json, undefined_item_disposition_value,
-    write_clause_run_result, write_clause_run_result_for, CallLocation, CallLocusRecord,
-    CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord, CounterexampleRead,
-    DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
+    write_clause_run_result, write_clause_run_result_for, AccountingIdentity, CallLocation,
+    CallLocusRecord, CallOrigin, ClauseRunRecord, ClosureRead, CommandErrorRecord,
+    CounterexampleRead, DimensionRead, EffectiveIdRead, FairnessGranularityRead, FairnessKindRead,
     FairnessOperationRead, FairnessRead, GuardRead, IndeterminateReasonRead, ItemRunOutcome,
     Located, ModelBindingRead, NativeRunLimits, NativeRunOutcome, NativeRunReadError,
     NativeRunResult, NativeRunResultError, OutcomeDiagnosticRead, ProgressValueRead,

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FSpec FR-833's `native-prove/1` lifecycle, over the shared FR-520 request
+//! FSpec FR-833's `native-prove/2` lifecycle, over the shared FR-520 request
 //! members and the existing analyze/provider settlement path.
 
 use std::path::Path;
@@ -32,7 +32,7 @@ pub struct ProveRunControls<'a> {
     pub cancel: &'a Cancel,
 }
 
-/// Read and settle a `native-prove/1` request with the linked FSL engines.
+/// Read and settle a `native-prove/2` request with the linked FSL engines.
 pub fn prove(
     path: &Path,
     negotiate: &dyn Negotiate,
@@ -232,7 +232,7 @@ mod tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn a_prove_disposition_has_no_invented_terminal_result() {
         let mut document = serde_json::json!({
-            "format": "filament-outcome/1",
+            "format": "filament-outcome/2", "accounting_policy":"filament.value.accounting/v2",
             "operation": "prove",
             "last_stage": "S4",
             "category": "refusal",
@@ -260,7 +260,7 @@ mod tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn a_prove_result_without_its_fr331_record_is_rejected() {
         let document = serde_json::json!({
-            "format": "filament-outcome/1",
+            "format": "filament-outcome/2", "accounting_policy":"filament.value.accounting/v2",
             "operation": "prove",
             "last_stage": "S4",
             "category": "success",
@@ -283,7 +283,7 @@ mod tests {
     #[trace("FSpec-FR-833-AC-20")]
     fn a_result_settled_prove_item_keeps_its_fr331_record_and_result() {
         let document = serde_json::json!({
-            "format": "filament-outcome/1",
+            "format": "filament-outcome/2", "accounting_policy":"filament.value.accounting/v2",
             "operation": "prove",
             "last_stage": "S4",
             "category": "success",

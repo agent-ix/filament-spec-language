@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-620: the `native-analyze/1` request reader and the analyze run over
+//! FR-620: the `native-analyze/2` request reader and the analyze run over
 //! it. The reader applies FR-026's envelope and intake rules, compiles the
 //! program as FR-027 compiles it, provisions the supplied documents under
 //! their own identities, and hands the items to `fsl-analyze`'s resolver
@@ -21,7 +21,6 @@ use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply, Engine, Engines, Sourc
 use fsl_analyze::protocol_analysis::SuppliedTrace;
 use fsl_analyze::provider::{EngineSet, ProviderOptions};
 use fsl_eval::simulation::protocol::{MemorySelection, MemorySelectionRefusal, ResolvedMemory};
-use fsl_foundation::serde_object::Object;
 use fsl_replay::CertificationPolicy;
 use fsl_semantics::model::observation::DocumentProvision;
 use fsl_semantics::model::observation::DocumentRef;
@@ -414,7 +413,7 @@ fn pointer_token(value: &str) -> String {
     value.replace('~', "~0").replace('/', "~1")
 }
 
-/// A read `native-analyze/1` request: its compiled-from sources, supplied
+/// A read `native-analyze/2` request: its compiled-from sources, supplied
 /// documents, subject, items and limits, with no compiler, evaluator or
 /// engine call made.
 pub struct PreparedAnalyze {
@@ -468,7 +467,7 @@ impl PreparedAnalyze {
     }
 }
 
-/// Read a `native-analyze/1` request and every file it selects (FR-620,
+/// Read a `native-analyze/2` request and every file it selects (FR-620,
 /// FR-026), performing no compiler, evaluator, engine or provider call.
 ///
 /// # Errors
@@ -1139,9 +1138,6 @@ fn read<'d>(
     caller: &CommandLimits,
     family: super::request_shape::Family,
 ) -> Result<Readout<'d>> {
-    use fsl_foundation::budget::AccountingPolicy;
-    use wire::RequestKind;
-
     let dependent_bytes = limits.dependent_bytes;
     let format = match family {
         super::request_shape::Family::Prove => {
@@ -1150,40 +1146,21 @@ fn read<'d>(
         _ => fsl_foundation::wire_format::WireFormat::AnalyzeRequest,
     };
     super::request_shape::admit(family, bytes)?;
-    let policy = if super::accounting_policy::format(bytes)
-        .and_then(|format| format.legacy_request())
-        .is_some()
-    {
-        let envelope = super::accounting_policy::read(bytes)?;
-        super::accounting_policy::explicit_work(
-            envelope.request,
-            format,
-            caller.has_explicit_work(),
-        )?;
-        envelope.policy
-    } else {
-        AccountingPolicy::V1
-    };
-    if let Some(explicit) = caller.accounting_policy() {
-        super::accounting_policy::check_association(policy, explicit, "--accounting-policy")?;
-    }
+    super::accounting_binding::refuse_unimplemented(
+        bytes,
+        format,
+        caller.has_explicit_work(),
+        "the analysis route does not supply accounting execution",
+    )?;
     validate_protocol_options(bytes).map_err(|cause| match cause {
         RunCause::Json(error) => invalid("request", error.to_string()),
         cause => cause,
     })?;
-    let mut request: wire::AnalyzeRequest = if policy == AccountingPolicy::V2 {
-        let envelope = super::accounting_policy::read(bytes)?;
-        let Object(request): Object<wire::AnalyzeRequest> =
-            serde_json::from_str(envelope.request.get())
-                .map_err(|error| invalid("request", error.to_string()))?;
-        request.validate()?;
-        request
-    } else {
+    let mut request: wire::AnalyzeRequest =
         super::request_with_format(bytes, format).map_err(|cause| match cause {
             RunCause::Json(error) => invalid("request", error.to_string()),
             cause => cause,
-        })?
-    };
+        })?;
     validate_items(request.items.as_deref())?;
     if family != super::request_shape::Family::Analyze && request.engine_set.is_some() {
         return Err(invalid(
@@ -1197,14 +1174,7 @@ fn read<'d>(
         let (admitted, mut intake) =
             admit_package(directory, dependent_bytes, &request, package, caller)?;
         let memory = read_memory(&request.memory)?;
-        // The admitted checked-package/v2 format is intrinsically accounting
-        // v1. Its checked authority cannot be lent to a successor run.
-        super::accounting_policy::check_association(
-            policy,
-            AccountingPolicy::V1,
-            "/request/package",
-        )?;
-        let members = Box::new(read_run_members(&request, &mut intake, caller, policy)?);
+        let members = Box::new(read_run_members(&request, &mut intake, caller)?);
         return Ok(Readout::Package(Box::new(PackageSelection {
             engine_set,
             admitted,
@@ -1242,7 +1212,7 @@ fn read<'d>(
         limits,
         invocation,
         source_observation,
-    } = read_run_members(&request, &mut intake, caller, policy)?;
+    } = read_run_members(&request, &mut intake, caller)?;
     subject.memory.clone_from(&memory);
     let compile = wire::CompileRequest {
         models: Some(request.models),
@@ -1284,7 +1254,7 @@ fn read<'d>(
     ))
 }
 
-/// Admit the shared source/package members of `native-generate/1` through the
+/// Admit the shared source/package members of `native-generate/2` through the
 /// existing Analyze request reader and its bounded `Intake`. The generation
 /// item list is removed before this call because its FR-290 shape is owned by
 /// the generate lifecycle, not by Analyze's item reader.
@@ -1514,7 +1484,7 @@ pub(super) fn admit_generate_inputs(
 #[implements("FR-636-AC-10")]
 #[implements("FR-636-AC-11")]
 fn validate_protocol_options(bytes: &[u8]) -> Result<()> {
-    let envelope = super::accounting_policy::read(bytes)?;
+    let envelope = super::accounting_binding::read(bytes)?;
     let request: std::collections::BTreeMap<String, &serde_json::value::RawValue> =
         serde_json::from_str(envelope.request.get())?;
     let Some(items) = request.get("items") else {
@@ -1584,7 +1554,7 @@ pub(super) fn read_certification_override(
     }
 }
 
-/// Read the `native-analyze/1` request at `path`, compile its program,
+/// Read the `native-analyze/2` request at `path`, compile its program,
 /// resolve its items, have `negotiate` settle them, run them under `cancel`
 /// and its deadline, and return FR-621's document with its FR-285 exit code.
 ///
@@ -3388,13 +3358,11 @@ fn read_run_members(
     request: &wire::AnalyzeRequest,
     intake: &mut super::Intake<'_>,
     caller: &CommandLimits,
-    policy: fsl_foundation::budget::AccountingPolicy,
 ) -> Result<RunMembers> {
     let (documents, population_paths) =
         read_documents(intake, &request.documents, request.items.as_deref())?;
     let mut limits = analyze_limits(&request.limits, request.deadline_ms);
     caller.apply_to_analyze(&mut limits);
-    let mut limits = limits.with_accounting_policy(policy);
     limits.diagnostics = request
         .diagnostics
         .map(|diagnostics| diagnostics.load_buffering);

@@ -295,7 +295,7 @@ mod tests {
         }
 
         fn request(&self, name: &str, member: &Value, revision: u64) -> Vec<u8> {
-            serde_json::to_vec(&json!({"format": "native-run/1", "request": {
+            serde_json::to_vec(&json!({"format": "native-run/2", "request": {
                 "models": if self.models {
                     json!([{"format": "semantic-ir/2.0.0", "source": {"file": "counter.json",
                         "authority": "contracts", "identity": "counter-reference",
@@ -532,7 +532,7 @@ mod tests {
 
     fn run_member(member: &Value) -> Result<RunResult> {
         let bytes = serde_json::to_vec(&json!({
-            "format": "native-run/1", "request": {"models": [], "export_evidence": member}
+            "format": "native-run/2", "request": {"models": [], "export_evidence": member}
         }))
         .unwrap();
         run(
@@ -594,10 +594,12 @@ mod tests {
     #[test]
     #[trace("FR-262-AC-14", "FR-286-AC-43")]
     fn native_export_replay_allocation_precedes_inconclusive_evidence() {
-        let error = settlement_error(fsl_export::evidence::settle::SettlementError::NativeConstruction {
-            requested: 9191,
-            location: None,
-        });
+        let error = settlement_error(
+            fsl_export::evidence::settle::SettlementError::NativeConstruction {
+                requested: 9191,
+                location: None,
+            },
+        );
         assert!(matches!(
             &error,
             RunCause::NativeConstruction {

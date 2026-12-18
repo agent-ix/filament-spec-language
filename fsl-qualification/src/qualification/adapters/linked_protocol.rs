@@ -73,7 +73,7 @@ fn execute_inner(
     require_distinct_packages: bool,
 ) -> Result<Execution, Failure> {
     let (file, bytes) = super::native_run::request(inputs, WireFormat::CompileRequest)?
-        .ok_or_else(|| Failure::decode("/input/files", "requires one native-compile/1 request"))?;
+        .ok_or_else(|| Failure::decode("/input/files", "requires one native-compile/2 request"))?;
     let directory = super::listed_request_directory(inputs, file, bytes, &[])?;
     if require_distinct_packages {
         require_distinct_model_packages(inputs, file, bytes)?;

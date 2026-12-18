@@ -3,17 +3,15 @@
 
 #[cfg(test)]
 mod family_incomplete_call_wire_tests {
-    use fsl_replay_base::proof_result::SettlementBasis;
-    use crate::spine::clause::{ClauseRunReport, ClauseDisposition, ClauseRunUsage};
-    use fsl_replay_spine::spine::{
-        read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
-    };
-    use fsl_replay_spine::spine::{
-        CallIncomplete, CallOutcome, CallRefusal,
-    };
+    use crate::spine::clause::{ClauseDisposition, ClauseRunReport, ClauseRunUsage};
     use filament_exact::{ChargePoint, Incomplete, LimitKind};
     use filament_semantic_value::catalog::CatalogCode;
     use fsl_foundation::semantic_incomplete::SemanticIncomplete;
+    use fsl_replay_base::proof_result::SettlementBasis;
+    use fsl_replay_spine::spine::{
+        read_native_run_result, write_clause_run_result, NativeRunOutcome, NativeRunResult,
+    };
+    use fsl_replay_spine::spine::{CallIncomplete, CallOutcome, CallRefusal};
     use ix_trace_rs::trace;
 
     fn report(disposition: ClauseDisposition) -> ClauseRunReport {
@@ -128,9 +126,9 @@ mod family_incomplete_call_wire_tests {
     #[test]
     #[trace("FR-644-AC-7")]
     fn public_disposition_changes_include_refusal_fields_and_ignore_usage() {
+        use fsl_foundation::diagnostic::LimitExceeded;
         use fsl_replay_spine::spine::IdentityEncodingRefusal as EncodingRefusal;
         use fsl_replay_spine::spine::TemporalTraceRefusal;
-        use fsl_foundation::diagnostic::LimitExceeded;
         let refused = |bound, actual| {
             report(ClauseDisposition::TemporalRefusal(
                 TemporalTraceRefusal::Encoding(EncodingRefusal::Limit(LimitExceeded::new(
@@ -178,9 +176,9 @@ mod family_incomplete_call_wire_tests {
     #[test]
     #[trace("FR-259-AC-6", "FR-259-AC-7")]
     fn identity_encoding_refusals_keep_resource_fields_in_native_results() {
+        use fsl_foundation::diagnostic::LimitExceeded;
         use fsl_replay_spine::spine::IdentityEncodingRefusal as EncodingRefusal;
         use fsl_replay_spine::spine::TemporalTraceRefusal;
-        use fsl_foundation::diagnostic::LimitExceeded;
         let cases = [
             (
                 EncodingRefusal::Limit(LimitExceeded::new(
@@ -298,11 +296,11 @@ mod family_incomplete_call_wire_tests {
 
 mod execution_refusal_tests {
     use crate::call_location_fixture::location;
-    use fsl_replay_spine::spine::RunRefusal;
     use filament_eval::{
         ExecutionBackendChoice, PrepareLimitReached, PrepareSetting, UnsupportedCause,
         UnsupportedEntry, UntranslatableConstruct,
     };
+    use fsl_replay_spine::spine::RunRefusal;
     use ix_trace_rs::trace;
 
     /// FR-294, FR-279: the native result's refusal record carries the
@@ -325,10 +323,13 @@ mod execution_refusal_tests {
             authenticated_temporal_selection: None,
             refused_at: None,
             ledger: None,
-            disposition: crate::spine::clause::ClauseDisposition::ArgumentRefusal(Box::new(refusal)),
+            disposition: crate::spine::clause::ClauseDisposition::ArgumentRefusal(Box::new(
+                refusal,
+            )),
         };
         let fields = |refusal: RunRefusal| -> serde_json::Value {
-            let bytes = fsl_replay_spine::spine::write_clause_run_result(&report(refusal)).expect("writes");
+            let bytes =
+                fsl_replay_spine::spine::write_clause_run_result(&report(refusal)).expect("writes");
             let document: serde_json::Value = serde_json::from_slice(&bytes).expect("JSON");
             document["disposition"]["refusal"].clone()
         };
