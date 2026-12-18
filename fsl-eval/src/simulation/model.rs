@@ -6687,6 +6687,54 @@ impl TransitionSystem for ModelSystem<'_> {
         walk::expand_state(self, state, None)
     }
 
+    fn successors_with_scratch(
+        &self,
+        state: &Self::State,
+        scratch_bytes: usize,
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+        walk::expand_state_with_scratch(self, state, scratch_bytes)
+    }
+
+    fn successor_scratch_bytes(
+        &self,
+        transition: &Self::TransitionId,
+        state: &Self::State,
+    ) -> Option<usize> {
+        walk::ordered_successor_scratch_bytes(transition, state)
+    }
+
+    fn finding_scratch_bytes(&self, finding: &Self::Finding) -> Option<usize> {
+        walk::model_finding_scratch_bytes(finding)
+    }
+
+    fn state_key_with_scratch(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+        scratch_bytes: usize,
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
+        use fsl_foundation::diagnostic::EncodingRefusal;
+        let mut scratch = super::order::KeyScratch::new(scratch_bytes);
+        let bytes = encode::bounded::model_bytes(
+            &self.model,
+            state.state(),
+            self.typing(),
+            identity,
+            &mut scratch,
+            &filament_exact::Cancel::new(),
+        )
+        .map_err(|error| match error {
+            ModelKeyError::Denied => scratch.refusal(),
+            ModelKeyError::Encoding(refusal) => refusal,
+            ModelKeyError::Unsupported(reason) => EncodingRefusal::NoEncoding(reason.to_owned()),
+            ModelKeyError::SizeOverflow => EncodingRefusal::Allocation {
+                requested: usize::MAX,
+            },
+            other => EncodingRefusal::NoEncoding(other.to_string()),
+        })?;
+        scratch.state_key(bytes)
+    }
+
     /// FR-162: symmetry, partial-order reduction and state constraints.
     fn offered_reductions(&self) -> OfferedReductions {
         OfferedReductions {
@@ -7055,12 +7103,25 @@ pub fn explore_model(
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
     crate::simulation::not_simulated::check_requires_bound(&roots, system.types, position_limit)?;
+    // Shared evaluator entitlements and test-cut records have a canonical
+    // owner today. They cannot be consumed by speculative parents before
+    // ordered grant settlement is available for those routes.
+    let workers = if system.shares_evaluation_meter()
+        || system.diagnostic_budget.is_some()
+        || system.probability_work.is_some()
+        || system.max_value_bits.load(std::sync::atomic::Ordering::Relaxed) != 0
+    {
+        std::num::NonZeroUsize::MIN
+    } else {
+        std::thread::available_parallelism().unwrap_or(std::num::NonZeroUsize::MIN)
+    };
     explore(
         system,
         limits,
         identity_limits(),
         None,
         system.successor_order(),
+        workers,
         poll,
     )
 }

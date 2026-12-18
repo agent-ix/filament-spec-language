@@ -4,9 +4,10 @@ use super::{Frontier, Scratch, SeenSet, StateKeyStore};
 use ix_trace_rs::implements;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Index probes, rehashes, range comparisons, journal I/O and FIFO transfers
-/// are serialized by the owner. The largest operation uses two 32-byte halves.
-const TRANSFER: usize = 64;
+/// A range lookup can hold the index record, seen-key header, stored-key
+/// chunk and journal chunk at once. Rehashes, root ordering and FIFO I/O
+/// reuse this workspace in the same serialized owner.
+const TRANSFER: usize = super::SEEN_SLOT_BYTES as usize + 16 + 32 + 32;
 
 /// A search's fixed store workspace and any additional live reservations.
 #[derive(Debug)]
@@ -16,7 +17,9 @@ pub struct Resident {
     peak: AtomicU64,
 }
 
-/// Credit returns only when the owner's last use of the storage has ended.
+/// Physical credit returns only when the owner's use of storage has ended.
+/// The search's cumulative logical retained-byte charge belongs to its
+/// budget and is unaffected by releasing this reservation.
 #[derive(Debug)]
 #[must_use]
 pub struct Reservation<'a> {

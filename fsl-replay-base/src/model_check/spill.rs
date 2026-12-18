@@ -202,29 +202,33 @@ impl SeenSet {
         index: usize,
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
+        let entries = self
+            .entries
+            .checked_add(1)
+            .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
         if self.key_segment.is_none() {
             self.spill(scratch)?;
         }
         self.ensure_index_capacity(scratch)?;
         self.insert_disk(identity, index)?;
-        self.entries = self
-            .entries
-            .checked_add(1)
-            .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
+        self.entries = entries;
         Ok(())
     }
 
     #[implements("FR-126-AC-34")]
     fn spill(&mut self, scratch: &mut Option<Scratch>) -> Result<(), SpillStorageError> {
+        // A bounded index is selected before its first insertion. It must
+        // never allocate a resident table that the fixed store allowance
+        // would then have to fund during a spill.
+        if self.memory.capacity() != 0 {
+            return Err(invalid_segment("seen-set", "verify"));
+        }
         let scratch = match scratch {
             Some(scratch) => scratch,
             empty => empty.insert(Scratch::create("seen-set")?),
         };
         let mut keys = scratch.create_segment("seen-set", 0)?;
         let slots = INITIAL_SEEN_SLOTS;
-        if self.memory.capacity() != 0 {
-            return Err(invalid_segment("seen-set", "verify"));
-        }
         let mut index = scratch.create_segment("seen-set", 1)?;
         prepare_seen_index(&mut index, slots, 1)?;
         verify_seen_files(&mut keys, &mut index, slots, 1)?;
@@ -246,17 +250,17 @@ impl SeenSet {
             .slots
             .checked_mul(2)
             .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
+        let segment = self.next_index_segment;
+        let next_segment = segment
+            .checked_add(1)
+            .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
         let mut next = scratch
             .as_ref()
             .expect("a seen set segment has scratch storage")
-            .create_segment("seen-set", self.next_index_segment)?;
-        self.next_index_segment = self
-            .next_index_segment
-            .checked_add(1)
-            .ok_or_else(|| invalid_segment("seen-set", "verify"))?;
-        prepare_seen_index(&mut next, new_slots, self.next_index_segment - 1)?;
+            .create_segment("seen-set", segment)?;
+        prepare_seen_index(&mut next, new_slots, segment)?;
         let old = self.index_segment.as_mut().expect("index segment exists");
-        let old_segment = self.next_index_segment - 2;
+        let old_segment = segment - 1;
         for slot in 0..self.slots {
             let record = read_seen_slot(old, slot, old_segment)?;
             let hash = u64::from_le_bytes(record[..8].try_into().expect("8 bytes"));
@@ -264,21 +268,14 @@ impl SeenSet {
                 let offset = u64::from_le_bytes(record[8..16].try_into().expect("8 bytes"));
                 let index = u64::from_le_bytes(record[16..24].try_into().expect("8 bytes"));
                 let len = u64::from_le_bytes(record[24..32].try_into().expect("8 bytes"));
-                place_seen_index(
-                    &mut next,
-                    new_slots,
-                    self.next_index_segment - 1,
-                    hash,
-                    offset,
-                    index,
-                    len,
-                )?;
+                place_seen_index(&mut next, new_slots, segment, hash, offset, index, len)?;
             }
         }
-        verify_seen_index(&mut next, new_slots, self.next_index_segment - 1)?;
+        verify_seen_index(&mut next, new_slots, segment)?;
         Scratch::close_segment_at("seen-set", old_segment, &mut self.index_segment)?;
         self.index_segment = Some(next);
         self.slots = new_slots;
+        self.next_index_segment = next_segment;
         Ok(())
     }
 
@@ -287,6 +284,7 @@ impl SeenSet {
         identity: Identity<'_>,
         index_value: usize,
     ) -> Result<(), SpillStorageError> {
+        let hash = identity.hash()?;
         let keys = self.key_segment.as_mut().expect("key segment exists");
         let offset = append_seen_key(keys, identity, index_value)?;
         let index = self.index_segment.as_mut().expect("index segment exists");
@@ -294,7 +292,7 @@ impl SeenSet {
             index,
             self.slots,
             self.next_index_segment - 1,
-            identity.hash()?,
+            hash,
             offset,
             u64::try_from(index_value).map_err(|_| invalid_segment("seen-set", "verify"))?,
             identity.len(),
@@ -348,6 +346,10 @@ impl Frontier {
         handle: usize,
         scratch: &mut Option<Scratch>,
     ) -> Result<(), SpillStorageError> {
+        let pending = self
+            .pending
+            .checked_add(1)
+            .ok_or_else(|| invalid_segment("frontier", "verify"))?;
         let handle = u64::try_from(handle).map_err(|_| SpillStorageError {
             store: "frontier",
             operation: "verify",
@@ -393,10 +395,7 @@ impl Frontier {
                     segment: Some(0),
                 })?);
         }
-        self.pending = self
-            .pending
-            .checked_add(1)
-            .ok_or_else(|| invalid_segment("frontier", "verify"))?;
+        self.pending = pending;
         Ok(())
     }
 
@@ -477,6 +476,9 @@ impl Frontier {
     /// A bounded queue creates the segment on its first admitted handle.
     #[implements("FR-126-AC-34")]
     fn spill(&mut self, scratch: &mut Option<Scratch>) -> Result<(), SpillStorageError> {
+        if self.memory.capacity() != 0 {
+            return Err(invalid_segment("frontier", "verify"));
+        }
         let scratch = match scratch {
             Some(scratch) => scratch,
             empty => empty.insert(Scratch::create("frontier")?),

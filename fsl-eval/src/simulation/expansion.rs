@@ -46,7 +46,7 @@ impl ExpansionStop {
             .map(fsl_semantics::model::observation::allocation_failed_record)
     }
 
-    /// Preserve an original physical allocation failure without a limit.
+    /// Preserve a refused physical allocation or bounded scratch reservation.
     #[implements("FR-1040-AC-13", "FR-262-AC-14")]
     pub const fn allocation(requested: usize) -> Self {
         Self {

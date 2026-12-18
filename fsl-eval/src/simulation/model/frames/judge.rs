@@ -12,6 +12,8 @@
 //! loop make, so a step that passes here is a successor of `a` in the
 //! abstract system's own expansion and the two never disagree.
 
+use std::cell::RefCell;
+
 use ix_trace_rs::implements;
 
 use filament_canonical::Limits as CanonicalLimits;
@@ -381,6 +383,7 @@ impl ModelSystem<'_> {
                 operation_postconditions: &selected.operation_postconditions,
                 footprint: None,
                 references: super::reference_arguments(&args),
+                scratch: RefCell::new(None),
                 frames: &frames,
             };
             let judgement = run.judge(&selected, request)?;

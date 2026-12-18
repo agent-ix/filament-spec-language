@@ -639,6 +639,392 @@ pub(super) struct Walk<'s, 'a> {
 pub(super) trait CandidateVisitor {
     fn event(&self, event: super::NativeCandidateEvent<'_>) -> super::NativeCandidateControl;
 }
+
+/// Per-parent physical reservation for output records and their staging
+/// vectors. Logical counters are owned by the route and never share this
+/// budget.
+pub(super) struct SuccessorScratch {
+    limit: usize,
+    payload_bytes: usize,
+    successor_capacity: usize,
+    finding_capacity: usize,
+    contract_capacity: usize,
+    temporary_bytes: usize,
+}
+
+impl SuccessorScratch {
+    pub(super) const fn new(limit: usize) -> Self {
+        Self {
+            limit,
+            payload_bytes: 0,
+            successor_capacity: 0,
+            finding_capacity: 0,
+            contract_capacity: 0,
+            temporary_bytes: 0,
+        }
+    }
+
+    pub(super) fn push_successor(
+        &mut self,
+        output: &mut Vec<Applied>,
+        applied: Applied,
+    ) -> Result<(), ExpansionStop> {
+        let payload =
+            applied_scratch_bytes(&applied).ok_or_else(|| physical_scratch_stop(usize::MAX))?;
+        self.reserve_record(output, payload)?;
+        self.payload_bytes = self.payload_bytes.saturating_add(payload);
+        self.successor_capacity = output.capacity();
+        output.push(applied);
+        Ok(())
+    }
+
+    pub(super) fn push_finding(
+        &mut self,
+        output: &mut Vec<ModelFinding>,
+        finding: ModelFinding,
+    ) -> Result<(), ExpansionStop> {
+        let payload =
+            finding_scratch_bytes(&finding).ok_or_else(|| physical_scratch_stop(usize::MAX))?;
+        self.reserve_record(output, payload)?;
+        self.payload_bytes = self.payload_bytes.saturating_add(payload);
+        self.finding_capacity = output.capacity();
+        output.push(finding);
+        Ok(())
+    }
+
+    pub(super) fn push_contract(
+        &mut self,
+        output: &mut Vec<ContractFinding>,
+        entry: ContractFinding,
+    ) -> Result<(), ExpansionStop> {
+        let entry_bytes =
+            contract_scratch_bytes(&entry).ok_or_else(|| physical_scratch_stop(usize::MAX))?;
+        self.reserve_record(output, entry_bytes)?;
+        self.payload_bytes = self.payload_bytes.saturating_add(entry_bytes);
+        self.contract_capacity = output.capacity();
+        output.push(entry);
+        Ok(())
+    }
+
+    fn bytes(&self) -> usize {
+        self.payload_bytes
+            .saturating_add(self.temporary_bytes)
+            .saturating_add(
+                self.successor_capacity
+                    .saturating_mul(std::mem::size_of::<Applied>()),
+            )
+            .saturating_add(
+                self.finding_capacity
+                    .saturating_mul(std::mem::size_of::<ModelFinding>()),
+            )
+            .saturating_add(
+                self.contract_capacity
+                    .saturating_mul(std::mem::size_of::<ContractFinding>()),
+            )
+    }
+
+    /// The invariant producer needs its canonical reference order while it
+    /// admits findings. Count the index vector in the same envelope for
+    /// the whole visit, and use an ordinal tie-break to avoid sort scratch.
+    pub(super) fn with_reference_order<T>(
+        &mut self,
+        rows: &[Row],
+        visit: impl FnOnce(&mut Self, &[usize]) -> Result<T, ExpansionStop>,
+    ) -> Result<T, ExpansionStop> {
+        let mut order = Vec::new();
+        let mut required = self.bytes();
+        reserve_finish(&mut order, rows.len(), &mut required, self.limit)?;
+        let bytes = order.capacity().saturating_mul(std::mem::size_of::<usize>());
+        self.temporary_bytes = self.temporary_bytes.saturating_add(bytes);
+        order.extend(0..rows.len());
+        order.sort_unstable_by(|left, right| {
+            rows[*left].reference.cmp(&rows[*right].reference).then_with(|| left.cmp(right))
+        });
+        let result = visit(self, &order);
+        drop(order);
+        self.temporary_bytes -= bytes;
+        result
+    }
+
+    fn reserve_record<T>(&self, output: &mut Vec<T>, payload: usize) -> Result<(), ExpansionStop> {
+        let mut required = self.bytes().saturating_add(payload);
+        if required > self.limit || required == usize::MAX {
+            return Err(physical_scratch_stop(required));
+        }
+        if output.len() == output.capacity() {
+            let next_len = output.len().saturating_add(1);
+            let available_slots = (self.limit - required) / std::mem::size_of::<T>().max(1);
+            let capacity = next_len
+                .saturating_add(next_len.min(16))
+                .min(available_slots)
+                .max(next_len);
+            reserve_finish(output, capacity, &mut required, self.limit)?;
+        }
+        Ok(())
+    }
+
+    /// The old vectors are still alive while the compact output and the
+    /// stable contract-order indices are allocated. Reserve those overlapping
+    /// capacities before either allocation.
+    fn finish(
+        self,
+        applied: Vec<Applied>,
+        mut findings: Vec<ModelFinding>,
+        contract: Vec<ContractFinding>,
+    ) -> Result<ModelExpansion, ExpansionStop> {
+        let mut required = self.bytes();
+        let output_count = applied.len();
+        let finding_count = findings.len().saturating_add(contract.len());
+        let mut successors = Vec::new();
+        reserve_finish(&mut successors, output_count, &mut required, self.limit)?;
+        reserve_finish(&mut findings, finding_count, &mut required, self.limit)?;
+        // The ordinal supplies the stable tie break without an allocating
+        // stable sort. Move each record once; output still owns only one
+        // copy of its retained payload.
+        let mut ordered = Vec::new();
+        reserve_finish(&mut ordered, contract.len(), &mut required, self.limit)?;
+        ordered.extend(contract.into_iter().enumerate());
+        ordered.sort_unstable_by(|(left_index, left), (right_index, right)| {
+            contract_finding_order(None, left, right)
+                .expect("ordinary finding ordering has no diagnostic admission")
+                .then_with(|| left_index.cmp(right_index))
+        });
+        findings.extend(ordered.into_iter().map(|(_, entry)| entry.finding));
+        successors.extend(
+            applied
+                .into_iter()
+                .map(|entry| (entry.transition, entry.state)),
+        );
+        Ok(Expansion {
+            successors,
+            findings,
+        })
+    }
+}
+
+/// Count the full new capacity during growth, when the existing allocation
+/// and its replacement can coexist. A denial publishes no new vector entry.
+fn reserve_finish<T>(
+    vector: &mut Vec<T>,
+    count: usize,
+    required: &mut usize,
+    limit: usize,
+) -> Result<(), ExpansionStop> {
+    if count <= vector.capacity() {
+        return Ok(());
+    }
+    let previous = *required;
+    *required = previous.saturating_add(count.saturating_mul(std::mem::size_of::<T>()));
+    if *required > limit || *required == usize::MAX {
+        return Err(physical_scratch_stop(*required));
+    }
+    vector
+        .try_reserve_exact(count - vector.len())
+        .map_err(|_| physical_scratch_stop(*required))?;
+    *required = previous.saturating_add(vector.capacity().saturating_mul(std::mem::size_of::<T>()));
+    if *required > limit || *required == usize::MAX {
+        return Err(physical_scratch_stop(*required));
+    }
+    Ok(())
+}
+
+fn physical_scratch_stop(requested: usize) -> ExpansionStop {
+    ExpansionStop::allocation(requested)
+}
+
+fn applied_scratch_bytes(applied: &Applied) -> Option<usize> {
+    let mut bytes = std::mem::size_of::<Applied>()
+        .checked_add(super::retained::transition(&applied.transition))?
+        .checked_add(applied.state.retained_bytes()?)?
+        .checked_add(super::retained::reference(&applied.receiver))?
+        .checked_add(std::mem::size_of::<Vec<Value>>())?
+        .checked_add(
+            applied
+                .arguments
+                .capacity()
+                .checked_mul(std::mem::size_of::<Value>())?,
+        )?;
+    for value in &applied.arguments {
+        bytes = bytes.checked_add(value.retained_bytes())?;
+    }
+    if let Some(result) = &applied.result {
+        bytes = bytes.checked_add(result.retained_bytes())?;
+    }
+    Some(bytes)
+}
+
+pub(super) fn ordered_successor_scratch_bytes(
+    transition: &ModelTransition,
+    state: &ModelSimState,
+) -> Option<usize> {
+    std::mem::size_of::<(ModelTransition, ModelSimState)>()
+        .checked_add(super::retained::transition(transition))?
+        .checked_add(state.retained_bytes()?)
+}
+
+pub(super) fn model_finding_scratch_bytes(finding: &ModelFinding) -> Option<usize> {
+    finding_scratch_bytes(finding)
+}
+
+fn contract_scratch_bytes(entry: &ContractFinding) -> Option<usize> {
+    let mut bytes = std::mem::size_of::<ContractFinding>()
+        .checked_add(entry.transition.capacity())?
+        .checked_add(entry.candidate.as_ref().map_or(0, Vec::capacity))?
+        .checked_add(entry.clause.capacity())?
+        .checked_add(finding_scratch_bytes(&entry.finding)?)?;
+    if let Some(case) = &entry.case {
+        bytes = bytes
+            .checked_add(std::mem::size_of::<Box<FindingCase>>())?
+            .checked_add(std::mem::size_of_val(case.as_ref()))?
+            .checked_add(super::retained::reference(&case.receiver))?
+            .checked_add(
+                case.arguments
+                    .capacity()
+                    .checked_mul(std::mem::size_of::<Value>())?,
+            )?;
+        for value in &case.arguments {
+            bytes = bytes.checked_add(value.retained_bytes())?;
+        }
+        if let Some((state, result)) = &case.post {
+            bytes = bytes
+                .checked_add(super::retained::model(state))?
+                .checked_add(result.as_ref().map_or(0, Value::retained_bytes))?;
+        }
+    }
+    Some(bytes)
+}
+
+fn finding_scratch_bytes(finding: &ModelFinding) -> Option<usize> {
+    let mut bytes = std::mem::size_of::<ModelFinding>();
+    match finding {
+        // Protocol-only records own private canonical wire trees. A bounded
+        // model producer cannot admit those without their owner's footprint.
+        ModelFinding::WeakAccessShape(_) | ModelFinding::WeakAccessDeferred { .. } => return None,
+        ModelFinding::WeakAccessShared { location } => {
+            bytes = bytes.checked_add(location_scratch_bytes(location)?)?;
+        }
+        ModelFinding::InvariantViolated {
+            clause,
+            self_object,
+            anchor,
+        } => {
+            bytes = bytes
+                .checked_add(clause.capacity())?
+                .checked_add(super::retained::reference(self_object))?
+                .checked_add(anchor.name.capacity())?;
+        }
+        ModelFinding::InvariantUndetermined {
+            clause,
+            self_object,
+            anchor,
+            evaluation,
+        } => {
+            bytes = bytes
+                .checked_add(clause.capacity())?
+                .checked_add(super::retained::reference(self_object))?
+                .checked_add(anchor.name.capacity())?
+                .checked_add(clause_outcome_scratch_bytes(evaluation)?)?;
+        }
+        ModelFinding::ProtocolExpressionUndetermined { node, evaluation } => {
+            bytes = bytes
+                .checked_add(node.capacity())?
+                .checked_add(clause_outcome_scratch_bytes(evaluation)?)?;
+        }
+        ModelFinding::ContractUndetermined {
+            transition,
+            candidate,
+            clause,
+            evaluation,
+        } => {
+            bytes = bytes
+                .checked_add(super::retained::transition(transition))?
+                .checked_add(clause.capacity())?
+                .checked_add(shared_clause_outcome_scratch_bytes(evaluation)?)?;
+            if let Some(key) = candidate {
+                bytes = bytes
+                    .checked_add(key.as_bytes().len())?
+                    .checked_add(crate::simulation::StateKey::storage_layout().size())?
+                    .checked_add(6 * std::mem::size_of::<usize>())?;
+            }
+        }
+    }
+    Some(bytes)
+}
+
+fn shared_clause_outcome_scratch_bytes(outcome: &super::SharedClauseOutcome) -> Option<usize> {
+    match &outcome.owner {
+        super::ClauseOutcomeOwner::Reading(reading) => clause_outcome_scratch_bytes(reading),
+        super::ClauseOutcomeOwner::Conjunction { entries, .. } => {
+            let mut bytes = super::retained::arc_allocation(entries.as_ref()).checked_add(
+                entries.capacity().checked_mul(std::mem::size_of::<(
+                    String,
+                    std::sync::Arc<super::ClauseOutcome>,
+                )>())?,
+            )?;
+            for (clause, reading) in entries.iter() {
+                bytes = bytes
+                    .checked_add(clause.capacity())?
+                    .checked_add(clause_outcome_scratch_bytes(reading)?)?;
+            }
+            Some(bytes)
+        }
+    }
+}
+
+fn clause_outcome_scratch_bytes(outcome: &super::ClauseOutcome) -> Option<usize> {
+    use super::ClauseOutcome;
+    let base = super::retained::arc_allocation(outcome);
+    match outcome {
+        ClauseOutcome::KernelUndefined(_)
+        | ClauseOutcome::FamilyUndefined(_)
+        | ClauseOutcome::FamilyRefused(_)
+        | ClauseOutcome::NotBoolean
+        | ClauseOutcome::Stopped(_)
+        | ClauseOutcome::Allocation { location: None, .. } => Some(base),
+        ClauseOutcome::Incomplete(incomplete) => {
+            base.checked_add(Value::Integer(incomplete.next_charge.clone()).retained_bytes())
+        }
+        ClauseOutcome::Allocation {
+            location: Some(location),
+            ..
+        } => {
+            use filament_semantic_value::location::ExpressionOwner;
+            let name = match &location.origin {
+                ExpressionOwner::Body { function, .. }
+                | ExpressionOwner::Measure { function, .. } => function.capacity(),
+                ExpressionOwner::TypeDeclaration { name } => name.capacity(),
+                ExpressionOwner::StateClause { clause, .. } => clause.capacity(),
+                ExpressionOwner::ModelOperationClause { operation, .. } => operation.capacity(),
+                ExpressionOwner::Expression | ExpressionOwner::ProtocolAttempt { .. } => 0,
+            };
+            // The private Arc link holds its parent, index, depth and hash.
+            base.checked_add(name)?.checked_add(
+                location
+                    .depth()
+                    .checked_mul(8 * std::mem::size_of::<u64>())?,
+            )
+        }
+        // A family cause may retain an opaque native object. A refusal's
+        // boxed type may also own arbitrary exact numeric storage. Admit
+        // these only when their owners expose a conservative footprint.
+        ClauseOutcome::FamilyIncomplete(_) | ClauseOutcome::KernelRefused(_) => None,
+    }
+}
+
+fn location_scratch_bytes(location: &super::Location) -> Option<usize> {
+    use super::Location;
+    Some(match location {
+        Location::Field { object, field }
+        | Location::Membership {
+            object,
+            population: field,
+        } => super::retained::reference(object).checked_add(super::retained::declaration(field))?,
+        Location::AnyField { field } | Location::AnyMembership { population: field } => {
+            super::retained::declaration(field)
+        }
+        Location::Protocol(_) => return None,
+    })
+}
 impl<F> CandidateVisitor for std::cell::RefCell<F>
 where
     F: for<'event> FnMut(super::NativeCandidateEvent<'event>) -> super::NativeCandidateControl,
@@ -2150,6 +2536,33 @@ pub(super) fn expand_state(
     expand_state_with_cancel(system, state, enforcement, None)
 }
 
+/// FR-101's bounded successor producer. The one evaluator-created candidate
+/// may be live while it is measured and admitted; retained records and all
+/// producer vector capacities stay within `scratch_bytes`. This follows the
+/// evaluator transient envelope accepted for QSL-4890 (comments 7a22b810 and
+/// 56949b6b): one unadmitted value per worker, then admission before the next.
+pub(super) fn expand_state_with_scratch(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    scratch_bytes: usize,
+) -> Result<ModelExpansion, ExpansionStop> {
+    let cancel = system
+        .request_cancel
+        .lock()
+        .expect("request cancellation lock")
+        .clone();
+    expand(
+        system,
+        state,
+        None,
+        None,
+        ExpansionSelection::default(),
+        cancel.as_ref(),
+        None,
+        Some(scratch_bytes),
+    )
+}
+
 pub(super) fn expand_state_with_cancel(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
@@ -2168,6 +2581,7 @@ pub(super) fn expand_state_with_cancel(
         None,
         ExpansionSelection::default(),
         caller.or(cancel.as_ref()),
+        None,
         None,
     )
 }
@@ -2189,6 +2603,7 @@ pub(super) fn expand_relation_state(
         },
         Some(cancel),
         None,
+        None,
     )
 }
 
@@ -2208,6 +2623,7 @@ pub(super) fn expand_state_omitting_clause(
             omitted_clause: Some(clause),
             ..ExpansionSelection::default()
         },
+        None,
         None,
         None,
     )
@@ -2237,6 +2653,7 @@ pub(super) fn expand_state_for_test(
             ..ExpansionSelection::default()
         },
         cancel.as_ref(),
+        None,
         None,
     )
 }
@@ -2307,6 +2724,7 @@ pub(super) fn expand_enabled_with_context<'s>(
         },
         cancel,
         key_policy,
+        None,
     )?;
     Ok((expansion, enabled))
 }
@@ -2324,6 +2742,7 @@ pub(super) fn expand_enabled_with_cancel<'s>(
         Some(&mut enabled),
         ExpansionSelection::default(),
         Some(cancel),
+        None,
         None,
     )?;
     Ok((expansion, enabled))
@@ -2344,6 +2763,7 @@ pub(super) fn expand_enabled_with_key_policy<'s>(
         ExpansionSelection::default(),
         Some(cancel),
         Some(key_policy),
+        None,
     )?;
     Ok((expansion, enabled))
 }
@@ -2368,6 +2788,7 @@ fn expand<'s>(
     selection: ExpansionSelection<'s>,
     cancel: Option<&filament_exact::Cancel>,
     key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
+    scratch_bytes: Option<usize>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     // FR-120: every expansion entry point runs the bound check first, so an
     // expansion never meets a granted field with no finite domain.
@@ -2409,8 +2830,11 @@ fn expand<'s>(
         *meter = meter.clone().with_cancel(cancel.clone());
     }
 
+    let mut scratch = scratch_bytes.map(SuccessorScratch::new);
     let mut findings = if selection.omit_invariants {
         Vec::new()
+    } else if let Some(scratch) = scratch.as_mut() {
+        contracts::invariants_with_scratch(&walk, scratch)?
     } else {
         contracts::invariants(&walk)?
     };
@@ -2434,12 +2858,27 @@ fn expand<'s>(
                     recommendations: None,
                     contract: &mut contract,
                     successors: &mut successors,
+                    scratch: scratch.as_mut(),
                     enabled: enabled.as_deref_mut(),
                     enabled_transitions: None,
                     selected_transitions: None,
                 },
             )?;
         }
+    }
+    #[cfg(feature = "engine-probe")]
+    {
+        system.record_work(super::probe::ModelWorkEvent::ModelExpansion, 1);
+        system.record_work(
+            super::probe::ModelWorkEvent::GeneratedSuccessor,
+            successors.len(),
+        );
+    }
+    if let Some(candidates) = selection.candidates {
+        candidates.set(budget.used());
+    }
+    if let Some(scratch) = scratch {
+        return scratch.finish(successors, findings, contract);
     }
     match key_policy {
         Some(policy) => {
@@ -2462,17 +2901,6 @@ fn expand<'s>(
             findings.extend(contract.into_iter().map(|entry| entry.finding));
         }
         None => findings.extend(sorted_contract_findings(contract)),
-    }
-    #[cfg(feature = "engine-probe")]
-    {
-        system.record_work(super::probe::ModelWorkEvent::ModelExpansion, 1);
-        system.record_work(
-            super::probe::ModelWorkEvent::GeneratedSuccessor,
-            successors.len(),
-        );
-    }
-    if let Some(candidates) = selection.candidates {
-        candidates.set(budget.used());
     }
     Ok(Expansion {
         successors: successors
@@ -2752,6 +3180,122 @@ mod selected_cache_tests {
     use std::sync::Arc;
 
     #[test]
+    #[trace("FR-101-AC-1", "FR-101-AC-12", "FR-101-AC-13")]
+    fn bounded_walk_admits_each_successor_before_constructing_the_next() {
+        use crate::simulation::TransitionSystem;
+        let package = "test/bounded-successors";
+        let level = format!("ix://{package}/Level");
+        let world = World::new(&Model {
+            package,
+            object: "Cell",
+            population: "cells",
+            key: "a",
+            integers: vec![("Level", 0, 31)],
+            fields: vec![("value", level.clone())],
+            operations: vec![Operation {
+                name: "set",
+                parameters: vec![("n", level)],
+                modifies: vec!["value"],
+            }],
+            body: "post Put using v on M::Cell::set { self.value = n }\ninvariant Positive using v on M::Cell at current { self.value > 0 }".to_owned(),
+            initial: json!({"value": {"integer": "0"}}),
+        });
+        let system = world.system();
+        let state = initial(&system);
+        let ordinary = system.successors(&state).expect("reference walk");
+        assert_eq!(ordinary.successors.len(), 32);
+        assert_eq!(ordinary.findings.len(), 1);
+        assert!(matches!(ordinary.findings[0], super::ModelFinding::InvariantViolated { .. }));
+
+        let mut budget = super::SuccessorScratch::new(usize::MAX - 1);
+        let row = &walk_of(&system, &state, None).expect("walk").rows[0];
+        let mut staged = Vec::new();
+        for (transition, state) in ordinary.successors {
+            budget
+                .push_successor(
+                    &mut staged,
+                    super::Applied {
+                        transition,
+                        state,
+                        receiver: row.reference.clone(),
+                        arguments: Vec::new(),
+                        result: None,
+                    },
+                )
+                .expect("record fits a generous envelope");
+            assert!(budget.bytes() <= budget.limit);
+        }
+        assert_eq!(staged.len(), 32);
+        let required = budget.bytes();
+        let bounded = system
+            .successors_with_scratch(&state, required.saturating_mul(8))
+            .expect("all real successor records fit within the envelope");
+        assert_eq!(bounded.successors.len(), staged.len());
+        assert_eq!(bounded.findings.len(), 1);
+        assert!(matches!(bounded.findings[0], super::ModelFinding::InvariantViolated { .. }));
+        let identity = super::super::identity_limits();
+        for ((transition, state), expected) in bounded.successors.iter().zip(&staged) {
+            assert_eq!(transition, &expected.transition);
+            assert_eq!(
+                system.encoded_state_key(state, identity).expect("bounded state key"),
+                system.encoded_state_key(&expected.state, identity).expect("reference state key")
+            );
+        }
+        let denied = match system.successors_with_scratch(&state, 1) {
+            Err(stop) => stop,
+            Ok(_) => panic!("an insufficient physical envelope must refuse"),
+        };
+        assert!(denied.allocation_requested.is_some());
+        assert!(denied.limit.is_none());
+
+        // The complete consumer also reserves its canonical key and sort
+        // output, and preserves the native identity of every successor.
+        let expanded = crate::simulation::order::expand_under_scratch(
+            &system,
+            &state,
+            identity,
+            system.successor_order(),
+            required.saturating_mul(16),
+        )
+        .expect("bounded canonical ordering");
+        let crate::simulation::order::Expanded::Successors { successors, findings } = expanded else {
+            panic!("the complete envelope fits");
+        };
+        assert_eq!(successors.len(), 32);
+        assert_eq!(findings.len(), 1);
+        let transition_keys: Vec<_> = successors.iter().map(|item| {
+            assert_eq!(item.key, system.encoded_state_key(&item.state, identity).expect("native key"));
+            system.encoded_transition_key(&item.transition, identity).expect("transition key")
+        }).collect();
+        assert!(transition_keys.windows(2).all(|pair| pair[0] < pair[1]));
+
+        let mut scratch = super::SuccessorScratch::new(0);
+        let mut findings = Vec::new();
+        let refused = scratch.push_finding(&mut findings, bounded.findings[0].clone()).unwrap_err();
+        assert!(refused.allocation_requested.is_some());
+        assert!(findings.is_empty());
+
+        // A denied candidate leaves the previous admitted prefix and the
+        // capacity reservation intact, even when the next push would grow.
+        let mut scratch = super::SuccessorScratch::new(usize::MAX - 1);
+        let mut prefix = Vec::new();
+        scratch
+            .push_successor(&mut prefix, staged[0].clone())
+            .expect("first fits");
+        while prefix.len() < prefix.capacity() {
+            scratch.push_successor(&mut prefix, staged[0].clone())
+                .expect("fill the pre-admitted capacity");
+        }
+        scratch.limit = scratch.bytes();
+        let before = (prefix.len(), prefix.capacity(), scratch.bytes());
+        let denied = scratch
+            .push_successor(&mut prefix, staged[1].clone())
+            .unwrap_err();
+        assert!(denied.allocation_requested.is_some());
+        assert_eq!((prefix.len(), prefix.capacity(), scratch.bytes()), before);
+    }
+
+    #[test]
     #[trace("FR-120-AC-2")]
     fn clause_metadata_is_shared_by_type_and_operation_but_selection_stays_local() {
         let package = "test/selected-cache";
@@ -2825,6 +3369,7 @@ mod selected_cache_tests {
                     recommendations: None,
                     contract: &mut findings,
                     successors: &mut successors,
+                    scratch: None,
                     enabled: None,
                     enabled_transitions: None,
                     selected_transitions: None,
