@@ -104,10 +104,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use filament_eval::{
-    CallFailure, Evaluation, ExecutionBackendChoice, PrepareLimitReached, PrepareSetting,
-    SessionLimits, UnsupportedCause, UnsupportedEntry,
+    CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, PrepareLimitReached,
+    PrepareSetting, SessionLimits, UnsupportedCause, UnsupportedEntry,
 };
-use filament_exact::{Cancel, CancelCause, NodeKey, Value};
+use filament_exact::{Cancel, CancelCause, LimitKind, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
 use fsl_foundation::diagnostic::LimitExceeded;
@@ -651,6 +651,34 @@ impl ExecutionBackend for Interpreter {
     }
 }
 
+/// Check the lifecycle signal before entering a stage or backend. Reading
+/// the signal here consumes no accounting allowance.
+#[implements("FR-276-AC-1", "FR-276-AC-6")]
+fn check_lifecycle_cancel(cancel: &Cancel) -> Result<(), CallFailure> {
+    cancel
+        .cause()
+        .map_or(Ok(()), |cause| Err(CallFailure::Cancelled(cause)))
+}
+
+/// Translate an evaluation stopped by an observed cancellation into the
+/// lifecycle failure. An authenticated result or an independent typed
+/// failure keeps its precedence over cancellation during settlement.
+#[implements("FR-276-AC-3", "FR-276-AC-7")]
+fn settle_evaluation(
+    result: Result<Evaluation, CallFailure>,
+    cancel: &Cancel,
+) -> Result<Evaluation, CallFailure> {
+    let evaluation = result?;
+    match (cancel.tripped(), &evaluation.outcome) {
+        (Some(cause), FamilyOutcome::Evaluated(Outcome::Incomplete(denied)))
+            if denied.limit_kind == LimitKind::WorkUnits && denied.limit == denied.consumed =>
+        {
+            Err(CallFailure::Cancelled(cause))
+        }
+        _ => Ok(evaluation),
+    }
+}
+
 impl PreparedEntries for InterpreterPrepared<'_> {
     fn unsupported(&self) -> &[(EntrySelection, UnsupportedEntry)] {
         &[]
@@ -666,9 +694,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
             run,
             cancel,
         } = request;
-        if let Some(cause) = cancel.cause() {
-            return Err(CallFailure::Cancelled(cause));
-        }
+        check_lifecycle_cancel(cancel)?;
         let evaluation = crate::value::call_checked_package_with_session_limits(
             self.package,
             function,
@@ -678,10 +704,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
             run,
             limits.session,
         );
-        if let Some(cause) = cancel.tripped() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        evaluation
+        settle_evaluation(evaluation, cancel)
     }
 
     fn evaluate(
@@ -691,14 +714,9 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = cancel.cause() {
-            return Err(CallFailure::Cancelled(cause));
-        }
+        check_lifecycle_cancel(cancel)?;
         let evaluated = self.package.evaluate_clause(clause, input, meter);
-        if let Some(cause) = cancel.tripped() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        evaluated.map(|clause| clause.evaluation)
+        settle_evaluation(evaluated.map(|clause| clause.evaluation), cancel)
     }
 
     #[implements("FR-279-AC-6", "FR-403-AC-13")]
@@ -711,9 +729,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
-        if let Some(cause) = cancel.cause() {
-            return Err(CallFailure::Cancelled(cause));
-        }
+        check_lifecycle_cancel(cancel)?;
         let evaluation = self
             .package
             .evaluate_execute_expression_with_session_limits(
@@ -723,10 +739,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
                 limits.session,
                 meter,
             );
-        if let Some(cause) = cancel.tripped() {
-            return Err(CallFailure::Cancelled(cause));
-        }
-        evaluation
+        settle_evaluation(evaluation, cancel)
     }
 }
 
@@ -869,7 +882,13 @@ fn prepare_selection<'p>(
 /// listed the entry unsupported; [`CallFailure::Limit`] when `prepare`
 /// reached a prepare limit; [`CallFailure::Cancelled`] or
 /// [`CallFailure::Fault`] from `prepare` or the run; otherwise the run's.
-#[implements("FR-279-AC-6", "FR-279-AC-7", "FR-296-AC-6", "FR-403-AC-13")]
+#[implements(
+    "FR-279-AC-6",
+    "FR-279-AC-7",
+    "FR-296-AC-6",
+    "FR-403-AC-13",
+    "FR-276-AC-1"
+)]
 pub fn execute(
     package: &CheckedPackage,
     request: &ExecuteRequest,
@@ -879,6 +898,7 @@ pub fn execute(
     run: &mut SuppliedRun,
     cancel: &Cancel,
 ) -> Result<Executed, CallFailure> {
+    check_lifecycle_cancel(cancel)?;
     let PreparedSelection {
         backend,
         entries: prepared,
@@ -890,6 +910,7 @@ pub fn execute(
         &limits.prepare,
         cancel,
     )?;
+    check_lifecycle_cancel(cancel)?;
     let evaluation = match &request.selection {
         ExecuteSelection::Function {
             name,
@@ -923,10 +944,10 @@ pub fn execute(
             meter,
             cancel,
         ),
-    }?;
+    };
     Ok(Executed {
         backend,
-        evaluation,
+        evaluation: settle_evaluation(evaluation, cancel)?,
     })
 }
 
@@ -961,5 +982,103 @@ fn call_failure(failure: PrepareFailure) -> CallFailure {
         }
         PrepareFailure::Cancelled(cause) => CallFailure::Cancelled(cause),
         PrepareFailure::Fault(fault) => CallFailure::Fault(fault),
+    }
+}
+
+#[cfg(test)]
+mod cancellation_tests {
+    use super::*;
+    use filament_exact::{ChargePoint, Incomplete, Integer};
+    use ix_trace_rs::trace;
+
+    fn evaluation(outcome: Outcome<Value>) -> Evaluation {
+        Evaluation {
+            outcome: FamilyOutcome::Evaluated(outcome),
+            location: None,
+            losses: Vec::new(),
+            frame_depth: 0,
+            peak_live_occurrences: 0,
+        }
+    }
+
+    fn denied(kind: LimitKind, limit: u64, next_charge: u64) -> Evaluation {
+        evaluation(Outcome::Incomplete(Incomplete {
+            limit_kind: kind,
+            limit,
+            consumed: 3,
+            next_charge: Integer::from(next_charge),
+            charge_point: ChargePoint::FunctionCall,
+        }))
+    }
+
+    #[test]
+    #[trace("FR-276-AC-1")]
+    fn lifecycle_entry_keeps_the_callers_cancellation_cause() {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            assert_eq!(check_lifecycle_cancel(&cancel), Ok(()));
+            cancel.cancel(cause);
+            assert_eq!(
+                check_lifecycle_cancel(&cancel),
+                Err(CallFailure::Cancelled(cause))
+            );
+            assert_eq!(cancel.tripped(), None);
+        }
+    }
+
+    #[test]
+    #[trace("FR-276-AC-3", "FR-276-AC-7")]
+    fn settlement_requires_an_observed_cancellation_denial() {
+        for cause in [CancelCause::Requested, CancelCause::Deadline] {
+            let cancel = Cancel::new();
+            cancel.cancel(cause);
+            let budget =
+                settle_evaluation(Ok(denied(LimitKind::WorkUnits, 3, 1)), &cancel).unwrap();
+            assert!(matches!(
+                budget.outcome,
+                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+            ));
+
+            assert!(cancel.poll());
+            assert_eq!(
+                settle_evaluation(Ok(denied(LimitKind::WorkUnits, 3, 1)), &cancel).unwrap_err(),
+                CallFailure::Cancelled(cause)
+            );
+            let work = settle_evaluation(Ok(denied(LimitKind::WorkUnits, 5, 3)), &cancel).unwrap();
+            assert!(matches!(
+                work.outcome,
+                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+            ));
+            let size =
+                settle_evaluation(Ok(denied(LimitKind::IntegerBits, 3, 4)), &cancel).unwrap();
+            assert!(matches!(
+                size.outcome,
+                FamilyOutcome::Evaluated(Outcome::Incomplete(_))
+            ));
+        }
+    }
+
+    #[test]
+    #[trace("FR-276-AC-9")]
+    fn settlement_preserves_authenticated_results_and_typed_failures() {
+        let cancel = Cancel::new();
+        cancel.cancel(CancelCause::Deadline);
+        assert!(cancel.poll());
+
+        let completed = settle_evaluation(
+            Ok(evaluation(Outcome::Completed(Value::Boolean(true)))),
+            &cancel,
+        )
+        .unwrap();
+        assert!(matches!(
+            completed.outcome,
+            FamilyOutcome::Evaluated(Outcome::Completed(Value::Boolean(true)))
+        ));
+
+        let failure = CallFailure::Fault(InternalFault::new("execution", "test-failure"));
+        assert_eq!(
+            settle_evaluation(Err(failure.clone()), &cancel).unwrap_err(),
+            failure
+        );
     }
 }
