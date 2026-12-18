@@ -424,7 +424,7 @@ builds the `ReplayRequestWire` for one counterexample. It takes:
 
 | `ReplayRequestWire` member | Value | Source |
 | --- | --- | --- |
-| `profile_selections` | empty: the checked package's `profile_selections` rows are clause-profile laws (a role and a definition), not FR-071 semantic profile selections, so the context carries none | ADR-013 O-25, FR-071 |
+| `profile_selections` | empty: the checked package's `profile_selections` rows carry its accounting definition and clause-profile laws (a role and a definition). FR-071's semantic profile selections remain empty for this context. | ADR-013 O-25, FR-071 |
 | `package_id` | the emitted package's `package_id`, in `filament.package.semantic/v2` | FR-071, FR-098 |
 | `sources` | the unit's own source reference, the one source the recompile reads | FR-071, FR-098 |
 | `dependencies` | one entry per resolved library selection of the checked package (the package's direct `dependency_selections` and the libraries they import in turn, which the replay's recompile also needs), in ascending identity order: its `identity`, its `package_id`, and as `sources` the reference of the library source that `check` resolved for it (`CheckedUnit::libraries`) | FR-071, ADR-015 D-4 |
