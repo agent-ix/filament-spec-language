@@ -10,8 +10,9 @@ use fsl_foundation::diagnostic::EncodingRefusal;
 mod copy;
 pub(super) use copy::{
     admit_object_mut, admit_rational_clone, admit_reference_clone,
-    admit_reference_components_clone, admit_state_clone, admit_transition_clone, admit_value_clone,
-    declaration as admit_declaration_clone, text as admit_text_clone,
+    admit_reference_components_clone, admit_state_clone, admit_transition_clone, admit_type_clone,
+    admit_unit_clone, admit_value_clone, declaration as admit_declaration_clone,
+    text as admit_text_clone,
 };
 
 /// Cumulative caller admission shared by raw model-state keys in an operation.
@@ -29,6 +30,12 @@ pub(super) use copy::{
 /// the kernel's documented work schedule. This scope does not budget model
 /// interpretation or the separate transition-identity encoder.
 pub trait ModelKeyBudget: IntegerDecimalBudget {
+    /// Admit canonical reference storage before the encoder initializes
+    /// a logical buffer entry. Native allocation permission remains separate.
+    fn reference_key_storage(&mut self, _bytes: u64) -> Result<(), ReservationDenied> {
+        Ok(())
+    }
+
     /// Permit the original native allocation request. The default retains the
     /// caller's existing capacity policy and cancellation/denial behavior.
     /// A diagnostic owner supplies physical permission without billing capacity
@@ -185,6 +192,15 @@ pub(super) trait KeyPolicy {
     ) -> Result<Vec<u8>, crate::simulation::ExpansionStop>;
     fn integer(&self, value: &Integer) -> Result<(), crate::simulation::ExpansionStop>;
     fn admit(&self, bytes: usize) -> Result<(), crate::simulation::ExpansionStop>;
+    /// A copied owned record has both its canonical reference size and the
+    /// native request size. The ordinary physical owner needs only the latter.
+    fn admit_copy(
+        &self,
+        native_bytes: usize,
+        _reference_bytes: u64,
+    ) -> Result<(), crate::simulation::ExpansionStop> {
+        self.admit(native_bytes)
+    }
     fn work(&self, units: u64) -> Result<(), crate::simulation::ExpansionStop>;
     fn fail(&self, error: ModelKeyError) -> crate::simulation::ExpansionStop;
     fn compare(
@@ -253,6 +269,17 @@ impl KeyScope<'_> {
     }
 }
 impl KeyPolicy for KeyScope<'_> {
+    fn admit_copy(
+        &self,
+        native_bytes: usize,
+        reference_bytes: u64,
+    ) -> Result<(), crate::simulation::ExpansionStop> {
+        self.budget
+            .borrow_mut()
+            .reference_key_storage(reference_bytes)
+            .map_err(|_| self.fail(ModelKeyError::Denied))?;
+        self.admit(native_bytes)
+    }
     #[implements("FR-230-AC-78")]
     fn row_key(
         &self,

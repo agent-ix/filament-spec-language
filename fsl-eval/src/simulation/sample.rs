@@ -576,7 +576,7 @@ pub(crate) fn sample_request_using_observed<
 /// FR-752: the first draw selects an initial state uniformly; transition
 /// draws continue at the next step of that same pinned generator.
 #[implements("FR-752-AC-12")]
-pub(crate) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
+pub(super) fn sample_request_from_initial_domain<S: TransitionSystem, R: Root>(
     system: &S,
     request: SampleRequest<'_, R>,
 ) -> Result<Trace<S::TransitionId, S::Finding>, NotSimulated> {

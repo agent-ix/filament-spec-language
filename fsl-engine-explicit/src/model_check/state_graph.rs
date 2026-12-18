@@ -872,7 +872,6 @@ pub fn check_state_graph_with_accounting(
         seed,
         cancel,
         budgets,
-        walks: fsl_eval::simulation::model::WalkMemo::new(),
     };
     let mut phase_zero_started = false;
     let (sampled, halt) = phase_zero.run(
@@ -1105,7 +1104,6 @@ fn non_preserving(
             fsl_foundation::ReductionKind::StateConstraint => false,
         })
 }
-
 
 /// A clean proof from fingerprint coalescing is only a collision-risk bound,
 /// not an exhaustive exact-key proof (FR-126-AC-33).

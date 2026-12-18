@@ -1108,6 +1108,12 @@ impl filament_exact::IntegerDecimalBudget for SingleOwnerRunBudget<'_> {
     }
 }
 impl super::ModelKeyBudget for SingleOwnerRunBudget<'_> {
+    fn reference_key_storage(
+        &mut self,
+        bytes: u64,
+    ) -> Result<(), filament_exact::ReservationDenied> {
+        self.0.reference_key_storage(bytes)
+    }
     #[implements("FR-226-AC-13")]
     fn preserve_key_failure(&mut self, original: super::ModelKeyError) -> super::ModelKeyError {
         self.0.preserve_key_failure(original)

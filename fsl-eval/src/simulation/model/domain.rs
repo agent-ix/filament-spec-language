@@ -47,7 +47,9 @@ mod exact_rank;
 mod synthesis;
 mod synthesis_text;
 pub use synthesis::{finite_record_domain, FiniteRecordDomain};
+mod order;
 mod tester_quantity;
+use order::{ChoiceValues, OrderValues};
 pub(super) use tester_quantity::{finite_tester_domain, supports_carried_quantity};
 #[cfg(test)]
 mod value_tests;
@@ -409,6 +411,26 @@ fn fold_values<F: Fold>(
     }
 }
 
+fn fold_choice<F: Fold>(
+    site: &mut F,
+    root: F::Node,
+    values: &RefCell<ChoiceValues<'_, '_>>,
+) -> Option<F::Out> {
+    let result = fold_with_funding(
+        site,
+        root,
+        &|request| values.borrow_mut().fold_event(request),
+        &|| values.borrow_mut().fold_overflow(),
+    );
+    match result {
+        Ok(result) => result.ok(),
+        Err(original) => {
+            values.borrow_mut().fold_failure(original);
+            None
+        }
+    }
+}
+
 impl ReferenceDomains<'_> {
     fn fold<F: Fold>(&self, site: &mut F, root: F::Node) -> Option<F::Out> {
         if self.values.borrow().is_none() && self.fund.is_none() {
@@ -461,9 +483,9 @@ impl ReferenceDomains<'_> {
 struct ChoiceOrigins<'a, 'b, 'v> {
     path: Vec<PathStep>,
     references: Vec<ReferenceOccurrence>,
-    fund: &'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>,
+    fund: Option<&'a dyn Fn(usize, u64) -> Result<(), ReferenceOriginProjectionError>>,
     stopped: Option<ModelKeyExpansionError>,
-    values: &'a RefCell<&'b mut values::Values<'v>>,
+    values: &'a RefCell<ChoiceValues<'b, 'v>>,
 }
 
 impl<'a, 'b, 'v> ChoiceOrigins<'a, 'b, 'v> {
@@ -472,7 +494,10 @@ impl<'a, 'b, 'v> ChoiceOrigins<'a, 'b, 'v> {
         if self.stopped.is_some() {
             return None;
         }
-        match (self.fund)(bytes, work) {
+        let Some(fund) = self.fund else {
+            return Some(());
+        };
+        match fund(bytes, work) {
             Ok(()) => Some(()),
             Err(error) => {
                 self.stopped = Some(ModelKeyError::Origins(error).into());
@@ -483,13 +508,19 @@ impl<'a, 'b, 'v> ChoiceOrigins<'a, 'b, 'v> {
 
     #[implements("FR-226-AC-13", "FR-226-AC-9")]
     fn reference(&mut self, population: &NodeKey) -> Option<()> {
+        let Some(fund) = self.fund else {
+            return Some(());
+        };
         self.charge(0, 1)?;
         self.charge(0, 1)?;
-        let mut values = self.values.borrow_mut();
+        let mut funding = self.values.borrow_mut();
+        let ChoiceValues::Diagnostic(values) = &mut *funding else {
+            return None;
+        };
         let mut path = values.capacity(self.path.len())?;
         for step in &self.path {
             values.work(1)?;
-            match copy_origin_step(step, self.fund, &mut values) {
+            match copy_origin_step(step, fund, values) {
                 Ok(step) => values.push(&mut path, step)?,
                 Err(error) => {
                     self.stopped = Some(error);
@@ -513,6 +544,13 @@ fn value_work(origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>, work: u64) -
         .map(|origins| origins.values.borrow_mut())
     {
         values.work(work)?;
+    }
+    Some(())
+}
+
+fn value_visit(origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>) -> Option<()> {
+    if let Some(origins) = origins.as_deref_mut() {
+        origins.values.borrow_mut().visit()?;
     }
     Some(())
 }
@@ -572,14 +610,11 @@ fn value_payload(origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>) -> Option
 fn value_type_copy(
     origins: &mut Option<&mut ChoiceOrigins<'_, '_, '_>>,
     value_type: &ValueType,
-) -> Option<()> {
-    if let Some(mut values) = origins
-        .as_deref_mut()
-        .map(|origins| origins.values.borrow_mut())
-    {
-        values.type_copy(value_type)?;
+) -> Option<ValueType> {
+    match origins.as_deref_mut() {
+        Some(origins) => origins.values.borrow_mut().copy_type(value_type),
+        None => Some(value_type.clone()),
     }
-    Some(())
 }
 
 fn value_copy(
@@ -1906,7 +1941,7 @@ impl<'d> Fold for Counter<'_, 'd, '_, '_, '_, '_> {
         counted: Counted<'d>,
         kids: &mut Kids<'_, '_, Counted<'d>>,
     ) -> Result<Entered<Self::Frame, u128>, NoDomain> {
-        value_work(&mut self.origins, 1).ok_or(NoDomain)?;
+        value_visit(&mut self.origins).ok_or(NoDomain)?;
         let key = counted.key();
         if let Some(count) = self.counts.get(&key) {
             return Ok(Entered::Done(*count));
@@ -2134,7 +2169,7 @@ fn count_selected(
         counted: PhantomData,
     };
     match funding {
-        Some(values) => fold_values(&mut counter, counted, values),
+        Some(values) => fold_choice(&mut counter, counted, values),
         None => fold(&mut counter, counted).ok(),
     }
 }
@@ -2151,7 +2186,7 @@ enum Ranking<'d> {
     /// The value of the one child.
     Same,
     /// A present option of this payload type.
-    Option(&'d ValueType),
+    Option(ValueType),
     /// A collection of this type, one child per element in order.
     Collection(&'d CollectionType),
     /// A union value of this member, one child per position in order.
@@ -2229,13 +2264,18 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
         let Some(origins) = self.origins.as_deref_mut() else {
             return Ok(0);
         };
+        let Some(fund) = origins.fund else {
+            return Ok(0);
+        };
         let mut pushed = 0;
         if let Some(step) = path.step {
             origins.charge(0, 1).ok_or(PastEnd)?;
-            let mut values = origins.values.borrow_mut();
+            let mut funding = origins.values.borrow_mut();
+            let ChoiceValues::Diagnostic(values) = &mut *funding else {
+                return Err(PastEnd);
+            };
             let step = match step {
-                RankStep::Borrowed(step) => match copy_origin_step(step, origins.fund, &mut values)
-                {
+                RankStep::Borrowed(step) => match copy_origin_step(step, fund, values) {
                     Ok(step) => step,
                     Err(original) => {
                         origins.stopped = Some(original);
@@ -2276,7 +2316,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
     ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
         let leaf = |value: Option<Value>| value.map(Entered::Done).ok_or(PastEnd);
         let index_usize = || usize::try_from(index).map_err(|_| PastEnd);
-        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+        value_visit(&mut self.origins).ok_or(PastEnd)?;
         match domain {
             Domain::Attributed { inner, populations } => {
                 if let Some(origins) = self.origins.as_deref_mut() {
@@ -2319,10 +2359,11 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
                 payload_type,
                 inner,
             } => {
-                value_type_copy(&mut self.origins, payload_type).ok_or(PastEnd)?;
+                let payload_type =
+                    value_type_copy(&mut self.origins, payload_type).ok_or(PastEnd)?;
                 value_payload(&mut self.origins).ok_or(PastEnd)?;
                 match index.checked_sub(1) {
-                    None => leaf(Some(OptionValue::none(payload_type.as_ref().clone()))),
+                    None => leaf(Some(OptionValue::none(payload_type))),
                     Some(payload) => {
                         kids.try_push((Ranked::Domain(inner, payload), RankPath::option()))
                             .map_err(|_| PastEnd)?;
@@ -2560,7 +2601,7 @@ impl<'d> Unranker<'_, 'd, '_, '_, '_, '_> {
         index: u128,
         kids: &mut Kids<'_, '_, (Ranked<'d>, RankPath<'d>)>,
     ) -> Result<Entered<Ranking<'d>, Value>, PastEnd> {
-        value_work(&mut self.origins, 1).ok_or(PastEnd)?;
+        value_visit(&mut self.origins).ok_or(PastEnd)?;
         match space {
             Space::Plain(domain) => {
                 kids.try_push((Ranked::Domain(domain, index), RankPath::none()))
@@ -2721,10 +2762,9 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                 .map(|kid| std::mem::replace(kid, Value::Boolean(false)));
             Ok(match ranking {
                 Ranking::Same => values.next().ok_or(PastEnd)?,
-                Ranking::Option(payload_type) => OptionValue::from_admitted(
-                    payload_type.clone(),
-                    Some(values.next().ok_or(PastEnd)?),
-                ),
+                Ranking::Option(payload_type) => {
+                    OptionValue::from_admitted(payload_type, Some(values.next().ok_or(PastEnd)?))
+                }
                 Ranking::Collection(collection) => {
                     let mut elements =
                         value_capacity(&mut self.origins, child_count).ok_or(PastEnd)?;
@@ -2732,9 +2772,13 @@ impl<'d> Fold for Unranker<'_, 'd, '_, '_, '_, '_> {
                         value_work(&mut self.origins, 1).ok_or(PastEnd)?;
                         value_push(&mut self.origins, &mut elements, value).ok_or(PastEnd)?;
                     }
-                    value_type_copy(&mut self.origins, collection.element()).ok_or(PastEnd)?;
+                    let element =
+                        value_type_copy(&mut self.origins, collection.element()).ok_or(PastEnd)?;
                     value_payload(&mut self.origins).ok_or(PastEnd)?;
-                    from_admitted(collection.clone(), elements)
+                    from_admitted(
+                        CollectionType::new(collection.kind(), element, collection.bound()),
+                        elements,
+                    )
                 }
                 Ranking::Union(member) => {
                     let mut payload =
@@ -2802,7 +2846,7 @@ fn unrank_selected(
         origins,
     };
     match funding {
-        Some(values) => fold_values(&mut site, (ranked, RankPath::none()), values),
+        Some(values) => fold_choice(&mut site, (ranked, RankPath::none()), values),
         None => fold(&mut site, (ranked, RankPath::none())).ok(),
     }
 }
@@ -3312,11 +3356,11 @@ impl Domain {
                 stopped: None,
             };
             let (selected, stopped, selected_references) = {
-                let values = RefCell::new(&mut admission);
+                let values = RefCell::new(ChoiceValues::Diagnostic(&mut admission));
                 let mut origins = ChoiceOrigins {
                     path: Vec::new(),
                     references: Vec::new(),
-                    fund,
+                    fund: Some(fund),
                     stopped: None,
                     values: &values,
                 };
@@ -3360,11 +3404,11 @@ impl Domain {
                 stopped: None,
             };
             let (selected, stopped, selected_references) = {
-                let values = RefCell::new(&mut admission);
+                let values = RefCell::new(ChoiceValues::Diagnostic(&mut admission));
                 let mut origins = ChoiceOrigins {
                     path: Vec::new(),
                     references: Vec::new(),
-                    fund,
+                    fund: Some(fund),
                     stopped: None,
                     values: &values,
                 };
@@ -3388,6 +3432,56 @@ impl Domain {
                 Ok(Some((value, references)))
             }
         }
+    }
+
+    /// Count the declared domain using the result-order cursor's actual
+    /// reference grants, including every nested count and native fold cell.
+    pub(super) fn len_for_order(
+        &self,
+        admission: &mut super::frames::result_order::Admission<'_>,
+    ) -> Result<u128, crate::simulation::ExpansionStop> {
+        self.with_order_selection(admission, |origins| {
+            self.len_selected(&mut TextCache::default(), Some(origins))
+        })
+    }
+
+    /// Rank the requested value under the same grants as result ordering.
+    pub(super) fn nth_for_order(
+        &self,
+        index: u128,
+        admission: &mut super::frames::result_order::Admission<'_>,
+    ) -> Result<Value, crate::simulation::ExpansionStop> {
+        self.with_order_selection(admission, |origins| {
+            self.nth_selected(index, &mut TextCache::default(), Some(origins))
+        })
+    }
+
+    fn with_order_selection<T>(
+        &self,
+        admission: &mut super::frames::result_order::Admission<'_>,
+        read: impl FnOnce(&mut ChoiceOrigins<'_, '_, '_>) -> Option<T>,
+    ) -> Result<T, crate::simulation::ExpansionStop> {
+        let values = RefCell::new(ChoiceValues::Order(OrderValues {
+            admission,
+            stopped: None,
+            capacity_remaining: 0,
+        }));
+        let mut origins = ChoiceOrigins {
+            path: Vec::new(),
+            references: Vec::new(),
+            fund: None,
+            stopped: None,
+            values: &values,
+        };
+        let selected = read(&mut origins);
+        drop(origins);
+        let ChoiceValues::Order(values) = values.into_inner() else {
+            return Err(super::walk::stop(super::BROKEN));
+        };
+        if let Some(stopped) = values.stopped {
+            return Err(stopped);
+        }
+        selected.ok_or_else(|| super::walk::stop(super::BROKEN))
     }
 
     fn len_selected(
@@ -4415,7 +4509,7 @@ fn size_integer_nth(bits: u8, index: u128) -> Option<Value> {
 fn size_integer_nth_selected(
     bits: u8,
     index: u128,
-    admission: Option<&mut values::Values<'_>>,
+    admission: Option<&mut ChoiceValues<'_, '_>>,
 ) -> Option<Value> {
     if index == 0 {
         return Some(Value::Integer(Integer::from(0_i64)));

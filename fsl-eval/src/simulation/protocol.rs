@@ -3706,15 +3706,15 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
         Ok(evaluation)
     }
 
-    /// [`Self::evaluate`] over a thread's observation, whose synthesized
-    /// observation is built once however many bodies read it.
+    /// [`Self::evaluate`] over a thread's synthesized observation.
     fn evaluate_observed(
         &self,
         body: &filament_checked::CheckedBody,
         frame: Vec<Option<Value>>,
         observed: &Observed<'_>,
     ) -> Result<ClauseEvaluationVerdict, ExpansionStop> {
-        self.evaluate_in(body, frame, self.model.observation_at(observed)?)
+        let observation = self.model.observation_at(observed)?;
+        self.evaluate_in(body, frame, observation.as_ref())
     }
 
     /// `body` with `frame`, read over `observation`.

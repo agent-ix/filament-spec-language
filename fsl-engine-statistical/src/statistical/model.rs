@@ -20,7 +20,7 @@ use std::cell::RefCell;
 use std::collections::btree_map::Entry;
 use std::collections::BTreeMap;
 use std::rc::Rc;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use filament_checked::key::DeclarationKey;
 use filament_checked::model::probabilistic::Bound as CheckedBound;
@@ -83,6 +83,8 @@ use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
 use fsl_route::reductions::SymmetryDeclaration;
 
 pub(super) mod idle_clock;
+#[cfg(test)]
+mod sample_run_tests;
 mod window;
 
 use window::{ReplayHalt, Replayed};
@@ -340,7 +342,7 @@ fn check_statistical_inner(
     if !form.admits(method) {
         return Err(StatisticalRefusal::NotStatistical { method, form });
     }
-    let package = subject.simulation.source_package().ok_or_else(|| {
+    subject.simulation.source_package().ok_or_else(|| {
         crate::statistical::internal_refusal("the-statistical-check-reads-source-forms")
     })?;
     let scope = filament_exact::WorkScope::new(scalar_limits);
@@ -374,15 +376,7 @@ fn check_statistical_inner(
     } else {
         Some(admit(&system, &symmetry).map_err(StatisticalRefusal::Symmetry)?)
     };
-    let (shared, mut tests) = open(
-        &system,
-        package,
-        claim,
-        reading,
-        &sampler,
-        timed_sampling,
-        cancel,
-    )?;
+    let (shared, mut tests) = open(&system, claim, reading, &sampler, timed_sampling, cancel)?;
     if let Some(group) = group {
         tests = orbit_representatives(&system, &group, &shared.initial, tests)?;
     }
@@ -414,7 +408,6 @@ fn check_statistical_inner(
             let worker_count = workers.min(model_worker_ceiling());
             let initial = shared.initial.clone();
             let bindings = shared.bindings.clone();
-            let sample_truths = Arc::clone(&shared.sample_truths);
             for _ in 0..worker_count {
                 let (worker_sender, worker_receiver) = std::sync::mpsc::sync_channel(1);
                 let (result_sender, result_receiver) = std::sync::mpsc::channel();
@@ -430,7 +423,6 @@ fn check_statistical_inner(
                 let observer = worker_observer.clone();
                 let initial = initial.clone();
                 let bindings = bindings.clone();
-                let sample_truths = Arc::clone(&sample_truths);
                 thread_scope.spawn(move || {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let system =
@@ -446,7 +438,6 @@ fn check_statistical_inner(
                                 &worker_cancel,
                                 initial,
                                 bindings,
-                                sample_truths,
                             )
                             .ok()
                         });
@@ -548,7 +539,6 @@ fn check_statistical_inner(
 #[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    _package: &'s CheckedPackage,
     claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -608,8 +598,6 @@ fn open<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: BTreeMap::new(),
-        sample_truths: Arc::new(Mutex::new(BTreeMap::new())),
         cancel,
     };
     Ok((shared, tests))
@@ -629,7 +617,6 @@ fn open_worker<'s, 'a, 'c>(
     cancel: &'s Cancel,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
-    sample_truths: SampleTruths,
 ) -> Result<Shared<'s, 'a, 'c>, StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Err(crate::statistical::internal_refusal(
@@ -669,8 +656,6 @@ fn open_worker<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
-        truths: BTreeMap::new(),
-        sample_truths,
         cancel,
     })
 }
@@ -783,9 +768,6 @@ fn orbit_representatives(
         .filter_map(|position| tests.get(position).cloned())
         .collect())
 }
-
-/// Cached predicate readings keyed by binding index and canonical state bytes.
-type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
 
 /// A test's `over` binding, and the reference its predicates read.
 type Binding = (Option<ModelInstance>, Option<ObjectReference>);
@@ -1279,14 +1261,6 @@ struct Shared<'s, 'a, 'c> {
     timed_sampling: TimedSampling,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
-    /// The readings of the claim's predicates by binding and state key. It
-    /// grows with the states a run visits; no FR-191 budget bounds it, a known
-    /// memory cost over a large reachable space.
-    truths: BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>,
-    /// One sample cache for the run, shared by parallel model workers. The
-    /// ordered work admission is acquired before this lock, so a later ticket
-    /// cannot block the earlier ticket that may populate its cache entry.
-    sample_truths: SampleTruths,
     cancel: &'s Cancel,
 }
 
@@ -1511,7 +1485,6 @@ impl Shared<'_, '_, '_> {
         at: u64,
         reads: &[(UndefinedLocus, &CheckedPredicate)],
     ) -> Result<Truths, SampleHalt> {
-        let key = (binding, position.key().as_bytes().to_vec());
         let over = self
             .bindings
             .get(binding)
@@ -1522,18 +1495,7 @@ impl Shared<'_, '_, '_> {
             .collect();
         let system = self.system;
         let readings = system
-            .with_probability_admission(|| {
-                let mut cache = self
-                    .sample_truths
-                    .lock()
-                    .expect("sample truth cache lock is not poisoned");
-                if let Some(known) = cache.get(&key) {
-                    return Ok(known.clone());
-                }
-                let readings = system.state_predicates(position.state(), &predicates)?;
-                cache.insert(key, readings.clone());
-                Ok(readings)
-            })
+            .with_probability_admission(|| system.state_predicates(position.state(), &predicates))
             .map_err(SampleHalt::Expansion)?
             .map_err(SampleHalt::Expansion)?;
         let mut truths = Vec::with_capacity(readings.len());
@@ -2218,7 +2180,6 @@ impl ModelWalk<'_, '_, '_> {
             timed_system,
             timed_sampling,
             bindings,
-            truths,
             cancel,
             ..
         } = &mut *shared;
@@ -2247,33 +2208,25 @@ impl ModelWalk<'_, '_, '_> {
                 }
             }
         };
-        let discrete = system
-            .state_key(
-                walk.state.discrete(),
-                filament_semantic_value::identity_limits::IdentityLimits::default(),
-            )
-            .map_err(|_| broken())?;
-        let key = (walk.binding, discrete.0.to_vec());
-        let mut readings = match truths.get(&key) {
-            Some(known) => known.clone(),
-            None => {
-                let over = bindings
-                    .get(walk.binding)
-                    .and_then(|(_, over)| over.as_ref());
-                let readings = system
-                    .with_probability_admission(|| {
-                        system.state_predicates(walk.state.discrete(), &[(predicate, over)])
-                    })
-                    .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
-                    .map_err(SampleHalt::Expansion)?;
-                truths.insert(key, readings.clone());
-                readings
-            }
-        };
+        let over = bindings
+            .get(walk.binding)
+            .and_then(|(_, over)| over.as_ref());
+        let mut readings = system
+            .with_probability_admission(|| {
+                system.state_predicates(walk.state.discrete(), &[(predicate, over)])
+            })
+            .map_err(|stop| Ended::from(SampleHalt::Expansion(stop)))?
+            .map_err(SampleHalt::Expansion)?;
         let holds = match readings.first().ok_or_else(broken)? {
             PredicateReading::True => true,
             PredicateReading::False => false,
             PredicateReading::Undefined { cause, .. } => {
+                let discrete = system
+                    .state_key(
+                        walk.state.discrete(),
+                        filament_semantic_value::identity_limits::IdentityLimits::default(),
+                    )
+                    .map_err(|_| broken())?;
                 return Ok(WalkStep::Undefined {
                     evaluation: UndefinedEvaluation {
                         site: UndefinedSite {
@@ -2516,7 +2469,7 @@ pub fn witness_reader<'s, 'a, 'c>(
 /// budget differs from the published defaults (FR-254).
 pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    package: &'s CheckedPackage,
+    _package: &'s CheckedPackage,
     claim: fsl_semantics::source::ClaimRef<'c>,
     sampler: &DefinitionRef,
     timed_sampling: TimedSampling,
@@ -2525,15 +2478,7 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     require_statistical(claim)?;
     let (statistical, reading) = reduce(claim)?;
     let bound = statistical.bound().clone();
-    let (shared, _) = open(
-        system,
-        package,
-        claim,
-        reading,
-        sampler,
-        timed_sampling,
-        cancel,
-    )?;
+    let (shared, _) = open(system, claim, reading, sampler, timed_sampling, cancel)?;
     Ok(ModelWitnessReader {
         shared: Rc::new(RefCell::new(shared)),
         bound,

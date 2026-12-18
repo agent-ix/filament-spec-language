@@ -200,6 +200,17 @@ impl CandidateCount {
     pub(crate) fn charge(&mut self) -> Result<(), ExpansionStop> {
         self.charge_count(1)
     }
+
+    /// Build one argument vector or one tested result under its admission.
+    #[implements("FR-120-AC-36")]
+    pub(super) fn materialize<T>(
+        &mut self,
+        build: impl FnOnce() -> Result<T, ExpansionStop>,
+    ) -> Result<T, ExpansionStop> {
+        self.charge()?;
+        build()
+    }
+
     /// The candidates counted so far.
     pub(super) const fn used(&self) -> u64 {
         self.used
@@ -2136,6 +2147,15 @@ pub(super) fn expand_state(
     state: &ModelSimState,
     enforcement: Option<&Enforcement<'_>>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
+    expand_state_with_cancel(system, state, enforcement, None)
+}
+
+pub(super) fn expand_state_with_cancel(
+    system: &ModelSystem<'_>,
+    state: &ModelSimState,
+    enforcement: Option<&Enforcement<'_>>,
+    caller: Option<&filament_exact::Cancel>,
+) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     let cancel = system
         .request_cancel
         .lock()
@@ -2147,7 +2167,7 @@ pub(super) fn expand_state(
         enforcement,
         None,
         ExpansionSelection::default(),
-        cancel.as_ref(),
+        caller.or(cancel.as_ref()),
         None,
     )
 }
@@ -2417,7 +2437,6 @@ fn expand<'s>(
                     enabled: enabled.as_deref_mut(),
                     enabled_transitions: None,
                     selected_transitions: None,
-                    charged: None,
                 },
             )?;
         }
@@ -2809,7 +2828,6 @@ mod selected_cache_tests {
                     enabled: None,
                     enabled_transitions: None,
                     selected_transitions: None,
-                    charged: None,
                 },
             )
             .expect("selected application evaluates");

@@ -3,11 +3,11 @@
 //! successor order. `explore`, `sample` and `replay` walk the same ordered lists,
 //! so this module is the one place that computes them.
 
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use ix_trace_rs::implements;
 
 /// One initial state, keyed before admission.
@@ -69,7 +69,7 @@ type PendingSuccessor<T, S> = (Vec<u8>, OrderedSuccessor<T, S>);
 pub(crate) enum Expanded<T, S, F> {
     /// The state expanded.
     Successors {
-        /// Every successor, in FR-101's canonical order.
+        /// Every distinct successor, in FR-101's canonical order.
         successors: Vec<OrderedSuccessor<T, S>>,
         /// The state's findings, in the system's own order.
         findings: Vec<F>,
@@ -95,7 +95,26 @@ pub(crate) fn expand<S: TransitionSystem>(
     state: &S::State,
     identity: IdentityLimits,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    let expansion = match system.successors(state) {
+    order_expansion(system, system.successors(state), identity)
+}
+
+type RawExpansion<S> = Result<
+    Expansion<
+        <S as TransitionSystem>::TransitionId,
+        <S as TransitionSystem>::State,
+        <S as TransitionSystem>::Finding,
+    >,
+    ExpansionStop,
+>;
+
+/// Order an expansion produced with the caller's live cancellation handle.
+#[implements("FSpec-FR-181-AC-16")]
+pub(super) fn order_expansion<S: TransitionSystem>(
+    system: &S,
+    expansion: RawExpansion<S>,
+    identity: IdentityLimits,
+) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
+    let expansion = match expansion {
         Ok(expansion) => expansion,
         Err(stop) => return Ok(Expanded::Stopped(stop)),
     };
@@ -119,6 +138,25 @@ pub(crate) fn expand<S: TransitionSystem>(
         a_bytes
             .cmp(b_bytes)
             .then_with(|| a_item.key.as_bytes().cmp(b_item.key.as_bytes()))
+    });
+    for [(left_bytes, left), (right_bytes, right)] in items.array_windows() {
+        if left_bytes == right_bytes
+            && left.key == right.key
+            && (left.transition != right.transition
+                || !system.same_successor_payload(&left.state, &right.state))
+        {
+            return Ok(Expanded::Stopped(ExpansionStop {
+                cause: filament_semantic_value::catalog::CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                ),
+                limit: None,
+                allocation_requested: None,
+            }));
+        }
+    }
+    items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
+        a_bytes == b_bytes && a_item.key == b_item.key
     });
     Ok(Expanded::Successors {
         successors: items.into_iter().map(|(_, item)| item).collect(),

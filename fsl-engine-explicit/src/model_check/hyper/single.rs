@@ -61,7 +61,7 @@ use fsl_eval::hyper::{
     HyperTransition, ParameterBinding, Property,
 };
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
+use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem};
 use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
 use fsl_replay_base::certificate::product::vocabulary::ProductEvidence;
@@ -225,7 +225,6 @@ pub fn check_single_existential_capturing(
         seed,
         cancel,
         output_owner: RefCell::new(output_owner),
-        walks: WalkMemo::new(),
         phase0_started: false,
         accounting: accounting.map(RefCell::new),
     };
@@ -324,8 +323,6 @@ struct Run<'r, 'a, 'capture> {
     cancel: &'r Cancel,
     // Sequential retention operations borrow the same request owner only for the admission.
     output_owner: RefCell<&'r mut OutputAdmission>,
-    /// The expansions phase 0's walks share: each state is expanded once.
-    walks: WalkMemo,
     phase0_started: bool,
     accounting: Option<RefCell<&'capture mut Result<ItemAccounting, AccountingError>>>,
 }
@@ -572,7 +569,6 @@ impl<'a> Run<'_, 'a, '_> {
             self.seed,
             trace,
             step_ceiling(limits, horizon),
-            Some(&self.walks),
             |state| {
                 if let Some(halt) = cancelled(self.cancel) {
                     stop = Some(Ok(halt));
@@ -650,7 +646,7 @@ impl<'a> Run<'_, 'a, '_> {
         };
         let mut enabled: Vec<Vec<ModelTransition>> = Vec::with_capacity(loop_steps.len());
         for state in candidate.states.get(entry..).into_iter().flatten() {
-            let expansion = match self.walks.successors(&self.system, state) {
+            let expansion = match self.system.successors(state) {
                 Ok(expansion) => expansion,
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             };

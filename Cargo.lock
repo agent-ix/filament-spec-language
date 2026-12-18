@@ -1590,8 +1590,10 @@ dependencies = [
  "fsl-engine-kernel",
  "fsl-eval",
  "fsl-foundation",
+ "fsl-model-intake",
  "fsl-package",
  "fsl-replay-base",
+ "fsl-replay-spine",
  "fsl-route",
  "fsl-semantics",
  "ix-trace-rs",
@@ -1635,7 +1637,6 @@ dependencies = [
 name = "fsl-eval"
 version = "0.1.0"
 dependencies = [
- "allocation-counter",
  "filament-canonical",
  "filament-checked",
  "filament-contract-model",

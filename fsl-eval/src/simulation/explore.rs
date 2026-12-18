@@ -17,13 +17,13 @@ use crate::simulation::expansion::{Expansion, ExpansionStop, StateFindings};
 use crate::simulation::footprint::Footprint;
 use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
-use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
 use crate::simulation::order::{expand, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use filament_semantic_value::identity_limits::IdentityLimits;
+use fsl_foundation::diagnostic::EncodingRefusal;
 use fsl_foundation::{Setting, SettingLimits};
 
 /// A finite-branching transition system the engine explores.
@@ -79,6 +79,13 @@ pub trait TransitionSystem {
     /// the same state to the engine exactly when their encoded key bytes are
     /// equal.
     fn key(&self, state: &Self::State) -> Self::Key;
+
+    /// Whether two successors with equal transition and state keys also
+    /// agree in the payload required by this system's execution route.
+    /// Systems whose keys account for all required payload need no extra check.
+    fn same_successor_payload(&self, _left: &Self::State, _right: &Self::State) -> bool {
+        true
+    }
 
     /// A compact immutable payload for a retained model-check state, when the
     /// system can reconstruct it from typed packed data or canonical bytes.
@@ -519,7 +526,7 @@ fn frontier_of<S>(head: StateKey, queue: &VecDeque<Queued<S>>) -> Frontier {
 ///
 /// The construction refusal or an encoding failure reached during the walk.
 #[implements("FR-101-AC-13")]
-pub(crate) fn explore<S: TransitionSystem>(
+pub(super) fn explore<S: TransitionSystem>(
     system: &S,
     limits: ExplorationLimits,
     identity: IdentityLimits,
@@ -774,8 +781,11 @@ mod packed_queue_tests {
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{explore, ExplorationLimits, Outcome, PackedPayload, Stats, TransitionSystem};
-    use crate::simulation::{Expansion, ExpansionStop};
+    use super::{
+        explore, ExplorationLimits, Limit, Outcome, PackedPayload, Stats, TransitionSystem,
+    };
+    use crate::simulation::trace::replay_with;
+    use crate::simulation::{Expansion, ExpansionStop, SimulationTraceStep, Trace};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
 
@@ -783,6 +793,145 @@ mod packed_queue_tests {
 
     struct Chain {
         packed: bool,
+    }
+
+    struct RepeatedEdges {
+        distinct: bool,
+        conflict: bool,
+    }
+
+    impl TransitionSystem for RepeatedEdges {
+        type State = u64;
+        type TransitionId = u64;
+        type Key = u64;
+        type Finding = ();
+        type InitialError = Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+            std::iter::once(Ok(0))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn same_successor_payload(&self, _: &Self::State, _: &Self::State) -> bool {
+            !self.conflict
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop>
+        {
+            let mut successors = Vec::new();
+            if *state == 0 {
+                if self.distinct {
+                    successors.push((2, 1));
+                }
+                successors.extend([(1, 1), (1, 1)]);
+            }
+            Ok(Expansion {
+                successors,
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    #[trace("FR-101-AC-5", "FR-101-AC-7", "FSpec-FR-181-AC-16")]
+    #[test]
+    fn duplicate_successor_does_not_spend_a_transition() {
+        let identity = IdentityLimits::default();
+        let run = |distinct| {
+            explore(
+                &RepeatedEdges {
+                    distinct,
+                    conflict: false,
+                },
+                ExplorationLimits::default().with_max_transitions(1),
+                identity,
+                None,
+                || false,
+            )
+            .expect("the system is encodable")
+            .outcome
+        };
+        let stats = Stats {
+            states: 2,
+            transitions: 1,
+            depth: 1,
+        };
+        let repeated = RepeatedEdges {
+            distinct: false,
+            conflict: false,
+        };
+        let key = |state| {
+            repeated
+                .encoded_state_key(&state, identity)
+                .expect("state key")
+        };
+        let bounded = Outcome::Bounded {
+            stats,
+            frontier: vec![key(0), key(1)],
+            limit: Limit::Transitions(1),
+        };
+        assert_eq!(run(false), Outcome::Exhaustive(stats));
+        assert_eq!(run(true), bounded);
+
+        let inconsistent = explore(
+            &RepeatedEdges {
+                distinct: false,
+                conflict: true,
+            },
+            ExplorationLimits::default().with_max_transitions(1),
+            identity,
+            None,
+            || false,
+        )
+        .expect("keys are encodable");
+        assert_eq!(
+            inconsistent.outcome,
+            Outcome::Stopped {
+                stats: Stats {
+                    states: 1,
+                    transitions: 0,
+                    depth: 0
+                },
+                frontier: vec![key(0)],
+                cause: filament_semantic_value::catalog::CatalogCode::new(
+                    "runtime_invariant",
+                    "established-invariant-broken",
+                ),
+            }
+        );
+
+        let trace_with_ordinal = |ordinal| Trace {
+            initial: key(0),
+            steps: vec![SimulationTraceStep {
+                transition: 1,
+                ordinal,
+                key: key(1),
+            }],
+            findings: Vec::new(),
+            provenance: None,
+        };
+        let replay = |ordinal| {
+            replay_with(&repeated, &trace_with_ordinal(ordinal), identity, |_, _| {
+                Ok::<_, Infallible>(true)
+            })
+        };
+        assert!(replay(0).is_ok());
+        assert!(matches!(
+            replay(1),
+            Err(crate::simulation::ReplayWithError::Replay(
+                crate::simulation::ReplayError::MissingTransition {
+                    step: 0,
+                    transition: 1,
+                }
+            ))
+        ));
     }
 
     impl TransitionSystem for Chain {

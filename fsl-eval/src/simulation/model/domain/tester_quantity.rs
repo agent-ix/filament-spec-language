@@ -104,7 +104,13 @@ impl CarriedDomain {
             Some(origins) => {
                 let mut values = origins.values.borrow_mut();
                 let index = values.index_integer(index)?;
-                self.nth_exact(&index, Some(&mut values))
+                if index.is_negative() || !values.integer_order(&index, &self.count)?.is_lt() {
+                    return None;
+                }
+                let magnitude = values.integer_add(&self.lower, &index)?;
+                let magnitude = values.integral_rational(&magnitude)?;
+                let unit = values.copied_unit(&self.unit)?;
+                Some(Value::Quantity(Quantity::new(magnitude, unit)))
             }
             None => self.nth_exact(&Integer::from_str(&index.to_string()).ok()?, None),
         }

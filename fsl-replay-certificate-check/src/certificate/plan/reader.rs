@@ -560,6 +560,7 @@ impl<'a> CheckedPlanReader<'a, &'a fsl_package_read::BareSynthesis> {
                 if !system.has_native_result_domain(result).map_err(PlanReaderError::Native)?
                     && system.finite_package_result_values(operation.declaring(), operation.name(), result)
                         .map_err(|original| PlanReaderError::PackageInput(Box::new(original)))?
+                        .map_err(PlanReaderError::Native)?
                         .is_none()
                 {
                     return Err(unsupported(&format!("operation {} has no complete result domain", operation.name())));
