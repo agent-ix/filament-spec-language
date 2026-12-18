@@ -2230,6 +2230,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::NothingToEmit { .. }) => {
                 panic!("the fixture is a checked package with nodes to emit")
             }
+            Err(EmitRefusal::AccountingPolicyMismatch { .. }) => {
+                panic!("the fixture uses one accounting policy")
+            }
             Err(EmitRefusal::UnlocatedOccurrence { .. }) => Seen::UnlocatedOccurrence,
             Err(EmitRefusal::UnknownOccurrenceRole { .. }) => Seen::UnknownOccurrenceRole,
             Err(EmitRefusal::Encoding { .. }) => Seen::Encoding,

@@ -386,8 +386,8 @@ pub fn emit_monitor_plan_over(
     let base = read.into_value().admitted;
     super::require_accounting_policy(
         retained.package().name(),
-        retained.package().accounting_policy(),
         super::admitted_accounting_policy(&base)?,
+        retained.package().accounting_policy(),
     )?;
     let mut emission = emit_monitor_plan(&base, retained, plan, emit)?;
     let mut evidence = evidence.clone();

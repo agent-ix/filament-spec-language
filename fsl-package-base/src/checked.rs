@@ -5,7 +5,7 @@ use alloc::{sync::Arc, vec::Vec};
 #[cfg(feature = "std")]
 use fsl_foundation::budget::AccountingPolicy;
 use ix_trace_rs::implements;
-/// The caller-owned ceiling of one `filament.checked-package/v2` emission
+/// The caller-owned ceiling of one checked-package emission
 /// (FR-255 `emit.output_bytes`, FR-264 Behavior 5). It has no `Default`: the
 /// outer configuration (`PackageEmissionLimits`) states the published default.
 #[cfg(feature = "std")]

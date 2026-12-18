@@ -87,6 +87,11 @@ fn accounting_policy_round_trips_and_preserves_independent_limits() {
             panic!("one byte short must reach the input ceiling");
         };
         assert_eq!(stop.setting(), Setting::I2InputBytes);
+        assert_eq!(
+            stop.configured_bound(),
+            u64::try_from(bytes.len() - 1).unwrap()
+        );
+        assert_eq!(stop.actual(), u128::try_from(bytes.len()).unwrap());
     }
 
     let legacy_reader = crate::read::read_checked_package_v2_at(

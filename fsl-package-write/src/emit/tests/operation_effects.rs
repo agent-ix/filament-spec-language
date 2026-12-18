@@ -123,8 +123,20 @@ fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
         ));
         let mut probe = Probe { cancel: &cancel, cancel_at_aliases };
         let result = emit_package_nodes(
-            &checked, |location| checked.checker_record().region(location), |_| None,
-            &cancel, &ir_decodes, &[], limits, false, None, &mut probe, Some(&mut owner),
+            &checked,
+            |location| checked.checker_record().region(location),
+            |_| None,
+            &cancel,
+            EmitPackagePlan {
+                decodes: &ir_decodes,
+                temporal_selections: &[],
+                limits,
+                accounting_policy: AccountingPolicy::V1,
+            },
+            false,
+            None,
+            &mut probe,
+            Some(&mut owner),
         );
         (result, owner.consumed())
     };
@@ -856,9 +868,12 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
             |location| package.checker_record().region(location),
             |_| None,
             cancel,
-            &decodes,
-            &[],
-            limits,
+            EmitPackagePlan {
+                decodes: &decodes,
+                temporal_selections: &[],
+                limits,
+                accounting_policy: AccountingPolicy::V1,
+            },
             false,
             None,
             probe,
