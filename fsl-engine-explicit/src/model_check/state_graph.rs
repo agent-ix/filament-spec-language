@@ -636,6 +636,7 @@ pub(super) struct Budgets {
 pub(super) fn expansion_stop(
     stop: &ExpansionStop,
     budgets: Budgets,
+    policy: fsl_foundation::budget::AccountingPolicy,
 ) -> Result<Halt, ModelCheckRefusal> {
     if let Some(requested) = stop.allocation_requested {
         return Err(fsl_foundation::diagnostic::EncodingRefusal::Allocation { requested }.into());
@@ -649,6 +650,14 @@ pub(super) fn expansion_stop(
             ModelCheckLimit::MaxCandidates,
             budgets.max_candidates,
         )),
+        None if stop.is_internal_failure()
+            && policy == fsl_foundation::budget::AccountingPolicy::V2 =>
+        {
+            Ok(Halt {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: None,
+            })
+        }
         None if stop.is_internal_failure() => Err(fault("state-graph-expansion-invariant")),
         None => Ok(Halt {
             cause: IncompleteCause::ResourceExhausted,

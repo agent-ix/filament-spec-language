@@ -61,8 +61,10 @@ use fsl_eval::hyper::{
     HyperTransition, ParameterBinding, Property,
 };
 use fsl_eval::model_subject::ModelSubject;
-use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem};
-use fsl_eval::simulation::{Limit, Outcome, SampleProvenance, StopReason, TransitionSystem};
+use fsl_eval::simulation::model::{check_model_bounds, ModelSimState, ModelSystem, WalkMemo};
+use fsl_eval::simulation::{
+    ExpansionStop, Limit, Outcome, SampleProvenance, StopReason, TransitionSystem,
+};
 use fsl_eval::temporal::{evaluate_tuple, ComponentTrace, TemporalOutcome};
 use fsl_replay_base::certificate::product::vocabulary::ProductEvidence;
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -121,6 +123,20 @@ pub struct SingleExistentialRequest<'a> {
     pub seed: Option<u64>,
     /// The evaluation meter budget of each atom and each candidate's body.
     pub meter: ScalarLimits,
+}
+
+fn expansion_stop_under_policy(
+    stop: &ExpansionStop,
+    budgets: Budgets,
+    policy: fsl_foundation::budget::AccountingPolicy,
+) -> Result<Halt, ModelCheckRefusal> {
+    if stop.is_internal_failure() && policy == fsl_foundation::budget::AccountingPolicy::V2 {
+        return Ok(Halt {
+            cause: IncompleteCause::ResourceExhausted,
+            limit: None,
+        });
+    }
+    expansion_stop(stop, budgets)
 }
 
 /// What one HP-5 run returns.
@@ -667,7 +683,14 @@ impl<'a> Run<'_, 'a, '_> {
         for state in candidate.states.get(entry..).into_iter().flatten() {
             let expansion = match self.system.successors(state) {
                 Ok(expansion) => expansion,
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                Err(stop) => {
+                    return expansion_stop_under_policy(
+                        &stop,
+                        self.budgets,
+                        self.system.accounting_policy(),
+                    )
+                    .map(Err)
+                }
             };
             // A contract conjunction with no value, or undecided, leaves what
             // the state enables unknown: the loop is not shown fair.
@@ -984,7 +1007,11 @@ impl<'a> Run<'_, 'a, '_> {
             .take_halt()
             .ok_or_else(|| fault("a-stopped-expansion-recorded-its-halt"))?;
         let halt = match halt {
-            ProductHalt::Expansion { stop, .. } => expansion_stop(&stop, self.budgets)?,
+            ProductHalt::Expansion { stop, .. } => expansion_stop_under_policy(
+                &stop,
+                self.budgets,
+                self.system.accounting_policy(),
+            )?,
             ProductHalt::Meter(counter) => stopped(
                 ModelCheckLimit::EvaluationMeter { counter },
                 meter_bound(&self.request.meter, counter),
@@ -1735,7 +1762,12 @@ fn decide_closed(
                     BTreeSet::new(),
                 ),
                 ClosedStop::Expansion(stop) => (
-                    expansion_stop(&stop, budgets)?.into_end(output_owner)?,
+                    expansion_stop_under_policy(
+                        &stop,
+                        budgets,
+                        system.accounting_policy(),
+                    )?
+                    .into_end(output_owner)?,
                     BTreeSet::new(),
                 ),
             };

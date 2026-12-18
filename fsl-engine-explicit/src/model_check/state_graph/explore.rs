@@ -187,12 +187,16 @@ impl Initial {
                 Err(ModelCheckRefusal::Encoding(refusal))
             }
             Err(Refused::Construction(InitialStateRefusal::Expansion(stop))) => {
-                Ok(Err(expansion_stop(&stop, budgets)?))
+                Ok(Err(expansion_stop(&stop, budgets, system.accounting_policy())?))
             }
             Err(Refused::Construction(InitialStateRefusal::Construction(refusal))) => {
                 Err(ModelCheckRefusal::Protocol(refusal))
             }
-            Err(Refused::Keying(Keying::Stop(stop))) => Ok(Err(expansion_stop(&stop, budgets)?)),
+            Err(Refused::Keying(Keying::Stop(stop))) => Ok(Err(expansion_stop(
+                &stop,
+                budgets,
+                system.accounting_policy(),
+            )?)),
             Err(Refused::Keying(Keying::Refused(refusal))) => Err(refusal),
         }
     }
@@ -660,7 +664,9 @@ impl Exploration<'_, '_, '_> {
             .ok_or_else(|| fault("a-state-is-expanded-at-most-once"))?;
         let state = match state.restore(self.system) {
             Ok(state) => state,
-            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+            Err(stop) => {
+                return expansion_stop(&stop, self.budgets, self.system.accounting_policy()).map(Err)
+            }
         };
         // The packed payload restores the state without its key memo. Exact
         // nodes already hold that key; fingerprint nodes hold only a digest.
@@ -711,12 +717,17 @@ impl Exploration<'_, '_, '_> {
                         limit: None,
                     }));
                 }
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                Err(stop) => {
+                    return expansion_stop(&stop, self.budgets, self.system.accounting_policy())
+                        .map(Err)
+                }
             }
         }
         let expansion = match self.system.successors(&state) {
             Ok(expansion) => expansion,
-            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+            Err(stop) => {
+                return expansion_stop(&stop, self.budgets, self.system.accounting_policy()).map(Err)
+            }
         };
         let (undefined, undecided) = match guard_stop(&expansion.findings) {
             Some(GuardStop::Undefined(GuardSite::Contract(contract))) => (Some(contract), false),
@@ -750,7 +761,10 @@ impl Exploration<'_, '_, '_> {
         let terminal = if expansion.successors.is_empty() && undefined.is_none() && !undecided {
             match self.system.terminal_class(&state, false) {
                 Ok(class) => Some(class),
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                Err(stop) => {
+                    return expansion_stop(&stop, self.budgets, self.system.accounting_policy())
+                        .map(Err)
+                }
             }
         } else {
             None
@@ -815,7 +829,10 @@ impl Exploration<'_, '_, '_> {
                         self.record_identity(key.as_bytes(), walk, accounting.as_deref_mut());
                     successors.push((order, key, identity, transition, state, permutation));
                 }
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                Err(stop) => {
+                    return expansion_stop(&stop, self.budgets, self.system.accounting_policy())
+                        .map(Err)
+                }
             }
         }
         successors.sort_by(|left, right| left.0.cmp(&right.0).then(left.1.cmp(&right.1)));
@@ -836,7 +853,10 @@ impl Exploration<'_, '_, '_> {
                 |transition: &ModelTransition| freshness.get(transition).copied().unwrap_or(false);
             match por.ample(&state, &enabled, &fresh) {
                 Ok(selected) => Some(selected),
-                Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+                Err(stop) => {
+                    return expansion_stop(&stop, self.budgets, self.system.accounting_policy())
+                        .map(Err)
+                }
             }
         } else {
             None
@@ -968,7 +988,9 @@ impl Exploration<'_, '_, '_> {
         }
         let readings = match self.system.state_graph_predicates(state, &predicates) {
             Ok(readings) => readings,
-            Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
+            Err(stop) => {
+                return expansion_stop(&stop, self.budgets, self.system.accounting_policy()).map(Err)
+            }
         };
         walk.graph.nodes[at].labels = keys
             .into_iter()

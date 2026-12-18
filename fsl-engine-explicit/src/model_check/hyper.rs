@@ -1730,6 +1730,12 @@ impl<'a> Run<'_, 'a> {
                 None,
             )
         };
+        let successor_policy = component
+            .and_then(|component| self.slots.get(component))
+            .and_then(|slot| self.systems.get(*slot))
+            .is_some_and(|system| {
+                system.accounting_policy() == fsl_foundation::budget::AccountingPolicy::V2
+            });
         Ok(match stop.limit {
             Some(ExpansionLimit::EvaluationMeter(counter)) => reached(
                 ModelCheckLimit::EvaluationMeter { counter },
@@ -1745,6 +1751,9 @@ impl<'a> Run<'_, 'a> {
                         subject.simulation.limits.expansion.max_candidates
                     }),
                 )
+            }
+            None if stop.is_internal_failure() && successor_policy => {
+                Ending::Stopped(IncompleteCause::ResourceExhausted, None, None)
             }
             None if stop.is_internal_failure() => return Err(fault("model-expansion-invariant")),
             None => Ending::Stopped(IncompleteCause::ResourceExhausted, None, None),
