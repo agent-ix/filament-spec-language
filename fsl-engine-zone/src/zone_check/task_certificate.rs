@@ -17,6 +17,7 @@ use filament_exact::Integer;
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::{ClockRole, TaskAutomaton, TaskProductSystem};
 use fsl_eval::simulation::StateKey;
+use fsl_foundation::budget::SearchPolicy;
 use fsl_replay_base::certificate::task_product::vocabulary::{
     TaskClockCeiling, TaskDiagonalConstraint, TaskDiagonalOperator, TaskProductCertificate,
     TaskSubtraction,
@@ -45,6 +46,20 @@ pub fn no_release_task_product_certificate(
     limits: super::ZoneCheckLimits,
     cancel: &filament_exact::Cancel,
 ) -> Result<Option<StoredZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
+    no_release_task_product_certificate_under(product, obligation, limits, cancel, SearchPolicy::V1)
+}
+
+/// Build the source-closure certificate under the selected search policy.
+///
+/// # Errors
+/// As [`no_release_task_product_certificate`].
+pub fn no_release_task_product_certificate_under(
+    product: &TaskProductSystem<'_, '_>,
+    obligation: OccurrenceKey,
+    limits: super::ZoneCheckLimits,
+    cancel: &filament_exact::Cancel,
+    policy: SearchPolicy,
+) -> Result<Option<StoredZoneCertificate<OccurrenceKey>>, super::ZoneCheckRefusal> {
     use super::search::{Halt, Judged, Run, Searched};
     let mut run = Run::new(
         product.source(),
@@ -58,7 +73,8 @@ pub fn no_release_task_product_certificate(
             product.source().system().meter_limits(),
             cancel,
         ),
-    );
+    )
+    .with_policy(policy);
     let searched = match run.search() {
         Ok(searched) => searched,
         Err(Halt::Outcome(searched)) => *searched,

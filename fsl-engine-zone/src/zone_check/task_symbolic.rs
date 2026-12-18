@@ -35,7 +35,7 @@ use fsl_eval::simulation::model::{
     TaskAutomaton, TaskAutomatonRefusal, TaskEdge, TaskLocation, TaskTemplate,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::budget::{Budget, BudgetStop, SearchPolicy};
 use fsl_foundation::Setting;
 use fsl_replay_base::certificate::task_product::key::{
     TaskArrivalPhase, TaskJobPhase, TaskLiveJob, TaskSchedulerControl,
@@ -209,6 +209,20 @@ pub fn explore(
     budget: &Budget,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
 ) -> Result<SymbolicGraph, SymbolicStop> {
+    explore_under(automaton, budget, same_identity, SearchPolicy::V1)
+}
+
+/// Explore under the search policy selected for this task product.
+///
+/// # Errors
+/// As [`explore`].
+#[implements("FR-239-AC-8")]
+pub fn explore_under(
+    automaton: &TaskAutomaton<'_, '_, '_>,
+    budget: &Budget,
+    same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
+    policy: SearchPolicy,
+) -> Result<SymbolicGraph, SymbolicStop> {
     match automaton.certification() {
         Ok(()) => {}
         Err(
@@ -220,7 +234,7 @@ pub fn explore(
     }
     let mut scale = BigInt::one();
     loop {
-        match Explorer::run(automaton, &scale, budget, same_identity) {
+        match Explorer::run(automaton, &scale, budget, same_identity, policy) {
             Ok(graph) => return Ok(graph),
             Err(Failure::Stop(stop)) => return Err(stop),
             Err(Failure::Rescale(Rescale(denominator))) => {
@@ -306,6 +320,7 @@ struct Explorer<'t, 's, 'a, 'c> {
     automaton: &'t TaskAutomaton<'t, 's, 'a>,
     scale: &'c BigInt,
     budget: &'c Budget,
+    policy: SearchPolicy,
     same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
     dim: usize,
     ceilings: Vec<BigInt>,
@@ -802,6 +817,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         scale: &'c BigInt,
         budget: &'c Budget,
         same_identity: fn(&TaskTransitionTemplate, &TaskTransitionTemplate) -> bool,
+        policy: SearchPolicy,
     ) -> Done<SymbolicGraph> {
         let mut ceilings = Vec::new();
         for clock in automaton.clocks() {
@@ -822,6 +838,7 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             automaton,
             scale,
             budget,
+            policy,
             same_identity,
             dim: automaton.clocks().len() + 1,
             ceilings: ceilings.clone(),
@@ -911,6 +928,9 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
         if let Some(found) = self.data.get(&key) {
             return Ok((key, std::rc::Rc::clone(found)));
         }
+        if self.policy == SearchPolicy::Successor {
+            self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
+        }
         let info = self.automaton.location_info(location)?;
         let (edges, overflows) = if location.control().missed {
             (None, Vec::new())
@@ -919,7 +939,9 @@ impl<'t, 's, 'a, 'c> Explorer<'t, 's, 'a, 'c> {
             (Some(successors.edges), successors.overflows)
         };
         let count = edges.as_ref().map_or(0, Vec::len);
-        self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
+        if self.policy == SearchPolicy::V1 {
+            self.charge(Setting::ZoneCheckMaxAutomatonStates, 1)?;
+        }
         let data = std::rc::Rc::new(LocationData {
             info,
             edges,

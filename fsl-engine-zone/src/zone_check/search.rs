@@ -51,7 +51,7 @@ use fsl_eval::simulation::{
     ExpansionLimit, ExpansionStop, NotSimulated, Permutation, SymmetryGroup, TransitionSystem,
 };
 use fsl_eval::temporal::AtomReading;
-use fsl_foundation::budget::{Budget, BudgetStop};
+use fsl_foundation::budget::{Budget, BudgetStop, SearchPolicy};
 use fsl_foundation::{ReductionKind, Setting};
 use fsl_replay_base::certificate::zone_certificate::vocabulary::NonZeno;
 use fsl_replay_base::instance_records::vocabulary::{
@@ -570,6 +570,19 @@ pub fn check_timed_model<S: Clone>(
     request: ZoneCheckRequest<'_, '_, '_, S>,
     cancel: &Cancel,
 ) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
+    check_timed_model_under(request, cancel, SearchPolicy::V1)
+}
+
+/// Decide a timed item under the search accounting policy selected by the caller.
+///
+/// # Errors
+/// Returns the same request and engine refusals as [`check_timed_model`].
+#[implements("FR-239-AC-14")]
+pub fn check_timed_model_under<S: Clone>(
+    request: ZoneCheckRequest<'_, '_, '_, S>,
+    cancel: &Cancel,
+    policy: SearchPolicy,
+) -> Result<ZoneCheckOutcome<S>, ZoneCheckRefusal> {
     // FR-337 "Capture observation" (QSL-4251): the timed routes keep no
     // capture lanes, so a clause whose `holds` condition reads a capture is
     // refused before any state is read.
@@ -750,7 +763,8 @@ pub fn check_timed_model<S: Clone>(
             request.limits,
             cancel,
             budget.clone(),
-        );
+        )
+        .with_policy(policy);
         run.live = live;
         run.group = plan.group.clone();
         run.reduced = symmetric;
@@ -837,6 +851,26 @@ pub(super) struct Spent {
     states: u64,
     edges: u64,
     bytes: u64,
+}
+
+fn check_zone_storage(paid: u64, bound: u64, bytes: u64) -> Result<(), ZoneCheckLimit> {
+    if paid.checked_add(bytes).is_none_or(|next| next > bound) {
+        return Err(ZoneCheckLimit::MaxZoneBytes(bound));
+    }
+    Ok(())
+}
+
+fn admit_symbolic_vertex(
+    paid: Spent,
+    limits: ZoneCheckLimits,
+    bytes: u64,
+) -> Result<(), ZoneCheckLimit> {
+    if paid.states >= limits.max_symbolic_states {
+        return Err(ZoneCheckLimit::MaxSymbolicStates(
+            limits.max_symbolic_states,
+        ));
+    }
+    check_zone_storage(paid.bytes, limits.max_zone_bytes, bytes)
 }
 
 /// One plan's end, before the item's outcome is settled over every plan.
@@ -1215,6 +1249,7 @@ pub(super) struct Run<'r, 's, 'a> {
     pub(super) limits: ZoneCheckLimits,
     pub(super) budget: Budget,
     pub(super) cancel: &'r Cancel,
+    policy: SearchPolicy,
     pub(super) scale: BigInt,
     pub(super) lower: Vec<Option<BigInt>>,
     pub(super) upper: Vec<Option<BigInt>>,
@@ -1294,6 +1329,7 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             limits,
             budget,
             cancel,
+            policy: SearchPolicy::V1,
             scale,
             lower,
             upper,
@@ -1314,6 +1350,11 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
             group: SymmetryGroup::default(),
             reduced: false,
         }
+    }
+
+    pub(super) fn with_policy(mut self, policy: SearchPolicy) -> Self {
+        self.policy = policy;
+        self
     }
 
     /// Add the abstract model's clocks to the common product-zone scale.
@@ -1406,8 +1447,12 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// vertex, guard part or covering candidate.
     #[implements("FR-239-AC-9")]
     pub(super) fn live_work(&self) -> Result<(), Halt> {
-        let Some(bound) = self.limits.max_check_work else {
-            return self.poll();
+        let bound = match (self.policy, self.limits.max_check_work) {
+            (_, Some(bound)) => bound,
+            (SearchPolicy::V1, None) => return self.poll(),
+            (SearchPolicy::Successor, None) => self.budget.held_bound(
+                fsl_foundation::held_setting!(Setting::ZoneCheckMaxCheckWork),
+            ),
         };
         self.budget
             .charge(Setting::ZoneCheckMaxCheckWork, 1)
@@ -2012,6 +2057,14 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// `max_symbolic_states` and `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_vertex(&mut self, bytes: u64) -> Result<(), Halt> {
+        if self.policy == SearchPolicy::Successor {
+            self.poll()?;
+            let paid = self.spent();
+            admit_symbolic_vertex(paid, self.limits, bytes)
+                .map_err(|limit| self.stop(ZoneStop::LimitReached(limit)))?;
+            self.zone_bytes += bytes;
+            return Ok(());
+        }
         if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxSymbolicStates, 1) {
             return Err(match stop {
                 BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
@@ -2029,6 +2082,13 @@ impl<'r, 's, 'a> Run<'r, 's, 'a> {
     /// Charge `bytes` of stored zones against `max_zone_bytes`.
     #[implements("FR-239-AC-14")]
     pub(super) fn charge_bytes(&mut self, bytes: u64) -> Result<(), Halt> {
+        if self.policy == SearchPolicy::Successor {
+            self.poll()?;
+            check_zone_storage(self.spent().bytes, self.limits.max_zone_bytes, bytes)
+                .map_err(|limit| self.stop(ZoneStop::LimitReached(limit)))?;
+            self.zone_bytes += bytes;
+            return Ok(());
+        }
         if let Err(stop) = self.budget.charge(Setting::ZoneCheckMaxZoneBytes, bytes) {
             return Err(match stop {
                 BudgetStop::Cancelled(_) => self.stop(ZoneStop::Cancelled),
