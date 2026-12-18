@@ -173,8 +173,8 @@ impl Scope<'_, '_> {
                 ReplayStop::Product(error) => Refused::Product(error),
                 ReplayStop::StateKey(error) => Refused::StateKey(error),
                 ReplayStop::Resource(error) => Refused::Resources(error),
-            }
-        })
+            },
+        )
     }
 
     #[implements("FR-237-AC-16")]
