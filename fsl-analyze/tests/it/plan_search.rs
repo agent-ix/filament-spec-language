@@ -1437,11 +1437,11 @@ fn replay_rejects_a_plan_through_a_violated_invariant() {
     );
 }
 
-/// FSpec FR-801-AC-2/AC-3: a stop by the evaluation meter or a cancellation
-/// is `incomplete` carrying the best plan found, never a method failure.
+/// A stopped search can report a plan only when its independent replay
+/// fits the remaining evaluation allowance and cancellation permits it.
 #[test]
-#[trace("FSpec-TC-1951", "FSpec-FR-801-AC-3")]
-fn a_stopped_search_still_reports_its_best_plan() {
+#[trace("FR-1011-AC-2", "FSpec-FR-801-AC-3")]
+fn exhausted_or_cancelled_search_cannot_report_an_unreplayed_plan() {
     let world = counter_world();
     let system = world_system(&world);
     let mut rules = Counter::new(&world, &system, 2);
@@ -1455,7 +1455,8 @@ fn a_stopped_search_still_reports_its_best_plan() {
     )
     .unwrap();
     assert_eq!(result.status, PlanStatus::Incomplete);
-    assert_eq!(operations(&rules, &result), ["inc"]);
+    assert!(rules.found);
+    assert!(result.plan.is_none() && !result.certified);
     assert!(matches!(
         result.cause,
         Some(PlanStopCause::LimitReached { .. })
@@ -1474,7 +1475,8 @@ fn a_stopped_search_still_reports_its_best_plan() {
     )
     .unwrap();
     assert_eq!(result.status, PlanStatus::Incomplete);
-    assert_eq!(operations(&rules, &result), ["inc"]);
+    assert!(rules.found);
+    assert!(result.plan.is_none() && !result.certified);
     assert!(matches!(
         result.cause,
         Some(PlanStopCause::Cancelled(CancelCause::Requested))

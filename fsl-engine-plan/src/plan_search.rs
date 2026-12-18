@@ -2131,12 +2131,15 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let best = self.best();
         // A conjunction with no value on the way refutes (ADR-018 UE-6): no
         // plan is a claim, so none is reported.
-        let best = best.filter(|_| !matches!(cause, PlanStopCause::ContractUndefined { .. }));
+        let best = best.filter(|_| {
+            !matches!(cause, PlanStopCause::ContractUndefined { .. } | PlanStopCause::Cancelled(_))
+                && self.request.cancel.tripped().is_none()
+        });
         let (plan, objective) = match best {
             Some(index) => match self.replayed(index) {
                 Ok((plan, value)) => (Some(plan), Some(value)),
-                // A plan that cannot be replayed even under the replay's own
-                // allowance is not reported; the stop is the search's own.
+                // An unpaid replay cannot establish a plan. The original
+                // search stop remains the result's cause.
                 Err(
                     PlanSearchError::RuleStopped(_) | PlanSearchError::InvariantUndetermined(_),
                 ) => (None, None),
