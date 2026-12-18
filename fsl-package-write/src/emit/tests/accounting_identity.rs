@@ -155,39 +155,61 @@ fn accounting_identity_refuses_a_lock_selection_even_when_the_root_agrees() {
     assert_eq!(pointer.as_str(), "/lock/profile_selections/0/role");
 }
 
-#[trace("FR-096-AC-34")]
+#[trace("FR-096-AC-34", "FR-096-AC-35", "FR-096-AC-36")]
 #[test]
-fn accounting_identity_refuses_generic_definition_selections() {
+fn accounting_identity_refuses_lock_definition_bindings() {
     use filament_contract_model::CheckedPackageRefusalCode as Code;
 
     let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
     let emission = crate::emit(&package, &crate::EmitRequest::new(ceiling())).unwrap();
     let known_good = raw_wire(&emission);
-    for identity in ["filament.value.accounting/v1", ACCOUNTING_IDENTITY] {
-        let mut wire = known_good.clone();
-        let definitions = wire["lock"]["definition_selections"].as_array_mut().unwrap();
-        let expected_at = format!("/lock/definition_selections/{}", definitions.len());
-        definitions.push(json!({"authority": "agent-ix", "identity": identity}));
-        let bytes = wire_bytes(&wire).unwrap();
-        let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
-            &bytes,
-            library(),
-            emission.artifact_identity().clone(),
-            V2ReadLimits::fixture(),
-            emission.evidence(),
-        ) else {
-            panic!("the accounting definition row {identity} must refuse");
-        };
-        let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
-            panic!("retain the strict reader's refusal: {refusal:?}");
-        };
-        assert_eq!(ir.code, Code::MalformedWire);
-        assert_eq!(ir.cause, Some(CheckedPackageRefusalCause::InvalidValue));
-        let Some(fsl_foundation::diagnostic::Locus::Artifact { pointer, .. }) = refusal.locus()
-        else {
-            panic!("the invalid definition row has an artifact locus: {refusal:?}");
-        };
-        assert_eq!(pointer.as_str(), expected_at);
+    for identity in [
+        "filament.value.accounting/v1",
+        ACCOUNTING_IDENTITY,
+        "filament.value.accounting/v99",
+    ] {
+        let definition = json!({"authority": "agent-ix", "identity": identity});
+        let mut generic = known_good.clone();
+        let definitions = generic["lock"]["definition_selections"]
+            .as_array_mut()
+            .unwrap();
+        let generic_at = format!("/lock/definition_selections/{}/identity", definitions.len());
+        definitions.push(definition.clone());
+        let mut edition = known_good.clone();
+        edition["lock"]["edition"]["definition"] = definition.clone();
+        let mut profile = known_good.clone();
+        profile["lock"]["profile_selections"] =
+            json!([{"role": "profile", "definition": definition.clone()}]);
+        let mut assurance = known_good.clone();
+        assurance["lock"]["profile_selections"] =
+            json!([{"role": "assurance_profile", "definition": definition}]);
+        for (wire, expected_at) in [
+            (generic, generic_at.as_str()),
+            (edition, "/lock/edition/definition/identity"),
+            (profile, "/lock/profile_selections/0/definition/identity"),
+            (assurance, "/lock/profile_selections/0/definition/identity"),
+        ] {
+            let bytes = wire_bytes(&wire).unwrap();
+            let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
+                &bytes,
+                library(),
+                emission.artifact_identity().clone(),
+                V2ReadLimits::fixture(),
+                emission.evidence(),
+            ) else {
+                panic!("the accounting definition {identity} must refuse at {expected_at}");
+            };
+            let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
+                panic!("retain the strict reader's refusal: {refusal:?}");
+            };
+            assert_eq!(ir.code, Code::MalformedWire);
+            assert_eq!(ir.cause, Some(CheckedPackageRefusalCause::InvalidValue));
+            let Some(fsl_foundation::diagnostic::Locus::Artifact { pointer, .. }) = refusal.locus()
+            else {
+                panic!("the invalid definition has an artifact locus: {refusal:?}");
+            };
+            assert_eq!(pointer.as_str(), expected_at);
+        }
     }
 }
 
@@ -206,9 +228,17 @@ fn accounting_identity_refuses_the_retired_root_member() {
         .as_object_mut()
         .unwrap()
         .remove("accounting_identity");
-    for (wire, code, pointer) in [
-        (with_old_member, Code::UnknownMember, "/accounting_policy"),
-        (old_member_only, Code::MalformedWire, "/accounting_identity"),
+    for (wire, cause, pointer) in [
+        (
+            with_old_member,
+            CheckedPackageRefusalCause::InvalidValue,
+            "/accounting_policy",
+        ),
+        (
+            old_member_only,
+            CheckedPackageRefusalCause::MissingMember,
+            "/accounting_identity",
+        ),
     ] {
         let bytes = wire_bytes(&wire).unwrap();
         let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
@@ -223,7 +253,8 @@ fn accounting_identity_refuses_the_retired_root_member() {
         let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
             panic!("retain the strict reader's refusal: {refusal:?}");
         };
-        assert_eq!(ir.code, code);
+        assert_eq!(ir.code, Code::MalformedWire);
+        assert_eq!(ir.cause, Some(cause));
         let Some(fsl_foundation::diagnostic::Locus::Artifact {
             pointer: actual, ..
         }) = refusal.locus()

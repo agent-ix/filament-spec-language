@@ -416,7 +416,8 @@ the package to the single accounting definition
 identifies the accounting definition used by the artifact.
 The lock selection vocabulary has no accounting role. The S4 emitter SHALL
 omit accounting identities from the lock's definition selections. A package
-carrying an accounting identity in those selections refuses at that row.
+carrying an accounting identity in an edition, profile, or definition
+selection refuses at the selection's `identity` member.
 A package carrying an `execution_accounting` lock selection refuses at that role member.
 An absent or invalid binding refuses at the offending member. Closure
 admission publishes no new package when any selected dependency refuses.
@@ -476,9 +477,11 @@ to raise a limit. The reader's `body_incomplete` record remains unchanged.
 | FR-096-AC-29 | The I2 reader refuses an absent, malformed or different root accounting identity at `/accounting_identity`. | Test |
 | FR-096-AC-30 | A closure with a foreign-version or invalidly bound dependency refuses before any new package is published. | Test |
 | FR-096-AC-31 | Given a current emitted package with the fixed root accounting identity, adding an `execution_accounting` row to its lock's `profile_selections` causes an I2 refusal retaining Contract IR's `MalformedWire` code at `/lock/profile_selections/{i}/role`. | Test |
-| FR-096-AC-32 | Given a current emitted package with its fixed root accounting identity, adding an `accounting_policy` member causes an I2 refusal retaining Contract IR's `UnknownMember` code at `/accounting_policy`. | Test |
+| FR-096-AC-32 | Given a current emitted package with its fixed root accounting identity, adding an `accounting_policy` member causes an I2 refusal retaining Contract IR's `MalformedWire`/`InvalidValue` at `/accounting_policy`. | Test |
 | FR-096-AC-33 | A package emitted by S4 contains no accounting identity in its lock's definition selections. | Test |
-| FR-096-AC-34 | Given a current emitted package with the fixed root accounting identity, adding a definition selection for either `filament.value.accounting/v1` or `filament.value.accounting/v2` causes an I2 refusal retaining Contract IR's `MalformedWire`/`InvalidValue` at `/lock/definition_selections/{i}`. | Test |
+| FR-096-AC-34 | Given a current emitted package with the fixed root accounting identity, adding a definition selection for either `filament.value.accounting/v1` or `filament.value.accounting/v2` causes an I2 refusal retaining Contract IR's `MalformedWire`/`InvalidValue` at `/lock/definition_selections/{i}/identity`. | Test |
+| FR-096-AC-35 | Given a current emitted package with the fixed root accounting identity, selecting an identity in the `filament.value.accounting/` namespace in a profile or assurance-profile definition causes an I2 refusal retaining Contract IR's `MalformedWire`/`InvalidValue` at `/lock/profile_selections/{i}/definition/identity`. | Test |
+| FR-096-AC-36 | Given a current emitted package with the fixed root accounting identity, selecting an identity in the `filament.value.accounting/` namespace as the edition definition causes an I2 refusal retaining Contract IR's `MalformedWire`/`InvalidValue` at `/lock/edition/definition/identity`. | Test |
 
 The fourth
 no-region case (a span the map splits) is backed directly against the
