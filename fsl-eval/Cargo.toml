@@ -65,7 +65,7 @@ engine-probe = []
 [dev-dependencies]
 fsl-eval-kernel = { path = "../fsl-eval-kernel", features = ["test-support"] }
 fsl-model-intake = { path = "../fsl-model-intake" }
-fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "6400843ca4b25a6fe975ce073b770252ddefc733" }
+fsv-failing-allocator = { git = "https://github.com/agent-ix/filament-semantic-value", rev = "6f275698ee4ec050e129d9974d5e2d8df226b5e2" }
 allocation-counter = "0.8.1"
 tempfile = "3.27.0"
 # Parsed forms are constructed only by tests; shipped evaluation reads the

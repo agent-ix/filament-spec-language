@@ -121,8 +121,10 @@ use crate::value::CheckedPackageEvaluation;
 use fsl_foundation::QualifiedName;
 
 pub mod coverage;
+mod grants;
 mod spans;
 
+pub use grants::{grant_application, grant_dispatch, grant_visit};
 pub use spans::CheckedSpanCursor;
 
 /// One typed value-family operation listed by a backend's coverage (FR-560).

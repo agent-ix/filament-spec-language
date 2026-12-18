@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Partition the reached scalar entries of a checked body into paid spans.
 
+use filament_exact::accounting_v2::{
+    AdmissionResult, Cursor, EventDescriptor, EventKind, EventLocus,
+};
 use fsl_foundation::budget::SearchPolicy;
 use ix_trace_rs::implements;
 
@@ -13,6 +16,32 @@ use ix_trace_rs::implements;
 pub struct CheckedSpanCursor<L> {
     first: Option<L>,
     remaining: u8,
+}
+
+impl CheckedSpanCursor<EventLocus> {
+    /// Admit a scalar entry through the caller's selected Exact cursor.
+    ///
+    /// The evaluator gives the fixed cancellation descriptor before beginning
+    /// the span. Entries in an already admitted span do not need a new grant.
+    ///
+    /// # Errors
+    /// Exact's typed refusal if the entry needs a fresh span grant.
+    pub fn enter_with_grant(
+        &mut self,
+        cursor: &mut Cursor<'_>,
+        entry: &EventLocus,
+        next_pending: impl FnOnce() -> EventDescriptor,
+    ) -> Result<(), AdmissionResult> {
+        self.enter(entry, |site| {
+            super::grants::grant_unit(
+                cursor,
+                EventKind::Span,
+                site.clone(),
+                next_pending(),
+                Vec::new(),
+            )
+        })
+    }
 }
 
 impl<L> CheckedSpanCursor<L> {
