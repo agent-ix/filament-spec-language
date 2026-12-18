@@ -433,7 +433,7 @@ fn the_not_digitisable_member_round_trips_through_the_strict_reader() {
 
     // The published outcome schema takes the member and refuses another rule.
     let schema: Value =
-        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).expect("schema JSON");
+        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).expect("schema JSON");
     let schema = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)

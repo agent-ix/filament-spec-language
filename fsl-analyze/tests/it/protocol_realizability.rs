@@ -1801,7 +1801,7 @@ fn a_driver_run_settles_each_kind_under_each_label() {
 }
 
 /// FSpec FR-352-AC-14, FR-574-AC-8: each served result is written as a
-/// `native-run-result/2` protocol-analysis record that the strict reader
+/// `native-run-result/3` protocol-analysis record that the strict reader
 /// reads back to an equal record, of the result's kind and with its
 /// settlement; a refutation's record carries its counterexample's FR-351
 /// record unchanged, and no other record carries one.

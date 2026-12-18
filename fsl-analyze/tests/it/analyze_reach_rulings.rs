@@ -148,7 +148,7 @@ fn kernel_package_request(ws: &Workspace, body: &str, items: Value) -> std::path
         "analyze-unit",
         filament_semantic_value::checking::CheckMode::Kernel,
     );
-    let document = json!({"format": "native-analyze/1", "request": selected});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
     ws.write("analyze-package.json", document.to_string().as_bytes())
 }
 

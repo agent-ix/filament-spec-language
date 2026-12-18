@@ -102,7 +102,7 @@ fn keys(bindings: &[(&str, &str)]) -> Vec<(String, String)> {
         .collect()
 }
 
-/// A `native-analyze/1` request over a `test/things` world: the initial state
+/// A `native-analyze/2` request over a `test/things` world: the initial state
 /// holds `held`, the universes list `listed`.
 struct Pets<'a> {
     populations: &'a [(&'a str, &'a [&'a str])],
@@ -188,7 +188,7 @@ impl Pets<'_> {
         let document: Json = serde_json::from_slice(&std::fs::read(&path).expect("the request"))
             .expect("request JSON");
         let (selected, _) = package_selection(&workspace, &document["request"]);
-        let selected = json!({"format": "native-analyze/1", "request": selected});
+        let selected = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
         analyze(&workspace.write("analyze-package.json", selected.to_string().as_bytes()))
     }
 }
@@ -716,7 +716,7 @@ fn counter_analyze(
     ranged_counter_analyze(name, declaration, held, listed, item, true)
 }
 
-/// A `native-analyze/1` request over the receiver-framed Counter with `value`
+/// A `native-analyze/2` request over the receiver-framed Counter with `value`
 /// in `Int[0, 5]` and `inc` enabled below 3; `idle` adds an always enabled
 /// operation that changes nothing.
 fn ranged_counter_analyze(
@@ -1434,7 +1434,7 @@ fn a_key_only_an_operation_creates_is_no_hyper_instance() {
     assert_eq!(witnessed, ["c", "d"]);
 }
 
-/// FR-125-AC-21 through `native-analyze/1`: a subject with an empty `initial`
+/// FR-125-AC-21 through `native-analyze/2`: a subject with an empty `initial`
 /// list reports `no-initial-state`, never `no-instance`, on both forms.
 #[trace("TC-3219", "FR-125-AC-21")]
 #[test]

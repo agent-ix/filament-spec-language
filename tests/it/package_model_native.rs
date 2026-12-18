@@ -154,7 +154,7 @@ impl Fixture {
         let path = directory.path().join("request.json");
         std::fs::write(
             &path,
-            json!({"format":"native-run/1", "request":{
+            json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
                 "models":[{"format":"semantic-ir/2.0.0",
                     "source":source("spine-model.semantic-ir.json")}],
                 "program":{"source":source("unit.native")},

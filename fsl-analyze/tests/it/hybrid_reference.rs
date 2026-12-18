@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-1019 (TC-2869, TC-2997): the reference hybrid provider
-//! `fsl-hybrid-reference`, reached through `native-analyze/1` documents and
+//! `fsl-hybrid-reference`, reached through `native-analyze/2` documents and
 //! the command adapter's analyze entry with `Engine::hybrid_reference()`
 //! passed among its `providers` beside `Engines::fsl()` (FR-635), as the
 //! driver does by default. Each assertion reads

@@ -1640,7 +1640,7 @@ fn stopped_native_search_replays_the_same_best_plan_on_source_and_package() {
                 },
             });
             request.as_object_mut().unwrap().extend(input.as_object().unwrap().clone());
-            std::fs::write(&path, json!({"format": "native-run/1", "request": request}).to_string()).unwrap();
+            std::fs::write(&path, json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request}).to_string()).unwrap();
             match fsl_command::command::run(&RunRequest {
                 cancel: Some(cancel),
                 ..RunRequest::new(&path, &crate::negotiation::Fr290)

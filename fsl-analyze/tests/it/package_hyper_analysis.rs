@@ -112,7 +112,7 @@ fn universal_parity(bound: u64, expected: &str) {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -171,7 +171,7 @@ fn from_handoff(ws: &Workspace, request: &Value) -> Run {
     analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -201,7 +201,7 @@ fn a_package_hyper_reference_literal_matches_source_and_replays() {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -258,7 +258,7 @@ fn an_unindexed_created_hyper_reference_is_refused_on_both_routes() {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -302,7 +302,7 @@ fn a_package_hyper_reference_literal_outside_the_population_is_refused_before_ob
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -891,7 +891,7 @@ fn prepare_hp1_production_cli_fixture() {
     let request = &source_request["request"];
     ws.write(
         "compile.json",
-        json!({"format": "native-compile/1", "request": {
+        json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": request["models"], "program": request["program"],
             "handoff": {"directory": "handoff", "package_name": "analyze-unit",
                 "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}

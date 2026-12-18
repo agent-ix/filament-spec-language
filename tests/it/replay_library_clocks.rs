@@ -55,7 +55,7 @@ fn library_text() -> String {
 fn proving_package(directory: &Path, program: &str) -> Vec<u8> {
     std::fs::write(directory.join("unit.native"), program).unwrap();
     std::fs::write(directory.join("plant.native"), library_text()).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": source("unit.native", PROGRAM_ID)},
         "libraries": [{"identity": LIBRARY, "source": source("plant.native", LIBRARY_ID)}],

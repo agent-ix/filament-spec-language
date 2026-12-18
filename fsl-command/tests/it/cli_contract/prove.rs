@@ -68,7 +68,7 @@ fn prove_request(package: bool) -> Value {
         .as_object_mut()
         .unwrap()
         .extend(subject.as_object().unwrap().clone());
-    json!({"format":"native-prove/1","request":request})
+    json!({"format":"native-prove/2", "accounting_policy":"filament.value.accounting/v2","request":request})
 }
 
 fn prove_request_for_backend(backend: &str) -> (Case, std::path::PathBuf) {
@@ -201,7 +201,7 @@ fn proof_backend(
 fn prove_forwards_kani_and_verus_options_on_source_and_package_routes() {
     let (case, _) = prepare_source_case();
     case.write("workflow.fsl", proof_eligible_source().as_bytes());
-    let compile = json!({"format":"native-compile/1","request":{
+    let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[model_selection()],
         "program":{"source":source_selection()},
         "output":{"package":"package.json"},
@@ -719,7 +719,7 @@ fn prove_source_expansion_keeps_each_authored_options_owner() {
     case.write("workflow.fsl", source.as_bytes());
     case.write("counter.json", MODEL);
     case.json("start.json", &start());
-    let compile = json!({"format":"native-compile/1","request":{
+    let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[model_selection()],
         "program":{"source":source_selection()},
         "output":{"package":"package.json"},
@@ -745,7 +745,7 @@ fn prove_source_expansion_keeps_each_authored_options_owner() {
         "toolchain":case.path("bin/cargo-kani").to_string_lossy(),
         "unwind":"64", "memory_bytes":"0"
     });
-    let mut request = json!({"format":"native-prove/1","request":{
+    let mut request = json!({"format":"native-prove/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "documents":[{"file":"start.json"}],
         "items":[
             {"claim":"Ref","kind":"operation-contract","options":first_options},
@@ -913,7 +913,7 @@ fn caller_certification_does_not_hide_an_invalid_request_member() {
 )]
 fn prove_package_route_settles_from_the_admitted_handoff() {
     let (case, source_request) = prepare_source_case();
-    let compile = json!({"format":"native-compile/1","request":{
+    let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[model_selection()],
         "program":{"source":source_selection()},
         "output":{"package":"package.json"},
@@ -1017,7 +1017,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
     );
 
     let mut prove = json!({
-        "format":"native-prove/1",
+        "format":"native-prove/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "invocation":{"authority":"example","identity":"recommendation-invocation",
                 "revision_namespace":"example","revision":"1"},
@@ -1038,7 +1038,7 @@ temporal Live using T over (view: M::Counter) clock "model-steps" on origin {{
     let selection = json!({"file":"workflow.native","authority":"example","identity":"recommendation",
         "document":"Recommendation","formal_revision":1});
     prove["request"]["program"] = json!({"source":selection.clone()});
-    let package_request = case.json("compile.json", &json!({"format":"native-compile/1","request":{
+    let package_request = case.json("compile.json", &json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.json",
             "authority":"example","identity":"counter-model","document":"Counter","formal_revision":1}}],
         "program":{"source":selection},"output":{"package":"package.json"},

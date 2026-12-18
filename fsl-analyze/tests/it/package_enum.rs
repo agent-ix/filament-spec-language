@@ -157,7 +157,7 @@ fn request_of(path: &std::path::Path) -> Value {
 }
 
 fn analyze_members(ws: &Workspace, name: &str, members: &Value) -> Run {
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     analyze(&ws.write(name, document.to_string().as_bytes()))
 }
 
@@ -281,10 +281,10 @@ fn malformed_enumeration_rows_refuse_invalid_package() {
     }
 }
 
-/// The `native-run/1` request `members` run, as its exit code and its result
+/// The `native-run/2` request `members` run, as its exit code and its result
 /// or refusal document.
 fn run_members(ws: &Workspace, name: &str, members: &Value) -> (u8, Value) {
-    let document = json!({"format": "native-run/1", "request": members});
+    let document = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let path = ws.write(name, document.to_string().as_bytes());
     match fsl_command::command::run(&fsl_command::command::RunRequest::new(
         &path,

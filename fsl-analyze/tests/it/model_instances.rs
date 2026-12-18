@@ -2659,7 +2659,7 @@ fn hyper_instances_are_the_admitted_keys_of_the_overlapping_populations() {
     assert_eq!(original.instance.as_ptr(), original_binding);
 }
 
-/// The `native-analyze/1` run of the claim `body` declares over the
+/// The `native-analyze/2` run of the claim `body` declares over the
 /// population `pets`, which declares `Dog`, ordered before `Lamp` and in
 /// `Animal`'s universe, and holds a `Lamp` under `l`.
 fn analyze_over_pets(name: &str, body: &str, item: Json) -> crate::analyze_cli_support::Run {

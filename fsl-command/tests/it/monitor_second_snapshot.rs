@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-350-AC-35: the `native-monitor/1` batch wire admits a listed snapshot at
+//! FR-350-AC-35: the `native-monitor/2` batch wire admits a listed snapshot at
 //! the second trace position and reports its admission refusal at that
 //! position and record. FR-330-AC-3 and FR-283-AC-13 keep the clause's own
 //! admit refusals (an `over` naming no object) as clause refusals.
@@ -73,7 +73,7 @@ fn batch_with_empty_second_population(
     }
     let lines: String = records.iter().map(|line| format!("{line}\n")).collect();
     std::fs::write(path.join("records.jsonl"), lines).unwrap();
-    let request = json!({"format":"native-monitor/1","request":{
+    let request = json!({"format":"native-monitor/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "program":{"source":{"file":"unit.native","authority":"test","identity":"counter-monitor","document":"CounterMonitor","formal_revision":1}},
         "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.semantic-ir.json","authority":"test","identity":"counter-model","document":"CounterModel","formal_revision":1}}],
         "clauses":[{"name":"Reach","over":{"reference":{"population":"ix://test/counter/counters","key":key}}}],
@@ -129,7 +129,7 @@ fn refusal_event(
     json!({"basis":"unavailable","category":"refusal","clause":null,
         "disposition":{"artifacts":[],"category":"refusal",
             "diagnostics":[{"cause":cause,"code":code,"details":details,"locus":null,"message":message}],
-            "format":"filament-outcome/1","items":[],"last_stage":"S6a","operation":"monitor","result":null},
+            "format":"filament-outcome/2", "accounting_policy":"filament.value.accounting/v2","items":[],"last_stage":"S6a","operation":"monitor","result":null},
         "format":"filament.monitor-event/1","position":position,"record":record,"settled":false})
 }
 
@@ -320,7 +320,7 @@ fn sample_batch(values: &[u8]) -> Vec<Value> {
         })
         .collect();
     std::fs::write(path.join("records.jsonl"), lines).unwrap();
-    let request = json!({"format":"native-monitor/1","request":{
+    let request = json!({"format":"native-monitor/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":{"file":"load.fsl","authority":"monitor-contracts",
             "identity":"load","document":"LoadMonitor","formal_revision":1}},
         "clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},"records":"records.jsonl"}});

@@ -48,7 +48,7 @@ fn model_aliases_preserve_each_handoffs_root_declaration_order() {
         "file":"model.json", "authority":"agent-ix", "identity":"example/config-version",
         "document":"ConfigVersion", "formal_revision":1}}]);
     let path = dir.join("compile.json");
-    let compile = json!({"format":"native-compile/1", "request": {
+    let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models":models, "program":{"source":source("program.fsl")},
         "libraries":[{"identity":"test/dependency", "source":source("dependency.fsl")}],
         "handoff":{"directory":"handoff", "package_name":"alias-root", "native_join": {

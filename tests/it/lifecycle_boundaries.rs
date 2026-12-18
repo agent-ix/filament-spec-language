@@ -387,7 +387,7 @@ fn assert_deadline_stops_at_the_next_charge(text: &str) {
 
 /// FR-255-AC-2 / TC-720 step 2: the five-node function `f` checked with
 /// `s3.nodes` at 4 renders its full message, locus included, per request
-/// kind: native-run/1 names only `--limit`, replay also names `stage_limits`.
+/// kind: native-run/2 names only `--limit`, replay also names `stage_limits`.
 #[test]
 #[trace("TC-720", "FR-255-AC-2")]
 fn the_fifth_node_message_is_request_aware_with_its_locus() {

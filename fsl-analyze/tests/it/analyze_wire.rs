@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-620, FR-621 and FR-622 (TC-1580 to TC-1582): the `native-analyze/1`
+//! FR-620, FR-621 and FR-622 (TC-1580 to TC-1582): the `native-analyze/2`
 //! reader's refusals of a request with no program and of an unknown item
 //! kind, the exit code of every outcome category the document writes, and
 //! the independence of the four outcome axes.

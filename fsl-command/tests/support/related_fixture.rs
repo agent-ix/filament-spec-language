@@ -28,7 +28,7 @@ pub(super) fn compile(dir: &Path) -> (tempfile::TempDir, std::path::PathBuf) {
     let path = dir.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format":"native-compile/1","request":compile})).unwrap(),
+        serde_json::to_vec(&json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":compile})).unwrap(),
     )
     .unwrap();
     command::compile(&command::CompileRequest::new(&path)).expect("checked package");

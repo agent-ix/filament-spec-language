@@ -23,7 +23,7 @@ const CLOCKED: &str = "language \"ix:native\" edition \"1-draft\";\n\
     temporal E using e over (r: Reading) clock \"events\" on origin { eventually[0,2] holds(r.level = 2) }\n";
 
 fn request(file: &str) -> Value {
-    json!({"format": "native-compile/1", "request": {"models": [], "program": {"source": {
+    json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {"models": [], "program": {"source": {
         "file": file, "authority": "compile-contracts", "identity": "parcel",
         "document": "ParcelCompile", "formal_revision": 1}}}})
 }

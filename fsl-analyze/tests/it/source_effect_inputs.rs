@@ -118,7 +118,7 @@ fn missing_source_effect_keeps_imported_probability_and_scalar_siblings() {
     let package = analyze(
         &ws.write(
             "package-only.json",
-            json!({"format":"native-analyze/1","request":selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":selected})
                 .to_string()
                 .as_bytes(),
         ),
@@ -181,7 +181,7 @@ fn malformed_required_package_fact_still_refuses_source_effect_siblings() {
     let package = analyze(
         &ws.write(
             "package-only.json",
-            json!({"format":"native-analyze/1","request":selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":selected})
                 .to_string()
                 .as_bytes(),
         ),

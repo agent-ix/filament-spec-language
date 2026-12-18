@@ -2,7 +2,7 @@
 //! FR-630 to FR-633 and FR-635 (TC-1590 to TC-1593, TC-1595): one accepting
 //! and one refuted `fsl analyze` item for the refinement, hyperproperty,
 //! timed zone and schedulability families, and an item settled on an
-//! external provider, each from source plus a `native-analyze/1` request
+//! external provider, each from source plus a `native-analyze/2` request
 //! through the driver binary (`$FSL_BIN`).
 
 use crate::analyze_family_support::{rpc_snapshot, rpc_unit};
@@ -114,7 +114,7 @@ fn refinement_request(ws: &Workspace, body: &str, items: Value) -> std::path::Pa
         {"file": "spec-start-one.json"}]);
     let start = json!([{"authority": "test", "identity": "start"}]);
     request["subject"] = json!({"initial_states": start, "universes": start, "proof_bounds": []});
-    let document = json!({"format": "native-analyze/1", "request": request});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 
@@ -2205,7 +2205,7 @@ fn exact_probability_items_settle_over_the_program_read_back() {
         let package = analyze(
             &complete_ws.write(
                 "package.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),

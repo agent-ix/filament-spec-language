@@ -131,7 +131,7 @@ fn observe(disposition: &ClauseDisposition) -> Observed {
             (false, code) => Observed::Refused(code),
         },
         // The compiler's own outcome document (`fsl-replay` outcome.rs, the
-        // `filament-outcome/1` classification) reports every incomplete
+        // `filament-outcome/2` classification) reports every incomplete
         // evaluation, whichever accounting limit it hit, as the code
         // `resource_exhausted`; this is its classification, not the runner's.
         ClauseDisposition::Evaluate(CallOutcome::Incomplete(_)) => {

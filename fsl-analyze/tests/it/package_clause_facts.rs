@@ -29,7 +29,7 @@ fn package_run(ws: &Workspace, path: &std::path::Path) -> Run {
     analyze(
         &ws.write(
             "package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -282,7 +282,7 @@ fn package_run_with_reversed_lock(ws: &Workspace, path: &std::path::Path) -> Run
     analyze(
         &ws.write(
             "package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -444,7 +444,7 @@ fn run_pair_over(
     let run = |members: Value, file: &str| {
         let path = ws.write(
             file,
-            json!({"format": "native-run/1", "request": members})
+            json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         );
@@ -719,7 +719,7 @@ fn progressed_aggregate_evaluates_without_text_and_reports_the_original_missing_
         assert_eq!(
             package.document(),
             json!({
-                "format": "native-run-result/2", "basis": "unavailable", "stage": "call",
+                "format": "native-run-result/3", "accounting_policy": "filament.value.accounting/v2", "basis": "unavailable", "stage": "call",
                 "code": "invalid_runtime_input", "cause": "missing-member", "details": {"field": "sources"},
                 "message": "the source SourceIdentity { authority: \"test\", identity: \"analyze-unit\" } is not supplied for the region it is cited at in clause `Count`",
             })

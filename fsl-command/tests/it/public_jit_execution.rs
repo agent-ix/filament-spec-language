@@ -46,7 +46,7 @@ fn add(directory: &Path, requirements: bool) -> PathBuf {
     }
     write(
         directory,
-        &json!({"format":"native-run/1","request":{
+        &json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":source("unit.native")},"call":call}}),
     )
 }
@@ -270,13 +270,13 @@ fn non_calls() -> Vec<Value> {
         serde_json::from_str::<Value>(&command::request_example(format, selection).unwrap())
             .unwrap()
     };
-    let mut monitor = example("native-monitor/1", None);
+    let mut monitor = example("native-monitor/2", None);
     monitor["request"]["records"] = json!("records.jsonl");
     let mut jobs = vec![
         monitor,
-        example("native-replay/1", None),
-        example("native-run/1", Some(ExportSelection::Ordinary)),
-        example("native-run/1", Some(ExportSelection::Evidence)),
+        example("native-replay/2", None),
+        example("native-run/2", Some(ExportSelection::Ordinary)),
+        example("native-run/2", Some(ExportSelection::Evidence)),
         json!({"argv":["check","unit.native"]}),
     ];
     for selector in [
@@ -288,7 +288,7 @@ fn non_calls() -> Vec<Value> {
         "model_based_test",
         "refinement_transfer",
     ] {
-        let mut job = example("native-run/1", None);
+        let mut job = example("native-run/2", None);
         let body = job["request"].as_object_mut().unwrap();
         body.insert(selector.to_owned(), json!({}));
         // A competing special selector cannot hide behind a valid call.
@@ -302,7 +302,7 @@ fn non_calls() -> Vec<Value> {
         jobs.push(job);
     }
     for selector in ["call", "clause", "items"] {
-        jobs.push(json!({"format":"native-run/1","request":{
+        jobs.push(json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":[], "package":{"file":"package.json"},(selector):{"function":"seven","arguments":[]}
         }}));
     }
@@ -349,8 +349,8 @@ fn linked_jit_preserves_malformed_envelope_errors() {
     let directory = tempfile::tempdir().unwrap();
     for text in [
         "{",
-        r#"{"format":"native-run/1"}"#,
-        r#"{"format":"native-run/1","request":{}}"#,
+        r#"{"format":"native-run/2"}"#,
+        r#"{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{}}"#,
     ] {
         let path = directory.path().join("bad.json");
         std::fs::write(&path, text).unwrap();
@@ -385,7 +385,7 @@ fn linked_jit_uses_only_the_preflighted_call_and_respects_the_run_limit() {
 fn snapshot_call(directory: &Path, call: Value) -> PathBuf {
     write(
         directory,
-        &json!({"format":"native-run/1","request":{
+        &json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[{"format":"semantic-ir/2.0.0","source":source("spine-model.semantic-ir.json")}],
         "program":{"source":source("spine-unit.native")},"call":call}}),
     )
@@ -574,7 +574,7 @@ fn public_jit_evaluation_bytes_match_completed_rounded_and_unpaid_calls() {
         }
         let path = write(
             directory.path(),
-            &json!({"format":"native-run/1","request":{
+            &json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":[],"program":{"source":source("unit.native")},"call":call}}),
         );
         let run = |choice, backend: &str| {
@@ -777,10 +777,10 @@ fn assert_jit_request_error(path: &Path) -> Value {
 #[test]
 fn jit_missing_selector_preserves_source_and_package_error_order() {
     let directory = tempfile::tempdir().unwrap();
-    let mut program = json!({"format":"native-run/1", "request":{
+    let mut program = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
         "models":[], "program":{"source":source("p.fsl")}
     }});
-    let mut package = json!({"format":"native-run/1", "request":{
+    let mut package = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
         "models":[], "package":{"file":"p.json"}
     }});
     for job in [&program, &package] {

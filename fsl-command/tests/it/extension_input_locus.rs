@@ -24,7 +24,7 @@ fn write_request(directory: &std::path::Path, extension: bool) -> std::path::Pat
         )
         .unwrap();
     }
-    let request = json!({"format":"native-compile/1", "request": {
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file":"unit.native", "authority":"agent-ix",
             "identity":"test:extension-input-locus", "document":"Ext", "formal_revision":1}},
@@ -135,7 +135,7 @@ fn extension_missing_typed_node_schema_has_input_locus_and_controls_keep_source_
     assert!(!control["details"]["span"].is_null(), "{control}");
     assert!(control["details"].get("locus").is_none(), "{control}");
 
-    let malformed_request = json!({"format":"native-compile/1", "request": {
+    let malformed_request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file":"unit.native", "authority":"agent-ix",
             "identity":"test:extension-input-locus", "document":"Ext", "formal_revision":1}},

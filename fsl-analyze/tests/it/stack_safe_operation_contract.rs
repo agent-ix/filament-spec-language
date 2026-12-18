@@ -4,7 +4,7 @@
 //! 512 KiB stack.
 //!
 //! Public entry: `fsl_command::command::analyze_with_providers` over a
-//! `native-analyze/1` request whose `operation-contract` item names the
+//! `native-analyze/2` request whose `operation-contract` item names the
 //! generated refinement occurrences of ADR-020 section 8's
 //! `CasRefinesCounterAdd`. The abstract `Spec::Counter::add` takes one
 //! parameter whose domain-document type is a chain of `DEPTH` option types
@@ -149,7 +149,7 @@ fn run(depth: usize) -> Value {
     ws.write("program.fsl", program.as_bytes());
     let path = ws.write(
         "analyze.json",
-        json!({"format": "native-analyze/1", "request": request})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request})
             .to_string()
             .as_bytes(),
     );

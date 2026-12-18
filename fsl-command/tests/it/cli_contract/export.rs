@@ -21,7 +21,7 @@ pub(super) fn member() -> Value {
 }
 
 /// Write the model, the initial snapshot and the unit `source` into `case`
-/// and return the `native-run/1` request that exports under `member`.
+/// and return the `native-run/2` request that exports under `member`.
 pub(super) fn counter_request(case: &Case, source: &[u8], member: Value) -> Value {
     case.write("unit.native", source);
     case.write("counter.json", MODEL);
@@ -35,7 +35,7 @@ pub(super) fn counter_request(case: &Case, source: &[u8], member: Value) -> Valu
                 "objects": [{"key": "queue-east", "type": "ix://test/counter/Counter",
                     "fields": {"value": {"integer": "0"}}}]}]}),
     );
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "counter.json",
             "authority": "contracts", "identity": "counter-reference",
             "document": "CounterInput", "formal_revision": 1}}],

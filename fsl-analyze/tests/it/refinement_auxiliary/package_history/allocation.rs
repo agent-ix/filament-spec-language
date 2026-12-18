@@ -162,7 +162,7 @@ fn assert_delivered_analysis(unit: &Unit, world: &World<'_>, body: &str, denied:
     source["documents"] = json!([{"file": "start.json"}, {"file": "spec-start.json"}]);
     source["subject"] =
         json!({"initial_states": [start], "universes": [start], "proof_bounds": []});
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "program": source["program"], "models": source["models"],
         "handoff": {"directory": HANDOFF, "package_name": "analyze-unit",
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
@@ -172,7 +172,7 @@ fn assert_delivered_analysis(unit: &Unit, world: &World<'_>, body: &str, denied:
         .expect("the register program compiles to an Analyze handoff");
     let source_path = write(
         "source-analyze.json",
-        json!({"format": "native-analyze/1", "request": source})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": source})
             .to_string()
             .as_bytes(),
     );
@@ -183,7 +183,7 @@ fn assert_delivered_analysis(unit: &Unit, world: &World<'_>, body: &str, denied:
     source["package"] = json!({"directory": HANDOFF});
     let package_path = write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": source})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": source})
             .to_string()
             .as_bytes(),
     );

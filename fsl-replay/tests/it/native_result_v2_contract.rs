@@ -6,14 +6,14 @@
 use std::collections::BTreeMap;
 
 use fsl_replay::spine::{
-    read_native_run_result, run_clause, write_clause_run_result, ClauseRunRequest,
-    ClauseRunSource, NativeRunReadError, NativeRunResult,
+    read_native_run_result, run_clause, write_clause_run_result, ClauseRunRequest, ClauseRunSource,
+    NativeRunReadError, NativeRunResult,
 };
-use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_replay::{
     AnchorKind, DependencyInput, ObservationLimits, ScalarLimits, SelectedAnchor, SelectedObject,
     SourceIdentity, SpineLimits,
 };
+use fsl_replay_spine::spine::ClauseRunSelection;
 use fsl_semantics::model::key::PopulationKey;
 use fsl_semantics::model::observation::{
     document_reference, ClauseSelection, ClauseSelectionInput, DocumentRef,
@@ -114,16 +114,16 @@ fn report_bytes() -> Vec<u8> {
         clocks: Default::default(),
     };
     let report = run_clause(request).expect("the public clause-run route returns a report");
-    write_clause_run_result(&report).expect("the report writes as native-run-result/2")
+    write_clause_run_result(&report).expect("the report writes as native-run-result/3")
 }
 
 /// Provenance: QSL-3178.
 #[trace("FR-267-AC-8")]
 #[test]
-fn the_public_v2_producer_and_reader_enforce_the_declared_document_shape() {
+fn the_public_v3_producer_and_reader_enforce_the_declared_document_shape() {
     let bytes = report_bytes();
     let document: Value = serde_json::from_slice(&bytes).expect("the producer writes JSON");
-    assert_eq!(document["format"], "native-run-result/2");
+    assert_eq!(document["format"], "native-run-result/3");
     let object = document
         .as_object()
         .expect("the producer writes the declared object shape");
@@ -151,7 +151,7 @@ fn the_public_v2_producer_and_reader_enforce_the_declared_document_shape() {
 
     for format in [
         "native-run-result/1",
-        "native-run-result/3",
+        "native-run-result/2",
         "other-result/2",
     ] {
         let mut unsupported = document.clone();

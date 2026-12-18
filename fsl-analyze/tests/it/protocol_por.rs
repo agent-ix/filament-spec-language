@@ -158,7 +158,7 @@ fn both_routes_on(body: &str, protocol: &str, reductions: Value) -> (Run, Run) {
     let (members, _) = package_selection(&ws, &request["request"]);
     let package_path = ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );

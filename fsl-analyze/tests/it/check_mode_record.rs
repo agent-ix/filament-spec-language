@@ -19,7 +19,7 @@ fn every_function_node_records_its_check_mode() {
     let ws = Workspace::new("check-mode-linked");
     let _ = counter_request(&ws, body, items.clone());
     let request = request_members(Some(items));
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": request["models"], "program": request["program"]}});
     let path = ws.write("compile.json", compile.to_string().as_bytes());
     let package = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -38,7 +38,7 @@ fn every_function_node_records_its_check_mode() {
     }
 }
 
-/// FR-952-AC-5 (TC-2975): a `native-compile/1` request carrying
+/// FR-952-AC-5 (TC-2975): a `native-compile/2` request carrying
 /// `"check_mode": "kernel"`, a `handoff` and an `output` checks `g` and `r`
 /// under `Kernel` and the Counter's declared precondition under `Linked`
 /// (it admits); the package the handoff holds is the `output` file, so both
@@ -54,7 +54,7 @@ fn a_kernel_compile_writes_a_kernel_checked_handoff() {
         let ws = Workspace::new(name);
         let _ = counter_request(&ws, body, json!([]));
         let request = request_members(None);
-        let compile = json!({"format": "native-compile/1", "request": {
+        let compile = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": request["models"], "program": request["program"],
             "check_mode": mode,
             "output": {"package": "out.package.json"},

@@ -50,7 +50,7 @@ fn only_explicit_export_selects_export_before_reading_the_request() {
     std::fs::write(&path, b"{not-json").unwrap();
     check();
     refusal(
-        run(&path, json!({"format":"native-monitor/1","request":{}})),
+        run(&path, json!({"format":"native-monitor/2", "accounting_policy":"filament.value.accounting/v2","request":{}})),
         Operation::Execute,
     );
 }
@@ -60,7 +60,7 @@ fn only_explicit_export_selects_export_before_reading_the_request() {
 fn admitted_calls_and_clauses_keep_distinct_operations() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("run.json");
-    let invoke = |request| run(&path, json!({"format":"native-run/1","request":request}));
+    let invoke = |request| run(&path, json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":request}));
     std::fs::write(
         dir.path().join("unit.native"),
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -94,16 +94,16 @@ fn dispatched_routes_own_dependent_input_failures() {
         serde_json::from_str::<Value>(&command::request_example(format, selection).unwrap())
             .unwrap()
     };
-    let mut monitor = example("native-monitor/1", None);
+    let mut monitor = example("native-monitor/2", None);
     monitor["request"]["records"] = json!("records.jsonl");
     refusal(run(&path, monitor), Operation::Monitor);
     refusal(
-        run(&path, example("native-replay/1", None)),
+        run(&path, example("native-replay/2", None)),
         Operation::Replay,
     );
     for selection in [ExportSelection::Ordinary, ExportSelection::Evidence] {
         refusal(
-            run(&path, example("native-run/1", Some(selection))),
+            run(&path, example("native-run/2", Some(selection))),
             Operation::Export,
         );
     }
@@ -155,7 +155,7 @@ fn direct_commands_bind_their_operation_before_intake() {
 #[trace("FR-287-AC-15")]
 fn direct_generation_owns_the_source_read_refusal() {
     let dir = tempfile::tempdir().unwrap();
-    let request = json!({"format":"native-generate/1","request":{
+    let request = json!({"format":"native-generate/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":source("missing.native")},
         "items":[{"claim":"Missing","kind":"temporal-satisfaction","target":"runtime-monitor"}]
     }});

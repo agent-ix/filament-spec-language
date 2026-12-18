@@ -105,7 +105,7 @@ fn protocol_counterexample_intake_parity_and_schema() {
         receive ObservedGrant via Granted of GrantedNotice as (seen: Grant) { true }; } \
         finish Done as (done: Boolean) { true }; }";
     let outcome_schema: Value =
-        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     let outcome_schema = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&outcome_schema)
@@ -196,7 +196,7 @@ fn protocol_counterexample_intake_parity_and_schema() {
         let source_run = analyze(&source_path);
         let source_outcome = source_run.document();
         assert_eq!(source_run.exit, 10, "{name}: {source_outcome}");
-        assert_eq!(source_outcome["format"], "filament-outcome/1");
+        assert_eq!(source_outcome["format"], "filament-outcome/2");
         assert_eq!(source_outcome["operation"], "analyze");
         assert_eq!(source_outcome["category"], "violation");
         assert_eq!(
@@ -226,7 +226,7 @@ fn protocol_counterexample_intake_parity_and_schema() {
             .as_str()
             .expect("single-unit source identity");
         let (selected, _) = package_selection_named(&ws, &request["request"], namespace);
-        let package_request = json!({"format": "native-analyze/1", "request": selected});
+        let package_request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
         let package_path = ws.write("package.json", package_request.to_string().as_bytes());
         std::fs::remove_file(ws.path("program.fsl")).unwrap();
         let package_run = analyze(&package_path);

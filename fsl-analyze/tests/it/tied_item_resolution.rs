@@ -788,7 +788,7 @@ fn a_bounded_contract_check_item_over_a_package_equals_the_source_route_item() {
         let (members, _) = package_selection(&ws, &request["request"]);
         let package = ws.write(
             "analyze-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         );

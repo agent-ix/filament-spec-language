@@ -8,7 +8,7 @@
 //! chain999` (each linked with `CheckedPackage::link_with` over the one
 //! before it), with an `Engine::hybrid_process` engine whose exchange records
 //! the request frame the closure feeds. The command adapter cannot carry this
-//! chain: a `native-analyze/1` request selects at most 64 files, so its
+//! chain: a `native-analyze/2` request selects at most 64 files, so its
 //! `libraries` stop far short of the depth the walk needs; the library entry
 //! takes the linked package directly. Building the chain costs quadratic work,
 //! since each link checks its own source and emits a closure naming every

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-286 "Diagnostic details": each outcome diagnostic carries `details`,
 //! `null` or the closed object FR-100's command-error envelope carries for
-//! the same refusal, so the `filament-outcome/1` document a run writes shows
+//! the same refusal, so the `filament-outcome/2` document a run writes shows
 //! the function, parameter position and JSON pointer of a run refusal.
 
 use filament_exact::Cancel;
@@ -44,7 +44,7 @@ function id_set using v(a: Set<Int[0, 9]>[0, 3]): Set<Int[0, 9]>[0, 3] pure { a 
 fn refused(unit: &str, function: &str, arguments: Value) -> (Value, Value) {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("program.native"), unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": "test:diagnostic-details", "document": "Details", "formal_revision": 1}},

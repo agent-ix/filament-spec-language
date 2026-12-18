@@ -33,7 +33,7 @@ fn compile_request(directory: &Path, bytes: &[u8]) -> std::path::PathBuf {
     write_request(
         directory,
         "compile.json",
-        json!({"format":"native-compile/1", "request":{
+        json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request":{
         "models":[], "program":{"source":source()}}}),
     )
 }
@@ -45,7 +45,7 @@ fn run_request(directory: &Path, work_units: u64) -> std::path::PathBuf {
     write_request(
         directory,
         "run.json",
-        json!({"format":"native-run/1", "request":{
+        json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
         "models":[{"format":"semantic-ir/2.0.0","source":{
             "file":"model.json","authority":"model issuer","identity":"model:source",
             "document":"DomainModel","formal_revision":1}}],
@@ -239,7 +239,7 @@ fn prepared_function_input_retains_the_request_integer_division_law() {
     let path = write_request(
         directory.path(),
         "run.json",
-        json!({"format":"native-run/1", "request":{
+        json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
             "models":[],
             "program":{"source":source()},
             "integer_division":"floor",
@@ -539,7 +539,7 @@ fn clause_preparation_failure_retains_all_admitted_sources() {
     std::fs::write(directory.path().join("library.native"), PROGRAM).unwrap();
 
     let request = json!({
-        "format": "native-run/1",
+        "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{
                 "format": "semantic-ir/2.0.0",
@@ -599,7 +599,7 @@ fn observation_override_conflict_refuses_before_observation_read() {
     std::fs::write(directory.path().join("program.native"), PROGRAM).unwrap();
     std::fs::write(directory.path().join("model.semantic-ir.json"), DOMAIN).unwrap();
     let request = json!({
-        "format": "native-run/1",
+        "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": {
                 "file": "model.semantic-ir.json", "authority": "tests",
@@ -664,7 +664,7 @@ fn observation_override_matches_the_in_request_limit() {
             clause["observation_limits"] = json!({"document_bytes": maximum});
         }
         json!({
-            "format": "native-run/1",
+            "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
             "request": {
                 "models": [{"format": "semantic-ir/2.0.0", "source": {
                     "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
@@ -720,7 +720,7 @@ fn extracted_clause_observation_override_conflict_refuses_before_observation_rea
     )
     .unwrap();
     let request = json!({
-        "format": "native-run/1",
+        "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": {
                 "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
@@ -816,7 +816,7 @@ fn run_document(function: &str, arguments: Value) -> OutcomeDocument {
     let path = write_request(
         directory.path(),
         "run.json",
-        json!({"format":"native-run/1", "request":{
+        json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
         "models":[], "program":{"source":source()},
         "call":{"function":function, "arguments":arguments}}}),
     );
@@ -921,11 +921,11 @@ fn assert_members(document: &Value, category: &str, last_stage: Value) {
 
 /// Negative: a result without either member fails the check above.
 #[test]
-#[should_panic(expected = "filament-outcome/1")]
+#[should_panic(expected = "filament-outcome/2")]
 #[trace("TC-770", "FR-286-AC-1")]
 fn a_result_without_category_and_last_stage_fails_the_lifecycle_check() {
     assert_members(
-        &json!({"format": "filament-outcome/1", "operation": "execute"}),
+        &json!({"format": "filament-outcome/2", "accounting_policy":"filament.value.accounting/v2", "operation": "execute"}),
         "success",
         json!("S6a"),
     );

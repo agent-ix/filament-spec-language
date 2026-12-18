@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 
 fn request(directory: &Path, program: &str, output: Value) -> PathBuf {
     std::fs::copy(program, directory.join("program.native")).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": "test:spine", "document": "Spine", "formal_revision": 1}},
@@ -343,7 +343,7 @@ fn a_compile_request_selects_kernel_checking() {
             members["check_mode"] = mode;
         }
         let path = directory.path().join("compile.json");
-        let request = json!({"format": "native-compile/1", "request": members});
+        let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": members});
         std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
         let result =
             fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))

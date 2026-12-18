@@ -332,10 +332,10 @@ fn execute_request(
     .map_err(|error| format!("{}: invalid request: {error}", request.display()))?;
     require_paired_program(request, paired_program, &request_json, expected_package)?;
     match request_json.get("format").and_then(Value::as_str) {
-        Some(format @ ("native-run/1" | "native-monitor/1" | "native-analyze/1")) => {
+        Some(format @ ("native-run/2" | "native-monitor/2" | "native-analyze/2")) => {
             let verb = match format {
-                "native-run/1" => "run",
-                "native-monitor/1" => "monitor",
+                "native-run/2" => "run",
+                "native-monitor/2" => "monitor",
                 _ => "analyze",
             };
             if expected.verb != verb {
@@ -345,7 +345,7 @@ fn execute_request(
                     expected.verb
                 ));
             }
-            let ran = if format == "native-analyze/1" {
+            let ran = if format == "native-analyze/2" {
                 fsl_command::command::analyze(request, &OneCandidate, &Cancel::new())
             } else {
                 fsl_command::command::run(&fsl_command::command::RunRequest::new(
@@ -356,7 +356,7 @@ fn execute_request(
             match ran {
                 Ok(result) => {
                     let value = result.value.as_value().clone();
-                    if value.get("format").and_then(Value::as_str) == Some("native-run-result/2") {
+                    if value.get("format").and_then(Value::as_str) == Some("native-run-result/3") {
                         let bytes =
                             serde_json::to_vec(&value).map_err(|error| error.to_string())?;
                         fsl_replay::spine::read_native_run_result(&bytes).map_err(|error| {
@@ -392,19 +392,19 @@ fn execute_request(
                             .or_else(|| value.pointer("/disposition/outcome/value"))
                             .or_else(|| {
                                 (value.get("format").and_then(Value::as_str)
-                                    == Some("filament-outcome/1"))
+                                    == Some("filament-outcome/2"))
                                 .then(|| value.get("result"))
                                 .flatten()
                             })
                             .or_else(|| {
                                 (value.get("format").and_then(Value::as_str)
-                                    == Some("native-run-result/2"))
+                                    == Some("native-run-result/3"))
                                 .then(|| value.get("outcome"))
                                 .flatten()
                             })
                             .or_else(|| outcome.filter(|outcome| outcome.get("kind").is_some()))
                             .cloned(),
-                        analyze_document: (format == "native-analyze/1").then_some(value),
+                        analyze_document: (format == "native-analyze/2").then_some(value),
                     })
                 }
                 Err(error) => {
@@ -419,10 +419,10 @@ fn execute_request(
                 }
             }
         }
-        Some("native-compile/1") => {
+        Some("native-compile/2") => {
             if !matches!(expected.verb.as_str(), "check" | "compile") {
                 return Err(format!(
-                    "{}: expected verb {:?} does not match native-compile/1 request",
+                    "{}: expected verb {:?} does not match native-compile/2 request",
                     request.display(),
                     expected.verb
                 ));
@@ -454,7 +454,7 @@ fn execute_request(
             }
         }
         _ => Err(format!(
-            "{}: request format must be native-run/1 or native-compile/1",
+            "{}: request format must be native-run/2 or native-compile/2",
             request.display()
         )),
     }
@@ -559,7 +559,7 @@ fn execute_compile(program: &Path, expected: &Expectation) -> Result<Actual, Str
     std::fs::copy(program, scratch.path().join("program.native"))
         .map_err(|error| format!("{}: cannot stage source: {error}", program.display()))?;
     let request = json!({
-        "format": "native-compile/1",
+        "format": "native-compile/2","accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [],
             "program": {"source": {
@@ -641,7 +641,7 @@ fn lifecycle(document: &OutcomeDocument) -> Result<(String, Option<String>), Str
     lifecycle_members(&value)
 }
 
-/// The `category` and `last_stage` members of a `filament-outcome/1` document.
+/// The `category` and `last_stage` members of a `filament-outcome/2` document.
 fn lifecycle_members(value: &Value) -> Result<(String, Option<String>), String> {
     let object = value
         .as_object()
@@ -1334,7 +1334,7 @@ fn recursion_through_queries_and_collections_checks_and_runs() {
         .to_string(),
     );
     let request = json!({
-        "format":"native-run/1",
+        "format":"native-run/2","accounting_policy":"filament.value.accounting/v2",
         "request":{
             "models":[],
             "program":{"source":{
@@ -1413,7 +1413,7 @@ fn two_path_guard_runtime() {
     let source = include_bytes!("../corpus/collections/fact-guard-sum-2var.native");
     std::fs::write(directory.path().join("program.native"), source).unwrap();
     for (x, y, expected) in [(4_i64, 5_i64, "9"), (6_i64, 5_i64, "0")] {
-        let request = json!({"format":"native-run/1", "request": {
+        let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": {
                 "file": "program.native", "authority": "agent-ix",
@@ -1789,7 +1789,7 @@ fn corpus_runner_reads_code_from_run_outcome() {
         .to_string(),
     );
     let request = json!({
-        "format":"native-run/1",
+        "format":"native-run/2","accounting_policy":"filament.value.accounting/v2",
         "request":{
             "models":[],
             "program":{"source":{
@@ -1825,7 +1825,7 @@ fn corpus_runner_rejects_request_for_a_different_program() {
         &expectation("run", 0),
     );
     let request = json!({
-        "format":"native-run/1",
+        "format":"native-run/2","accounting_policy":"filament.value.accounting/v2",
         "request":{
             "models":[],
             "program":{"source":{
@@ -1856,7 +1856,7 @@ fn corpus_runner_rejects_request_for_a_different_program() {
 fn corpus_runner_rejects_request_without_a_paired_program() {
     let directory = tempfile::tempdir().unwrap();
     let request = json!({
-        "format":"native-run/1",
+        "format":"native-run/2","accounting_policy":"filament.value.accounting/v2",
         "request":{
             "models":[],
             "program":{"source":{
@@ -2010,7 +2010,7 @@ fn absent_area_is_allowed_but_created_empty_area_is_rejected() {
 
 fn write_run_request(directory: &Path, stem: &str, function: &str) {
     let request = json!({
-        "format":"native-run/1",
+        "format":"native-run/2","accounting_policy":"filament.value.accounting/v2",
         "request":{
             "models":[],
             "program":{"source":{
@@ -2201,7 +2201,7 @@ fn corpus_runner_compares_lifecycle_members_of_every_command_kind() {
         LIFECYCLE_UNIT,
         &json!({"verb":"run","exit_code":0,"category":"success","last_stage":"S6a"}).to_string(),
     );
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[], "program": lifecycle_program("clause"), "clocks": lifecycle_clocks(),
         "clause":{"selection":{"temporal":{"name":"Reaches",
             "trace":{"finite":[level(0), level(2)]}}},"observations":{}}}});
@@ -2227,7 +2227,7 @@ fn corpus_runner_compares_lifecycle_members_of_every_command_kind() {
         .collect();
     records.push(json!({"end": true}).to_string());
     std::fs::write(directory.path().join("records.jsonl"), records.join("\n")).unwrap();
-    let request = json!({"format":"native-monitor/1","request":{
+    let request = json!({"format":"native-monitor/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[], "program": lifecycle_program("monitor"), "clocks": lifecycle_clocks(),
         "clauses":[{"name":"Reaches"},{"name":"Never"}],
         "trace":{"kind":"finite"}, "records":"records.jsonl"}});
@@ -2264,7 +2264,7 @@ fn corpus_runner_compares_lifecycle_members_of_every_command_kind() {
         include_bytes!("../../fsl-conformance/cases/counter-step-v0.json"),
     )
     .unwrap();
-    let request = json!({"format":"native-analyze/1","request":{
+    let request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":{
         "program": {"source": {"file": "analyze.native", "authority": "test",
             "identity": "counter-step", "document": "CounterStep", "formal_revision": 1}},
         "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "package.json",

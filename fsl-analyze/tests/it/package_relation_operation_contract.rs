@@ -256,7 +256,7 @@ fn generated_relation_operation_contract_is_equal_from_package_forms() {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -306,7 +306,7 @@ fn relation_operation_contract_parameter_extent_matches_package_route() {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -369,7 +369,7 @@ fn unbound_relation_has_no_generated_operation_contract_item() {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -421,7 +421,7 @@ fn unbound_relation_parameter_extent_matches_package_route() {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),

@@ -4,13 +4,13 @@
 //! `accepted` details members.
 
 use fsl_replay::outcome::hint::MissingSelection;
-use fsl_replay::outcome::OUTCOME_SCHEMA_1;
+use fsl_replay::outcome::OUTCOME_SCHEMA_2;
 use fsl_replay::{Operation, OutcomeDiagnostic, OutcomeDocument};
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
 fn schema() -> jsonschema::JSONSchema {
-    let value: Value = serde_json::from_str(OUTCOME_SCHEMA_1).expect("schema JSON is valid");
+    let value: Value = serde_json::from_str(OUTCOME_SCHEMA_2).expect("schema JSON is valid");
     jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&value)
@@ -67,7 +67,7 @@ fn schema_admits_missing_and_accepted_details() {
         "/request/models",
         ["/request/program", "/request/package"],
         ["/request/call", "/request/clause", "/request/items"]]});
-    let accepted = json!({"accepted": ["native-run/1", "native-monitor/1", "native-replay/1"],
+    let accepted = json!({"accepted": ["native-run/2", "native-monitor/2", "native-replay/2"],
         "path": "/format"});
     for details in [missing, accepted] {
         let diagnostic = OutcomeDiagnostic::new(None, "invalid-request", None, "bad request")

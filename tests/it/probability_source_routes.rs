@@ -24,7 +24,7 @@ fn source(file: &Path) -> Value {
 }
 
 fn request(file: &Path) -> Value {
-    json!({"format":"native-compile/1","request":{
+    json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{
         "program":{"source":source(file)},"models":[{"format":"semantic-ir/2.0.0",
             "source":{"file":fixture("link.semantic-ir.json"),"authority":"test",
                 "identity":"test:link/model","document":"LinkModel","formal_revision":1}}]}})

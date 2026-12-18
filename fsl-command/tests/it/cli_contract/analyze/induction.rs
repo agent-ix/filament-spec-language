@@ -61,7 +61,7 @@ fn paths_for_source(source: &str, items: Value) -> (Case, [Value; 2]) {
     let source = format!("{SOURCE}{source}");
     let source_input = request(items);
     let (case, _) = counter(source.as_bytes(), &source_input);
-    let compile = json!({"format":"native-compile/1","request":{
+    let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "program":source_input["request"]["program"], "models":source_input["request"]["models"],
         "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
         "package_name":"inductive-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
@@ -173,7 +173,7 @@ fn induction_engine(provider: Box<dyn ExternalProvider>) -> Engine {
 
 fn prove(case: &Case, input: &Value, engines: Vec<Engine>) -> Value {
     let mut request = input.clone();
-    request["format"] = json!("native-prove/1");
+    request["format"] = json!("native-prove/2");
     command::prove_with_providers_and_limits(
         &case.json("prove.json", &request),
         RunLimits::default(),

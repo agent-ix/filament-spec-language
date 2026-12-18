@@ -2,7 +2,7 @@
 //! Request-surface tests for the plan outcome document, the plan search
 //! limits, plan refusals and the reference planning examples (FR-1010 to
 //! FR-1014), and for the TLA+ and Lean export outcome, mappers and golden
-//! corpus (FR-1015 to FR-1018). Each feeds source and a `native-run/1`
+//! corpus (FR-1015 to FR-1018). Each feeds source and a `native-run/2`
 //! request through the command adapter (`fsl_command::command::run`) and
 //! asserts on the output document. Separately staged extensions retain named ignores.
 
@@ -46,7 +46,7 @@ pub(crate) fn source(file: &str) -> Value {
         "document": "W21", "formal_revision": 1})
 }
 
-/// Writes the spine files, `unit` as `unit.native` and a `native-run/1`
+/// Writes the spine files, `unit` as `unit.native` and a `native-run/2`
 /// request whose `request` carries `member`, runs it through the command
 /// adapter, and returns its exit code and document.
 fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
@@ -62,7 +62,7 @@ fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
     request[member.0] = member.1;
     write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": request}),
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request}),
     )
 }
 
@@ -140,7 +140,7 @@ fn plan_in(
     }
     write_request(
         directory,
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": source(model)}],
             "program": {"source": source("unit.native")}, "synthesis": member
         }}),
@@ -266,7 +266,8 @@ fn finite_parameter_refusals(model: &Value, label: &str) -> Vec<(Value, Value, O
     [false, true].into_iter().map(|running| {
         let mut program = source("unit.native");
         program["identity"] = json!(label);
-        let mut request = json!({"format": if running { "native-run/1" } else { "native-compile/1" },
+        let mut request = json!({"format": if running { "native-run/2" } else { "native-compile/2" },
+            "accounting_policy": "filament.value.accounting/v2",
             "request":{"models":[{"format":"semantic-ir/2.0.0","source":source("finite-model.json")}],"program":{"source":program}}});
         if running { request["request"]["synthesis"] = json!({"declaration":"Reach","initial":"not-read.json"}); }
         let path = directory.path().join("request.json");
@@ -1227,7 +1228,7 @@ pub(crate) fn counter_model() -> Vec<u8> {
 }
 
 /// Writes the counter's model, unit and initial snapshot into `directory`
-/// and a `native-run/1` request whose `export` member is `member` with
+/// and a `native-run/2` request whose `export` member is `member` with
 /// `initial` naming the snapshot, and returns the request path.
 pub(crate) fn counter_request(directory: &Path, mut member: Value) -> PathBuf {
     use crate::support::refinement_cas::THIRD;
@@ -1238,7 +1239,7 @@ pub(crate) fn counter_request(directory: &Path, mut member: Value) -> PathBuf {
     member["initial"] = json!("counter-0.json");
     let model = json!({"format": "semantic-ir/2.0.0", "source": {"file": "counter.json",
         "authority": "agent-ix", "identity": THIRD, "document": "Counter", "formal_revision": 1}});
-    let request = json!({"format": "native-run/1", "request": {"models": [model],
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": [model],
         "program": {"source": source("unit.native")}, "export": member}});
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -1283,7 +1284,7 @@ pub(crate) fn counter_analysis() -> (u8, Value) {
     let mut request: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("read the counter request"))
             .expect("a counter request document");
-    request["format"] = json!("native-analyze/1");
+    request["format"] = json!("native-analyze/2");
     let body = request["request"]
         .as_object_mut()
         .expect("the request body");
@@ -1315,13 +1316,13 @@ pub(crate) fn outcome_json(document: &fsl_replay::OutcomeDocument) -> Value {
     .unwrap()
 }
 
-/// Writes `BRAKING` as the unit and a `native-run/1` request whose `export`
+/// Writes `BRAKING` as the unit and a `native-run/2` request whose `export`
 /// member is `member` into `directory`; returns the request path. Its one
 /// obligation is the hybrid claim `SlowEnough`, whose flows the target cannot
 /// state, so under `minimum_fidelity` `any` it assembles a package.
 pub(crate) fn braking_request(directory: &Path, member: Value) -> PathBuf {
     std::fs::write(directory.join("unit.native"), BRAKING).unwrap();
-    let request = json!({"format": "native-run/1", "request": {"models": [],
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
         "program": {"source": source("unit.native")}, "export": member}});
     let path = directory.join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -1817,7 +1818,7 @@ fn run_with_providers(
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": source("unit.native")}, "synthesis": synthesis}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -1874,7 +1875,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
         } else {
             json!([])
         };
-        let request = json!({"format": "native-run/1", "request": {
+        let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": models, "program": {"source": source("unit.native")}, "synthesis": member
         }});
         let request_path = directory.path().join("request.json");
@@ -1895,7 +1896,7 @@ fn native_plan_grammar_refusals_retain_completed_package_stage() {
         assert_eq!(
             document,
             json!({
-                "format": "filament-outcome/1", "operation": "execute", "last_stage": "S5",
+                "format": "filament-outcome/2","accounting_policy":"filament.value.accounting/v2", "operation": "execute", "last_stage": "S5",
                 "category": "refusal", "items": [], "artifacts": [], "result": null,
                 "diagnostics": [{
                     "code": "invalid_runtime_input", "cause": cause, "details": {"path": path},
@@ -2104,7 +2105,7 @@ const COUNTER_REACH: &str =
     "synthesis Reach using p grammar M::Counter domain Upto5 satisfies { Reach.final.value = 8 };";
 
 /// Writes FSpec's published fixture `case` into a directory, the unit with
-/// `edit` applied, and returns the directory and its `native-run/1` request
+/// `edit` applied, and returns the directory and its `native-run/2` request
 /// whose `synthesis` member is the fixture's `plan.json` merged with
 /// `synthesis`.
 fn fixture_request(
@@ -2159,7 +2160,7 @@ fn fixture_request(
             member[key] = value.clone();
         }
     }
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("model.semantic-ir.json")}],
         "program": {"source": source("unit.native")}, "synthesis": member}});
     let path = directory.path().join("request.json");
@@ -2658,7 +2659,7 @@ fn plan_requests_refuse_at_admission() {
         }
         let (exit, value) = write_request(
             admitted.path(),
-            &json!({"format":"native-run/1", "request":{
+            &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
                 "models":[
                     {"format":"semantic-ir/2.0.0", "source":source("spine-model.semantic-ir.json")},
                     {"format":"semantic-ir/2.0.0", "source":source("other-plan-model.semantic-ir.json")}
@@ -2683,7 +2684,7 @@ fn plan_requests_refuse_at_admission() {
     crate::support::plan_model::write_initial(directory.path(), "spine-initial.json");
     let (exit, value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},
             "synthesis": {"declaration": "Reach", "initial": "spine-initial.json"}}}),
@@ -2875,7 +2876,7 @@ fn transfer_declarations(closure_unit: bool) -> String {
 }
 
 /// Writes ADR-020 §8's counter models, a unit with `CasRefinesCounter` and
-/// [`TRANSFER_DECLARATIONS`], the initial snapshots and a `native-run/1`
+/// [`TRANSFER_DECLARATIONS`], the initial snapshots and a `native-run/2`
 /// request carrying `members` (with the `Spec` model's entry dropped when
 /// `supply_spec` is false), runs it and returns its exit code and document.
 fn transfer_run(members: &[(&str, Value)], supply_spec: bool) -> (u8, Value) {
@@ -2973,7 +2974,7 @@ fn transfer_run_declaring(
         request[*name] = member.clone();
     }
     let path = directory.path().join("request.json");
-    let request = json!({"format": "native-run/1", "request": request});
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
     match fsl_command::command::run(&fsl_command::command::RunRequest {
         overrides: *overrides,
@@ -5267,7 +5268,7 @@ fn a_lean_proof_enters_as_trusted_evidence() {
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     let member = json!({"profile": "filament.output.lean4/v1", "obligations": ["Low"],
         "minimum_fidelity": "any"});
-    let mut input = json!({"format": "native-run/1", "request": {
+    let mut input = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")}, "export": member}});
     let (export_exit, exported) = write_request(directory.path(), &input);
@@ -6790,7 +6791,7 @@ fn float32_and_float64_operation_argument_slots_admit() {
              pre FloatArgument using g on Config::ConfigVersion::attemptUpdate {{ true }}\n"
         );
         std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
-        let request = json!({"format":"native-compile/1","request":{
+        let request = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{
             "models":[{"format":"semantic-ir/2.0.0","source":source("planning-model.semantic-ir.json")}],
             "program":{"source":source("unit.native")}
         }});

@@ -166,7 +166,7 @@ fn simulation_package_preserves_whole_source_result_and_exit() {
         let package = analyze(
             &ws.write(
                 "package-analyze.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -345,7 +345,7 @@ fn caller_simulation_max_steps_bounds_the_item_on_both_routes() {
     drop(input);
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );

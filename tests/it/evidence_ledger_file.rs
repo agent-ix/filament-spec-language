@@ -52,7 +52,7 @@ fn trace(four: i64, three: i64) -> Value {
 }
 
 fn request(package: &str, timestamped: Value) -> Value {
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(&format!("{package}.native"), package),
         "clocks": clocks(),
         "clause": {"selection": {"temporal": {"name": "Seen",

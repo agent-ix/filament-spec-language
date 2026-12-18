@@ -21,7 +21,7 @@ fn a_compile_request_over_its_ceiling_names_the_option() {
         directory.path().join("program.native"),
     )
     .unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": "test:fr-869", "document": "Spine", "formal_revision": 1}},

@@ -58,7 +58,7 @@ fn public_protocol_reduction_prechecks_match_on_source_and_package() {
         let package_path = ws.write(
             "analyze-package.json",
             json!({
-                "format": "native-analyze/1", "request": members,
+                "format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members,
             })
             .to_string()
             .as_bytes(),

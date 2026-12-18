@@ -47,7 +47,7 @@ fn selected_package_export_uses_its_models_to_lower_object_state() {
         "file": "counter.json", "authority": "agent-ix",
         "identity": "example/counter-third", "document": "Counter", "formal_revision": 1
     }});
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [model],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:w21:unit.native", "document": "W21", "formal_revision": 1}},
@@ -61,7 +61,7 @@ fn selected_package_export_uses_its_models_to_lower_object_state() {
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect("the checked package compiles");
 
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [model],
         "package": {"file": "package.json", "equality": "handoff/equality.json",
             "source_package": {
@@ -302,7 +302,7 @@ fn run_export(
         entries.push(json!({"format": "semantic-ir/2.0.0", "source": source(file, identity)}));
     }
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": entries,
         "program": {"source": source("unit.native", "test:lowering:unit")},
         "export": member}});
@@ -1091,7 +1091,7 @@ fn an_optional_self_reference_is_lowered_under_every_floor() {
             if let Some(floor) = floor {
                 member["minimum_fidelity"] = json!(floor);
             }
-            let request = json!({"format": "native-run/1", "request": {
+            let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
                 "models": [{"format": "semantic-ir/2.0.0",
                     "source": source("spine-model.semantic-ir.json", "test:w53:spine")}],
                 "program": {"source": source("unit.native", "test:lowering:spine")},

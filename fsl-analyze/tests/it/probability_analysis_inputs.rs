@@ -44,7 +44,7 @@ fn probability_analysis_inputs_keep_the_claim_profile_with_other_profiles_select
         let (members, _) = package_selection(&ws, &request["request"]);
         std::fs::remove_file(ws.path("program.fsl")).unwrap();
         std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
-        let package = analyze(&ws.write("package-only.json", json!({"format": "native-analyze/1", "request": members}).to_string().as_bytes()));
+        let package = analyze(&ws.write("package-only.json", json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members}).to_string().as_bytes()));
         assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
         assert_eq!(package.item(0), source.item(0), "{name}");
         assert_eq!(package.document()["diagnostics"], source.document()["diagnostics"], "{name}");
@@ -129,7 +129,7 @@ fn probability_analysis_inputs_refuse_named_two_clock_claims_without_sources() {
     let package = analyze(
         &ws.write(
             "package-only.json",
-            json!({"format":"native-analyze/1","request":members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -279,7 +279,7 @@ fn probability_analysis_inputs_keep_reset_proof_and_general_original_limit_witho
         let package = analyze(
             &ws.write(
                 "package-only.json",
-                json!({"format":"native-analyze/1","request":members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":members})
                     .to_string()
                     .as_bytes(),
             ),

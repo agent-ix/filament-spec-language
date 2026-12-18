@@ -13,7 +13,7 @@ fn write_request(directory: &Path, revision: u64) -> std::path::PathBuf {
         std::fs::write(directory.join("program.native"), PROGRAM).unwrap();
     }
     let request = json!({
-        "format": "native-run/1",
+        "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [],
             "program": {"source": {

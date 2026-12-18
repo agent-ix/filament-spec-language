@@ -85,7 +85,7 @@ fn run_items(directory: &Path, package: bool) -> (i32, Value) {
     std::fs::write(
         &request_path,
         serde_json::to_vec(&json!({
-            "format":"native-run/1", "request":request
+            "format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":request
         }))
         .unwrap(),
     )
@@ -102,7 +102,7 @@ fn compile(directory: &Path) -> Value {
     std::fs::write(
         &request_path,
         serde_json::to_vec(&json!({
-            "format":"native-compile/1", "request":{
+            "format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request":{
                 "models":models(), "program":{"source":source("unit.native", "Unit")},
                 "output":{"package":"package.json"},
                 "handoff":{"directory":"handoff", "package_name":"shared-invariant-unit",
@@ -277,7 +277,7 @@ fn run_package_items(
     std::fs::write(
         &request_path,
         serde_json::to_vec(&json!({
-            "format":"native-run/1",
+            "format":"native-run/2", "accounting_policy":"filament.value.accounting/v2",
             "request":{"models":models(), "items":selections,
                 "package":{"directory":"handoff"}}
         }))
@@ -480,7 +480,7 @@ fn a_cancel_tripped_mid_walk_stops_the_package_request_as_cancelled() {
         assert_eq!(document["diagnostics"][0]["code"], "cancelled");
         assert_eq!(document["diagnostics"][0]["cause"], "requested");
         let error = refusal.value().unwrap();
-        assert_eq!(error["format"], "native-run-result/2");
+        assert_eq!(error["format"], "native-run-result/3");
         assert_eq!(error["stage"], "request");
         assert_eq!(error["code"], "cancelled");
         assert_eq!(error["cause"], "requested");
@@ -683,7 +683,7 @@ fn run_program_items_under(
     std::fs::write(
         &request_path,
         serde_json::to_vec(&json!({
-            "format":"native-run/1",
+            "format":"native-run/2", "accounting_policy":"filament.value.accounting/v2",
             "request":{"models":models(), "items":items(),
                 "program":{"source":source("unit.native", "Unit")}}
         }))
@@ -753,7 +753,7 @@ fn run_with_native_limit(
     let request_path = directory.join("native-limit-request.json");
     std::fs::write(
         &request_path,
-        serde_json::to_vec(&json!({"format":"native-run/1", "request":request})).unwrap(),
+        serde_json::to_vec(&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":request})).unwrap(),
     )
     .unwrap();
     let limits = std::collections::BTreeMap::from([(setting, bound)]);
@@ -807,7 +807,7 @@ fn check_table_limit(
     };
     assert_eq!(item["selection"], 0);
     let result = &item["result"];
-    assert_eq!(result["format"], "native-run-result/2");
+    assert_eq!(result["format"], "native-run-result/3");
     assert_eq!(result["stage"], "request");
     assert_eq!(result["code"], "stage_limit_exceeded");
     let kind = match setting {

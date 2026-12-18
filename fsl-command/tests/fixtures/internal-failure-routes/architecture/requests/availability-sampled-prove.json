@@ -1,5 +1,5 @@
 {
-  "format": "native-prove/1",
+  "format": "native-prove/2", "accounting_policy":"filament.value.accounting/v2",
   "request": {
     "models": [
       {

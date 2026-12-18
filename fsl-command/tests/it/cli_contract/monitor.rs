@@ -27,7 +27,7 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     }\n";
 
 fn request() -> Value {
-    json!({"format": "native-monitor/1", "request": {
+    json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": {"file": "load.fsl", "authority": "monitor-contracts",
             "identity": "load", "document": "LoadMonitor", "formal_revision": 1}},
         "clauses": [{"name": "StaysLow"}, {"name": "DesiredSeen"}], "trace": {"kind": "finite"}}})
@@ -286,7 +286,7 @@ fn whole_request_defects_refuse_before_the_stream() {
     let mut unknown = request();
     unknown["request"]["extra"] = json!(true);
     let mut wrong = request();
-    wrong["format"] = json!("native-run/1");
+    wrong["format"] = json!("native-run/2");
     for document in [absent, unknown, wrong] {
         let (_case, path) = case_with(SOURCE.as_bytes(), &document);
         let stream = monitor(&path, &records(&[2], true));
@@ -659,7 +659,7 @@ fn odd_input_refuses_before_the_stream() {
     }
 }
 
-/// The batch form: the `records` file of a `native-monitor/1` request through
+/// The batch form: the `records` file of a `native-monitor/2` request through
 /// `command::run`, as `(events, summary)`.
 fn batch(file: &[u8]) -> (Vec<Value>, Value) {
     let mut document = request();
@@ -767,7 +767,7 @@ fn qsl_2750_stream_missing_window_matches_the_real_batch_run() {
     let (events, summary) = stream.completed(11);
     assert_eq!(summary["refused"], 0, "{summary}");
     let mut batch = request.clone();
-    batch["format"] = json!("native-run/1");
+    batch["format"] = json!("native-run/2");
     batch["request"].as_object_mut().unwrap().remove("clauses");
     batch["request"].as_object_mut().unwrap().remove("trace");
     batch["request"]["clause"] = json!({"selection":{"temporal":{"name":"MissingQuantile",
@@ -937,7 +937,7 @@ temporal Short using t0 over (c: M::Counter) clock "model-steps" on origin { eve
                 "populations":[{"population":"ix://test/counter/counters","complete":true,"objects":[{"key":"c1","type":"ix://test/counter/Counter","fields":{"value":{"integer":value.to_string()}}}]}]
             }));
         }
-        let request = json!({"format":"native-monitor/1","request":{
+        let request = json!({"format":"native-monitor/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "program":{"source":{"file":"run-002.native","authority":"test","identity":"counter-monitor","document":"CounterMonitor","formal_revision":1}},
             "models":[{"format":"semantic-ir/2.0.0","source":{"file":"run-002-model.json","authority":"test","identity":"counter-model","document":"CounterModel","formal_revision":1}}],
             "clauses":[{"name":name,"over":{"reference":{"population":"ix://test/counter/counters","key":"c1"}}}],

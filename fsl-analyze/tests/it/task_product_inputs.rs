@@ -52,7 +52,7 @@ fn paired_with_snapshots(
     let package = analyze(
         &workspace.write(
             "task-package.json",
-            json!({"format": "native-analyze/1", "request": selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
                 .to_string()
                 .as_bytes(),
         ),
@@ -363,7 +363,7 @@ fn missing_initial_task_population_stops_shared_binding_before_items() {
     let package = analyze(
         &workspace.write(
             "task-missing-population-package.json",
-            json!({"format": "native-analyze/1", "request": selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
                 .to_string()
                 .as_bytes(),
         ),

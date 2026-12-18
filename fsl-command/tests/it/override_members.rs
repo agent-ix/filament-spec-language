@@ -24,7 +24,7 @@ fn source() -> Value {
 }
 
 fn run_envelope(request: Value) -> Value {
-    json!({"format": "native-run/1", "request": request})
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request})
 }
 
 /// A request over the source program.
@@ -171,11 +171,11 @@ fn every_route_that_writes_no_file_refuses_an_output_override() {
     for (route, request) in [
         (
             "monitor",
-            json!({"format": "native-monitor/1", "request": monitor}),
+            json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": monitor}),
         ),
         (
             "replay",
-            json!({"format": "native-replay/1", "request": replay}),
+            json!({"format": "native-replay/2", "accounting_policy":"filament.value.accounting/v2", "request": replay}),
         ),
     ] {
         assert_unapplied(&run_error(&request, &overrides), route, "output");
@@ -302,7 +302,7 @@ fn a_compile_refuses_what_it_never_reads() {
     let directory = tempfile::tempdir().unwrap();
     let path = write(
         directory.path(),
-        &json!({"format": "native-compile/1",
+        &json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2",
             "request": {"models": [], "program": {"source": source()}}}),
     );
     command::compile(&fsl_command::command::CompileRequest::new(&path))

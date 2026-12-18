@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-850 "Equality with the source route", FR-940 (QSL-2785): a
-//! `schedulability` item of a `native-analyze/1` request that selects a v2
+//! `schedulability` item of a `native-analyze/2` request that selects a v2
 //! checked package settles over the package's own task-set rows exactly as
 //! the item of the request over the source settles, with the source deleted,
 //! and never settles `unsupported` for a fact the source route reads.
@@ -88,7 +88,7 @@ fn both(name: &str, items: &Value) -> (Value, i32, Value, i32) {
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
     let (selected, _) = package_selection(&ws, &request["request"]);
     std::fs::remove_file(ws.path("program.fsl")).expect("remove the source");
-    let document = json!({"format": "native-analyze/1", "request": selected});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     (
         source.document(),
@@ -461,7 +461,7 @@ fn malformed_package_rows_refuse_a_schedulability_item_typed() {
         ("no-nodes", no_nodes.to_string().into_bytes()),
     ] {
         ws.write("handoff/checked-package.json", &bytes);
-        let document = json!({"format": "native-analyze/1", "request": selected});
+        let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
         let run = analyze(&ws.write("analyze-bad.json", document.to_string().as_bytes()));
         let document = run.document();
         assert_eq!(
@@ -502,7 +502,7 @@ fn a_package_task_set_declared_out_of_name_order_equals_the_source() {
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
     let (selected, _) = package_selection(&ws, &request["request"]);
     std::fs::remove_file(ws.path("program.fsl")).expect("remove the source");
-    let document = json!({"format": "native-analyze/1", "request": selected});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     assert_eq!(
         package.document(),
@@ -548,7 +548,7 @@ fn caller_schedule_max_demand_points_bounds_both_routes() {
     let (selected, _) = package_selection(&ws, &request["request"]);
     let package = ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": selected})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
             .to_string()
             .as_bytes(),
     );
@@ -622,7 +622,7 @@ fn two_claims_over_two_task_sets_each_settle_over_their_own_on_both_routes() {
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("request JSON");
     let (selected, _) = package_selection(&ws, &request["request"]);
     std::fs::remove_file(ws.path("program.fsl")).expect("remove the source");
-    let document = json!({"format": "native-analyze/1", "request": selected});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     for run in [&sourced, &package] {
         let document = run.document();

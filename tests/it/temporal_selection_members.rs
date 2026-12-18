@@ -42,7 +42,7 @@ fn timestamped() -> Value {
 /// Run a request whose temporal selection is `temporal`.
 fn run(directory: &Path, temporal: Value) -> Output {
     std::fs::write(directory.join("seen.native"), unit()).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "seen.native", "authority": "agent-ix",
             "identity": "seen", "document": "Seen", "formal_revision": 1}},

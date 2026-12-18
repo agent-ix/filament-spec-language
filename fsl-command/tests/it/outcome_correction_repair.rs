@@ -9,7 +9,7 @@ use std::path::Path;
 const PROFILE: &str = "filament.temporal.timestamped-event.finite-window/v1";
 
 fn request(level: u8) -> Value {
-    json!({"format":"native-run/1", "request":{
+    json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
         "models":[],
         "program":{"source":{"file":"seen.native","authority":"tests",
             "identity":"qsl4727:seen","document":"Seen","formal_revision":1}},
@@ -68,7 +68,7 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
     setup(directory.path());
     let (exit, original) = printed(directory.path(), "original.json", &request(0));
     assert_eq!(exit, 10, "{original}");
-    assert_eq!(original["format"], "filament-outcome/1");
+    assert_eq!(original["format"], "filament-outcome/2");
     for member in [
         "result_identity",
         "input_identity",
@@ -81,7 +81,7 @@ fn repair_is_admitted_from_only_printed_predecessor_values() {
             "{member} belongs only to the clause item"
         );
     }
-    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     let schema = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)
@@ -186,7 +186,7 @@ fn late_repair_uses_printed_predecessor_without_changing_observations() {
     assert_eq!(replacement["input_identity"], item["input_identity"]);
     assert_eq!(replacement["lineage"], 1);
     assert_eq!(serde_json::to_vec(&original).unwrap(), original_bytes);
-    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     let schema = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)

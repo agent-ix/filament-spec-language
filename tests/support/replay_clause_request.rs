@@ -5,13 +5,12 @@ use crate::config_version_fixture::{
     config_version_population_identity, config_version_type, config_version_unit_and_packages,
     CONFIG_VERSION_PACKAGE_IDENTITY,
 };
-pub(crate) use crate::temporal_fixture::{config_version_request_for, document_identity_json, source};
-use fsl_replay_spine::spine::{
-    ClauseRunRequest, ClauseRunSelection,
+pub(crate) use crate::temporal_fixture::{
+    config_version_request_for, document_identity_json, source,
 };
+use fsl_replay_spine::spine::{ClauseRunRequest, ClauseRunSelection};
 use fsl_semantics::model::observation::{
-    ClauseSelection, ClauseSelectionInput, DocumentRef, SelectedAnchor,
-    SelectedObject,
+    ClauseSelection, ClauseSelectionInput, DocumentRef, SelectedAnchor, SelectedObject,
 };
 use serde_json::json;
 

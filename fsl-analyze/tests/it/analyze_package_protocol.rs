@@ -50,7 +50,7 @@ fn package_request(
         serde_json::from_slice(&std::fs::read(request_path).expect("the source request exists"))
             .expect("the source request is JSON");
     let (members, bytes) = package_selection(ws, &document["request"]);
-    let package_document = json!({"format": "native-analyze/1", "request": members});
+    let package_document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     (
         ws.write(
             "analyze-package.json",
@@ -1897,7 +1897,10 @@ fn package_receive_fifo_runs_the_complete_example_body() {
                 "{item}"
             );
             assert_eq!(received["transition"]["delivery"], "0");
-            assert_eq!(received["transition"]["record"], sent["transition"]["record"]);
+            assert_eq!(
+                received["transition"]["record"],
+                sent["transition"]["record"]
+            );
             let fields = sent["send_record"]["payload"]["fields"]
                 .as_array()
                 .expect("payload fields");
@@ -4298,7 +4301,7 @@ fn prove_reads_native_diagnostics_on_route(route: &str) {
         "package" => package,
         _ => panic!("unknown native Prove route {route}"),
     };
-    let document = json!({"format": "native-prove/1", "request": members});
+    let document = json!({"format": "native-prove/2", "accounting_policy":"filament.value.accounting/v2", "request": members});
     let path = ws.write(
         &format!("prove-{route}.json"),
         document.to_string().as_bytes(),
@@ -4618,7 +4621,10 @@ fn race_freedom_spill_preserves_the_tso_witness_on_both_routes() {
         assert_eq!(item["counterexample"], control["counterexample"]);
         assert_eq!(item["replay"]["reproduced"], true);
         let cut = analyze_under(&route, &[(ModelCheckSpillMemoryCeilingBytes, 1)]);
-        assert_eq!(cut.item(0)["record"]["cause"]["limit"], "spill_memory_bytes");
+        assert_eq!(
+            cut.item(0)["record"]["cause"]["limit"],
+            "spill_memory_bytes"
+        );
     }
 }
 
@@ -5136,7 +5142,7 @@ fn every_reference_of_a_protocol_analysis_step_validates_against_the_typed_value
         );
         let package_path = ws.write(
             "package.json",
-            json!({"format": "native-analyze/1", "request": selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
                 .to_string()
                 .as_bytes(),
         );
@@ -5468,7 +5474,8 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     replay: Err(fsl_replay::ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
-                            "fixture", "holding-has-no-counterexample",
+                            "fixture",
+                            "holding-has-no-counterexample",
                         ),
                     )),
                 },

@@ -157,7 +157,7 @@ fn missing_source_refuses_analyze_and_declines_provider_items_before_any_engine(
     assert_eq!(refusal.catalog_code().code(), "missing_import");
     let document = AnalyzeRefusal::Provision(refusal.clone()).document();
     let schema: serde_json::Value =
-        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     let schema = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)

@@ -17,7 +17,7 @@ use serde_json::json;
 fn a_missing_model_names_the_identity_and_the_inputs_that_supply_it() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "spine-unit.native", "authority": "agent-ix",
             "identity": "test:fr-866", "document": "SpineUnit", "formal_revision": 1}},

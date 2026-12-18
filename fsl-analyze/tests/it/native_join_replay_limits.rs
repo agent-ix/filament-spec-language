@@ -78,7 +78,7 @@ fn package_request(ws: &Workspace, claim: &str) -> std::path::PathBuf {
     let (members, _) = package_selection(ws, &request_members(Some(items)));
     ws.write(
         &format!("analyze-package-{claim}.json"),
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     )

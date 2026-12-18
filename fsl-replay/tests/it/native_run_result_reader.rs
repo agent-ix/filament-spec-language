@@ -6,7 +6,8 @@ use serde_json::{json, Value};
 
 fn valid_clause_result() -> Value {
     json!({
-        "format": "native-run-result/2",
+        "format": "native-run-result/3",
+        "accounting_policy": "filament.value.accounting/v2",
         "basis": "unavailable",
         "usage": {
             "admission": {"document_bytes": 0, "objects": 0, "values": 0},
@@ -36,7 +37,7 @@ fn read(value: &Value) -> Result<NativeRunResult, NativeRunReadError> {
 }
 
 #[test]
-fn reader_accepts_declared_v2_and_refuses_unsupported_and_foreign_members() {
+fn reader_accepts_declared_v3_and_refuses_unsupported_and_foreign_members() {
     let valid = valid_clause_result();
     let decoded = read(&valid);
     match decoded {
@@ -45,7 +46,11 @@ fn reader_accepts_declared_v2_and_refuses_unsupported_and_foreign_members() {
         Err(error) => panic!("the valid clause fixture was refused: {error:?}"),
     }
 
-    for format in ["native-run-result/1", "native-run-result/99"] {
+    for format in [
+        "native-run-result/1",
+        "native-run-result/2",
+        "native-run-result/99",
+    ] {
         let mut unsupported = valid.clone();
         unsupported["format"] = json!(format);
         assert!(matches!(
@@ -54,9 +59,9 @@ fn reader_accepts_declared_v2_and_refuses_unsupported_and_foreign_members() {
         ));
     }
 
-    let mut invalid_v2 = valid.clone();
-    invalid_v2["basis"] = json!("not-a-basis");
-    let invalid_error = match read(&invalid_v2) {
+    let mut invalid_v3 = valid.clone();
+    invalid_v3["basis"] = json!("not-a-basis");
+    let invalid_error = match read(&invalid_v3) {
         Err(error) => error,
         Ok(_) => panic!("a `/2` result with an invalid basis was accepted"),
     };
@@ -71,6 +76,23 @@ fn reader_accepts_declared_v2_and_refuses_unsupported_and_foreign_members() {
         assert!(matches!(
             read(&injected),
             Err(NativeRunReadError::MalformedMember { member: actual, .. }) if actual == member
+        ));
+    }
+
+    for identity in [None, Some("filament.value.accounting/v1")] {
+        let mut unbound = valid.clone();
+        match identity {
+            Some(identity) => unbound["accounting_policy"] = json!(identity),
+            None => {
+                unbound
+                    .as_object_mut()
+                    .expect("root is an object")
+                    .remove("accounting_policy");
+            }
+        }
+        assert!(matches!(
+            read(&unbound),
+            Err(NativeRunReadError::MalformedMember { .. })
         ));
     }
 }

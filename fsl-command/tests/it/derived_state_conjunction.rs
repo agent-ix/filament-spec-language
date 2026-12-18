@@ -108,7 +108,7 @@ fn write_inputs(directory: &Path) -> PathBuf {
         serde_json::to_vec(&semantic_ir_model()).expect("serialize Switch model"),
     )
     .expect("write Switch domain model");
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {
             "file": "switch.semantic-ir.json", "authority": "agent-ix",
             "identity": "test/orders", "document": "Orders", "formal_revision": 1}}],

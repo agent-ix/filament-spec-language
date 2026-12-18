@@ -76,13 +76,13 @@ fn write(directory: &Path, name: &str, request: &Value) -> PathBuf {
 }
 
 fn compile_request(clocks: Value) -> Value {
-    json!({"format": "native-compile/1", "request": {
+    json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks}})
 }
 
 /// A clause-run request over the temporal selection `temporal`.
 fn run_request(temporal: Value) -> Value {
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks(),
         "clause": {"selection": {"temporal": temporal}, "observations": {}}}})
 }
@@ -119,7 +119,7 @@ fn write_trace(directory: &Path, name: &str, request: &Value) -> PathBuf {
 
 /// [`run_request`] for a trace-wire test: the clocks are [`trace_clocks`].
 fn trace_request(temporal: Value) -> Value {
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": trace_clocks(),
         "clause": {"selection": {"temporal": temporal}, "observations": {}}}})
 }
@@ -733,7 +733,7 @@ fn a_timed_clause_over_untimed_samples_refuses_with_profile_and_kinds() {
     assert_kind_mismatch(&path, ("Ack", TIMED, json!(["timed"]), "finite"));
 }
 
-/// FR-644-AC-5, FR-643-AC-1 (TC-1668, TC-1666): a `native-monitor/1`
+/// FR-644-AC-5, FR-643-AC-1 (TC-1668, TC-1666): a `native-monitor/2`
 /// request over a record file gives, after each observation, the status a
 /// clause run over the samples received so far gives, and a summary equal
 /// to the run over all of them. Both clauses settle at record 2: `Never`
@@ -756,7 +756,7 @@ fn the_monitor_stream_equals_a_clause_run_over_each_prefix() {
         .collect();
     records.push(json!({"end": true}).to_string());
     std::fs::write(directory.path().join("records.jsonl"), records.join("\n")).unwrap();
-    let request = json!({"format": "native-monitor/1", "request": {
+    let request = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": trace_clocks(),
         "clauses": [{"name": "Reaches"}, {"name": "Never"}],
         "trace": {"kind": "finite"},
@@ -1061,7 +1061,7 @@ fn an_in_process_trace_refusal_carries_no_request_pointer() {
     assert!(!text.contains("request_pointer"), "{text}");
 }
 
-/// The `native-monitor/1` request over `records`, run through `command::run`.
+/// The `native-monitor/2` request over `records`, run through `command::run`.
 fn monitor_run(
     directory: &Path,
     name: &str,
@@ -1076,7 +1076,7 @@ fn monitor_run(
 }
 
 fn monitor_request(clauses: Value, trace: Value) -> Value {
-    json!({"format": "native-monitor/1", "request": {
+    json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": trace_clocks(),
         "clauses": clauses, "trace": trace}})
 }
@@ -1305,7 +1305,7 @@ fn clocks_rebuilt_from_package_rows_compile_the_same_package() {
     assert_eq!(first.stdout, second.stdout);
 }
 
-/// FR-767-AC-10 (TC-2196): a `native-monitor/1` request's `integer_division`
+/// FR-767-AC-10 (TC-2196): a `native-monitor/2` request's `integer_division`
 /// member supplies the law its program's `div` needs.
 #[test]
 #[trace("TC-2196", "FR-767-AC-10")]
@@ -2419,12 +2419,12 @@ fn monitor_with_members(
 
 /// `analyze_with_providers` over the `package` request equivalent to
 /// FR-644-AC-8's clocked monitor request (FR-644 "Provider-routed items"):
-/// the handoff directory of the `native-compile/1` request with the monitor
+/// the handoff directory of the `native-compile/2` request with the monitor
 /// request's `models`, `program` and `clocks`, selected as `package`.
 fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze::Engine>) -> Value {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("unit.native"), even_unit()).unwrap();
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": trace_clocks(),
         "handoff": {"directory": "handoff", "package_name": "test:run-wire",
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});
@@ -2436,7 +2436,7 @@ fn equivalent_package_analyze(items: Value, providers: Vec<fsl_analyze::analyze:
     let path = directory.path().join("analyze.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-analyze/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "package": {"directory": "handoff"}, "items": items}}))
         .unwrap(),
     )

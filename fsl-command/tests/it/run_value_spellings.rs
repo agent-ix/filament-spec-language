@@ -23,7 +23,7 @@ fn run_unit(unit: &str, function: &str, value: Value) -> Output {
 fn run_call(unit: &str, function: &str, arguments: Value) -> Output {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("program.native"), unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": program_source("program.native")},
         "call": {"function": function, "arguments": arguments},
@@ -129,7 +129,7 @@ fn spine_request(directory: &Path, member: &str, body: Value) -> Output {
         "program": {"source": spine_source("spine-unit.native", "SpineUnit")},
     });
     inner[member] = body;
-    let request = json!({"format": "native-run/1", "request": inner});
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": inner});
     std::fs::write(
         directory.join("request.json"),
         serde_json::to_vec(&request).unwrap(),
@@ -792,7 +792,7 @@ fn a_selected_package_with_a_population_collection_type_refuses_unsupported() {
                 .join("population-collection.checked-package.json"),
         )
         .unwrap();
-        let request = json!({"format": "native-run/1", "request": {
+        let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source":
                 spine_source("spine-model.semantic-ir.json", "SpineModel")}],
             "package": {"file": "population-collection.checked-package.json"},
@@ -810,7 +810,7 @@ fn a_selected_package_with_a_population_collection_type_refuses_unsupported() {
     }
 }
 
-/// FR-945-AC-1 and AC-2: a native-run/1 call over a `package` selection
+/// FR-945-AC-1 and AC-2: a native-run/2 call over a `package` selection
 /// resolves its function in the package; a missing function refuses at the
 /// call, and `program` beside `package` refuses at the request.
 #[test]
@@ -832,7 +832,7 @@ fn a_run_resolves_its_function_in_a_selected_package() {
         let path = directory.path().join("request.json");
         std::fs::write(
             &path,
-            serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
+            serde_json::to_vec(&json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
         )
         .unwrap();
         let output = run_file(&path);

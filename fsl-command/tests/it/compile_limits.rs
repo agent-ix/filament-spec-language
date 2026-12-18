@@ -12,7 +12,7 @@ const PROGRAM: &[u8] = include_bytes!("../../../tests/fixtures/spine-compile.nat
 fn write_request(directory: &Path, source: &[u8]) -> std::path::PathBuf {
     std::fs::write(directory.join("program.native"), source).unwrap();
     let path = directory.join("compile.json");
-    let request = json!({"format":"native-compile/1", "request": {
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": {"file":"program.native",
             "authority":"agent-ix", "identity":"test:fr-869", "document":"Spine",
             "formal_revision":1}}

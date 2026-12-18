@@ -103,7 +103,7 @@ temporal StaysLow using t over (s: Load) clock "steps" on origin {
 function Even using v(n: Integer): Boolean pure { n * 2 - n = n }
 "#,
     );
-    let mut request = json!({"format":"native-monitor/1","request":{
+    let mut request = json!({"format":"native-monitor/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[], "program":{"source":{"file":"load.fsl","authority":"monitor-contracts",
             "identity":"load","document":"LoadMonitor","formal_revision":1}},
         "clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"}}});
@@ -384,7 +384,7 @@ function entry using v(): Boolean pure { true }
     )
     .expect("the replay control checks");
     let mut body: Value =
-        serde_json::from_str(&command::request_example("native-replay/1", None).unwrap()).unwrap();
+        serde_json::from_str(&command::request_example("native-replay/2", None).unwrap()).unwrap();
     let request = &mut body["request"];
     request["package"] = serde_json::from_slice(&site.package).unwrap();
     let graph = fsl_replay::WireGraph::of_package_value(&request["package"]).unwrap();
@@ -535,7 +535,7 @@ verify Release using v {
     );
     let path = case.json(
         "run.json",
-        &json!({"format":"native-run/1","request":{
+        &json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "program":{"source":super::source("unit.native")},
             "models":[{"format":"semantic-ir/2.0.0","source":super::source("counter.json")}],
             "verification_plan":{"plan":"Release","execute":true,"initial":"initial.json"}
@@ -612,7 +612,7 @@ verify Release using v {
         "populations":[{"population":"ix://example/config-version/config_history",
                         "complete":true,"objects":objects}]
     }));
-    let path = case.json("plan-accounting.json",&json!({"format":"native-run/1","request":{
+    let path = case.json("plan-accounting.json",&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "program":{"source":{"file":"world.native","authority":"run-contracts",
             "identity":"contracts:packing","document":"Packing","formal_revision":1}},
         "models":[{"format":"semantic-ir/2.0.0","source":{"file":"domain.json",

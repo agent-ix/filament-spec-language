@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1052 (TC-3240): a `native-analyze/1` request with `require_certified`
+//! FR-1052 (TC-3240): a `native-analyze/2` request with `require_certified`
 //! settles a proof that is not `certified` `inconclusive`,
 //! `proof-not-certified`, and leaves every other result as it is.
 
@@ -72,7 +72,7 @@ fn assurance_profile_run(
                 "role": "assurance_profile",
                 "definition": {"authority": "agent-ix", "identity": "filament.assurance.certified/v1"}
             }))));
-        let request = json!({"format": "native-analyze/1", "request": members});
+        let request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
         let request_path = ws.write("package-analyze.json", request.to_string().as_bytes());
         analyze(&request_path)
     } else {
@@ -111,7 +111,7 @@ fn assurance_profile_native_run(
     });
     let mut request = json!({"models": [], "call": call});
     if package_route {
-        let compile = json!({"format": "native-compile/1", "request": {
+        let compile = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": {"source": source},
             "handoff": {"directory": "handoff", "package_name": "test:assurance-profile-run",
                 "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
@@ -129,7 +129,7 @@ fn assurance_profile_native_run(
     }
     let path = ws.write(
         "run.json",
-        json!({"format": "native-run/1", "request": request})
+        json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request})
             .to_string()
             .as_bytes(),
     );
@@ -181,7 +181,7 @@ fn assurance_profile_monitor(
         &std::fs::read(ws.path("analyze.json")).expect("the analyzer request is written"),
     )
     .expect("the analyzer request is JSON");
-    request["format"] = json!("native-monitor/1");
+    request["format"] = json!("native-monitor/2");
     request["request"]["clauses"] = json!([{"name": "Watch"}]);
     request["request"]["trace"] = json!({"kind": "finite"});
     if let Some(required) = require_certified {
@@ -251,7 +251,7 @@ fn assurance_profile_plan(
     ws.write("program.fsl", source.as_bytes());
     ws.write("model.json", &crate::counter::document(false));
     let mut request = json!({
-        "format": "native-run/1",
+        "format":"native-run/2","accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": {
                 "file": "model.json", "authority": "test", "identity": "counter-model",
@@ -378,7 +378,7 @@ fn assurance_profile_transfer(
     }
     let transfer_path = ws.write(
         "transfer.json",
-        json!({"format": "native-run/1", "request": request})
+        json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request})
             .to_string()
             .as_bytes(),
     );

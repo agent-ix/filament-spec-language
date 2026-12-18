@@ -350,7 +350,7 @@ fn request_file_value(wire: &ReplayRequestWire) -> Value {
         })
         .collect::<Vec<_>>();
     json!({
-        "format": "native-replay/1",
+        "format": "native-replay/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "profile_selections": [],
             "package": package,

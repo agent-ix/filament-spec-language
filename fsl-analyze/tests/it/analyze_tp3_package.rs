@@ -21,7 +21,7 @@ fn both_routes(ws: &Workspace, request: &std::path::Path) -> (Run, Run) {
     let document: Value =
         serde_json::from_slice(&std::fs::read(request).expect("the request")).expect("JSON");
     let (members, _) = package_selection(ws, &document["request"]);
-    let package_request = json!({"format": "native-analyze/1", "request": members});
+    let package_request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let path = ws.write(
         "analyze-package.json",
         package_request.to_string().as_bytes(),

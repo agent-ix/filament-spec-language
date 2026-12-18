@@ -91,7 +91,7 @@ pub(crate) fn invocation_selection(
         .to_string(),
     )
     .unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
                     "source": source("model.semantic-ir.json", "K2")}],
         "program": {"source": source("unit.native", "Unit")},
@@ -152,7 +152,7 @@ fn run(directory: &Path, amount: i64) -> Output {
         snapshot(amount).to_string(),
     )
     .unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
                     "source": source("model.semantic-ir.json", "K2")}],
         "program": {"source": source("unit.native", "Unit")},

@@ -44,7 +44,7 @@ fn start() -> Value {
 }
 
 fn request(items: Value) -> Value {
-    json!({"format": "native-analyze/1", "request": {
+    json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "program": {"source": {"file": "workflow.fsl", "authority": "contracts",
             "identity": "queue-workflow", "document": "QueueWorkflow", "formal_revision": 1}},
         "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "counter.json",
@@ -502,7 +502,7 @@ fn an_unknown_claim_is_an_invalid_request_item() {
 #[trace("FR-620-AC-9")]
 fn whole_request_defects_refuse() {
     let mut wrong_format = request(json!([{"claim": "WithinCapacity"}]));
-    wrong_format["format"] = json!("native-run/1");
+    wrong_format["format"] = json!("native-run/2");
     let mut unknown = request(json!([{"claim": "WithinCapacity"}]));
     unknown["request"]["extra"] = json!(true);
     for document in [wrong_format, unknown] {
@@ -963,7 +963,7 @@ mod persisted_analyze {
         let source = format!("{SOURCE}{FUNCTIONS}");
         let input = request(json!([item]));
         let (case, source_path) = counter(source.as_bytes(), &input);
-        let compile = json!({"format":"native-compile/1","request":{
+        let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "program":input["request"]["program"], "models":input["request"]["models"],
             "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
             "package_name":"persisted-values", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}
@@ -2129,7 +2129,7 @@ fn the_public_request_selects_its_starting_engine_set() {
         let mut input = request(json!([{"claim": "WithinCapacity"}]));
         input["request"]["engine_set"] = json!(selector);
         let (case, path) = counter(SOURCE.as_bytes(), &input);
-        let compile = json!({"format":"native-compile/1","request":{
+        let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "program":input["request"]["program"], "models":input["request"]["models"],
             "output":{"package":"package.json"}, "handoff":{"directory":"handoff",
             "package_name":"registry-controls", "native_join":{"work_units":1099511627776_u64,"storage":16777216_u64}}

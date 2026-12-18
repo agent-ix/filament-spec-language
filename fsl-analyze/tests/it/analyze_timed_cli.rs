@@ -595,7 +595,7 @@ fn a_named_time_lock_item_matches_its_source_route_from_a_handoff() {
         let package = analyze(
             &ws.write(
                 "package-analyze.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -683,7 +683,7 @@ fn a_solo_package_time_lock_item_keeps_its_selected_model_and_clock_bound() {
         let package = analyze(
             &ws.write(
                 "package-analyze.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -732,7 +732,7 @@ fn a_timed_state_graph_claim_is_decided_from_a_package_selection() {
     let (members, _) = package_selection(&ws, &source_request["request"]);
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -909,7 +909,7 @@ fn package_retx_claim_matches_source_route(
     let (members, _) = package_selection(&ws, &source_request["request"]);
     let package_path = ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -986,7 +986,7 @@ fn package_timed_guard_reads_the_second_boolean_argument() {
     let package = analyze(
         &ws.write(
             "package-guard-argument.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -1033,7 +1033,7 @@ fn package_timed_guard_parts_match_their_source_predicates() {
     let (members, _) = package_selection(&ws, &source_request["request"]);
     let package_path = ws.write(
         "package-guard-parts.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -1076,7 +1076,7 @@ fn package_timed_guard_parts_do_not_share_the_disjunction_predicate() {
     let (members, _) = package_selection(&ws, &source_request["request"]);
     let package_path = ws.write(
         "package-guard-part-identity.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -1163,7 +1163,7 @@ fn package_timed_postconditions_preserve_the_clock_reset() {
     let (members, _) = package_selection(&ws, &source_request["request"]);
     let package_path = ws.write(
         "package-postcondition-ambiguity.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -1300,7 +1300,7 @@ fn package_timed_preconditions_conjoin_their_clock_guards() {
     }
     let package_path = ws.write(
         "package-precondition-ambiguity.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -1338,7 +1338,7 @@ fn package_timed_invariant_matches_its_source_route() {
     let (members, _) = package_selection(&ws, &source_request["request"]);
     let package_path = ws.write(
         "package-strict-origin.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -1903,7 +1903,7 @@ fn untimed_beside_timed(
     analyze(
         &ws.write(
             "analyze.json",
-            json!({"format": "native-analyze/1", "request": request})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request})
                 .to_string()
                 .as_bytes(),
         ),
@@ -3255,7 +3255,7 @@ fn a_timed_item_stating_a_caller_zone_bound_is_refused_on_both_routes() {
     let (members, _) = package_selection(&ws, &source["request"]);
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );

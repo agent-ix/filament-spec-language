@@ -383,7 +383,7 @@ fn the_pinned_inventory_lists_the_required_facts() {
         ("code-generation", "closed-form"),
         ("runtime", "monitor plan root"),
         ("runtime", "progress view"),
-        ("driver", "reader of native-run-result/2"),
+        ("driver", "reader of native-run-result/3"),
         ("driver", "writer of a clause run result"),
         ("driver", "typed run result"),
         ("observation", "subject kinds"),

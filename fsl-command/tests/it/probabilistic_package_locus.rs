@@ -29,7 +29,7 @@ const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
 fn compile_request(directory: &Path, source: &str) -> std::path::PathBuf {
     std::fs::write(directory.join("program.native"), source).unwrap();
     let path = directory.join("compile.json");
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "program.native", "authority": "offered issuer",
             "identity": "offered:unit", "document": "ProbabilisticUnit", "formal_revision": 1}}}});

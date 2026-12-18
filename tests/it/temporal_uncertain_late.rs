@@ -60,7 +60,7 @@ fn trace(observations: Vec<Value>, watermark: u64) -> Value {
 }
 
 fn request(clause: &str, timestamped: Value) -> Value {
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks(),
         "clause": {"selection": {"temporal": {"name": clause,
             "trace": {"timestamped": timestamped}}}, "observations": {}}}})

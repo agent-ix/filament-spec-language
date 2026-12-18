@@ -142,7 +142,7 @@ fn both(
         requests: seen.lock().expect("the log").clone(),
     };
     let (members, _) = package_selection(&ws, &request_members(Some(items.clone())));
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let (engine, seen) = spy(verdict.clone());
     let package = analyze_with_providers(
         &ws.write("analyze-package.json", document.to_string().as_bytes()),
@@ -167,7 +167,7 @@ fn both_contract(name: &str, items: &Json, verdict: &ProviderVerdict) -> (Outcom
         requests: seen.lock().expect("the log").clone(),
     };
     let (members, _) = package_selection(&ws, &request_members(Some(items.clone())));
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let (engine, seen) = spy_for(verdict.clone(), capability);
     let package = analyze_with_providers(
         &ws.write("analyze-package.json", document.to_string().as_bytes()),
@@ -266,7 +266,7 @@ fn package_run_preserves_provider_diagnostic_once_at_document_level() {
     let requested = item("Even");
     let _ = counter_request(&ws, EVEN, requested.clone());
     let (members, _) = package_selection(&ws, &request_members(Some(requested)));
-    let package = json!({"format": "native-analyze/1", "request": members});
+    let package = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let diagnostic = fsl_replay::OutcomeDiagnostic::new(
         Some("invalid-value"),
         "invalid_runtime_input",
@@ -323,7 +323,7 @@ fn contract_package(name: &str, body: &str, items: Json, engines: Vec<Engine>) -
     let _ = counter_request(&ws, body, items.clone());
     let (members, _) = package_selection(&ws, &request_members(Some(items)));
     std::fs::remove_file(ws.path("program.fsl")).expect("the source is removed");
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     analyze_with_providers(
         &ws.write(
             "analyze-contract-package.json",
@@ -558,7 +558,7 @@ fn unbounded_operation_contract_item_is_written_requires_bound() {
     let package = analyze_with_providers(
         &ws.write(
             "analyze-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -677,7 +677,7 @@ fn unbounded_operation_contract_names_match_package_parameter_and_field_domains(
         let package = analyze_with_providers(
             &ws.write(
                 "analyze-package.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -736,7 +736,7 @@ fn unbounded_operation_contract_names_match_package_parameter_and_field_domains(
 #[test]
 fn each_unusable_provider_counterexample_reason_settles_replay_parity_with_one_item_diagnostic() {
     use fsl_analyze::provider::UnusableCounterexample as Reason;
-    let schema: Json = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema: Json = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     let compiled = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)
@@ -1080,7 +1080,7 @@ mod admitted_real_cg {
         let (packaged, _) = package_selection(&ws, &request_members(Some(items)));
         let package = ws.write(
             "cg-package.json",
-            json!({"format":"native-analyze/1","request":packaged})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":packaged})
                 .to_string()
                 .as_bytes(),
         );

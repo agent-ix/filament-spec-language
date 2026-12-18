@@ -245,7 +245,7 @@ fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() 
             &ws.write(
                 "analyze-symmetry.json",
                 json!({
-                    "format": "native-analyze/1",
+                    "format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2",
                     "request": source_symmetry_request,
                 })
                 .to_string()
@@ -261,7 +261,7 @@ fn protocol_corpus_matches_unreduced_verdicts_and_replays_reduced_refutations() 
             selected["items"] = json!(items);
             ws.write(
                 name,
-                json!({"format": "native-analyze/1", "request": selected})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
                     .to_string()
                     .as_bytes(),
             )

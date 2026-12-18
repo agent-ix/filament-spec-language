@@ -45,7 +45,7 @@ fn program_timed_state_graph_items_match_the_package_selection() {
     let (members, _) = package_selection(&ws, &request["request"]);
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );

@@ -110,13 +110,18 @@ impl Outcome {
         Self::from_document(&document, error.category().exit_code())
     }
 
-    /// Assert a `filament-outcome/1` document of `operation` in `category`
+    /// Assert a `filament-outcome/2` document of `operation` in `category`
     /// with `exit`, valid against FR-286's published schema; returns it.
     pub(crate) fn expect(&self, operation: &str, category: &str, exit: u8) -> &Value {
         let document = &self.document;
         assert_eq!(self.exit, exit, "exit: {document}");
         assert_outcome_schema(document);
-        assert_eq!(document["format"], "filament-outcome/1", "{document}");
+        assert_eq!(document["format"], "filament-outcome/2", "{document}");
+        assert_eq!(
+            document["accounting_policy"],
+            "filament.value.accounting/v2",
+            "{document}"
+        );
         assert_eq!(document["operation"], operation, "{document}");
         assert_eq!(document["category"], category, "{document}");
         document
@@ -167,8 +172,8 @@ fn check(schema: &jsonschema::JSONSchema, name: &str, value: &Value) {
 /// Assert `value` validates against `urn:filament:outcome:1` (FR-286).
 pub(crate) fn assert_outcome_schema(value: &Value) {
     static SCHEMA: OnceLock<jsonschema::JSONSchema> = OnceLock::new();
-    let schema = SCHEMA.get_or_init(|| compiled(fsl_replay::outcome::OUTCOME_SCHEMA_1));
-    check(schema, "filament-outcome/1", value);
+    let schema = SCHEMA.get_or_init(|| compiled(fsl_replay::outcome::OUTCOME_SCHEMA_2));
+    check(schema, "filament-outcome/2", value);
 }
 
 /// Assert `value` validates against `urn:filament:monitor-event:1` (FR-644).

@@ -828,7 +828,7 @@ fn a_package_clock_reading_claim_stays_typed_pending() {
     let written = std::fs::read(&request).expect("the request reads");
     let written: serde_json::Value = serde_json::from_slice(&written).expect("JSON");
     let (members, _) = package_selection(&workspace, &written["request"]);
-    let package = serde_json::json!({"format": "native-analyze/1", "request": members});
+    let package = serde_json::json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let run = analyze(&workspace.write("analyze-package.json", package.to_string().as_bytes()));
     let result = run.document();
     assert_eq!(
@@ -942,7 +942,7 @@ fn an_explicit_statistical_package_clock_claim_stays_typed_pending() {
         let run = analyze(
             &workspace.write(
                 "package-statistical.json",
-                serde_json::json!({"format": "native-analyze/1", "request": members})
+                serde_json::json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),

@@ -92,7 +92,7 @@ fn recording_routes(name: &str, protocol: &str, items: Value, recording: Value) 
     let package = analyze(
         &ws.write(
             "selected-package.json",
-            json!({"format":"native-analyze/1","request":members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -283,7 +283,7 @@ fn both_routes_from_request(
     let sources = ws.path(&format!("{HANDOFF}/sources"));
     std::fs::remove_dir_all(&sources).expect("the handoff sources are removed");
     assert!(!sources.exists(), "the handoff sources are gone");
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     (source, package)
 }
@@ -312,7 +312,7 @@ fn both_routes_with_snapshots(
     let sources = ws.path(&format!("{HANDOFF}/sources"));
     std::fs::remove_dir_all(&sources).expect("the handoff sources are removed");
     assert!(!sources.exists(), "the handoff sources are gone");
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     (source, package)
 }
@@ -371,7 +371,7 @@ fn both_routes_for_unit_with_snapshots(
     let package = analyze(
         &ws.write(
             "analyze-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -584,7 +584,7 @@ fn finite_replay_stops_at_each_producer_boundary_with_the_callers_cause() {
     let (members, _) = package_selection(&ws, &request["request"]);
     let package = ws.write(
         "analyze-package.json",
-        json!({"format":"native-analyze/1", "request":members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request":members})
             .to_string()
             .as_bytes(),
     );
@@ -880,7 +880,7 @@ fn legacy_requirements_do_not_guess_a_finite_replay_claim() {
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let package = analyze(&ws.write("analyze-package.json", &serde_json::to_vec(&json!({
-        "format":"native-analyze/1", "request": members,
+        "format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members,
     })).unwrap()));
     assert_eq!(package.exit, 21, "{}", package.document());
     let item = package.item(0);
@@ -924,7 +924,7 @@ fn finite_replay_keeps_the_selected_identity_and_its_native_denial_on_both_route
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let package_path = ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -1058,7 +1058,7 @@ fn kernel_package_replay(protocol: &str, identity: &str, trace: &Value) -> Run {
     analyze(
         &ws.write(
             "package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -1188,7 +1188,7 @@ fn finite_protocol_replay_requires_the_callers_invocation_before_execution() {
         let run = analyze(
             &ws.write(
                 name,
-                json!({"format": "native-analyze/1", "request": request})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request})
                     .to_string()
                     .as_bytes(),
             ),
@@ -1248,7 +1248,7 @@ fn finite_protocol_replay_requires_the_callers_source_observation_before_executi
         let run = analyze(
             &ws.write(
                 name,
-                json!({"format": "native-analyze/1", "request": request})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request})
                     .to_string()
                     .as_bytes(),
             ),
@@ -1883,7 +1883,7 @@ fn missing_protocol_role_declines_on_source_and_package_routes() {
     let package = analyze(
         &ws.write(
             "analyze-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -2053,7 +2053,7 @@ fn a_recording_of_another_declared_protocol_refuses_on_both_routes() {
         &ws.write(
             "other-protocol-package.json",
             json!({
-                "format": "native-analyze/1", "request": members,
+                "format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members,
             })
             .to_string()
             .as_bytes(),
@@ -2088,7 +2088,7 @@ fn refused_routes(name: &str, item: Value, file: &str, document: &Value) -> (Run
     let package = analyze(
         &ws.write(
             "refused-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -2182,7 +2182,7 @@ fn a_predicate_join_over_a_package_preserves_the_source_verdict_and_obligations(
     std::fs::remove_file(ws.path("program.fsl")).expect("the authored unit is removed");
     let sources = ws.path(&format!("{HANDOFF}/sources"));
     std::fs::remove_dir_all(&sources).expect("the handoff sources are removed");
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     assert_eq!(package.exit, source.exit, "{}", package.document());
     assert_eq!(label(&package.item(0)), label(&source.item(0)));

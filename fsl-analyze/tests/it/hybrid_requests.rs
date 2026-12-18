@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-750 and FR-751 (TC-2100, TC-2101), FSpec FR-652 (TC-1605) and FSpec
-//! FR-193-AC-23 (TC-373): hybrid items requested through `native-analyze/1`
+//! FR-193-AC-23 (TC-373): hybrid items requested through `native-analyze/2`
 //! documents (FR-620) and settled through the command adapter's analyze
 //! entry, `fsl_command::command::analyze_with_providers` (FR-635), with
 //! fixture hybrid providers registered as the caller's providers. The outcome
@@ -83,7 +83,7 @@ pub(crate) fn braking_pair() -> String {
     ))
 }
 
-/// Write `unit` and a `native-analyze/1` document over it with `items` and
+/// Write `unit` and a `native-analyze/2` document over it with `items` and
 /// the extra request members `extra`; returns the document's path.
 pub(crate) fn request(ws: &Workspace, unit: &str, items: Value, extra: Value) -> PathBuf {
     ws.write("unit.fsl", unit.as_bytes());
@@ -95,7 +95,7 @@ pub(crate) fn request(ws: &Workspace, unit: &str, items: Value, extra: Value) ->
     for (key, value) in extra.as_object().into_iter().flatten() {
         request[key] = value.clone();
     }
-    let document = json!({"format": "native-analyze/1", "request": request});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 
@@ -363,7 +363,7 @@ fn from_source_and_package(
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": package})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": package})
             .to_string()
             .as_bytes(),
     );
@@ -581,7 +581,7 @@ fn hybrid_source_and_package_observe_cancellation_inside_certificate_checking() 
     let (package, _) = package_selection_named(&ws, &members, "hybrid-unit");
     let package = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": package})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": package})
             .to_string()
             .as_bytes(),
     );
@@ -715,7 +715,7 @@ fn claimless_package_analyze_simulation_retains_the_hybrid_refusal() {
     let (package, _) = package_selection_named(&ws, &members, "hybrid-unit");
     let path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": package})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": package})
             .to_string()
             .as_bytes(),
     );
@@ -1680,7 +1680,7 @@ fn package_hybrid_reproduces_undefined_evaluation_at_an_ambiguous_transition() {
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -3006,7 +3006,7 @@ synthesis Reach using p grammar Tank domain Lengths
     let program = workspace.write("unit.native", unit.as_bytes());
     let request = workspace.write(
         "request.json",
-        json!({"format": "native-run/1", "request": {
+        json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": {"file": "unit.native", "authority": "test",
                 "identity": "tc-3035-hybrid-plan", "document": "HybridPlan", "formal_revision": 1}},
@@ -3164,7 +3164,7 @@ synthesis Reach using p grammar Tank domain Lengths
     workspace.write("unit.native", unit.as_bytes());
     let request = workspace.write(
         "request.json",
-        json!({"format": "native-run/1", "request": {
+        json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": {"file": "unit.native", "authority": "test",
                 "identity": "fr-1021-ac-1-hybrid-plan-bound-five", "document": "HybridPlan", "formal_revision": 1}},
@@ -3342,7 +3342,7 @@ fn a_hybrid_plan_requires_whole_dwell_and_initial_scope() {
         workspace.write("unit.native", source.as_bytes());
         let request = workspace.write(
             "request.json",
-            json!({"format": "native-run/1", "request": {
+            json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
                 "models": [],
                 "program": {"source": {"file": "unit.native", "authority": "test",
                     "identity": format!("hybrid-plan-scope-{name}"),
@@ -3408,7 +3408,7 @@ synthesis Reach using p grammar Decay domain Lengths
     workspace.write("unit.native", unit.as_bytes());
     let request = workspace.write(
         "request.json",
-        json!({"format": "native-run/1", "request": {
+        json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": {"file": "unit.native", "authority": "test",
                 "identity": "fr-1021-ac-1-hybrid-plan-nonlinear-boundary", "document": "HybridPlan", "formal_revision": 1}},
@@ -3458,7 +3458,7 @@ synthesis Reach using p grammar Tank domain Lengths
     workspace.write("unit.native", unit.as_bytes());
     let request = workspace.write(
         "request.json",
-        json!({"format": "native-run/1", "request": {
+        json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": {"file": "unit.native", "authority": "test",
                 "identity": "fr-1021-ac-1-hybrid-plan-empty", "document": "HybridPlan", "formal_revision": 1}},
@@ -3528,7 +3528,7 @@ synthesis Reach using p grammar Tank domain Lengths
         }
         workspace.write(
             &format!("{identity}.json"),
-            json!({"format": "native-run/1", "request": {
+            json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
                 "models": [],
                 "program": {"source": {"file": format!("{identity}.native"),
                     "authority": "test", "identity": identity,

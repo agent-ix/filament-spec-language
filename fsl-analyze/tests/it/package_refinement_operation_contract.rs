@@ -239,7 +239,7 @@ fn prepare_refinement_request_variant(
     ws.write("program.fsl", program.as_bytes());
     let request_path = ws.write(
         "analyze.json",
-        json!({"format": "native-analyze/1", "request": request})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request})
             .to_string()
             .as_bytes(),
     );
@@ -415,7 +415,7 @@ fn package_analyze(ws: &Workspace, members: &Value) -> crate::analyze_cli_suppor
     analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -697,11 +697,12 @@ fn refinement_operation_contract_prove_options_match_on_source_and_package() {
         .identity()
         .expect("the canonical refinement has an admitted identity")
         .clone();
-    request["format"] = json!("native-prove/1");
+    request["format"] = json!("native-prove/2");
+    request["accounting_policy"] = json!("filament.value.accounting/v2");
     package_members["items"][0]["backend"] = json!("kani");
     package_members["items"][1]["backend"] = json!("kani");
     let source_request = request.clone();
-    let package_request = json!({"format":"native-prove/1","request":package_members});
+    let package_request = json!({"format":"native-prove/2","accounting_policy":"filament.value.accounting/v2","request":package_members});
 
     let generated = generated_operation_contract_ordinals(&world, &refinement_key);
     assert!(

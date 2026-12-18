@@ -270,7 +270,7 @@ pub(crate) fn with_fixture_routes_and_unbound_subject_for(
     assert!(package_request.get("program").is_none());
     ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": package_request})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": package_request})
             .to_string()
             .as_bytes(),
     );

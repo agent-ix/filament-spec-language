@@ -239,7 +239,7 @@ fn malformed_mixed_and_unlisted_monitor_inputs_remain_named_failures() {
             "mixed-native" => {
                 fixture.file(
                     "other-native.json",
-                    br#"{"format":"native-run/1","request":{}}"#,
+                    br#"{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{}}"#,
                 );
                 fixture.document["vectors"][2]["input"]["files"]
                     .as_array_mut()

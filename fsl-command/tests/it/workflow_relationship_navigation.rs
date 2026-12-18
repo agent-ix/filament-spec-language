@@ -247,7 +247,7 @@ pub(super) fn run_selected(
     if let Some(selection) = selection {
         call["relationships"] = selection;
     }
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("model.semantic-ir.json", "WorkflowModel")}],
         "program": {"source": source("workflow.native", "WorkflowUnit")},
         "call": call
@@ -289,7 +289,7 @@ pub(super) fn run_selected_typed(
     if let Some(selection) = selection {
         call["relationships"] = selection;
     }
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("model.semantic-ir.json", "WorkflowModel")}],
         "program": {"source": source("workflow.native", "WorkflowUnit")},
         "call": call

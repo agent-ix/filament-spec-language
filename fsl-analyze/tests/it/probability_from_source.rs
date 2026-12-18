@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! TC-2066 (FR-741): probability items run from source through
-//! `fsl analyze` on a `native-analyze/1` request, over ADR-028 §15.4's
+//! `fsl analyze` on a `native-analyze/2` request, over ADR-028 §15.4's
 //! `Link` model (random losses on two sends, a `cost` reward and the
 //! workload `Even`), which S4 emits as a checked package (FR-740).
 
@@ -4041,7 +4041,7 @@ fn on_each_statistical_evidence_builds_no_product() {
     );
 }
 
-/// The `native-analyze/1` document of the claim `OverBase`, whose parameter
+/// The `native-analyze/2` document of the claim `OverBase`, whose parameter
 /// of type `M::Base` ranges over the key `m`: the `Link` model with `Msg`
 /// extending a fieldless `Base`, so the admitted record under `m` is a `Msg`.
 /// `scope` is the claim's scheduler and activation, which bind the parameter,

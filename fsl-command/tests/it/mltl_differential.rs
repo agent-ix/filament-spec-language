@@ -106,7 +106,7 @@ fn run(body: &str, values: &[i64], lowering: bool) -> (u8, Value) {
     let path = directory.path().join("request.json");
     std::fs::write(
         &path,
-        json!({"format": "native-run/1", "request": request}).to_string(),
+        json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request}).to_string(),
     )
     .unwrap();
     let output = run_file(&path);
@@ -213,7 +213,7 @@ fn a_mis_mapped_atom_is_a_correspondence_loss() {
         .iter()
         .map(|level: &i64| json!({"sample": {"level": {"integer": level.to_string()}}}))
         .collect();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:mltl-mismap", "document": "Mltl", "formal_revision": 1}},
@@ -282,7 +282,7 @@ fn lowering_preserves_the_classification() {
          temporal C using e over (c: Counter) clock \"events\" on origin \
          { always[0,3] holds(c.level <= 2) }\n";
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:mltl-classification", "document": "Mltl", "formal_revision": 1}},
@@ -330,7 +330,7 @@ fn a_wrong_lowered_profile_is_a_classification_loss() {
         .iter()
         .map(|level: &i64| json!({"sample": {"level": {"integer": level.to_string()}}}))
         .collect();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:mltl-classification-loss", "document": "Mltl", "formal_revision": 1}},
@@ -415,7 +415,7 @@ fn clock_of(profile: &str) -> &'static str {
     }
 }
 
-/// A `native-run/1` request over the unit holding `temporal C` (`body`,
+/// A `native-run/2` request over the unit holding `temporal C` (`body`,
 /// `head`) under `profile`, with `extra` merged into the request.
 fn request_over(profile: &str, head: &str, body: &str, extra: Value) -> (u8, Value) {
     let directory = tempfile::tempdir().unwrap();
@@ -443,7 +443,7 @@ fn request_over(profile: &str, head: &str, body: &str, extra: Value) -> (u8, Val
     let path = directory.path().join("request.json");
     std::fs::write(
         &path,
-        json!({"format": "native-run/1", "request": request}).to_string(),
+        json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request}).to_string(),
     )
     .unwrap();
     let output = run_file(&path);
@@ -686,7 +686,7 @@ fn a_mis_mapped_atom_over_a_lasso_is_a_correspondence_loss() {
          {{ once[1,1] not holds(c.level = 0) }}\n"
     );
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:mltl-infinite-mismap", "document": "Mltl", "formal_revision": 1}},

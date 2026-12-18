@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-100, FR-945, FR-1039 (TC-3019): a `native-run/1` request that selects a
+//! FR-100, FR-945, FR-1039 (TC-3019): a `native-run/2` request that selects a
 //! checked package in place of a `program` runs its `call` from the package,
 //! under the package's recorded integer-division law (FR-767), with the
 //! source removed, and refuses a package that cannot run at stage `request`.
@@ -44,7 +44,7 @@ mod backend_conformance {
         ].into_iter().enumerate() {
             std::fs::write(
                 &path,
-                serde_json::to_vec(&json!({"format":"native-run/1", "request":request})).unwrap(),
+                serde_json::to_vec(&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":request})).unwrap(),
             )
             .unwrap();
             let control = command::run(&RunRequest::new(&path, &crate::negotiation::Fr290))
@@ -92,7 +92,7 @@ pub(super) fn compile_named(directory: &Path, unit: &str, package_name: &str) {
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -114,7 +114,7 @@ fn compile_temporal_package(directory: &Path) -> Value {
         crate::config_version_spine::spine::DOMAIN_PACKAGE,
     )
     .unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {
             "file": "model.semantic-ir.json", "authority": "agent-ix",
             "identity": "example/config-version", "document": "ConfigVersion",
@@ -137,13 +137,13 @@ fn compile_temporal_package(directory: &Path) -> Value {
     bindings[0]["clock"].clone()
 }
 
-/// Runs `request` as a `native-run/1` request in `directory`: the exit code
+/// Runs `request` as a `native-run/2` request in `directory`: the exit code
 /// and the result or refusal document.
 pub(super) fn run(directory: &Path, request: Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     match fsl_command::command::run(&fsl_command::command::RunRequest::new(
@@ -165,7 +165,7 @@ fn run_with_read_storage_limit(
     let path = directory.join("read-storage-request.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     let limits = BTreeMap::from([(fsl_foundation::Setting::I2ReadStorageBytes, bound)]);
@@ -401,7 +401,7 @@ fn package_analyze_rejects_an_unknown_law_at_its_lock_row() {
     let request_path = directory.path().join("analyze.json");
     std::fs::write(
         &request_path,
-        serde_json::to_vec(&json!({"format": "native-analyze/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "documents": [], "package": {"directory": "handoff"},
             "items": []
         }}))
@@ -832,7 +832,7 @@ fn a_prepared_package_call_runs_through_its_executor() {
     let path = directory.path().join("request.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-run/1", "request": {"models": [],
+        serde_json::to_vec(&json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
             "package": {"file": "package.json"},
             "call": {"function": "half", "arguments": []}}}))
         .unwrap(),
@@ -1102,7 +1102,7 @@ fn a_package_call_refuses_a_record_argument_beyond_its_unit_bound() {
     let compile = directory.path().join("compile.json");
     std::fs::write(
         &compile,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "package-run-unit",
@@ -1224,7 +1224,7 @@ pub(super) fn compile_graph(directory: &Path) -> Value {
     )
     .unwrap();
     let models = json!([{"format": "native-model-unit/1", "source": source("graph.fsl")}]);
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "program": {"source": source("program.fsl")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
@@ -1386,7 +1386,7 @@ fn compile_retention(directory: &Path) {
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -1399,7 +1399,7 @@ fn small_call() -> Value {
         {"parameter": "n", "value": {"type": "integer", "value": "4"}}]})
 }
 
-/// FR-660-AC-10: a `native-run/1` call over `package` `{file}` reads an
+/// FR-660-AC-10: a `native-run/2` call over `package` `{file}` reads an
 /// extension-form package against the definition its `extensions` member
 /// supplies; an absent entry or an unreadable file refuses as before.
 #[test]
@@ -1549,7 +1549,7 @@ fn an_empty_trace_over_a_package_refuses_as_the_source_does() {
             "file": "model.semantic-ir.json", "authority": "agent-ix",
             "identity": "example/config-version", "document": "ConfigVersion",
             "formal_revision": 1}}]);
-        let request = json!({"format": "native-compile/1", "request": {
+        let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": models, "program": {"source": source("program.fsl")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
@@ -1836,7 +1836,7 @@ fn compile_config_version_with_model(
         "file": "spine-model.semantic-ir.json", "authority": "agent-ix",
         "identity": "example/config-version", "document": "ConfigVersion",
         "formal_revision": 1}}]);
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "program": {"source": source("program.fsl")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:package-run:program.fsl",
@@ -2129,7 +2129,7 @@ fn package_frame_distinguishes_absent_alias_metadata_and_invalid_handoffs() {
     }
 }
 
-/// FR-660-AC-10: a `native-run/1` export over `program` reads the package it
+/// FR-660-AC-10: a `native-run/2` export over `program` reads the package it
 /// emits against the definition the `extensions` member supplies.
 #[test]
 #[trace("FR-660-AC-10")]

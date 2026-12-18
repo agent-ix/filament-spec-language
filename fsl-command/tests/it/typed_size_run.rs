@@ -26,7 +26,7 @@ fn run_three(body: &str) -> Output {
         format!("{unit}function three using v(): Boolean pure {{ {body} }}\n"),
     )
     .unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},

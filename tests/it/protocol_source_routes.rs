@@ -34,7 +34,7 @@ fn compile_request(file: &Path) -> Value {
             )
         })
         .collect::<serde_json::Map<_, _>>();
-    json!({"format":"native-compile/1","request":{
+    json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{
         "program":{"source":source(file)},"clocks":clocks,
         "models":[{"format":"semantic-ir/2.0.0",
             "source":source(&saga().join("model/parts-saga.semantic-ir.json"))}]}})
@@ -389,7 +389,7 @@ fn source_projection_preserves_send_receive_direction_and_local_order() {
 fn analysis_request(file: &Path) -> Value {
     let mut request = compile_request(file);
     request["request"].as_object_mut().unwrap().remove("clocks");
-    request["format"] = json!("native-analyze/1");
+    request["format"] = json!("native-analyze/2");
     request["request"]["documents"] = json!([{"file":saga().join("data/saga-start.json")}]);
     // FR-620-AC-17/22: protocol function-target replay needs caller-selected
     // invocation and source-observation identities.
@@ -736,7 +736,7 @@ fn original_attempt_result_read_requires_the_operation_result_type() {
     let directory = tempfile::tempdir().unwrap();
     let control = corpus("original/attempt-result.native");
     let request = |file: &Path| {
-        json!({"format":"native-compile/1","request":{
+        json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":source(file)}}})
     };
     let accepted = command::compile(&fsl_command::command::CompileRequest::new(&write(

@@ -75,7 +75,7 @@ fn the_fixture_parses_to_an_admissible_source_and_a_success_document() {
     assert_eq!(
         document_value(&document),
         json!({
-            "format": "filament-outcome/1", "operation": "parse", "last_stage": "S2",
+            "format": "filament-outcome/2","accounting_policy":"filament.value.accounting/v2", "operation": "parse", "last_stage": "S2",
             "category": "success", "items": [], "diagnostics": [], "artifacts": [],
             "result": {
                 "kind": "parsed",
@@ -195,7 +195,7 @@ fn a_missing_or_unreadable_source_path_refuses_at_intake_with_exit_20() {
     let directory = tempfile::tempdir().unwrap();
     std::fs::create_dir(directory.path().join("a-directory.native")).unwrap();
     for file in ["missing.native", "a-directory.native"] {
-        let request = json!({"format":"native-compile/1","request":{"models":[],"program":{
+        let request = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":{
             "source":{"file":file,"authority":"agent-ix","identity":"test:intake",
             "document":"Intake","formal_revision":1}}}});
         std::fs::write(

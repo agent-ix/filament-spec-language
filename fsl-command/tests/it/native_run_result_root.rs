@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-535: the bounded `native-run-result/2` boundary, through crate-root names only.
+//! FR-535: the bounded `native-run-result/3` boundary, through crate-root names only.
 
 use fsl_replay::{
     read_native_run_result_bounded, write_clause_run_result, ClauseDisposition, NativeRunLimits,
@@ -32,7 +32,7 @@ fn report() -> ClauseRunReport {
 
 fn command_error() -> Value {
     json!({
-        "format": "native-run-result/2", "stage": "profile",
+        "format": "native-run-result/3", "accounting_policy":"filament.value.accounting/v2", "stage": "profile",
         "code": "unknown_edition", "cause": "unsupported-selection", "message": "unknown edition in program.native",
         "details": {"phase": "profile", "code": "unknown_edition", "path": "program.native"},
         "basis": "unavailable"
@@ -91,7 +91,7 @@ fn tc_1340_root_api_refuses_invalid_documents() {
     ));
 
     // NR-05: identifier changed or removed.
-    for format in ["native-run-result/1", "native-run-result/3"] {
+    for format in ["native-run-result/1", "native-run-result/2"] {
         let mut value = valid.clone();
         value["format"] = json!(format);
         assert!(

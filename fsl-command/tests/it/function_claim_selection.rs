@@ -27,7 +27,7 @@ fn source(file: &str, document: &str) -> Value {
 /// Runs a clause request selecting the function `name` over the healthy
 /// snapshot.
 fn select(directory: &Path, name: &str) -> Output {
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},

@@ -59,7 +59,7 @@ fn prepare_with(directory: &Path, diamond: bool, label: impl Fn(&str) -> Value) 
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -84,7 +84,7 @@ fn run_request(
     let path = directory.join("run.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     match fsl_command::command::run(&fsl_command::command::RunRequest {
@@ -348,7 +348,7 @@ fn analyze(directory: &Path, request: Value, replay_input_bytes: u64) -> (u8, Va
     let path = directory.join("analyze.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-analyze/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     let mut caller = fsl_command::command::CommandLimits::analyze();
@@ -503,7 +503,7 @@ fn transitive_library_claim_analysis_and_replay_equal_source_after_source_deleti
     let compile_path = directory.join("compile.json");
     std::fs::write(
         &compile_path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": compile})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
@@ -657,7 +657,7 @@ fn a_domain_document_selected_only_by_a_library_is_bound_to_that_library() {
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": compile})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -799,7 +799,7 @@ fn dependency_handoff_is_deterministic_under_provision_order_and_refuses_conflic
     let path = directory.path().join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -813,7 +813,7 @@ fn dependency_handoff_is_deterministic_under_provision_order_and_refuses_conflic
     request["handoff"]["directory"] = json!("conflicting");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     assert!(
@@ -835,7 +835,7 @@ fn dependency_handoff_is_deterministic_under_provision_order_and_refuses_conflic
     request["handoff"]["directory"] = json!("empty");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -951,7 +951,7 @@ fn closure_expansion_shares_the_sixty_four_selected_file_limit_with_runtime_inpu
     let path = directory.path().join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -1171,7 +1171,7 @@ fn nested_library_composites_keep_source_values_after_source_deletion() {
     }
     std::fs::write(
         directory.path().join("compile.json"),
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
@@ -1214,7 +1214,7 @@ fn extraneous_models_keep_the_run_request_pointer_and_analyze_mapping() {
     compile["libraries"] = json!([]);
     std::fs::write(
         directory.path().join("compile.json"),
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": compile})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(

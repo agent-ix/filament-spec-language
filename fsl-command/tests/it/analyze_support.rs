@@ -22,7 +22,7 @@ pub(super) fn compile_request_with_semantic_model(
         serde_json::to_vec(model).expect("semantic model serializes"),
     )
     .expect("semantic model writes");
-    let request = json!({"format":"native-compile/1", "request": {
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format":"semantic-ir/2.0.0", "source": {
             "file":"model.json", "authority":"agent-ix", "identity":"test:qsl-3570-model",
             "document":"SizeMatrixModel", "formal_revision":1
@@ -116,7 +116,7 @@ pub(super) fn analyze_request_with_model(
         serde_json::to_vec(&start).expect("snapshot serializes"),
     )
     .expect("snapshot writes");
-    let request = json!({"format":"native-analyze/1","request":{
+    let request = json!({"format":"native-analyze/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "program":{"source":{"file":"workflow.fsl","authority":"contracts",
             "identity":"qsl-3570","document":"SizeMatrix","formal_revision":1}},
         "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.json",

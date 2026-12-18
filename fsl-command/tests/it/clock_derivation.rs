@@ -50,7 +50,7 @@ fn model_subject_clauses_derive_their_clock_configuration() {
          temporal Stamped using w over (c: Config::ConfigVersion) clock \"model-steps\" \
          on origin { eventually[0,3] holds(c.versionNumber >= 0) }\n";
     write(directory.path(), "unit.native", unit.as_bytes());
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("model.json", "test:clocks-model")}],
         "program": {"source": source("unit.native", "test:clocks-unit")}}});
@@ -90,7 +90,7 @@ fn library_units_share_the_request_clocks() {
     write(directory.path(), "plant.native", library.as_bytes());
     write(directory.path(), "unit.native", program.as_bytes());
     let request = |clocks: Option<Value>| {
-        let mut request = json!({"format": "native-compile/1", "request": {
+        let mut request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": source("unit.native", "test:clocks-program")},
             "libraries": [{"identity": "test/plant",
@@ -158,7 +158,7 @@ fn the_program_package_records_its_library_clock_selections() {
     write(directory.path(), "plain.native", plain.as_bytes());
     write(directory.path(), "unit.native", program.as_bytes());
     let request = |file: &str, clocks: Option<Value>| {
-        let mut request = json!({"format": "native-compile/1", "request": {
+        let mut request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": source("unit.native", "test:clocks-program")},
             "libraries": [{"identity": "test/plant",
@@ -218,7 +218,7 @@ fn a_member_only_a_library_clause_reads_is_not_unused() {
     write(directory.path(), "plant.native", library.as_bytes());
     write(directory.path(), "unit.native", program.as_bytes());
     let clock = json!({"kind": "timestamped_event", "timestamp_unit": "ms"});
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": source("unit.native", "test:clocks-program")},
         "libraries": [{"identity": "test/plant",
@@ -268,7 +268,7 @@ fn compile_over_models(
     write(directory, "unit.native", unit.as_bytes());
     compile(
         directory,
-        &json!({"format": "native-compile/1", "request": {
+        &json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": entries,
             "program": {"source": source("unit.native", "test:clocks-unit")}}}),
     )
@@ -569,7 +569,7 @@ fn a_finite_domain_hyper_clause_emits_one_row_per_trace_on_its_domain_binder() {
     write(directory.path(), "unit.native", unit.as_bytes());
     let clock = json!({"kind": "event_position", "sequence_authority": "obs"});
     let request = |clocks: Option<Value>| {
-        let mut request = json!({"format": "native-compile/1", "request": {
+        let mut request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": source("unit.native", "test:clocks-finite")}}});
         if let Some(clocks) = clocks {
@@ -707,7 +707,7 @@ fn compile_with_handoff(directory: &Path, unit: &str) -> crate::command_harness:
     write(directory, "unit.native", unit.as_bytes());
     compile(
         directory,
-        &json!({"format": "native-compile/1", "request": {
+        &json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("model-0.json", "test:clocks-model-0")}],
             "program": {"source": source("unit.native", "test:clocks-unit")},
@@ -716,7 +716,7 @@ fn compile_with_handoff(directory: &Path, unit: &str) -> crate::command_harness:
     )
 }
 
-/// FR-517-AC-25 (TC-3128): a `native-compile/1` request carrying the
+/// FR-517-AC-25 (TC-3128): a `native-compile/2` request carrying the
 /// `handoff` member over a unit with a temporal clause and a hyper clause
 /// exits 0 and writes a directory that compiles back through its sidecar.
 #[trace("TC-3128", "FR-517-AC-25")]

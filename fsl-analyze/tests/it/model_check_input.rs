@@ -760,7 +760,7 @@ fn package_direct_dense_model_items_match_source_cli_results() {
     let (selected, _) = package_selection(&ws, &document["request"]);
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": selected})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
             .to_string()
             .as_bytes(),
     );

@@ -111,7 +111,7 @@ fn actual_native_preparation_cancellation_keeps_direct_and_nonzero_plan_categori
             let path = root.join("cancelled.json");
             std::fs::write(
                 &path,
-                serde_json::to_vec(&json!({"format":"native-run/1","request":member})).unwrap(),
+                serde_json::to_vec(&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":member})).unwrap(),
             )
             .unwrap();
             let request = RunRequest {

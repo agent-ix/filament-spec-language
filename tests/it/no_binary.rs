@@ -118,7 +118,7 @@ fn command_returns_typed_outcomes_without_stream_writes() {
     std::fs::copy(FIXTURE, directory.path().join("program.native")).unwrap();
     let source = json!({"file":"program.native","authority":"agent-ix","identity":"test:spine",
         "document":"Spine","formal_revision":1});
-    let compile = json!({"format":"native-compile/1","request":{
+    let compile = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":source}}});
     let compile_path = directory.path().join("compile.json");
     std::fs::write(&compile_path, serde_json::to_vec(&compile).unwrap()).unwrap();
@@ -127,7 +127,7 @@ fn command_returns_typed_outcomes_without_stream_writes() {
     assert!(!compiled.stdout.is_empty());
     assert!(compiled.stderr.is_empty());
 
-    let run = json!({"format":"native-run/1","request":{
+    let run = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":source},
         "call":{"function":"seven","arguments":[],"accounting":{"work_units":0}}}});
     let run_path = directory.path().join("run.json");

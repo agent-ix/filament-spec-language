@@ -32,7 +32,7 @@ fn request(directory: &Path, unit: &str) -> std::path::PathBuf {
     std::fs::write(directory.join("unit.native"), unit).unwrap();
     std::fs::write(directory.join("model.json"), MODEL).unwrap();
     let path = directory.join("compile.json");
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {
             "file": "model.json", "authority": "model issuer", "identity": "model:source",
             "document": "DomainModel", "formal_revision": 1}}],

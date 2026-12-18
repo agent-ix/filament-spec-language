@@ -32,7 +32,7 @@ fn package_run(ws: &Workspace, members: &Value) -> crate::analyze_cli_support::R
     analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),

@@ -59,7 +59,7 @@ fn export_request(
     } else {
         json!([])
     };
-    let request = json!({"format": "native-run/1", "request": {"models": models,
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
         "program": {"source": source("unit.native")}, "export": member}});
     let path = directory.path().join("request.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -77,7 +77,7 @@ fn export_checked(
     ))
     .expect("the valid export runs");
     let mut compile: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
-    compile["format"] = json!("native-compile/1");
+    compile["format"] = json!("native-compile/2");
     compile["request"].as_object_mut().unwrap().remove("export");
     compile["request"]["output"] = json!({"package": "package.json"});
     let path = directory.path().join("compile.json");
@@ -648,7 +648,7 @@ fn a_float_model_field_exports_its_exact_bits() {
          invariant NotPayload using v on Config::Gauge at current \
          { self.a != float64(bits: 0x7ff8000000000001) }\n";
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("float-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
@@ -692,7 +692,7 @@ fn a_float_model_field_exports_its_exact_bits() {
         "no rational stands for the float field: {target}"
     );
 
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("float-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
@@ -774,7 +774,7 @@ fn a_temporal_atom_under_a_float_negation_reads_the_quantified_key() {
              (F_get_Gauge o_g s.v_Gauge).fld_a)",
         ),
     ] {
-        let request = json!({"format": "native-run/1", "request": {
+        let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("float-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},

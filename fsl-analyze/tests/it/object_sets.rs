@@ -424,7 +424,7 @@ impl Case {
         self.snapshot("u0", &held)
     }
 
-    /// `native-analyze/1` over `unit` with this case's subject.
+    /// `native-analyze/2` over `unit` with this case's subject.
     fn analyze(&self, unit: &str, items: Vec<Json>) -> Run {
         self.analyze_from(Subject::Program, unit, items)
     }
@@ -458,7 +458,7 @@ impl Case {
                     serde_json::from_slice(&std::fs::read(&program).expect("the request"))
                         .expect("request JSON");
                 let (selected, _) = package_selection(&ws, &document["request"]);
-                let selected = json!({"format": "native-analyze/1", "request": selected});
+                let selected = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
                 analyze(&ws.write("analyze-package.json", selected.to_string().as_bytes()))
             }
         }

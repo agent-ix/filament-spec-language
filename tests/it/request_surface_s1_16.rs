@@ -2,7 +2,7 @@
 //! Request-surface stubs for model-based testing (FR-752), the planner
 //! (FR-755), TLA+ and Lean export
 //! (FR-756), the TL lowering (FR-757) and the layering CI gate (FR-345).
-//! Each feeds source and a `native-run/1` request through the command
+//! Each feeds source and a `native-run/2` request through the command
 //! adapter (`fsl_command::command::run`) and asserts on the output document.
 //! Separately staged extensions retain named ignores.
 
@@ -55,7 +55,7 @@ pub(crate) fn source(file: &str) -> Value {
 }
 
 /// Writes the spine files (model and snapshot), `unit` as `unit.native`
-/// and a `native-run/1` request whose `request` carries `member`, runs it
+/// and a `native-run/2` request whose `request` carries `member`, runs it
 /// through the command adapter, and returns its exit code and document.
 pub(crate) fn run(unit: &str, with_model: bool, member: (&str, Value)) -> (u8, Value) {
     run_with(unit, with_model, member, None)
@@ -115,7 +115,7 @@ fn run_with_model(
     }
     write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": request}),
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request}),
     )
 }
 
@@ -138,7 +138,7 @@ fn run_with_library(unit: &str, library: &str, member: (&str, Value)) -> (u8, Va
     request[member.0] = member.1;
     write_request(
         directory.path(),
-        &json!({"format":"native-run/1","request":request}),
+        &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":request}),
     )
 }
 
@@ -150,7 +150,7 @@ fn run_plan(unit: &str, mut synthesis: Value) -> (u8, Value) {
     synthesis["initial"] = json!("planning-initial.json");
     write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": source("planning-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")}, "synthesis": synthesis
         }}),
@@ -372,7 +372,7 @@ fn a_model_based_test_result_is_written_and_strictly_read() {
         "{member}: {source}"
     );
 
-    // A refused request is the `native-run-result/2` command error.
+    // A refused request is the `native-run-result/3` command error.
     let unit = format!(
         "{MODEL_HEADER}invariant Always using v on Config::ConfigVersion at current {{ true }}\n"
     );
@@ -629,7 +629,7 @@ fn compile_bytes(unit: &str) -> Result<Vec<u8>, Value> {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")}}});
     let path = directory.path().join("compile.json");
@@ -699,7 +699,7 @@ fn executing_a_plan_blocks_only_descendants_of_a_failed_step() {
     .unwrap();
     let (exit, value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},
@@ -746,7 +746,7 @@ fn an_unused_temporal_declaration_does_not_change_verification_steps() {
     );
     let unused = "record Sample { ok: Boolean; }\ntemporal Unused using ep over (s: Sample) clock \"events\" on origin { always[0, 1] holds(s.ok) }\n";
     let directory = bump_directory(&format!("{header}{PLAN}{unused}"), &["c1"], true);
-    let mut request = json!({"format": "native-run/1", "request": {
+    let mut request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
         "verification_plan": {"plan": "Release", "execute": true,
@@ -789,7 +789,7 @@ fn a_step_with_no_initial_or_universe_requires_a_bound_before_cases() {
     .unwrap();
     let (exit, value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},
@@ -939,7 +939,7 @@ fn the_verification_plan_member_selects_one_plan_or_refuses() {
     let directory = bump_directory(&one, &["c1"], true);
     let (_, single_plan_value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},
@@ -1093,7 +1093,7 @@ fn a_plan_synthesis_applies_the_callers_observation_setting() {
         let limits = std::collections::BTreeMap::from([(Setting::ObservationInputBytes, bytes)]);
         write_request_overridden(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
                 "models": [{"format": "semantic-ir/2.0.0", "source": source("planning-model.semantic-ir.json")}],
                 "program": {"source": source("unit.native")},
                 "synthesis": {"declaration": "Reach", "initial": "planning-initial.json"}
@@ -1724,7 +1724,7 @@ fn model_based_test_refuses_an_incomplete_initial_population() {
     let directory = bump_directory(&unit, &["a"], false);
     let (code, value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},
@@ -2149,7 +2149,7 @@ fn unit_both_routes_over_model(
     let compile = directory.path().join("compile.json");
     std::fs::write(
         &compile,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
@@ -2164,7 +2164,7 @@ fn unit_both_routes_over_model(
     edit(directory.path());
     let (code, value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {"models": models,
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
             "package": package, "tl_lowering": lower}}),
     );
     assert_eq!(code, 0, "{value}");
@@ -2195,7 +2195,7 @@ fn a_tl_lowering_over_a_package_returns_the_source_record() {
     let compile = directory.path().join("compile.json");
     std::fs::write(
         &compile,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": models, "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
@@ -2220,7 +2220,7 @@ fn a_tl_lowering_over_a_package_returns_the_source_record() {
         ] {
             let (code, from_package) = write_request(
                 directory.path(),
-                &json!({"format": "native-run/1", "request": {"models": models,
+                &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
                     "package": package, "tl_lowering": lowering}}),
             );
             assert_eq!(code, source_code, "{package} {lowering}: {from_package}");
@@ -2229,7 +2229,7 @@ fn a_tl_lowering_over_a_package_returns_the_source_record() {
     }
     let (code, value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {"models": models,
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
             "package": {"file": "package.json"}, "tl_lowering": {"clause": "Nothing"}}}),
     );
     assert_eq!(code, 20, "{value}");
@@ -2237,7 +2237,7 @@ fn a_tl_lowering_over_a_package_returns_the_source_record() {
     assert_eq!(value["cause"], "missing-name", "{value}");
     let (code, value) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {"models": models,
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
             "package": {"file": "package.json"},
             "tl_lowering": {"clause": "Low", "cross_evaluate": {"trace": {"finite": []}}}}}),
     );
@@ -2264,7 +2264,7 @@ fn a_tl_lowering_over_a_package_returns_the_source_record() {
     ] {
         let (code, value) = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": request}),
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request}),
         );
         assert_eq!(code, 20, "{value}");
         assert_eq!(value["code"], "invalid-request", "{value}");
@@ -2288,7 +2288,7 @@ fn compile_handoff_with_clocks(directory: &Path, unit: &str, clocks: Option<Valu
     let models =
         json!([{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}]);
     let compile = directory.join("compile.json");
-    let mut request = json!({"format": "native-compile/1", "request": {
+    let mut request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "program": {"source": source("unit.native")},
         "output": {"package": "package.json"},
         "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
@@ -2341,7 +2341,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
 
             let (code, from_package) = write_request(
                 directory.path(),
-                &json!({"format": "native-run/1", "request": {"models": models,
+                &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
                     "package": {"directory": "handoff"}, "tl_lowering": lower}}),
             );
             assert_eq!(code, source_code, "{clause} {trace}: {from_package}");
@@ -2355,7 +2355,7 @@ fn a_lasso_cross_evaluation_over_a_handoff_directory_returns_the_source_record()
     ] {
         let (code, value) = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {"models": models,
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
                 "package": package, "tl_lowering": lower}}),
         );
         assert_eq!(code, 20, "{package}: {value}");
@@ -2400,7 +2400,7 @@ fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
         }
         let (code, from_package) = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {"models": models,
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
                 "package": {"directory": "handoff"}, "clause": clause}}),
         );
         assert_eq!(code, source_code, "{name} {trace}: {from_package}");
@@ -2412,7 +2412,7 @@ fn a_clause_run_over_a_handoff_directory_returns_the_source_result() {
     ] {
         let (code, value) = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {"models": models,
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
                 "package": package,
                 "clause": {"selection": {"temporal": {"name": "Settles",
                     "trace": cases[0].1}}, "observations": {}}}}),
@@ -2443,7 +2443,7 @@ fn a_refused_condition_in_a_clause_run_has_the_same_code_and_cause_on_both_route
     caller["file"] = json!("caller.native");
     let expected = write_request(
         directory.path(),
-        &json!({"format":"native-run/1","request":{
+        &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":models,"program":{"source":caller},"clause":clause}}),
     );
     assert_eq!(expected.0, 22, "{}", expected.1);
@@ -2464,7 +2464,7 @@ fn a_refused_condition_in_a_clause_run_has_the_same_code_and_cause_on_both_route
     );
     let actual = write_request(
         directory.path(),
-        &json!({"format":"native-run/1","request":{
+        &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":models,"package":{"directory":"handoff"},"sources":[caller],"clause":clause}}),
     );
     let mut package_expected = expected;
@@ -2490,7 +2490,7 @@ fn an_initial_cross_evaluation_over_a_handoff_directory_returns_the_source_recor
             "cross_evaluate": {"initial": "s.json", "max_steps": max_steps}});
         let (source_code, from_source) = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
                 "models": [{"format": "semantic-ir/2.0.0",
                     "source": source("spine-model.semantic-ir.json")}],
                 "program": {"source": source("unit.native")}, "tl_lowering": lower}}),
@@ -2504,7 +2504,7 @@ fn an_initial_cross_evaluation_over_a_handoff_directory_returns_the_source_recor
         let models = compile_handoff(directory.path(), &unit);
         let (code, from_package) = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {"models": models,
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
                 "package": {"directory": "handoff"}, "tl_lowering": lower}}),
         );
         assert_eq!(code, source_code, "{keys:?} {max_steps}: {from_package}");
@@ -2515,7 +2515,7 @@ fn an_initial_cross_evaluation_over_a_handoff_directory_returns_the_source_recor
         ] {
             let (code, value) = write_request(
                 directory.path(),
-                &json!({"format": "native-run/1", "request": {"models": models,
+                &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
                     "package": package, "tl_lowering": lower}}),
             );
             assert_eq!(code, 20, "{package}: {value}");
@@ -2565,7 +2565,7 @@ fn a_refused_sample_in_a_cross_evaluation_returns_the_source_clause_report() {
     assert!(from_source.get("tl_lowering").is_none(), "{from_source}");
     let (code, from_package) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {"models": models,
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
             "package": {"directory": "handoff"}, "tl_lowering": lower}}),
     );
     assert_eq!(code, source_code, "{from_package}\n{from_source}");
@@ -2586,7 +2586,7 @@ fn an_incomplete_snapshot_refuses_before_a_missing_clause_on_both_routes() {
         "cross_evaluate": {"initial": "s.json", "max_steps": 1}});
     let (source_code, from_source) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")}, "tl_lowering": lower}}),
@@ -2598,7 +2598,7 @@ fn an_incomplete_snapshot_refuses_before_a_missing_clause_on_both_routes() {
     let models = compile_handoff(directory.path(), &unit);
     let (code, from_package) = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {"models": models,
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": models,
             "package": {"directory": "handoff"}, "tl_lowering": lower}}),
     );
     assert_eq!(code, source_code, "{from_package}\n{from_source}");
@@ -2675,7 +2675,7 @@ fn a_reading_clause_with_a_capture_lowers_alike_on_both_routes() {
     let compile = directory.path().join("compile.json");
     std::fs::write(
         &compile,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "test:s1-16:unit.native",
@@ -2692,7 +2692,7 @@ fn a_reading_clause_with_a_capture_lowers_alike_on_both_routes() {
         let (source_code, from_source) = run(READING_UNIT, false, ("tl_lowering", lower.clone()));
         let (code, from_package) = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {"models": [],
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
                 "package": {"directory": "handoff"}, "tl_lowering": lower}}),
         );
         assert_eq!(source_code, 0, "{clause}: {from_source}");
@@ -2765,7 +2765,7 @@ fn the_checker_names_its_ieee_operand_binders_with_a_hash() {
         let compile = directory.path().join("compile.json");
         std::fs::write(
             &compile,
-            serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+            serde_json::to_vec(&json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
                 "models": [], "program": {"source": source("unit.native")},
                 "output": {"package": "package.json"}}}))
             .unwrap(),
@@ -2835,7 +2835,7 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
     );
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
 
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
@@ -2921,7 +2921,8 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
         &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
-    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["format"], "filament-outcome/2", "{outcome}");
+    assert_eq!(outcome["accounting_policy"], "filament.value.accounting/v2", "{outcome}");
     assert_eq!(outcome["operation"], "execute", "{outcome}");
     assert_eq!(
         outcome["diagnostics"][0]["code"], "stage_limit_exceeded",
@@ -2958,7 +2959,8 @@ fn a_prepared_tl_lowering_uses_the_public_executor_and_keeps_limits() {
         &fsl_command::outcome_format::outcome_document_bytes(&error.outcome_document()).unwrap(),
     )
     .unwrap();
-    assert_eq!(outcome["format"], "filament-outcome/1", "{outcome}");
+    assert_eq!(outcome["format"], "filament-outcome/2", "{outcome}");
+    assert_eq!(outcome["accounting_policy"], "filament.value.accounting/v2", "{outcome}");
     assert_eq!(outcome["operation"], "execute", "{outcome}");
     assert_eq!(outcome["last_stage"], "S4", "{outcome}");
     assert_eq!(
@@ -3251,7 +3253,7 @@ fn cross_from(unit: &str, keys: &[&str], complete: bool, max_steps: u64) -> (u8,
     let directory = bump_directory(unit, keys, complete);
     write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},
@@ -3295,7 +3297,7 @@ fn a_work_budget_stop_during_enumeration_exits_incomplete() {
     // so a budget can run out inside the evaluator there.
     let unit = bump_low().replace("on origin", "on each (d: Config::ConfigVersion)");
     let directory = bump_directory(&unit, &["a", "b"], true);
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
@@ -3802,7 +3804,7 @@ fn a_model_alias_type_argument_carries_the_model_key_and_a_model_scalar_none() {
     let compile = directory.path().join("compile.json");
     std::fs::write(
         &compile,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [{"format": "semantic-ir/2.0.0",
                 "source": source("spine-model.semantic-ir.json")}],
             "program": {"source": source("unit.native")},
@@ -3936,7 +3938,7 @@ fn package_clause_selection_outcomes(
             "observations": {"s0": "s.json", "s1": "second.json", "s2": "third.json"}});
             let result = execute(
                 directory.path(),
-                &json!({"format": "native-run/1", "request": {
+                &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": models, "program": {"source": source("unit.native")}, "clause": clause}}),
             );
             assert_eq!(result.0, *expected, "source {trace}: {}", result.1);
@@ -3975,7 +3977,7 @@ fn package_clause_selection_outcomes(
     for (clause, expected) in clauses {
         let actual = execute(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": models, "package": {"directory": "handoff"}, "clause": clause}}),
         );
         if refused_violation {
@@ -4266,10 +4268,10 @@ fn a_model_counterexample_keeps_a_non_conforming_admitted_binding() {
     };
     let models =
         json!([{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}]);
-    execute(json!({"format": "native-run/1", "request": {
+    execute(json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "program": {"source": source("unit.native")}, "clause": clause}}));
     let models = compile_handoff(directory.path(), &unit);
-    execute(json!({"format": "native-run/1", "request": {
+    execute(json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "package": {"directory": "handoff"}, "clause": clause}}));
 }
 
@@ -4309,7 +4311,7 @@ fn package_remainder_tl_atoms_keep_canonical_text_and_first_occurrence_ids() {
     let models = compile_handoff(directory.path(), &unit);
     let actual = write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "package": {"directory": "handoff"}, "tl_lowering": member }}),
     );
     assert_eq!(actual, expected);
@@ -4364,7 +4366,7 @@ fn package_remainder_caller_source_carrier_refuses_before_file_io() {
     for (sources, pointer) in cases {
         let (code, value) = write_request(
             directory.path(),
-            &json!({"format":"native-run/1", "request":{
+            &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
             "models":[], "package":{"file":"unavailable-package.json"},
             "sources":sources, "tl_lowering":{"clause":"Low"}}}),
         );
@@ -4379,7 +4381,7 @@ fn package_remainder_caller_source_carrier_refuses_before_file_io() {
     for sources in [json!([]), json!([valid])] {
         let (code, value) = write_request(
             directory.path(),
-            &json!({"format":"native-run/1", "request":{
+            &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
             "models":[], "program":{"source":source("unavailable-program.native")},
             "sources":sources, "call":{"function":"f","arguments":[]}}}),
         );
@@ -4398,7 +4400,7 @@ fn package_remainder_caller_source_carrier_refuses_before_file_io() {
         selected[field] = supplied;
         let (code, value) = write_request(
             directory.path(),
-            &json!({"format":"native-run/1", "request":{
+            &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
             "models":[], "package":{"file":"unavailable-package.json"},
             "sources":[selected], "tl_lowering":{"clause":"Low"}}}),
         );
@@ -4456,7 +4458,7 @@ fn package_remainder_caller_source_carrier_refuses_before_file_io() {
         ));
     }
     for (members, pointer) in raw_cases {
-        let raw = format!("{{\"format\":\"native-run/1\",\"request\":{{\"models\":[],\"package\":{{\"file\":\"unavailable-package.json\"}},{members},\"tl_lowering\":{{\"clause\":\"Low\"}}}}}}");
+        let raw = format!("{{\"format\":\"native-run/2\",\"request\":{{\"models\":[],\"package\":{{\"file\":\"unavailable-package.json\"}},{members},\"tl_lowering\":{{\"clause\":\"Low\"}}}}}}");
         let path = directory.path().join("raw.json");
         std::fs::write(&path, raw).unwrap();
         let refusal = fsl_command::command::run(&fsl_command::command::RunRequest::new(
@@ -4479,7 +4481,7 @@ fn package_remainder_caller_source_carrier_refuses_before_file_io() {
         "\"sources\":[],\"sources\":null".to_owned(),
         format!("\"sources\":[{invalid_revision}],\"sources\":42"),
     ] {
-        let raw = format!("{{\"format\":\"native-run/1\",\"request\":{{\"models\":[],\"package\":{{\"file\":\"unavailable-package.json\"}},{members},\"call\":{{\"function\":\"unused\",\"arguments\":[]}}}}}}");
+        let raw = format!("{{\"format\":\"native-run/2\",\"request\":{{\"models\":[],\"package\":{{\"file\":\"unavailable-package.json\"}},{members},\"call\":{{\"function\":\"unused\",\"arguments\":[]}}}}}}");
         let path = directory.path().join("priority.json");
         std::fs::write(&path, raw).unwrap();
         let refused = fsl_command::command::run(&fsl_command::command::RunRequest::new(
@@ -4507,7 +4509,7 @@ fn package_remainder_caller_sources_admit_and_leave_tl_atoms_canonical() {
     let unit = low(EVENT_POSITION, "always[0,3] holds( c.versionNumber <= 2 )");
     let models = compile_handoff(directory.path(), &unit);
     std::fs::write(directory.path().join("caller.native"), &unit).unwrap();
-    let request = json!({"format":"native-run/1", "request":{
+    let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
         "models":models,"package":{"directory":"handoff"},"tl_lowering":{"clause":"Low"}}});
     let expected = write_request(directory.path(), &request);
     assert_eq!(expected.0, 0, "{:?}", expected);
@@ -4541,7 +4543,7 @@ fn package_remainder_caller_sources_admit_and_leave_tl_atoms_canonical() {
         }
         let from_source = write_request(
             directory.path(),
-            &json!({"format":"native-run/1", "request":{
+            &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
             "models":[],"program":{"source":selected},"call":{"function":"f","arguments":[]}}}),
         );
         let mut supplied = request.clone();
@@ -4568,7 +4570,7 @@ fn package_remainder_caller_sources_share_intake_limits_at_the_boundary() {
         selected["identity"] = json!(format!("test:render:{index}"));
         sources.push(selected);
     }
-    let mut request = json!({"format":"native-run/1", "request":{
+    let mut request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request":{
         "models":models,"package":{"file":"package.json","equality":"handoff/equality.json"},
         "sources":sources,"tl_lowering":{"clause":"Low"}}});
     let path = directory.path().join("bounded.json");
@@ -4674,7 +4676,7 @@ fn package_clause_selections_timed_samples_match_source() {
     ];
     let clauses: Vec<_> = traces.into_iter().map(|trace| {
         let clause = json!({"selection": {"temporal": {"name": "Low", "trace": trace}}, "observations": {}});
-        let result = write_request(directory.path(), &json!({"format": "native-run/1", "request": {
+        let result = write_request(directory.path(), &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": {"source": source("unit.native")}, "clocks": clocks, "clause": clause}}));
         assert_eq!(result.0, 0, "{}", result.1);
         (clause, result)
@@ -4683,7 +4685,7 @@ fn package_clause_selections_timed_samples_match_source() {
     for (clause, expected) in clauses {
         let actual = write_request(
             directory.path(),
-            &json!({"format": "native-run/1", "request": {
+            &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "package": {"directory": "handoff"}, "clause": clause}}),
         );
         assert_eq!(actual, expected);
@@ -4753,7 +4755,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             let clause = json!({"selection":{"temporal":{"name":"StampedPulse","trace":trace}},"observations":{}});
             let expected = write_request(
                 directory.path(),
-                &json!({"format":"native-run/1", "request": {
+                &json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
                     "models": [], "program": {"source": source("unit.native")}, "clocks": clocks, "clause": clause
                 }}),
             );
@@ -4813,7 +4815,7 @@ fn package_remainder_window_shared_atoms_match_source_and_require_caller_bytes()
             caller["file"] = json!("caller.native");
             caller["document"] = json!("DifferentDocument");
             caller["formal_revision"] = json!(9);
-            let request = json!({"format":"native-run/1", "request": {"models":[],
+            let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models":[],
             "package":{"directory":"handoff"}, "sources":[caller], "clause":clause}});
             package_window_adapter_controls(&package, directory.path(), &unit, body, labels);
             let actual = write_request(directory.path(), &request);
@@ -5378,7 +5380,7 @@ fn assert_package_refusal_sources(member: &str) {
     caller["file"] = json!("caller.native");
     caller["document"] = json!("CallerDocument");
     caller["formal_revision"] = json!(19);
-    let mut source_request = json!({"format":"native-run/1","request":{
+    let mut source_request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":models,"program":{"source":caller},"clocks":clocks
     }});
     source_request["request"][member] = selection.clone();
@@ -5428,7 +5430,7 @@ fn assert_package_refusal_sources(member: &str) {
             json!({"kind":"expression"});
     }
     let expected_package_outcome = outcome(&expected_package_report);
-    let mut request = json!({"format":"native-run/1","request":{
+    let mut request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":models,"package":{"directory":"handoff"},"sources":[caller]
     }});
     request["request"][member] = selection;
@@ -5577,7 +5579,7 @@ fn run_two_field_with(ready_body: &str, member: &str, value: Value) -> (u8, Valu
     request[member] = value;
     write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": request}),
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request}),
     )
 }
 
@@ -5698,7 +5700,7 @@ fn run_member(
         body[name] = value.clone();
     }
     let path = directory.path().join("request.json");
-    let body = json!({"format": "native-run/1", "request": body});
+    let body = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": body});
     std::fs::write(&path, serde_json::to_vec(&body).unwrap()).unwrap();
     match fsl_command::command::run(&fsl_command::command::RunRequest {
         overrides: *overrides,
@@ -5848,12 +5850,12 @@ fn source_and_package(
     let directory = bump_directory(unit, &["a"], true);
     let models =
         json!([{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}]);
-    let mut request = json!({"format": "native-run/1", "request": {
+    let mut request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "program": {"source": source("unit.native")}}});
     request["request"][member.0] = member.1.clone();
     let from_source = write_request_overridden(directory.path(), &request, overrides);
     let models = compile_handoff(directory.path(), unit);
-    let mut request = json!({"format": "native-run/1", "request": {
+    let mut request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models, "package": {"directory": "handoff"}}});
     request["request"][member.0] = member.1;
     let from_package = write_request_overridden(directory.path(), &request, overrides);
@@ -5931,7 +5933,7 @@ fn a_clause_run_over_a_model_stops_at_the_callers_emit_limit() {
     let clause = low_over_a_snapshot(directory.path());
     let one_byte = std::collections::BTreeMap::from([(Setting::EmitOutputBytes, 1)]);
     let path = directory.path().join("request.json");
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")}, "clause": clause}});
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -6052,7 +6054,7 @@ fn a_package_call_reads_the_package_under_the_callers_reader_limit() {
     let models = compile_handoff(directory.path(), &unit);
     // The unit selects no model, so the request names none of the handoff's.
     assert!(models.is_array(), "{models}");
-    let request = json!({"format": "native-run/1", "request": {"models": [],
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
         "package": {"directory": "handoff"}, "call": {"function": "one", "arguments": []}}});
     let (code, value) = write_request_overridden(directory.path(), &request, &Default::default());
     assert_eq!(code, 0, "{value}");
@@ -6103,7 +6105,7 @@ fn a_package_call_reads_the_package_under_the_callers_reader_limit() {
 fn an_items_call_selection_compiles_under_the_callers_stage_limit() {
     let unit = format!("{VALUE_HEADER}function f using v(): Integer pure {{ 1 + 1 + 1 }}\n");
     let directory = bump_directory(&unit, &["a"], true);
-    let request = json!({"format": "native-run/1", "request": {"models": [],
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
         "program": {"source": source("unit.native")},
         "items": {"selections": [{"call": {"function": "f", "arguments": []}}]}}});
     let (code, value) = write_request_overridden(directory.path(), &request, &Default::default());

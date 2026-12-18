@@ -558,7 +558,7 @@ fn stack_safe_prove_provider_deep() {
             .expect("proof document bytes"),
         )
         .expect("JSON");
-        assert_eq!(document["format"], json!("filament-outcome/1"));
+        assert_eq!(document["format"], json!("filament-outcome/2"));
         assert_eq!(document["operation"], json!("analyze"));
         assert_eq!(document["category"], json!("success"), "{document}");
         assert_eq!(document["last_stage"], json!("S6c"));

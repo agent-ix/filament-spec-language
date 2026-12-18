@@ -25,12 +25,12 @@ const SOURCE: &str = "language \"ix:native\" edition \"1-draft\";\n\
     }\n";
 
 /// A directory holding the program, a record stream that only ends, and a
-/// batch `native-monitor/1` request over them with `members` added.
+/// batch `native-monitor/2` request over them with `members` added.
 fn monitor_request(members: Value) -> (tempfile::TempDir, PathBuf) {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("load.fsl"), SOURCE).unwrap();
     std::fs::write(directory.path().join("records.jsonl"), "{\"end\":true}\n").unwrap();
-    let mut request = json!({"format": "native-monitor/1", "request": {
+    let mut request = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": {"file": "load.fsl", "authority": "monitor-contracts",
             "identity": "load", "document": "LoadMonitor", "formal_revision": 1}},
         "clauses": [{"name": "StaysLow"}], "trace": {"kind": "finite"},

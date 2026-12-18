@@ -20,7 +20,7 @@ fn schema(text: &str) -> jsonschema::JSONSchema {
 #[trace("TC-3110", "FR-286-AC-25", "FR-286-AC-26")]
 #[test]
 fn outcome_golden_validates_and_rejects_mutations() {
-    let validate = schema(fsl_replay::outcome::OUTCOME_SCHEMA_1);
+    let validate = schema(fsl_replay::outcome::OUTCOME_SCHEMA_2);
     let success = OutcomeDocument::new(Operation::Check, None, Category::Success);
     let bytes = outcome_document_bytes(&success).expect("canonical outcome bytes");
     assert_eq!(

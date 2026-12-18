@@ -64,7 +64,7 @@ fn run(weight: &str, comparison: &str) -> (u8, Value) {
     std::fs::write(dir.join("model.fsl"), model(weight)).unwrap();
     std::fs::write(dir.join("program.fsl"), program(comparison)).unwrap();
     std::fs::write(dir.join("data/current.json"), SNAPSHOT).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
         "program": {"source": source("program.fsl")},
         "clause": {

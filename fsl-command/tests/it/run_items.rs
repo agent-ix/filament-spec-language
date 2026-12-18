@@ -111,7 +111,7 @@ fn canonical_child() -> Value {
     crate::support::canonical_reference::config_version("child")
 }
 
-/// A native-run/1 request over the spine files carrying `body` as its
+/// A native-run/2 request over the spine files carrying `body` as its
 /// selection member (`call`, `clause` or `items`).
 fn request(directory: &Path, member: &str, body: Value) -> Output {
     request_with_supplied(directory, member, body, None)
@@ -132,7 +132,7 @@ fn request_with_supplied(
     if let Some(supplied) = supplied {
         inner["limits"] = json!({"supplied": supplied});
     }
-    let request = json!({"format": "native-run/1", "request": inner});
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": inner});
     std::fs::write(
         directory.join("request.json"),
         serde_json::to_vec(&request).unwrap(),
@@ -225,7 +225,7 @@ fn function_argument_population_selector_expands_one_item_per_object() {
     assert_eq!(document["items"][0]["object"]["key"], "root");
     assert_eq!(document["items"][1]["object"]["key"], "child");
     for item in document["items"].as_array().unwrap() {
-        assert_eq!(item["result"]["format"], "native-run-result/2", "{item}");
+        assert_eq!(item["result"]["format"], "native-run-result/3", "{item}");
         assert_eq!(
             item["result"]["disposition"]["category"], "success",
             "{item}"
@@ -256,7 +256,7 @@ fn scalar_function_selection_reports_one_successful_item() {
     assert_eq!(document["items"].as_array().unwrap().len(), 1, "{document}");
     assert_eq!(
         document["items"][0]["result"]["format"],
-        "native-run-result/2"
+        "native-run-result/3"
     );
     assert_eq!(
         document["items"][0]["result"]["disposition"]["category"],
@@ -284,7 +284,7 @@ fn frame_selection_reports_one_successful_item() {
     assert_eq!(document["items"].as_array().unwrap().len(), 1, "{document}");
     assert_eq!(
         document["items"][0]["result"]["format"],
-        "native-run-result/2"
+        "native-run-result/3"
     );
     assert_eq!(
         document["items"][0]["result"]["disposition"]["category"],
@@ -523,7 +523,7 @@ fn items_check_refusal_message_carries_no_debug_structure() {
         text.push_str(&format!("{prefix}{body} }}\n"));
     }
     std::fs::write(unit, text).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format":"semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},
@@ -705,7 +705,7 @@ fn value_invariants_selection_is_an_items_selection() {
     for item in document["items"].as_array().unwrap() {
         assert!(item.get("invariant").is_some(), "{item}");
         assert!(item.get("path").is_some(), "{item}");
-        assert_eq!(item["result"]["format"], "native-run-result/2", "{item}");
+        assert_eq!(item["result"]["format"], "native-run-result/3", "{item}");
         let key = item["path"]["root"]["subject"]["object_identity"]
             .as_str()
             .unwrap_or_else(|| panic!("missing path object: {item}"));
@@ -722,7 +722,7 @@ fn value_invariants_selection_is_an_items_selection() {
         assert!(item["result"].get("usage").is_some());
         assert!(item["result"].get("axes").is_some());
         fsl_replay::spine::read_native_run_result(&serde_json::to_vec(&item["result"]).unwrap())
-            .unwrap_or_else(|error| panic!("invalid native-run-result/2 item {item}: {error}"));
+            .unwrap_or_else(|error| panic!("invalid native-run-result/3 item {item}: {error}"));
     }
 }
 
@@ -1151,7 +1151,7 @@ fn shop_request(directory: &Path, member: &str, body: Value) -> Output {
     inner[member] = body;
     std::fs::write(
         directory.join("request.json"),
-        serde_json::to_vec(&json!({"format": "native-run/1", "request": inner})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": inner})).unwrap(),
     )
     .unwrap();
     run_file(&directory.join("request.json"))
@@ -1592,7 +1592,7 @@ fn context_selection_matches_in_process_for_pre_and_post() {
                 String::from_utf8_lossy(&output.stderr)
             )
         });
-        assert_eq!(document["format"], "native-run-result/2", "{document}");
+        assert_eq!(document["format"], "native-run-result/3", "{document}");
         assert_eq!(document["disposition"]["stage"], "admit", "{document}");
         assert!(
             document.to_string().contains("wrong-observation"),
@@ -1619,7 +1619,7 @@ fn state_machine_context_runs_pre_post_and_checks_post_frame() {
         );
         assert_eq!(output.status.code(), Some(0), "{side}: {output:?}");
         let document: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(document["format"], "native-run-result/2", "{document}");
+        assert_eq!(document["format"], "native-run-result/3", "{document}");
         assert_eq!(
             document["disposition"]["category"], "success",
             "{side}: {document}"
@@ -1707,7 +1707,7 @@ fn mixed_call_and_value_invariants_share_one_items_request() {
     assert_eq!(document["items"][2]["selection"], 1);
     let mut categories = Vec::new();
     for item in document["items"].as_array().unwrap().iter().skip(1) {
-        assert_eq!(item["result"]["format"], "native-run-result/2", "{item}");
+        assert_eq!(item["result"]["format"], "native-run-result/3", "{item}");
         categories.push(item["result"]["disposition"]["category"].as_str().unwrap());
     }
     assert_eq!(categories, ["success", "violation"]);

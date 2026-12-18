@@ -66,7 +66,7 @@ fn write_model_request(directory: &Path, bound: Option<u64>) -> PathBuf {
     if let Some(bound) = bound {
         trace["max_candidates"] = json!(bound);
     }
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("spine-model.semantic-ir.json")}],
         "program": {"source": source("unit.native")},
         "clause": {"selection": {"temporal": {"name": "Never", "trace": {"model": trace},
@@ -90,7 +90,7 @@ fn samples(levels: &[i64]) -> Vec<Value> {
 }
 
 fn run_request(temporal: Value) -> Value {
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:record-sample", "document": "RecordSample", "formal_revision": 1}},

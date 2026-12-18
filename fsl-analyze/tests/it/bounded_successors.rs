@@ -53,7 +53,7 @@ fn run(name: &str, bounds: &str, limits: Option<Value>) -> Run {
     if let Some(limits) = limits {
         item["temporal"] = json!({"limits": limits});
     }
-    let request = json!({"format": "native-analyze/1", "request": {
+    let request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "program": {"source": {"file": "rover.fsl", "authority": "example",
             "identity": "example:rover/mode-machine", "document": "modemachine",
             "formal_revision": 1}},

@@ -153,7 +153,7 @@ fn model_gate_refusal_names_the_construct_with_its_article() {
 fn export_unknown_member(members: Value, selection: command::ExportSelection) -> (String, u8) {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("request.json");
-    let mut request = serde_json::json!({"format": "native-run/1", "request": members});
+    let mut request = serde_json::json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": members});
     request["request"]["zzz"] = Value::from(1);
     std::fs::write(&path, request.to_string()).unwrap();
     let error = match command::run(&command::RunRequest {
@@ -236,7 +236,7 @@ fn function_body_population_refusal_names_the_population() {
     );
 }
 
-/// A `native-prove/1` request the prove reader refuses names the prove
+/// A `native-prove/2` request the prove reader refuses names the prove
 /// request, not the analyze request whose reader it shares.
 #[test]
 #[trace("FSpec-FR-833-AC-3", "FSpec-FR-833-AC-4")]
@@ -256,7 +256,7 @@ fn prove_refusal_names_prove() {
         std::fs::write(
             &path,
             serde_json::to_vec(
-                &serde_json::json!({"format": "native-prove/1", "request": request}),
+                &serde_json::json!({"format": "native-prove/2", "accounting_policy":"filament.value.accounting/v2", "request": request}),
             )
             .unwrap(),
         )
@@ -880,7 +880,7 @@ mod diagnostic_messages_have_no_debug_text {
         let path = directory.path().join("compile.json");
         std::fs::write(
             &path,
-            json!({"format": "native-compile/1", "request": {
+            json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
                 "models": [], "program": {"source": {"file": "program.native",
                     "authority": "agent-ix", "identity": "test:qsl-4593", "document": "Spine",
                     "formal_revision": 1}}}})

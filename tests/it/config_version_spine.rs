@@ -216,7 +216,7 @@ fn current_clause_request() -> Value {
             "document": document, "formal_revision": 1
         })
     };
-    let request = json!({"format":"native-run/1", "request": {
+    let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format":"semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},
@@ -370,7 +370,7 @@ fn clause_run_command_uses_explicit_current_self_and_anchor() {
         assert_eq!(output.status.code(), Some(exit), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(value["format"], "native-run-result/2");
+        assert_eq!(value["format"], "native-run-result/3");
         assert_eq!(value["disposition"]["truth"], truth);
         assert_eq!(value["basis"], basis);
         assert_eq!(
@@ -501,7 +501,7 @@ fn walkthrough_requests_reproduce_the_documented_exit_codes() {
         std::fs::write(
             &compile_path,
             serde_json::to_vec(&json!({
-                "format": "native-compile/1",
+                "format": "native-compile/2","accounting_policy":"filament.value.accounting/v2",
                 "request": {
                     "models": request["request"]["models"],
                     "program": request["request"]["program"]
@@ -729,7 +729,7 @@ fn clause_run_observation_limit_reports_its_own_bound() {
     assert_eq!(output.status.code(), Some(22), "{output:?}");
     assert!(output.stderr.is_empty(), "{output:?}");
     let result: Value = serde_json::from_slice(&output.stdout).expect("the incomplete result");
-    assert_eq!(result["format"], "native-run-result/2", "{result}");
+    assert_eq!(result["format"], "native-run-result/3", "{result}");
     assert_eq!(result["disposition"]["stage"], "admit", "{result}");
     assert_eq!(result["disposition"]["category"], "incomplete", "{result}");
     assert!(result["disposition"].get("truth").is_none(), "{result}");
@@ -1312,7 +1312,7 @@ fn clause_run_command_reports_select_admit_and_incomplete_classes() {
         assert_eq!(output.status.code(), Some(exit), "{output:?}");
         assert!(output.stderr.is_empty(), "{output:?}");
         let value: Value = serde_json::from_slice(&output.stdout).unwrap();
-        assert_eq!(value["format"], "native-run-result/2");
+        assert_eq!(value["format"], "native-run-result/3");
         assert_eq!(value["disposition"]["stage"], stage);
         assert_eq!(
             value["disposition"]["refusal"]
@@ -1537,7 +1537,7 @@ fn tc_469_every_case_survives_result_two_round_trip() {
 }
 
 /// The boundary refusal keeps its authored object and field when the clause
-/// report crosses the native-run-result/2 writer and strict reader.
+/// report crosses the native-run-result/3 writer and strict reader.
 #[trace("TC-469", "FR-108-AC-3", "FR-267-AC-9", "FR-032-AC-4")]
 #[test]
 fn tc_469_boundary_locus_survives_result_two_round_trip() {

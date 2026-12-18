@@ -271,7 +271,7 @@ fn compile_handoff(directory: &Path, unit_identity: &str) -> PathBuf {
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     command::compile(&command::CompileRequest::new(&path)).expect("AC-1's request exits 0");

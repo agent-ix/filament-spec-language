@@ -113,11 +113,11 @@ fn front_end_package_is_independent_of_provider_registry() {
     );
 }
 
-/// Write `program` as `program.native` and a native-run/1 request selecting
+/// Write `program` as `program.native` and a native-run/2 request selecting
 /// it with `call`, no models and no libraries.
 fn spine_run_request(directory: &Path, program: &[u8], call: Value) {
     std::fs::write(directory.join("program.native"), program).unwrap();
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":program_source()},
         "call":call,
@@ -285,7 +285,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
     assert_eq!(output.status.code(), Some(20), "{output:?}");
     assert!(output.stdout.is_empty(), "{output:?}");
     let error: Value = serde_json::from_slice(&output.stderr).unwrap();
-    assert_eq!(error["format"], "native-run-result/2");
+    assert_eq!(error["format"], "native-run-result/3");
     assert_eq!(error["stage"], "profile");
     assert_eq!(error["code"], "unknown_edition");
     assert_eq!(error["cause"], "unsupported-selection");
@@ -355,7 +355,7 @@ fn unknown_edition_uses_native_run_result_two_command_error() {
 #[trace("TC-742", "FR-267-AC-10")]
 fn native_result_two_reader_refuses_invalid_command_error_members() {
     let valid = json!({
-        "format": "native-run-result/2", "stage": "profile",
+        "format": "native-run-result/3", "accounting_policy":"filament.value.accounting/v2", "stage": "profile",
         "code": "unknown_edition", "cause": "unsupported-selection", "message": "unknown edition in program.native",
         "details": {"phase": "profile", "code": "unknown_edition", "path": "program.native"},
         "basis": "unavailable"
@@ -388,7 +388,7 @@ fn native_result_two_reader_refuses_invalid_command_error_members() {
             v["format"] = json!("native-run-result/1");
         }),
         ("format", |v: &mut Value| {
-            v["format"] = json!("native-run-result/3");
+            v["format"] = json!("native-run-result/2");
         }),
     ];
     for &(member, edit) in edits {
@@ -498,7 +498,7 @@ fn tc_450_step_4_native_only_members_refuse_before_any_model_is_read() {
     let program = std::fs::read(SEVEN_FIXTURE).unwrap();
     let base = |directory: &Path| {
         std::fs::write(directory.join("program.native"), &program).unwrap();
-        json!({"format":"native-run/1","request":{
+        json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[{"format":"native-rule-model/1","source":{
                 "file":"missing-model.json","authority":"agent-ix","identity":"acme/model",
                 "document":"M","formal_revision":1}}],
@@ -582,7 +582,7 @@ fn tc_450_step_4_native_model_refuses_alone() {
     let program = std::fs::read(SEVEN_FIXTURE).unwrap();
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("program.native"), &program).unwrap();
-    let job = json!({"format":"native-run/1","request":{
+    let job = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":[{"format":"native-rule-model/1","source":{
             "file":"missing-model.json","authority":"agent-ix","identity":"acme/model",
             "document":"M","formal_revision":1}}],
@@ -627,7 +627,7 @@ fn tc_450_step_5_no_call_refuses_before_dependent_reads() {
         }}]
     });
     let assert_no_call_refusal = |request: Value| {
-        let job = json!({"format":"native-run/1","request":request});
+        let job = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":request});
         std::fs::write(
             directory.path().join("request.json"),
             serde_json::to_vec(&job).unwrap(),
@@ -689,7 +689,7 @@ fn package_member_conflicts_precede_no_call_before_file_reads() {
         }
         std::fs::write(
             directory.path().join("request.json"),
-            serde_json::to_vec(&json!({"format":"native-run/1","request":request})).unwrap(),
+            serde_json::to_vec(&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":request})).unwrap(),
         )
         .unwrap();
         let output = run(directory.path());
@@ -963,7 +963,7 @@ fn command_library_outcomes_carry_the_exit_function_codes() {
     const END: &str = "TC771-END";
     if std::env::var_os(COMMAND_CHILD).is_some() {
         let directory = tempfile::tempdir().unwrap();
-        let compile = json!({"format":"native-compile/1","request":{"models":[],"program":{
+        let compile = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":{
             "source":program_source()}}});
         std::fs::write(
             directory.path().join("program.native"),
@@ -1114,7 +1114,7 @@ fn tc_450_step_4_malformed_work_units_refuses() {
         std::fs::write(directory.path().join("program.native"), &program).unwrap();
         let mut placeholder_call = call("seven", json!([]));
         placeholder_call["accounting"] = json!({"work_units": 0});
-        let request = json!({"format":"native-run/1","request":{
+        let request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":[],
             "program":{"source":program_source()},
             "call": placeholder_call,
@@ -1194,7 +1194,7 @@ fn tc_450_step_6_libraries_and_models_both_present_runs() {
     std::fs::write(directory.path().join("program.native"), &program).unwrap();
     std::fs::write(directory.path().join("geometry.native"), &library).unwrap();
     std::fs::write(directory.path().join("orders.json"), &document).unwrap();
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[{"format":"semantic-ir/2.0.0","source":{
             "file":"orders.json","authority":"agent-ix","identity":"acme/orders",
             "document":"Orders","formal_revision":1}}],
@@ -1394,7 +1394,7 @@ fn run_outcome_is_independent_of_working_directory() {
     std::fs::write(&absolute_program, &program).unwrap();
     let mut source = program_source();
     source["file"] = json!(absolute_program.to_str().unwrap());
-    let absolute_request = json!({"format":"native-run/1","request":{
+    let absolute_request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[], "program":{"source":source}, "call":call("seven", json!([]))}});
     std::fs::write(
         request_directory.join("absolute.json"),

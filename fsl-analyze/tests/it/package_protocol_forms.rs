@@ -28,7 +28,7 @@ pub(crate) fn package_without_sources(ws: &Workspace, path: &Path) -> Run {
     analyze(
         &ws.write(
             "package-only.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),

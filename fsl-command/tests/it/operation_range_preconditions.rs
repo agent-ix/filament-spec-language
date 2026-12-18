@@ -109,7 +109,9 @@ fn kept_contracts_exclude_precondition_range_transfer_through_public_commands() 
                     std::fs::write(
                         &path,
                         serde_json::to_vec(&json!({
-                            "format": format!("native-{operation}/1"), "request": request
+                            "format": format!("native-{operation}/2"),
+                            "accounting_policy": "filament.value.accounting/v2",
+                            "request": request
                         }))
                         .unwrap(),
                     )
@@ -194,7 +196,7 @@ function one using P(): Int[1, 1] pure { 1 }
     std::fs::write(directory.path().join("program.fsl"), program).unwrap();
     let path = directory.path().join("run.json");
     std::fs::write(&path, serde_json::to_vec(&json!({
-        "format": "native-run/1",
+        "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{"format": "native-model-unit/1", "source": super::model_unit_request::source("shop.fsl")}],
             "program": {"source": super::model_unit_request::source("program.fsl")},

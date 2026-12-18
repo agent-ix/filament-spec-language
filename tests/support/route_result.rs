@@ -13,7 +13,7 @@ use serde_json::{json, Value};
 /// A reader of one route's result document.
 pub type Reader<T> = fn(&[u8], NativeRunLimits) -> Result<RouteResult<T>, NativeRunReadError>;
 
-/// A `native-run-result/2` clause-run document.
+/// A `native-run-result/3` clause-run document.
 const CLAUSE_RUN: &str = include_str!("../fixtures/native-run-result-decisive.json");
 
 /// The canonical bytes of `value`.
@@ -43,13 +43,13 @@ pub fn assert_route_refusals<T: Labelled>(
 ) {
     let bytes = canonical(value);
     let unbounded = NativeRunLimits::UNBOUNDED;
-    // The `native-run-result/2` reader refuses the route's label.
+    // The `native-run-result/3` reader refuses the route's label.
     assert!(
         matches!(
             read_native_run_result(&bytes),
             Err(NativeRunReadError::UnsupportedFormat(found)) if found == label
         ),
-        "the /2 reader refuses {label}"
+        "the /3 reader refuses {label}"
     );
     // The route's reader refuses the old label and any other label.
     for other in ["native-run/9", "native-run-result/1"] {
@@ -68,19 +68,19 @@ pub fn assert_route_refusals<T: Labelled>(
     assert!(
         matches!(
             read(&canonical(&old_label), unbounded),
-            Err(NativeRunReadError::MalformedMember { .. } | NativeRunReadError::Invalid(_))
+            Err(NativeRunReadError::UnsupportedFormat(found)) if found == "native-run-result/2"
         ),
-        "a /2 label over the record's members is no /2 document"
+        "the old /2 format is no longer read"
     );
-    // A clause-run document of `/2` is not a result of this route.
+    // A clause-run document of `/3` is not a result of this route.
     let clause_run: Value = serde_json::from_str(CLAUSE_RUN).expect("the fixture is JSON");
     assert!(matches!(
         read(&canonical(&clause_run), unbounded),
         Err(NativeRunReadError::Invalid(located)) if located.at == "format"
     ));
-    // A `/2` command error is the other arm.
+    // A `/3` command error is the other arm.
     let command_error = json!({
-        "format": "native-run-result/2", "stage": "profile",
+        "format": "native-run-result/3", "accounting_policy": "filament.value.accounting/v2", "stage": "profile",
         "code": "unknown_edition", "cause": "unsupported-selection", "message": "unknown edition in program.native",
         "details": {"phase": "profile", "code": "unknown_edition", "path": "program.native"},
         "basis": "unavailable"

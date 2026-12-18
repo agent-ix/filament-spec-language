@@ -214,7 +214,7 @@ fn write_run(directory: &Path, complete_refunds: bool, add_contradictory_refund:
         workflow_snapshot(complete_refunds, add_contradictory_refund).to_string(),
     )
     .unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source("model.semantic-ir.json", "WorkflowModel")}],
         "program": {"source": source("workflow.native", "WorkflowUnit")},
         "call": {"function": "recovered", "snapshot": "snapshot.json", "arguments": [

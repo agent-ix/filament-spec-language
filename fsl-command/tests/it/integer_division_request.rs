@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-767 (TC-2188): the `integer_division` member of `native-compile/1` and
-//! `native-run/1` requests supplies the law for `div` and `rem`.
+//! FR-767 (TC-2188): the `integer_division` member of `native-compile/2` and
+//! `native-run/2` requests supplies the law for `div` and `rem`.
 
 use std::path::{Path, PathBuf};
 
@@ -37,7 +37,11 @@ fn request(directory: &Path, program: Option<&str>, format: &str, request: Value
         write(directory, "program.native", program.as_bytes());
     }
     let path = directory.join("request.json");
-    let envelope = json!({"format": format, "request": request});
+    let envelope = json!({
+        "format": format,
+        "accounting_policy": "filament.value.accounting/v2",
+        "request": request
+    });
     std::fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
     path
 }
@@ -144,7 +148,7 @@ fn request_member_selects_each_law_for_compile_and_run() {
         let path = request(
             directory.path(),
             Some(&program),
-            "native-compile/1",
+            "native-compile/2",
             compile_body(Some(json!(law))),
         );
         let bytes = command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -155,7 +159,7 @@ fn request_member_selects_each_law_for_compile_and_run() {
             let path = request(
                 directory.path(),
                 None,
-                "native-run/1",
+                "native-run/2",
                 run_body(Some(json!(law)), function),
             );
             assert_eq!(returned(&path), expected, "{function} under {law}");
@@ -178,7 +182,7 @@ fn run_request_member_selects_each_integer_division_law() {
             let path = request(
                 directory.path(),
                 None,
-                "native-run/1",
+                "native-run/2",
                 run_body(Some(json!(law)), function),
             );
             assert_eq!(returned(&path), expected, "{function} under {law}");
@@ -210,17 +214,17 @@ fn program_and_library_laws_are_selected_independently_during_run() {
         ]})
     };
     body["call"] = call("q");
-    let program_run = request(directory.path(), None, "native-run/1", body.clone());
+    let program_run = request(directory.path(), None, "native-run/2", body.clone());
     assert_eq!(returned(&program_run), "-3");
     body["call"] = call("viaLib");
-    let library_run = request(directory.path(), None, "native-run/1", body.clone());
+    let library_run = request(directory.path(), None, "native-run/2", body.clone());
     assert_eq!(returned(&library_run), "-2");
 
     body["libraries"][0]
         .as_object_mut()
         .unwrap()
         .remove("integer_division");
-    let missing_library_law = request(directory.path(), None, "native-run/1", body);
+    let missing_library_law = request(directory.path(), None, "native-run/2", body);
     let error = command::run(&fsl_command::command::RunRequest::new(
         &missing_library_law,
         &crate::negotiation::Fr290,
@@ -246,7 +250,7 @@ fn malformed_or_unknown_run_law_refuses_before_reading_the_program() {
         let path = request(
             directory.path(),
             None,
-            "native-run/1",
+            "native-run/2",
             run_body(Some(law.clone()), "q"),
         );
         let error = command::run(&fsl_command::command::RunRequest::new(
@@ -269,7 +273,7 @@ fn native_run_package_and_integer_division_refuse_before_reading_files() {
     let directory = tempfile::tempdir().unwrap();
     let mut body = run_body(Some(json!("floor")), "q");
     body["package"] = json!({"file":"package.json"});
-    let path = request(directory.path(), None, "native-run/1", body);
+    let path = request(directory.path(), None, "native-run/2", body);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
         limits: command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
@@ -289,7 +293,7 @@ fn request_member_and_header_agree_or_conflict() {
     let agreeing = request(
         directory.path(),
         Some(&program),
-        "native-compile/1",
+        "native-compile/2",
         compile_body(Some(json!("floor"))),
     );
     command::compile(&fsl_command::command::CompileRequest::new(&agreeing))
@@ -299,7 +303,7 @@ fn request_member_and_header_agree_or_conflict() {
     let conflicting = request(
         directory.path(),
         None,
-        "native-compile/1",
+        "native-compile/2",
         compile_body(Some(json!("truncating"))),
     );
     let error = command::compile(&fsl_command::command::CompileRequest::new(&conflicting))
@@ -329,7 +333,7 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
         let path = request(
             directory.path(),
             None,
-            "native-compile/1",
+            "native-compile/2",
             compile_body(Some(law.clone())),
         );
         let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -349,7 +353,7 @@ fn malformed_or_unknown_member_refuses_before_any_file_is_read() {
     let directory = tempfile::tempdir().unwrap();
     let mut body = run_body(Some(json!("floor")), "q");
     body["package"] = json!({"file":"package.json"});
-    let path = request(directory.path(), None, "native-run/1", body);
+    let path = request(directory.path(), None, "native-run/2", body);
     let error = command::prepare_run(&fsl_command::command::RunRequest {
         limits: command::RunLimits::default(),
         ..fsl_command::command::RunRequest::new(&path, &crate::negotiation::Fr290)
@@ -369,7 +373,7 @@ fn no_member_and_no_header_still_refuses_missing_selection() {
     let path = request(
         directory.path(),
         Some(&program),
-        "native-compile/1",
+        "native-compile/2",
         compile_body(None),
     );
     let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -387,7 +391,7 @@ fn no_member_and_no_header_still_refuses_missing_selection() {
     let path = request(
         directory.path(),
         Some(&program),
-        "native-compile/1",
+        "native-compile/2",
         compile_body(None),
     );
     command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -418,19 +422,19 @@ fn library_entry_takes_its_own_law() {
     let path = request(
         directory.path(),
         Some(&program),
-        "native-run/1",
+        "native-run/2",
         body(Some("truncating"), "viaLib"),
     );
     assert_eq!(returned(&path), "-2");
     let path = request(
         directory.path(),
         None,
-        "native-run/1",
+        "native-run/2",
         body(Some("truncating"), "q"),
     );
     assert_eq!(returned(&path), "-3");
 
-    let path = request(directory.path(), None, "native-run/1", body(None, "q"));
+    let path = request(directory.path(), None, "native-run/2", body(None, "q"));
     let error = command::run(&fsl_command::command::RunRequest::new(
         &path,
         &crate::negotiation::Fr290,
@@ -451,7 +455,7 @@ fn member_over_a_unit_without_div_or_rem_leaves_the_package_unchanged() {
     let without = request(
         directory.path(),
         Some(&program),
-        "native-compile/1",
+        "native-compile/2",
         compile_body(None),
     );
     let without = command::compile(&fsl_command::command::CompileRequest::new(&without))
@@ -460,7 +464,7 @@ fn member_over_a_unit_without_div_or_rem_leaves_the_package_unchanged() {
     let with = request(
         directory.path(),
         None,
-        "native-compile/1",
+        "native-compile/2",
         compile_body(Some(json!("floor"))),
     );
     let with = command::compile(&fsl_command::command::CompileRequest::new(&with))
@@ -495,7 +499,7 @@ fn top_level_law_reaches_every_unit_of_a_multi_unit_program() {
     let path = request(
         directory.path(),
         None,
-        "native-compile/1",
+        "native-compile/2",
         body(Some("floor")),
     );
     let bytes = command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -517,7 +521,7 @@ fn top_level_law_reaches_every_unit_of_a_multi_unit_program() {
         );
     }
 
-    let path = request(directory.path(), None, "native-compile/1", body(None));
+    let path = request(directory.path(), None, "native-compile/2", body(None));
     let error = command::compile(&fsl_command::command::CompileRequest::new(&path))
         .map(|outcome| outcome.package_bytes().to_vec())
         .expect_err("no unit has a law");
@@ -547,7 +551,7 @@ fn package_only_run_uses_the_recorded_integer_division_law() {
         let path = request(
             directory.path(),
             Some(&program),
-            "native-compile/1",
+            "native-compile/2",
             compile,
         );
         command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -558,7 +562,7 @@ fn package_only_run_uses_the_recorded_integer_division_law() {
             let mut body = run_body(None, function);
             body.as_object_mut().unwrap().remove("program");
             body["package"] = json!({"file": "package.json"});
-            let path = request(directory.path(), None, "native-run/1", body);
+            let path = request(directory.path(), None, "native-run/2", body);
             assert_eq!(returned(&path), expected, "{function} under {law}");
         }
     }

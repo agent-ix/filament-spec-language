@@ -57,7 +57,7 @@ fn run_fixture(function: &str, arguments: Value) -> Output {
 
 pub(super) fn write_request(directory: &Path, function: &str, arguments: Value) {
     std::fs::write(directory.join("program.native"), IDENTITY_FIXTURE).unwrap();
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":program_source()},
         "call":{"function":function,"arguments":arguments},
@@ -389,7 +389,7 @@ fn seven_completes_as_a_tagged_integer() {
         .unwrap(),
     )
     .unwrap();
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":program_source()},
         "call":{"function":"seven","arguments":[]},
@@ -476,7 +476,7 @@ function give using v(): Quantity<s> pure { 2 s }
 fn run_quantity(function: &str, arguments: Value) -> Output {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("program.native"), QUANTITY_FIXTURE).unwrap();
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":program_source()},
         "call":{"function":function,"arguments":arguments},

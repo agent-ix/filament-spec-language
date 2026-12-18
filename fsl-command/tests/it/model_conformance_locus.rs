@@ -86,7 +86,8 @@ fn refusals(model: &Value, native_model: bool, label: &str) -> Vec<(Value, Value
         let model_source = if native_model {
             source("type-027-refusal-model.native", "conformance/inheritance-model")
         } else { source("model.json", "document/model") };
-        let mut request = json!({"format": if running { "native-run/1" } else { "native-compile/1" },
+        let mut request = json!({"format": if running { "native-run/2" } else { "native-compile/2" },
+            "accounting_policy":"filament.value.accounting/v2",
             "request":{"models":[{"format":if native_model { "native-model-unit/1" } else { "semantic-ir/2.0.0" }, "source":model_source}],
                 "program":{"source":source("program.native", label)}}});
         if running { request["request"]["call"] = json!({"function":"f","arguments":[]}); }

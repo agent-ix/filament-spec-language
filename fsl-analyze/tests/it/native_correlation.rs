@@ -1369,7 +1369,7 @@ fn sc_attempt_package_analysis_executes_after_source_removal() {
     let (members, _) = package_selection(&ws, &document["request"]);
     let request = ws.write(
         "package-analyze.json",
-        &serde_json::to_vec(&json!({"format": "native-analyze/1", "request": members}))
+        &serde_json::to_vec(&json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members}))
             .expect("request bytes"),
     );
     std::fs::remove_file(ws.path("program.fsl")).expect("source removed before package read");

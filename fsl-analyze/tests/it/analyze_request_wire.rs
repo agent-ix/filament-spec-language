@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-620, FR-621, FR-622, FR-281-AC-23 (TC-1580, TC-1581, TC-1582): the
-//! `native-analyze/1` request document is read, its items resolve by name and
+//! `native-analyze/2` request document is read, its items resolve by name and
 //! round-trip through the echoed FSpec FR-331 request item, and the outcome
 //! carries the FR-621 item members.
 
@@ -224,7 +224,7 @@ fn a_run_request_handed_to_analyze_refuses() {
     let path = counter_request(&ws, &bounded(), json!([{"claim": "Bounded"}]));
     let mut document: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("json");
-    document["format"] = json!("native-run/1");
+    document["format"] = json!("native-run/2");
     let wrong = ws.write("wrong.json", document.to_string().as_bytes());
     let run = analyze(&wrong);
     assert_eq!(run.exit, 20);
@@ -431,7 +431,7 @@ fn analyze_defaults_universes_and_limit_names() {
     }
 }
 
-/// FR-767-AC-9 (TC-2196): a `native-analyze/1` request's `integer_division`
+/// FR-767-AC-9 (TC-2196): a `native-analyze/2` request's `integer_division`
 /// member supplies the law its program's `div` needs.
 #[trace("TC-2196", "FR-767-AC-9", "FSpec-TC-1654", "FSpec-FR-520-AC-5")]
 #[test]
@@ -686,7 +686,7 @@ fn a_pending_clause_run_reports_its_pending_disposition() {
          temporal Reaches using i over (r: Reading) clock \"steps\" on origin { eventually holds(r.level = 2) }\n";
     ws.write("unit.native", unit.as_bytes());
     let sample = |level: i64| json!({"sample": {"level": {"integer": level.to_string()}}});
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:pending-run", "document": "PendingRun", "formal_revision": 1}},
@@ -752,7 +752,7 @@ fn a_package_selection_analyzes_as_its_source() {
     let (mut selected, _) = crate::analyze_cli_support::package_selection(&ws, &request);
     request["invocation"] = function_invocation();
     selected["invocation"] = function_invocation();
-    let document = json!({"format": "native-analyze/1", "request": selected});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
     let path = ws.write("analyze-package.json", document.to_string().as_bytes());
     let run = analyze(&path);
     assert_eq!(run.exit, source.exit, "{}", run.document());
@@ -767,7 +767,7 @@ fn a_package_selection_analyzes_as_its_source() {
         .as_object_mut()
         .expect("a request object")
         .remove("items");
-    let document = json!({"format": "native-analyze/1", "request": selected});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected});
     let path = ws.write(
         "analyze-package-default.json",
         document.to_string().as_bytes(),

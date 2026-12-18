@@ -24,7 +24,7 @@ fn write_request(directory: &Path, name: &str, request: &Value) -> PathBuf {
 }
 
 fn base_request(trace: Value) -> Value {
-    json!({"format":"native-run/1", "request": {
+    json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models":[{"format":"semantic-ir/2.0.0", "source": {
             "file":"counter.semantic-ir.json", "authority":"tests",
             "identity":"test:counter:model", "document":"Counter", "formal_revision":1}}],
@@ -90,7 +90,7 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
     let exit = violation_result.exit_code;
     let violation = violation_result.value.as_value().clone();
     assert_eq!(exit, 10, "{violation}");
-    assert_eq!(violation["format"], "native-run-result/2", "{violation}");
+    assert_eq!(violation["format"], "native-run-result/3", "{violation}");
     assert_eq!(violation["disposition"]["stage"], "evaluate", "{violation}");
     assert_eq!(
         violation["disposition"]["category"], "violation",
@@ -139,7 +139,7 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
     let success_path = write_request(directory.path(), "success.json", &success_request);
     let (exit, success) = run(&success_path);
     assert_eq!(exit, 0, "{success}");
-    assert_eq!(success["format"], "native-run-result/2", "{success}");
+    assert_eq!(success["format"], "native-run-result/3", "{success}");
     assert_eq!(success["disposition"]["stage"], "evaluate", "{success}");
     assert_eq!(success["disposition"]["category"], "success", "{success}");
 
@@ -148,7 +148,7 @@ fn temporal_lassos_run_and_success_matches_the_in_process_report_bytes() {
     let report =
         fsl_replay::spine::run_clause(request).expect("the in-process clause request runs");
     let in_process = fsl_replay::spine::write_clause_run_result_for(&report, Some(&selection))
-        .expect("the in-process report writes as native-run-result/2");
+        .expect("the in-process report writes as native-run-result/3");
     let command_bytes = command::run(&fsl_command::command::RunRequest::new(
         &success_path,
         &crate::negotiation::Fr290,

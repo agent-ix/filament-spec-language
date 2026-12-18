@@ -300,7 +300,7 @@ fn compile_package_with_models(dir: &Path, program: Value, models: Value) -> Val
     let path = write(
         dir,
         "compile.json",
-        json!({"format":"native-compile/1","request":{
+        json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":models,"program":program, "output":{"package":"package.json"},
         "handoff":{"directory":"handoff","package_name":"limit-guard",
             "native_join":{"work_units":1_u64 << 40,"storage":1_u64 << 24}}}}),
@@ -330,7 +330,7 @@ fn run_path(dir: &Path, request: Value) -> PathBuf {
     write(
         dir,
         "run.json",
-        json!({"format":"native-run/1","request":request}),
+        json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":request}),
     )
 }
 
@@ -369,7 +369,7 @@ fn guard_compile(dir: &Path, route: RunRoute, request: Value) {
     let path = write(
         dir,
         "compile.json",
-        json!({"format":"native-compile/1","request":request}),
+        json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":request}),
     );
     guard(route, 0, |phase| {
         phase.with_overrides(|overrides| {
@@ -504,7 +504,7 @@ fn counter(dir: &Path) -> Value {
     )
     .unwrap();
     let body: Value = serde_json::from_str(
-        &command::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap(),
+        &command::request_example("native-run/2", Some(ExportSelection::Evidence)).unwrap(),
     )
     .unwrap();
     body["request"].clone()
@@ -628,7 +628,7 @@ fn analyze_count_outside_exact_json_range() {
 #[trace("FR-001-AC-3")]
 fn malformed_analyze_bytes_refuse_before_encoding() {
     let dir = tempfile::tempdir().unwrap();
-    let body = json!({"format":"native-analyze/1","request":{"models":[],"program":unit(dir.path()),"documents":[],"items":[]}});
+    let body = json!({"format":"native-analyze/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":unit(dir.path()),"documents":[],"items":[]}});
     let path = write(dir.path(), "analysis.json", body);
     let control = command::analyze(&path, &Fr290, &Cancel::new()).unwrap();
     assert_eq!(control.exit_code, 0);

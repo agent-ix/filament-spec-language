@@ -13,7 +13,7 @@ fn exercise(route: RunRoute, dir: &Path, request: Value) {
     let path = write(
         dir,
         "run.json",
-        json!({"format":"native-run/1","request":request}),
+        json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":request}),
     );
     guard_run(route, &path, 0);
 }

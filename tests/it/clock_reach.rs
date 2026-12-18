@@ -20,7 +20,7 @@ fn program() -> Value {
 /// code and the result document.
 fn run(directory: &Path, unit: &str, clocks: Value, name: &str, trace: Value) -> (i32, Value) {
     std::fs::write(directory.join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks,
         "clause": {"selection": {"temporal": {"name": name, "trace": trace}},
             "observations": {}}}});

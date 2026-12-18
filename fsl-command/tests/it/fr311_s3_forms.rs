@@ -30,7 +30,7 @@ fn request(directory: &Path, source: &str) -> std::path::PathBuf {
     std::fs::write(directory.join("program.native"), source).expect("program writes");
     std::fs::write(directory.join("service.json"), MODEL).expect("model writes");
     let path = directory.join("compile.json");
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {
             "file": "service.json", "authority": "test", "identity": "test/service",
             "document": "Service", "formal_revision": 1}}],

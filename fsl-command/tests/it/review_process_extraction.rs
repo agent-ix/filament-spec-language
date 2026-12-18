@@ -361,7 +361,7 @@ fn request(
     };
     let scope = if pending { "open" } else { "closed" };
     let clocks = json!({"review-ms": {"kind": "timestamped_event", "timestamp_unit": "ms"}});
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {
             "file": "counter.json", "authority": "synthetic", "identity": "synthetic:counter",
             "document": "Counter", "formal_revision": 1

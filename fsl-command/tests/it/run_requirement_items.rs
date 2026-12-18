@@ -27,7 +27,7 @@ fn source() -> Value {
         "document": "Requirements", "formal_revision": 1})
 }
 
-/// A native-run/1 request calling `function` with `arguments` and, when
+/// A native-run/2 request calling `function` with `arguments` and, when
 /// given, `requirements`.
 fn write(
     directory: &Path,
@@ -40,7 +40,7 @@ fn write(
     if let Some(requirements) = requirements {
         call["requirements"] = requirements;
     }
-    let request = json!({"format": "native-run/1",
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {"models": [], "program": {"source": source()}, "call": call}});
     let path = directory.join("run.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -80,7 +80,7 @@ fn compile_handoff(directory: &Path) -> Vec<u8> {
 
 fn compile_handoff_unit(directory: &Path, unit: &str) -> Vec<u8> {
     std::fs::write(directory.join("unit.native"), unit).unwrap();
-    let request = json!({"format":"native-compile/1", "request": {
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": source()},
         "handoff": {"directory":"handoff", "package_name":"test:requirements",
             "native_join": {"work_units":1_u64 << 40, "storage":1_u64 << 24}}
@@ -103,7 +103,7 @@ fn entries(document: &Value) -> Vec<Value> {
 /// no top-level item `result`) validates against the published schema
 /// (FR-286-AC-31).
 fn assert_execute_document_valid(document: &Value) {
-    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     let compiled = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)
@@ -486,7 +486,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
             "Guarded's bounded items settle on the linked value-checker"
         );
         assert!(source_facts.is_empty());
-        let compile = json!({"format": "native-compile/1", "request": {
+        let compile = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": {"source": source()},
             "handoff": {"directory": "handoff", "package_name": "test:requirements",
                 "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
@@ -586,7 +586,7 @@ fn package_scalar_requirement_records_equal_the_source_run() {
         assert_eq!(seen.deadline_ms, 250);
     }
 
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": source()},
         "handoff": {"directory": "handoff", "package_name": "test:requirements",
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}
@@ -925,7 +925,7 @@ fn package_call_union_parameter_requirement_items_match_the_source() {
     let path = directory.path().join("run.json");
     let mut canonical_arguments = Vec::new();
     for function in ["shape", "emptyShape"] {
-        let probe_request = json!({"format":"native-run/1", "request": {
+        let probe_request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program":{"source":source()},
             "call":{"function":function, "arguments":[]}
         }});
@@ -940,7 +940,7 @@ fn package_call_union_parameter_requirement_items_match_the_source() {
         let call = json!({"function":"isCircle", "arguments":[
             {"parameter":"s", "value":argument}],
             "requirements":{"backend":PROVIDER}});
-        let source_request = json!({"format":"native-run/1", "request": {
+        let source_request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program":{"source":source()}, "call":call
         }});
         std::fs::write(directory.path().join("unit.native"), UNIT).unwrap();
@@ -1760,7 +1760,7 @@ fn structural(directory: &Path, held: &Value) -> Value {
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     command::compile(&fsl_command::command::CompileRequest::new(&path))

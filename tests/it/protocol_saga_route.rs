@@ -231,7 +231,7 @@ fn request(stem: &str) -> Value {
 /// compile reads.
 fn compile_request(stem: &str) -> Value {
     let mut request = request(stem);
-    request["format"] = json!("native-compile/1");
+    request["format"] = json!("native-compile/2");
     let members = request["request"].as_object_mut().unwrap();
     for member in [
         "items",
@@ -314,7 +314,7 @@ fn summary(item: &Value) -> String {
 fn analysis(directory: &Path, stem: &str) -> Result<Vec<String>, String> {
     let (protocol, roles) = protocol_and_roles(stem);
     let mut request = compile_request(stem);
-    request["format"] = json!("native-analyze/1");
+    request["format"] = json!("native-analyze/2");
     // FR-620-AC-17/22: protocol function-target replay needs caller-selected
     // invocation and source-observation identities.
     request["request"]["invocation"] = json!({

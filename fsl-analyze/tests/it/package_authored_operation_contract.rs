@@ -39,7 +39,7 @@ fn bounded_authored_pre_and_post_execute_after_sources_are_removed() {
         let package = analyze(
             &ws.write(
                 "package.json",
-                json!({"format":"native-analyze/1", "request":members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request":members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -679,7 +679,7 @@ operation Config::SiblingVersion::attemptUpdate to "bound::update" receiver "sel
         let package = analyze(
             &ws.write(
                 "package.json",
-                json!({"format":"native-analyze/1", "request":members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request":members})
                     .to_string()
                     .as_bytes(),
             ),

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-104, FR-365: an invariant that reaches over an optional-reference
-//! field evaluates in a `native-run/1` clause run, with the target read from
+//! field evaluates in a `native-run/2` clause run, with the target read from
 //! the optional reference.
 
 use std::path::Path;
@@ -36,7 +36,7 @@ fn run(body: &str, key: &str) -> (u8, Value) {
     .unwrap();
     std::fs::create_dir(dir.join("data")).unwrap();
     std::fs::write(dir.join("data/current.json"), SNAPSHOT).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {
             "file": "model.semantic-ir.json", "authority": "agent-ix",
             "identity": "example/config-version", "document": "ConfigVersion",

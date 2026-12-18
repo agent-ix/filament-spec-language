@@ -37,7 +37,7 @@ fn exported(path: &Path, selection: ExportSelection, limits: RunLimits) -> Value
 }
 
 fn request(source: &Path) -> Value {
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": source, "authority": "export-contracts",
             "identity": "contracts:bin-capacity", "document": "BinCapacity", "formal_revision": 1}},
@@ -85,11 +85,11 @@ fn raw_admission_refuses_before_required_selection() {
     let directory = tempfile::tempdir().unwrap();
     for (bytes, expected) in [
         (
-            br#"{"format":"native-run/1","request":{"models":[],"models":[{}]}}"#.as_slice(),
+            br#"{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"models":[{}]}}"#.as_slice(),
             "duplicate object key models",
         ),
         (
-            br#"{"format":"native-run/1","request":{},"extra":true}"#.as_slice(),
+            br#"{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{},"extra":true}"#.as_slice(),
             "extra",
         ),
     ] {
@@ -165,7 +165,7 @@ fn deeply_nested_export_inputs_refuse_without_aborting() {
         ),
     ];
     for (index, (members, expected)) in cases.into_iter().enumerate() {
-        let bytes = format!(r#"{{"format":"native-run/1","request":{{"models":[],{members}}}}}"#);
+        let bytes = format!(r#"{{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{{"models":[],{members}}}}}"#);
         assert!(bytes.len() < RunLimits::default().request_bytes);
         let input = directory.path().join(format!("deep-{index}.json"));
         let output = directory.path().join(format!("result-{index}.json"));
@@ -247,7 +247,7 @@ fn deeply_nested_requests_refuse_at_every_entry_on_a_small_stack() {
     let directory = tempfile::tempdir().unwrap();
     for depth in [1_000, 16_000, 100_000] {
         let deep = format!("{}0{}", "[".repeat(depth), "]".repeat(depth));
-        let bytes = format!(r#"{{"format":"native-run/1","request":{{"models":[],"z":{deep}}}}}"#);
+        let bytes = format!(r#"{{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{{"models":[],"z":{deep}}}}}"#);
         assert!(bytes.len() < RunLimits::default().request_bytes);
         let input = directory.path().join(format!("request-{depth}.json"));
         let output = directory.path().join(format!("result-{depth}.json"));
@@ -313,7 +313,7 @@ fn an_explicit_stdin_export_is_read_once_with_regular_file_parity() {
         (0, original.clone(), 1_048_576, 21, "not-an-obligation"),
         (
             1,
-            br#"{"format":"native-run/1","request":{}}"#.to_vec(),
+            br#"{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{}}"#.to_vec(),
             1_048_576,
             20,
             "export",

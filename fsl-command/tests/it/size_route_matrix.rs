@@ -84,7 +84,7 @@ impl ProbeStats {
 
 fn compile_request(directory: &Path, source: &str) -> PathBuf {
     std::fs::write(directory.join("program.native"), source).expect("source writes");
-    let request = json!({"format":"native-compile/1", "request": {
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": {"file":"program.native",
             "authority":"agent-ix", "identity":"test:qsl-3570", "document":"SizeMatrix",
             "formal_revision":1}}
@@ -101,7 +101,7 @@ fn compile_request(directory: &Path, source: &str) -> PathBuf {
 fn compile_request_with_model(directory: &Path, source: &str, model: &str) -> PathBuf {
     let path = compile_request(directory, source);
     std::fs::write(directory.join("model.fsl"), model).expect("model writes");
-    let request = json!({"format":"native-compile/1", "request": {
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format":"native-model-unit/1", "source": {
             "file":"model.fsl", "authority":"agent-ix", "identity":"test:qsl-3570-model",
             "document":"SizeMatrixModel", "formal_revision":1
@@ -421,7 +421,7 @@ fn analyze_admits_one_hundred_thousand_observation_values_at_their_bound() {
         serde_json::to_vec(&start).expect("sequence snapshot serializes"),
     )
     .expect("sequence snapshot writes");
-    let request = json!({"format":"native-analyze/1","request":{
+    let request = json!({"format":"native-analyze/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "program":{"source":{"file":"workflow.fsl","authority":"contracts",
             "identity":"qsl-3570-sequence","document":"SizeMatrixSequence","formal_revision":1}},
         "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.json",
@@ -520,7 +520,7 @@ fn each_observation_value_form_moves_the_count_by_exactly_one() {
                 counter_model_with_unbounded_sequence(),
             )
             .expect("model writes");
-            let request = json!({"format":"native-analyze/1","request":{
+            let request = json!({"format":"native-analyze/2", "accounting_policy":"filament.value.accounting/v2","request":{
                 "program":{"source":{"file":"workflow.fsl","authority":"contracts",
                     "identity":"qsl-3634-count","document":"CountMatrix","formal_revision":1}},
                 "models":[{"format":"semantic-ir/2.0.0","source":{"file":"counter.json",

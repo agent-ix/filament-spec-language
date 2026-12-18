@@ -62,7 +62,7 @@ fn a_package_the_reader_refuses_settles_the_model_check_route_as_its_own_refusal
     );
     let document = AnalyzeRefusal::Package(refusal).document();
     let schema: serde_json::Value =
-        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+        serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     let schema = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)
         .compile(&schema)

@@ -257,7 +257,7 @@ fn refinement_package_matches_source_without_source(item_kind: &str) {
         assert!(item.get("replay").is_none(), "{source_value}");
     }
 
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "program": request["request"]["program"],
         "models": request["request"]["models"],
         "output": {"package": "package.json"},

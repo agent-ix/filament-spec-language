@@ -43,7 +43,7 @@ fn first_rule_readme_example_compiles_against_config_version() {
     .expect("write ConfigVersion model");
 
     let request = json!({
-        "format": "native-compile/1",
+        "format": "native-compile/2","accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{
                 "format": "semantic-ir/2.0.0",

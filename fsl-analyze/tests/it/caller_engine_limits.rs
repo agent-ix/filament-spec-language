@@ -164,7 +164,7 @@ fn caller_spill_ceiling_bounds_every_search_in_source_and_package_requests() {
     let (members, _) = package_selection(&ws, &document["request"]);
     let package = ws.write(
         "mixed-package.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -214,7 +214,7 @@ fn caller_spill_ceiling_refuses_no_search_before_negotiation() {
     let (members, _) = package_selection(&ws, &document["request"]);
     let package = ws.write(
         "no-search-package.json",
-        json!({"format":"native-analyze/1","request":members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":members})
             .to_string()
             .as_bytes(),
     );
@@ -494,7 +494,7 @@ fn a_package_item_stating_a_caller_bound_is_refused() {
     let (members, _) = package_selection(&ws, &source["request"]);
     let request = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );

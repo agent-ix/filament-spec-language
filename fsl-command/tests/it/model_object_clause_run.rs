@@ -66,7 +66,7 @@ fn public_run_evaluates_a_clause_on_a_model_object() {
     std::fs::write(
         directory.path().join("request.json"),
         json!({
-            "format": "native-run/1",
+            "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
             "request": {
                 "models": [{
                     "format": "semantic-ir/2.0.0",
@@ -103,7 +103,7 @@ fn public_run_evaluates_a_clause_on_a_model_object() {
     std::fs::write(
         directory.path().join("compile.json"),
         json!({
-            "format": "native-compile/1",
+            "format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2",
             "request": {
                 "models": [{
                     "format": "semantic-ir/2.0.0",
@@ -160,7 +160,7 @@ fn rover_state_graph_queries_have_classified_results() {
     )
     .unwrap();
     let mut request = json!({
-        "format": "native-analyze/1",
+        "format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{
                 "format": "semantic-ir/2.0.0",
@@ -352,7 +352,7 @@ fn public_compile_retains_external_object_member_shapes() {
     std::fs::write(
         directory.path().join("compile.json"),
         json!({
-            "format": "native-compile/1",
+            "format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2",
             "request": {
                 "models": [{
                     "format": "semantic-ir/2.0.0",

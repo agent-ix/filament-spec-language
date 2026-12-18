@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-850 "Equality with the source route", FR-940-AC-13 (QSL-2767): a
-//! `value-validity` item of a `native-analyze/1` request that selects a v2
+//! `value-validity` item of a `native-analyze/2` request that selects a v2
 //! checked package settles over the package's own rows exactly as the item
 //! of the request over the source settles, and never settles `unsupported`
 //! for a fact the source route reads.
@@ -27,7 +27,7 @@ fn both(name: &str, declarations: &str, items: &Value) -> (Value, i32, Value, i3
     let ws = Workspace::new(name);
     let source = analyze(&counter_request(&ws, &body, items.clone()));
     let (members, _) = package_selection(&ws, &request_members(Some(items.clone())));
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     (
         source.document(),
@@ -63,11 +63,11 @@ fn function_only_both(name: &str, declarations: &str, items: Value) -> (Value, i
         "program": {"source": {"file": "program.fsl", "authority": "test",
             "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}},
         "items": items});
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let source = analyze(&ws.write("analyze.json", document.to_string().as_bytes()));
     let (members, _) = package_selection(&ws, &members);
     std::fs::remove_file(ws.path("program.fsl")).expect("the package needs no source");
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     (
         source.document(),
@@ -259,7 +259,7 @@ fn malformed_package_bytes_refuse_a_value_item_typed() {
         ("no-nodes", no_nodes.to_string().into_bytes()),
     ] {
         ws.write("handoff/checked-package.json", &bytes);
-        let document = json!({"format": "native-analyze/1", "request": members});
+        let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
         let run = analyze(&ws.write("analyze-bad.json", document.to_string().as_bytes()));
         let document = run.document();
         assert_eq!(

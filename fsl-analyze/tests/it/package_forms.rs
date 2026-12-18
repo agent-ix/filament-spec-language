@@ -322,7 +322,7 @@ fn a_model_union_tuple_payload_has_source_invariant_and_state_graph_parity() {
     }
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
-    let request = serde_json::json!({"format":"native-analyze/1", "request":selected});
+    let request = serde_json::json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request":selected});
     let package_run = analyze(&ws.write("package.json", request.to_string().as_bytes()));
     for index in 0..2 {
         assert_eq!(
@@ -492,7 +492,7 @@ fn a_kernel_package_reports_an_undefined_invariant_beside_a_holding_enum_functio
     );
     std::fs::remove_file(ws.path("program.fsl")).unwrap();
     std::fs::remove_dir_all(ws.path(&format!("{HANDOFF}/sources"))).unwrap();
-    let request = serde_json::json!({"format":"native-analyze/1", "request":selected});
+    let request = serde_json::json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request":selected});
     let run = analyze(&ws.write("package.json", request.to_string().as_bytes()));
     let undefined = run.item(0);
     assert_eq!(label(&undefined), "refuted", "{}", run.document());

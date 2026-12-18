@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1033 (TC-2959): a `native-analyze/1` request selects a protocol
+//! FR-1033 (TC-2959): a `native-analyze/2` request selects a protocol
 //! subject through `subject.protocol`, reads the `memory` member, requests
 //! race freedom over a `parallel`, and refuses bad selections and bindings.
 
@@ -497,7 +497,7 @@ fn sb_both_routes(
     let document: Value =
         serde_json::from_slice(&std::fs::read(&path).expect("the request")).expect("JSON");
     let (members, _) = crate::analyze_cli_support::package_selection(&ws, &document["request"]);
-    let package_request = json!({"format": "native-analyze/1", "request": members});
+    let package_request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write(
         "analyze-package.json",
         package_request.to_string().as_bytes(),

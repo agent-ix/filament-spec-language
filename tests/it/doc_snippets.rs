@@ -147,7 +147,7 @@ fn run_at_stage(fence: &Fence) -> Result<Option<String>, String> {
         return first_refusal(command::check_outcome(&program, &CheckInputs::default()).document());
     }
     let request = directory.path().join("compile.json");
-    let value = json!({"format":"native-compile/1","request":{
+    let value = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":{"source":{
             "file":"fence.native","authority":"test","identity":"test:doc-snippets",
             "document":"fence","formal_revision":1

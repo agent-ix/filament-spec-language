@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1044 (and FSpec FR-348-AC-3, FR-348-AC-4): a `native-analyze/1` item
+//! FR-1044 (and FSpec FR-348-AC-3, FR-348-AC-4): a `native-analyze/2` item
 //! naming a checked `compose` declaration selects its composition, and the
 //! composition's component-guarantee premises settle in the same request,
 //! each over its own component's checked package.
@@ -133,7 +133,7 @@ fn request_for(ws: &Workspace, body: &str, capped: &str, items: Option<Value>) -
         member("test/part-a", "part-a.fsl"),
         member("test/part-b", "part-b.fsl")
     ]);
-    let document = json!({"format": "native-analyze/1", "request": request});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 
@@ -1674,7 +1674,7 @@ fn package_handoff(ws: &Workspace, path: &std::path::Path) -> PathBuf {
     let (selected, _) = package_selection(ws, &source["request"]);
     ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": selected})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
             .to_string()
             .as_bytes(),
     )
@@ -2014,7 +2014,7 @@ fn the_package_default_items_over_four_component_packages_match_the_source() {
     request["libraries"] = json!(libraries);
     let path = ws.write(
         "analyze.json",
-        json!({"format": "native-analyze/1", "request": request})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request})
             .to_string()
             .as_bytes(),
     );
@@ -2385,7 +2385,7 @@ fn scope_request(ws: &Workspace, items: Value) -> PathBuf {
         member("test/part-w", "part-w.fsl"),
         member("test/part-g", "part-g.fsl"),
     ]);
-    let document = json!({"format": "native-analyze/1", "request": request});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 

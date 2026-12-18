@@ -338,7 +338,7 @@ fn compile_request(directory: &Path, links: usize) -> PathBuf {
     std::fs::write(directory.join("model.json"), redefinition_model(links))
         .expect("counter model writes");
 
-    let request = json!({"format":"native-compile/1", "request": {
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format":"semantic-ir/2.0.0", "source": {
             "file":"model.json", "authority":"contracts", "identity":"counter-redefinition",
             "document":"CounterRedefinition", "formal_revision":1

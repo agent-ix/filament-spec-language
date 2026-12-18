@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Exercise default item selection through both native-analyze/1 routes.
+//! Exercise default item selection through both native-analyze/2 routes.
 
 use super::{delayed_rmw_case, load_ordered, put, steps, unit_with};
 use crate::analyze_cli_support::{
@@ -29,7 +29,7 @@ fn each_document(body: &str, check: impl Fn(&std::path::Path, &str, &str)) {
     for (route, request) in [("source", &source["request"]), ("bare", &package)] {
         assert!(request.get("items").is_none());
         for model in ["ra", "tso", "sc"] {
-            let mut document = json!({"format": "native-analyze/1", "request": request});
+            let mut document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request});
             document["request"]["memory"] = json!([{"parallel": "SB::Main::Both", "model": model}]);
             if model == "ra" {
                 document["request"]["diagnostics"] =

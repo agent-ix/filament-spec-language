@@ -26,7 +26,7 @@ fn request(file: &str, function: &str, arguments: &[(&str, Value)]) -> Value {
         .iter()
         .map(|(parameter, value)| json!({"parameter": parameter, "value": value}))
         .collect();
-    json!({"format": "native-run/1", "request": {"models": [], "program": {"source": {
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {"models": [], "program": {"source": {
         "file": file, "authority": "run-contracts", "identity": "contracts:packing",
         "document": "Packing", "formal_revision": 1}},
         "call": {"function": function, "arguments": arguments}}})
@@ -559,7 +559,7 @@ fn canonical_run_package_reference_roundtrip_uses_retained_snapshot_owners() {
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&case.json(
         "compile.json",
         &json!({
-            "format":"native-compile/1","request":compile
+            "format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":compile
         }),
     )))
     .map(|outcome| outcome.package_bytes().to_vec())
@@ -880,7 +880,7 @@ fn finite_window(case: &Case, levels: [i64; 3], missing: bool) -> std::path::Pat
     } else {
         vec![]
     };
-    let request = json!({"format": "native-run/1", "request": {"models": [],
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
         "program": {"source": {"file": "program.native", "authority": "test",
             "identity": "test:finite-window", "document": "FiniteWindow", "formal_revision": 1}},
         "clocks": clocks,
@@ -1160,7 +1160,7 @@ fn spine_clause(case: &Case, extracted: bool) -> (Value, std::path::PathBuf) {
         case.write("program.native", spine::unit_text().as_bytes());
         json!({"source": source("program.native", "ix://agent-ix/spec", "Doc")})
     };
-    let job = json!({"format": "native-run/1", "request": {
+    let job = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0",
             "source": source("spine-model.semantic-ir.json", "model", "Model")}],
         "program": program,

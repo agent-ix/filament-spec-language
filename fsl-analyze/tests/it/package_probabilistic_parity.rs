@@ -118,7 +118,7 @@ fn a_bounded_probability_package_form_settles_without_sources() {
     let package = analyze(
         &ws.write(
             "bounded-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -137,7 +137,7 @@ fn assert_missing_profile_without_sources(ws: &Workspace, members: &serde_json::
     let package = analyze(
         &ws.write(
             "excluded-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -269,7 +269,7 @@ fn exact_probability_forms_preserve_the_source_item_without_sources() {
             .expect("delete retained sources");
         let package = analyze(&ws.write(
             "exact-package.json",
-            json!({"format": "native-analyze/1", "request": members}).to_string().as_bytes(),
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members}).to_string().as_bytes(),
         ));
         assert_eq!(package.exit, source.exit, "{name}: {}", package.document());
         assert_eq!(package.item(0), source.item(0), "{name}");
@@ -315,7 +315,7 @@ fn paired_input_case(
     let package = analyze(
         &ws.write(
             "package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -613,7 +613,7 @@ fn probabilistic_package_preserves_whole_result_exit_and_predicate_charges() {
     let package = analyze(
         &ws.write(
             "analyze-package.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -756,7 +756,7 @@ fn caller_exact_prob_max_states_bounds_the_package_route_too() {
             .expect("delete retained sources");
         let package_path = ws.write(
             "package.json",
-            json!({"format": "native-analyze/1", "request": selection})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selection})
                 .to_string()
                 .as_bytes(),
         );

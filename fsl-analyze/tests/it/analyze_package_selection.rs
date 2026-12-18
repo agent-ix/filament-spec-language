@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-850 (TC-2410): a `native-analyze/1` request that selects a v2 checked
+//! FR-850 (TC-2410): a `native-analyze/2` request that selects a v2 checked
 //! package is analyzed from the package bytes alone, equals the request over
 //! the source, and refuses malformed or mismatched package input before any
 //! engine runs. FR-850-AC-1 is `analyze_request_wire`'s
@@ -32,7 +32,7 @@ fn handoff_file(name: &str) -> String {
 }
 
 fn analyze_members(ws: &Workspace, name: &str, members: &Value) -> Run {
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     analyze(&ws.write(name, document.to_string().as_bytes()))
 }
 
@@ -1013,7 +1013,7 @@ fn a_name_in_both_name_tables_is_refused_at_the_package_route() {
     assert_eq!(run.document()["items"], json!([]));
 }
 
-/// The `request` members of the `native-analyze/1` request at `path`.
+/// The `request` members of the `native-analyze/2` request at `path`.
 fn request_of(path: &std::path::Path) -> Value {
     let document: Value =
         serde_json::from_slice(&std::fs::read(path).expect("the request")).expect("JSON");
@@ -1681,7 +1681,7 @@ fn a_replay_over_the_input_bytes_bound_settles_replay_refused_on_both_routes() {
     let (members, package) = package_selection(&ws, &request_of(&path));
     let package_path = ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );

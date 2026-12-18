@@ -100,7 +100,7 @@ fn premise_routes(name: &str, items: Vec<Value>, check: impl Fn(&Run)) {
     let (selected, _) = crate::analyze_cli_support::package_selection(&ws, &request["request"]);
     let packaged = ws.write(
         "packaged.json",
-        json!({"format": "native-analyze/1", "request": selected})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
             .to_string()
             .as_bytes(),
     );

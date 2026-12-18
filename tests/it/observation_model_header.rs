@@ -30,7 +30,7 @@ fn run_with_model(directory: &Path, model: Value) -> Output {
     std::fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
     let child = json!({"population": format!("ix://{}/config_history", spine::PACKAGE_IDENTITY),
         "key": "child"});
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},
@@ -59,7 +59,7 @@ fn run_with_raw_model(directory: &Path, model: &str) -> Output {
         &format!(r#""model":{model}"#),
     );
     std::fs::write(&path, snapshot).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},
@@ -84,7 +84,7 @@ fn run_with_invocation_model(directory: &Path) -> Output {
     let mut invocation: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     invocation["model"]["version"] = json!("1");
     std::fs::write(&path, serde_json::to_vec(&invocation).unwrap()).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},
@@ -192,7 +192,7 @@ fn an_invocation_model_version_is_refused_at_admission() {
 fn a_compile_model_entry_rejects_an_unknown_member() {
     let directory = tempfile::tempdir().unwrap();
     spine::write(directory.path(), Case::Healthy).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "version": "1", "source":
             source("missing-model.json", "SpineModel")}],
         "program": {"source": source("missing-unit.native", "SpineUnit")},

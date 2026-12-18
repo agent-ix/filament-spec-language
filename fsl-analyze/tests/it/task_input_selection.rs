@@ -124,7 +124,7 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     let unselected = analyze(
         &workspace.write(
             "unselected-package.json",
-            json!({"format":"native-analyze/1","request":selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":selected})
                 .to_string()
                 .as_bytes(),
         ),
@@ -139,7 +139,7 @@ fn local_task_conversion_refusal_preserves_required_and_optional_siblings() {
     let package = analyze(
         &workspace.write(
             "selected-package.json",
-            json!({"format":"native-analyze/1","request":selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":selected})
                 .to_string()
                 .as_bytes(),
         ),

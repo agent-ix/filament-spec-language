@@ -852,7 +852,7 @@ fn loop_search_spill_preserves_both_obligations_and_termination_replay() {
     let (members, _) = package_selection(&ws, &request["request"]);
     let package = ws.write(
         "package.json",
-        json!({"format":"native-analyze/1","request":members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":members})
             .to_string()
             .as_bytes(),
     );

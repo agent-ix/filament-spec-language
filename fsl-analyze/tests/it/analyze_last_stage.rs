@@ -58,7 +58,7 @@ fn refusals_name_their_stage() {
     let ws = Workspace::new("ls-malformed");
     let path = ws.write(
         "analyze.json",
-        b"{\"format\": \"native-analyze/1\", \"request\": 7}",
+        b"{\"format\": \"native-analyze/2\", \"accounting_policy\": \"filament.value.accounting/v2\", \"request\": 7}",
     );
     assert!(analyze(&path).document()["last_stage"].is_null());
 

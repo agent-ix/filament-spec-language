@@ -107,7 +107,7 @@ fn fixture_with_model_and_program(model: &str, program: &str) -> tempfile::TempD
     let path = root.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format":"native-compile/1","request":{
+        serde_json::to_vec(&json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":models(),"program":{"source":source("program.native")},
             "output":{"package":"package.json"},
             "handoff":{"directory":"handoff","package_name":"test:workflows:program.native",
@@ -136,7 +136,7 @@ fn run_with_negotiation(root: &Path, package: bool, member: Value, limits: &BTre
     let path = root.join("run.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format":"native-run/1","request":body})).unwrap(),
+        serde_json::to_vec(&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":body})).unwrap(),
     )
     .unwrap();
     let request = RunRequest {

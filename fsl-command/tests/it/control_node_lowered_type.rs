@@ -125,7 +125,7 @@ fn package(directory: &Path, function: &str) -> Value {
          {function}\n"
     );
     std::fs::write(directory.join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": format!("test:control-lowering-{function_name}"), "document": "ControlLowering",
@@ -363,7 +363,7 @@ fn a_control_node_takes_the_hull_of_its_leaves_lowered_types() {
                 function narrow using v(a: Integer, b: Int[1, 12], c: Boolean): Int[0, 5] pure \
                 { let x = if c then a mod b else 0 in x }\n";
     std::fs::write(invalid_directory.join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:control-lowering-invalid", "document": "ControlLowering",

@@ -207,10 +207,10 @@ impl GenerateExecutor for Driver {
 }
 
 /// Compiles `unit` to a checked-package handoff in `directory` and writes a
-/// package-route `native-generate/1` request with `items`.
+/// package-route `native-generate/2` request with `items`.
 fn package_request(directory: &Path, unit: &str, items: Value) -> PathBuf {
     std::fs::write(directory.join("unit.native"), unit).expect("fixture source");
-    let mut compile_request = json!({"format":"native-compile/1","request":{
+    let mut compile_request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":{"file":"unit.native","authority":"agent-ix",
             "identity":"test:monitor","document":"Monitor","formal_revision":1}},
@@ -225,7 +225,7 @@ fn package_request(directory: &Path, unit: &str, items: Value) -> PathBuf {
     std::fs::write(&compile_path, compile_request.to_string()).expect("compile request");
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
         .expect("the fixture unit compiles to a checked package");
-    let request = json!({"format":"native-generate/1","request":{
+    let request = json!({"format":"native-generate/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[], "package":{"directory":"handoff"}, "items": items}});
     let path = directory.join("generate.json");
     std::fs::write(&path, request.to_string()).expect("generate request");

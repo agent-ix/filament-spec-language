@@ -76,7 +76,7 @@ fn the_callers_i2_limits_bound_the_native_join_budget_of_synthesis() {
     let request = directory.path().join("run.json");
     let source = json!({"file": "unit.native", "authority": "agent-ix", "identity": NAME,
         "document": "RouteLimits", "formal_revision": 1});
-    let body = json!({"format": "native-run/1", "request": {
+    let body = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": source}, "synthesis": {"declaration": "Pick"}
     }});
     std::fs::write(&request, body.to_string()).unwrap();

@@ -71,7 +71,7 @@ fn package_after_source_deletion(ws: &Workspace, path: &std::path::Path) -> Run 
     analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),

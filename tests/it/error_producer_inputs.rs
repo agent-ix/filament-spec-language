@@ -624,7 +624,7 @@ fn compile_original(body: &str) -> Result<Vec<u8>, Box<fsl_command::command::Run
 fn compile_text(text: &str) -> Result<Vec<u8>, Box<fsl_command::command::RunError>> {
     let directory = tempfile::tempdir().expect("owned compile input");
     std::fs::write(directory.path().join("producer.fsl"), text).expect("original source");
-    let request = serde_json::json!({"format":"native-compile/1","request":{"models":[],"program":{"source":{"file":"producer.fsl","authority":"producer-tests","identity":"original:diagnostics","document":"Producer","formal_revision":1}}}});
+    let request = serde_json::json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":{"source":{"file":"producer.fsl","authority":"producer-tests","identity":"original:diagnostics","document":"Producer","formal_revision":1}}}});
     std::fs::write(
         directory.path().join("job.json"),
         serde_json::to_vec(&request).expect("request encodes"),
@@ -1228,7 +1228,7 @@ fn original_extraction_requests_reach_combination_refusal_producers() {
     let source = serde_json::json!({"file":"original.md","authority":"producer-tests","identity":"original:markdown","document":"ParcelGuide","formal_revision":1});
     let program = serde_json::json!({"source":source,"extraction":{"body":{"authority":"producer-tests","identity":"original:body","document":"ParcelRule"}},"clauses":[{"clause":"ParcelRule","package":"original-parcels"}]});
     let base =
-        serde_json::json!({"format":"native-run/1","request":{"models":[],"program":program}});
+        serde_json::json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":program}});
     let clause_selector = serde_json::json!({"selection":{},"observations":{}});
     let mut cases = Vec::new();
     let mut package = base.clone();
@@ -1272,7 +1272,7 @@ fn original_extraction_requests_reach_combination_refusal_producers() {
         }
         assert!(DOCUMENTATION.contains(&format!("| {} |", code.as_str())));
     }
-    let compile = serde_json::json!({"format":"native-compile/1","request":{"models":[],"program":{"source":source,"extraction":{}}}});
+    let compile = serde_json::json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":{"source":source,"extraction":{}}}});
     let path = directory.path().join("compile.json");
     std::fs::write(
         &path,
@@ -1295,7 +1295,7 @@ fn an_original_extraction_request_preserves_quire_context_diagnostics() {
     let directory = tempfile::tempdir().expect("owned Markdown input");
     std::fs::write(directory.path().join("original.md"), "# Parcel guide\n")
         .expect("original Markdown");
-    let request = serde_json::json!({"format":"native-run/1","request":{
+    let request = serde_json::json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{
             "source":{"file":"original.md","authority":"producer-tests","identity":"original:markdown","document":"ParcelGuide","formal_revision":1},
@@ -1768,7 +1768,7 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
     .expect("original source");
     std::fs::write(directory.path().join("definition.json"), "{}")
         .expect("exact definition document bytes");
-    let request = serde_json::json!({"format":"native-compile/1","request":{
+    let request = serde_json::json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":{"file":"producer.fsl","authority":"producer-tests","identity":"original:diagnostics","document":"Producer","formal_revision":1}},
         "extensions":[{"authority":"producer-tests","identity":"original:postal-extension","file":"definition.json","capabilities":["original:unknown-capability"]}]
@@ -1797,7 +1797,7 @@ fn an_unknown_request_capability_keeps_the_required_feature_classification() {
         refusal.to_string().contains("original:unknown-capability"),
         "message must name the capability: {refusal}"
     );
-    let failure = refusal.value().expect("native-compile/1 failure renders");
+    let failure = refusal.value().expect("native-compile/2 failure renders");
     assert_eq!(failure["cause"], "unknown-feature", "{failure}");
     assert_eq!(failure["code"], "unknown_required_feature", "{failure}");
     assert!(

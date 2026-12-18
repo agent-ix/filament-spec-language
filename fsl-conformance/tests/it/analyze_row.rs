@@ -124,7 +124,7 @@ impl fsl_analyze::analyze::document::Negotiate for OneCandidate {
 }
 
 /// The Counter-step subject of FR-564 with the holding clause `Q` beside
-/// `P`, written with a `native-analyze/1` request of `items` and the extra
+/// `P`, written with a `native-analyze/2` request of `items` and the extra
 /// request members `extra`; the analyze document and its exit code under
 /// `cancel`.
 fn analyze_wire(
@@ -141,7 +141,7 @@ fn analyze_wire(
         .unwrap_or_else(|refusal| panic!("the request is admitted: {refusal}"))
 }
 
-/// Run a source-authored unit through the public `native-analyze/1` command
+/// Run a source-authored unit through the public `native-analyze/2` command
 /// adapter over the Counter fixture. A command refusal is returned in its
 /// typed outcome document so compile-time failures remain observable.
 fn analyze_source_wire(
@@ -221,7 +221,7 @@ fn analyze_source_wire_with_model(
     let path = dir.path().join("analyze.json");
     std::fs::write(
         &path,
-        serde_json::json!({"format": "native-analyze/1", "request": request}).to_string(),
+        serde_json::json!({"format": "native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request}).to_string(),
     )
     .expect("the request");
     match fsl_command::command::analyze(&path, &OneCandidate, cancel) {
@@ -611,7 +611,7 @@ fn source_analyze_tso_cell() {
 
 /// FR-620, FR-621 (TC-1391's wire cells): the `analyze` row's holds,
 /// refuted, incomplete, timeout and cancelled cells read from a
-/// `native-analyze/1` document through the command adapter, each with its
+/// `native-analyze/2` document through the command adapter, each with its
 /// FR-285 exit code and its FR-621 item.
 #[trace("TC-1391")]
 #[trace("TC-1581", "FR-621-AC-1")]

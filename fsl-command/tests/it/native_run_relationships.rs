@@ -49,7 +49,7 @@ fn request_failure(output: &crate::command_harness::Output) -> Value {
 
 fn request(call: Value) -> Value {
     json!({
-        "format": "native-run/1",
+        "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [],
             "program": {"source": {
@@ -362,7 +362,7 @@ fn assert_before_snapshot_io(selection: Value, path: &str) {
 }
 
 fn assert_request_refusal(document: &Value, envelope: &Value, path: &str) {
-    assert_eq!(document["format"], "filament-outcome/1", "{document}");
+    assert_eq!(document["format"], "filament-outcome/2", "{document}");
     let diagnostics = document["diagnostics"].as_array().expect("diagnostics");
     assert_eq!(diagnostics.len(), 1, "{document}");
     assert_eq!(diagnostics[0]["code"], "invalid-request", "{document}");

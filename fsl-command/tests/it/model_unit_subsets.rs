@@ -150,7 +150,7 @@ fn pairs_snapshot(pairs: &[Value], chosen: &[Value]) -> Value {
     })
 }
 
-/// Writes `files` and a `native-run/1` request over them and runs it: the
+/// Writes `files` and a `native-run/2` request over them and runs it: the
 /// exit code and the result document.
 fn run_files(
     model: &str,
@@ -171,7 +171,7 @@ fn run_files(
         )
         .unwrap();
     }
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "native-model-unit/1", "source": source("model.fsl")}],
         "clause": {"selection": selection, "observations": observations},
         "program": {"source": source("program.fsl")}}});

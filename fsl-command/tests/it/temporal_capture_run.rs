@@ -62,7 +62,7 @@ fn moving(levels: &[i64]) -> Vec<Value> {
 }
 
 fn run_request(temporal: Value) -> Value {
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks(),
         "clause": {"selection": {"temporal": temporal}, "observations": {}}}})
 }
@@ -119,7 +119,7 @@ fn run_kernel_package(directory: &Path, name: &str, trace: Value) -> Output {
     let compile_path = directory.join("compile.json");
     std::fs::write(
         &compile_path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": program(), "check_mode": "kernel",
             "clocks": clocks(),
             "output": {"package": "package.json"},
@@ -138,7 +138,7 @@ fn run_kernel_package(directory: &Path, name: &str, trace: Value) -> Output {
     std::fs::remove_file(unit_path).unwrap();
 
     let request_path = directory.join("package-run.json");
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "package": {"directory": "handoff"},
         "clause": {"selection": {"temporal": {"name": name, "trace": trace}},
             "observations": {}}}});
@@ -330,7 +330,7 @@ fn the_monitor_keeps_the_capture_of_its_activation() {
         .collect();
     records.push(json!({"end": true}).to_string());
     std::fs::write(directory.path().join("records.jsonl"), records.join("\n")).unwrap();
-    let request = json!({"format": "native-monitor/1", "request": {
+    let request = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks(),
         "clauses": [{"name": "Fast"}], "trace": {"kind": "finite"},
         "records": "records.jsonl"}});
@@ -376,7 +376,7 @@ fn the_monitor_reads_each_activations_own_capture() {
     assert_eq!(each["temporal"]["position"], 1, "{each}");
 }
 
-/// The last disposition of the `native-monitor/1` run of `name` over records
+/// The last disposition of the `native-monitor/2` run of `name` over records
 /// of `levels`, each record's disposition equal in category to the batch run
 /// over the records so far.
 fn monitored(directory: &Path, name: &str, levels: &[i64]) -> Value {
@@ -399,7 +399,7 @@ fn monitored_with(
         .collect();
     records.push(json!({"end": true}).to_string());
     std::fs::write(directory.join("records.jsonl"), records.join("\n")).unwrap();
-    let request = json!({"format": "native-monitor/1", "request": {
+    let request = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks(),
         "clauses": [{"name": name}], "trace": {"kind": "finite"},
         "records": "records.jsonl"}});

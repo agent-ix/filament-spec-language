@@ -221,7 +221,7 @@ fn compile_override() {
     let dir = case();
     let path = request(
         dir.path(),
-        json!({"format":"native-compile/1","request":{"models":[],"program":program()}}),
+        json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":program()}}),
     );
     command::compile(&command::CompileRequest::new(&path))
         .map(|c| c.package_bytes().len())
@@ -247,7 +247,7 @@ fn run_override() {
     let dir = case();
     let path = request(
         dir.path(),
-        json!({"format":"native-run/1","request":{"models":[],"program":program(),"call":{"function":"one","arguments":[]}}}),
+        json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":program(),"call":{"function":"one","arguments":[]}}}),
     );
     control(&path, None);
     rejected(&path, "call", None);
@@ -278,7 +278,7 @@ fn unavailable(mut caller: CommandLimits, verb: &str) -> CommandLimits {
 fn analyze() {
     let caller = unavailable(CommandLimits::analyze(), "analyze");
     let dir = case();
-    let body = json!({"format": "native-analyze/1", "request": {
+    let body = json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "documents": [], "items": []}});
     let path = request(dir.path(), body.clone());
     let result = command::analyze_with_limits(
@@ -332,7 +332,7 @@ temporal StaysLow using t over (s: Load) clock "steps" on origin {
     .unwrap();
     let path = request(
         dir.path(),
-        json!({"format":"native-monitor/1","request":{"models":[],"program":program(),"clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},"records":"records.jsonl"}}),
+        json!({"format":"native-monitor/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":program(),"clauses":[{"name":"StaysLow"}],"trace":{"kind":"finite"},"records":"records.jsonl"}}),
     );
     control(&path, None);
     rejected(&path, "monitor", None);
@@ -341,7 +341,7 @@ temporal StaysLow using t over (s: Load) clock "steps" on origin {
 fn replay_case() -> (tempfile::TempDir, Value) {
     let dir = case();
     let example: Value =
-        serde_json::from_str(&command::request_example("native-replay/1", None).unwrap()).unwrap();
+        serde_json::from_str(&command::request_example("native-replay/2", None).unwrap()).unwrap();
     let path = request(dir.path(), example.clone());
     fs::write(
         dir.path().join("source-invocation.json"),
@@ -426,7 +426,7 @@ fn counter(dir: &Path) -> Value {
     )
     .unwrap();
     serde_json::from_str(
-        &command::request_example("native-run/1", Some(ExportSelection::Evidence)).unwrap(),
+        &command::request_example("native-run/2", Some(ExportSelection::Evidence)).unwrap(),
     )
     .unwrap()
 }

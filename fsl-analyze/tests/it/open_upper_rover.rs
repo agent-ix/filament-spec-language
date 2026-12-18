@@ -74,7 +74,7 @@ fn rover(ws: &Workspace) {
 }
 
 fn request(ws: &Workspace, body: Value) -> std::path::PathBuf {
-    let document = json!({"format": "native-analyze/1", "request": body});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": body});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 

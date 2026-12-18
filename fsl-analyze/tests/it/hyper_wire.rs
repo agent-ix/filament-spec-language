@@ -210,7 +210,7 @@ fn a_package_hyper_item_does_not_fall_back_to_source() {
         .expect("remove only the fixture's retained source files");
     let path = ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -434,7 +434,7 @@ fn package_hyper_disposition_case(
         .expect("remove the fixture's retained sources");
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -545,7 +545,7 @@ hyper FixedSample using fs over behaviours (v: V::Vault)
         .expect("remove the fixture's retained sources");
     let package_path = ws.write(
         "package-analyze.json",
-        json!({"format": "native-analyze/1", "request": members})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
             .to_string()
             .as_bytes(),
     );
@@ -589,7 +589,7 @@ hyper FixedSample using fs over behaviours (v: V::Vault)
     assert!(fixed_sample["counterexample"].is_null(), "{document}");
 }
 
-/// through `native-analyze/1`: a step relation over reachable
+/// through `native-analyze/2`: a step relation over reachable
 /// transitions is checked by enumerating the tuples of its executions. Over
 /// the vault's `reset`, `h` is unchanged, so two resets from equal `h` agree
 /// on it, and the independently checked certificate settles it `proved`;
@@ -759,7 +759,7 @@ fn analyze_hyper_noninterference_and_opaque_share_one_deadlock_item() {
     );
 }
 
-/// FR-173-AC-6 (HP-5) through `native-analyze/1`: under the event-position
+/// FR-173-AC-6 (HP-5) through `native-analyze/2`: under the event-position
 /// profile `exists trace b of V { eventually [0, 2] holds(v.l @ b = 1) }`
 /// settles `proved` with a closed witness, and the `h` body settles `refuted`
 /// with a trap at the initial state; neither is `not-yet-implemented`. The

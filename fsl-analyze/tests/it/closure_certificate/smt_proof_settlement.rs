@@ -477,7 +477,7 @@ fn counter_smt_proof_settlement_emits_the_fr621_checker_member() {
     let serialized = settled.to_bytes().expect("the FR-621 document serializes");
     let document: serde_json::Value =
         serde_json::from_slice(&serialized).expect("the serialized document parses");
-    assert_eq!(document["format"], "filament-outcome/1");
+    assert_eq!(document["format"], "filament-outcome/2");
     assert_eq!(document["items"][0]["record"]["result"], "proved");
     // FR-290-AC-16: a certified proof stands whatever Z3 says, and the
     // settled item records Z3's verdict beside it.

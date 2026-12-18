@@ -39,7 +39,7 @@ fn request() -> Value {
             "extraction": {"body": {"authority": "agent-ix", "identity": "body", "document": "Body"}},
             "clauses": [{"clause": "parent_order", "package": spine::PACKAGE_IDENTITY}]
     });
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "model", "Model")}],
         "program": program,
@@ -260,7 +260,7 @@ fn command_clause_result_v2_omits_codegen_artifact_members() {
     let result = run(&write(directory.path(), &request()));
     let document = result.value.as_value();
     assert_eq!(result.exit_code, 0, "{document}");
-    assert_eq!(document["format"], "native-run-result/2");
+    assert_eq!(document["format"], "native-run-result/3");
     for member in [
         "generated_source",
         "generated_source_identity",
@@ -290,7 +290,7 @@ fn command_clause_result_v2_omits_codegen_artifact_members() {
         "the strict reader rejects a member outside the `/2` shape"
     );
 
-    for format in ["native-run-result/1", "native-run-result/3"] {
+    for format in ["native-run-result/1", "native-run-result/2"] {
         let mut wrong_version = document.clone();
         wrong_version["format"] = json!(format);
         assert!(
@@ -472,7 +472,7 @@ fn native_run_intake_accepts_exact_byte_limits_and_returns_incomplete_above_them
         profile v = \"filament.value.complete/v1\";\n\
         function answer using v(): Integer pure { 7 }\n";
     std::fs::write(directory.path().join("unit.native"), text).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": source("unit.native", "p", "P")},
         "call": {"function": "answer", "arguments": []}
     }});

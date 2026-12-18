@@ -50,7 +50,7 @@ fn two_model_parity(equal: bool) {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),
@@ -554,7 +554,7 @@ fn two_model_hyper_foreign_population_is_refused() {
         let package = analyze(
             &ws.write(
                 "foreign-package.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),

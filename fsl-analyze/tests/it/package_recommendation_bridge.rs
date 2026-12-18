@@ -40,7 +40,7 @@ fn source_and_package(ws: &Workspace, source: &str) -> (Value, Value) {
     let source = analyze(&ws.write("source.json", request.to_string().as_bytes()));
     assert_eq!(source.exit, 10, "Source: {}", source.document());
     let (members, _) = package_selection_named(ws, &request["request"], "recommendation");
-    let package_request = json!({"format": "native-analyze/1", "request": members});
+    let package_request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write("package.json", package_request.to_string().as_bytes()));
     assert_eq!(package.exit, 10, "Package: {}", package.document());
     (source.item(0), package.item(0))

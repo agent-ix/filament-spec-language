@@ -1,1 +1,1 @@
-{"format":"native-run/1","request":{"models":[],"package":{"file":"checked-package.json"},"call":{"function":"f","arguments":[{"parameter":"a","value":{"type":"integer","value":"7"}},{"parameter":"b","value":{"type":"integer","value":"0"}}]}}}
+{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"models":[],"package":{"file":"checked-package.json"},"call":{"function":"f","arguments":[{"parameter":"a","value":{"type":"integer","value":"7"}},{"parameter":"b","value":{"type":"integer","value":"0"}}]}}}

@@ -71,7 +71,7 @@ fn program() -> Value {
 fn compile_documents_are_deterministic_and_order_free() {
     let case = Case::new();
     case.write("unit.fsl", VALUE_UNIT.as_bytes());
-    let request = json!({"format": "native-compile/1",
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {"models": [], "program": program()}});
     let mut refused = request.clone();
     refused["request"]["program"]["source"]["file"] = json!("absent.fsl");
@@ -98,7 +98,7 @@ fn run_documents_are_deterministic_and_order_free() {
     let case = Case::new();
     case.write("unit.fsl", VALUE_UNIT.as_bytes());
     let call = |parameter: &str| {
-        json!({"format": "native-run/1", "request": {"models": [], "program": program(),
+        json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {"models": [], "program": program(),
             "call": {"function": "Remaining", "arguments": [
                 {"parameter": "total", "value": {"type":"integer", "value": "17"}},
                 {"parameter": parameter, "value": {"type":"integer", "value": "5"}}]}}})
@@ -147,7 +147,7 @@ fn analyze_documents_are_deterministic_and_order_free() {
                     "fields": {"value": {"integer": "0"}}}]}]}),
     );
     let request = |claim: &str| {
-        json!({"format": "native-analyze/1", "request": {"program": program(),
+        json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {"program": program(),
             "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "counter.json",
                 "authority": "contracts", "identity": "counter-reference",
                 "document": "CounterInput", "formal_revision": 1}}],
@@ -203,7 +203,7 @@ fn monitor_lines_are_deterministic_and_order_free() {
           record Load { bins: Int[0, 15]; }\n\
           temporal StaysLow using t over (s: Load) clock \"steps\" on origin { always holds(s.bins <= 6) }\n",
     );
-    let request = json!({"format": "native-monitor/1", "request": {"models": [],
+    let request = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
         "program": program(), "clauses": [{"name": "StaysLow"}], "trace": {"kind": "finite"}}});
     let (forward, backward) = both_orders(&case, &request);
     let records = b"{\"observation\":{\"sample\":{\"bins\":{\"integer\":\"2\"}}}}\n\

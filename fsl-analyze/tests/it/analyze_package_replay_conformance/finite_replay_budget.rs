@@ -39,7 +39,7 @@ fn both_inputs(name: &str, protocol: &str, check: impl Fn(&Workspace, &Value, u6
 }
 
 fn run(ws: &Workspace, members: &Value, caller: &Cancel) -> Run {
-    let input = json!({"format":"native-analyze/1","request":members});
+    let input = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":members});
     let path = ws.write("case.json", input.to_string().as_bytes());
     Run::from_analyze_result(fsl_command::command::analyze_with_providers(
         &path,
@@ -382,7 +382,7 @@ fn finite_replay_denied_invariant_precedes_later_invariants_and_candidate_cap() 
     );
     both_inputs("replay-invariants", &protocol, |ws, members, _| {
         let capped = |request: &Value| {
-            let input = json!({"format":"native-analyze/1","request":request});
+            let input = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":request});
             let path = ws.write("invariants.json", input.to_string().as_bytes());
             analyze_under(&path, &[(Setting::ExpansionMaxCandidates, 1)])
         };
@@ -420,7 +420,7 @@ fn finite_replay_preserves_the_expansion_candidate_limit() {
         &order_protocol(true),
         |ws, members, _| {
             // Placed can send either Boolean value of Ack.ok.
-            let request = json!({"format":"native-analyze/1","request":members});
+            let request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2","request":members});
             let path = ws.write("candidate.json", request.to_string().as_bytes());
             let (limited, events) = observe(
                 Evaluating(u64::MAX),

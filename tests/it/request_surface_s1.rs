@@ -43,7 +43,7 @@ fn extension_request(directory: &Path, extensions: Value) -> std::path::PathBuf 
         format!("{HEADER}profile r = \"ext.retention\";\n{FORM}\n"),
     )
     .unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:extension-request", "document": "Ext", "formal_revision": 1}},
@@ -74,7 +74,7 @@ fn extension_source_and_request(directory: &Path) -> (PathBuf, PathBuf) {
     let request = directory.join("run.json");
     std::fs::write(
         &request,
-        serde_json::to_vec(&json!({"format": "native-run/1", "request": {
+        serde_json::to_vec(&json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [],
             "program": {"source": {"file": "unit.native", "authority": "agent-ix",
                 "identity": "test:extension-run", "document": "Ext", "formal_revision": 1}},
@@ -88,7 +88,7 @@ fn extension_source_and_request(directory: &Path) -> (PathBuf, PathBuf) {
     (source, request)
 }
 
-/// FR-660: native-run/1 reads its request-owned extension catalog before
+/// FR-660: native-run/2 reads its request-owned extension catalog before
 /// parsing the selected form and executes the request.
 #[test]
 #[trace("TC-1740", "FR-660-AC-1")]
@@ -229,7 +229,7 @@ fn supplied_extension_conflicts_and_cycles_refuse() {
         format!("{HEADER}profile a = \"ext.a\";\nprofile b = \"ext.b\";\n{FORM}\n"),
     )
     .unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:extension-cycle", "document": "Ext", "formal_revision": 1}},
@@ -303,7 +303,7 @@ fn current_clause_request() -> Value {
             "document": document, "formal_revision": 1
         })
     };
-    json!({"format":"native-run/1", "request": {
+    json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format":"semantic-ir/2.0.0", "source":
             source("spine-model.semantic-ir.json", "SpineModel")}],
         "program": {"source": source("spine-unit.native", "SpineUnit")},
@@ -789,7 +789,7 @@ fn handoff_request(directory: &Path, handoff: Value) -> std::path::PathBuf {
         directory.join("program.native"),
     )
     .unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": "test:spine", "document": "Spine", "formal_revision": 1}},
@@ -1076,7 +1076,7 @@ fn an_extension_document_is_charged_against_dependent_bytes() {
         "{HEADER}profile r = \"ext.retention\";\n{FORM}\nfunction Keep using v (x: Integer): Integer pure {{ x }}\n"
     );
     std::fs::write(directory.path().join("unit.native"), &unit).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:extension-run", "document": "Ext", "formal_revision": 1}},
@@ -1122,7 +1122,7 @@ fn compile_header(directory: &Path, name: &str, lines: &str) -> Option<Value> {
     let header = format!("language \"ix:native\" edition \"1-draft\";\n{lines}");
     let unit = format!("{name}.native");
     std::fs::write(directory.join(&unit), header).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {"models": [],
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": [],
         "program": {"source": {"file": unit, "authority": "agent-ix",
             "identity": format!("test:{name}"), "document": "P",
             "formal_revision": 1}}}});
@@ -1858,7 +1858,8 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
         &fsl_command::outcome_format::outcome_document_bytes(&mismatch_document).unwrap(),
     )
     .unwrap();
-    assert_eq!(mismatch_wire["format"], "filament-outcome/1");
+    assert_eq!(mismatch_wire["format"], "filament-outcome/2");
+    assert_eq!(mismatch_wire["accounting_policy"], "filament.value.accounting/v2");
     assert_eq!(mismatch_wire["category"], "refusal");
     let mismatch = fsl_command::checked_handoff::verify(&directory.path().join("handoff"))
         .expect_err("an altered node count is refused");
@@ -1889,7 +1890,8 @@ fn inspect_handoff_verifies_and_refuses_an_altered_copy() {
         &fsl_command::outcome_format::outcome_document_bytes(&refusal_document).unwrap(),
     )
     .unwrap();
-    assert_eq!(refusal_wire["format"], "filament-outcome/1");
+    assert_eq!(refusal_wire["format"], "filament-outcome/2");
+    assert_eq!(refusal_wire["accounting_policy"], "filament.value.accounting/v2");
     assert_eq!(refusal_wire["category"], "refusal");
     assert!(
         refusal_wire["diagnostics"][0]["locus"]["pointer"].is_null(),

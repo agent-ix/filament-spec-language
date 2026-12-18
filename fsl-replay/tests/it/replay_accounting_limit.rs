@@ -3,7 +3,7 @@
 
 use filament_semantic_value::catalog::Category;
 use filament_exact::ScalarLimits;
-use fsl_foundation::budget::{AccountingPolicy, OutputAdmission, OutputAdmissionLimits};
+use fsl_foundation::budget::{OutputAdmission, OutputAdmissionLimits};
 use fsl_foundation::diagnostic::Code;
 use fsl_replay::settle::replay_result_function_json;
 use fsl_replay::spine::SpineStage;
@@ -78,22 +78,6 @@ fn execute_as_source(
         "job mismatch must precede observation admission: {result:?}"
     );
     result
-}
-
-#[trace("FR-862-AC-2")]
-#[test]
-fn accounting_policy_admission_cannot_fall_back_to_legacy_replay() {
-    let wire = request(SOURCE, "p", 3);
-    let limits = ReplayLimits::default();
-    let admitted = fsl_replay::decode_replay_request(wire.clone(), limits);
-    assert!(admitted.is_ok());
-    assert!(matches!(
-        fsl_replay::decode_replay_request_with_policy(wire, limits, AccountingPolicy::V2),
-        Err(fsl_replay::ReplayRequestRefusal::UnsupportedAccountingPolicy {
-            identity: "filament.value.accounting/v2",
-            supported: ["filament.value.accounting/v1"],
-        })
-    ));
 }
 
 #[trace("FR-071-AC-7")]

@@ -25,10 +25,10 @@ const SPINE_HEADER: &str =
     "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.model.complete/v1\";\n";
 
 /// Write `program` as `program.native` under `directory` with a
-/// native-compile/1 request selecting it, with no model imports.
+/// native-compile/2 request selecting it, with no model imports.
 fn spine_request(directory: &Path, program: &[u8]) {
     std::fs::write(directory.join("program.native"), program).unwrap();
-    let request = json!({"format":"native-compile/1","request":{"models":[],"program":{
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":{
         "source":{"file":"program.native","authority":"agent-ix","identity":"test:spine",
         "document":"Spine","formal_revision":1}}}});
     std::fs::write(
@@ -93,7 +93,7 @@ fn compile_refuses_runtime_request_shapes_without_reading_runtime_files() {
     let mut request: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
     let base_request = request.clone();
 
-    request["format"] = json!("native-run/1");
+    request["format"] = json!("native-run/2");
     request["request"]["program"]["source"]["file"] = json!("missing-program.native");
     request["request"]["models"] = json!([{"format":"missing-model-format","source":{
         "file":"missing-model.json"}}]);
@@ -104,14 +104,14 @@ fn compile_refuses_runtime_request_shapes_without_reading_runtime_files() {
     assert_eq!(value["stage"], "request", "{value}");
     assert_eq!(
         value["message"],
-        "invalid request: format native-run/1 is not read by compile; compile reads native-compile/1",
+        "invalid request: format native-run/2 is not read by compile; compile reads native-compile/2",
         "{value}"
     );
     assert!(value.get("artifact").is_none(), "{value}");
 
     for member in ["snapshots", "invocations", "selection", "package"] {
         let mut request = base_request.clone();
-        request["format"] = json!("native-compile/1");
+        request["format"] = json!("native-compile/2");
         request["request"]["program"]["source"]["file"] = json!("missing-program.native");
         request["request"]
             .as_object_mut()
@@ -126,14 +126,14 @@ fn compile_refuses_runtime_request_shapes_without_reading_runtime_files() {
     }
 }
 
-/// FR-031-AC-6 (TC-109): `native-compile/1` recognizes the run-only
+/// FR-031-AC-6 (TC-109): `native-compile/2` recognizes the run-only
 /// `extraction` member and refuses before opening the selected source.
 #[test]
 #[trace("TC-109", "FR-031-AC-6")]
 fn compile_refuses_extraction_before_reading_selected_files() {
     for extraction in [json!(null), json!({"source":"missing.md"})] {
         let directory = tempfile::tempdir().unwrap();
-        let request = json!({"format":"native-compile/1","request":{
+        let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":[{"format":"semantic-ir/2.0.0","source":{
                 "file":"missing-model.json","authority":"agent-ix",
                 "identity":"test:model","document":"Model","formal_revision":1}}],
@@ -225,7 +225,7 @@ fn source_selection_and_dependent_byte_refusals_are_typed() {
     assert!(value.get("artifact").is_none(), "{value}");
 }
 
-/// FR-027-AC-14 (TC-1210): native-compile/1 accepts a source-unit array,
+/// FR-027-AC-14 (TC-1210): native-compile/2 accepts a source-unit array,
 /// emits the FR-278 composition, and applies edition and byte limits to all
 /// units.
 #[test]
@@ -250,7 +250,7 @@ fn compile_accepts_a_multi_unit_program_array() {
                     "document":"Unit","formal_revision":1})
             })
             .collect::<Vec<_>>();
-        let job = json!({"format":"native-compile/1","request":{
+        let job = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
             "models":[],"program":program,"refinement_internals":[]}});
         std::fs::write(
             directory.path().join("compile.json"),
@@ -352,7 +352,7 @@ fn compile_accepts_a_multi_unit_program_array() {
         "{failure}"
     );
 
-    let empty = json!({"format":"native-compile/1","request":{"models":[],"program":[]}});
+    let empty = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"program":[]}});
     std::fs::write(
         directory.path().join("compile.json"),
         serde_json::to_vec(&empty).unwrap(),
@@ -472,7 +472,7 @@ fn compile_program_array_file_count_refusal_names_the_programs_group() {
                 "identity":format!("test:unit-{index}"),"document":"Unit","formal_revision":1})
         })
         .collect::<Vec<_>>();
-    let request = json!({"format":"native-compile/1","request":{
+    let request = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],"program":sources}});
     let path = directory.path().join("compile.json");
     std::fs::write(&path, serde_json::to_vec(&request).unwrap()).unwrap();
@@ -502,7 +502,7 @@ fn clause_run_file_count_refusal_names_the_observations_group() {
     let observations: serde_json::Map<String, Value> = (0..64)
         .map(|index| (format!("o{index}"), json!(format!("missing-{index}.json"))))
         .collect();
-    let request = json!({"format":"native-run/1","request":{
+    let request = json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[],
         "program":{"source":{"file":"missing.native","authority":"agent-ix",
             "identity":"test:count","document":"Count","formal_revision":1}},
@@ -1312,7 +1312,7 @@ fn refinement_internals_compile_matches_the_spine_composition() {
         )
         .unwrap();
     }
-    let mut job = json!({"format":"native-compile/1","request":{
+    let mut job = json!({"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{
         "models":[
             {"format":"semantic-ir/2.0.0","source":{"file":"model-0.json",
                 "authority":"agent-ix","identity":refinement_cas::SPEC,"document":"Abstract","formal_revision":1}},

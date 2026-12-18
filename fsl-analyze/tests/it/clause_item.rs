@@ -1298,7 +1298,7 @@ fn an_unused_temporal_clock_selection_does_not_change_independent_items() {
             invalid.document()
         );
     }
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": request["request"]["models"], "program": request["request"]["program"]}});
     let compile = fsl_command::command::compile(&fsl_command::command::CompileRequest::new(
         &ws.write("compile-missing.json", compile.to_string().as_bytes()),

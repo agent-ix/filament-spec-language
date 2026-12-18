@@ -91,10 +91,10 @@ fn routes(name: &str, extra: &str, items: Value) -> (Run, Run) {
         "invocation": crate::analyze_cli_support::function_invocation(),
         "items": items,
     });
-    let source = json!({"format": "native-analyze/1", "request": request});
+    let source = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request});
     let source = analyze(&ws.write("analyze.json", source.to_string().as_bytes()));
     let (members, _) = package_selection(&ws, &request);
-    let document = json!({"format": "native-analyze/1", "request": members});
+    let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members});
     let package = analyze(&ws.write("analyze-package.json", document.to_string().as_bytes()));
     (source, package)
 }

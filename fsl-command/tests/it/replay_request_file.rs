@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-862 (TC-2443), FSpec FR-715 (FSpec TC-1750): `command::run` reads a
-//! `native-replay/1` request file in FSpec FR-336's replay request encoding.
+//! `native-replay/2` request file in FSpec FR-336's replay request encoding.
 //! A replay reads its clock configurations from the proving package, so a
 //! `clocks` member is refused at stage `request`, naming it.
 
@@ -54,7 +54,7 @@ fn replay_request(extra: Value) -> Value {
             members.insert(name.clone(), value.clone());
         }
     }
-    json!({"format": "native-replay/1", "request": request})
+    json!({"format": "native-replay/2", "accounting_policy":"filament.value.accounting/v2", "request": request})
 }
 
 /// The request-stage refusal naming `member`, never the unknown-format
@@ -70,7 +70,7 @@ fn assert_names(output: &Output, member: &str) {
         "the refusal names {member}: {envelope}"
     );
     assert!(
-        !envelope.to_string().contains("native-replay/1 is not"),
+        !envelope.to_string().contains("native-replay/2 is not"),
         "a replay request is not an unknown format: {envelope}"
     );
 }
@@ -91,7 +91,7 @@ fn a_replay_request_file_refuses_a_clocks_member() {
         &run_file(&write(directory.path(), "extra.json", &extra)),
         "extra",
     );
-    let empty = json!({"format": "native-replay/1", "request": {}});
+    let empty = json!({"format": "native-replay/2", "accounting_policy":"filament.value.accounting/v2", "request": {}});
     assert_names(
         &run_file(&write(directory.path(), "empty.json", &empty)),
         "profile_selections",
@@ -138,7 +138,7 @@ fn function_source_documents(
 }
 
 /// One replay of `entry` over the package `command::compile` writes for
-/// `program` and `library`, in both forms: the `native-replay/1` request
+/// `program` and `library`, in both forms: the `native-replay/2` request
 /// file and the in-process request the same members construct.
 struct Fixture {
     directory: tempfile::TempDir,
@@ -162,7 +162,7 @@ impl Fixture {
         let path = write(
             directory.path(),
             "compile.json",
-            &json!({"format": "native-compile/1", "request": request}),
+            &json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request}),
         );
         let output = compile_file(&path);
         assert_eq!(
@@ -211,7 +211,7 @@ impl Fixture {
         site
     }
 
-    /// The `native-replay/1` request over `package`, in FSpec FR-336's
+    /// The `native-replay/2` request over `package`, in FSpec FR-336's
     /// mapping, with the sources in `byte_provision` files.
     fn request_file(&self, package: &Value) -> PathBuf {
         let site = self.site();
@@ -281,7 +281,7 @@ impl Fixture {
         write(
             self.directory.path(),
             "replay.json",
-            &json!({"format": "native-replay/1", "request": request}),
+            &json!({"format": "native-replay/2", "accounting_policy":"filament.value.accounting/v2", "request": request}),
         )
     }
 
@@ -779,7 +779,7 @@ fn a_source_checked_frame_request_requires_the_separate_frame_replay_entry() {
     let path = write(
         directory.path(),
         "frame.json",
-        &json!({"format":"native-replay/1","request":request}),
+        &json!({"format":"native-replay/2", "accounting_policy":"filament.value.accounting/v2","request":request}),
     );
     let error = fsl_command::command::run(&fsl_command::command::RunRequest::new(
         &path,
@@ -968,17 +968,17 @@ fn an_entry_point_refuses_the_limits_of_another_operation() {
     let other = write(
         directory.path(),
         "native-run.json",
-        &json!({"format": "native-run/1", "request": {}}),
+        &json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {}}),
     );
     let error = fsl_command::command::replay_with_limits(
         &other,
         RunLimits::default(),
         &CommandLimits::replay(),
     )
-    .expect_err("replay refuses a native-run/1 document");
+    .expect_err("replay refuses a native-run/2 document");
     assert_eq!(
         error.cause.to_string(),
-        "invalid request: format native-run/1 is not read by replay; replay reads native-replay/1",
+        "invalid request: format native-run/2 is not read by replay; replay reads native-replay/2",
     );
 }
 
@@ -1083,7 +1083,7 @@ fn replay_with_limits_applies_the_callers_settings() {
     );
 }
 
-/// FR-255-AC-33: a `native-replay/1` file run through `run` refuses a clocks
+/// FR-255-AC-33: a `native-replay/2` file run through `run` refuses a clocks
 /// override and an output override, naming each, and applies the caller's
 /// accounting counter.
 #[test]
@@ -1246,7 +1246,7 @@ fn a_replay_run_refuses_analysis_retained_bytes() {
     );
 }
 
-/// A `native-replay/1` request whose package member is not canonical JSON
+/// A `native-replay/2` request whose package member is not canonical JSON
 /// (one byte inserted) refuses with the package refusal in words, never the
 /// `Debug` structure of the reader's refusal.
 #[test]

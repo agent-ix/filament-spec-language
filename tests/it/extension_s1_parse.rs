@@ -317,7 +317,7 @@ fn a_leading_keyword_is_an_ordinary_identifier_outside_a_top_level_declaration_s
     assert_eq!(shape(&selected), shape(&unselected));
 }
 
-/// FR-660-AC-1 (TC-1740): a `native-compile/1` request's `extensions`
+/// FR-660-AC-1 (TC-1740): a `native-compile/2` request's `extensions`
 /// member supplies the definition catalog the unit selects `ext.retention`
 /// from, and the compile admits the `retention` form.
 #[test]
@@ -345,7 +345,7 @@ fn compile_applies_request_extension_definitions() {
         format!("{HEADER}profile r = \"ext.retention\";\n{FORM}\n"),
     )
     .unwrap();
-    let request = serde_json::json!({"format": "native-compile/1", "request": {
+    let request = serde_json::json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:extension-request", "document": "Ext", "formal_revision": 1}},

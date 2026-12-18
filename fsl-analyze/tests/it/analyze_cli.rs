@@ -25,7 +25,7 @@ fn a_malformed_request_is_a_named_refusal() {
     let ws = Workspace::new("cli-malformed");
     let path = ws.write(
         "analyze.json",
-        b"{\"format\": \"native-analyze/1\", \"request\": 7}",
+        b"{\"format\": \"native-analyze/2\", \"accounting_policy\": \"filament.value.accounting/v2\", \"request\": 7}",
     );
     let run = analyze(&path);
     assert_eq!(run.exit, 20);

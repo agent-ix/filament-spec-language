@@ -59,7 +59,7 @@ impl Case {
         }
         self.write(
             "monitor.json",
-            json!({"format": "native-monitor/1", "request": request})
+            json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": request})
                 .to_string()
                 .as_bytes(),
         )
@@ -175,11 +175,11 @@ fn recording_of(records: &[Value]) -> Value {
         "local_order": local_order, "correlations": correlations, "closure": closure})
 }
 
-/// The `native-analyze/1` package request's recording item over the
+/// The `native-analyze/2` package request's recording item over the
 /// recording `records` stream, compiled from the case's own program: its
 /// FR-621 entry and the request's exit code.
 fn finite(case: &Case, records: &[Value]) -> (Value, u8) {
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json",
             "authority": "test", "identity": "counter-model", "document": "Counter",
             "formal_revision": 1}}],
@@ -193,7 +193,7 @@ fn finite(case: &Case, records: &[Value]) -> (Value, u8) {
         "recording.json",
         recording_of(records).to_string().as_bytes(),
     );
-    let analyze = json!({"format": "native-analyze/1", "request": {
+    let analyze = json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "model.json",
             "authority": "test", "identity": "counter-model", "document": "Counter",
             "formal_revision": 1}}],

@@ -35,7 +35,7 @@ fn unit(bounds: &str, extra: &str) -> String {
 fn compile(unit: &str, clock_unit: &str) -> Output {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:timed-clock-unit", "document": "TimedClockUnit",

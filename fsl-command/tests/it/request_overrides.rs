@@ -41,7 +41,7 @@ fn compile_request(clocks: Option<Value>) -> Value {
     if let Some(clocks) = clocks {
         request["clocks"] = clocks;
     }
-    json!({"format": "native-compile/1", "request": request})
+    json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request})
 }
 
 /// A function-call run of the spine fixture; its `clocks` name no clock the
@@ -53,7 +53,7 @@ fn run_request(clocks: Option<Value>) -> Value {
     if let Some(clocks) = clocks {
         request["clocks"] = clocks;
     }
-    json!({"format": "native-run/1", "request": request})
+    json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": request})
 }
 
 fn refusal_of(error: &command::RunError) -> Value {
@@ -307,7 +307,7 @@ fn a_call_and_a_clause_run_refuse_an_output_override() {
         directory.path(),
         "clause.json",
         PROGRAM,
-        &json!({"format": "native-run/1", "request": {
+        &json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": {"source": source()},
             "clause": {"selection": {"temporal": {"name": "E", "trace": {"finite": []}}},
                 "observations": {"initial": "missing.json"}}}}),

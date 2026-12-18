@@ -109,7 +109,7 @@ fn assert_refusal(entry: Entry, document: &Value, message: &str, details: &Value
     assert!(!text.contains("unknown_wire"), "{value}");
 }
 
-const RUN: &str = "native-run/1";
+const RUN: &str = "native-run/2";
 
 /// FR-1047-AC-1: every missing member and group at once, as pointers.
 #[test]
@@ -117,7 +117,7 @@ const RUN: &str = "native-run/1";
 fn a_run_request_lists_every_missing_member() {
     assert_refusal(
         Entry::Run,
-        &json!({"format": RUN, "request": {}}),
+        &json!({"format": RUN, "accounting_policy": "filament.value.accounting/v2", "request": {}}),
         "invalid request: missing required members /request/models, /request/program | /request/package, /request/call | /request/clause | /request/items",
         &json!({"missing": ["/request/models", ["/request/program", "/request/package"], ["/request/call", "/request/clause", "/request/items"]]}),
     );
@@ -142,8 +142,8 @@ fn a_request_without_its_envelope_members_lists_only_those() {
     assert_refusal(
         Entry::Run,
         &json!({"format": "bogus/1"}),
-        "invalid request: format bogus/1 is not read by run; run reads native-run/1, native-monitor/1, native-replay/1",
-        &json!({"path": "/format", "accepted": ["native-run/1", "native-monitor/1", "native-replay/1"]}),
+        "invalid request: format bogus/1 is not read by run; run reads native-run/2, native-monitor/2, native-replay/2",
+        &json!({"path": "/format", "accepted": ["native-run/2", "native-monitor/2", "native-replay/2"]}),
     );
 }
 
@@ -166,7 +166,7 @@ fn an_argv_document_is_not_refused_as_a_missing_envelope() {
 #[test]
 #[trace("TC-3170", "FR-1047-AC-3")]
 fn a_monitor_request_lists_the_monitor_members() {
-    let document = json!({"format": "native-monitor/1", "request": {}});
+    let document = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {}});
     assert_refusal(
         Entry::Run,
         &document,
@@ -180,7 +180,7 @@ fn a_monitor_request_lists_the_monitor_members() {
         &json!({"missing": ["/request/models", "/request/program", "/request/clauses", "/request/trace"]}),
     );
     let mut example: Value =
-        serde_json::from_str(&command::request_example("native-monitor/1", None).unwrap()).unwrap();
+        serde_json::from_str(&command::request_example("native-monitor/2", None).unwrap()).unwrap();
     assert!(example["request"]
         .as_object_mut()
         .unwrap()
@@ -192,7 +192,7 @@ fn a_monitor_request_lists_the_monitor_members() {
         "invalid request: missing required member /request/records",
         &json!({"missing": ["/request/records"]}),
     );
-    let replay = json!({"format": "native-replay/1", "request": {}});
+    let replay = json!({"format": "native-replay/2", "accounting_policy":"filament.value.accounting/v2", "request": {}});
     let required_members: Vec<String> = fsl_command::replay_request::MEMBERS
         .iter()
         .map(|member| format!("/request/{member}"))
@@ -213,7 +213,7 @@ fn a_monitor_request_lists_the_monitor_members() {
 fn missing_members_are_listed_at_every_depth() {
     assert_refusal(
         Entry::Run,
-        &json!({"format": RUN, "request": {
+        &json!({"format": RUN, "accounting_policy": "filament.value.accounting/v2", "request": {
             "models": [{"source": {"file": "m.json"}}],
             "call": {"function": "main", "arguments": []},
             "program": {"source": {"file": "p.fsl"}}}}),
@@ -234,51 +234,51 @@ fn a_format_the_entry_does_not_read_names_the_accepted_formats() {
     let cases = [
         (
             Entry::Run,
-            "native-analyze/1",
-            "invalid request: format native-analyze/1 is not read by run; run reads native-run/1, native-monitor/1, native-replay/1",
-            json!(["native-run/1", "native-monitor/1", "native-replay/1"]),
+            "native-analyze/2",
+            "invalid request: format native-analyze/2 is not read by run; run reads native-run/2, native-monitor/2, native-replay/2",
+            json!(["native-run/2", "native-monitor/2", "native-replay/2"]),
         ),
         (
             Entry::RunReader,
-            "native-monitor/1",
-            "invalid request: format native-monitor/1 is not read by run-reader; run-reader reads native-run/1",
-            json!(["native-run/1"]),
+            "native-monitor/2",
+            "invalid request: format native-monitor/2 is not read by run-reader; run-reader reads native-run/2",
+            json!(["native-run/2"]),
         ),
         (
             Entry::Monitor,
-            "native-run/1",
-            "invalid request: format native-run/1 is not read by monitor; monitor reads native-monitor/1",
-            json!(["native-monitor/1"]),
+            "native-run/2",
+            "invalid request: format native-run/2 is not read by monitor; monitor reads native-monitor/2",
+            json!(["native-monitor/2"]),
         ),
         (
             Entry::Analyze,
-            "native-run/1",
-            "invalid request: format native-run/1 is not read by analyze; analyze reads native-analyze/1",
-            json!(["native-analyze/1"]),
+            "native-run/2",
+            "invalid request: format native-run/2 is not read by analyze; analyze reads native-analyze/2",
+            json!(["native-analyze/2"]),
         ),
         (
             Entry::Compile,
-            "native-run/1",
-            "invalid request: format native-run/1 is not read by compile; compile reads native-compile/1",
-            json!(["native-compile/1"]),
+            "native-run/2",
+            "invalid request: format native-run/2 is not read by compile; compile reads native-compile/2",
+            json!(["native-compile/2"]),
         ),
         (
             Entry::Export(ExportSelection::Ordinary),
             "native-export/1",
-            "invalid request: format native-export/1 is not read by export; export reads native-run/1",
-            json!(["native-run/1"]),
+            "invalid request: format native-export/1 is not read by export; export reads native-run/2",
+            json!(["native-run/2"]),
         ),
         (
             Entry::Run,
             "bogus/1",
-            "invalid request: format bogus/1 is not read by run; run reads native-run/1, native-monitor/1, native-replay/1",
-            json!(["native-run/1", "native-monitor/1", "native-replay/1"]),
+            "invalid request: format bogus/1 is not read by run; run reads native-run/2, native-monitor/2, native-replay/2",
+            json!(["native-run/2", "native-monitor/2", "native-replay/2"]),
         ),
     ];
     for (entry, format, message, accepted) in cases {
         assert_refusal(
             entry,
-            &json!({"format": format, "request": {}}),
+            &json!({"format": format, "accounting_policy": "filament.value.accounting/v2", "request": {}}),
             message,
             &json!({"path": "/format", "accepted": accepted}),
         );
@@ -286,7 +286,7 @@ fn a_format_the_entry_does_not_read_names_the_accepted_formats() {
 }
 
 fn counter_export(source: &Path) -> Value {
-    json!({"format": RUN, "request": {
+    json!({"format": RUN, "accounting_policy": "filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": source, "authority": "export-contracts",
             "identity": "contracts:bin-capacity", "document": "BinCapacity", "formal_revision": 1}},
@@ -305,14 +305,14 @@ fn a_missing_export_member_names_its_shape() {
     assert_refusal(
         Entry::Export(ExportSelection::Ordinary),
         &ordinary,
-        "invalid request: missing required member /request/export: export reads a native-run/1 request whose request holds an export object with at least profile and obligations",
+        "invalid request: missing required member /request/export: export reads a native-run/2 request whose request holds an export object with at least profile and obligations",
         &json!({"missing": ["/request/export"]}),
     );
     let evidence = counter_export(Path::new("absent.native"));
     assert_refusal(
         Entry::Export(ExportSelection::Evidence),
         &evidence,
-        "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
+        "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/2 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
         &json!({"missing": ["/request/export_evidence"]}),
     );
 }
@@ -325,12 +325,12 @@ fn a_run_request_given_to_export_lacks_the_export_member() {
     let selections = [
         (
             ExportSelection::Ordinary,
-            "invalid request: missing required member /request/export: export reads a native-run/1 request whose request holds an export object with at least profile and obligations",
+            "invalid request: missing required member /request/export: export reads a native-run/2 request whose request holds an export object with at least profile and obligations",
             json!({"missing": ["/request/export"]}),
         ),
         (
             ExportSelection::Evidence,
-            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/1 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
+            "invalid request: missing required member /request/export_evidence: export evidence reads a native-run/2 request whose request holds an export_evidence object with package, obligation, tool and artifact, and optionally trace and export",
             json!({"missing": ["/request/export_evidence"]}),
         ),
     ];
@@ -453,9 +453,9 @@ fn an_export_lacking_its_profile_keeps_the_export_refusal() {
 fn the_format_is_refused_before_a_present_export_member() {
     assert_refusal(
         Entry::Export(ExportSelection::Ordinary),
-        &json!({"format": "native-compile/1", "request": {"export": {}}}),
-        "invalid request: format native-compile/1 is not read by export; export reads native-run/1",
-        &json!({"path": "/format", "accepted": ["native-run/1"]}),
+        &json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {"export": {}}}),
+        "invalid request: format native-compile/2 is not read by export; export reads native-run/2",
+        &json!({"path": "/format", "accepted": ["native-run/2"]}),
     );
 }
 
@@ -466,10 +466,10 @@ fn the_format_is_refused_before_a_present_export_member() {
 fn an_unknown_or_repeated_member_wins_over_missing_members() {
     let directory = tempfile::tempdir().unwrap();
     let raw = [
-        r#"{"format":"native-run/1","request":{},"x":1}"#,
-        r#"{"format":"native-run/1","format":"native-run/1","request":{}}"#,
-        r#"{"format":"native-run/1","request":{"models":[],"models":[]}}"#,
-        r#"{"format":"native-run/1","request":{"z":1}}"#,
+        r#"{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{},"x":1}"#,
+        r#"{"format":"native-run/2","format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{}}"#,
+        r#"{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{"models":[],"models":[]}}"#,
+        r#"{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{"z":1}}"#,
     ];
     for entry in [
         Entry::Run,
@@ -482,12 +482,12 @@ fn an_unknown_or_repeated_member_wins_over_missing_members() {
     ] {
         for (index, text) in raw.iter().enumerate() {
             let format = match entry {
-                Entry::Compile => "native-compile/1",
-                Entry::Analyze => "native-analyze/1",
-                Entry::Monitor => "native-monitor/1",
-                _ => "native-run/1",
+                Entry::Compile => "native-compile/2",
+                Entry::Analyze => "native-analyze/2",
+                Entry::Monitor => "native-monitor/2",
+                _ => "native-run/2",
             };
-            let text = text.replace("native-run/1", format);
+            let text = text.replace("native-run/2", format);
             let path = directory.path().join(format!("request-{index}.json"));
             std::fs::write(&path, &text).unwrap();
             let (value, _) = call(entry, &path).expect("refused");
@@ -538,7 +538,7 @@ fn a_repeat_inside_a_member_subtree_keeps_the_missing_list() {
     let path = directory.path().join("request.json");
     std::fs::write(
         &path,
-        r#"{"format":"native-compile/1","request":{"refinement_internals":{"a":1,"a":2}}}"#,
+        r#"{"format":"native-compile/2", "accounting_policy":"filament.value.accounting/v2","request":{"refinement_internals":{"a":1,"a":2}}}"#,
     )
     .unwrap();
     let (value, exit) = call(Entry::Compile, &path).expect("refused");
@@ -560,7 +560,7 @@ fn a_repeat_in_a_plain_json_run_member_is_refused_as_a_repeat() {
     // The repeated name is decoded, however its second spelling escapes it.
     for repeated in [r#""a""#, r#""\u0061""#] {
         let text =
-            format!(r#"{{"format":"native-run/1","request":{{"items":{{"a":1,{repeated}:2}}}}}}"#);
+            format!(r#"{{"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2","request":{{"items":{{"a":1,{repeated}:2}}}}}}"#);
         std::fs::write(&path, text).unwrap();
         for entry in [Entry::Run, Entry::Export(ExportSelection::Ordinary)] {
             let (value, exit) = call(entry, &path).expect("refused");
@@ -578,18 +578,18 @@ fn a_repeat_in_a_plain_json_run_member_is_refused_as_a_repeat() {
 /// The seven inputs of FR-1047-AC-7 with the entry that reads each.
 fn example_inputs() -> Vec<(&'static str, Option<ExportSelection>, Entry)> {
     vec![
-        ("native-run/1", None, Entry::Run),
-        ("native-compile/1", None, Entry::Compile),
-        ("native-analyze/1", None, Entry::Analyze),
-        ("native-monitor/1", None, Entry::Monitor),
-        ("native-replay/1", None, Entry::Run),
+        ("native-run/2", None, Entry::Run),
+        ("native-compile/2", None, Entry::Compile),
+        ("native-analyze/2", None, Entry::Analyze),
+        ("native-monitor/2", None, Entry::Monitor),
+        ("native-replay/2", None, Entry::Run),
         (
-            "native-run/1",
+            "native-run/2",
             Some(ExportSelection::Ordinary),
             Entry::Export(ExportSelection::Ordinary),
         ),
         (
-            "native-run/1",
+            "native-run/2",
             Some(ExportSelection::Evidence),
             Entry::Export(ExportSelection::Evidence),
         ),
@@ -625,14 +625,15 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
             .keys()
             .map(String::as_str)
             .collect();
-        assert!(members == ["format", "request"] || members == ["request", "format"]);
+        assert!(members == ["accounting_policy", "format", "request"]);
         assert!(text.find("\"format\"") < text.find("\"request\""), "{text}");
         assert_eq!(document["format"], format);
+        assert_eq!(document["accounting_policy"], "filament.value.accounting/v2");
 
         let directory = tempfile::tempdir().unwrap();
         if matches!(
             (format, selection),
-            ("native-run/1", Some(ExportSelection::Evidence))
+            ("native-run/2", Some(ExportSelection::Evidence))
         ) {
             let positions = ["\"models\":", "\"program\":", "\"export_evidence\":"].map(|member| {
                 text.find(member)
@@ -656,7 +657,7 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         let path = directory.path().join("request.json");
         std::fs::write(&path, &text).unwrap();
         match (format, selection) {
-            ("native-replay/1", _) => {
+            ("native-replay/2", _) => {
                 // Over an empty directory the request's own byte provision
                 // is read while decoding: the missing file is refused.
                 std::fs::write(
@@ -736,7 +737,7 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
         for (name, _) in document["request"].as_object().unwrap() {
             let mut reduced = document.clone();
             reduced["request"].as_object_mut().unwrap().remove(name);
-            let (value, exit) = if format == "native-replay/1"
+            let (value, exit) = if format == "native-replay/2"
                 && matches!(name.as_str(), "invocation" | "observation")
             {
                 // The request reads its byte provision before it checks the
@@ -760,7 +761,7 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 refusal(entry, &reduced)
             };
             assert_eq!(exit, 20, "{format} without {name}: {value}");
-            if format == "native-replay/1" && name == "invocation" {
+            if format == "native-replay/2" && name == "invocation" {
                 // Required only of a function-target replay, so the request
                 // reader (FR-071-AC-33) names it, not the shape check.
                 assert_eq!(value["stage"], "request", "{value}");
@@ -777,7 +778,7 @@ fn every_request_example_is_read_back_and_each_member_is_required() {
                 );
                 continue;
             }
-            if format == "native-replay/1" && name == "observation" {
+            if format == "native-replay/2" && name == "observation" {
                 assert_eq!(value["stage"], "request", "{value}");
                 assert_eq!(value["code"], "invalid-request", "{value}");
                 assert!(
@@ -814,8 +815,8 @@ fn one_of_group(
     name: &str,
 ) -> Option<&'static [&'static str]> {
     let groups: &'static [&'static [&'static str]] = match (format, selection) {
-        ("native-run/1", None) => &[&["program", "package"], &["call", "clause", "items"]],
-        ("native-run/1", Some(ExportSelection::Ordinary)) | ("native-analyze/1", _) => {
+        ("native-run/2", None) => &[&["program", "package"], &["call", "clause", "items"]],
+        ("native-run/2", Some(ExportSelection::Ordinary)) | ("native-analyze/2", _) => {
             &[&["program", "package"]]
         }
         _ => &[],
@@ -827,7 +828,7 @@ fn one_of_group(
 #[test]
 #[trace("TC-3170", "FR-1047-AC-8")]
 fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
-    for format in ["native-prove/1", "native-generate/1"] {
+    for format in ["native-prove/2", "native-generate/2"] {
         let text = command::request_example(format, None).unwrap();
         assert_eq!(text, command::request_example(format, None).unwrap());
         let document: Value = serde_json::from_str(&text).unwrap();
@@ -838,8 +839,16 @@ fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
             .map(String::as_str)
             .collect();
         members.sort_unstable();
-        assert_eq!(members, ["format", "request"], "{text}");
+        assert_eq!(
+            members,
+            ["accounting_policy", "format", "request"],
+            "{text}"
+        );
         assert_eq!(document["format"], format);
+        assert_eq!(
+            document["accounting_policy"],
+            "filament.value.accounting/v2"
+        );
     }
     let unknown = command::request_example("native-export/1", None).unwrap_err();
     assert_eq!(
@@ -847,31 +856,31 @@ fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
         RequestExampleError::UnknownFormat {
             format: "native-export/1".to_owned(),
             known: vec![
-                "native-run/1",
-                "native-compile/1",
-                "native-analyze/1",
-                "native-prove/1",
-                "native-generate/1",
-                "native-monitor/1",
-                "native-replay/1"
+                "native-run/2",
+                "native-compile/2",
+                "native-analyze/2",
+                "native-prove/2",
+                "native-generate/2",
+                "native-monitor/2",
+                "native-replay/2"
             ],
         }
     );
     assert_eq!(
         unknown.to_string(),
-        "unknown request format native-export/1; request formats are native-run/1, native-compile/1, native-analyze/1, native-prove/1, native-generate/1, native-monitor/1, native-replay/1"
+        "unknown request format native-export/1; request formats are native-run/2, native-compile/2, native-analyze/2, native-prove/2, native-generate/2, native-monitor/2, native-replay/2"
     );
     let misplaced =
-        command::request_example("native-compile/1", Some(ExportSelection::Ordinary)).unwrap_err();
+        command::request_example("native-compile/2", Some(ExportSelection::Ordinary)).unwrap_err();
     assert_eq!(
         misplaced,
         RequestExampleError::SelectionNeedsRunFormat {
-            format: "native-compile/1".to_owned()
+            format: "native-compile/2".to_owned()
         }
     );
     assert_eq!(
         misplaced.to_string(),
-        "an export selection reads native-run/1, not native-compile/1"
+        "an export selection reads native-run/2, not native-compile/2"
     );
     for error in [&unknown, &misplaced] {
         assert_eq!(error.code().as_str(), "invalid-request");
@@ -879,7 +888,7 @@ fn the_example_entry_refuses_an_unknown_format_and_a_misplaced_selection() {
 }
 
 /// The serialized outcome document of the refusal the run entry gives
-/// `document`, validated against `OUTCOME_SCHEMA_1`; its one diagnostic.
+/// `document`, validated against `OUTCOME_SCHEMA_2`; its one diagnostic.
 fn refusal_diagnostic(document: &Value) -> Value {
     let directory = tempfile::tempdir().unwrap();
     let path = directory.path().join("request.json");
@@ -910,7 +919,7 @@ fn refusal_diagnostic(document: &Value) -> Value {
 #[test]
 #[trace("TC-3201", "FR-286-AC-38")]
 fn request_refusal_documents_serialize_missing_and_accepted_details() {
-    let missing = refusal_diagnostic(&json!({"format": RUN, "request": {}}));
+    let missing = refusal_diagnostic(&json!({"format": RUN, "accounting_policy": "filament.value.accounting/v2", "request": {}}));
     assert_eq!(missing["code"], "invalid-request", "{missing}");
     assert_eq!(
         missing["details"],
@@ -922,17 +931,24 @@ fn request_refusal_documents_serialize_missing_and_accepted_details() {
         missing["message"],
         "invalid request: missing required members /request/models, /request/program | /request/package, /request/call | /request/clause | /request/items"
     );
-    let accepted = refusal_diagnostic(&json!({"format": "native-analyze/1", "request": {}}));
+    let accepted = refusal_diagnostic(&json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {}}));
     assert_eq!(accepted["code"], "invalid-request", "{accepted}");
     assert_eq!(
         accepted["details"],
-        json!({"accepted": ["native-run/1", "native-monitor/1", "native-replay/1"], "path": "/format"}),
+        json!({"accepted": ["native-run/2", "native-monitor/2", "native-replay/2"], "path": "/format"}),
         "{accepted}"
     );
     assert_eq!(
         accepted["message"],
-        "invalid request: format native-analyze/1 is not read by run; run reads native-run/1, native-monitor/1, native-replay/1"
+        "invalid request: format native-analyze/2 is not read by run; run reads native-run/2, native-monitor/2, native-replay/2"
     );
+    let old = refusal_diagnostic(&json!({"format": "native-run/1", "request": {}}));
+    assert_eq!(old["code"], "invalid-request", "{old}");
+    assert_eq!(
+        old["details"]["accepted"],
+        json!(["native-run/2", "native-monitor/2", "native-replay/2"])
+    );
+    assert!(old["message"].as_str().unwrap().contains("native-run/1"));
 }
 
 /// FR-1047-AC-9: an export `request` that is not an object is refused naming
@@ -943,7 +959,7 @@ fn an_export_request_that_is_not_an_object_is_refused_naming_the_request() {
     for request in [json!(3), json!([]), json!("x"), json!(null), json!(true)] {
         assert_refusal(
             Entry::Export(ExportSelection::Ordinary),
-            &json!({"format": RUN, "request": request}),
+            &json!({"format": RUN, "accounting_policy": "filament.value.accounting/v2", "request": request}),
             "invalid clause request member /request: expected an object",
             &json!({}),
         );
@@ -964,12 +980,12 @@ fn source_selection() -> Value {
 
 /// FR-1047-AC-10's `program` request: a selected program and no run member.
 fn program_request() -> Value {
-    json!({"format": RUN, "request": {"models": [], "program": {"source": source_selection()}}})
+    json!({"format": RUN, "accounting_policy": "filament.value.accounting/v2", "request": {"models": [], "program": {"source": source_selection()}}})
 }
 
 /// FR-1047-AC-10's `package` request.
 fn package_request() -> Value {
-    json!({"format": RUN, "request": {"models": [], "package": {"file": "p.json"}}})
+    json!({"format": RUN, "accounting_policy": "filament.value.accounting/v2", "request": {"models": [], "package": {"file": "p.json"}}})
 }
 
 /// `document` with `request.<member>` set to `value`.
@@ -1276,7 +1292,7 @@ fn later_checks_give_way_to_the_no_run_member_refusal() {
 #[test]
 #[trace("FR-644-AC-26", "TC-3170", "FR-1047-AC-3")]
 fn a_monitor_request_requires_a_trace_unless_it_selects_a_protocol() {
-    let clauses = json!({"format": "native-monitor/1", "request": {"clauses": [{"name": "C"}]}});
+    let clauses = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {"clauses": [{"name": "C"}]}});
     assert_refusal(
         Entry::Monitor,
         &clauses,
@@ -1289,7 +1305,7 @@ fn a_monitor_request_requires_a_trace_unless_it_selects_a_protocol() {
         "invalid request: missing required members /request/models, /request/program, /request/trace, /request/records",
         &json!({"missing": ["/request/models", "/request/program", "/request/trace", "/request/records"]}),
     );
-    let protocol = json!({"format": "native-monitor/1", "request": {"protocol": {"name": "Flow"}}});
+    let protocol = json!({"format": "native-monitor/2", "accounting_policy":"filament.value.accounting/v2", "request": {"protocol": {"name": "Flow"}}});
     assert_refusal(
         Entry::Monitor,
         &protocol,

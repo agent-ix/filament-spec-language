@@ -1562,7 +1562,7 @@ impl Explored {
 
 /// The unit text (with `declaration` after the contracts), the domain
 /// package and the one initial snapshot of a single vault `(h, l)`, as files
-/// for a `native-analyze/1` request (FR-631).
+/// for a `native-analyze/2` request (FR-631).
 pub(crate) fn request_files(
     vault: Vault,
     reset: bool,

@@ -105,7 +105,10 @@ pub(crate) fn frame_input(
         request,
     };
     input.request.snapshots.insert(input.pre.clone(), pre_bytes);
-    input.request.snapshots.insert(input.post.clone(), post_bytes);
+    input
+        .request
+        .snapshots
+        .insert(input.post.clone(), post_bytes);
     input
         .request
         .invocations

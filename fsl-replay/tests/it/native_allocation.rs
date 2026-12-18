@@ -154,7 +154,8 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
     assert!(diagnostic["details"].get("bound").is_none());
     assert!(diagnostic["details"].get("setting").is_none());
     let wire = serde_json::json!({
-        "format": "filament-outcome/1",
+        "format": "filament-outcome/2",
+        "accounting_policy": "filament.value.accounting/v2",
         "operation": "replay",
         "last_stage": null,
         "category": "incomplete",
@@ -163,7 +164,7 @@ fn original_native_allocation_request_survives_the_outcome_writer() {
         "artifacts": [],
         "result": null,
     });
-    let schema: serde_json::Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1)
+    let schema: serde_json::Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2)
         .expect("published outcome schema JSON");
     let validator = jsonschema::JSONSchema::options()
         .with_draft(jsonschema::Draft::Draft202012)

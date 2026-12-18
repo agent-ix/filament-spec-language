@@ -536,7 +536,7 @@ fn the_strict_reader_refuses_a_number_length_and_a_foreign_counterexample_form()
     });
 }
 
-/// The `native-run/1` run of `clauses` over the spine model rebuilt as FR-190's
+/// The `native-run/2` run of `clauses` over the spine model rebuilt as FR-190's
 /// counter: `VersionNumber` is `Int[0, max]`, `ConfigVersion` has no other
 /// field, `operations` are its operations (each with at most one parameter
 /// `delta: Int[1, 6]`, modifying `versionNumber`), and the initial state is the
@@ -635,7 +635,7 @@ fn counter_run(
     request[member.0] = member.1;
     write_request(
         directory.path(),
-        &json!({"format": "native-run/1", "request": request}),
+        &json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request}),
     )
 }
 

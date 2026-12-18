@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-850 "Equality with the source route", FR-940, FR-124-AC-12 (QSL-2785):
-//! a derived deadlock-freedom item of a `native-analyze/1` request that
+//! a derived deadlock-freedom item of a `native-analyze/2` request that
 //! selects a v2 checked package whose unit selects two models settles from
 //! the package bytes exactly as the request over the source settles it: over
 //! the one model the subject reads it is proved or refuted with a replayed
@@ -124,7 +124,7 @@ struct World {
 
 impl World {
     fn package_run(&self) -> Run {
-        let document = json!({"format": "native-analyze/1", "request": self.members});
+        let document = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": self.members});
         analyze(
             &self
                 .ws

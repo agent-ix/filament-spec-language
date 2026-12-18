@@ -40,7 +40,8 @@ fn copy_example_fixture(directory: &Path) -> PathBuf {
 #[trace("FSpec-FR-322")]
 fn driver_provider_run_emits_the_complete_coll_cart_example_unit() {
     let request: Value = serde_json::from_str(REQUEST).expect("the checked-in request is JSON");
-    assert_eq!(request["format"], "native-run/1");
+    assert_eq!(request["format"], "native-run/2");
+    assert_eq!(request["accounting_policy"], "filament.value.accounting/v2");
     assert_eq!(request["request"]["models"], json!([]));
     assert!(request["request"].get("libraries").is_none());
     assert_eq!(

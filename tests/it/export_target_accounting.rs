@@ -4,7 +4,7 @@
 //! FR-756, FR-1015, FR-1022). Six cases per target: represented input, a
 //! conditional mapping, an unrepresented obligation, a failed target consumer,
 //! source-map identity and atomic output failure. Each case runs a
-//! `native-run/1` request through the command adapter and reads the export
+//! `native-run/2` request through the command adapter and reads the export
 //! outcome, the records and the file system.
 
 use crate::plan_export_surface::{braking_request, counter_request, COUNTER_UNIT};
@@ -302,7 +302,7 @@ fn assert_lean_rationals_guarded(text: &str, variables: &[&str]) {
 fn package_route(directory: &Path, path: &Path) -> (PathBuf, Value) {
     let request: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
     let mut compile = request.clone();
-    compile["format"] = json!("native-compile/1");
+    compile["format"] = json!("native-compile/2");
     let body = compile["request"].as_object_mut().unwrap();
     body.remove("export");
     body.insert("output".to_owned(), json!({"package": "package.json"}));

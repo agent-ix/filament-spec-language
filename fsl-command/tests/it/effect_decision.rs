@@ -118,7 +118,7 @@ impl Fixture {
             bound.document, self.baseline.document,
             "binding must not change formal output"
         );
-        let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+        let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
         assert!(
             jsonschema::JSONSchema::options()
                 .with_draft(jsonschema::Draft::Draft202012)
@@ -240,7 +240,7 @@ fn refused(outcome: &Outcome, cause: &str, reason: &str, pointer: &str) {
     assert!(message.contains(pointer), "{diagnostic}");
     assert_eq!(diagnostic["details"], Value::Null);
     assert_eq!(diagnostic["locus"], Value::Null);
-    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_1).unwrap();
+    let schema: Value = serde_json::from_str(fsl_replay::outcome::OUTCOME_SCHEMA_2).unwrap();
     assert!(
         jsonschema::JSONSchema::options()
             .with_draft(jsonschema::Draft::Draft202012)
@@ -1015,7 +1015,7 @@ fn checked_package_receipts_match_the_same_actual_recommendation() {
         source.document
     );
     assert_eq!(source.document["items"][0]["replay"]["reproduced"], true);
-    let compile = json!({"format": "native-compile/1", "request": {
+    let compile = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "program": fixture.request["request"]["program"], "models": fixture.request["request"]["models"],
         "handoff": {"directory": "handoff", "package_name": "recommendation", "native_join": {
             "work_units": 1_u64 << 40, "storage": 1_u64 << 24}}}});

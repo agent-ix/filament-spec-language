@@ -310,7 +310,7 @@ fn run(unit: &str, synthesis: Value) -> (u8, Value) {
 fn run_with(unit: &str, members: Value) -> (u8, Value) {
     let directory = tempfile::tempdir().unwrap();
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
-    let mut request = json!({"format": "native-run/1", "request": {
+    let mut request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": {"source": source("unit.native")}}});
     for (name, member) in members.as_object().unwrap() {
         request["request"][name] = member.clone();
@@ -332,7 +332,7 @@ fn run_with(unit: &str, members: Value) -> (u8, Value) {
 /// Read the public lifecycle refusal rather than the helper's legacy bare cause value.
 fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) -> (u8, Value) {
     let directory = tempfile::tempdir().expect("request directory");
-    let mut request = json!({"format": "native-run/1", "request": {
+    let mut request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "synthesis": member,
     }});
     if package {
@@ -341,7 +341,7 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
             unit.expect("package source"),
         )
         .expect("program file");
-        let compile = json!({"format": "native-compile/1", "request": {
+        let compile = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": {"source": source("unit.native")},
             "output": {"package": "package.json"},
             "handoff": {"directory": "handoff", "package_name": "w60-unit",
@@ -386,7 +386,7 @@ fn synthesis_refusal_document(unit: Option<&str>, member: Value, package: bool) 
 fn native_synthesis_selection_refusal_retains_completed_package_stage() {
     let unit = pick("Pick * Pick = 49", "");
     let expected = json!({
-        "format": "filament-outcome/1", "operation": "execute", "last_stage": "S5",
+        "format": "filament-outcome/2","accounting_policy":"filament.value.accounting/v2", "operation": "execute", "last_stage": "S5",
         "category": "refusal", "items": [], "artifacts": [], "result": null,
         "diagnostics": [{
             "cause": "missing-name", "code": "missing_declaration",
@@ -476,7 +476,7 @@ fn early_synthesis_decoder_refusal_keeps_no_reached_stage() {
 fn native_value_synthesis_late_member_refusal_retains_package_stage() {
     let unit = pick("Pick * Pick = 49", "");
     let expected = json!({
-        "format": "filament-outcome/1", "operation": "execute", "last_stage": "S5",
+        "format": "filament-outcome/2","accounting_policy":"filament.value.accounting/v2", "operation": "execute", "last_stage": "S5",
         "category": "refusal", "items": [], "artifacts": [], "result": null,
         "diagnostics": [{
             "cause": "unknown-member", "code": "invalid_runtime_input",
@@ -973,7 +973,7 @@ fn run_overridden(
     overrides: &RequestOverrides<'_>,
 ) -> (u8, Value) {
     let directory = tempfile::tempdir().unwrap();
-    let mut request = json!({"format": "native-run/1", "request": {"models": []}});
+    let mut request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {"models": []}});
     if package {
         std::fs::write(
             directory.path().join("package.json"),

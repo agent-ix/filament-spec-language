@@ -36,7 +36,7 @@ fn request(watermark: Value) -> Value {
                 "stamp": stamp})
         })
         .collect();
-    json!({"format": "native-run/1", "request": {
+    json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "unit.native", "authority": "agent-ix",
             "identity": "test:half-open", "document": "HalfOpen", "formal_revision": 1}},

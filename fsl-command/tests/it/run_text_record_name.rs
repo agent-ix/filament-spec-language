@@ -22,7 +22,7 @@ function make_shape using v(): Shape pure { Shape{corners: sequence[Point{x: 0},
 
 fn request(directory: &Path, function: &str) -> PathBuf {
     std::fs::write(directory.join("program.native"), PROGRAM).expect("program writes");
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": "example:rec", "document": "Records", "formal_revision": 1}},

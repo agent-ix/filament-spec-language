@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Further `fsl analyze` stubs for FR-621, FR-624, FR-625 and FR-627 to
 //! FR-634 (TC-1581 to TC-1594), driven through the driver binary
-//! (`$FSL_BIN`) from source plus a `native-analyze/1` request.
+//! (`$FSL_BIN`) from source plus a `native-analyze/2` request.
 
 use ix_trace_rs::trace;
 use serde_json::{json, Value};

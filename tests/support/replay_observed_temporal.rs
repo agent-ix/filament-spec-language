@@ -83,8 +83,8 @@ pub(crate) fn observed_replay_request(
     use filament_semantic_value::provenance::OccurrenceKey;
     use fsl_replay_base::identity::TracePosition;
     use fsl_replay_base::model_check::counterexample::ObservedTemporalStep;
-    use fsl_replay_base::target::{ReplayOverBinding, ReplayTarget};
     use fsl_replay_base::result::ReplaySource;
+    use fsl_replay_base::target::{ReplayOverBinding, ReplayTarget};
     use fsl_replay_base::witness::{Witness, WitnessEnvelope, WitnessPacket};
 
     let (base, packages) = unit_and_packages(OPERATIONS);
@@ -106,22 +106,23 @@ pub(crate) fn observed_replay_request(
     let package_name = fsl_semantics::library::LibraryName::new("fixture").expect("a library name");
     let dependencies = fsl_replay_spine::spine::DependencyInput::default();
     let execution_points = fsl_replay_spine::spine::StateClauseExecutionPoints::new();
-    let compiled = run_spine_with_temporal_selections_and_execution_points::<fsl_package::UseEmissionBudget>(
-        SpineUnit {
-            identity: &source_identity,
-            package: &package_name,
-            path,
-            bytes: &source_bytes,
-        },
-        &packages,
-        &dependencies,
-        &execution_points,
-        &temporal_selections,
-        None,
-        (!function_modes.is_empty()).then_some(&function_modes),
-        fsl_replay_spine::spine::SpineLimits::default(),
-    )
-    .expect("the temporal fixture compiles with its explicit clock selection");
+    let compiled =
+        run_spine_with_temporal_selections_and_execution_points::<fsl_package::UseEmissionBudget>(
+            SpineUnit {
+                identity: &source_identity,
+                package: &package_name,
+                path,
+                bytes: &source_bytes,
+            },
+            &packages,
+            &dependencies,
+            &execution_points,
+            &temporal_selections,
+            None,
+            (!function_modes.is_empty()).then_some(&function_modes),
+            fsl_replay_spine::spine::SpineLimits::default(),
+        )
+        .expect("the temporal fixture compiles with its explicit clock selection");
     let package = compiled.checked.package();
     let (clause_node, clause_facts) = package
         .checked()
@@ -179,7 +180,9 @@ pub(crate) fn observed_replay_request(
                     })
                     .and_then(|index| clause_node.clause().formula().node_id(index))
                     .map(|node| {
-                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                            node.index(),
+                        )
                     })
                     .expect("the formula has a holds atom"),
                 Some(index) => clause_node
@@ -187,7 +190,9 @@ pub(crate) fn observed_replay_request(
                     .formula()
                     .node_id(index)
                     .map(|node| {
-                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(node.index())
+                        filament_checked::model::temporal::FormulaNodeId::from_arena_index(
+                            node.index(),
+                        )
                     })
                     .expect("the formula node exists"),
             };

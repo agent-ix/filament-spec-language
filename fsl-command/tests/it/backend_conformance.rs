@@ -19,7 +19,7 @@ fn misplaced_interpreter_and_missing_supply_refuse_plain_and_requirement_calls()
         if let Some(requirements) = requirements {
             call["requirements"] = requirements;
         }
-        std::fs::write(&path, serde_json::to_vec(&json!({"format":"native-run/1", "request": {
+        std::fs::write(&path, serde_json::to_vec(&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models":[], "program":{"source":{"file":"unit.native", "authority":"backend-contract", "identity":"unit", "document":"Contract", "formal_revision":1}}, "call":call,
         }})).unwrap()).unwrap();
         for backends in [

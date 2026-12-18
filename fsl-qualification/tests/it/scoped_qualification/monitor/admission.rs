@@ -134,7 +134,7 @@ fn independent_self_referencing_envelope_cannot_hide_as_auxiliary() {
             fixture.file(
                 "extra.json",
                 &serde_json::to_vec(
-                    &json!({"format":"native-monitor/1","request":{"records":records}}),
+                    &json!({"format":"native-monitor/2","accounting_policy":"filament.value.accounting/v2","request":{"records":records}}),
                 )
                 .unwrap(),
             );

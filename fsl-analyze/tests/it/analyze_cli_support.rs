@@ -3,7 +3,7 @@
     dead_code,
     reason = "shared fixture support spans split integration test binaries"
 )]
-//! Shared harness for the `native-analyze/1` stubs (FR-620 to FR-636): writes
+//! Shared harness for the `native-analyze/2` stubs (FR-620 to FR-636): writes
 //! a request document and its files into a fresh directory, hands it to the
 //! in-process command adapter (`fsl_command::command::analyze`) with an FSpec
 //! FR-290 negotiation double standing for the driver's `negotiate_*`, and
@@ -135,7 +135,7 @@ impl Workspace {
 /// The handoff directory FR-850's `package` selection names.
 pub(crate) const HANDOFF: &str = "handoff";
 
-/// Compile the `models` and `program` of `request` (a `native-analyze/1`
+/// Compile the `models` and `program` of `request` (a `native-analyze/2`
 /// request object over files already in `ws`, with the `libraries` its
 /// program imports) into the FR-517 handoff directory [`HANDOFF`]; returns
 /// `request` with `package` selecting that directory in place of `program`
@@ -178,7 +178,7 @@ pub(crate) fn package_selection_named_with_mode(
     if let Some(clocks) = request.get("clocks") {
         compiled["clocks"] = clocks.clone();
     }
-    let compile = json!({"format": "native-compile/1", "request": compiled});
+    let compile = json!({"format": "native-compile/2", "accounting_policy": "filament.value.accounting/v2", "request": compiled});
     let compile_path = ws.write("compile.json", compile.to_string().as_bytes());
     let package =
         fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&compile_path))
@@ -336,7 +336,7 @@ pub(crate) fn counter_snapshot(objects: &[(&str, i64)]) -> Vec<u8> {
     .into_bytes()
 }
 
-/// The `request` object of a `native-analyze/1` document over `program`,
+/// The `request` object of a `native-analyze/2` document over `program`,
 /// the Counter domain package and the snapshot `start`, with `items`.
 pub(crate) fn request_members(items: Option<Value>) -> Value {
     let mut request = json!({
@@ -363,7 +363,7 @@ pub(crate) fn counter_request_with(ws: &Workspace, body: &str, request: Value) -
     );
     ws.write("model.json", &document(false));
     ws.write("start.json", &counter_snapshot(&[("a", 0)]));
-    let document = json!({"format": "native-analyze/1", "request": request});
+    let document = json!({"format": "native-analyze/2", "accounting_policy": "filament.value.accounting/v2", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 
@@ -427,7 +427,7 @@ pub(crate) fn label(item: &Value) -> &str {
 }
 
 /// Write `unit`, the domain package `model`, each snapshot of `snapshots`
-/// and a `native-analyze/1` request whose `request` object is the default
+/// and a `native-analyze/2` request whose `request` object is the default
 /// members plus `extra`; returns the request path.
 pub(crate) fn request_over(
     ws: &Workspace,
@@ -528,7 +528,7 @@ pub(crate) fn request_over(
             request["documents"] = Value::Array(documents);
         }
     }
-    let document = json!({"format": "native-analyze/1", "request": request});
+    let document = json!({"format": "native-analyze/2", "accounting_policy": "filament.value.accounting/v2", "request": request});
     ws.write("analyze.json", document.to_string().as_bytes())
 }
 

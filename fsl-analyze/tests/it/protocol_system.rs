@@ -328,7 +328,7 @@ fn assert_source_provision_refusal(
 ) {
     use fsl_foundation::budget::OutputAdmission;
     use fsl_replay::{Operation, OutcomeDocument, OutcomeItem, OutcomeStage, RequestIndex};
-    let expected = br#"{"artifacts":[],"category":"internal-failure","diagnostics":[],"format":"filament-outcome/1","items":[{"accounting":{"request_index":0,"settled_by":"result"},"category":"internal-failure","cause":null,"record":{"settled_by":"result"},"request_index":0,"result":"failed"}],"last_stage":"S6c","operation":"analyze","result":null}"#;
+    let expected = br#"{"artifacts":[],"category":"internal-failure","diagnostics":[],"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","items":[{"accounting":{"request_index":0,"settled_by":"result"},"category":"internal-failure","cause":null,"record":{"settled_by":"result"},"request_index":0,"result":"failed"}],"last_stage":"S6c","operation":"analyze","result":null}"#;
 
     let body = fill_unit("self.v <= 1", "")
         + &crate::protocol_counted_steps::claim("eventually[0,2] holds(k.v >= 2)");
@@ -468,7 +468,7 @@ fn non_clause_provision_errors_preserve_main_baseline() {
     use fsl_replay::{
         Operation, OutcomeDocument, OutcomeItem, OutcomeStage, RequestIndex, ResultLabel,
     };
-    const PROVED_BYTES: &[u8] = br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/1","items":[{"accounting":{"request_index":0,"settled_by":"result"},"basis":{"type":"exhaustive"},"category":"success","cause":null,"certification":"certified","record":{"settled_by":"result"},"request_index":0,"result":"proved"}],"last_stage":"S6c","operation":"analyze","result":null}"#;
+    const PROVED_BYTES: &[u8] = br#"{"artifacts":[],"category":"success","diagnostics":[],"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","items":[{"accounting":{"request_index":0,"settled_by":"result"},"basis":{"type":"exhaustive"},"category":"success","cause":null,"certification":"certified","record":{"settled_by":"result"},"request_index":0,"result":"proved"}],"last_stage":"S6c","operation":"analyze","result":null}"#;
 
     let body = fill_unit("self.v = 0", "terminal when { k.v = 1 };");
     let case = Case::new(&body, &[0]);

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-640: the `clocks` member of native-compile/1 and native-run/1 requests
+//! FR-640: the `clocks` member of native-compile/2 and native-run/2 requests
 //! through the library `command` over request files.
 //!
 //! Every unit here declares its clauses over a record trace subject. One
@@ -101,7 +101,7 @@ fn program() -> Value {
 }
 
 fn compile_request(clocks: Value) -> Value {
-    json!({"format": "native-compile/1", "request": {
+    json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [], "program": program(), "clocks": clocks}})
 }
 
@@ -559,7 +559,7 @@ fn a_model_steps_clause_compiles_without_clocks_and_derives_its_sequence_authori
         ),
     )
     .unwrap();
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": {"file": "m.json",
             "authority": "a", "identity": "a:m", "document": "M", "formal_revision": 1}}],
         "program": {"source": {"file": "t.native", "authority": "a", "identity": "a:t",
@@ -586,7 +586,7 @@ fn a_model_steps_clause_compiles_without_clocks_and_derives_its_sequence_authori
 fn a_run_request_compiles_under_its_clocks() {
     let directory = tempfile::tempdir().unwrap();
     let run = |name: &str, clocks: Option<Value>| {
-        let mut request = json!({"format": "native-run/1", "request": {
+        let mut request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": program(),
             "call": {"function": "seven", "arguments": []}}});
         if let Some(clocks) = clocks {

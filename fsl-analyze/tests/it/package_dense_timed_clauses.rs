@@ -291,7 +291,7 @@ fn an_unread_timed_model_cannot_route_an_untimed_subject() {
         analyze(
             &ws.write(
                 "package-analyze.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -679,7 +679,7 @@ fn package_timed_clause_selects_en6_and_settles_complete_controls() {
         let package = analyze(
             &ws.write(
                 "package-analyze.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -789,7 +789,7 @@ fn dense_timed_clauses_preserve_whole_result_and_exit_without_source() {
         let package = analyze(
             &ws.write(
                 "package-analyze.json",
-                json!({"format": "native-analyze/1", "request": members})
+                json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                     .to_string()
                     .as_bytes(),
             ),
@@ -866,7 +866,7 @@ fn punctual_model_time_clause_preserves_public_locus_from_bytes() {
     let package = analyze(
         &ws.write(
             "package-analyze.json",
-            json!({"format": "native-analyze/1", "request": members})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": members})
                 .to_string()
                 .as_bytes(),
         ),

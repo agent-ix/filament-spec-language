@@ -378,7 +378,7 @@ fn refused_compile_fixture(name: &str) -> Value {
     let source = std::path::Path::new(DIAGNOSTIC_DIRECTORY).join(format!("{name}.native"));
     std::fs::copy(&source, directory.path().join("program.native"))
         .expect("copy diagnostic source fixture");
-    let request = json!({"format": "native-compile/1", "request": {
+    let request = json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [],
         "program": {"source": {"file": "program.native", "authority": "agent-ix",
             "identity": format!("test:diagnostic-golden:{name}"), "document": "DiagnosticGolden",

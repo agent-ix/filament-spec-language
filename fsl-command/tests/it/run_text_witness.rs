@@ -65,7 +65,7 @@ fn paid_short_request(directory: &Path) -> std::path::PathBuf {
     std::fs::write(directory.join("data/paid-short.json"), PAID_SHORT)
         .expect("paid-short observation writes");
     let request = json!({
-        "format": "native-run/1",
+        "format": "native-run/2", "accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{
                 "format": "native-model-unit/1",

@@ -32,7 +32,7 @@ fn checked_protocol_identity_and_locus(tail: &str) -> (String, Value) {
     )
     .unwrap();
     let request = json!({
-        "format": "native-compile/1",
+        "format": "native-compile/2","accounting_policy":"filament.value.accounting/v2",
         "request": {
             "models": [{"format": "semantic-ir/2.0.0", "source": {
                 "file": "counter.json", "authority": "agent-ix",
@@ -442,7 +442,7 @@ fn checked_export_node(
 ) -> (Value, Value) {
     let directory = path.parent().unwrap();
     let mut compile: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
-    compile["format"] = json!("native-compile/1");
+    compile["format"] = json!("native-compile/2");
     let request = &mut compile["request"];
     request.as_object_mut().unwrap().remove("export");
     request["output"] = json!({"package": "package.json"});

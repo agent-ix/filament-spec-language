@@ -29,7 +29,7 @@ fn invoke(root: &Path, allowance: u64, cancel: &Cancel, count: &Count) -> (u8, V
     let path = root.join("preflight.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format":"native-run/1", "request":{
+        serde_json::to_vec(&json!({"format":"native-run/2", "accounting_policy":"filament.value.accounting/v2", "request":{
             "models":models(), "package":{"directory":"handoff"},
             "verification_plan":{"plan":"Release","document":{"file":"plan.json"},"seed":7},
             "requirements":{"backend":fsl_route::tie::EN1}

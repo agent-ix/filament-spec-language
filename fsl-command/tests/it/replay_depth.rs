@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-862-AC-4: a complete `native-replay/1` request refuses a deeply nested
+//! FR-862-AC-4: a complete `native-replay/2` request refuses a deeply nested
 //! member value naming it, on a small stack (ADR-030 D-1).
 
 use std::process::{Command, Stdio};
@@ -157,7 +157,7 @@ fn request(member: &str, value: &str) -> String {
         })
         .collect();
     format!(
-        r#"{{"format":"native-replay/1","request":{{{}}}}}"#,
+        r#"{{"format":"native-replay/2", "accounting_policy":"filament.value.accounting/v2","request":{{{}}}}}"#,
         body.join(",")
     )
 }
@@ -261,7 +261,7 @@ fn a_deep_unknown_member_of_an_empty_replay_request_refuses() {
     }
     for depth in [1_000, 16_000, 100_000] {
         let bytes = format!(
-            r#"{{"format":"native-replay/1","request":{{"z":{}}}}}"#,
+            r#"{{"format":"native-replay/2", "accounting_policy":"filament.value.accounting/v2","request":{{"z":{}}}}}"#,
             deep(depth)
         );
         let said = observed(

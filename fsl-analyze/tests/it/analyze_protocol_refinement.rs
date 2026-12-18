@@ -141,7 +141,7 @@ fn analyze_handover(name: &str, source: &str, max_states: Option<u64>) -> (Value
     ws.write("data/lock-free.json", LOCK_FREE.as_bytes());
     ws.write("program.fsl", source.as_bytes());
 
-    let mut request = json!({"format": "native-analyze/1", "request": {
+    let mut request = json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "program": {"source": {"file": "program.fsl", "authority": "test",
             "identity": "analyze-unit", "document": "AnalyzeUnit", "formal_revision": 1}},
         "models": [

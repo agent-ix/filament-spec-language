@@ -768,7 +768,7 @@ pub(crate) fn source(file: &str) -> Value {
         "document": "ModelUnit", "formal_revision": 1})
 }
 
-/// Write `files` into `directory` and a `native-compile/1` request over
+/// Write `files` into `directory` and a `native-compile/2` request over
 /// `program` and `models`, returning the request path.
 fn compile_request(
     directory: &Path,
@@ -788,7 +788,7 @@ fn compile_request(
         request[*member] = value.clone();
     }
     let path = directory.join("compile.json");
-    let envelope = json!({"format": "native-compile/1", "request": request});
+    let envelope = json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": request});
     std::fs::write(&path, serde_json::to_vec(&envelope).unwrap()).unwrap();
     path
 }
@@ -802,7 +802,7 @@ fn run_request(
     for (name, text) in files {
         std::fs::write(directory.join(name), text).unwrap();
     }
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": models,
         "program": {"source": source(program_file)},
         "call": {"function": "one", "arguments": [], "accounting": {"work_units": 1000}}
@@ -1579,7 +1579,7 @@ protocol Flow using p over (k: M::Cell) on origin {
         let compile: Value = serde_json::from_slice(&std::fs::read(compile).unwrap()).unwrap();
         std::fs::write(directory.path().join("protocol.fsl"), program).unwrap();
         let endpoint = json!({"population": "ix://test/relationship-export/cells", "key": "c"});
-        let request = json!({"format": "native-analyze/1", "request": {
+        let request = json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": {
             "program": {"source": source("protocol.fsl")},
             "models": [compile["request"]["models"][0]],
             "documents": [{"file": "start.json"}],
@@ -1725,7 +1725,7 @@ fn clause_request_honors_model_format_without_content_sniffing() {
                 "observations": {}
             }
         });
-        let path = write_route_request(directory.path(), "clause.json", "native-run/1", request);
+        let path = write_route_request(directory.path(), "clause.json", "native-run/2", request);
         let error = command::read_clause_run_request(&path)
             .err()
             .expect("the selected format must be enforced");
@@ -1751,7 +1751,7 @@ fn analyze_package_request_honors_model_format_without_content_sniffing() {
         let path = write_route_request(
             directory.path(),
             "analyze.json",
-            "native-analyze/1",
+            "native-analyze/2",
             request,
         );
         let error = command::prepare_analyze(&path, command::RunLimits::default())
@@ -1778,7 +1778,7 @@ fn package_run_request_honors_model_format_without_content_sniffing() {
         let path = write_route_request(
             directory.path(),
             "package-run.json",
-            "native-run/1",
+            "native-run/2",
             request,
         );
         let error = command::prepare_run(&fsl_command::command::RunRequest {
@@ -1815,7 +1815,7 @@ fn analyze_duplicate_domain_packages_keep_the_typed_conflict_refusal() {
     let path = write_route_request(
         directory.path(),
         "analyze.json",
-        "native-analyze/1",
+        "native-analyze/2",
         request,
     );
     let error = command::prepare_analyze(&path, command::RunLimits::default())
@@ -1966,7 +1966,7 @@ fn graph_clause_holds(directory: &Path, name: &str, key: &str) -> bool {
         serde_json::to_vec(&graph_snapshot()).unwrap(),
     )
     .unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "native-model-unit/1", "source": source("graph.fsl")}],
         "clause": {
             "selection": {"clause": {"name": name, "observation": "current",
@@ -2062,7 +2062,7 @@ fn run_instances(snapshot: &Value) -> (u8, Value) {
         serde_json::to_vec(snapshot).unwrap(),
     )
     .unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2", "accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "native-model-unit/1", "source": source("instances.fsl")}],
         "clause": {
             "selection": {"clause": {"name": "Holds", "observation": "current",
@@ -2158,7 +2158,7 @@ fn model_unit_object_invariant_selectable_by_name() {
             "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
     });
     let execute = |request: &Value| {
-        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        let path = write_route_request(dir, "run.json", "native-run/2", request.clone());
         command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290))
             .unwrap_or_else(|error| panic!("valid invariant request failed intake: {error}"))
     };
@@ -2475,7 +2475,7 @@ fn model_unit_operation_bounded_int_parameter() {
             "self": {"population": "ix://example/shop/orders", "key": "o1"}}}},
     });
     let execute = |request: &Value| {
-        let path = write_route_request(dir, "run.json", "native-run/1", request.clone());
+        let path = write_route_request(dir, "run.json", "native-run/2", request.clone());
         command::run(&command::RunRequest::new(&path, &crate::negotiation::Fr290)).unwrap_or_else(
             |error| {
                 panic!(

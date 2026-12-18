@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-644 "Protocol obligations": a protocol stream over the genuine compiler
 //! and package inputs settles through the package run's own FR-896 recording
-//! item, so its terminal, rows and exit equal the `native-analyze/1` package
+//! item, so its terminal, rows and exit equal the `native-analyze/2` package
 //! request's `global-conformance` item over the same recording.
 
 use super::*;
@@ -128,7 +128,7 @@ fn stream(
     }
     let path = ws.write(
         "stream.json",
-        &serde_json::to_vec(&json!({"format": "native-monitor/1", "request": request})).unwrap(),
+        &serde_json::to_vec(&json!({"format":"native-monitor/2","accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     );
     let mut events = Vec::new();
     let summary = command::monitor(

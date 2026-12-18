@@ -55,7 +55,7 @@ fn compile_handoff(directory: &Path) {
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": compile})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2", "accounting_policy":"filament.value.accounting/v2", "request": compile})).unwrap(),
     )
     .unwrap();
     command::compile(&command::CompileRequest::new(&path)).expect("the library program compiles");
@@ -72,7 +72,7 @@ fn analyze_request(directory: &Path) -> PathBuf {
     let path = directory.join("analyze.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-analyze/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-analyze/2", "accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     path

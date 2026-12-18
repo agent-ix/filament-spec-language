@@ -42,7 +42,7 @@ fn authoritative_request(path: &Path) -> Value {
 fn clock_request(file: &str, clause: &str, trace: Value) -> Value {
     let path = corpus(&format!("{file}.request.json"));
     let mut request = authoritative_request(&path);
-    request["format"] = json!("native-run/1");
+    request["format"] = json!("native-run/2");
     request["request"]["clause"] = json!({
         "selection": {"temporal": {"name": clause, "trace": trace}}, "observations": {}});
     request
@@ -79,7 +79,7 @@ fn model_subject_window_aggregates_refuse_at_the_aggregate() {
         "file": root.join("model/rover.semantic-ir.json"), "authority":"example",
         "identity":"example:rover/model", "document":"model", "formal_revision":1}});
     let request = |file: &str| {
-        json!({"format":"native-compile/1", "request": {
+        json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models":[model.clone()], "program":{"source":source(&corpus(file))}}})
     };
     let control = command::compile(&fsl_command::command::CompileRequest::new(&write(
@@ -167,7 +167,7 @@ fn timed_model_declines_untimed_snapshots_with_trace_kind_evidence() {
     ] {
         let mut request =
             authoritative_request(&root.join("requests/timed-safe-stop-compiles.json"));
-        request["format"] = json!("native-run/1");
+        request["format"] = json!("native-run/2");
         request["request"]["clause"] = json!({"selection":{"temporal": {
             "name":"SafeStopWithin200msModelTime", "trace":trace,
             "over":{"reference":{"population":"ix://example/rover/rovers","key":"r1"}}}},
@@ -376,7 +376,7 @@ fn public_analyze_proves_fair_each_service_and_refutes_unfair_service() {
     let root = examples.join("lock");
     let directory = tempfile::tempdir().unwrap();
     let mut request = authoritative_request(&root.join("requests/fairness/one-served.json"));
-    request["format"] = json!("native-analyze/1");
+    request["format"] = json!("native-analyze/2");
     request["request"]["documents"] = json!([{"file":root.join("data/lock-free.json")}]);
     request["request"]["items"] = json!([
         {"claim":"ServedWithoutFairness"}, {"claim":"ServedIfAcquireIsStronglyFair"},

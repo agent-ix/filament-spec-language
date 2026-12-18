@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-1039 (TC-3019) and FR-100-AC-22: a `native-run/1` request that
+//! FR-1039 (TC-3019) and FR-100-AC-22: a `native-run/2` request that
 //! selects a checked package in place of a `program` runs from the package's
 //! own `lock` and name rows, never reads or compiles source, and refuses a
 //! package that cannot run at stage `request` with the code and locus stated.
@@ -48,7 +48,7 @@ fn compile(directory: &Path, unit: &str, members: Value) {
     let path = directory.join("compile.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-compile/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     fsl_command::command::compile(&fsl_command::command::CompileRequest::new(&path))
@@ -57,12 +57,12 @@ fn compile(directory: &Path, unit: &str, members: Value) {
     std::fs::remove_file(directory.join("unit.native")).unwrap();
 }
 
-/// Runs `request` as a `native-run/1` request in `directory`.
+/// Runs `request` as a `native-run/2` request in `directory`.
 fn run(directory: &Path, request: Value) -> (u8, Value) {
     let path = directory.join("request.json");
     std::fs::write(
         &path,
-        serde_json::to_vec(&json!({"format": "native-run/1", "request": request})).unwrap(),
+        serde_json::to_vec(&json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": request})).unwrap(),
     )
     .unwrap();
     match fsl_command::command::run(&fsl_command::command::RunRequest::new(

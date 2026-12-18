@@ -365,11 +365,11 @@ fn i11_assembly_and_reference_override_share_the_resolved_selection() {
 #[trace("FR-563-AC-21", "FR-563-AC-19")]
 fn selected_native_mismatch_is_restored_in_both_qualification_parity_paths() {
     let mut fixture = Fixture::new();
-    fixture.file("native.json", br#"{"format":"native-run/1","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{"work_units":0}}}}"#);
+    fixture.file("native.json", br#"{"format":"native-run/2","accounting_policy":"filament.value.accounting/v2","request":{"program":{"source":{"file":"good.native","authority":"test","identity":"native","document":"Native","formal_revision":1}},"models":[],"call":{"function":"Keep","arguments":[],"accounting":{"work_units":0}}}}"#);
     fixture.replace_b(
         json!({"consumer_type":"runtime","operation":"run"}),
         json!([{"kind":"input","path":"native.json"},{"kind":"source","path":"good.native"}]),
-        json!({"disposition":"value","value":{"format":"filament-outcome/1","category":"incomplete","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"incomplete","limit":{"kind":"work_units","field":"work_units","setting":"accounting.work_units","bound":"0","counter":"1"}}}}),
+        json!({"disposition":"value","value":{"format":"filament-outcome/2","accounting_policy":"filament.value.accounting/v2","category":"incomplete","operation":"execute","last_stage":"S6a","artifacts":[],"diagnostics":[],"items":[],"result":{"kind":"incomplete","limit":{"kind":"work_units","field":"work_units","setting":"accounting.work_units","bound":"0","counter":"1"}}}}),
     );
     fixture.document["vectors"][2]["id"] = json!("b-native");
     fixture.write();

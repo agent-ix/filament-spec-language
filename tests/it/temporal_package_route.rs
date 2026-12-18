@@ -156,7 +156,7 @@ mod source_journeys {
     fn source_request(directory: &Path, clause: &str, trace: Value) -> PathBuf {
         let source =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/temporal/operators.native");
-        let request = json!({"format":"native-run/1", "request": {
+        let request = json!({"format":"native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
             "models": [], "program": {"source": {
                 "file": source, "authority": "agent-ix", "identity": "test:temporal-corpus",
                 "document": "TemporalCorpus", "formal_revision": 1}},

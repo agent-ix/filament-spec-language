@@ -93,7 +93,7 @@ fn an_atom_pure_call_preserves_the_verdict_and_replayed_refutations() {
     ws.write("start.json", &counter_snapshot(&[("a", 0), ("b", 0)]));
     let request_path = ws.write(
         "analyze.json",
-        json!({"format": "native-analyze/1", "request": request_members(Some(json!([
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": request_members(Some(json!([
             {"claim": "Fails"},
             {"claim": "Fails", "reductions": {"partial_order": true}}
         ])))})
@@ -216,7 +216,7 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         .clone();
     let package_path = ws.write(
         "analyze-package.json",
-        json!({"format": "native-analyze/1", "request": selected})
+        json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
             .to_string()
             .as_bytes(),
     );
@@ -281,7 +281,7 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
         let (selected, _) = package_selection(&ws, &selection);
         ws.write(
             "analyze-package.json",
-            json!({"format": "native-analyze/1", "request": selected})
+            json!({"format":"native-analyze/2","accounting_policy":"filament.value.accounting/v2", "request": selected})
                 .to_string()
                 .as_bytes(),
         )
@@ -329,7 +329,7 @@ fn constraint_request_key_truth_and_invalid_selections_are_typed() {
     let bad = "constraint Bad using v on M::Counter::bump { true }\n";
     let _ = counter_request_with(&bad_ws, bad, request_members(None));
     let source_request = request_members(None);
-    let compile_request = json!({"format": "native-compile/1", "request": {
+    let compile_request = json!({"format":"native-compile/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": source_request["models"], "program": source_request["program"],
         "handoff": {"directory": HANDOFF, "package_name": "bad-constraint",
             "native_join": {"work_units": 1_u64 << 40, "storage": 1_u64 << 24}}

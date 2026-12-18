@@ -13,7 +13,7 @@ fn run_initial(models: Models<'_>, unit: &str, snapshot: &Value, profile: &str) 
     }
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     std::fs::write(directory.path().join("initial.json"), snapshot.to_string()).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": entries,
         "program": {"source": source("unit.native", "test:lowering:snapshot")},
         "export": {"profile": profile, "obligations": ["Low"],
@@ -135,7 +135,7 @@ fn run_spine_initial(snapshot: &Value, profile: &str) -> (u8, Value) {
         invariant Low using v on Config::ConfigVersion at current { self.versionNumber >= 0 }\n";
     std::fs::write(directory.path().join("unit.native"), unit).unwrap();
     std::fs::write(directory.path().join("initial.json"), snapshot.to_string()).unwrap();
-    let request = json!({"format": "native-run/1", "request": {
+    let request = json!({"format": "native-run/2","accounting_policy":"filament.value.accounting/v2", "request": {
         "models": [{"format": "semantic-ir/2.0.0", "source": source(
             "spine-model.semantic-ir.json", "test:w53:spine"
         )}],
