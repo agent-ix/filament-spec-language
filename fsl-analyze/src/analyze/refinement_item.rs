@@ -138,6 +138,7 @@ pub(super) fn refinement_item_under_policy<'a>(
                     abstract_initial,
                     &form,
                     &limits,
+                    policy,
                     super::ItemControl {
                         cancel,
                         output_owner,
@@ -171,6 +172,7 @@ fn run(
     abstract_initial: AbstractInitial,
     form: &TemporalItem,
     limits: &AnalyzeLimits,
+    policy: AccountingPolicy,
     control: super::ItemControl<'_>,
 ) -> Result<EngineReport, super::AnalyzeRefusal> {
     let super::ItemControl {

@@ -1363,7 +1363,7 @@ fn work<'a>(
         limits,
         shared,
         cancel,
-        fsl_foundation::budget::AccountingPolicy::V2,
+        fsl_foundation::budget::AccountingPolicy::V1,
     )
 }
 
