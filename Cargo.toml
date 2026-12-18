@@ -13,7 +13,7 @@ fsl-replay-clause = { path = "fsl-replay-clause" }
 fsl-replay-settle = { path = "fsl-replay-settle" }
 fsl-replay-outcome = { path = "fsl-replay-outcome" }
 fsl-replay-planner = { path = "fsl-replay-planner" }
-filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "e457bee54816e923be7a992eb6fa5b4758b69ace" }
+filament-specification = { package = "filament-specification-qualification", git = "https://github.com/agent-ix/filament-specification", rev = "f50d146c5edcac96221b6d362b21d9024a229973" }
 # `default-features = false`: the encoder builds `no_std` + `alloc`, so the
 # layer-SV leaf `filament-semantic-value` can mint the compound-unit id
 # through it; a crate that writes through `io::Write` turns on `std`.
