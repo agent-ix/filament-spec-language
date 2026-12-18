@@ -182,6 +182,9 @@ struct LinkedResultSequenceStage {
 }
 
 #[derive(Debug)]
+struct LinkedResultDocumentStage(Value);
+
+#[derive(Debug)]
 struct SupportedWithoutResultStage;
 
 impl fsl_analyze::analyze::LinkedResultProvider for SupportedWithoutResultStage {
@@ -237,6 +240,17 @@ impl fsl_analyze::analyze::LinkedResultProvider for LinkedResultSequenceStage {
             "artifacts":[], "results":results, "counterexamples":[],
             "accounting":accounting
         }))
+    }
+}
+
+impl fsl_analyze::analyze::LinkedResultProvider for LinkedResultDocumentStage {
+    fn settle(
+        &self,
+        _request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        Ok(self.0.clone())
     }
 }
 
@@ -1519,6 +1533,171 @@ fn linked_unbound_precondition_checks_without_a_provider_result() {
     assert_eq!(item["result"], "proved", "{item}");
     assert_eq!(item["accounting"]["settled_by"], "result");
     assert!(item["accounting"].get("tool").is_none(), "{item}");
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-99")]
+fn linked_replay_accounting_vectors_retain_attempt_and_trust_rules() {
+    let vectors: Value = serde_json::from_slice(
+        filament_specification::published_file("proposals/backend-provider-v1/vectors.json")
+            .expect("the pinned FSpec publishes linked accounting vectors"),
+    )
+    .expect("provider vectors are JSON");
+    let positive = |name: &str| {
+        vectors["positive"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["name"] == name)
+            .unwrap_or_else(|| panic!("missing linked accounting vector {name}"))["document"]
+            .clone()
+    };
+    let refusal_vector = |id: &str| {
+        let refusal = vectors["reader_refusals"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|vector| vector["id"] == id)
+            .unwrap_or_else(|| panic!("missing linked accounting refusal {id}"));
+        let mut document = positive(refusal["base"].as_str().unwrap());
+        for mutation in refusal["mutation"].as_array().unwrap() {
+            match mutation["op"].as_str().unwrap() {
+                "remove" => {
+                    let path = mutation["path"].as_str().unwrap();
+                    let parts = path.trim_start_matches('/').split('/').collect::<Vec<_>>();
+                    let mut cursor = &mut document;
+                    for part in &parts[..parts.len() - 1] {
+                        cursor = if let Ok(index) = part.parse::<usize>() {
+                            &mut cursor[index]
+                        } else {
+                            &mut cursor[*part]
+                        };
+                    }
+                    let part = parts.last().unwrap();
+                    if let Ok(index) = part.parse::<usize>() {
+                        cursor.as_array_mut().unwrap().remove(index);
+                    } else {
+                        cursor.as_object_mut().unwrap().remove(*part);
+                    }
+                }
+                "add" => {
+                    let path = mutation["path"].as_str().unwrap();
+                    let (parent_path, member) = path.rsplit_once('/').unwrap();
+                    let mut parent_value = &mut document;
+                    for part in parent_path.trim_start_matches('/').split('/') {
+                        parent_value = if let Ok(index) = part.parse::<usize>() {
+                            &mut parent_value[index]
+                        } else {
+                            &mut parent_value[part]
+                        };
+                    }
+                    if let Ok(index) = member.parse::<usize>() {
+                        parent_value
+                            .as_array_mut()
+                            .unwrap()
+                            .insert(index, mutation["value"].clone());
+                    } else {
+                        parent_value[member] = mutation["value"].clone();
+                    }
+                }
+                operation => panic!("unsupported authored mutation {operation}"),
+            }
+        }
+        (document, refusal["expected"].clone())
+    };
+    let run = |claim: &str, source: &str, document: Value| {
+        let (case, _) = prepare_source_case();
+        case.write("workflow.fsl", format!("{SOURCE}{source}\n").as_bytes());
+        case.write(
+            "proof-crate/Cargo.toml",
+            b"[package]\nname=\"proof-crate\"\n",
+        );
+        case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+        case.write("bin/cargo-kani", b"tool\n");
+        let mut request = prove_request(false);
+        request["request"]["items"] = json!([{
+            "claim":claim, "kind":"operation-contract", "backend":"kani",
+            "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
+        }]);
+        let path = case.json("linked-accounting-vector.json", &request);
+        command::prove_with_providers_and_limits(
+            &path,
+            RunLimits::default(),
+            &CommandLimits::prove(),
+            &crate::negotiation::Fr290,
+            vec![linked_kani_backend_with(Box::new(
+                LinkedResultDocumentStage(document),
+            ))],
+            &ProviderOptions {
+                engine_set: fsl_analyze::provider::EngineSet::Empty,
+                ..ProviderOptions::default()
+            },
+            &Cancel::new(),
+        )
+        .expect("the FSL linked-result reader settles the vector")
+    };
+    let post =
+        "post AppendOne using values on Queue::Counter::inc { self.value - pre(self.value) = 1 }";
+    let pre = "pre EntrySafe using values on Queue::Counter::inc { self.value >= 0 }";
+
+    for name in [
+        "linked-kani-replay-source-capture-refused",
+        "linked-kani-replay-exited-without-record",
+    ] {
+        let document = positive(name);
+        let result = run("AppendOne", post, document.clone());
+        let item = &result.outcome.items()[0];
+        assert_eq!(item["result"], "inconclusive", "{name}: {item}");
+        assert_eq!(
+            item["accounting"]["failure_detail"], document["accounting"][0]["failure_detail"],
+            "{name}: {item}"
+        );
+        assert_eq!(
+            item["accounting"].get("trust_assumption"),
+            document["accounting"][0].get("trust_assumption"),
+            "{name}: {item}"
+        );
+    }
+
+    for (id, claim, source) in [
+        (
+            "FR331-R24-refutation-without-attempted-call-trust",
+            "AppendOne",
+            post,
+        ),
+        ("FR331-R25-trust-on-proof", "EntrySafe", pre),
+        ("FR331-R26-trust-on-no-call-witness", "EntrySafe", pre),
+    ] {
+        let (document, expected) = refusal_vector(id);
+        let result = run(claim, source, document);
+        let pointer = expected["pointer"].as_str().unwrap();
+        let code = expected["code"].as_str().unwrap();
+        let cause = expected["cause"].as_str().unwrap();
+        assert!(
+            result.outcome.diagnostics().iter().any(|diagnostic| {
+                diagnostic["code"] == code
+                    && diagnostic["cause"] == cause
+                    && diagnostic.to_string().contains(pointer)
+            }),
+            "{id}: {:?}",
+            result.outcome.diagnostics()
+        );
+    }
+
+    let mut malformed = positive("linked-kani-replay-exited-without-record");
+    malformed["accounting"][0]["trust_assumption"] = json!("unrecognized-runner-trust");
+    let result = run("AppendOne", post, malformed);
+    assert!(
+        result.outcome.diagnostics().iter().any(|diagnostic| {
+            diagnostic["code"] == "invalid_result"
+                && diagnostic["cause"] == "invalid-value"
+                && diagnostic
+                    .to_string()
+                    .contains("/accounting/0/trust_assumption")
+        }),
+        "malformed trust: {:?}",
+        result.outcome.diagnostics()
+    );
 }
 
 #[test]

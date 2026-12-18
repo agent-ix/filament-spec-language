@@ -5608,6 +5608,16 @@ fn linked_result_answers(
                     return defect("/accounting".to_owned(), EntryCause::MissingMember);
                 };
                 let accounting_pointer = || format!("/accounting/{}", accounting_row.offset);
+                if accounting_row
+                    .value
+                    .get("trust_assumption")
+                    .is_some_and(|value| value.as_str() != Some("user_code_runs_as_written"))
+                {
+                    return defect(
+                        format!("{}/trust_assumption", accounting_pointer()),
+                        EntryCause::InvalidValue,
+                    );
+                }
                 let Ok(accounting_record) =
                     AccountingRecord::read_provider(accounting_row.value.clone())
                 else {
@@ -5635,7 +5645,11 @@ fn linked_result_answers(
                     };
                     return defect(
                         format!("{}/{member}", accounting_pointer()),
-                        EntryCause::InvalidValue,
+                        if member == "trust_assumption" {
+                            EntryCause::UnknownMember
+                        } else {
+                            EntryCause::InvalidValue
+                        },
                     );
                 }
                 let mut answer = ProviderAnswer::new(local, kind, ProviderVerdict::Unknown)
@@ -5675,6 +5689,16 @@ fn linked_result_answers(
                 return defect("/accounting".to_owned(), EntryCause::MissingMember);
             };
             let accounting_pointer = || format!("/accounting/{}", accounting_row.offset);
+            if accounting_row
+                .value
+                .get("trust_assumption")
+                .is_some_and(|value| value.as_str() != Some("user_code_runs_as_written"))
+            {
+                return defect(
+                    format!("{}/trust_assumption", accounting_pointer()),
+                    EntryCause::InvalidValue,
+                );
+            }
             let Ok(accounting_record) =
                 AccountingRecord::read_provider(accounting_row.value.clone())
             else {
@@ -5689,6 +5713,14 @@ fn linked_result_answers(
                     EntryCause::InvalidValue,
                 );
             }
+            let selected_contract_allows_call = match selections[position] {
+                ProviderSelection::Contract(Ok(contract), _) => matches!(
+                    contract.claim.subject(),
+                    fsl_replay_base::contract_check::vocabulary::ContractSubject::Postcondition { .. }
+                        | fsl_replay_base::contract_check::vocabulary::ContractSubject::Invariant { .. }
+                ),
+                _ => false,
+            };
             let failed_execution_has_observation = entry
                 .value
                 .get("counterexample")
@@ -5703,15 +5735,8 @@ fn linked_result_answers(
                         execution.get("concrete").is_some_and(|value| !value.is_null())
                     })
                 });
-            let selected_contract_allows_call = match selections[position] {
-                ProviderSelection::Contract(Ok(contract), _) => matches!(
-                    contract.claim.subject(),
-                    fsl_replay_base::contract_check::vocabulary::ContractSubject::Postcondition { .. }
-                        | fsl_replay_base::contract_check::vocabulary::ContractSubject::Invariant { .. }
-                ),
-                _ => false,
-            };
-            let native_call_attempted = failed_execution_has_observation
+            let native_call_attempted = (selected_contract_allows_call
+                && failed_execution_has_observation)
                 || accounting_record
                     .failure_detail()
                     .is_some_and(|detail| detail.records_native_attempt());
@@ -5764,7 +5789,7 @@ fn linked_result_answers(
             {
                 return defect(
                     format!("{}/trust_assumption", accounting_pointer()),
-                    EntryCause::InvalidValue,
+                    EntryCause::UnknownMember,
                 );
             }
             let tool_unavailable = entry.value["result"] == "unsupported"
