@@ -232,7 +232,7 @@ use crate::simulation::explore::{explore, Exploration, ExplorationLimits, Transi
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
 use crate::simulation::order::{expand_under, order_expansion, sorted_initial, Expanded};
-use crate::simulation::SearchPolicy;
+use crate::simulation::AccountingPolicy;
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
@@ -1714,7 +1714,7 @@ pub struct ModelSystem<'a> {
     fields: BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
     populations: Vec<fsl_semantics::model::state::StatePopulation>,
     limits: ExpansionLimits,
-    search_policy: SearchPolicy,
+    search_policy: AccountingPolicy,
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     /// Finite replay only. Retain the original charge behind an expansion stop.
@@ -3745,7 +3745,7 @@ impl<'a> ModelSystem<'a> {
             fields,
             populations,
             limits: request.limits.expansion,
-            search_policy: SearchPolicy::V1,
+            search_policy: AccountingPolicy::V1,
             meter: request.limits.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             replay_denial: replay.map(|_| std::sync::OnceLock::new()),
@@ -7677,7 +7677,7 @@ impl WalkMemo {
         std::sync::Arc<Expansion<ModelTransition, ModelSimState, ModelFinding>>,
         ExpansionStop,
     > {
-        if system.search_policy == SearchPolicy::Successor {
+        if system.search_policy == AccountingPolicy::V2 {
             return system.successors(state).map(std::sync::Arc::new);
         }
         let Ok(key) = system.canonical_state_key_ref(state) else {
@@ -7709,7 +7709,7 @@ impl WalkMemo {
         cancel: Option<&filament_exact::Cancel>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::{Charge, ChargePoint, Meter};
-        if system.search_policy == SearchPolicy::Successor {
+        if system.search_policy == AccountingPolicy::V2 {
             return self.cached_ordered_expansion(system, state, key, cancel);
         }
         let mut work = Meter::new(system.meter);
@@ -7734,7 +7734,7 @@ impl WalkMemo {
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::{length_amount, Charge, ChargePoint, Meter};
 
-        if system.search_policy == SearchPolicy::Successor {
+        if system.search_policy == AccountingPolicy::V2 {
             return order_expansion(
                 system,
                 walk::expand_state_with_cancel(system, state, None, cancel),

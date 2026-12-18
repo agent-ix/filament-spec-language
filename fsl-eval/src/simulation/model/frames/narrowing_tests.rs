@@ -436,7 +436,7 @@ fn direct_swap_reads_both_pre_values_and_observes_the_candidate_budget_boundary(
     assert!(full.findings.is_empty());
     for (budget, completes) in [(1, false), (2, true)] {
         let mut system = solved.system_within(budget);
-        system.search_policy = crate::simulation::SearchPolicy::Successor;
+        system.search_policy = crate::simulation::AccountingPolicy::V2;
         system.probability_work = Some(filament_exact::WorkScope::new(system.meter_limits()));
         let expansion = system.successors(&initial(&system));
         if completes {

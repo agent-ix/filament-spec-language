@@ -6,7 +6,7 @@
 use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
-use crate::simulation::SearchPolicy;
+use crate::simulation::AccountingPolicy;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
@@ -96,7 +96,7 @@ pub(crate) fn expand<S: TransitionSystem>(
     state: &S::State,
     identity: IdentityLimits,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    expand_under(system, state, identity, SearchPolicy::V1)
+    expand_under(system, state, identity, AccountingPolicy::V1)
 }
 
 /// Expand in canonical order under the run's accounting contract. The
@@ -105,7 +105,7 @@ pub(crate) fn expand_under<S: TransitionSystem>(
     system: &S,
     state: &S::State,
     identity: IdentityLimits,
-    policy: SearchPolicy,
+    policy: AccountingPolicy,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
     order_expansion(system, system.successors(state), identity, policy)
 }
@@ -125,7 +125,7 @@ pub(super) fn order_expansion<S: TransitionSystem>(
     system: &S,
     expansion: RawExpansion<S>,
     identity: IdentityLimits,
-    policy: SearchPolicy,
+    policy: AccountingPolicy,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
     let expansion = match expansion {
         Ok(expansion) => expansion,
@@ -152,7 +152,7 @@ pub(super) fn order_expansion<S: TransitionSystem>(
             .cmp(b_bytes)
             .then_with(|| a_item.key.as_bytes().cmp(b_item.key.as_bytes()))
     });
-    if policy == SearchPolicy::Successor {
+    if policy == AccountingPolicy::V2 {
         items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
             a_bytes == b_bytes && a_item.key == b_item.key
         });

@@ -601,7 +601,7 @@ fn an_all_rejected_argument_domain_still_exhausts_the_candidate_limit() {
     let world = World::new(&model);
     for cap in [3, 4] {
         let mut system = world.system_within(cap);
-        system.search_policy = crate::simulation::SearchPolicy::Successor;
+        system.search_policy = crate::simulation::AccountingPolicy::V2;
         let scope = WorkScope::new(system.meter_limits());
         system.probability_work = Some(scope.clone());
         let start = initial(&system);
@@ -623,18 +623,18 @@ fn an_all_rejected_argument_domain_still_exhausts_the_candidate_limit() {
 #[trace("FR-120-AC-36")]
 #[test]
 fn the_unfunded_trial_is_not_materialized_under_successor_accounting() {
-    use crate::simulation::{ExpansionLimit, SearchPolicy};
+    use crate::simulation::{ExpansionLimit, AccountingPolicy};
 
     let mut calls = 0;
     let mut budget = super::super::walk::CandidateCount::new(1);
     let value = budget
-        .materialize(SearchPolicy::Successor, || {
+        .materialize(AccountingPolicy::V2, || {
             calls += 1;
             Ok(10)
         })
         .expect("the first trial is funded");
     assert_eq!(value, 10);
-    let next = budget.materialize(SearchPolicy::Successor, || {
+    let next = budget.materialize(AccountingPolicy::V2, || {
         calls += 1;
         Ok(20)
     });
@@ -2053,7 +2053,7 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
 #[test]
 fn successor_walk_reaches_the_first_unfunded_candidate_with_a_warm_memo() {
     use crate::simulation::model::{sample_model_walk_keyed, ModelWalkSettings, WalkMemo};
-    use crate::simulation::{SearchPolicy, StopReason, BOUND_POSITIONS};
+    use crate::simulation::{AccountingPolicy, StopReason, BOUND_POSITIONS};
     use filament_exact::WorkScope;
     use filament_semantic_value::catalog::CatalogCode;
     use filament_semantic_value::selection::DefinitionRef;
@@ -2091,7 +2091,7 @@ fn successor_walk_reaches_the_first_unfunded_candidate_with_a_warm_memo() {
     let v1 = draw(&system, &memo);
     assert_eq!(v1.steps, warm.steps);
 
-    system.search_policy = SearchPolicy::Successor;
+    system.search_policy = AccountingPolicy::V2;
     let cold_memo = WalkMemo::new();
     let cold = draw(&system, &cold_memo);
     let repeated = draw(&system, &memo);

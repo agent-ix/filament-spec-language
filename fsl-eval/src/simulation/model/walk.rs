@@ -205,18 +205,18 @@ impl CandidateCount {
     #[implements("FR-120-AC-36")]
     pub(super) fn materialize<T>(
         &mut self,
-        policy: crate::simulation::SearchPolicy,
+        policy: crate::simulation::AccountingPolicy,
         build: impl FnOnce() -> Result<T, ExpansionStop>,
     ) -> Result<T, ExpansionStop> {
-        use crate::simulation::SearchPolicy;
+        use crate::simulation::AccountingPolicy;
 
         match policy {
-            SearchPolicy::V1 => {
+            AccountingPolicy::V1 => {
                 let value = build()?;
                 self.charge()?;
                 Ok(value)
             }
-            SearchPolicy::Successor => {
+            AccountingPolicy::V2 => {
                 self.charge()?;
                 build()
             }

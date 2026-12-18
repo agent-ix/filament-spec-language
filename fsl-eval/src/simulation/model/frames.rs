@@ -2950,7 +2950,7 @@ impl Run<'_, '_, '_> {
         let Some(result_type) = self.application.declaration.result() else {
             return Ok(None);
         };
-        let reuse_order = self.walk.system.search_policy == crate::simulation::SearchPolicy::V1;
+        let reuse_order = self.walk.system.search_policy == crate::simulation::AccountingPolicy::V1;
         if reuse_order && self.walk.diagnostic_value_constructor.is_none() {
             if let Some((_, values)) = self
                 .result_order_cache

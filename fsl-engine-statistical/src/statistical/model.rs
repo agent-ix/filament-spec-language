@@ -50,7 +50,7 @@ use fsl_eval::simulation::{
     SymmetryGroup, TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::budget::SearchPolicy;
+use fsl_foundation::budget::AccountingPolicy;
 use fsl_package::CheckedPackage;
 use fsl_replay_base::limits::model_check_limits::DEFAULT_MAX_AUTOMATON_STATES;
 use fsl_replay_base::limits::statistical_limits::{StatisticalLimits, TimedSampling};
@@ -377,7 +377,7 @@ fn check_statistical_inner(
     };
     let (shared, mut tests) = open(
         &system,
-        SearchPolicy::V1,
+        AccountingPolicy::V1,
         claim,
         reading,
         &sampler,
@@ -549,7 +549,7 @@ fn check_statistical_inner(
 #[implements("FR-191-AC-8")]
 fn open<'s, 'a, 'c>(
     system: &'s ModelSystem<'a>,
-    policy: SearchPolicy,
+    policy: AccountingPolicy,
     claim: fsl_semantics::source::ClaimRef<'c>,
     reading: Reading<'c>,
     sampler: &DefinitionRef,
@@ -610,7 +610,7 @@ fn open<'s, 'a, 'c>(
         initial,
         bindings,
         truths: BTreeMap::new(),
-        sample_truths: (policy == SearchPolicy::V1)
+        sample_truths: (policy == AccountingPolicy::V1)
             .then(|| Arc::new(Mutex::new(BTreeMap::new()))),
         cancel,
     };
@@ -2592,7 +2592,7 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     let bound = statistical.bound().clone();
     let (shared, _) = open(
         system,
-        SearchPolicy::V1,
+        AccountingPolicy::V1,
         claim,
         reading,
         sampler,

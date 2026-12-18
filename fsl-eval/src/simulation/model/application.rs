@@ -25,7 +25,7 @@ use super::walk::{
 };
 use super::{contracts, frames, Application, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::ExpansionStop;
-use crate::simulation::SearchPolicy;
+use crate::simulation::AccountingPolicy;
 
 /// The operation an attempt applies (FR-114): the type that declares it, its
 /// name, and the type of the attempt's receiver.
@@ -966,7 +966,7 @@ impl<'a> ModelSystem<'a> {
     /// `state` as an observation the application memo identifies by its
     /// model key bytes and anchor.
     pub(crate) fn observed<'s>(&self, state: Cow<'s, ModelSimState>) -> Observed<'s> {
-        if self.search_policy == SearchPolicy::Successor {
+        if self.search_policy == AccountingPolicy::V2 {
             return Observed {
                 state,
                 identity: None,
@@ -1000,7 +1000,7 @@ impl<'a> ModelSystem<'a> {
         &'s self,
         observed: &'s Observed<'_>,
     ) -> Result<Walk<'s, 'a>, ExpansionStop> {
-        if self.search_policy == SearchPolicy::Successor {
+        if self.search_policy == AccountingPolicy::V2 {
             return walk_of(self, observed.state(), None);
         }
         match self.remembered_observation(observed) {
@@ -1080,7 +1080,7 @@ impl<'a> ModelSystem<'a> {
         state: Cow<'s, ModelSimState>,
         identities: &ObservedIdentities<'_>,
     ) -> Observed<'s> {
-        if self.search_policy == SearchPolicy::Successor {
+        if self.search_policy == AccountingPolicy::V2 {
             return self.observed(state);
         }
         let Some(departure) = departure(identities.base, state.state()) else {
@@ -1111,7 +1111,7 @@ impl<'a> ModelSystem<'a> {
         &self,
         observed: &'o Observed<'_>,
     ) -> Result<Cow<'o, Observation>, ExpansionStop> {
-        if self.search_policy == SearchPolicy::Successor {
+        if self.search_policy == AccountingPolicy::V2 {
             return self.observation_of(observed.state()).map(Cow::Owned);
         }
         if let Some(observation) = self.remembered_observation(observed) {
@@ -1142,7 +1142,7 @@ impl<'a> ModelSystem<'a> {
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
     ) -> Result<Arc<Applications>, ExpansionStop> {
-        let memoize = self.search_policy == SearchPolicy::V1;
+        let memoize = self.search_policy == AccountingPolicy::V1;
         let at = memoize.then(|| (attempt.to_owned(), selected_transitions.cloned(), false));
         if let Some((AppliedKind::Applications(found, _), charged)) = at
             .as_ref()
@@ -1216,7 +1216,7 @@ impl<'a> ModelSystem<'a> {
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
-        let at = (self.search_policy == SearchPolicy::V1)
+        let at = (self.search_policy == AccountingPolicy::V1)
             .then(|| (attempt.to_owned(), selected_transitions.cloned(), true));
         if let Some((AppliedKind::Enabled(found), charged)) = at
             .as_ref()
@@ -1308,7 +1308,7 @@ mod tests {
     use super::{Applications, OperationRef};
     use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
-    use crate::simulation::SearchPolicy;
+    use crate::simulation::AccountingPolicy;
 
     /// One cell `c` whose `v: Int[0, 3]` is 0, and `set(n: Int[0, 3])`,
     /// whose postcondition `Put` makes `v` the argument.
@@ -1381,7 +1381,7 @@ mod tests {
             .expect("v1 reuses the completed application");
         assert!(std::sync::Arc::ptr_eq(&complete, &cached));
 
-        system.search_policy = SearchPolicy::Successor;
+        system.search_policy = AccountingPolicy::V2;
         let cold = system.observed(Cow::Borrowed(&state));
         for observed in [&cold, &warm] {
             let mut budget = CandidateCount::new(u64::MAX);

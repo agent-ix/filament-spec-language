@@ -23,7 +23,7 @@ use crate::simulation::order::{expand_under, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
-use crate::simulation::SearchPolicy;
+use crate::simulation::AccountingPolicy;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::{Setting, SettingLimits};
 
@@ -525,7 +525,7 @@ pub(crate) fn explore<S: TransitionSystem>(
     limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
-    policy: SearchPolicy,
+    policy: AccountingPolicy,
     mut poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     let mut findings = Vec::new();
@@ -721,7 +721,7 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(system, limits, identity, max_depth, SearchPolicy::V1, poll)
+    explore(system, limits, identity, max_depth, AccountingPolicy::V1, poll)
 }
 
 #[cfg(test)]
@@ -777,7 +777,7 @@ mod packed_queue_tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use super::{
-        explore, ExplorationLimits, Limit, Outcome, PackedPayload, SearchPolicy, Stats,
+        explore, ExplorationLimits, Limit, Outcome, PackedPayload, AccountingPolicy, Stats,
         TransitionSystem,
     };
     use crate::simulation::trace::replay_under;
@@ -862,12 +862,12 @@ mod packed_queue_tests {
             frontier: vec![key(0), key(1)],
             limit: Limit::Transitions(1),
         };
-        assert_eq!(run(SearchPolicy::V1, false), bounded);
+        assert_eq!(run(AccountingPolicy::V1, false), bounded);
         assert_eq!(
-            run(SearchPolicy::Successor, false),
+            run(AccountingPolicy::V2, false),
             Outcome::Exhaustive(stats)
         );
-        assert_eq!(run(SearchPolicy::Successor, true), bounded);
+        assert_eq!(run(AccountingPolicy::V2, true), bounded);
 
         let trace_with_ordinal = |ordinal| Trace {
             initial: key(0),
@@ -888,10 +888,10 @@ mod packed_queue_tests {
                 |_, _| Ok::<_, Infallible>(true),
             )
         };
-        assert!(replay(SearchPolicy::V1, 1).is_ok());
-        assert!(replay(SearchPolicy::Successor, 0).is_ok());
+        assert!(replay(AccountingPolicy::V1, 1).is_ok());
+        assert!(replay(AccountingPolicy::V2, 0).is_ok());
         assert!(matches!(
-            replay(SearchPolicy::Successor, 1),
+            replay(AccountingPolicy::V2, 1),
             Err(crate::simulation::ReplayWithError::Replay(
                 crate::simulation::ReplayError::MissingTransition {
                     step: 0,
@@ -959,7 +959,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            SearchPolicy::V1,
+            AccountingPolicy::V1,
             || false,
         )
         .expect("packed run explores");
@@ -969,7 +969,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
-            SearchPolicy::V1,
+            AccountingPolicy::V1,
             || false,
         )
         .expect("ordinary run explores");
