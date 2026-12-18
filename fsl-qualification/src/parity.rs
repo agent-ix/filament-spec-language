@@ -689,14 +689,16 @@ fn run_with_reference(
         check_cancel(cancel)?;
         unit_count = unit_count.saturating_add(1);
         compare_unit(
-            reference,
-            backends,
+            &ComparisonContext {
+                reference,
+                backends,
+                seed: inputs.seed,
+                limits,
+                cancel,
+                work_budget_seed,
+            },
             &unit,
-            inputs.seed,
-            limits,
-            cancel,
             &mut reports,
-            work_budget_seed,
         )?;
     }
 
@@ -758,14 +760,16 @@ fn run_with_reference(
         };
         unit_count = unit_count.saturating_add(1);
         compare_unit(
-            reference,
-            backends,
+            &ComparisonContext {
+                reference,
+                backends,
+                seed: inputs.seed,
+                limits,
+                cancel,
+                work_budget_seed,
+            },
             &unit,
-            inputs.seed,
-            limits,
-            cancel,
             &mut reports,
-            work_budget_seed,
         )?;
         admitted = admitted.saturating_add(1);
     }
@@ -910,6 +914,15 @@ fn record_unprepared_unit(
     }
 }
 
+struct ComparisonContext<'a> {
+    reference: &'a dyn SuppliedBackend,
+    backends: &'a [BackendEntry<'a>],
+    seed: u64,
+    limits: &'a ParityLimits,
+    cancel: &'a Cancel,
+    work_budget_seed: Option<u64>,
+}
+
 #[implements(
     "FR-295-AC-1",
     "FR-295-AC-2",
@@ -920,15 +933,16 @@ fn record_unprepared_unit(
     "FR-295-AC-7"
 )]
 fn compare_unit(
-    reference: &dyn SuppliedBackend,
-    backends: &[BackendEntry<'_>],
+    context: &ComparisonContext<'_>,
     unit: &ParityUnit,
-    seed: u64,
-    limits: &ParityLimits,
-    cancel: &Cancel,
     reports: &mut [BackendReport],
-    work_budget_seed: Option<u64>,
 ) -> Result<(), ParityRefusal> {
+    let reference = context.reference;
+    let backends = context.backends;
+    let seed = context.seed;
+    let limits = context.limits;
+    let cancel = context.cancel;
+    let work_budget_seed = context.work_budget_seed;
     let package = unit.package.package();
     let selections = selected_entries(unit);
     let reference_prepared =
@@ -2209,17 +2223,42 @@ fn compile_sources_with_mode(
     .map_err(CompileStop::of_stage)?
     .into_value();
     let checked = checked.into_iter().next().ok_or(CompileStop::Fault)?;
-    let emitted = package(&checked, limits.package, cancel)
-        .map_err(CompileStop::of_stage)?
-        .into_value();
-    let wire_graph = fsl_replay::WireGraph::read_package_bytes(emitted.package().bytes())
-        .map_err(|_| CompileStop::Fault)?;
+    let wire_graph = match package(&checked, limits.package, cancel) {
+        Ok(emitted) => {
+            fsl_replay::WireGraph::read_package_bytes(emitted.into_value().package().bytes())
+                .map_err(|_| CompileStop::Fault)?
+        }
+        Err(failure) if is_unsupported_projection(&failure) => {
+            let ids = checked
+                .package()
+                .checker_record()
+                .semantic_graph()
+                .nodes()
+                .map(|node| fsl_package_base::wire_id::structural_id(&node.key()))
+                .collect::<Vec<_>>();
+            fsl_replay::WireGraph::new(&ids).map_err(|_| CompileStop::Fault)?
+        }
+        Err(failure) => return Err(CompileStop::of_stage(failure)),
+    };
     Ok(CompiledSources {
         checked,
         models: admitted_models,
         packages,
         wire_graph,
     })
+}
+
+fn is_unsupported_projection(failure: &FrontEndFailure) -> bool {
+    match failure {
+        StageFailure::Refused(refusal) => refusal.code() == Code::UnsupportedProjection,
+        StageFailure::RefusedWithPayload(refusal, _) => {
+            refusal.code() == Code::UnsupportedProjection
+        }
+        StageFailure::Limit(_)
+        | StageFailure::LimitWithPayload(..)
+        | StageFailure::Cancelled(_)
+        | StageFailure::Fault(_) => false,
+    }
 }
 
 fn admit_corpus_object_environment(
@@ -2560,9 +2599,9 @@ impl ProgramGenerator {
             ),
             4 => (
                 format!(
-                    "function {typed_name} using v(x: Text[0, 8; nfc]): Text[0, 8; nfc] pure {{ x }}\n"
+                    "function {typed_name} using v(x: Text[0, 8; nfc]): Int[-100, 100] pure {{ convert<Int[-100, 100]>(x) }}\n"
                 ),
-                ["", "a", "é", "hi"]
+                ["", "a", "42", "-7"]
                     .into_iter()
                     .map(|value| vec![generated_text(value)])
                     .collect(),
@@ -2814,16 +2853,30 @@ mod generator_tests {
                 unsupported: Vec::new(),
                 findings: Vec::new(),
                 total_findings: 0,
+                #[cfg(feature = "test-support")]
+                generated_candidates: 0,
+                #[cfg(feature = "test-support")]
+                generated_compared: 0,
+                #[cfg(feature = "test-support")]
+                seeded_budget_draws: 0,
+                #[cfg(feature = "test-support")]
+                seeded_budget_incompletes: 0,
+                #[cfg(feature = "test-support")]
+                generated_completed: 0,
+                #[cfg(feature = "test-support")]
+                generated_undefined: 0,
             }];
             compare_unit(
-                &Interpreter,
-                &backends,
+                &ComparisonContext {
+                    reference: &Interpreter,
+                    backends: &backends,
+                    seed: DEFAULT_PARITY_SEED,
+                    limits: &ParityLimits::default(),
+                    cancel: &Cancel::new(),
+                    work_budget_seed: None,
+                },
                 &unit,
-                DEFAULT_PARITY_SEED,
-                &ParityLimits::default(),
-                &Cancel::new(),
                 &mut reports,
-                None,
             )
             .expect("parity comparison completes");
             assert_eq!(reports[0].compared, 1);

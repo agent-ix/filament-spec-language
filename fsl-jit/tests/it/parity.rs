@@ -97,15 +97,14 @@ fn jit_matches_the_interpreter_over_the_default_seeded_ten_thousand_units() {
     .expect("the default-seed gate runs");
     let relocations = fsl_jit::finish_relocation_run_for_test();
     let backend = &report.backends[0];
-    assert!(
-        report.units
-            >= 10_000 + corpus_vectors as u64
-                - report.not_selected
-                - report.unbuildable.len() as u64,
-        "the complete published corpus was admitted alongside generated units"
+    assert_eq!(
+        report.units + report.not_selected + report.unbuildable.len() as u64,
+        10_000 + corpus_vectors as u64,
+        "each published vector is selected, classified unbuildable, or compared"
     );
     assert_eq!(backend.generated_candidates, backend.generated_compared);
     assert!(backend.generated_completed > 0);
+    assert!(backend.generated_undefined > 0);
     assert!(backend
         .unsupported
         .iter()
@@ -175,6 +174,28 @@ fn jit_matches_the_interpreter_over_the_default_seeded_ten_thousand_units() {
             ..
         })) if value.numerically_equal(&Decimal::new(Integer::from(34_i64), 2))
     ));
+    let generated_fault = faulty
+        .findings
+        .iter()
+        .find(|finding| finding.unit.parse::<u64>().is_ok())
+        .expect("the generated rounding fault names its unit index");
+    assert_eq!(generated_fault.seed, fsl_qualification::DEFAULT_PARITY_SEED);
+    assert!(String::from_utf8_lossy(&generated_fault.source).contains("x / y"));
+    assert_eq!(generated_fault.arguments.len(), 2);
+    assert!(matches!(
+        &generated_fault.reference,
+        Some(Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(_))),
+            ..
+        }))
+    ));
+    assert!(matches!(
+        &generated_fault.result,
+        Some(Ok(Evaluation {
+            outcome: FamilyOutcome::Evaluated(Outcome::Completed(Value::Decimal(_))),
+            ..
+        }))
+    ));
 }
 
 #[trace("FR-295-AC-2", "TC-780")]
@@ -192,12 +213,10 @@ fn seeded_work_budget_draws_keep_jit_outcomes_and_charge_points_in_parity() {
     )
     .expect("the seeded budget run completes");
     let backend = &report.backends[0];
-    assert!(
-        report.units
-            >= 1_000 + corpus_vectors as u64
-                - report.not_selected
-                - report.unbuildable.len() as u64,
-        "the complete published corpus was admitted alongside generated units"
+    assert_eq!(
+        report.units + report.not_selected + report.unbuildable.len() as u64,
+        1_000 + corpus_vectors as u64,
+        "each published vector is selected, classified unbuildable, or compared"
     );
     assert!(backend
         .unsupported
@@ -215,13 +234,65 @@ fn seeded_work_budget_draws_keep_jit_outcomes_and_charge_points_in_parity() {
     );
 }
 
-fn gate(count: u64) -> fsl_qualification::ParityReport {
+#[trace("FR-295-AC-1", "TC-779")]
+#[test]
+fn unimplemented_published_expression_reaches_the_jit_backend() {
     let corpus = tempfile::tempdir().expect("a parity corpus directory");
     let (corpus_path, _) = write_corpus(corpus.path());
+    let corpus_file = corpus_path.join("complete-v1.json");
+    let mut document: serde_json::Value = serde_json::from_slice(
+        &std::fs::read(&corpus_file).expect("the published corpus is written"),
+    )
+    .expect("the published corpus is JSON");
+    let vectors = document
+        .get_mut("vectors")
+        .and_then(serde_json::Value::as_array_mut)
+        .expect("the published corpus has vectors");
+    vectors.retain(|vector| {
+        vector.get("id").and_then(serde_json::Value::as_str) == Some("V1-EXPR-016-positive")
+    });
+    assert_eq!(vectors.len(), 1, "the assigned published vector exists");
+    std::fs::write(
+        &corpus_file,
+        serde_json::to_vec(&document).expect("the selected vector serializes"),
+    )
+    .expect("the selected published vector is written");
+    let mut inputs = ParityInputs::new(corpus_path);
+    inputs.count = 0;
+    let report = run_parity(
+        &[(ExecutionBackendChoice::Jit, &Jit, Some(fsl_jit::coverage()))],
+        &inputs,
+        &ParityLimits::default(),
+        &Cancel::new(),
+    )
+    .expect("the published corpus reaches parity");
+
+    assert_eq!(
+        report.units + report.not_selected + report.unbuildable.len() as u64,
+        1,
+        "the selected published vector is compared or classified"
+    );
+    assert!(
+        report
+            .unbuildable
+            .iter()
+            .all(|case| { case.id != "V1-EXPR-016-positive" }),
+        "the assigned vector reaches the backend seam"
+    );
+    assert!(report.backends[0].unsupported.iter().any(|entry| {
+        entry.unit == "V1-EXPR-016-positive"
+            && matches!(&entry.reason.cause, UnsupportedCause::Untranslatable { .. })
+    }));
+}
+
+fn gate(count: u64) -> fsl_qualification::ParityReport {
+    let corpus = tempfile::tempdir().expect("a parity corpus directory");
+    std::fs::write(corpus.path().join("complete-v1.json"), "{\"vectors\":[]}")
+        .expect("an empty fixture corpus");
     run_parity(
         &[(ExecutionBackendChoice::Jit, &Jit, Some(fsl_jit::coverage()))],
         &ParityInputs {
-            corpus: corpus_path,
+            corpus: corpus.path().to_path_buf(),
             count,
             seed: fsl_qualification::DEFAULT_PARITY_SEED,
             clauses: Vec::new(),
@@ -351,17 +422,6 @@ impl PreparedEntries for ProbePrepared<'_> {
 
 fn write_corpus(root: &std::path::Path) -> (std::path::PathBuf, usize) {
     const PREFIX: &str = "proposals/conformance-corpus-v1/fixtures/";
-    const JIT_VECTORS: &[&str] = &[
-        "V1-EXPR-001-positive",
-        "V1-EXPR-002-positive",
-        "V1-EXPR-003-positive",
-        "V1-EXPR-005-positive",
-        "V1-TYPE-002-positive",
-        "V1-TYPE-003-positive",
-        "V1-TYPE-004-positive",
-        "V1-TYPE-005-positive",
-        "V1-TYPE-006-positive",
-    ];
     let corpus = root.join(PREFIX);
     let mut published = 0;
     for (path, bytes) in filament_specification::published_files(PREFIX) {
@@ -406,22 +466,7 @@ fn write_corpus(root: &std::path::Path) -> (std::path::PathBuf, usize) {
         .get_mut("vectors")
         .and_then(serde_json::Value::as_array_mut)
         .expect("the published corpus has vectors");
-    let mut vectors = published_vectors
-        .iter()
-        .filter(|vector| {
-            vector
-                .get("id")
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|id| JIT_VECTORS.contains(&id))
-        })
-        .cloned()
-        .collect::<Vec<_>>();
-    assert_eq!(vectors.len(), JIT_VECTORS.len());
-    *published_vectors = std::mem::take(&mut vectors);
-    let vectors = document
-        .get_mut("vectors")
-        .and_then(serde_json::Value::as_array_mut)
-        .expect("the selected JIT corpus vectors remain an array");
+    let vectors = published_vectors;
     for (id, call, value_type, value) in [
         ("decimal-rounding", "third.json", "decimal", "0.33"),
         (
