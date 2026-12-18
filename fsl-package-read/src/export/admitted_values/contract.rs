@@ -1,22 +1,44 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
+use filament_checked::{key::DeclarationKey, model::operation::OperationKey};
 use filament_contract_model::{
-    CheckedAbstractionFrame, CheckedAbstractionObject, CheckedLiteralValue,
-    CheckedModelFieldReadError, CheckedModelFieldsError, CheckedModelOperation,
-    CheckedModelOperations, CheckedNativeTraversalBudget, CheckedNodeComparisonError,
-    CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedOccurrence, CheckedOccurrenceRole,
-    CheckedOperationReadErrorCode, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
-    CompositeTypeForm, OperationBody, OperationContractRecord, RequirementItemRow, StateClauseKind,
+    CheckedAbstractionFrame, CheckedAbstractionObject, CheckedCallableReadErrorCode,
+    CheckedLiteralValue, CheckedModelFieldReadError, CheckedModelFieldsError,
+    CheckedModelOperation, CheckedModelOperationMeter, CheckedModelOperations,
+    CheckedNativeTraversalBudget,
+    CheckedNodeComparisonError, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner,
+    CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2,
+    CheckedTerm, CompositeTypeForm, NativeJoinChargeKind, NativeJoinBudget, OperationBody,
+    OperationContractRecord, RequirementItemRow, SelectedOperationMemberError,
+    SelectedOperationMemberErrorCode, StateClauseKind,
 };
+use filament_exact::Identifier;
+use fsl_semantics::check::AbstractionKey;
 
 use super::{reference, FormalOwner, ProjectionResult, Reader, Reads, LOCUS};
 use crate::export::{
     EntryValue, EntryValueSlot, EntryValues, ExportRefusal, PreservationEntryValues,
-    ProofInputError,
+    ProofInputError, UnboundElement,
 };
 use crate::reader_protocol_projection::function_parts;
+
+struct CensusMeter<'a>(&'a mut NativeJoinBudget);
+
+impl CheckedModelOperationMeter for CensusMeter<'_> {
+    fn remaining_work(&self) -> u64 {
+        self.0
+            .work_limit()
+            .saturating_sub(self.0.consumed().work)
+    }
+
+    fn charge_work(&mut self, work: u64) -> bool {
+        self.0
+            .accounted_charge(NativeJoinChargeKind::Work, u128::from(work), LOCUS)
+            .is_ok()
+    }
+}
 
 impl<'a> Reader<'a, '_> {
     pub(super) fn contract(
@@ -33,10 +55,14 @@ impl<'a> Reader<'a, '_> {
             if record.invariant || (row.claim != *frame && row.claim != *anchor) {
                 return Err(self.unavailable());
             }
-            let census = self.operations(context)?;
-            let operation = self.operation(&census, context, name)?;
             let mut values = self.receiver_fields(context, None)?;
-            values.extend(self.body_parameters(anchor, operation)?);
+            if self.source_owned(context)? {
+                values.extend(self.source_frame_parameters(anchor, context, name, frame)?);
+            } else {
+                let census = self.operations(context)?;
+                let operation = self.operation(&census, context, name)?;
+                values.extend(self.body_parameters(anchor, operation)?);
+            }
             return Ok(EntryValues::new(values, Vec::new()));
         }
 
@@ -104,6 +130,17 @@ impl<'a> Reader<'a, '_> {
                     return Err(self.unavailable());
                 }
                 let (declaring, name, _) = self.anchor(target)?;
+                if self.source_owned(declaring)? {
+                    self.source_clause_parameters(
+                        target,
+                        row,
+                        kind,
+                        members,
+                        reads.as_ref(),
+                        &mut values,
+                    )?;
+                    return Ok(EntryValues::new(values, preservation));
+                }
                 let census = self.operations(context)?;
                 let operation = self.operation(&census, declaring, name)?;
                 let offset = 1 + usize::from(
@@ -145,26 +182,139 @@ impl<'a> Reader<'a, '_> {
         &mut self,
         context: &CheckedNodeId,
     ) -> ProjectionResult<CheckedModelOperations<'a>> {
-        self.work(1)?;
-        let limit = self
-            .budget
-            .work_limit()
-            .saturating_sub(self.budget.consumed().work);
-        let census = match self.package.model_operations(context, limit) {
+        let mut meter = CensusMeter(self.budget);
+        let census = match self.package.model_operations_with_meter(context, &mut meter) {
             Ok(census) => census,
             Err(error) => {
-                // WorkLimit reports attempted work, including the denied charge.
-                // That receipt cannot supply the paid prefix to the ledger.
-                if error.code != CheckedOperationReadErrorCode::WorkLimit {
-                    self.work(u128::from(error.work))?;
-                }
                 return Err(ProofInputError::Export(ExportRefusal::OperationCensus(
                     error,
                 )));
             }
         };
-        self.work(u128::from(census.work()))?;
         Ok(census)
+    }
+
+    fn remaining_work(&self) -> u64 {
+        self.budget
+            .work_limit()
+            .saturating_sub(self.budget.consumed().work)
+    }
+
+    fn source_owned(&mut self, declaring: &CheckedNodeId) -> ProjectionResult<bool> {
+        Ok(matches!(
+            self.node(declaring)?.owner,
+            Some(CheckedNodeOwner::Source { .. })
+        ))
+    }
+
+    fn check_source_operation(&mut self, anchor: &CheckedNodeId) -> ProjectionResult<()> {
+        self.work(1)?;
+        let supplied = self.source_operations.ok_or_else(|| {
+            ProofInputError::SourceOperation(SelectedOperationMemberError {
+                code: SelectedOperationMemberErrorCode::UnavailableWitness,
+                anchor: anchor.clone(),
+                consumed_work: 0,
+                attempted_work: 0,
+            })
+        })?;
+        supplied
+            .read(self.package, anchor)
+            .map_err(ProofInputError::SourceOperation)?;
+        Ok(())
+    }
+
+    fn source_clause_parameters(
+        &mut self,
+        anchor: &CheckedNodeId,
+        row: &RequirementItemRow,
+        kind: StateClauseKind,
+        members: &[CheckedTerm],
+        reads: Option<&Reads>,
+        values: &mut Vec<EntryValue>,
+    ) -> ProjectionResult<()> {
+        self.check_source_operation(anchor)?;
+        let [_, formals @ ..] = members else {
+            return Err(self.unavailable());
+        };
+        let mut formals = formals;
+        // The checked clause carries its original signature binder order.
+        // Only a postcondition can carry the implicit result after self.
+        if kind == StateClauseKind::Postcondition {
+            if let Some(candidate) = formals.first().and_then(reference) {
+                self.work(1)?;
+                let declaration = self
+                    .package
+                    .parameter_declaration(candidate)
+                    .map_err(|_| self.unavailable())?;
+                if declaration.name.as_ref() == "result" {
+                    formals = &formals[1..];
+                }
+            }
+        }
+        for (position, formal) in formals.iter().enumerate() {
+            self.work(1)?;
+            let node = reference(formal).ok_or_else(|| self.unavailable())?;
+            if reads.is_some_and(|reads| !reads.parameters.contains_key(node)) {
+                continue;
+            }
+            let locus =
+                self.formal_locus(node, &row.claim, FormalOwner::Clause(&row.occurrence))?;
+            self.parameter(node, position, Some(anchor), locus, reads, values)?;
+        }
+        Ok(())
+    }
+
+    fn source_frame_parameters(
+        &mut self,
+        anchor: &CheckedNodeId,
+        declaring: &CheckedNodeId,
+        name: &str,
+        frame: &CheckedNodeId,
+    ) -> ProjectionResult<Vec<EntryValue>> {
+        self.check_source_operation(anchor)?;
+        let witness = self.source_operations.ok_or_else(|| self.unavailable())?;
+        let limit = self.remaining_work();
+        let read = match self
+            .package
+            .source_operation_callable(witness, anchor, limit)
+        {
+            Ok(read) => read,
+            Err(error) => {
+                if error.code == CheckedCallableReadErrorCode::WorkLimit {
+                    // The callable budget charges one unit per visit and
+                    // reports the denied visit in the cumulative attempt.
+                    self.work(u128::from(error.work.saturating_sub(1)))?;
+                    self.work(1)?;
+                } else {
+                    self.work(u128::from(error.work))?;
+                }
+                return Err(ProofInputError::SourceCallable(error));
+            }
+        };
+        self.work(u128::from(read.work()))?;
+        let callable = read.callable().ok_or_else(|| self.unavailable())?;
+        if callable.context.as_ref() != Some(declaring) || callable.frame.as_ref() != Some(frame) {
+            return Err(self.unavailable());
+        }
+        let owner = self.body_owner(anchor, declaring, name)?;
+        let (formals, body) = function_parts(self.term(owner)?)
+            .ok_or_else(|| ProofInputError::MissingBody(owner.clone()))?;
+        if reference(body) != Some(&callable.body) || formals.len() != callable.parameters.len() {
+            return Err(self.unavailable());
+        }
+        let mut values = Vec::new();
+        for (at, (formal, node)) in formals.iter().zip(&callable.parameters).enumerate() {
+            self.work(1)?;
+            if reference(formal) != Some(node) {
+                return Err(self.unavailable());
+            }
+            if let Some(position) = at.checked_sub(1) {
+                let locus =
+                    self.formal_locus(node, owner, FormalOwner::OperationBody(&callable.body))?;
+                self.parameter(node, position, Some(anchor), locus, None, &mut values)?;
+            }
+        }
+        Ok(values)
     }
 
     fn operation<'c>(
@@ -234,22 +384,7 @@ impl<'a> Reader<'a, '_> {
         if operation.parameters().is_empty() {
             return Ok(Vec::new());
         }
-        let mut owner = None;
-        for row in self.package.operation_body_rows().unwrap_or_default() {
-            self.work(1)?;
-            if &row.declaring != operation.declaring_node_id()
-                || row.operation.as_ref() != operation.name()
-            {
-                continue;
-            }
-            let OperationBody::Function { node } = &row.body else {
-                return Err(ProofInputError::MissingBody(anchor.clone()));
-            };
-            if owner.replace(node).is_some() {
-                return Err(self.unavailable());
-            }
-        }
-        let owner = owner.ok_or_else(|| ProofInputError::MissingBody(anchor.clone()))?;
+        let owner = self.body_owner(anchor, operation.declaring_node_id(), operation.name())?;
         let (formals, body) = function_parts(self.term(owner)?)
             .ok_or_else(|| ProofInputError::MissingBody(owner.clone()))?;
         let body = reference(body).ok_or_else(|| ProofInputError::MissingBody(owner.clone()))?;
@@ -268,6 +403,28 @@ impl<'a> Reader<'a, '_> {
             self.parameter(node, position, Some(anchor), locus, None, &mut values)?;
         }
         Ok(values)
+    }
+
+    fn body_owner(
+        &mut self,
+        anchor: &CheckedNodeId,
+        declaring: &CheckedNodeId,
+        name: &str,
+    ) -> ProjectionResult<&'a CheckedNodeId> {
+        let mut owner = None;
+        for row in self.package.operation_body_rows().unwrap_or_default() {
+            self.work(1)?;
+            if &row.declaring != declaring || row.operation.as_ref() != name {
+                continue;
+            }
+            let OperationBody::Function { node } = &row.body else {
+                return Err(ProofInputError::MissingBody(anchor.clone()));
+            };
+            if owner.replace(node).is_some() {
+                return Err(self.unavailable());
+            }
+        }
+        owner.ok_or_else(|| ProofInputError::MissingBody(anchor.clone()))
     }
 
     fn preservation(
@@ -314,18 +471,12 @@ impl<'a> Reader<'a, '_> {
                 _ => {}
             }
         }
-        if frames.is_empty() {
-            return Ok(Vec::new());
-        }
         let census = self.operations(context)?;
         let mut selected = Vec::new();
         for member in census.operations() {
             self.work(1)?;
             let declaring = member.declaring_node_id();
             let key = (declaring, member.name());
-            let Some(&binding) = frames.get(&key) else {
-                continue;
-            };
             let Some(&[(anchor, operation_node)]) = anchors.get(&key).map(Vec::as_slice) else {
                 return Err(ProofInputError::Export(
                     ExportRefusal::MissingOperationFrame {
@@ -334,14 +485,27 @@ impl<'a> Reader<'a, '_> {
                     },
                 ));
             };
-            let receiver = objects.get(context).ok_or_else(|| self.unavailable())?;
-            let declaring = objects.get(declaring).ok_or_else(|| self.unavailable())?;
+            let receiver = objects.get(context).copied();
+            let declaring_object = objects.get(declaring).copied();
+            let binding = frames.get(&key).copied();
+            let (Some(receiver), Some(declaring_object), Some(binding)) =
+                (receiver, declaring_object, binding)
+            else {
+                return Err(self.unbound_operation(
+                    context,
+                    declaring,
+                    member.name(),
+                    receiver.is_none(),
+                    declaring_object.is_none(),
+                    binding.is_none(),
+                )?);
+            };
             let parameters = self.body_parameters(anchor, member)?;
             self.own(1)?;
             selected.push(PreservationEntryValues {
                 identity: member.identity().into(),
-                receiver: (**receiver).clone(),
-                declaring: (**declaring).clone(),
+                receiver: receiver.clone(),
+                declaring: declaring_object.clone(),
                 binding: binding.clone(),
                 anchor: anchor.clone(),
                 operation_node: operation_node.clone(),
@@ -349,6 +513,56 @@ impl<'a> Reader<'a, '_> {
             });
         }
         Ok(selected)
+    }
+
+    fn unbound_operation(
+        &mut self,
+        context: &CheckedNodeId,
+        declaring: &CheckedNodeId,
+        name: &str,
+        receiver_unbound: bool,
+        declaring_unbound: bool,
+        frame_unbound: bool,
+    ) -> ProjectionResult<ProofInputError> {
+        let mut missing = BTreeSet::new();
+        if receiver_unbound {
+            missing.insert(AbstractionKey::Object(self.model_declaration_key(context)?));
+        }
+        if declaring_unbound || frame_unbound {
+            let declaring = self.model_declaration_key(declaring)?;
+            if declaring_unbound {
+                missing.insert(AbstractionKey::Object(declaring.clone()));
+            }
+            if frame_unbound {
+                let operation = Identifier::new(name).map_err(|_| self.unavailable())?;
+                missing.insert(AbstractionKey::Frame(OperationKey {
+                    declaring,
+                    operation,
+                }));
+            }
+        }
+        self.own(missing.len())?;
+        Ok(ProofInputError::Export(ExportRefusal::Unbound {
+            item: self.claim.clone(),
+            elements: missing
+                .into_iter()
+                .map(|key| UnboundElement {
+                    package: key.package().to_owned(),
+                    key,
+                })
+                .collect(),
+        }))
+    }
+
+    fn model_declaration_key(&mut self, id: &CheckedNodeId) -> ProjectionResult<DeclarationKey> {
+        let Some(CheckedNodeOwner::Model { identity, node }) = &self.node(id)?.owner else {
+            return Err(self.unavailable());
+        };
+        self.own(1)?;
+        Ok(DeclarationKey {
+            package: identity.to_string(),
+            node: node.to_string(),
+        })
     }
 
     fn receiver_fields(

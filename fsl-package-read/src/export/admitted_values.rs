@@ -5,7 +5,8 @@ use filament_contract_model::{
     CheckedNodeComparisonError, CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole,
     CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm, CheckedTraversalBudget,
     CheckedTraversalCharge, CheckedTraversalFootprint, NativeJoinBudget, NativeJoinLocus,
-    NativeJoinLocusSource, RequirementRecord, SelectedExactIdentities, ValueValidityRecord,
+    NativeJoinLocusSource, RequirementRecord, SelectedExactIdentities, SelectedSourceOperations,
+    ValueValidityRecord,
 };
 use filament_exact::Cancel;
 use filament_semantic_value::provenance::OccurrenceKey;
@@ -27,6 +28,15 @@ const LOCUS: NativeJoinLocus = NativeJoinLocus {
 
 type ProjectionResult<T> = Result<T, ProofInputError>;
 
+/// Producer witnesses already joined to the admitted package.
+#[derive(Default)]
+pub struct AdmittedEntryEvidence<'a> {
+    /// Exact declaration identities needed by declaration-bearing value types.
+    pub identities: Option<&'a SelectedExactIdentities>,
+    /// The validated selection of operations authored in FSL source.
+    pub source_operations: Option<&'a SelectedSourceOperations<'a>>,
+}
+
 /// Read the entry values of one selected proof item directly from its admitted package.
 ///
 /// The claim must match the retained requirement row by node, role and ordinal.
@@ -41,7 +51,7 @@ type ProjectionResult<T> = Result<T, ProofInputError>;
 pub fn admitted_entry_values(
     package: &CheckedPackageV2,
     claim: &OccurrenceKey,
-    identities: Option<&SelectedExactIdentities>,
+    evidence: AdmittedEntryEvidence<'_>,
     budget: &mut NativeJoinBudget,
     cancel: &Cancel,
 ) -> Result<EntryValues, ProofInputError> {
@@ -49,7 +59,8 @@ pub fn admitted_entry_values(
     let mut reader = Reader {
         package,
         claim,
-        identities: identities.unwrap_or(&scalar_identities),
+        identities: evidence.identities.unwrap_or(&scalar_identities),
+        source_operations: evidence.source_operations,
         budget,
         cancel,
     };
@@ -92,6 +103,7 @@ struct Reader<'a, 'b> {
     package: &'a CheckedPackageV2,
     claim: &'a OccurrenceKey,
     identities: &'a SelectedExactIdentities,
+    source_operations: Option<&'a SelectedSourceOperations<'a>>,
     budget: &'b mut NativeJoinBudget,
     cancel: &'a Cancel,
 }

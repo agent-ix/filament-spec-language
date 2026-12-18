@@ -23,7 +23,10 @@ use fsl_semantics::check::{
 };
 use ix_trace_rs::trace;
 
-use super::{export_bindings, export_invariant_operation_bindings, BoundItem, ExportRefusal};
+use super::{
+    export_bindings, export_invariant_operation_bindings, AdmittedEntryEvidence, BoundItem,
+    ExportRefusal,
+};
 use crate::CheckedPackage;
 
 mod backend_routes;
@@ -43,8 +46,12 @@ invariant ThroughSub using v on M::Sub at current { self.f >= 0 }\n";
 
 /// The unit with `clauses` against the fixture package, checked and linked.
 fn package(clauses: &str) -> CheckedPackage {
+    package_with_model(clauses, &fixture::document())
+}
+
+fn package_with_model(clauses: &str, model: &serde_json::Value) -> CheckedPackage {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
-    let document = serde_json::to_vec(&fixture::document()).expect("the fixture serializes");
+    let document = serde_json::to_vec(model).expect("the fixture serializes");
     let packages = fsl_model_intake::package_input([document.as_slice()]).unwrap();
     let unit = format!(
         "language \"ix:native\" edition \"1-draft\";\n\
@@ -883,6 +890,16 @@ fn an_item_that_references_no_element_is_bound_with_no_bindings() {
 fn admit_entry_value_fixture(
     source: &CheckedPackage,
 ) -> Box<filament_contract_model::CheckedPackageV2> {
+    emit_entry_value_fixture(source, &fixture::document()).1
+}
+
+fn emit_entry_value_fixture(
+    source: &CheckedPackage,
+    model: &serde_json::Value,
+) -> (
+    fsl_package_base::Emission,
+    Box<filament_contract_model::CheckedPackageV2>,
+) {
     use filament_contract_model::{
         CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
     };
@@ -893,7 +910,7 @@ fn admit_entry_value_fixture(
     )
     .expect("the checked fixture emits");
     let bytes = emitted.package().bytes();
-    let domain = serde_json::to_vec(&fixture::document()).expect("the model serializes");
+    let domain = serde_json::to_vec(model).expect("the model serializes");
     let mut evidence = emitted.evidence().clone();
     evidence
         .insert_domain_package_document(fixture::PACKAGE.to_owned(), domain)
@@ -903,7 +920,7 @@ fn admit_entry_value_fixture(
     else {
         panic!("the emitted fixture admits");
     };
-    package
+    (emitted, package)
 }
 
 #[test]
@@ -919,8 +936,14 @@ fn admitted_entry_values_select_read_formals_and_keep_their_declarations() {
     let item = function_item(&source);
     let admitted = admit_entry_value_fixture(&source);
     let mut budget = NativeJoinBudget::new(200_000, 200_000);
-    let values = admitted_entry_values(&admitted, &item, None, &mut budget, &Cancel::new())
-        .expect("the package reads the selected value-validity claim");
+    let values = admitted_entry_values(
+        &admitted,
+        &item,
+        AdmittedEntryEvidence::default(),
+        &mut budget,
+        &Cancel::new(),
+    )
+    .expect("the package reads the selected value-validity claim");
     let [guard, value] = values.values() else {
         panic!("the guard and application each contribute one formal");
     };
@@ -955,7 +978,13 @@ fn admitted_entry_values_select_read_formals_and_keep_their_declarations() {
 
     let mut no_work = NativeJoinBudget::new(0, 200_000);
     assert!(matches!(
-        admitted_entry_values(&admitted, &item, None, &mut no_work, &Cancel::new()),
+        admitted_entry_values(
+            &admitted,
+            &item,
+            AdmittedEntryEvidence::default(),
+            &mut no_work,
+            &Cancel::new()
+        ),
         Err(super::ProofInputError::Stopped(
             filament_contract_model::CheckedTraversalBudgetError::Exhausted { .. }
         ))
@@ -963,7 +992,13 @@ fn admitted_entry_values_select_read_formals_and_keep_their_declarations() {
     let cancelled = Cancel::new();
     cancelled.cancel(CancelCause::Deadline);
     assert!(matches!(
-        admitted_entry_values(&admitted, &item, None, &mut budget, &cancelled),
+        admitted_entry_values(
+            &admitted,
+            &item,
+            AdmittedEntryEvidence::default(),
+            &mut budget,
+            &cancelled
+        ),
         Err(super::ProofInputError::Stopped(
             filament_contract_model::CheckedTraversalBudgetError::Cancelled {
                 cause: CancelCause::Deadline,
@@ -976,7 +1011,7 @@ fn admitted_entry_values_select_read_formals_and_keep_their_declarations() {
         "function incr using v(ignored: Int[0, 9], choose: Boolean, amount: Int[1, 7]): Integer pure { if choose then amount + 2 else amount }\n",
     ));
     assert!(matches!(
-        admitted_entry_values(&foreign, &item, None, &mut budget, &Cancel::new()),
+        admitted_entry_values(&foreign, &item, AdmittedEntryEvidence::default(), &mut budget, &Cancel::new()),
         Err(super::ProofInputError::ProjectionUnavailable(claim)) if claim == item
     ));
 }
@@ -1001,7 +1036,7 @@ fn admitted_entry_values_keep_the_inherited_field_and_link_only_operation() {
     let values = admitted_entry_values(
         &admitted,
         &item,
-        None,
+        AdmittedEntryEvidence::default(),
         &mut budget,
         &filament_exact::Cancel::new(),
     )
@@ -1051,7 +1086,15 @@ fn admitted_entry_values_distinguish_pre_post_and_missing_frame_formals() {
     let admitted = admit_entry_value_fixture(&source);
     let mut budget = NativeJoinBudget::new(200_000, 200_000);
     let cancel = Cancel::new();
-    let mut read = |item| admitted_entry_values(&admitted, item, None, &mut budget, &cancel);
+    let mut read = |item| {
+        admitted_entry_values(
+            &admitted,
+            item,
+            AdmittedEntryEvidence::default(),
+            &mut budget,
+            &cancel,
+        )
+    };
 
     let pre_item = clause_item(&source, "Ready");
     let post_item = clause_item(&source, "Updated");
@@ -1096,4 +1139,226 @@ fn admitted_entry_values_distinguish_pre_post_and_missing_frame_formals() {
         })
         .expect("the checked frame names its anchor");
     assert!(matches!(read(&frame), Err(ProofInputError::MissingBody(actual)) if &actual == anchor));
+}
+
+#[test]
+#[trace("FR-307-AC-7")]
+fn admitted_entry_values_match_complete_source_census_and_unbound_refusal() {
+    use super::{admitted_entry_values, ProofInputError};
+    use filament_contract_model::NativeJoinBudget;
+    use filament_exact::Cancel;
+    use fsl_package_base::wire_id::structural_id;
+
+    let model = fixture::lineage_document();
+    let declarations = "invariant Versioned using v on M::Leaf at current { self.f >= 0 }\n\
+        pre ForOp using v on M::Base::op { true }\n\
+        pre ForStep using v on M::Leaf::step { true }\n";
+    let links = "type M::Leaf to \"store::Leaf\";\n\
+        type M::Base to \"store::Base\" { f to \"f\"; };\n\
+        operation M::Base::op to \"store::Base::op\" receiver \"store\" ();\n";
+    for extra in [
+        Some("operation M::Leaf::step to \"store::Leaf::step\" receiver \"store\" ();"),
+        Some(""),
+        None,
+    ] {
+        let text = match extra {
+            Some(binding) => format!("{declarations}abstraction A using v {{ {links} {binding} }}"),
+            None => declarations.to_owned(),
+        };
+        let source = package_with_model(&text, &model);
+        let (_, admitted) = emit_entry_value_fixture(&source, &model);
+        let item = clause_item(&source, "Versioned");
+        let context = structural_id(
+            source
+                .checked()
+                .object_nodes()
+                .get(&declaration("Leaf"))
+                .expect("the selected receiver"),
+        );
+        let census = admitted
+            .model_operations(&context, 65_536)
+            .expect("the complete census");
+        assert_eq!(
+            census
+                .operations()
+                .iter()
+                .map(|operation| operation.name())
+                .collect::<Vec<_>>(),
+            ["op", "step"]
+        );
+        let source_links = export_invariant_operation_bindings(&source, &item, &context, &census);
+        let admitted_values = admitted_entry_values(
+            &admitted,
+            &item,
+            AdmittedEntryEvidence::default(),
+            &mut NativeJoinBudget::new(200_000, 200_000),
+            &Cancel::new(),
+        );
+        match extra {
+            Some(binding) if !binding.is_empty() => {
+                let source_links = source_links.expect("source exports both members");
+                let projection = admitted_values.expect("package exports both members");
+                assert_eq!(
+                    projection
+                        .preservation()
+                        .iter()
+                        .map(|member| &member.operation_node)
+                        .collect::<Vec<_>>(),
+                    source_links
+                        .iter()
+                        .map(|link| &link.operation_node)
+                        .collect::<Vec<_>>(),
+                );
+                assert!(source_links
+                    .iter()
+                    .all(|link| link.bound.item == item && link.context == context));
+            }
+            _ => {
+                let expected = source_links.expect_err("source refuses the missing binding");
+                assert!(
+                    matches!(&expected, ExportRefusal::Unbound { item: claim, elements }
+                    if claim == &item && elements.iter().any(|element| matches!(&element.key,
+                        AbstractionKey::Frame(operation) if operation.operation.as_str() ==
+                            if extra.is_some() { "step" } else { "op" })))
+                );
+                assert!(
+                    matches!(admitted_values, Err(ProofInputError::Export(actual)) if actual == expected)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-95")]
+fn admitted_entry_values_keep_nested_record_path_interval_and_formal_locus() {
+    use super::{admitted_entry_values, EntryValueDomain, EntryValueSlot};
+    use filament_contract_model::{CheckedOccurrenceRole, NativeJoinBudget};
+    use filament_exact::{Cancel, IntegerInterval};
+
+    let source = package(
+        "record Inner { level: Int[1, 7]; spare: Int[0, 9]; }\n\
+         record Outer { inner: Inner; }\n\
+         function Nested using v(payload: Outer): Integer pure { payload.inner.level + 1 }\n",
+    );
+    let item = function_item(&source);
+    let admitted = admit_entry_value_fixture(&source);
+    let values = admitted_entry_values(
+        &admitted,
+        &item,
+        AdmittedEntryEvidence::default(),
+        &mut NativeJoinBudget::new(200_000, 200_000),
+        &Cancel::new(),
+    )
+    .expect("the record-valued formal reads from the package");
+    let [root, level, spare] = values.values() else {
+        panic!("the root and two integer leaves must be retained");
+    };
+    assert_eq!(level.members(), ["inner", "level"]);
+    assert_eq!(spare.members(), ["inner", "spare"]);
+    assert_eq!(
+        level.domain(),
+        &EntryValueDomain::Integer {
+            bounds: Some(IntegerInterval::new(1_i64.into(), 7_i64.into()).unwrap())
+        }
+    );
+    assert!(!root.read() && level.read() && !spare.read());
+    assert_eq!(level.slot(), root.slot());
+    assert!(
+        matches!(level.slot(), EntryValueSlot::Parameter { name, position: 0, anchor: None, .. } if name == "payload")
+    );
+    assert_eq!(level.occurrence(), root.occurrence());
+    assert_eq!(level.occurrence().ordinal, 0);
+    let declaration = level
+        .declaration(&admitted)
+        .expect("the member has its original formal's declaration");
+    assert_eq!(declaration.source.role, CheckedOccurrenceRole::Expression);
+    let [region] = declaration.source.regions.as_slice() else {
+        panic!("one formal declaration region");
+    };
+    assert!(region.start < region.end);
+    assert_eq!(
+        admitted
+            .parameter_declaration(&declaration.node.node_id)
+            .unwrap()
+            .name
+            .as_ref(),
+        "payload"
+    );
+}
+
+#[test]
+#[trace("FR-940-AC-28")]
+fn admitted_entry_values_use_the_selected_source_operation_witness() {
+    use super::{admitted_entry_values, EntryValueDomain, EntryValueSlot, ProofInputError};
+    use filament_contract_model::{NativeJoinBudget, SelectedOperationMemberErrorCode};
+    use filament_exact::{Cancel, IntegerInterval};
+
+    let model = fixture::document();
+    let source = package_with_model(
+        "object Wallet { balance: Int[0, 9]; operation grow(amount: Int[0, 4]): Integer; }\n\
+         pre Ready using v on Wallet::grow { self.balance >= amount }\n\
+         post Updated using v on Wallet::grow { result >= amount }\n\
+         body Grow using v on Wallet::grow(amount) { amount }\n",
+        &model,
+    );
+    let (emitted, admitted) = emit_entry_value_fixture(&source, &model);
+    let mut budget = NativeJoinBudget::new(200_000, 200_000);
+    let identities = crate::source_read::identity_rows(&emitted, &admitted, &mut budget)
+        .expect("the emitted native source identities read");
+    let selected = identities
+        .selected_source_operations(&admitted, 65_536)
+        .expect("source operation witness joins the admitted package");
+    let pre = clause_item(&source, "Ready");
+    let post = clause_item(&source, "Updated");
+    let frame = source
+        .checker_record()
+        .requirements()
+        .iter()
+        .find_map(|(key, row)| {
+            (row.requirements().kind() == Capability::OperationContract
+                && key.origin().role().as_str() != "claim")
+                .then_some(key)
+        })
+        .expect("the source check also records the operation frame");
+    let cancel = Cancel::new();
+    for item in [&pre, &post, frame] {
+        let projection = admitted_entry_values(
+            &admitted,
+            item,
+            AdmittedEntryEvidence {
+                identities: None,
+                source_operations: Some(&selected),
+            },
+            &mut budget,
+            &cancel,
+        )
+        .expect("the source declaration reads from its admitted witness");
+        let formals: Vec<_> = projection
+            .values()
+            .iter()
+            .filter(|value| matches!(value.slot(), EntryValueSlot::Parameter { .. }))
+            .collect();
+        let [parameter] = formals.as_slice() else {
+            panic!("one declared parameter, apart from self and the post result");
+        };
+        assert!(
+            matches!(parameter.slot(), EntryValueSlot::Parameter { name, position: 0, anchor: Some(_), .. } if name == "amount")
+        );
+        assert_eq!(
+            parameter.domain(),
+            &EntryValueDomain::Integer {
+                bounds: Some(IntegerInterval::new(0_i64.into(), 4_i64.into()).unwrap()),
+            }
+        );
+        assert!(parameter.declaration(&admitted).is_ok());
+    }
+
+    let (_, foreign) = emit_entry_value_fixture(&source, &model);
+    assert!(matches!(
+        admitted_entry_values(&foreign, &pre, AdmittedEntryEvidence {
+            identities: None, source_operations: Some(&selected),
+        }, &mut budget, &cancel),
+        Err(ProofInputError::SourceOperation(error)) if error.code == SelectedOperationMemberErrorCode::ForeignPackage,
+    ));
 }

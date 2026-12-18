@@ -335,6 +335,12 @@ pub enum ProofInputError {
     /// A checked declaration has no selected body.
     #[error("missing checked body for {0:?}")]
     MissingBody(CheckedNodeId),
+    /// The admitted package could not join a source operation to its selected witness.
+    #[error(transparent)]
+    SourceOperation(filament_contract_model::SelectedOperationMemberError),
+    /// The admitted source operation could not provide its callable.
+    #[error(transparent)]
+    SourceCallable(filament_contract_model::CheckedCallableReadError),
     /// The checked input projection is unavailable.
     #[error("proof input projection unavailable for {0:?}")]
     ProjectionUnavailable(OccurrenceKey),
