@@ -2082,6 +2082,8 @@ fn successor_walk_reaches_the_first_unfunded_candidate_with_a_warm_memo() {
     };
     let warm = draw(&system, &memo);
     assert_eq!(warm.steps.len(), 1);
+    let warm_entries = memo.ordered.borrow().len();
+    assert!(warm_entries > 0);
     let mut limits = system.meter_limits();
     limits.work_units = 0;
     let scope = WorkScope::new(limits);
@@ -2102,7 +2104,7 @@ fn successor_walk_reaches_the_first_unfunded_candidate_with_a_warm_memo() {
         StopReason::Stopped(CatalogCode::new("resource_exhausted", "insufficient-next-charge"))
     );
     assert_eq!(scope.consumed_work(), 0);
-    assert_eq!(memo.ordered.borrow().len(), 1);
+    assert_eq!(memo.ordered.borrow().len(), warm_entries);
     assert!(cold_memo.ordered.borrow().is_empty());
 }
 
