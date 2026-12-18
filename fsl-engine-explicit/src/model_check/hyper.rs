@@ -279,11 +279,37 @@ pub fn check_hyper(
         IdentityLimits,
     ) -> Result<ProductStateKey, ModelCheckRefusal>,
 ) -> Result<HyperOutcome, ModelCheckRefusal> {
+    check_hyper_under_policy(
+        request,
+        cancel,
+        fsl_foundation::budget::AccountingPolicy::V1,
+        None,
+        None,
+        combine_instances,
+        encode_product_key,
+    )
+}
+
+/// Internal route entry for the accounting contract selected by the caller.
+#[doc(hidden)]
+pub(crate) fn check_hyper_under_policy(
+    request: HyperCheckRequest<'_>,
+    cancel: &Cancel,
+    policy: fsl_foundation::budget::AccountingPolicy,
+    used_reductions: Option<&std::cell::Cell<bool>>,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    combine_instances: CombineHyperInstances,
+    encode_product_key: fn(
+        &fsl_eval::hyper::HyperKey,
+        IdentityLimits,
+    ) -> Result<ProductStateKey, ModelCheckRefusal>,
+) -> Result<HyperOutcome, ModelCheckRefusal> {
     check_hyper_inner(
         request,
         cancel,
-        None,
-        None,
+        policy,
+        used_reductions,
+        accounting,
         combine_instances,
         encode_product_key,
     )
@@ -307,6 +333,7 @@ pub fn check_hyper_capturing_reductions(
     check_hyper_inner(
         request,
         cancel,
+        fsl_foundation::budget::AccountingPolicy::V1,
         Some(used),
         Some(accounting),
         combine_instances,
@@ -318,6 +345,7 @@ pub fn check_hyper_capturing_reductions(
 fn check_hyper_inner(
     request: HyperCheckRequest<'_>,
     cancel: &Cancel,
+    policy: fsl_foundation::budget::AccountingPolicy,
     used_reductions: Option<&std::cell::Cell<bool>>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
     combine_instances: CombineInstances,
@@ -364,6 +392,7 @@ fn check_hyper_inner(
                 .and_then(|owned| owned.get(index))
                 .and_then(Option::as_ref);
             alias::alias_system_for_clause(&subject.simulation, provision, clause, alias.as_str())
+                .map(|system| system.with_accounting_policy(policy))
                 .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))
         })
         .collect::<Result<Vec<_>, _>>()?;

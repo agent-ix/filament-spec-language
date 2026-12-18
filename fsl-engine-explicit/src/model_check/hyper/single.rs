@@ -162,6 +162,23 @@ pub fn check_single_existential_capturing(
     cancel: &Cancel,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<SingleExistentialRun, ModelCheckRefusal> {
+    check_single_existential_under_policy(
+        request,
+        output_owner,
+        cancel,
+        fsl_foundation::budget::AccountingPolicy::V1,
+        accounting,
+    )
+}
+
+/// Internal route entry for the accounting contract selected by the caller.
+pub(crate) fn check_single_existential_under_policy(
+    request: SingleExistentialRequest<'_>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    policy: fsl_foundation::budget::AccountingPolicy,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<SingleExistentialRun, ModelCheckRefusal> {
     super::super::check::reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     let clause = request.clause;
     if !matches!(clause.form(), Some(HyperForm::SingleExistential)) {
@@ -184,6 +201,7 @@ pub fn check_single_existential_capturing(
     };
     let system =
         ModelSystem::for_hyper_alias(request.subject.simulation.clone(), clause, alias.as_str())
+            .map(|system| system.with_accounting_policy(policy))
             .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
     // An empty claim lists no instance; the run then carries none and its
