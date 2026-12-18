@@ -42,10 +42,7 @@ pub(super) fn run(
         expansion: simulation.limits.expansion,
         meter: &scalar,
     };
-    let admitted = match accounting.policy() {
-        fsl_foundation::budget::AccountingPolicy::V1 => ModelSystem::new_with_cancel(simulation.clone(), cancel).map_err(ProductRefusal::Admission),
-        policy => super::admit_in_scope_with_policy(simulation.clone(), work.clone(), cancel, policy),
-    };
+    let admitted = super::admit_in_scope(simulation.clone(), work.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -80,12 +77,10 @@ pub(super) fn run(
             claim,
             limits,
         };
-        match build_retaining_monitor_with_policy(
+        match build_retaining_monitor_in_scope(
             accounting::timed_product(accounting, timed_request),
             work.clone(),
             cancel,
-            accounting.policy(),
-            None,
             candidate::NativeProbabilityOperations,
         ) {
             Ok((ProbBuild::Undefined(path), monitor)) => {
@@ -132,12 +127,10 @@ pub(super) fn run(
     };
     let built = match timed_product {
         Some(built) => Ok(built),
-        None => build_retaining_monitor_with_policy(
+        None => build_retaining_monitor_in_scope(
             accounting::product(accounting, request),
             work.clone(),
             cancel,
-            accounting.policy(),
-            None,
             candidate::NativeProbabilityOperations,
         ),
     };
@@ -1245,13 +1238,12 @@ fn refute_mean(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    match checker.replay_witness_with_policy(
+    match checker.replay_witness_with_work_scope(
         &item,
         &witness,
         accounting::replay(accounting, limits),
         cancel,
-        work,
-        accounting.policy(),
+        Some(work),
     ) {
         Ok(ProbabilityWitnessReplay::Reproduced(token)) => {
             let mut spelled = Vec::new();

@@ -67,9 +67,7 @@ mod state_predicate;
 pub(crate) use bounded::probabilistic_formula_monitor_context;
 mod source;
 mod subject;
-pub(crate) use document::instances::{
-    replay_on_each_witness, replay_on_each_witness_with_work_scope,
-};
+pub(crate) use document::instances::replay_on_each_witness_with_work_scope;
 pub(crate) use document::ModelKeyScope;
 pub use document::*;
 pub use source::*;

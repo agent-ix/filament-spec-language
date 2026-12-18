@@ -390,13 +390,12 @@ pub(super) fn refute(
     record_work_checkpoint(ExactWorkPhase::WitnessProduction, &work, true);
     record_work_checkpoint(ExactWorkPhase::WitnessReplay, &work, false);
     let report = finish_replay(
-        checker.replay_witness_with_policy(
+        checker.replay_witness_with_work_scope(
             &item,
             &witness,
             accounting::replay(accounting, limits),
             cancel,
-            &work,
-            accounting.policy(),
+            Some(&work),
         ),
         claim,
         system,

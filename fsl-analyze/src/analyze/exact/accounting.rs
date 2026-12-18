@@ -2,7 +2,7 @@
 //! Capture EN-5 configuration at the stage that consumes it.
 
 use filament_exact::{ScalarLimits, WorkScope};
-use fsl_foundation::{budget::AccountingPolicy, RequestIndex};
+use fsl_foundation::RequestIndex;
 use fsl_replay::outcome::accounting::{AccountingError, AccountingRecord, AccountingSettlement};
 use fsl_replay::{IncompleteCause, ModelCheckLimit, ProbabilityDocumentLimits, RecordedWarning};
 use ix_trace_rs::implements;
@@ -12,28 +12,21 @@ use crate::exact_probabilistic::ExactProbLimits;
 
 pub(super) struct Capture {
     record: Result<AccountingRecord<RecordedWarning>, AccountingError>,
-    policy: AccountingPolicy,
     item_work: std::cell::OnceCell<WorkScope>,
 }
 
 impl Capture {
-    pub(super) fn new(index: RequestIndex, policy: AccountingPolicy) -> Self {
+    pub(super) fn new(index: RequestIndex) -> Self {
         Self {
             record: AccountingRecord::new(index, AccountingSettlement::Result),
-            policy,
             item_work: std::cell::OnceCell::new(),
         }
     }
 
-    pub(super) fn policy(&self) -> AccountingPolicy {
-        self.policy
-    }
-
     pub(super) fn work_scope(&self, limits: ScalarLimits) -> WorkScope {
-        match self.policy {
-            AccountingPolicy::V1 => WorkScope::new(limits),
-            AccountingPolicy::V2 => self.item_work.get_or_init(|| WorkScope::new(limits)).clone(),
-        }
+        self.item_work
+            .get_or_init(|| WorkScope::new(limits))
+            .clone()
     }
 
     pub(super) fn into_record(self) -> Result<AccountingRecord<RecordedWarning>, AccountingError> {
@@ -420,7 +413,7 @@ mod tests {
     #[trace("FR-621-AC-37", "FSpec-FR-331-AC-85")]
     #[test]
     fn auxiliary_stop_does_not_replace_the_consumed_item_limit() {
-        let mut capture = Capture::new(RequestIndex::new(7), AccountingPolicy::V1);
+        let mut capture = Capture::new(RequestIndex::new(7));
         limit(
             &mut capture,
             ModelCheckLimit::ExactProbMaxAutomatonStates,
@@ -435,7 +428,7 @@ mod tests {
                 required: None,
             }));
         stopped(&mut capture, &stopped_report);
-        let mut equal = Capture::new(RequestIndex::new(8), AccountingPolicy::V1);
+        let mut equal = Capture::new(RequestIndex::new(8));
         limit(
             &mut equal,
             ModelCheckLimit::ExactProbMaxAutomatonStates,

@@ -2752,21 +2752,7 @@ fn path_of(
 /// # Errors
 /// An unsupported subject, a refused expansion or predicate, the configured
 /// limits or the supplied cancellation.
-pub(crate) fn replay_on_each_witness(
-    system: &ModelSystem<'_>,
-    claims: &[CheckedProbabilisticClaim],
-    item: &ObligationIdentity,
-    evidence: &ProbabilisticCounterexample,
-    limits: ProbabilityDocumentLimits,
-    max_paths: u64,
-    cancel: &Cancel,
-) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-    replay_on_each_witness_with_work_scope(
-        system, claims, item, evidence, limits, max_paths, cancel, None,
-    )
-}
-
-/// [`replay_on_each_witness`] using the item's shared work allowance.
+/// Uses the item's shared work allowance.
 #[implements("FR-203-AC-32", "FR-875-AC-4", "FR-875-AC-9", "FR-875-AC-10")]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn replay_on_each_witness_with_work_scope(

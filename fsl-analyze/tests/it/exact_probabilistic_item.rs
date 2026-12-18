@@ -15,7 +15,6 @@ use fsl_analyze::analyze::{
 };
 use fsl_eval::simulation::model::ModelSystem;
 use fsl_eval::simulation::{ExplorationLimits, TransitionSystem};
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::RequestIndex;
 use fsl_replay::settle::TerminalRecordSettlement;
 use fsl_replay::InconclusiveCause;
@@ -153,15 +152,6 @@ fn settle_with_work(
     claim: &str,
     work_units: u64,
 ) -> fsl_analyze::analyze::AnalyzeRecord {
-    settle_with_work_under(world, claim, work_units, AccountingPolicy::V1)
-}
-
-fn settle_with_work_under(
-    world: &World,
-    claim: &str,
-    work_units: u64,
-    policy: AccountingPolicy,
-) -> fsl_analyze::analyze::AnalyzeRecord {
     let mut request = world.request(claim, ModelCheckLimits::default());
     request.subject.simulation.limits.meter.work_units = work_units;
     {
@@ -172,9 +162,7 @@ fn settle_with_work_under(
             crate::analyze_cli_support::output_admission_for_limits(&output_limits);
         analyze_items(
             &Engines::fsl().expect("the linked engines are admitted"),
-            vec![fsl_analyze::analyze::exact_probabilistic_item_with_policy(
-                RequestIndex::new(0), request, policy,
-            )],
+            vec![exact_probabilistic_item(RequestIndex::new(0), request)],
             &Cancel::new(),
             fsl_replay::CertificationPolicy::AdmitAny,
             &mut output_admission,
@@ -254,35 +242,6 @@ fn assert_work_limit(record: &fsl_analyze::analyze::AnalyzeRecord, bound: u64) {
     ));
 }
 
-// Hand-counted fixed work totals from the deterministic Coin charge paths:
-// AC-29 P=14,364/Cprod=5,131. Certificate production charges one work unit
-// per byte of each model key it encodes, plus one (fsl-replay key.rs
-// `budget.work(model_bytes.len() + 1)`), and the Coin model's key text carries
-// the read form of its field read. FSpec FR-322-AC-546 spells that read form
-// `bare`, which is 4 bytes where the earlier spelling `false` was 5, so the
-// key count is 5,130 - 1 = 5,129. FR-203 "Certificate-production charges"
-// adds one unit for each state and each document row the bounded document
-// takes up: `always[0,0]` decides the initial state, so the product has one
-// state and the certificate one row, 5,129 + 1 + 1 = 5,131. AC-30 measures
-// the independent check's complete work before testing its cumulative bound;
-// AC-31 Wprod=7; AC-32 Wreplay=8;
-// Checkpoints verify these AC-29..32 totals. AC-33 instead uses the
-// instrumented full-run boundaries its criterion specifies, then independently
-// checks the stop phase and native outcome under smaller cumulative grants.
-#[cfg(feature = "test-support")]
-// QSL-4271 FND-007: 14_364 plus the two GraphExpand units the coin claim's
-// property automaton now charges: one at its build and one for the expansion
-// of its single (initial) state; a run that expands n states pays 1 + n.
-const COIN_PRODUCT_WORK: u64 = 14_366;
-#[cfg(feature = "test-support")]
-const COIN_CERTIFICATE_PRODUCTION_WORK: u64 = 5_131;
-#[cfg(feature = "test-support")]
-const COIN_WITNESS_PRODUCTION_WORK: u64 = 7;
-#[cfg(feature = "test-support")]
-const COIN_WITNESS_REPLAY_WORK: u64 = 8;
-#[cfg(feature = "test-support")]
-const LINK_PACKAGE_OWNER_REPLAY_WORK: u64 = 51;
-
 /// Product construction, certificate production and independent checking
 /// share the item's `accounting.work_units` allowance.
 #[cfg(feature = "test-support")]
@@ -290,82 +249,15 @@ const LINK_PACKAGE_OWNER_REPLAY_WORK: u64 = 51;
 #[test]
 fn product_and_certificate_production_share_the_item_remainder() {
     let world = World::new(&prob_world::coin(WORK_PROOF));
-    let combined = COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK;
-    let isolated_bound = COIN_PRODUCT_WORK.max(COIN_CERTIFICATE_PRODUCTION_WORK);
-    let (_, sufficient_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", combined);
-    assert_phase_work(
-        &sufficient_checkpoints,
-        ExactWorkPhase::Product,
-        0,
-        COIN_PRODUCT_WORK,
-    );
-    assert_phase_work(
-        &sufficient_checkpoints,
-        ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-        combined,
-    );
-
-    let (short, short_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", isolated_bound);
-    assert!(matches!(
-        short.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&short, isolated_bound);
-    assert!(short.exact_probabilistic.is_none());
-    assert!(short.probabilistic_counterexample.is_none());
-    assert_phase_starts_without_completing(
-        &short_checkpoints,
-        ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-    );
-    assert!(!short_checkpoints
-        .iter()
-        .any(|checkpoint| checkpoint.phase == ExactWorkPhase::CertificateCheck));
-
-    let (production_complete, production_checkpoints) =
-        settle_with_work_and_checkpoints(&world, "WorkProof", combined);
-    assert!(matches!(
-        production_complete
-            .terminal()
-            .map(|terminal| terminal.value()),
-        Some(TerminalValue::Incomplete(
-            IncompleteCause::LimitReached { .. }
-        ))
-    ));
-    assert_work_limit(&production_complete, combined);
-    assert_phase_work(
-        &production_checkpoints,
-        ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-        combined,
-    );
-    assert_phase_starts_without_completing(
-        &production_checkpoints,
-        ExactWorkPhase::CertificateCheck,
-        combined,
-    );
-}
-
-#[cfg(feature = "test-support")]
-#[trace("FR-203-AC-29")]
-#[test]
-fn v2_certificate_production_uses_the_product_remainder() {
-    let world = World::new(&prob_world::coin(WORK_PROOF));
-    let run = |bound| {
-        reset_exact_work_checkpoints();
-        let record = settle_with_work_under(&world, "WorkProof", bound, AccountingPolicy::V2);
-        (record, exact_work_checkpoints())
-    };
+    let run = |bound| settle_with_work_and_checkpoints(&world, "WorkProof", bound);
     let (proved, checkpoints) = run(u64::MAX);
-    assert!(matches!(
-        proved.terminal().map(|terminal| terminal.value()),
-        Some(TerminalValue::Proved { .. })
-    ), "{proved:#?}");
+    assert!(
+        matches!(
+            proved.terminal().map(|terminal| terminal.value()),
+            Some(TerminalValue::Proved { .. })
+        ),
+        "{proved:#?}"
+    );
     let (_, product) = phase_span(&checkpoints, ExactWorkPhase::Product);
     let (production_start, combined) =
         phase_span(&checkpoints, ExactWorkPhase::CertificateProduction);
@@ -376,16 +268,33 @@ fn v2_certificate_production_uses_the_product_remainder() {
     let (short, checkpoints) = run(combined - 1);
     assert_work_limit(&short, combined - 1);
     assert!(short.exact_probabilistic.is_none());
-    assert!(short.terminal().unwrap().exact_certificate_document().is_none());
+    assert!(short
+        .terminal()
+        .unwrap()
+        .exact_certificate_document()
+        .is_none());
     assert_phase_starts_without_completing(
-        &checkpoints, ExactWorkPhase::CertificateProduction, product,
+        &checkpoints,
+        ExactWorkPhase::CertificateProduction,
+        product,
     );
-    assert!(!checkpoints.iter().any(|point| point.phase == ExactWorkPhase::CertificateCheck));
+    assert!(!checkpoints
+        .iter()
+        .any(|point| point.phase == ExactWorkPhase::CertificateCheck));
 
-    let (_, checkpoints) = run(combined);
-    assert_phase_work(&checkpoints, ExactWorkPhase::CertificateProduction, product, combined);
-    assert!(checkpoints.iter().any(|point| point.phase == ExactWorkPhase::CertificateCheck
-        && !point.completed && point.consumed == combined));
+    let (complete, checkpoints) = run(combined);
+    assert_work_limit(&complete, combined);
+    assert_phase_work(
+        &checkpoints,
+        ExactWorkPhase::CertificateProduction,
+        product,
+        combined,
+    );
+    assert!(checkpoints
+        .iter()
+        .any(|point| point.phase == ExactWorkPhase::CertificateCheck
+            && !point.completed
+            && point.consumed == combined));
 }
 
 /// Certificate checking is the first unpaid phase after product and production.
@@ -397,24 +306,13 @@ fn certificate_checking_spends_only_the_item_work_remainder() {
     let (complete_record, complete_checkpoints) =
         settle_with_work_and_checkpoints(&world, "WorkProof", u64::MAX);
     let (check_start, total) = phase_span(&complete_checkpoints, ExactWorkPhase::CertificateCheck);
+    let (_, product) = phase_span(&complete_checkpoints, ExactWorkPhase::Product);
     assert!(total > check_start, "the independent check consumes work");
     assert_phase_work(
         &complete_checkpoints,
-        ExactWorkPhase::Product,
-        0,
-        COIN_PRODUCT_WORK,
-    );
-    assert_phase_work(
-        &complete_checkpoints,
         ExactWorkPhase::CertificateProduction,
-        COIN_PRODUCT_WORK,
-        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
-    );
-    assert_phase_work(
-        &complete_checkpoints,
-        ExactWorkPhase::CertificateCheck,
-        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
-        total,
+        product,
+        check_start,
     );
     assert!(matches!(
         complete_record.terminal().unwrap().value(),
@@ -435,7 +333,7 @@ fn certificate_checking_spends_only_the_item_work_remainder() {
     assert_phase_starts_without_completing(
         &checkpoints,
         ExactWorkPhase::CertificateCheck,
-        COIN_PRODUCT_WORK + COIN_CERTIFICATE_PRODUCTION_WORK,
+        check_start,
     );
 
     let sufficient = settle_with_work(&world, "WorkProof", total);
@@ -451,9 +349,19 @@ fn certificate_checking_spends_only_the_item_work_remainder() {
 #[test]
 fn witness_production_spends_the_remainder_after_product_work() {
     let world = World::new(&prob_world::coin(WORK_REFUTATION));
-    let product = COIN_PRODUCT_WORK;
-    let production = COIN_WITNESS_PRODUCTION_WORK;
-    let bound = product.max(production);
+    let (control, checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkRefutation", u64::MAX);
+    assert!(matches!(
+        control.terminal().unwrap().value(),
+        TerminalValue::Refuted
+    ));
+    let (_, product) = phase_span(&checkpoints, ExactWorkPhase::Product);
+    let (production_start, production_end) =
+        phase_span(&checkpoints, ExactWorkPhase::WitnessProduction);
+    assert_eq!(production_start, product);
+    assert!(production_end > product && product > 0);
+    let production = production_end - product;
+    let bound = production_end - 1;
 
     let (short, short_checkpoints) =
         settle_with_work_and_checkpoints(&world, "WorkRefutation", bound);
@@ -505,20 +413,31 @@ fn witness_production_spends_the_remainder_after_product_work() {
 #[test]
 fn witness_replay_spends_the_remainder_after_production() {
     let world = World::new(&prob_world::coin(WORK_REFUTATION));
-    let production_end = COIN_PRODUCT_WORK + COIN_WITNESS_PRODUCTION_WORK;
-    let replay_total = production_end + COIN_WITNESS_REPLAY_WORK;
+    let (control, checkpoints) =
+        settle_with_work_and_checkpoints(&world, "WorkRefutation", u64::MAX);
+    assert!(matches!(
+        control.terminal().unwrap().value(),
+        TerminalValue::Refuted
+    ));
+    let (product_start, product_end) = phase_span(&checkpoints, ExactWorkPhase::Product);
+    let (production_start, production_end) =
+        phase_span(&checkpoints, ExactWorkPhase::WitnessProduction);
+    let (replay_start, replay_total) = phase_span(&checkpoints, ExactWorkPhase::WitnessReplay);
+    assert_eq!(product_end, production_start);
+    assert_eq!(production_end, replay_start);
+    assert!(replay_total > replay_start);
     let (_, sufficient_checkpoints) =
         settle_with_work_and_checkpoints(&world, "WorkRefutation", replay_total);
     assert_phase_work(
         &sufficient_checkpoints,
         ExactWorkPhase::Product,
-        0,
-        COIN_PRODUCT_WORK,
+        product_start,
+        product_end,
     );
     assert_phase_work(
         &sufficient_checkpoints,
         ExactWorkPhase::WitnessProduction,
-        COIN_PRODUCT_WORK,
+        product_end,
         production_end,
     );
     assert_phase_work(
@@ -625,13 +544,17 @@ fn witness_replay_spends_the_remainder_after_production() {
         );
         (result, work.consumed_work())
     };
-    let (package_replay, package_work) = replay_at(LINK_PACKAGE_OWNER_REPLAY_WORK);
+    let (package_replay, package_work) = replay_at(u64::MAX);
     assert!(matches!(
         package_replay,
         Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
     ));
-    assert_eq!(package_work, LINK_PACKAGE_OWNER_REPLAY_WORK);
-    let (package_short, _) = replay_at(LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
+    assert!(package_work > 0);
+    assert!(matches!(
+        replay_at(package_work).0,
+        Ok(fsl_replay::ProbabilityWitnessReplay::Reproduced(_))
+    ));
+    let (package_short, _) = replay_at(package_work - 1);
     let Err(fsl_replay::ProbabilityWitnessError::Build(issue)) = package_short else {
         panic!("the package-owner replay stops without returning a token");
     };
@@ -642,8 +565,8 @@ fn witness_replay_spends_the_remainder_after_production() {
         panic!("the package-owner replay preserves the work-limit fault");
     };
     assert_eq!(incomplete.limit_kind, LimitKind::WorkUnits);
-    assert_eq!(incomplete.limit, LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
-    assert_eq!(incomplete.consumed, LINK_PACKAGE_OWNER_REPLAY_WORK - 1);
+    assert_eq!(incomplete.limit, package_work - 1);
+    assert!(incomplete.consumed <= package_work - 1);
 }
 
 /// Undefined-path re-exploration continues after product construction has

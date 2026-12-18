@@ -8,7 +8,6 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,
     cancel: &Cancel,
-    search_policy: SearchPolicy,
     key_policy: Option<&KeyPolicy<'_>>,
     region: Option<bool>,
     operations: N,
@@ -22,7 +21,7 @@ pub(super) fn build_configured<N: ProbabilityOperations>(
     let limits = limits_all.model;
     let probabilistic = subject.simulation.input.probabilistic;
     let automaton_meter = work.meter().with_cancel(cancel.clone());
-    let system = admit_in_scope_with_policy(subject.simulation, work, cancel, search_policy)?;
+    let system = admit_in_scope(subject.simulation, work, cancel)?;
     match TimedSystem::for_subject(&system, claim.subject()) {
         Ok(timed) => {
             if key_policy.is_some() {

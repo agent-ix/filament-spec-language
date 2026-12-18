@@ -311,10 +311,7 @@ mod threshold_tests {
             matches!(&stopped, EngineReport::Exact(report) if matches!(**report, ExactReport::Settled(_))),
             "a stopped expansion keeps its budget"
         );
-        let mut accounting = accounting::Capture::new(
-            RequestIndex::new(17),
-            fsl_foundation::budget::AccountingPolicy::V1,
-        );
+        let mut accounting = accounting::Capture::new(RequestIndex::new(17));
         accounting::limit(
             &mut accounting,
             ModelCheckLimit::MaxCandidates,

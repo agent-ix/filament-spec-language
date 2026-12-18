@@ -147,8 +147,6 @@ pub use exact::{
     cyclic_mdp_proof_document, partial_lower_proof_document, probability_proof_document,
 };
 pub use exact::{exact_probabilistic_item, ExactProbabilityEvidence};
-#[doc(hidden)]
-pub use exact::exact_probabilistic_item_with_policy;
 #[cfg(feature = "test-support")]
 pub use exact::{
     measure_objective, measure_product_key, measure_rank, on_each_outcome, MeasureSelection, OnEach,

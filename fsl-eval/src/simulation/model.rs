@@ -231,7 +231,8 @@ use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, Sta
 use crate::simulation::explore::{explore, Exploration, ExplorationLimits, TransitionSystem};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand, order_expansion, sorted_initial, Expanded};
+use crate::simulation::order::{expand_under, order_expansion, sorted_initial, Expanded, SuccessorOrder};
+use crate::simulation::AccountingPolicy;
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
@@ -1338,9 +1339,23 @@ fn replay_model_trace(
     (),
     crate::simulation::trace::ReplayWithError<ModelTransition, ModelFindingCompareFailure>,
 > {
-    crate::simulation::trace::replay_with(view, trace, identity_limits(), |actual, recorded| {
-        model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
-    })
+    crate::simulation::trace::replay_under(
+        view,
+        trace,
+        identity_limits(),
+        view.system.successor_order(),
+        |actual, recorded| {
+            model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
+        },
+    )
+}
+
+impl ModelSystem<'_> {
+    fn successor_order(&self) -> SuccessorOrder<ModelSimState> {
+        SuccessorOrder::checking(self.search_policy, |left, right| {
+            left.provenance() == right.provenance()
+        })
+    }
 }
 
 /// FSpec FR-190 "Partitions": the name of a generated partition.
@@ -2140,12 +2155,6 @@ impl ModelSystem<'_> {
         }
     }
 
-    /// The accounting policy inherited by a route over this admitted model.
-    #[doc(hidden)]
-    pub fn accounting_policy(&self) -> AccountingPolicy {
-        self.search_policy
-    }
-
     /// Set the ordered admission for the sample currently using this worker.
     #[implements("FR-191-AC-8")]
     pub fn set_probability_admission(&self, admission: Option<filament_exact::WorkScopeAdmission>) {
@@ -2825,23 +2834,6 @@ impl<'a> ModelSystem<'a> {
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
-        Self::new_with_work_scope_and_policy(request, scope, cancel, SearchPolicy::V1)
-    }
-
-    /// Admit a probability product with the search policy selected by its caller.
-    ///
-    /// # Errors
-    ///
-    /// The same structural admission and scalar evaluation failures as
-    /// [`Self::new_with_work_scope`].
-    #[doc(hidden)]
-    #[implements("FR-921-AC-29")]
-    pub fn new_with_work_scope_and_policy(
-        request: ModelSimulationRequest<'a>,
-        scope: filament_exact::WorkScope,
-        cancel: &filament_exact::Cancel,
-        search_policy: SearchPolicy,
-    ) -> Result<Self, ProbabilityAdmissionFailure> {
         let selections = request.input.model_inputs();
         Self::with_work_scope_over(
             request,
@@ -2850,7 +2842,6 @@ impl<'a> ModelSystem<'a> {
             InitialSet::Snapshots,
             scope,
             cancel,
-            search_policy,
         )
     }
 
@@ -2862,9 +2853,8 @@ impl<'a> ModelSystem<'a> {
         initial_set: InitialSet,
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
-        search_policy: SearchPolicy,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
-        let mut system = Self::over_without_replay(
+        let system = Self::over_without_replay(
             request,
             selections,
             Some(cancel),
@@ -2872,7 +2862,6 @@ impl<'a> ModelSystem<'a> {
             Some(scope),
             initial_set,
         )?;
-        system.search_policy = search_policy;
         system.check_rewards_metered(Some(cancel))?;
         Ok(system)
     }
@@ -2891,22 +2880,6 @@ impl<'a> ModelSystem<'a> {
         &self,
         scope: filament_exact::WorkScope,
         cancel: &filament_exact::Cancel,
-    ) -> Result<Self, ProbabilityAdmissionFailure> {
-        self.scoped_probability_worker_with_policy(scope, cancel, self.search_policy)
-    }
-
-    /// Reconstruct the original subject for an independent read under the given policy.
-    ///
-    /// # Errors
-    ///
-    /// The original typed structural admission or scalar-evaluation stop.
-    #[doc(hidden)]
-    #[implements("FR-921-AC-29")]
-    pub fn scoped_probability_worker_with_policy(
-        &self,
-        scope: filament_exact::WorkScope,
-        cancel: &filament_exact::Cancel,
-        search_policy: AccountingPolicy,
     ) -> Result<Self, ProbabilityAdmissionFailure> {
         let request = self.worker_request.clone();
         let other_models = self
@@ -2932,7 +2905,6 @@ impl<'a> ModelSystem<'a> {
             self.worker_initial_set,
             scope,
             cancel,
-            search_policy,
         )
     }
 
@@ -3795,7 +3767,7 @@ impl<'a> ModelSystem<'a> {
             fields,
             populations,
             limits: request.limits.expansion,
-            search_policy: replay.map_or(AccountingPolicy::V1, plan_ledger::PlanLedger::accounting_policy),
+            search_policy: AccountingPolicy::V1,
             meter: request.limits.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             replay_denial: replay.map(|_| std::sync::OnceLock::new()),
@@ -7437,8 +7409,10 @@ fn rebuild_model_trace(
     let mut stopped = None;
 
     for index in 0..=requested.len() {
-        let (successors, at_state) = match expand(&view, &current, identity_limits())
-            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
+        let (successors, at_state) =
+            match expand_under(&view, &current, identity_limits(), system.successor_order()).map_err(
+                |refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)),
+            )?
         {
             Expanded::Successors {
                 successors,
@@ -7713,21 +7687,161 @@ pub fn sample_model_runs(
 
 type ModelExpansion = Expansion<ModelTransition, ModelSimState, ModelFinding>;
 
-/// Expand the visited model state and order its successors under live cancellation.
-#[implements("FR-166-AC-1")]
-fn ordered_model_expansion(
-    system: &ModelSystem<'_>,
-    state: &ModelSimState,
-    cancel: Option<&filament_exact::Cancel>,
-) -> Result<
-    Expanded<ModelTransition, ModelSimState, ModelFinding>,
-    fsl_foundation::diagnostic::EncodingRefusal,
-> {
-    order_expansion(
-        system,
-        walk::expand_state_with_cancel(system, state, None, cancel),
-        identity_limits(),
-    )
+impl WalkMemo {
+    /// An empty memo.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// `system`'s expansion of `state`, computed once per state key and
+    /// anchor.
+    ///
+    /// # Errors
+    ///
+    /// [`ExpansionStop`] as `system` returns it; a stop is not kept.
+    #[implements("FR-101-AC-2")]
+    pub fn successors(
+        &self,
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+    ) -> Result<
+        std::sync::Arc<Expansion<ModelTransition, ModelSimState, ModelFinding>>,
+        ExpansionStop,
+    > {
+        if system.search_policy == AccountingPolicy::V2 {
+            return system.successors(state).map(std::sync::Arc::new);
+        }
+        let Ok(key) = system.canonical_state_key_ref(state) else {
+            return system.successors(state).map(std::sync::Arc::new);
+        };
+        if let Some(anchors) = self.expansions.borrow().get(key) {
+            if let Some((_, found)) = anchors
+                .iter()
+                .find(|(anchor, _)| anchor.as_ref() == state.anchor())
+            {
+                return Ok(found.clone());
+            }
+        }
+        let expanded = std::sync::Arc::new(system.successors(state)?);
+        self.expansions
+            .borrow_mut()
+            .entry(key.clone())
+            .or_default()
+            .push((state.anchor().cloned(), expanded.clone()));
+        Ok(expanded)
+    }
+
+    #[implements("FR-166-AC-1")]
+    fn ordered_expansion(
+        &self,
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+        key: &crate::simulation::StateKey,
+        cancel: Option<&filament_exact::Cancel>,
+    ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
+        use filament_exact::{Charge, ChargePoint, Meter};
+        if system.search_policy == AccountingPolicy::V2 {
+            return self.cached_ordered_expansion(system, state, key, cancel);
+        }
+        let mut work = Meter::new(system.meter);
+        if let Some(cancel) = cancel {
+            work = work.with_cancel(cancel.clone());
+        }
+        if let Err(incomplete) = work.charge(Charge::new(ChargePoint::GraphEdge)) {
+            return Ok(std::sync::Arc::new(Expanded::Stopped(walk::exhausted(
+                crate::simulation::ExpansionLimit::EvaluationMeter(incomplete.limit_kind),
+            ))));
+        }
+        self.cached_ordered_expansion(system, state, key, cancel)
+    }
+
+    #[implements("FR-166-AC-1")]
+    fn cached_ordered_expansion(
+        &self,
+        system: &ModelSystem<'_>,
+        state: &ModelSimState,
+        key: &crate::simulation::StateKey,
+        cancel: Option<&filament_exact::Cancel>,
+    ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
+        use filament_exact::{length_amount, Charge, ChargePoint, Meter};
+
+        if system.search_policy == AccountingPolicy::V2 {
+            return order_expansion(
+                system,
+                walk::expand_state_with_cancel(system, state, None, cancel),
+                identity_limits(),
+                system.successor_order(),
+            )
+            .map(std::sync::Arc::new);
+        }
+        let anchor = state.anchor();
+        if let Some(found) = self.ordered.borrow().get(key).and_then(|anchors| {
+            anchors
+                .iter()
+                .find(|(held, _)| held.as_ref() == anchor)
+                .map(|(_, expanded)| expanded)
+        }) {
+            return Ok(found.clone());
+        }
+        let expanded = expand_under(system, state, identity_limits(), system.successor_order())?;
+        let Expanded::Successors {
+            successors,
+            findings,
+        } = &expanded
+        else {
+            return Ok(std::sync::Arc::new(expanded));
+        };
+        // Refusals, undefined evaluations and incomplete readings are never
+        // stable memo values. A violated invariant is a state-and-anchor fact.
+        if findings
+            .iter()
+            .any(|finding| !matches!(finding, ModelFinding::InvariantViolated { .. }))
+        {
+            return Ok(std::sync::Arc::new(expanded));
+        }
+        let mut units = length_amount(key.as_bytes().len())
+            .saturating_add(length_amount(format!("{:?}", anchor).len()))
+            .saturating_add(256);
+        for successor in successors {
+            units = units
+                .saturating_add(length_amount(successor.key.as_bytes().len()).saturating_mul(2))
+                .saturating_add(length_amount(
+                    system.transition_key(&successor.transition)?.len(),
+                ))
+                .saturating_add(1024);
+        }
+        for finding in findings {
+            if let ModelFinding::InvariantViolated { clause, anchor, .. } = finding {
+                units = units
+                    .saturating_add(length_amount(clause.len()))
+                    .saturating_add(length_amount(anchor.name.len()))
+                    .saturating_add(length_amount(key.as_bytes().len()))
+                    .saturating_add(1024);
+            }
+        }
+        let mut retained = self.retained.borrow_mut();
+        let meter = retained.get_or_insert_with(|| {
+            let meter = Meter::new(system.meter);
+            if let Some(cancel) = cancel {
+                meter.with_cancel(cancel.clone())
+            } else {
+                meter
+            }
+        });
+        let admitted = meter
+            .charge(Charge::new(ChargePoint::GraphResultRetain).results(units))
+            .is_ok();
+        let expanded = std::sync::Arc::new(expanded);
+        if admitted {
+            let mut ordered = self.ordered.borrow_mut();
+            if let Some(anchors) = ordered.get_mut(key) {
+                anchors.push((anchor.cloned(), expanded.clone()));
+            } else {
+                ordered.insert(key.clone(), vec![(anchor.cloned(), expanded.clone())]);
+            }
+        }
+        Ok(expanded)
+    }
 }
 
 /// The seeded model walk's limits and draw identity.
@@ -7922,12 +8036,20 @@ pub fn sample_model_walk(
         max_steps,
         identity: identity_limits(),
     };
-    crate::simulation::sample::sample_request_using(
-        &view,
-        request,
-        |state, _| end(state),
-        |state, _| ordered_model_expansion(system, state, None),
-    )
+    match memo {
+        Some(memo) => crate::simulation::sample::sample_request_using(
+            &view,
+            request,
+            |state, _| end(state),
+            |state, key| memo.cached_ordered_expansion(system, state, key, None),
+        ),
+        None => crate::simulation::sample::sample_request_using(
+            &view,
+            request,
+            |state, _| end(state),
+            |state, _| expand_under(&view, state, identity_limits(), system.successor_order()),
+        ),
+    }
 }
 
 /// The effect of each step of a trace that replayed: the state each step's

@@ -45,10 +45,9 @@ use fsl_eval::simulation::model::{
     TimedState, TimedStop, TimedSystem, UndecidedSuccessor, LOCKED_RUN_TERMINAL,
 };
 use fsl_eval::simulation::StateKey;
-use fsl_foundation::budget::{AccountingPolicy, Budget, BudgetStop};
+use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_foundation::walk::{fold, Entered, Fold, Kids};
-use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use fsl_replay_base::probability_certificate::document::vocabulary::{
     TimedProbabilityForm, TimedProbabilityObjective, TimedProbabilityRoute,
 };
@@ -60,6 +59,7 @@ use fsl_replay_base::probability_certificate::vocabulary::{
     ActivationPhase, DigitalClockKey, DigitalDeadlineKey, DigitalProductKeyInput, DigitalTail,
 };
 use fsl_replay_base::product_action::ProbabilityProductKey;
+use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 use num_bigint::BigInt;
 use num_integer::Integer as _;
@@ -5435,21 +5435,18 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
             .saturating_add(self.omitted.len())
             .saturating_add(pending)
             .saturating_add(1);
-        let successor = self.system.accounting_policy() == AccountingPolicy::V2;
-        if successor {
-            if self.cancel.poll() {
-                if let Some(cause) = self.cancel.cause() {
-                    return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
-                }
+        if self.cancel.poll() {
+            if let Some(cause) = self.cancel.cause() {
+                return Err(ProductRefusal::Stopped(ProductStop::Cancelled(cause)).into());
             }
-            // The route owns its edge cap. Check it before asking the
-            // evaluator for work and before inspecting retained storage.
-            if prospective > self.max_transitions {
-                return Err(stopped(
-                    ModelCheckLimit::ExactProbMaxTransitions,
-                    self.max_transitions,
-                ));
-            }
+        }
+        // The route owns its edge cap. Check it before asking the
+        // evaluator for work and before inspecting retained storage.
+        if prospective > self.max_transitions {
+            return Err(stopped(
+                ModelCheckLimit::ExactProbMaxTransitions,
+                self.max_transitions,
+            ));
         }
         self.poll()?;
         self.check_working_bytes(
@@ -5457,13 +5454,9 @@ impl<'c, N: ProbabilityOperations> Builder<'_, '_, 'c, '_, N> {
                 .saturating_mul(u64::try_from(pending).unwrap_or(u64::MAX).saturating_add(1)),
         )?;
         let reached = u64::try_from(prospective).unwrap_or(u64::MAX);
-        let admitted = if successor {
-            self.budget
-                .admit_completed_size(Setting::ExactProbMaxTransitions, reached)
-        } else {
-            self.budget
-                .admit_size(Setting::ExactProbMaxTransitions, reached)
-        };
+        let admitted = self
+            .budget
+            .admit_completed_size(Setting::ExactProbMaxTransitions, reached);
         if let Err(stop) = admitted {
             return Err(self.budget_stop(
                 stop,

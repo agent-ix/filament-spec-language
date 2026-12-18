@@ -28,10 +28,7 @@ fn general_workload_initial_lock_preparation_preserves_activation_and_zero_value
             let document_limits =
                 ProbabilityDocumentLimits::for_exact(&limits, system.meter_limits());
             let mut candidate = CandidateBudget::new(document_limits, &work, &cancel);
-            let mut accounting = accounting::Capture::new(
-                fsl_foundation::RequestIndex::new(0),
-                fsl_foundation::budget::AccountingPolicy::V1,
-            );
+            let mut accounting = accounting::Capture::new(fsl_foundation::RequestIndex::new(0));
             let grid = kernel::derive_grid(
                 &timed,
                 original,

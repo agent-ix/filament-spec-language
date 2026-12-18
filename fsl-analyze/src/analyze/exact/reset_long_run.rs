@@ -62,9 +62,7 @@ pub(super) fn run(
             accounting,
         );
     }
-    let system = match admit_in_scope_with_policy(
-        simulation.clone(), work.clone(), cancel, accounting.policy(),
-    ) {
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -313,13 +311,12 @@ pub(super) fn run(
             tamper(&mut witness);
         }
         return finish_replay(
-            checker.replay_witness_with_policy(
+            checker.replay_witness_with_work_scope(
                 &item,
                 &witness,
                 accounting::replay(accounting, &limits),
                 cancel,
-                &work,
-                accounting.policy(),
+                Some(&work),
             ),
             claim,
             &system,
@@ -449,12 +446,10 @@ pub(super) fn outside_stage(
         claim,
         limits,
     };
-    match crate::exact_probabilistic::build_retaining_monitor_with_policy(
+    match crate::exact_probabilistic::build_retaining_monitor_in_scope(
         accounting::product(accounting, probe),
         work.clone(),
         cancel,
-        accounting.policy(),
-        None,
         candidate::NativeProbabilityOperations,
     ) {
         Ok((ProbBuild::Undefined(path), monitor)) => super::undefined::run(

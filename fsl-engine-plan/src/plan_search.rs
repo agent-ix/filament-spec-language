@@ -28,7 +28,7 @@ use fsl_eval::simulation::model::{
     SharedClauseOutcome,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, TransitionSystem};
-use fsl_foundation::budget::{AccountingPolicy, Budget, BudgetStop};
+use fsl_foundation::budget::{Budget, BudgetStop};
 use fsl_foundation::setting::Setting;
 use fsl_replay_base::plan_certificate_transport::CertificateKind;
 use ix_trace_rs::implements;
@@ -472,7 +472,6 @@ pub(crate) struct Search<
     pub(crate) ops: &'s O,
     pub(crate) checker: &'s mut C,
     pub(crate) request: PlanSearchRequest<'s>,
-    policy: AccountingPolicy,
     pub(crate) kind: ObjectiveKind,
     pub(crate) dominance: bool,
     pub(crate) nodes: Vec<Node<O::StepKey, O::Step>>,
@@ -640,7 +639,6 @@ pub fn search<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Ret
             ops,
             checker: &mut *checker,
             request,
-            policy: system.accounting_policy(),
             budget: Budget::from_settings(&request.limits, system.meter_limits(), request.cancel),
             kind,
             dominance,
@@ -695,33 +693,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         Ok(())
     }
 
-    #[implements("FR-259-AC-7")]
-    fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
-        let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
-        if self.policy == AccountingPolicy::V2 {
-            return self.funded_state_key(state, bound);
-        }
-        let (key, _) = self
-            .system
-            .state_key(state, self.system.identity_limits())
-            .map_err(|original| Stop::Error(PlanSearchError::Encoding(original)))?;
-        if u64::try_from(key.len()).map_or(true, |length| length > bound) {
-            return Err(Stop::Cause(limit_reached(
-                PlanLimit::MaxStateKeyBytes,
-                bound,
-            )));
-        }
-        Ok(key)
-    }
-
     #[implements("FR-1011-AC-2", "FR-259-AC-7")]
-    fn funded_state_key(
-        &self,
-        state: &ModelSimState,
-        bound: u64,
-    ) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
+    fn state_key(&self, state: &ModelSimState) -> Result<Vec<u8>, Stop<O::Stop, O::Retained>> {
         use fsl_foundation::diagnostic::EncodingRefusal;
 
+        let bound = self.request.limits.get(PlanLimit::MaxStateKeyBytes);
         if let Some(cause) = self.request.cancel.tripped() {
             return Err(Stop::Cause(PlanStopCause::Cancelled(cause)));
         }
@@ -798,12 +774,11 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         else {
             return Err(Stop::Error(PlanSearchError::InitialStates(0)));
         };
-        let initial_key =
-            if self.policy == AccountingPolicy::V2 && !self.ops.probabilistic(self.rules) {
-                Some(self.state_key(&start)?)
-            } else {
-                None
-            };
+        let initial_key = if !self.ops.probabilistic(self.rules) {
+            Some(self.state_key(&start)?)
+        } else {
+            None
+        };
         // FSpec FR-801 "Charge order" step 4: the initial node's admission
         // is charged before its monitors are read.
         self.charge(PlanLimit::MaxStates)?;
@@ -1615,14 +1590,10 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         prefix.push(step_key);
         // The per-key size limit belongs to the node, separately from the
         // evaluation allowance for computing its exact accumulated cost.
-        let successor_key = if self.policy == AccountingPolicy::V2 {
-            if let Some(cause) = self.request.cancel.tripped() {
-                return Err(Stop::Cause(PlanStopCause::Cancelled(cause)));
-            }
-            Some(self.node_state_key(&state, &scenarios)?)
-        } else {
-            None
-        };
+        if let Some(cause) = self.request.cancel.tripped() {
+            return Err(Stop::Cause(PlanStopCause::Cancelled(cause)));
+        }
+        let successor_key = self.node_state_key(&state, &scenarios)?;
         let (accumulated, cost) = if self.kind == ObjectiveKind::StepSum {
             let (states, steps) = self.prefix_with(parent, &step, &state);
             let view = PlanPrefix {
@@ -1655,10 +1626,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             (StepTotal::from_rational(zero()), zero())
         };
         let key = NodeKey {
-            state: match successor_key {
-                Some(key) => key,
-                None => self.node_state_key(&state, &scenarios)?,
-            },
+            state: successor_key,
             monitors,
             depth,
             accumulated: (!self.dominance && self.kind == ObjectiveKind::StepSum)
@@ -1669,8 +1637,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         let mut existing = None;
         if let Some(bucket) = self.index.get(&model_key) {
             for &candidate in bucket {
-                if self.policy == AccountingPolicy::V2
-                    && self.explored.work >= self.request.limits.get(PlanLimit::MaxWork)
+                if self.explored.work >= self.request.limits.get(PlanLimit::MaxWork)
                     && self.nodes[candidate].key.monitors == key.monitors
                 {
                     // The canonical keys already identify the matching node.
@@ -1704,7 +1671,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
             let better = self.dominance
                 && self.better(&accumulated.value, &self.nodes[existing].accumulated.value);
             let was_goal = self.nodes[existing].goal.is_some();
-            let replacement_goal = if self.policy == AccountingPolicy::V2 && better && was_goal {
+            let replacement_goal = if better && was_goal {
                 let (states, steps) = self.prefix_with(parent, &step, &state);
                 let replacement = self
                     .ops
@@ -1738,8 +1705,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
                     // A denial while evaluating the new value leaves the
                     // previous representative available for native replay.
                     node.goal = goal;
-                } else if was_goal {
-                    self.evaluate_goal_value(existing)?;
                 }
             }
             return Ok(());
@@ -2194,7 +2159,7 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
 
     /// Replay the plan of node `index`, or the substituted plan.
     ///
-    /// The replay runs under its own allowance ([`PlanOperations::begin_replay`])
+    /// The replay uses the remaining item evaluation allowance
     /// and recomputes the plan's objective; a value that differs from the
     /// one the search found for the node is a method failure.
     #[implements("FR-1012-AC-19", "FSpec-FR-808-AC-2")]
@@ -2203,7 +2168,6 @@ impl<R, O: PlanOperations<R>, C: PlanCertificateChecker<O::Stop, O::Retained>>
         &mut self,
         index: usize,
     ) -> NativeReplayResult<O::Step, O::Stop> {
-        let _package_replay = self.system.begin_package_plan_replay();
         self.ops.begin_replay(self.rules);
         let lengths = self.request.lengths;
         let (plan, value) = match self.request.fault {

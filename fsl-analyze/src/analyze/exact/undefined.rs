@@ -51,12 +51,8 @@ pub(super) fn run(
     }
     let refusal_claim = (!claim.activation().is_each()).then_some(claim);
     let checker = check_subject(&simulation, cancel);
-    let system = match crate::exact_probabilistic::admit_in_scope_with_policy(
-        simulation,
-        work.clone(),
-        cancel,
-        accounting.policy(),
-    ) {
+    let system = match crate::exact_probabilistic::admit_in_scope(simulation, work.clone(), cancel)
+    {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -83,13 +79,12 @@ pub(super) fn run(
         tamper(&mut witness.path);
     }
     record_work_checkpoint(ExactWorkPhase::UndefinedReplay, work, false);
-    let replay = checker.replay_undefined_with_policy(
+    let replay = checker.replay_undefined_with_work_scope(
         &witness.path.item,
         &witness,
         accounting::replay(accounting, limits),
         cancel,
-        work,
-        accounting.policy(),
+        Some(work),
     );
     record_work_checkpoint(
         ExactWorkPhase::UndefinedReplay,

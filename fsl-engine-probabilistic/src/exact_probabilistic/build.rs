@@ -27,7 +27,6 @@ use fsl_eval::simulation::model::{TimedSubjectRefusal, TimedSystem};
 use fsl_eval::simulation::StateKey;
 use fsl_eval::simulation::TransitionSystem;
 use fsl_eval::temporal::UndefinedCause;
-use fsl_foundation::budget::SearchPolicy;
 use fsl_replay_base::result::terminal_data::ModelCheckLimit;
 use ix_trace_rs::implements;
 
@@ -119,7 +118,7 @@ pub fn build_retaining_monitor_in_scope<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    build_retaining_monitor_with_policy(request, work, cancel, SearchPolicy::V1, None, operations)
+    build_retaining_monitor_configured(request, work, cancel, None, operations)
 }
 
 /// [`build_retaining_monitor_in_scope`] over a route the caller has already
@@ -132,17 +131,10 @@ pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    build_retaining_monitor_with_policy(
-        request,
-        work,
-        cancel,
-        SearchPolicy::V1,
-        Some(region),
-        operations,
-    )
+    build_retaining_monitor_configured(request, work, cancel, Some(region), operations)
 }
 
-/// Build under the caller's search policy and item work allowance.
+/// Build under the caller's item work allowance.
 ///
 /// A supplied `region` is the route decision already made by the caller.
 ///
@@ -150,15 +142,14 @@ pub fn build_retaining_monitor_routed<N: ProbabilityOperations>(
 ///
 /// As [`build_retaining_monitor_in_scope`].
 #[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_with_policy<N: ProbabilityOperations>(
+fn build_retaining_monitor_configured<N: ProbabilityOperations>(
     request: ProductRequest<'_>,
     work: WorkScope,
     cancel: &Cancel,
-    search_policy: SearchPolicy,
     region: Option<bool>,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), ProductRefusal> {
-    match build_configured(request, work, cancel, search_policy, None, region, operations) {
+    match build_configured(request, work, cancel, None, region, operations) {
         Ok(result) => Ok(result),
         Err(BudgetedProductError::Product(error)) => Err(error),
         Err(BudgetedProductError::Key(_) | BudgetedProductError::Undefined(_)) => Err(
@@ -200,45 +191,11 @@ pub fn build_retaining_monitor_with_budget_in_scope<N: ProbabilityOperations>(
     cancel: &Cancel,
     operations: N,
 ) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
-    build_retaining_monitor_with_key_budget_and_policy(
-        request,
-        identity,
-        budget,
-        work,
-        cancel,
-        AccountingPolicy::V1,
-        operations,
-    )
-}
-
-/// Build the identity-budgeted product using the caller's policy and work scope.
-///
-/// # Errors
-///
-/// The original product or identity admission failure.
-#[implements("FR-203-AC-29")]
-pub fn build_retaining_monitor_with_key_budget_and_policy<N: ProbabilityOperations>(
-    request: ProductRequest<'_>,
-    identity: IdentityLimits,
-    budget: &mut dyn ModelKeyBudget,
-    work: WorkScope,
-    cancel: &Cancel,
-    search_policy: AccountingPolicy,
-    operations: N,
-) -> Result<(ProbBuild, Option<Monitor<PropertyAutomaton>>), BudgetedProductError> {
     let policy = KeyPolicy {
         identity,
         budget: RefCell::new(budget),
     };
-    build_configured(
-        request,
-        work,
-        cancel,
-        search_policy,
-        Some(&policy),
-        None,
-        operations,
-    )
+    build_configured(request, work, cancel, Some(&policy), None, operations)
 }
 
 /// Exercise the production budgeted builder without changing public requests.
@@ -268,23 +225,9 @@ pub fn admit_in_scope<'a>(
     work: WorkScope,
     cancel: &Cancel,
 ) -> Result<ModelSystem<'a>, ProductRefusal> {
-    admit_in_scope_with_policy(simulation, work, cancel, SearchPolicy::V1)
-}
-
-/// Admit a model for probability construction under its selected policy.
-///
-/// # Errors
-///
-/// The original model admission, work or cancellation failure.
-pub fn admit_in_scope_with_policy<'a>(
-    simulation: ModelSimulationRequest<'a>,
-    work: WorkScope,
-    cancel: &Cancel,
-    search_policy: SearchPolicy,
-) -> Result<ModelSystem<'a>, ProductRefusal> {
     use fsl_eval::simulation::model::ProbabilityAdmissionFailure;
 
-    let system = ModelSystem::new_with_work_scope_and_policy(simulation, work, cancel, search_policy);
+    let system = ModelSystem::new_with_work_scope(simulation, work, cancel);
     system.map_err(|failure| {
         if let Some(cause) = cancel.tripped() {
             ProductRefusal::Stopped(ProductStop::Cancelled(cause))
@@ -375,59 +318,6 @@ mod tests {
     };
     use filament_exact::{Integer, Rational};
     use ix_trace_rs::trace;
-
-    #[test]
-    #[trace("FR-101-AC-2")]
-    fn probability_construction_admits_the_selected_search_policy() {
-        use super::{admit_in_scope, admit_in_scope_with_policy, SearchPolicy};
-        use filament_exact::{Cancel, WorkScope};
-        use fsl_eval::simulation::model::WalkMemo;
-        use fsl_eval::simulation::TransitionSystem;
-        use std::sync::Arc;
-
-        let world = crate::timed_world::world(
-            &crate::timed_world::document(&[], &[("go", &["late"])]),
-            "",
-            "pre Go using v on M::Call::go { not self.late }\n\
-             post Gone using v on M::Call::go { self.late = true }\n",
-        );
-        let cancel = Cancel::new();
-        let new_work = || WorkScope::new(world.request().limits.meter);
-        let v1_work = new_work();
-        let successor_work = new_work();
-        let v1 = admit_in_scope(world.request(), v1_work.clone(), &cancel).unwrap();
-        let successor = admit_in_scope_with_policy(
-            world.request(),
-            successor_work.clone(),
-            &cancel,
-            SearchPolicy::Successor,
-        )
-        .unwrap();
-
-        let read = |system: &fsl_eval::simulation::model::ModelSystem<'_>, work: &WorkScope| {
-            let [start] = system.try_initial().unwrap().try_into().ok().unwrap();
-            let memo = WalkMemo::new();
-            let first = memo.successors(system, &start).unwrap();
-            let prefix = work.consumed_work();
-            let second = memo.successors(system, &start).unwrap();
-            let repeated = Arc::ptr_eq(&first, &second);
-            let extra_work = work.consumed_work() - prefix;
-            let keys: Vec<_> = first
-                .successors
-                .iter()
-                .map(|(_, state)| system.state_key(state, Default::default()).unwrap().0)
-                .collect();
-            assert!(!keys.is_empty(), "the fixture must construct an edge");
-            (repeated, extra_work, keys)
-        };
-        let (repeated, extra_work, v1_keys) = read(&v1, &v1_work);
-        assert!(repeated);
-        assert_eq!(extra_work, 0);
-        let (repeated, extra_work, successor_keys) = read(&successor, &successor_work);
-        assert!(!repeated);
-        assert!(extra_work > 0);
-        assert_eq!(successor_keys, v1_keys);
-    }
 
     /// FR-204-AC-4 (TC-639): the exact planner keeps the timed form refusal's source span.
     #[ix_trace_rs::trace("TC-639", "FR-204-AC-4")]

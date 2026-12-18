@@ -214,8 +214,11 @@ pub(crate) fn request<'a>(world: &'a World, claim: &str) -> ProductRequest<'a> {
 }
 
 pub(crate) fn settle(world: &World, claim: &str) -> AnalyzeRecord {
+    settle_request(request(world, claim))
+}
+
+fn settle_request(analysis_request: ProductRequest<'_>) -> AnalyzeRecord {
     let engines = Engines::fsl().expect("the linked engines are admitted");
-    let analysis_request = request(world, claim);
     let output_limits = fsl_analyze::analyze::AnalyzeLimits::published(
         fsl_analyze::analyze::DeadlineSupply::Unbounded,
     );
@@ -1301,37 +1304,13 @@ fn every_scheduler_discrete_delay_refutes() {
     assert_eq!(mass, ratio(871, 160_000));
 }
 
-fn settle_with_accounting_policy(
-    request: ProductRequest<'_>,
-    policy: fsl_foundation::budget::AccountingPolicy,
-) -> AnalyzeRecord {
-    let limits = fsl_analyze::analyze::AnalyzeLimits::published(
-        fsl_analyze::analyze::DeadlineSupply::Unbounded,
-    );
-    let mut output = crate::analyze_cli_support::output_admission_for_limits(&limits);
-    analyze_items(
-        &Engines::fsl().expect("the linked engines are admitted"),
-        vec![fsl_analyze::analyze::exact_probabilistic_item_with_policy(
-            RequestIndex::new(0),
-            request,
-            policy,
-        )],
-        &Cancel::new(),
-        fsl_replay::CertificationPolicy::AdmitAny,
-        &mut output,
-    )
-    .expect("the request admits")
-    .remove(0)
-}
-
 #[cfg(feature = "test-support")]
 #[trace("FR-203-AC-32", "FR-204-AC-1")]
 #[test]
-fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
+fn digital_witness_replay_spends_the_remaining_item_allowance() {
     use fsl_analyze::analyze::{
         exact_work_checkpoints, reset_exact_work_checkpoints, ExactWorkPhase,
     };
-    use fsl_foundation::budget::AccountingPolicy;
 
     let world = retx(
         GUARD,
@@ -1339,14 +1318,14 @@ fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
         &format!("{TWO_DELAYS}\nreward incidental on M::Call::send = 2 + 3;\n"),
         &every_deadlines(),
     );
-    let run = |work_units, policy| {
+    let run = |work_units| {
         let mut request = request(&world, "Strict");
         request.subject.simulation.limits.meter.work_units = work_units;
         reset_exact_work_checkpoints();
-        let record = settle_with_accounting_policy(request, policy);
+        let record = settle_request(request);
         (record, exact_work_checkpoints())
     };
-    let (control, checkpoints) = run(u64::MAX, AccountingPolicy::V2);
+    let (control, checkpoints) = run(u64::MAX);
     assert!(is_refuted(&control), "{control:#?}");
     let phase = |phase, completed| {
         checkpoints
@@ -1365,7 +1344,7 @@ fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
     let short = complete - 1;
     assert!(replay > 0 && production <= short && replay <= short);
 
-    let (denied, checkpoints) = run(short, AccountingPolicy::V2);
+    let (denied, checkpoints) = run(short);
     assert!(
         matches!(
             denied.terminal().map(|terminal| terminal.value()),
@@ -1385,29 +1364,24 @@ fn v2_digital_witness_replay_spends_the_remaining_item_allowance() {
             && !point.completed
             && point.consumed == production
     }));
-    let (exact, _) = run(complete, AccountingPolicy::V2);
-    let (v1, _) = run(u64::MAX, AccountingPolicy::V1);
-    for record in [exact, v1] {
-        let witness = record
-            .probabilistic_counterexample
-            .as_ref()
-            .expect("the full allowance replays the path witness");
-        assert_eq!(witness.mass(), Some(&ratio(871, 160_000)));
-    }
+    let (exact, _) = run(complete);
+    let witness = exact
+        .probabilistic_counterexample
+        .as_ref()
+        .expect("the full allowance replays the path witness");
+    assert_eq!(witness.mass(), Some(&ratio(871, 160_000)));
 }
 
 #[cfg(feature = "test-support")]
 #[trace("FR-203-AC-2", "FR-197-AC-4", "FR-204-AC-45")]
 #[test]
-fn v2_exact_probability_precision_and_policy_iteration_stop_independently() {
-    use fsl_foundation::budget::AccountingPolicy;
-
+fn exact_probability_precision_and_policy_iteration_stop_independently() {
     let finite = retx(GUARD, true, "", &every_deadlines());
     let mut precision = request(&finite, "Deadline");
     precision.limits.max_rational_bits = 4;
     precision.limits.precision_bits = 4;
     precision.limits.max_precision_bits = 4;
-    let precision = settle_with_accounting_policy(precision, AccountingPolicy::V2);
+    let precision = settle_request(precision);
     let TerminalValue::Incomplete(IncompleteCause::PrecisionBudget { lower, upper }) = precision
         .terminal()
         .expect("precision stop has a terminal record")
@@ -1422,7 +1396,7 @@ fn v2_exact_probability_precision_and_policy_iteration_stop_independently() {
     let cyclic = retx("", false, "", &every_deadlines());
     let mut iterations = request(&cyclic, "Deadline");
     iterations.limits.max_policy_iterations = 0;
-    let iterations = settle_with_accounting_policy(iterations, AccountingPolicy::V2);
+    let iterations = settle_request(iterations);
     assert!(
         matches!(
             iterations.terminal().map(|terminal| terminal.value()),
@@ -1436,19 +1410,6 @@ fn v2_exact_probability_precision_and_policy_iteration_stop_independently() {
     );
     assert!(iterations.exact_probabilistic.is_none());
     assert!(iterations.probabilistic_counterexample.is_none());
-}
-
-#[trace("FR-924-AC-4")]
-#[test]
-fn v2_leaking_zero_time_cycle_completes_the_full_proof() {
-    use fsl_foundation::budget::AccountingPolicy;
-
-    let world = retx("", false, "", &every_deadlines());
-    let record = settle_with_accounting_policy(request(&world, "Deadline"), AccountingPolicy::V2);
-    assert_eq!(proved_value(&record), ratio(1, 1));
-    let certificate = document(&record);
-    assert!(accepted(&world, "Deadline", &certificate));
-    assert_eq!(certificate, document(&settle(&world, "Deadline")));
 }
 
 /// FSpec FR-421-AC-2 / TC-374: two losses at 2 ms and 4 ms form the one

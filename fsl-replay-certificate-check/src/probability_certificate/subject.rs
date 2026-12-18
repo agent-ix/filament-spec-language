@@ -11,7 +11,6 @@ use fsl_eval::simulation::model::{
     ClauseOutcome, ModelCheckInput, ModelSimulationRequest, ModelSystem, PackageModelInput,
     PopulationUniverse, ProbabilityAdmissionFailure, SubjectRunLimits,
 };
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_package_base::CheckedPackage;
 use fsl_package_base::ObligationIdentity;
 use fsl_semantics::model::intake::ModelPackageInput;
@@ -554,14 +553,8 @@ impl<'p> ProbabilityCheckSubject<'p> {
         max_paths: u64,
         cancel: &Cancel,
     ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-        super::replay_on_each_witness(
-            &self.system,
-            claims,
-            item,
-            evidence,
-            limits,
-            max_paths,
-            cancel,
+        self.replay_on_each_witness_with_work_scope(
+            claims, item, evidence, limits, max_paths, cancel, None,
         )
     }
 
@@ -570,6 +563,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     /// # Errors
     /// The checker's document refusals.
     #[allow(clippy::too_many_arguments)]
+    #[implements("FR-203-AC-32", "FR-875-AC-9")]
     pub fn replay_on_each_witness_with_work_scope(
         &self,
         claims: Claims<'_>,
@@ -580,54 +574,15 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
         work: Option<&WorkScope>,
     ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-        super::replay_on_each_witness_with_work_scope(
-            &self.system,
-            claims,
-            item,
-            evidence,
-            limits,
-            max_paths,
-            cancel,
-            work,
-        )
-    }
-
-    /// Replay an instance witness under the item's selected accounting policy.
-    ///
-    /// # Errors
-    ///
-    /// The original worker admission, work or document failure.
-    #[doc(hidden)]
-    #[allow(clippy::too_many_arguments)]
-    #[implements("FR-203-AC-32", "FR-875-AC-9")]
-    pub fn replay_on_each_witness_with_policy(
-        &self,
-        claims: Claims<'_>,
-        item: &ObligationIdentity,
-        evidence: &ProbabilisticCounterexample,
-        limits: ProbabilityDocumentLimits,
-        max_paths: u64,
-        cancel: &Cancel,
-        work: &WorkScope,
-        policy: AccountingPolicy,
-    ) -> Result<ProbabilityWitnessReplay, ProbabilityDocumentError> {
-        if policy == AccountingPolicy::V1 {
-            return self.replay_on_each_witness_with_work_scope(
-                claims,
-                item,
-                evidence,
-                limits,
-                max_paths,
-                cancel,
-                Some(work),
-            );
-        }
         if let Some(cause) = cancel.tripped() {
             return Err(ProbabilityDocumentError::Cancelled(cause));
         }
+        let work = work
+            .cloned()
+            .unwrap_or_else(|| WorkScope::new(limits.accounting));
         let system = self
             .system
-            .scoped_probability_worker_with_policy(work.clone(), cancel, policy)
+            .scoped_probability_worker(work.clone(), cancel)
             .map_err(|failure| super::document::reset_long_run::worker_failure(failure, cancel))?;
         super::replay_on_each_witness_with_work_scope(
             &system,
@@ -637,7 +592,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             limits,
             max_paths,
             cancel,
-            Some(work),
+            Some(&work),
         )
     }
 
@@ -661,6 +616,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The witness refusals.
+    #[implements("FR-203-AC-32")]
     pub fn replay_witness_with_work_scope(
         &self,
         item: &ObligationIdentity,
@@ -669,40 +625,6 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
         work: Option<&WorkScope>,
     ) -> Replay {
-        super::witness::replay_witness_owned(
-            &self.system,
-            item,
-            witness,
-            limits,
-            cancel,
-            work,
-            #[cfg(feature = "test-support")]
-            &mut |_| {},
-        )
-    }
-
-    /// Replay with a fresh checker model using the selected accounting policy.
-    ///
-    /// The worker spends the item's original allowance for model evaluation and
-    /// checks evidence against the checker's original subject inputs.
-    ///
-    /// # Errors
-    ///
-    /// The original worker admission, work or witness failure.
-    #[doc(hidden)]
-    #[implements("FR-203-AC-32")]
-    pub fn replay_witness_with_policy(
-        &self,
-        item: &ObligationIdentity,
-        witness: &ProbabilisticCounterexample,
-        limits: &ExactProbLimits,
-        cancel: &Cancel,
-        work: &WorkScope,
-        policy: AccountingPolicy,
-    ) -> Replay {
-        if policy == AccountingPolicy::V1 {
-            return self.replay_witness_with_work_scope(item, witness, limits, cancel, Some(work));
-        }
         if let Some(cause) = cancel.tripped() {
             return Err(ExactProbabilityGraphError::Cancelled(cause).into());
         }
@@ -710,9 +632,12 @@ impl<'p> ProbabilityCheckSubject<'p> {
             return Err(ProbabilityWitnessError::Refused);
         }
 
+        let work = work
+            .cloned()
+            .unwrap_or_else(|| WorkScope::new(self.system.meter_limits()));
         let system = self
             .system
-            .scoped_probability_worker_with_policy(work.clone(), cancel, policy)
+            .scoped_probability_worker(work.clone(), cancel)
             .map_err(|failure| replay_admission_failure(failure, cancel))?;
         super::witness::replay_witness_owned(
             &system,
@@ -720,7 +645,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             witness,
             limits,
             cancel,
-            Some(work),
+            Some(&work),
             #[cfg(feature = "test-support")]
             &mut |_| {},
         )
@@ -739,13 +664,18 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
         probe: &mut PhaseProbe<ProbabilityWitnessSemanticPhase>,
     ) -> Replay {
+        let work = WorkScope::new(self.system.meter_limits());
+        let system = self
+            .system
+            .scoped_probability_worker(work.clone(), cancel)
+            .map_err(|failure| replay_admission_failure(failure, cancel))?;
         super::witness::replay_witness_owned(
-            &self.system,
+            &system,
             item,
             witness,
             limits,
             cancel,
-            None,
+            Some(&work),
             &mut |phase| probe.observe(phase, cancel),
         )
     }
@@ -768,6 +698,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
     ///
     /// # Errors
     /// The witness refusals.
+    #[implements("FR-203-AC-32")]
     pub fn replay_undefined_with_work_scope(
         &self,
         item: &ObligationIdentity,
@@ -776,55 +707,18 @@ impl<'p> ProbabilityCheckSubject<'p> {
         cancel: &Cancel,
         work: Option<&WorkScope>,
     ) -> Replay {
-        super::witness::replay_undefined_owned(
-            self.system
-                .input()
-                .source_probabilistic
-                .ok_or(ProbabilityWitnessError::Refused)?
-                .claims(),
-            &self.system,
-            item,
-            witness,
-            limits,
-            cancel,
-            work,
-        )
-    }
-
-    /// Replay an undefined path through a fresh checker worker on the original allowance.
-    ///
-    /// # Errors
-    ///
-    /// The original worker admission, work or witness failure.
-    #[doc(hidden)]
-    #[implements("FR-203-AC-32")]
-    pub fn replay_undefined_with_policy(
-        &self,
-        item: &ObligationIdentity,
-        witness: &ProbabilityUndefinedWitness,
-        limits: &ExactProbLimits,
-        cancel: &Cancel,
-        work: &WorkScope,
-        policy: AccountingPolicy,
-    ) -> Replay {
-        if policy == AccountingPolicy::V1 {
-            return self.replay_undefined_with_work_scope(
-                item,
-                witness,
-                limits,
-                cancel,
-                Some(work),
-            );
-        }
         if let Some(cause) = cancel.tripped() {
             return Err(ExactProbabilityGraphError::Cancelled(cause).into());
         }
         if item != &witness.path.item {
             return Err(ProbabilityWitnessError::Refused);
         }
+        let work = work
+            .cloned()
+            .unwrap_or_else(|| WorkScope::new(self.system.meter_limits()));
         let system = self
             .system
-            .scoped_probability_worker_with_policy(work.clone(), cancel, policy)
+            .scoped_probability_worker(work.clone(), cancel)
             .map_err(|failure| replay_admission_failure(failure, cancel))?;
         super::witness::replay_undefined_owned(
             system
@@ -837,7 +731,7 @@ impl<'p> ProbabilityCheckSubject<'p> {
             witness,
             limits,
             cancel,
-            Some(work),
+            Some(&work),
         )
     }
 

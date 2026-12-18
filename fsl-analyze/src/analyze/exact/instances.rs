@@ -11,7 +11,6 @@ use super::accounting;
 use crate::analyze::items::NOT_YET;
 use filament_exact::Cancel;
 use fsl_eval::simulation::model::ModelSystem;
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_replay::statistical::{OnEachRead, SubjectLimits};
 use fsl_replay::{
     ExactProbBuildIssue, ExactProbabilityCertificate, ExactProbabilityValue, OnEachOutcome,
@@ -23,9 +22,9 @@ use fsl_replay::{
 use ix_trace_rs::implements;
 
 use super::{
-    admit_in_scope_with_policy, broken, build_refusal, check_subject, checked_report_in,
-    document_failure, finish_replay, graph_failure, settled, single_initial, EngineReport,
-    ExactReport, ProductRefusal, ProductRequest, Refusal, ReplayWitness,
+    admit_in_scope, broken, build_refusal, check_subject, checked_report_in, document_failure,
+    finish_replay, graph_failure, settled, single_initial, EngineReport, ExactReport,
+    ProductRefusal, ProductRequest, Refusal, ReplayWitness,
 };
 
 #[implements(
@@ -80,11 +79,7 @@ pub(super) fn run(
         }
         _ => false,
     };
-    let admitted = if delay_window || accounting.policy() == AccountingPolicy::V2 {
-        admit_in_scope_with_policy(simulation, work.clone(), cancel, accounting.policy())
-    } else {
-        ModelSystem::new_with_cancel(simulation, cancel).map_err(ProductRefusal::Admission)
-    };
+    let admitted = admit_in_scope(simulation, work.clone(), cancel);
     if let Some(cause) = cancel.tripped() {
         return settled(ExactProbBuildIssue::Cancelled(cause), subject);
     }
@@ -206,15 +201,14 @@ pub(super) fn run(
                         paths: Vec::new(),
                         subsystem: Some(Box::new(subsystem.clone())),
                     };
-                    match checker.replay_on_each_witness_with_policy(
+                    match checker.replay_on_each_witness_with_work_scope(
                         claims,
                         &item,
                         &witness,
                         accounting::document(accounting, document_limits),
                         accounting::witness_paths(accounting, limits.max_witness_paths),
                         cancel,
-                        &work,
-                        accounting.policy(),
+                        Some(&work),
                     ) {
                         Ok(replayed @ ProbabilityWitnessReplay::Reproduced(_)) => {
                             return finish_replay(
@@ -278,15 +272,14 @@ pub(super) fn run(
             if let Some(tamper) = tamper_witness {
                 tamper(&mut witness);
             }
-            let replayed = match checker.replay_on_each_witness_with_policy(
+            let replayed = match checker.replay_on_each_witness_with_work_scope(
                 claims,
                 &item,
                 &witness,
                 accounting::document(accounting, document_limits),
                 accounting::witness_paths(accounting, limits.max_witness_paths),
                 cancel,
-                &work,
-                accounting.policy(),
+                Some(&work),
             ) {
                 Ok(replayed) => replayed,
                 Err(fsl_replay::ProbabilityDocumentError::Unsupported) => {
@@ -308,13 +301,12 @@ pub(super) fn run(
             )
         }
         OnEachOutcome::Undefined { evidence } => {
-            let replayed = checker.replay_undefined_with_policy(
+            let replayed = checker.replay_undefined_with_work_scope(
                 &evidence.path.item,
                 &evidence,
                 accounting::replay(accounting, &limits),
                 cancel,
-                &work,
-                accounting.policy(),
+                Some(&work),
             );
             finish_undefined(
                 replayed, &system, claim, &evidence, &limits, subject, cancel,

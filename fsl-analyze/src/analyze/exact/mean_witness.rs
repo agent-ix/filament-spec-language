@@ -14,7 +14,6 @@ pub(super) fn refute(
     targets: &[bool],
     request: &chain_search::Refutation<'_, '_, '_>,
     tamper: Option<&dyn Fn(&mut ProbabilisticCounterexample)>,
-    accounting_policy: AccountingPolicy,
 ) -> Option<EngineReport> {
     let ProbForm::MeanTime {
         bound: Bound::AtMost(threshold),
@@ -286,13 +285,12 @@ pub(super) fn refute(
     if let Some(tamper) = tamper {
         tamper(&mut witness);
     }
-    let checked = request.checker.replay_witness_with_policy(
+    let checked = request.checker.replay_witness_with_work_scope(
         request.identity,
         &witness,
         request.limits,
         request.cancel,
-        request.work,
-        accounting_policy,
+        Some(request.work),
     );
     Some(finish_replay(
         checked,

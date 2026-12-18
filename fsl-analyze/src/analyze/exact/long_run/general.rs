@@ -190,9 +190,7 @@ pub(in crate::analyze::exact) fn run_in_scope(
     {
         return unavailable();
     }
-    let system = match admit_in_scope_with_policy(
-        simulation.clone(), work.clone(), cancel, accounting.policy(),
-    ) {
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -420,13 +418,12 @@ pub(in crate::analyze::exact) fn run_in_scope(
         if let Some(tamper) = tamper_witness {
             tamper(&mut witness);
         }
-        let replayed = checker.replay_witness_with_policy(
+        let replayed = checker.replay_witness_with_work_scope(
             &identity,
             &witness,
             accounting::replay(accounting, &limits),
             cancel,
-            &work,
-            accounting.policy(),
+            Some(&work),
         );
         return finish_replay(
             replayed,

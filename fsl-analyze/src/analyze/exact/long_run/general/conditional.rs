@@ -990,9 +990,7 @@ pub(super) fn run_in_scope(
     ) {
         return unavailable();
     }
-    let system = match admit_in_scope_with_policy(
-        simulation.clone(), work.clone(), cancel, accounting.policy(),
-    ) {
+    let system = match admit_in_scope(simulation.clone(), work.clone(), cancel) {
         Ok(system) => system,
         Err(error) => return build_refusal(error, subject),
     };
@@ -1134,13 +1132,12 @@ pub(super) fn run_in_scope(
             tamper(&mut witness);
         }
         return finish_replay(
-            checker.replay_witness_with_policy(
+            checker.replay_witness_with_work_scope(
                 &document.certificate.identity,
                 &witness,
                 &request.limits,
                 cancel,
-                &work,
-                accounting.policy(),
+                Some(&work),
             ),
             claim,
             &system,
