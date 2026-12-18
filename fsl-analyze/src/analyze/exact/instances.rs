@@ -420,12 +420,11 @@ fn reset_ranks(
     product: &crate::exact_probabilistic::ProbProduct,
     terminal: &[Option<filament_exact::Rational>],
     choices: &[Option<usize>],
-    document_limits: ProbabilityDocumentLimits,
+    work: &filament_exact::WorkScope,
     cancel: &Cancel,
 ) -> Result<Vec<Option<u64>>, fsl_replay::ProbabilityDocumentError> {
     let ids = product.ids().collect::<Vec<_>>();
-    let mut meter =
-        filament_exact::Meter::new(document_limits.accounting).with_cancel(cancel.clone());
+    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut ranks = vec![None; product.states.len()];
     for (index, value) in terminal.iter().enumerate() {
         if value.is_some() {
@@ -548,7 +547,8 @@ fn reset_certificate(
 
     let ids = product.ids().collect::<Vec<_>>();
     let action_groups = |index: usize| action_groups(&product, &ids, index);
-    let ranks = reset_ranks(&product, &terminal, &choices, document_limits, cancel)?;
+    let work = accounting.work_scope(document_limits.accounting);
+    let ranks = reset_ranks(&product, &terminal, &choices, &work, cancel)?;
     let mut policy_rows = Vec::new();
     let mut rank_rows = Vec::new();
     for state in product.ids() {
@@ -911,21 +911,18 @@ mod tests {
         let choices = (0..6)
             .map(|index| (index < 5).then_some(0))
             .collect::<Vec<_>>();
-        let limits = |grant| {
-            ProbabilityDocumentLimits::for_exact(
-                &crate::exact_probabilistic::ExactProbLimits::default(),
-                fsl_replay::spine::default_accounting(grant),
-            )
+        let work = |grant| {
+            filament_exact::WorkScope::new(fsl_replay::spine::default_accounting(grant))
         };
         let cancel = Cancel::new();
-        let ranks = super::reset_ranks(&product, &terminal, &choices, limits(u64::MAX), &cancel)
+        let ranks = super::reset_ranks(&product, &terminal, &choices, &work(u64::MAX), &cancel)
             .expect("an ample grant ranks the chain");
         assert_eq!(
             ranks,
             vec![Some(5), Some(4), Some(3), Some(2), Some(1), Some(0)]
         );
         assert!(matches!(
-            super::reset_ranks(&product, &terminal, &choices, limits(1), &cancel),
+            super::reset_ranks(&product, &terminal, &choices, &work(1), &cancel),
             Err(fsl_replay::ProbabilityDocumentError::Accounting(_))
         ));
     }

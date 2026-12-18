@@ -227,6 +227,7 @@ fn rows(
     Ok(rows)
 }
 
+#[cfg(feature = "test-support")]
 test_support_public!(pub(super),
 /// Write the expected-elapsed `document` of the fair timed `claim` with the
 /// producer's own fairness records in its objective (FR-198, FR-201 "fairness
@@ -245,6 +246,20 @@ fn write_timed_fair_document(
     limits: ProbabilityDocumentLimits,
     cancel: &Cancel,
 ) -> Result<Vec<u8>, ProbabilityDocumentError> {
+    let work = filament_exact::WorkScope::new(limits.accounting);
+    write_timed_fair_document_in_scope(system, claim, document, limits, cancel, &work)
+}
+);
+
+#[implements("FR-201-AC-48", "FR-203-AC-29")]
+pub(super) fn write_timed_fair_document_in_scope(
+    system: &ModelSystem<'_>,
+    claim: fsl_replay::ClaimRef<'_>,
+    document: &fsl_replay::ProbabilityCertificateDocument,
+    limits: ProbabilityDocumentLimits,
+    cancel: &Cancel,
+    work: &filament_exact::WorkScope,
+) -> Result<Vec<u8>, ProbabilityDocumentError> {
     if !matches!(
         document.timed.as_ref().map(|timed| timed.form),
         Some(fsl_replay::TimedProbabilityForm::ExpectedElapsed)
@@ -253,12 +268,11 @@ fn write_timed_fair_document(
         return Err(ProbabilityDocumentError::ObjectiveMismatch);
     }
     admit_fair_profile(claim)?;
-    let mut meter = Meter::new(limits.accounting).with_cancel(cancel.clone());
+    let mut meter = work.meter().with_cancel(cancel.clone());
     let mut storage = 0;
     let records = fair_records(system, claim, limits, cancel, &mut meter, &mut storage)?;
     fsl_replay::write_fair_probability_certificate(document, &records, limits, cancel)
 }
-);
 
 /// FR-201's record: `{fairness_kind, granularity, target: {declaration,
 /// kind: "operation", name}}`, members in RFC 8785 order.

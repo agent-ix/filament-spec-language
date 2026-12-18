@@ -41,6 +41,7 @@ pub(super) enum Profile {
     CyclicMdp,
 }
 
+#[cfg(feature = "test-support")]
 test_support_public!(pub(super),
 /// Admit `claim`'s expected-reward subject in `system`.
 ///
@@ -65,6 +66,7 @@ fn admit_expected_reward_subject(
 }
 );
 
+#[cfg(feature = "test-support")]
 test_support_public!(pub(super),
 /// [`admit_expected_reward_subject`] under an explicit owner identity ceiling.
 ///

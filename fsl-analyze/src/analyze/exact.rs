@@ -2983,12 +2983,13 @@ fn run_timed_mean(
     };
     let checked = (|| {
         let bytes = if fair {
-            fairness_records::write_timed_fair_document(
+            fairness_records::write_timed_fair_document_in_scope(
                 &system,
                 claim,
                 &document,
                 accounting::document(accounting, document_limits),
                 cancel,
+                &work,
             )?
         } else {
             write_probability_certificate(
