@@ -1440,7 +1440,7 @@ fn fspec_union_value_application_keys_are_admitted_by_i2() {
 #[trace("TC-253", "FR-087-AC-3", "TC-1111", "NFR-015-AC-6")]
 #[test]
 fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
-    let (_fspec, directory, paths) = fspec_v2_fixtures();
+    let (_fspec, _directory, paths) = fspec_v2_fixtures();
     let mut unsorted = 0_usize;
     for path in &paths {
         let envelope = read_fixture(path);
@@ -1466,7 +1466,12 @@ fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
         "conformance: {} positive fixtures through FSL's full I2 read ({unsorted} in non-ascending node order)",
         paths.len()
     );
+}
 
+#[trace("TC-253", "FR-096-AC-29", "FR-096-AC-31", "FR-096-AC-32", "FSpec-FR-322-AC-684")]
+#[test]
+fn conformance_i2_refuses_fspec_checked_package_adverse_mutations() {
+    let (_fspec, directory, _) = fspec_v2_fixtures();
     let adverse = read_fixture(&directory.join("adverse.json"));
     let base = read_fixture(&directory.join("positive-all-families.json"));
     let mutations = adverse["structural_mutations"].as_array().unwrap();
@@ -1481,9 +1486,19 @@ fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
             other => panic!("{id}: unmapped adverse outcome {other}"),
         };
         let mut candidate = base.clone();
-        *candidate
-            .pointer_mut(mutation["pointer"].as_str().unwrap())
-            .unwrap_or_else(|| panic!("{id}: pointer exists")) = mutation["replacement"].clone();
+        let patch = match mutation.get("patch") {
+            Some(patch) => patch.clone(),
+            None => {
+                let pointer = mutation["pointer"].as_str().unwrap();
+                assert!(candidate.pointer(pointer).is_some(), "{id}: pointer exists");
+                if mutation["remove"] == true {
+                    json!([{"op":"remove", "path":pointer}])
+                } else {
+                    json!([{"op":"replace", "path":pointer, "value":mutation["replacement"]}])
+                }
+            }
+        };
+        apply_json_patch(&mut candidate, &patch);
         let (_, outcome) = read_fixture_wire(ALL_FAMILIES, &candidate);
         // FR-096: an unknown contract version is `unknown_wire`, located at
         // `/contract_version`; every other IR refusal keeps IR's code.
@@ -1501,6 +1516,26 @@ fn conformance_i2_read_over_fspec_checked_package_v2_fixtures() {
             refused_as_expected,
             "{id}: expected a refusal as {expected:?}, got {outcome:?}"
         );
+        let accounting_at = match id {
+            "missing-accounting-identity" | "foreign-accounting-identity" => {
+                Some("/accounting_identity".to_owned())
+            }
+            "former-root-accounting-policy-member" => Some("/accounting_policy".to_owned()),
+            "execution-accounting-lock-row" => Some(format!(
+                "/lock/profile_selections/{}/role",
+                base["lock"]["profile_selections"].as_array().unwrap().len()
+            )),
+            _ => None,
+        };
+        if let Some(expected_at) = accounting_at {
+            let Read::Refused(refusal) = &outcome else {
+                panic!("{id}: accounting mutation must refuse");
+            };
+            let Some(Locus::Artifact { pointer, .. }) = refusal.locus() else {
+                panic!("{id}: missing artifact locus");
+            };
+            assert_eq!(pointer.as_str(), expected_at, "{id}");
+        }
     }
     println!(
         "conformance: {} adverse mutations refused with their expected causes",
