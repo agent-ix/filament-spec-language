@@ -38,8 +38,7 @@ use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::witness::FamilyPayload;
 use fsl_replay_certificate_check::certificate::settlement::ModelCheckSettlementError;
 use fsl_replay_certificate_check::model_check::hyper_replay::{
-    check_match_witness, replay_hyper_trace_tuple_with_owner, HyperReplayRequest,
-    MatchWitnessCheck,
+    check_match_witness, replay_hyper_trace_tuple_with_owner, HyperReplayRequest, MatchWitnessCheck,
 };
 use fsl_replay_certificate_check::model_check::replay::{
     ModelTraceObservation, ModelTraceSettlement,
@@ -361,7 +360,9 @@ impl HyperSettleRefusal {
             Self::Certificate(refusal) => refusal.allocation_requested(),
             Self::ItemIdentity(refusal) => match refusal.as_ref() {
                 SmtEncodingRefusal::Allocation { requested } => Some(*requested),
-                SmtEncodingRefusal::Refused(_) | SmtEncodingRefusal::Fault(_) => None,
+                SmtEncodingRefusal::Refused(_)
+                | SmtEncodingRefusal::Fault(_)
+                | SmtEncodingRefusal::RuntimeInvariant(_) => None,
             },
             Self::RequestBinding(_)
             | Self::CertificateRequestMissing
@@ -981,8 +982,13 @@ pub fn settle_hyper_smt(
                             member: ProductMember::Instance,
                         });
                     }
-                    match replay_smt_counterexample(&request.replay, counterexample, replay_limits, output)
-                        .map(ModelTraceSettlement::into_observation)
+                    match replay_smt_counterexample(
+                        &request.replay,
+                        counterexample,
+                        replay_limits,
+                        output,
+                    )
+                    .map(ModelTraceSettlement::into_observation)
                     {
                         Ok(ModelTraceObservation::Reproduced { .. }) => {
                             row_counterexample = Some((**counterexample).clone());
@@ -1083,7 +1089,7 @@ fn encoding_refusal(refusal: &SmtEncodingRefusal) -> Result<Row, HyperSettleRefu
         SmtEncodingRefusal::Allocation { .. } => {
             Err(HyperSettleRefusal::ItemIdentity(Box::new(refusal.clone())))
         }
-        SmtEncodingRefusal::Fault(_) => Ok(row_failed()),
+        SmtEncodingRefusal::Fault(_) | SmtEncodingRefusal::RuntimeInvariant(_) => Ok(row_failed()),
         SmtEncodingRefusal::Refused(SmtRefusal::MatchConjunct { .. }) => {
             Ok(row_inconclusive(InconclusiveCause::MatchUndetermined))
         }

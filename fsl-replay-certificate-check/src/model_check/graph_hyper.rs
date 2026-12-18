@@ -14,7 +14,6 @@ use filament_semantic_value::catalog::Category;
 use filament_semantic_value::fairness::FairnessGranularity;
 use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
-use fsl_foundation::budget::OutputAdmission;
 use fsl_eval::fairness::{Constraint, EdgeLabel, Identity, Vertex};
 use fsl_eval::hyper::{
     horizon, judge_closed_tuple, BodySense, CheckedHyperLetters, CheckedStepMatch, ClosedExecution,
@@ -32,6 +31,7 @@ use fsl_eval::temporal::{
     evaluate_tuple, AtomReading, ComponentPosition, ComponentTrace, LetterStop, TemporalOutcome,
     TemporalPosition, TupleLetters,
 };
+use fsl_foundation::budget::OutputAdmission;
 use ix_trace_rs::implements;
 
 use crate::execute::refusal::ReplayRefusal;
@@ -168,9 +168,19 @@ pub(super) fn replay_evidence<S>(
     cancel: &Cancel,
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     replay_evidence_with_admission(
-        system, evaluator, checked_package, contract_name, clause, evidence,
-        max_states, max_transitions, max_automaton_states, max_candidates,
-        accounting, cancel, &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+        system,
+        evaluator,
+        checked_package,
+        contract_name,
+        clause,
+        evidence,
+        max_states,
+        max_transitions,
+        max_automaton_states,
+        max_candidates,
+        accounting,
+        cancel,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
     )
 }
 
@@ -194,9 +204,19 @@ pub(super) fn replay_evidence_with_owner<S>(
 ) -> Result<GraphReplayResult, ReplayRefusal> {
     let admission = OutputHyperWorkAdmission::with_optional_retained(output_owner, retained);
     replay_evidence_with_admission(
-        system, evaluator, checked_package, contract_name, clause, evidence,
-        max_states, max_transitions, max_automaton_states, max_candidates,
-        accounting, cancel, &admission,
+        system,
+        evaluator,
+        checked_package,
+        contract_name,
+        clause,
+        evidence,
+        max_states,
+        max_transitions,
+        max_automaton_states,
+        max_candidates,
+        accounting,
+        cancel,
+        &admission,
     )
 }
 
@@ -616,6 +636,9 @@ impl ClosedReplay<'_, '_> {
                         return Ok(disagreement(Category::Incomplete))
                     }
                     ClosedVerdict::Fault(error) => return Err(ReplayRefusal::Fault(error)),
+                    ClosedVerdict::RuntimeInvariant(cause) => {
+                        return Err(ReplayRefusal::RuntimeInvariant(cause))
+                    }
                 }
             } else if !trap {
                 return Err(closed_shape(
@@ -1432,13 +1455,17 @@ fn graph_halt_result(
             ModelCheckLimit::EvaluationMeter { counter },
             accounting_value(accounting, counter),
         )),
-        HyperProductHalt::Work(limit) => Some((ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        }, limit)),
-        HyperProductHalt::Retained(limit) => {
-            Some((ModelCheckLimit::AnalysisRetainedBytes, limit))
-        }
+        HyperProductHalt::Work(limit) => Some((
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            },
+            limit,
+        )),
+        HyperProductHalt::Retained(limit) => Some((ModelCheckLimit::AnalysisRetainedBytes, limit)),
         HyperProductHalt::Cancelled(cause) => return Err(ReplayRefusal::Cancelled(cause)),
+        HyperProductHalt::RuntimeInvariant(cause) => {
+            return Err(ReplayRefusal::RuntimeInvariant(cause));
+        }
         HyperProductHalt::Atom(AtomStop::FamilyIncomplete(cause))
         | HyperProductHalt::ConstraintFamilyIncomplete(cause) => {
             return Err(ReplayRefusal::FamilyIncomplete(cause));
@@ -1747,14 +1774,20 @@ mod identity_halt_tests {
                 "{replayed:?}"
             );
             assert_eq!(replayed.closure_nodes, Some(3));
-            let mut denied_output = OutputAdmission::new(
-                fsl_foundation::budget::OutputAdmissionLimits {
+            let mut denied_output =
+                OutputAdmission::new(fsl_foundation::budget::OutputAdmissionLimits {
                     work_units: 0,
                     output_bytes: u64::MAX,
-                },
-            );
+                });
             let denied = subject
-                .replay(None, &evidence, &ModelCheckLimits::default(), &cancel, &mut denied_output, None)
+                .replay(
+                    None,
+                    &evidence,
+                    &ModelCheckLimits::default(),
+                    &cancel,
+                    &mut denied_output,
+                    None,
+                )
                 .expect("work exhaustion is a stopped replay");
             assert!(matches!(
                 denied.settlement,

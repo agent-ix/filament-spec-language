@@ -176,9 +176,7 @@ fn native_package_input_catalog(
             Some(failure.catalog_cause()),
         ),
         Input::Preparation(failure) => failure.catalog(),
-        Input::PlanProjection(_) => {
-            (Code::InvalidRuntimeInput, Some("invalid-value"))
-        }
+        Input::PlanProjection(_) => (Code::InvalidRuntimeInput, Some("invalid-value")),
         Input::Task(failure) => match failure.as_ref() {
             fsl_package_read::TaskInputRefusal::Preparation(stop)
             | fsl_package_read::TaskInputRefusal::Graph(
@@ -423,7 +421,9 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Code::StaleDependency,
             Self::ModelGraphEvidence { .. } => Code::InvalidRuntimeInput,
             Self::ObservedTemporalInput(_) => Code::InvalidRuntimeInput,
-            Self::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { .. }) => Code::CardinalityOutOfBound,
+            Self::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { .. }) => {
+                Code::CardinalityOutOfBound
+            }
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
                 Code::ResourceExhausted
             }
@@ -512,6 +512,9 @@ impl ReplayRefusal {
             Self::HybridTrace(_) => Code::InvalidRuntimeInput,
             Self::HybridCertificate(_) => Code::InvalidRuntimeInput,
             Self::Fault(_) => Code::RuntimeInvariant,
+            Self::RuntimeInvariant(code) => {
+                Code::from_code(code.code()).unwrap_or(Code::RuntimeInvariant)
+            }
         }
     }
 
@@ -611,7 +614,9 @@ impl ReplayRefusal {
             Self::ModelGraphMismatch { .. } => Some("content-mismatch"),
             Self::ModelGraphEvidence { .. } => Some("invalid-value"),
             Self::ObservedTemporalInput(_) => Some("invalid-value"),
-            Self::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { .. }) => Some("above-maximum"),
+            Self::ObservedTemporalRefusal(TemporalRefusal::PopulationRefused { .. }) => {
+                Some("above-maximum")
+            }
             Self::ObservedTemporalRefusal(TemporalRefusal::NativeConstruction(_)) => {
                 Some("allocation-failed")
             }
@@ -667,6 +672,7 @@ impl ReplayRefusal {
             | Self::UnsupportedHelper(_)
             | Self::Cancelled(_)
             | Self::Fault(_) => None,
+            Self::RuntimeInvariant(code) => Some(code.cause()),
             Self::RuntimeValuePathComparison(failure) => {
                 Some(runtime_value_path_comparison_catalog(failure).1)
             }

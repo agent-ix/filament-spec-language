@@ -335,6 +335,9 @@ pub fn encode_hyper_script(
                 undefined: false,
             }),
             Ok(MatchReading::Fails) => {}
+            Ok(MatchReading::RuntimeInvariant(cause)) => {
+                return Err(SmtEncodingRefusal::RuntimeInvariant(cause));
+            }
             Ok(MatchReading::Undefined { conjunct, .. }) => {
                 if conjunct >= universal.len() {
                     return Err(FAULT("an undefined conjunct is a conjunct of mu_universal"));
@@ -676,7 +679,9 @@ impl Product<'_, '_> {
         for atom in self.holds() {
             match self.atom(atom, 0) {
                 Err(
-                    fault @ (SmtEncodingRefusal::Fault(_) | SmtEncodingRefusal::Allocation { .. }),
+                    fault @ (SmtEncodingRefusal::Fault(_)
+                    | SmtEncodingRefusal::RuntimeInvariant(_)
+                    | SmtEncodingRefusal::Allocation { .. }),
                 ) => return Err(fault),
                 Err(refusal) => {
                     refused.get_or_insert(refusal);

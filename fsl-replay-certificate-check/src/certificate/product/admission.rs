@@ -113,7 +113,8 @@ pub(crate) fn relation_descriptor(
                 .find(|row| {
                     package.node_key(&row.declaration).as_ref() == Some(request.claim.node())
                         && row.occurrence.ordinal == request.claim.origin().ordinal()
-                        && row.occurrence.role == filament_contract_model::CheckedOccurrenceRole::Claim
+                        && row.occurrence.role
+                            == filament_contract_model::CheckedOccurrenceRole::Claim
                 })
                 .ok_or_else(|| shape_error("claim does not select an admitted relation"))?;
             let selected = fsl_package_read::analysis_view::ClaimOccurrence {

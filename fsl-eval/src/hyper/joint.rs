@@ -127,10 +127,7 @@ impl HyperWorkAdmission for OutputHyperWorkAdmission<'_> {
             return Ok(());
         };
         retained
-            .charge(
-                fsl_foundation::Setting::AnalysisRetainedBytes,
-                bytes,
-            )
+            .charge(fsl_foundation::Setting::AnalysisRetainedBytes, bytes)
             .map_err(|stop| match stop {
                 fsl_foundation::budget::BudgetStop::Limit(limit) => {
                     HyperAdmissionFailure::Retained(limit.configured_bound())
@@ -138,18 +135,12 @@ impl HyperWorkAdmission for OutputHyperWorkAdmission<'_> {
                 fsl_foundation::budget::BudgetStop::Cancelled(source) => {
                     HyperAdmissionFailure::Cancelled(source)
                 }
-                fsl_foundation::budget::BudgetStop::Accounting(_) => {
-                    HyperAdmissionFailure::Fault(InternalFault::new(
-                        "hyper-admission",
-                        "retained-accounting-failed",
-                    ))
-                }
-                fsl_foundation::budget::BudgetStop::NotHeld(_) => {
-                    HyperAdmissionFailure::Fault(InternalFault::new(
-                        "hyper-admission",
-                        "retained-setting-not-held",
-                    ))
-                }
+                fsl_foundation::budget::BudgetStop::Accounting(_) => HyperAdmissionFailure::Fault(
+                    InternalFault::new("hyper-admission", "retained-accounting-failed"),
+                ),
+                fsl_foundation::budget::BudgetStop::NotHeld(_) => HyperAdmissionFailure::Fault(
+                    InternalFault::new("hyper-admission", "retained-setting-not-held"),
+                ),
             })
     }
 }
@@ -336,23 +327,18 @@ impl<'r, 's> Joint<'r, 's> {
                 total
                     .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
                     .saturating_add(
-                        u64::try_from(std::mem::size_of::<ModelSimState>())
-                            .unwrap_or(u64::MAX),
+                        u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX),
                     )
             })
             .saturating_add(
-                u64::try_from(std::mem::size_of::<crate::hyper::HyperState>())
-                    .unwrap_or(u64::MAX),
+                u64::try_from(std::mem::size_of::<crate::hyper::HyperState>()).unwrap_or(u64::MAX),
             );
         self.output_owner
             .admit_retained(bytes)
             .map_err(|failure| self.record_admission_failure(failure))
     }
 
-    pub(super) fn admit_candidate_retention(
-        &self,
-        bytes: u64,
-    ) -> Result<(), ExpansionStop> {
+    pub(super) fn admit_candidate_retention(&self, bytes: u64) -> Result<(), ExpansionStop> {
         self.output_owner
             .admit_retained(bytes)
             .map_err(|failure| self.record_admission_failure(failure))
@@ -564,7 +550,10 @@ impl<'r, 's> Joint<'r, 's> {
                         .admit_retained(
                             u64::try_from(order.len())
                                 .unwrap_or(u64::MAX)
-                                .saturating_add(u64::try_from(std::mem::size_of::<ComponentStep>()).unwrap_or(u64::MAX)),
+                                .saturating_add(
+                                    u64::try_from(std::mem::size_of::<ComponentStep>())
+                                        .unwrap_or(u64::MAX),
+                                ),
                         )
                         .map_err(|failure| self.record_admission_failure(failure))?;
                 }
@@ -605,14 +594,10 @@ impl<'r, 's> Joint<'r, 's> {
             let post_indices: Vec<Vec<usize>> = groups
                 .iter()
                 .zip(&selected_groups)
-                .map(|(component, selected)| {
-                    (0..component[*selected].2.len()).collect()
-                })
+                .map(|(component, selected)| (0..component[*selected].2.len()).collect())
                 .collect();
             let mut post_tuples = cartesian_iter(&post_indices);
-            while let Some(selected_posts) =
-                post_tuples.try_next(|| self.admit_joint_tuple())?
-            {
+            while let Some(selected_posts) = post_tuples.try_next(|| self.admit_joint_tuple())? {
                 let candidate_bytes = groups
                     .iter()
                     .zip(&selected_groups)
@@ -622,19 +607,24 @@ impl<'r, 's> Joint<'r, 's> {
                             .unwrap_or(u64::MAX)
                             .saturating_mul(2),
                         |total, ((component, group), post)| {
-                            total.saturating_add(
-                                u64::try_from(component[*group].2[*post].0.len())
-                                    .unwrap_or(u64::MAX),
-                            ).saturating_add(
-                                u64::try_from(component[*group].2[*post].0.len())
-                                    .unwrap_or(u64::MAX),
-                            )
+                            total
+                                .saturating_add(
+                                    u64::try_from(component[*group].2[*post].0.len())
+                                        .unwrap_or(u64::MAX),
+                                )
+                                .saturating_add(
+                                    u64::try_from(component[*group].2[*post].0.len())
+                                        .unwrap_or(u64::MAX),
+                                )
                         },
                     )
                     .saturating_add(
                         u64::try_from(selected_posts.len())
                             .unwrap_or(u64::MAX)
-                            .saturating_mul(u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX)),
+                            .saturating_mul(
+                                u64::try_from(std::mem::size_of::<ModelSimState>())
+                                    .unwrap_or(u64::MAX),
+                            ),
                     );
                 self.output_owner
                     .admit_retained(candidate_bytes)
@@ -667,6 +657,49 @@ impl<'r, 's> Joint<'r, 's> {
         self.output_owner
             .admit_tuple()
             .map_err(|failure| self.record_admission_failure(failure))
+    }
+
+    /// Admit each initial component key before the product stores the full
+    /// initial candidate lists. These keys are retained working state (R).
+    pub(super) fn admit_initial_component(
+        &self,
+        system: &crate::simulation::model::ModelSystem<'_>,
+        state: &ModelSimState,
+    ) -> Result<(), ExpansionStop> {
+        let (key, _) = system
+            .state_key(
+                state,
+                filament_semantic_value::identity_limits::IdentityLimits::default(),
+            )
+            .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))?;
+        let bytes = u64::try_from(key.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(2);
+        self.output_owner
+            .admit_retained(bytes)
+            .map_err(|failure| self.record_admission_failure(failure))
+    }
+
+    /// Pull initial states incrementally, admitting each canonical key before
+    /// it is retained in the component list.
+    pub(super) fn initial_component_list(
+        &self,
+        system: &ModelSystem<'_>,
+        component: usize,
+    ) -> Result<Vec<ModelSimState>, ExpansionStop> {
+        let mut list = Vec::new();
+        let mut initial = system.initial_iter();
+        loop {
+            self.admit_joint_tuple()?;
+            let Some(state) = initial.next() else {
+                break;
+            };
+            let state = state
+                .map_err(|stop| self.record(HyperProductHalt::Expansion { component, stop }))?;
+            self.admit_initial_component(system, &state)?;
+            list.push(state);
+        }
+        Ok(list)
     }
 
     /// The canonical encoding that orders a joint step among its siblings.
@@ -747,9 +780,12 @@ impl<T: Clone> CartesianIter<'_, T> {
     ) -> Result<Option<Vec<T>>, ExpansionStop> {
         let has_next = !self.done
             && (self.first
-                || self.indices.iter().enumerate().rev().any(|(index, value)| {
-                    value.saturating_add(1) < self.lists[index].len()
-                }));
+                || self
+                    .indices
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .any(|(index, value)| value.saturating_add(1) < self.lists[index].len()));
         if !has_next {
             self.done = true;
             return Ok(None);
@@ -766,9 +802,12 @@ impl<T: Clone> CartesianIter<'_, T> {
     ) -> Result<Option<Vec<T>>, ExpansionStop> {
         let has_next = !self.done
             && (self.first
-                || self.indices.iter().enumerate().rev().any(|(index, value)| {
-                    value.saturating_add(1) < self.lists[index].len()
-                }));
+                || self
+                    .indices
+                    .iter()
+                    .enumerate()
+                    .rev()
+                    .any(|(index, value)| value.saturating_add(1) < self.lists[index].len()));
         if !has_next {
             self.done = true;
             return Ok(None);
@@ -803,9 +842,7 @@ mod cartesian_admission_tests {
             Ok(Some(tuple)) if tuple == vec![2]
         ));
         assert!(matches!(
-            tuples.try_next(|| -> Result<(), super::ExpansionStop> {
-                panic!("no tuple remains")
-            }),
+            tuples.try_next(|| -> Result<(), super::ExpansionStop> { panic!("no tuple remains") }),
             Ok(None)
         ));
         assert_eq!(grants, 2);
@@ -816,9 +853,7 @@ mod cartesian_admission_tests {
         let lists: [Vec<u8>; 1] = [Vec::new()];
         let mut tuples = cartesian_iter(&lists);
         assert!(matches!(
-            tuples.try_next(|| -> Result<(), super::ExpansionStop> {
-                panic!("no tuple exists")
-            }),
+            tuples.try_next(|| -> Result<(), super::ExpansionStop> { panic!("no tuple exists") }),
             Ok(None)
         ));
     }

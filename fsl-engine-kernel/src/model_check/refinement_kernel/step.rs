@@ -36,9 +36,8 @@ use super::history::{
     advance_with_admission, has_update, history_environment, initial_history, AdvanceAdmissionError,
 };
 use super::map::{
-    lift_value, map_state, map_state_with_admission, object_of, EvalFailure, Lifting,
-    MapAdmissionError, MappedState, MappingFailure, MappingRowRef, MappingUndetermined,
-    StepArgument,
+    lift_value, map_state_with_admission, object_of, EvalFailure, Lifting, MapAdmissionError,
+    MappedState, MappingFailure, MappingRowRef, MappingUndetermined, StepArgument,
 };
 use fsl_replay_base::certificate::simulation::vocabulary::{
     CandidateStep, ConcreteTransition, Taken,
@@ -232,33 +231,78 @@ pub fn check_initial(
     index: usize,
     concrete_initial: &ModelState,
 ) -> StepVerdict {
+    check_initial_with_admission(
+        refinement,
+        concrete_system,
+        abstract_system,
+        index,
+        concrete_initial,
+        &mut || Ok::<(), StepVerdict>(()),
+        &mut |_| Ok(()),
+    )
+}
+
+/// Initial refinement mapping with request-owned admission before each
+/// mapping row and each abstract initial candidate is examined.
+pub fn check_initial_with_admission(
+    refinement: &dyn RefinementRead,
+    concrete_system: &ModelSystem<'_>,
+    abstract_system: &ModelSystem<'_>,
+    index: usize,
+    concrete_initial: &ModelState,
+    admit_work: &mut dyn FnMut() -> Result<(), StepVerdict>,
+    admit_retained: &mut dyn FnMut(u64) -> Result<(), StepVerdict>,
+) -> StepVerdict {
     let history = initial_history(refinement, concrete_system, concrete_initial);
-    let mapped = match map_state(
+    let mapped = match map_state_with_admission(
         refinement,
         concrete_system,
         abstract_system,
         concrete_initial,
         &history,
+        admit_work,
     ) {
         Ok(mapped) => mapped,
-        Err(failure) => {
+        Err(MapAdmissionError::Mapping(failure)) => {
             return mapping_verdict(|| state_key(concrete_system, concrete_initial), 0, failure);
         }
+        Err(MapAdmissionError::Admission(verdict)) => return *verdict,
     };
     let Ok((mapped_key, _)) = abstract_system.state_key_of(&mapped.visible) else {
         return fault("mapped-state-encodes");
     };
+    if let Err(verdict) = admit_retained(
+        u64::try_from(mapped_key.len())
+            .unwrap_or(u64::MAX)
+            .saturating_mul(2),
+    ) {
+        return verdict;
+    }
     let mut matching = Vec::new();
-    let initial_states = match abstract_system.initial_states() {
-        Ok(initial) => initial,
-        Err(stop) => return stop_verdict(abstract_system, stop),
-    };
-    for initial in initial_states {
+    let mut initial_states = abstract_system.generated_initial();
+    loop {
+        if let Err(verdict) = admit_work() {
+            return verdict;
+        }
+        let Some(initial) = initial_states.next() else {
+            break;
+        };
+        let initial = match initial {
+            Ok(initial) => initial,
+            Err(stop) => return stop_verdict(abstract_system, stop),
+        };
         let visible = visible_part(refinement, initial.state());
         let Ok((key, _)) = abstract_system.state_key_of(&visible) else {
             return fault("initial-state-encodes");
         };
         if key == mapped_key {
+            if let Err(verdict) = admit_retained(
+                u64::try_from(key.len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_mul(2),
+            ) {
+                return verdict;
+            }
             matching.push(initial.state().clone());
         }
     }

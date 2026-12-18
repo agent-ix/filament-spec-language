@@ -948,14 +948,7 @@ where
         admit_state,
     );
     retain_reduced_with_key_with_edge_admission_and_accounting(
-        system,
-        group,
-        ample,
-        config,
-        1,
-        hooks,
-        admit_edge,
-        accounting,
+        system, group, ample, config, 1, hooks, admit_edge, accounting,
     )
 }
 
@@ -1198,18 +1191,26 @@ where
                 }
                 transitions += 1;
                 let transition_key_bytes = order.len();
-                let target = if let Some(id) = known.get(&state_identity)? {
+                let known_target = known.get(&state_identity)?;
+                if known_target.is_none() && graph.states.len() >= limits.max_states {
+                    let mut frontier = graph.frontier(source, &mut queue)?;
+                    frontier.push(StateKey::from_canonical_bytes(key));
+                    break 'run Outcome::Bounded {
+                        stats: graph.stats(transitions),
+                        frontier,
+                        limit: Limit::States(limits.max_states),
+                    };
+                }
+                if let Err(cause) = admit_edge(&transition, transition_key_bytes) {
+                    break 'run Outcome::Stopped {
+                        stats: graph.stats(transitions),
+                        frontier: graph.frontier(source, &mut queue)?,
+                        cause,
+                    };
+                }
+                let target = if let Some(id) = known_target {
                     ProductStateId(id)
                 } else {
-                    if graph.states.len() >= limits.max_states {
-                        let mut frontier = graph.frontier(source, &mut queue)?;
-                        frontier.push(StateKey::from_canonical_bytes(key));
-                        break 'run Outcome::Bounded {
-                            stats: graph.stats(transitions),
-                            frontier,
-                            limit: Limit::States(limits.max_states),
-                        };
-                    }
                     if let Err(cause) = admit(&state, key.len()) {
                         break 'run Outcome::Stopped {
                             stats: graph.stats(transitions),
@@ -1244,13 +1245,6 @@ where
                     queue.push_back(id.0, &mut scratch)?;
                     id
                 };
-                if let Err(cause) = admit_edge(&transition, transition_key_bytes) {
-                    break 'run Outcome::Stopped {
-                        stats: graph.stats(transitions),
-                        frontier: graph.frontier(source, &mut queue)?,
-                        cause,
-                    };
-                }
                 let transition_id =
                     intern_transition(&mut graph, &mut transition_ids, &transition, &order)?;
                 graph.outgoing[source.0].push(graph.edges.len());

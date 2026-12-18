@@ -12,8 +12,9 @@ use fsl_engine_kernel::model_check::refinement_kernel::{
     map::{lift_value, object_of},
     read::step_target,
     step::{
-        check_initial, check_step_inner_with_admission, fails, fault, passes, protocol_class_named,
-        state_key, step_row, stop_verdict, undefined, visible_part, Soft, StepProduct,
+        check_initial_with_admission, check_step_inner_with_admission, fails, fault, passes,
+        protocol_class_named, state_key, step_row, stop_verdict, undefined, visible_part, Soft,
+        StepProduct,
     },
 };
 use fsl_engine_kernel::model_check::refinement_protocol_system::AbstractProtocolSystem;
@@ -61,15 +62,35 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
-    search: ClosureSearch<'_>,
+    mut search: ClosureSearch<'_>,
 ) -> Result<StepResult, ModelCheckRefusal> {
-    let verdict = check_initial(
+    let mut admit_work = || search.admit_work().map_err(|verdict| *verdict);
+    let mut admit_retained = |bytes: u64| match retained {
+        None => Ok(()),
+        Some(retained) => retained
+            .charge(Setting::AnalysisRetainedBytes, bytes)
+            .map_err(|stop| match stop {
+                BudgetStop::Limit(limit) => StepVerdict::Stopped(ReachedLimit {
+                    limit: ModelCheckLimit::AnalysisRetainedBytes,
+                    value: limit.configured_bound(),
+                }),
+                BudgetStop::Cancelled(source) => StepVerdict::Cancelled(source),
+                BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => {
+                    fault("initial-mapping-retained-budget-is-held")
+                }
+            }),
+    };
+    let verdict = check_initial_with_admission(
         refinement,
         concrete_system,
         abstract_system,
         index,
         concrete_initial,
+        &mut admit_work,
+        &mut admit_retained,
     );
+    drop(admit_work);
+    drop(admit_retained);
     let StepVerdict::Passes { post, taken } = verdict else {
         return Ok(StepResult {
             verdict,
@@ -87,7 +108,17 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
             }
         };
     let mut roots = Vec::new();
-    for candidate in protocol.initial() {
+    let mut initial_candidates = protocol.initial();
+    loop {
+        if let Err(verdict) = search.admit_work() {
+            return Ok(StepResult {
+                verdict: *verdict,
+                abstract_successors: 0,
+            });
+        }
+        let Some(candidate) = initial_candidates.next() else {
+            break;
+        };
         let candidate = candidate.map_err(ModelCheckRefusal::Protocol)?;
         let Some(state) = protocol.model_state(&candidate) else {
             return Ok(StepResult {
@@ -103,6 +134,7 @@ pub(crate) fn check_protocol_initial_with_transition_limit(
             });
         };
         if key == visible_key {
+            charge_closure_path(retained, &key).map_err(|verdict| *verdict)?;
             roots.push(candidate);
         }
     }
@@ -166,7 +198,7 @@ pub(crate) fn check_protocol_step_with_transition_limit(
     max_transitions: u64,
     already_consumed: u64,
     retained: Option<&Budget>,
-    search: ClosureSearch<'_>,
+    mut search: ClosureSearch<'_>,
 ) -> Result<StepResult, ModelCheckRefusal> {
     let row = step
         .transition

@@ -764,6 +764,7 @@ fn hyper_runtime_invariant_keeps_its_stop_cause_and_counts() {
     ));
     assert_eq!(record.label(), fsl_replay::ResultLabel::Failed);
     assert_eq!(record.execution(), fsl_replay::Execution::Failed);
+    assert!(record.counterexample().is_none());
     let published_stats = record.exploration().expect("published product stats");
     assert_eq!(published_stats.product_states, 0);
     assert_eq!(published_stats.product_edges, 0);
@@ -786,7 +787,7 @@ fn checked_match_call_failure_settles_as_runtime_invariant() {
     let mismatched = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], declaration_three);
     let seams = world.seams();
     let matcher = fsl_eval::hyper::CheckedStepMatch::new(
-        mismatched.package(),
+        &mismatched.package,
         &mismatched.extra.evaluator_clause,
     );
     let cancel = Cancel::new();
@@ -836,8 +837,6 @@ fn checked_match_call_failure_settles_as_runtime_invariant() {
     assert_eq!(record.diagnostic(), Some(invariant));
     assert_eq!(record.label(), fsl_replay::ResultLabel::Failed);
     assert_eq!(record.execution(), fsl_replay::Execution::Failed);
-    assert!(record.exact_certificate().is_none());
-    assert!(record.replay_result().is_none());
     let published = record.exploration().expect("published product stats");
     assert_eq!(published.product_edges, 0);
 }
@@ -893,7 +892,7 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
 
     let world = World::new(SECURE_CONSTRAINED, false, &[(0, 0)], FINITE_PAIR);
     let seams = world.seams();
-    for (work_units, exact) in [(16, true), (15, false)] {
+    let run = |work_units| {
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units,
@@ -904,9 +903,6 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
             fsl_foundation::RequestIndex::new(0),
             AccountingSettlement::Result,
         ));
-        let mut limits = ModelCheckLimits::default();
-        limits.limits.max_states = 16;
-        limits.limits.max_transitions = 16;
         let result = fsl_analyze::model_check::check_hyper_with_owner(
             fsl_analyze::model_check::HyperCheckRequest {
                 fingerprint: None,
@@ -916,7 +912,7 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
                 subjects: vec![world.subject()],
                 letters: &seams,
                 matcher: &seams,
-                limits,
+                limits: ModelCheckLimits::default(),
                 meter: UNLIMITED,
                 reductions: Reductions::default(),
                 retained: None,
@@ -927,12 +923,23 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
             &mut accounting,
         )
         .expect("the self-composition route returns a typed result");
+        (output_owner, result)
+    };
+    let (unlimited_owner, unlimited) = run(u64::MAX);
+    let exact_work = unlimited_owner.work_units();
+    assert!(exact_work > 0, "the canonical route performs tuple work");
+    assert!(!matches!(&unlimited, HyperOutcome::Stopped { .. }));
+    for (work_units, exact) in [(exact_work, true), (exact_work - 1, false)] {
+        let (output_owner, result) = run(work_units);
 
         if exact {
-            assert_eq!(output_owner.work_units(), 16);
-            assert_eq!(result.stats().product_edges, 16);
+            assert_eq!(output_owner.work_units(), exact_work);
+            assert_eq!(
+                result.stats().product_edges,
+                unlimited.stats().product_edges
+            );
             assert!(
-                !matches!(result, HyperOutcome::Stopped { .. }),
+                !matches!(&result, HyperOutcome::Stopped { .. }),
                 "{result:?}"
             );
         } else {
@@ -945,21 +952,41 @@ fn hyper_self_composition_shared_work_exact_fit_and_one_short() {
                             limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
                                 counter: LimitKind::WorkUnits,
                             },
-                            value: 15,
+                            value: exact_work - 1,
                         }),
                         count: None,
-                        stats: RunStats {
-                            product_edges: 15,
-                            ..
-                        },
+                        stats: RunStats { .. },
                     }
                 ),
-                "the unpaid 16th tuple stops with no partial result: {result:?}"
+                "the first unpaid canonical tuple stops with no partial result: {result:?}"
             );
-            assert_eq!(output_owner.work_units(), 15);
-            assert_eq!(result.stats().product_edges, 15);
+            assert_eq!(output_owner.work_units(), exact_work - 1);
+            assert!(result.stats().product_edges <= unlimited.stats().product_edges);
         }
     }
+    let (initial_owner, initial_denial) = run(0);
+    assert_eq!(initial_owner.work_units(), 0);
+    assert!(
+        matches!(
+            &initial_denial,
+            HyperOutcome::Stopped {
+                cause: fsl_replay::IncompleteCause::ResourceExhausted,
+                limit: Some(fsl_replay::ReachedLimit {
+                    limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                        counter: LimitKind::WorkUnits,
+                    },
+                    value: 0,
+                }),
+                stats: RunStats {
+                    product_states: 0,
+                    product_edges: 0,
+                    ..
+                },
+                ..
+            }
+        ),
+        "the initial component-list checkpoint is the first unpaid work: {initial_denial:?}"
+    );
 }
 
 const FINITE_PAIR: &str = "hyper Bounded using ep over behaviours (v: V::Vault) \

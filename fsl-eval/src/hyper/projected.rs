@@ -170,12 +170,7 @@ impl<'r, 's> ProjectedProduct<'r, 's> {
             .systems
             .iter()
             .enumerate()
-            .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
-                    self.joint
-                        .record(HyperProductHalt::Expansion { component, stop })
-                })
-            })
+            .map(|(component, system)| self.joint.initial_component_list(system, component))
             .collect::<Result<_, _>>()?;
         let mut initial = Vec::new();
         let mut tuples = cartesian_iter(&lists);

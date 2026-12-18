@@ -65,9 +65,7 @@ fn poll(cancel: &Cancel) -> Result<(), ProductClosureRefusal> {
     Ok(())
 }
 
-fn admission_refusal(
-    failure: fsl_eval::hyper::HyperAdmissionFailure,
-) -> ProductClosureRefusal {
+fn admission_refusal(failure: fsl_eval::hyper::HyperAdmissionFailure) -> ProductClosureRefusal {
     match failure {
         fsl_eval::hyper::HyperAdmissionFailure::Retained(value) => {
             ProductClosureRefusal::Stopped(IncompleteCause::LimitReached {
@@ -249,7 +247,9 @@ fn transition_identity_refusal(
     error: &filament_canonical::Error,
     identity: filament_semantic_value::identity_limits::IdentityLimits,
 ) -> ProductClosureRefusal {
-    ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(error, identity))
+    ProductClosureRefusal::Identity(fsl_foundation::diagnostic::EncodingRefusal::of(
+        error, identity,
+    ))
 }
 
 pub(super) fn check(
@@ -403,19 +403,21 @@ pub(super) fn check(
             .ok_or(ProductClosureRefusal::Recompute("tuple-count"))?;
         if evaluated >= limits.max_relation_tuples {
             let bytes = selected_tuple_retained_bytes(&choices, &positions);
-            admission
-                .admit_retained(bytes)
-                .map_err(admission_refusal)?;
-            let tuple = relation_tuple(&choices, &positions);
+            let evidence_admitted = match admission.admit_retained(bytes) {
+                Ok(()) => true,
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Retained(_)) => false,
+                Err(other) => return Err(admission_refusal(other)),
+            };
+            let tuple = evidence_admitted.then(|| relation_tuple(&choices, &positions));
             return Ok(ProductClosureCheck::Stopped {
                 cause: IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::MaxRelationTuples,
                     value: limits.max_relation_tuples,
                     required: None,
                 },
-                tuple: Some(HyperTupleStop {
+                tuple: tuple.map(|first_unpaid| HyperTupleStop {
                     count: ordinal,
-                    first_unpaid: tuple,
+                    first_unpaid,
                 }),
             });
         }
@@ -424,10 +426,14 @@ pub(super) fn check(
                 fsl_eval::hyper::HyperAdmissionFailure::Work(value) => value,
                 other => return Err(admission_refusal(other)),
             };
-            admission
+            let evidence_admitted = match admission
                 .admit_retained(selected_tuple_retained_bytes(&choices, &positions))
-                .map_err(admission_refusal)?;
-            let tuple = relation_tuple(&choices, &positions);
+            {
+                Ok(()) => true,
+                Err(fsl_eval::hyper::HyperAdmissionFailure::Retained(_)) => false,
+                Err(other) => return Err(admission_refusal(other)),
+            };
+            let tuple = evidence_admitted.then(|| relation_tuple(&choices, &positions));
             return Ok(ProductClosureCheck::Stopped {
                 cause: IncompleteCause::LimitReached {
                     limit: ModelCheckLimit::EvaluationMeter {
@@ -436,9 +442,9 @@ pub(super) fn check(
                     value: work_limit,
                     required: None,
                 },
-                tuple: Some(HyperTupleStop {
+                tuple: tuple.map(|first_unpaid| HyperTupleStop {
                     count: ordinal,
-                    first_unpaid: tuple,
+                    first_unpaid,
                 }),
             });
         }
@@ -541,18 +547,29 @@ fn relation_tuple(
     }
 }
 
-fn selected_tuple_retained_bytes(
-    choices: &[Vec<HyperTransitionEdge>],
-    positions: &[usize],
-) -> u64 {
-    choices.iter().zip(positions).fold(0u64, |total, (edges, position)| {
-        let transition = &edges[*position];
-        total
-            .saturating_add(u64::try_from(transition.pre_state.as_bytes().len()).unwrap_or(u64::MAX))
-            .saturating_add(u64::try_from(transition.post_state.as_bytes().len()).unwrap_or(u64::MAX))
-            .saturating_add(u64::try_from(transition.transition.operation().len()).unwrap_or(u64::MAX))
-            .saturating_add(transition.result.as_ref().map_or(0, |result| u64::try_from(result.len()).unwrap_or(u64::MAX)))
-    })
+fn selected_tuple_retained_bytes(choices: &[Vec<HyperTransitionEdge>], positions: &[usize]) -> u64 {
+    choices
+        .iter()
+        .zip(positions)
+        .fold(0u64, |total, (edges, position)| {
+            let transition = &edges[*position];
+            total
+                .saturating_add(
+                    u64::try_from(transition.pre_state.as_bytes().len()).unwrap_or(u64::MAX),
+                )
+                .saturating_add(
+                    u64::try_from(transition.post_state.as_bytes().len()).unwrap_or(u64::MAX),
+                )
+                .saturating_add(
+                    u64::try_from(transition.transition.operation().len()).unwrap_or(u64::MAX),
+                )
+                .saturating_add(
+                    transition
+                        .result
+                        .as_ref()
+                        .map_or(0, |result| u64::try_from(result.len()).unwrap_or(u64::MAX)),
+                )
+        })
 }
 
 #[cfg(test)]
@@ -611,7 +628,8 @@ mod identity_conversion_tests {
         let error = filament_canonical::to_vec(
             &"abcdefgh",
             filament_canonical::Limits::new(identity.input_bytes),
-        ).expect_err("the transition spelling cannot fit seven bytes");
+        )
+        .expect_err("the transition spelling cannot fit seven bytes");
         let ProductClosureRefusal::Identity(EncodingRefusal::Limit(carried)) =
             transition_identity_refusal(&error, identity)
         else {
@@ -620,9 +638,8 @@ mod identity_conversion_tests {
         assert_eq!(carried.setting(), Setting::IdentityInputBytes);
         assert_eq!(carried.configured_bound(), 7);
         assert!(carried.actual() > 7);
-        assert!(filament_canonical::to_vec(
-            &"abcdefgh",
-            filament_canonical::Limits::new(10),
-        ).is_ok());
+        assert!(
+            filament_canonical::to_vec(&"abcdefgh", filament_canonical::Limits::new(10),).is_ok()
+        );
     }
 }

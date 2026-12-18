@@ -152,7 +152,7 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
     let (packages, snapshots, initial) = initial_world(&document);
     let relation = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
         .expect("relation has a checked descriptor");
-    for (work_units, expected_tuples) in [(0, 0), (1, 1), (16, 16)] {
+    let run = |work_units| {
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units,
@@ -179,21 +179,16 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
             Some(&mut accounting),
         )
         .expect("the relation components are admitted");
-        if work_units == 16 {
-            assert!(!matches!(
-                &outcome,
-                ModelRelationOutcome::Stopped {
-                    limit: Some(fsl_replay::ReachedLimit {
-                        limit: ModelCheckLimit::EvaluationMeter {
-                            counter: filament_exact::LimitKind::WorkUnits,
-                        },
-                        ..
-                    }),
-                    ..
-                }
-            ), "exact-fit work allowance must not deny a real or exhaustion probe: {outcome:?}");
-            continue;
-        }
+        (output_owner, outcome)
+    };
+    let (unlimited_owner, unlimited) = run(u64::MAX);
+    let exact_work = unlimited_owner.work_units();
+    assert!(exact_work > 0);
+    assert!(!matches!(&unlimited, ModelRelationOutcome::Stopped { .. }));
+    let (_, exact) = run(exact_work);
+    assert!(!matches!(&exact, ModelRelationOutcome::Stopped { .. }));
+    for work_units in [0, exact_work - 1] {
+        let (output_owner, outcome) = run(work_units);
         let ModelRelationOutcome::Stopped {
             count,
             limit,
@@ -203,12 +198,15 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
         else {
             panic!("shared work stops before an unpaid tuple: {outcome:?}");
         };
-        assert_eq!(stats.relation_tuples, expected_tuples);
-        assert_eq!(count, Some(expected_tuples + 1));
+        assert_eq!(output_owner.work_units(), work_units);
+        assert_eq!(count, Some(stats.relation_tuples + 1));
         let limit = limit.expect("shared work limit");
-        assert_eq!(limit.limit, ModelCheckLimit::EvaluationMeter {
-            counter: filament_exact::LimitKind::WorkUnits,
-        });
+        assert_eq!(
+            limit.limit,
+            ModelCheckLimit::EvaluationMeter {
+                counter: filament_exact::LimitKind::WorkUnits,
+            }
+        );
         assert_eq!(limit.value, work_units);
     }
 }
@@ -263,18 +261,24 @@ fn relation_retained_budget_exact_fit_and_one_short() {
     let (_, exact) = run(None);
     let (fits, charged) = run(Some(exact));
     assert_eq!(charged, exact);
-    assert!(!matches!(fits, ModelRelationOutcome::Stopped { .. }), "{fits:?}");
+    assert!(
+        !matches!(fits, ModelRelationOutcome::Stopped { .. }),
+        "{fits:?}"
+    );
     let (short, _) = run(Some(exact.saturating_sub(1)));
-    assert!(matches!(
-        short,
-        ModelRelationOutcome::Stopped {
-            limit: Some(fsl_replay::ReachedLimit {
-                limit: ModelCheckLimit::AnalysisRetainedBytes,
-                value,
-            }),
-            ..
-        } if value == exact.saturating_sub(1)
-    ), "one byte short cannot publish a relation result: {short:?}");
+    assert!(
+        matches!(
+            short,
+            ModelRelationOutcome::Stopped {
+                limit: Some(fsl_replay::ReachedLimit {
+                    limit: ModelCheckLimit::AnalysisRetainedBytes,
+                    value,
+                }),
+                ..
+            } if value == exact.saturating_sub(1)
+        ),
+        "one byte short cannot publish a relation result: {short:?}"
+    );
 }
 
 /// Component graph stops retain the originating evaluator meter and its

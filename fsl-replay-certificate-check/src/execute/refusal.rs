@@ -681,6 +681,10 @@ pub enum ReplayRefusal {
     /// An executor or S6a invariant broke.
     #[error("internal fault in {}: {}", .0.stage(), .0.invariant())]
     Fault(InternalFault),
+    /// A checked evaluator call failed after dispatch; preserve the catalog
+    /// code and cause through replay settlement.
+    #[error("runtime invariant: {0:?}")]
+    RuntimeInvariant(filament_semantic_value::catalog::CatalogCode),
 }
 
 // The envelopes carry a refusal's code and limit, not `ReplayRefusal`, so
@@ -782,9 +786,9 @@ impl From<&ReplayRefusal> for TerminalValue {
     #[implements("FR-121-AC-16")]
     fn from(refusal: &ReplayRefusal) -> Self {
         match refusal {
-            ReplayRefusal::Fault(_) | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => {
-                Self::Failed
-            }
+            ReplayRefusal::Fault(_)
+            | ReplayRefusal::RuntimeInvariant(_)
+            | ReplayRefusal::Admission(AdmissionFailure::Fault(_)) => Self::Failed,
             _ => Self::Inconclusive(InconclusiveCause::from(refusal)),
         }
     }

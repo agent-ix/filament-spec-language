@@ -56,16 +56,16 @@ mod package;
 use package::select_package_contract;
 pub mod state_read;
 pub use entry::{read_contract_counterexample_document, replay_contract_counterexample};
+use fsl_replay_base::contract_check::vocabulary;
 pub use implementation::{
     read_implementation_contract, DriverContractReplay, ImplementationContractRefusal,
 };
-use fsl_replay_base::contract_check::vocabulary;
 pub use vocabulary::{
     CaseVerdict, ConcreteContractExecutionDocument, ContractCase, ContractClaim,
-    ContractCounterexample, ContractCounterexampleDocument, ContractCounterexampleTag, ContractExecution,
-    ContractExecutionDocument, ContractObligation, ContractOperationIdentity, ContractRefusal,
-    ContractReplayRequest, ContractSelection, ContractSimulationData, ContractSubject,
-    ContractTargetData, DocumentArgument, DocumentLocus, DocumentOccurrence,
+    ContractCounterexample, ContractCounterexampleDocument, ContractCounterexampleTag,
+    ContractExecution, ContractExecutionDocument, ContractObligation, ContractOperationIdentity,
+    ContractRefusal, ContractReplayRequest, ContractSelection, ContractSimulationData,
+    ContractSubject, ContractTargetData, DocumentArgument, DocumentLocus, DocumentOccurrence,
 };
 
 use fsl_eval::simulation::model::{ContractExecutionSource, ContractStateError};
@@ -1220,11 +1220,13 @@ fn contract_target_premises(
     state: &ModelSimState,
     holds_for: impl Fn(&ContractClause) -> bool,
 ) -> Result<Option<bool>, ContractCheckError> {
-    Ok(match contract_target_premise_outcome(target, state, holds_for)? {
-        ContractPremiseOutcome::Holds => Some(true),
-        ContractPremiseOutcome::DoesNotHold => Some(false),
-        ContractPremiseOutcome::Undecided(_) => None,
-    })
+    Ok(
+        match contract_target_premise_outcome(target, state, holds_for)? {
+            ContractPremiseOutcome::Holds => Some(true),
+            ContractPremiseOutcome::DoesNotHold => Some(false),
+            ContractPremiseOutcome::Undecided(_) => None,
+        },
+    )
 }
 
 /// The common FR-485 premises with the exact evaluator outcome retained for
@@ -1897,6 +1899,16 @@ fn contract_target_judge(
             evaluated.undecided = true;
         }
         StepVerdict::NativeConstruction(stop) => return Err(ContractCheckError::Expansion(stop)),
+        StepVerdict::Cancelled(_) => {
+            return Err(ContractCheckError::Expansion(ExpansionStop {
+                allocation_requested: None,
+                cause: filament_semantic_value::catalog::CatalogCode::new(
+                    "cancelled",
+                    "caller-cancelled",
+                ),
+                limit: None,
+            }));
+        }
         StepVerdict::Stopped(_) => {
             return Err(ContractCheckError::Expansion(ExpansionStop {
                 allocation_requested: None,

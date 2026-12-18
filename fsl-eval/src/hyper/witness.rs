@@ -335,27 +335,15 @@ impl<'r, 's> WitnessProduct<'r, 's> {
         let universal: Vec<Vec<ModelSimState>> = universal
             .iter()
             .enumerate()
-            .map(|(component, system)| {
-                system.try_initial().map_err(|stop| {
-                    self.joint
-                        .record(HyperProductHalt::Expansion { component, stop })
-                })
-            })
+            .map(|(component, system)| self.joint.initial_component_list(system, component))
             .collect::<Result<_, _>>()?;
         let mut numbered: Vec<Vec<(u32, ModelSimState)>> = Vec::with_capacity(existential.len());
         for (component, system) in existential.iter().enumerate() {
+            let initial_states = self
+                .joint
+                .initial_component_list(system, self.universal + component)?;
             let mut states = Vec::new();
-            for (index, state) in system
-                .try_initial()
-                .map_err(|stop| {
-                    self.joint.record(HyperProductHalt::Expansion {
-                        component: self.universal + component,
-                        stop,
-                    })
-                })?
-                .into_iter()
-                .enumerate()
-            {
+            for (index, state) in initial_states.into_iter().enumerate() {
                 let index = u32::try_from(index).map_err(|_| {
                     self.joint
                         .record(HyperProductHalt::Fault(InternalFault::new(
@@ -377,12 +365,10 @@ impl<'r, 's> WitnessProduct<'r, 's> {
             let mut members = Collected::new();
             let mut undefined = None;
             let mut existential_tuples = cartesian_iter(&existential);
-            while let Some(tuple) =
-                existential_tuples.try_next_with_retained(
-                    || self.joint.admit_joint_tuple(),
-                    || self.joint.admit_tuple_staging(existential.len()),
-                )?
-            {
+            while let Some(tuple) = existential_tuples.try_next_with_retained(
+                || self.joint.admit_joint_tuple(),
+                || self.joint.admit_tuple_staging(existential.len()),
+            )? {
                 let (indices, states): (Vec<u32>, Vec<ModelSimState>) = tuple.into_iter().unzip();
                 let mut joint = components.clone();
                 joint.extend(states.iter().cloned());
@@ -430,9 +416,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                         .saturating_mul(std::mem::size_of::<WitnessMember>()),
                 )
                 .unwrap_or(u64::MAX)
-                .saturating_add(
-                    u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
-                ),
+                .saturating_add(u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX)),
                 _ => u64::try_from(std::mem::size_of::<Property>()).unwrap_or(u64::MAX),
             };
             self.joint
@@ -510,8 +494,7 @@ impl<'r, 's> WitnessProduct<'r, 's> {
                 total
                     .saturating_add(u64::try_from(key.as_bytes().len()).unwrap_or(u64::MAX))
                     .saturating_add(
-                        u64::try_from(std::mem::size_of::<ModelSimState>())
-                            .unwrap_or(u64::MAX),
+                        u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX),
                     )
             },
         );

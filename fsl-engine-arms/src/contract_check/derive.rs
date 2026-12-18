@@ -1011,6 +1011,16 @@ impl<'s, 'a> ContractTarget<'s, 'a> {
                 evaluated.undecided = true;
             }
             StepVerdict::NativeConstruction(stop) => return Err(Stop::Expansion(stop)),
+            StepVerdict::Cancelled(_) => {
+                return Err(Stop::Expansion(fsl_eval::simulation::ExpansionStop {
+                    allocation_requested: None,
+                    cause: filament_semantic_value::catalog::CatalogCode::new(
+                        "cancelled",
+                        "caller-cancelled",
+                    ),
+                    limit: None,
+                }));
+            }
             StepVerdict::Stopped(_) => {
                 return Err(Stop::Expansion(ExpansionStop {
                     allocation_requested: None,

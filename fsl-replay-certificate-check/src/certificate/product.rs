@@ -198,13 +198,7 @@ pub fn check_model_relation_closure_with_owner(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let admission = OutputHyperWorkAdmission::new(output_owner);
-    check_model_relation_closure_with_admission(
-        request,
-        certificate,
-        limits,
-        cancel,
-        &admission,
-    )
+    check_model_relation_closure_with_admission(request, certificate, limits, cancel, &admission)
 }
 
 /// Check HP-1 with the request's distinct retained-working-state R ledger.
@@ -242,7 +236,14 @@ fn check_model_relation_closure_with_admission(
         subjects: &subjects,
         meter: request.meter,
     };
-    match relation::check(&originals, &descriptor, certificate, limits, cancel, admission) {
+    match relation::check(
+        &originals,
+        &descriptor,
+        certificate,
+        limits,
+        cancel,
+        admission,
+    ) {
         Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
@@ -298,9 +299,8 @@ pub fn check_package_hyper_closure_with_owner(
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let admission = OutputHyperWorkAdmission::new(output_owner);
-    request.with_hyper(|originals| {
-        checked_hyper(originals, certificate, limits, cancel, &admission)
-    })
+    request
+        .with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel, &admission))
 }
 
 /// Independently check a package hyper proof using its request's R ledger.
@@ -313,9 +313,8 @@ pub fn check_package_hyper_closure_with_owner_and_retained(
     retained: &fsl_foundation::budget::Budget,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let admission = OutputHyperWorkAdmission::with_retained(output_owner, retained);
-    request.with_hyper(|originals| {
-        checked_hyper(originals, certificate, limits, cancel, &admission)
-    })
+    request
+        .with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel, &admission))
 }
 
 #[implements("FR-163-AC-1")]
@@ -1164,6 +1163,9 @@ fn product_stop(
             }
             HyperProductHalt::Cancelled(source) => {
                 ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
+            }
+            HyperProductHalt::RuntimeInvariant(cause) => {
+                ProductClosureRefusal::Stopped(IncompleteCause::RuntimeInvariant(cause))
             }
             HyperProductHalt::Expansion { component, stop } => match stop.limit {
                 Some(fsl_eval::simulation::ExpansionLimit::EvaluationMeter(counter)) => stopped(

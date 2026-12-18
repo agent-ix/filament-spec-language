@@ -224,10 +224,8 @@ pub fn replay_model_relation_tuple_with_owner(
     counterexample: &HyperCounterexample,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    let admission = OutputHyperWorkAdmission::with_optional_retained(
-        output_owner,
-        request.retained,
-    );
+    let admission =
+        OutputHyperWorkAdmission::with_optional_retained(output_owner, request.retained);
     replay_model_relation_tuple_with_admission(request, counterexample, &admission)
 }
 
@@ -297,11 +295,9 @@ fn replay_model_relation_on(
             fsl_eval::hyper::HyperAdmissionFailure::Cancelled(source) => {
                 Err(ReplayRefusal::Cancelled(source))
             }
-            fsl_eval::hyper::HyperAdmissionFailure::Fault(_) => {
-                Err(ReplayRefusal::Fault(fault_of(
-                    "relation-replay-admission-failed",
-                )))
-            }
+            fsl_eval::hyper::HyperAdmissionFailure::Fault(_) => Err(ReplayRefusal::Fault(
+                fault_of("relation-replay-admission-failed"),
+            )),
         };
     }
 
@@ -472,10 +468,8 @@ pub fn replay_hyper_trace_tuple_with_owner(
     counterexample: &HyperCounterexample,
     output_owner: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
-    let admission = OutputHyperWorkAdmission::with_optional_retained(
-        output_owner,
-        request.retained,
-    );
+    let admission =
+        OutputHyperWorkAdmission::with_optional_retained(output_owner, request.retained);
     replay_hyper_trace_tuple_with_admission(request, counterexample, &admission)
 }
 
@@ -1056,6 +1050,10 @@ fn fault_of(invariant: &'static str) -> filament_semantic_value::catalog::Intern
     filament_semantic_value::catalog::InternalFault::new("replay-hyper-trace-tuple", invariant)
 }
 
+fn runtime_invariant(cause: filament_semantic_value::catalog::CatalogCode) -> ReplayRefusal {
+    ReplayRefusal::RuntimeInvariant(cause)
+}
+
 /// The checks `Lockstep` and `WitnessExhausted` share (FR-183 "Common"): the
 /// universal traces close at `loop_entry`, `μ_U` holds at every joint step, the
 /// loop's closing step included, and each trace is fair on its own loop.
@@ -1491,6 +1489,9 @@ fn undefined(
                         fsl_eval::simulation::ExpansionStop::allocation(requested),
                     ))
                 }
+                Some(MatchReading::RuntimeInvariant(cause)) => {
+                    return Err(runtime_invariant(cause));
+                }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
             }
@@ -1521,6 +1522,9 @@ fn undefined(
                     return Err(crate::model_check::replay::native_construction(
                         fsl_eval::simulation::ExpansionStop::allocation(requested),
                     ))
+                }
+                Some(MatchReading::RuntimeInvariant(cause)) => {
+                    return Err(runtime_invariant(cause));
                 }
                 Some(MatchReading::Fault(_)) => return Err(fault("the-match-evaluates")),
                 Some(MatchReading::Refused { .. }) | None => return Ok(no_value()),
@@ -1788,6 +1792,7 @@ fn first_closed_undefined(
             return Ok(Some(ClosedFirst::Unmatched));
         }
         ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
+        ClosedVerdict::RuntimeInvariant(cause) => return Err(runtime_invariant(cause)),
         ClosedVerdict::MatchUndetermined { .. } => {
             return Ok(Some(ClosedFirst::NoValue));
         }
@@ -2300,6 +2305,7 @@ fn closed(
                 }));
             }
             ClosedVerdict::Fault(_) => return Err(fault("the-closed-tuple-evaluates")),
+            ClosedVerdict::RuntimeInvariant(cause) => return Err(runtime_invariant(cause)),
             ClosedVerdict::MatchUndetermined { .. } | ClosedVerdict::Undefined(_) => no_value(),
             ClosedVerdict::Incomplete {
                 limit, cancelled, ..

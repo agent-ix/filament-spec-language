@@ -254,7 +254,7 @@ pub fn map_state_with_admission(
         );
     }
     if let Some(failure) = outcomes.first() {
-        return Err(failure);
+        return Err(MapAdmissionError::Mapping(failure));
     }
     hidden.sort();
     Ok(MappedState { visible, hidden })
