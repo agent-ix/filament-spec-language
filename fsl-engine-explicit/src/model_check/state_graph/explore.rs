@@ -1330,9 +1330,53 @@ impl ExploredStateGraph {
 #[cfg(test)]
 mod tests {
     use ix_trace_rs::trace;
+    use fsl_eval::simulation::StateKey;
+    use fsl_replay_base::proof_result::state_graph_record::RunEnd;
 
-    use super::retained_successor_bytes;
+    use super::{deadlock_certificate, retained_successor_bytes};
+    use crate::model_check::state_graph::{ExploredStateGraph, GraphNode, GraphStats};
     use crate::model_check::check::EN1_STATE_OVERHEAD_BYTES;
+    use crate::model_check::{FingerprintBits, FingerprintOptions, FingerprintSeed};
+
+    fn one_node_graph(fingerprint: Option<FingerprintOptions>) -> ExploredStateGraph {
+        ExploredStateGraph {
+            nodes: vec![GraphNode {
+                key: Some(StateKey::from_canonical_bytes(b"state".to_vec())),
+                identity: None,
+                depth: 0,
+                labels: Vec::new(),
+            }],
+            edges: Vec::new(),
+            transitions: Vec::new(),
+            open: Default::default(),
+            end: RunEnd::Completed,
+            stats: GraphStats::default(),
+            outgoing: vec![Vec::new()],
+            parent: vec![None],
+            root: vec![0],
+            initial: vec![super::super::StateGraphNodeIndex(0)],
+            subject_undefined: None,
+            fingerprint,
+        }
+    }
+
+    #[test]
+    #[trace("FR-126-AC-33", "FR-167-AC-7")]
+    fn deadlock_certificate_requires_exact_keys_and_omits_fingerprint_keys() {
+        let exact = deadlock_certificate(&one_node_graph(None)).expect("exact certificate");
+        assert_eq!(exact.states.len(), 1, "complete exact evidence names its state");
+
+        let fingerprint = FingerprintOptions {
+            bits: FingerprintBits::Bits64,
+            seed: FingerprintSeed::from_hex(&"ab".repeat(32)).expect("fixed seed"),
+        };
+        let inexact = deadlock_certificate(&one_node_graph(Some(fingerprint)))
+            .expect("fingerprint certificate");
+        assert!(
+            inexact.states.is_empty(),
+            "fingerprints cannot claim an exact closure certificate"
+        );
+    }
 
     #[test]
     #[trace("FR-255-AC-44")]
