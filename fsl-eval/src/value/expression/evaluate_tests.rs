@@ -81,6 +81,23 @@ mod tests {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-047-AC-6")]
+    fn borrowed_edge_iteration_reads_only_the_reached_element() {
+        let target = ObjectReference::new(
+            crate::test_ids::universe_id(b"reachability"),
+            crate::test_ids::effective_id(b"node"),
+            filament_exact::ObjectId::new("target").expect("a fixture object id"),
+        );
+        // Admission rejects this tail. Bypass admission here to detect an
+        // iterator that accidentally scans it while yielding the first edge.
+        let elements = [Value::Reference(target.clone()), Value::Boolean(false)];
+        let mut edges = EdgeTargets::Sequence(&elements).iter();
+        assert!(matches!(edges.next(), Some(Ok(reference)) if reference == &target));
+        assert!(matches!(edges.next(), Some(Err(Halt::Fault(fault)))
+            if fault.invariant() == "edge-reference-element-expected"));
+    }
+
+    #[test]
     #[trace("FR-047-AC-5", "FR-047-AC-7")]
     fn reachability_denial_leaves_the_discovered_set_and_queue_unchanged() {
         let reference = |object| {

@@ -265,7 +265,7 @@ fn a_monitor_run_applies_the_callers_accounting_counter() {
         },
     )
     .expect("an exhausted budget settles, it does not refuse");
-    let document = serde_json::to_value(result.value).expect("the monitor run is JSON");
+    let document = result.value.as_value();
     assert_eq!(result.exit_code, 22, "{document}");
     assert_monitor_work_denial(document["events"].as_array().expect("monitor events"));
 }
@@ -319,6 +319,8 @@ fn assert_direct_checked_work_denial(package: &fsl_package::CheckedPackage) {
         .checker_record()
         .region(&location)
         .expect("the call stop resolves in the declaring checked graph");
+    assert_eq!(region.source().authority(), "monitor-contracts");
+    assert_eq!(region.source().identity(), "load");
     let start = SOURCE.find("1 + 1 + 1").expect("f's checked body");
     assert_eq!(usize::try_from(region.start()).unwrap(), start);
     assert_eq!(
