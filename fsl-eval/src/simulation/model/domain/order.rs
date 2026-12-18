@@ -37,17 +37,17 @@ impl OrderValues<'_, '_> {
         self.finish(result)
     }
 
-    pub fn work(&mut self, units: u64) -> Option<()> {
+    pub(super) fn work(&mut self, units: u64) -> Option<()> {
         let result = self.admission.work(units);
         self.denied(result)
     }
 
-    pub fn visit(&mut self) -> Option<()> {
+    pub(super) fn visit(&mut self) -> Option<()> {
         let result = self.admission.visit();
         self.finish(result)
     }
 
-    pub fn storage(&mut self, bytes: usize) -> Option<()> {
+    pub(super) fn storage(&mut self, bytes: usize) -> Option<()> {
         let bytes = u64::try_from(bytes).ok()?;
         let result = self
             .admission
@@ -55,12 +55,12 @@ impl OrderValues<'_, '_> {
         self.denied(result)
     }
 
-    pub fn capacity<T>(&mut self, _len: usize) -> Option<Vec<T>> {
+    pub(super) fn capacity<T>(&mut self, _len: usize) -> Option<Vec<T>> {
         // Allocate on the first admitted append, not for a future child.
         Some(Vec::new())
     }
 
-    pub fn room<T>(&mut self, values: &mut Vec<T>, count: usize) -> Option<()> {
+    pub(super) fn room<T>(&mut self, values: &mut Vec<T>, count: usize) -> Option<()> {
         let bytes = u64::try_from(count).ok()?.checked_mul(CELL_BYTES)?;
         let result = self
             .admission
@@ -74,24 +74,24 @@ impl OrderValues<'_, '_> {
         self.finish(result)
     }
 
-    pub fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Option<()> {
+    pub(super) fn push<T>(&mut self, values: &mut Vec<T>, value: T) -> Option<()> {
         self.work(1)?;
         self.room(values, 1)?;
         values.push(value);
         Some(())
     }
 
-    pub fn payload(&mut self) -> Option<()> {
+    pub(super) fn payload(&mut self) -> Option<()> {
         self.storage(256)?;
         self.storage(8)
     }
 
-    pub fn text_room(&mut self, value: &str) -> Option<()> {
+    pub(super) fn text_room(&mut self, value: &str) -> Option<()> {
         self.work(u64::try_from(value.len()).ok()?)?;
         self.storage(value.len())
     }
 
-    pub fn push_char(&mut self, text: &mut String, character: char) -> Option<()> {
+    pub(super) fn push_char(&mut self, text: &mut String, character: char) -> Option<()> {
         let bytes = character.len_utf8();
         self.work(bytes as u64)?;
         self.storage(bytes)?;
@@ -103,32 +103,32 @@ impl OrderValues<'_, '_> {
         Some(())
     }
 
-    pub fn node_copy_room(&mut self, _: &NodeKey) -> Option<()> {
+    pub(super) fn node_copy_room(&mut self, _: &NodeKey) -> Option<()> {
         self.work(1)?;
         self.storage(8)
     }
 
-    pub fn variant_copy(&mut self, value: &VariantId) -> Option<()> {
+    pub(super) fn variant_copy(&mut self, value: &VariantId) -> Option<()> {
         self.node_copy_room(value.owner())?;
         self.text_room(value.case())
     }
 
-    pub fn copy_type(&mut self, value: &ValueType) -> Option<ValueType> {
+    pub(super) fn copy_type(&mut self, value: &ValueType) -> Option<ValueType> {
         let result = self.admission.copy_type(value);
         self.finish(result)
     }
 
-    pub fn copied_value(&mut self, value: &Value) -> Option<Value> {
+    pub(super) fn copied_value(&mut self, value: &Value) -> Option<Value> {
         let result = self.admission.copy_value(value, identity_limits());
         self.finish(result)
     }
 
-    pub fn reference_copy(&mut self, value: &ObjectReference) -> Option<ObjectReference> {
+    pub(super) fn reference_copy(&mut self, value: &ObjectReference) -> Option<ObjectReference> {
         let result = self.admission.copy_reference(value);
         self.finish(result)
     }
 
-    pub fn clock_copy(&mut self, value: &ClockPlaceReference) -> Option<ClockPlaceReference> {
+    pub(super) fn clock_copy(&mut self, value: &ClockPlaceReference) -> Option<ClockPlaceReference> {
         self.text_room(value.text())?;
         self.node_copy_room(value.universe().root_type())?;
         Some(value.clone())
@@ -140,7 +140,7 @@ impl OrderValues<'_, '_> {
         self.storage(usize::try_from(limbs.checked_mul(4)?).ok()?)
     }
 
-    pub fn integer_copy(&mut self, value: &Integer) -> Option<Integer> {
+    pub(super) fn integer_copy(&mut self, value: &Integer) -> Option<Integer> {
         self.integer_room(value)?;
         Some(value.clone())
     }
@@ -153,23 +153,23 @@ impl OrderValues<'_, '_> {
         self.finish(result)
     }
 
-    pub fn integer_add(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
+    pub(super) fn integer_add(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
         let result = left.add_reserved(right, self.admission);
         self.integer_result(result)
     }
-    pub fn integer_sub(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
+    pub(super) fn integer_sub(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
         let result = left.sub_reserved(right, self.admission);
         self.integer_result(result)
     }
-    pub fn integer_mul(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
+    pub(super) fn integer_mul(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
         let result = left.mul_reserved(right, self.admission);
         self.integer_result(result)
     }
-    pub fn integer_pow(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
+    pub(super) fn integer_pow(&mut self, left: &Integer, right: &Integer) -> Option<Integer> {
         let result = left.pow_reserved(right, self.admission);
         self.integer_result(result)
     }
-    pub fn integer_div_mod_floor(
+    pub(super) fn integer_div_mod_floor(
         &mut self,
         value: &Integer,
         divisor: NonZeroInteger<'_>,
@@ -177,7 +177,7 @@ impl OrderValues<'_, '_> {
         let result = value.div_mod_floor_reserved(divisor, self.admission);
         self.integer_result(result)
     }
-    pub fn integer_order(&mut self, left: &Integer, right: &Integer) -> Option<std::cmp::Ordering> {
+    pub(super) fn integer_order(&mut self, left: &Integer, right: &Integer) -> Option<std::cmp::Ordering> {
         let result = left
             .compare_with_funding(right, &mut |request| {
                 self.admission.fund_comparison(request)
@@ -186,7 +186,7 @@ impl OrderValues<'_, '_> {
         self.finish(result)
     }
 
-    pub fn count_u128(&mut self, value: &Integer) -> Option<u128> {
+    pub(super) fn count_u128(&mut self, value: &Integer) -> Option<u128> {
         let result = value
             .try_to_decimal_string_with_budget(usize::MAX, self.admission)
             .map_err(|error| match error {
@@ -200,14 +200,14 @@ impl OrderValues<'_, '_> {
         self.work(u64::try_from(text.len()).ok()?)?;
         Some(text.parse().unwrap_or(u128::MAX))
     }
-    pub fn integer_u64(&mut self, value: &Integer) -> Option<Option<u64>> {
+    pub(super) fn integer_u64(&mut self, value: &Integer) -> Option<Option<u64>> {
         if value.is_negative() || value.magnitude_bits() > 64 {
             self.work(1)?;
             return Some(None);
         }
         Some(u64::try_from(self.count_u128(value)?).ok())
     }
-    pub fn index_integer(&mut self, index: u128) -> Option<Integer> {
+    pub(super) fn index_integer(&mut self, index: u128) -> Option<Integer> {
         let digits = index.checked_ilog10().map_or(1, |n| n + 1);
         self.work(u64::from(digits))?;
         self.storage(digits as usize)?;
@@ -221,7 +221,7 @@ impl OrderValues<'_, '_> {
         }
     }
 
-    pub fn integral_rational(&mut self, value: &Integer) -> Option<Rational> {
+    pub(super) fn integral_rational(&mut self, value: &Integer) -> Option<Rational> {
         match Rational::new_reserved(value, &Integer::one(), self.admission) {
             Ok(value) => Some(value),
             Err(filament_exact::RationalReserveError::Reserve(error)) => {
@@ -231,12 +231,12 @@ impl OrderValues<'_, '_> {
         }
     }
 
-    pub fn copied_unit(&mut self, unit: &UnitId) -> Option<UnitId> {
+    pub(super) fn copied_unit(&mut self, unit: &UnitId) -> Option<UnitId> {
         let result = self.admission.copy_unit(unit);
         self.finish(result)
     }
 
-    pub fn admitted_text(&mut self, text_type: &TextType, text: &str) -> Option<Value> {
+    pub(super) fn admitted_text(&mut self, text_type: &TextType, text: &str) -> Option<Value> {
         let result =
             filament_exact::TextPayload::from_str_reserved(text, self.admission).map_err(|error| {
                 match error {
