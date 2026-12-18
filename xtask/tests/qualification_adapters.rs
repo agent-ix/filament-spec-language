@@ -2395,18 +2395,46 @@ fn replay_vectors_decode_and_execute_without_a_source_file_kind() {
 }
 
 #[test]
-#[trace("FR-286-AC-44")]
-fn successor_replay_reader_refuses_before_typed_admission_or_provisioning() {
+#[trace("FR-862-AC-4", "FSpec-FR-336-AC-7")]
+fn successor_replay_request_maps_through_the_single_typed_reader() {
     let fixture = replay_fixture();
     let request_path = fixture.corpus.join("inputs/request.json");
-    let mut request: Value = serde_json::from_slice(&fs::read(&request_path).unwrap()).unwrap();
-    request["accounting_policy"] = json!("filament.value.accounting/v2");
-    request["accounting_limits"]["work_units"] = json!("100");
-    fs::write(&request_path, serde_json::to_vec(&request).unwrap()).unwrap();
-
-    let rejected = fsl_command::replay_request::read(&fs::read(&request_path).unwrap())
-        .expect_err("typed admission is unavailable before scheduler cohort");
-    assert!(rejected.message().contains("scheduler joins accounting"));
+    let decoded = fsl_command::replay_request::read(
+        &fs::read(&request_path).unwrap(),
+        fsl_replay::ReplayLimits::default().input_bytes,
+        |path, pointer| {
+            match pointer {
+                "/byte_provision/0/bytes_path" => assert_eq!(path, "inputs/bytes.native"),
+                "/byte_provision/1/bytes_path" => assert_eq!(path, "inputs/invocation.native"),
+                "/byte_provision/2/bytes_path" => assert_eq!(path, "inputs/observation.native"),
+                _ => panic!("unexpected byte provision pointer {pointer}"),
+            }
+            Ok::<_, fsl_command::replay_request::RequestDefect>(
+                fs::read(fixture.corpus.join(path)).unwrap(),
+            )
+        },
+        Vec::new(),
+    )
+    .expect("the fixed successor identity maps to the typed request");
+    let native = fixture.native_replay.as_ref().unwrap();
+    assert_eq!(decoded.observation.as_ref(), native.observation.as_ref());
+    assert_eq!(decoded.byte_provision.len(), 3);
+    assert_eq!(
+        decoded.byte_provision[1].0,
+        native.source_invocation.as_ref().unwrap().authority
+    );
+    assert_eq!(
+        decoded.byte_provision[1].1,
+        native.source_invocation.as_ref().unwrap().identity
+    );
+    assert_eq!(
+        decoded.byte_provision[2].0,
+        native.observation.as_ref().unwrap().authority
+    );
+    assert_eq!(
+        decoded.byte_provision[2].1,
+        native.observation.as_ref().unwrap().identity
+    );
 }
 
 #[test]
