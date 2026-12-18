@@ -352,6 +352,41 @@ pub(crate) fn read_item(
     )
 }
 
+/// Run FSL's original no-call precondition check when a linked provider
+/// reports support but supplies no result entry for the input-only claim.
+#[implements("FSpec-FR-331-AC-99", "FSpec-FR-485-AC-13")]
+pub(crate) fn check_linked_precondition(
+    index: RequestIndex,
+    backend: fsl_foundation::BackendId,
+    request: ContractRequest<'_>,
+    universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
+    prepared_replay: Option<
+        &fsl_replay_base::contract_check::vocabulary::ContractReplayRequest<'_>,
+    >,
+    cancel: &Cancel,
+    output: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<EngineReport, AnalyzeRefusal> {
+    if request.claim.bound()
+        || !matches!(
+            request.claim.subject(),
+            fsl_replay_base::contract_check::vocabulary::ContractSubject::Precondition { .. }
+        )
+    {
+        return Ok(contract_refused(index, backend, ContractRefusal::Admission));
+    }
+    complete_item(
+        index,
+        request,
+        None,
+        universe_selectors,
+        None,
+        backend,
+        prepared_replay,
+        cancel,
+        output,
+    )
+}
+
 /// Assemble the one replay request shared by linked provider admission and
 /// the later contract reader. The package, selected subject, claim and
 /// snapshot bindings all come from the already prepared contract request.

@@ -151,7 +151,8 @@ pub fn check_contract_record<'r, 'p>(
     "FR-289-AC-3",
     "FR-968-AC-3",
     "FSpec-FR-483-AC-3",
-    "FSpec-FR-485-AC-13"
+    "FSpec-FR-485-AC-13",
+    "FSpec-FR-331-AC-99"
 )]
 pub fn read_contract_record<'r, 'p>(
     request: &'r ContractReplayRequest<'p>,
@@ -171,11 +172,7 @@ pub fn read_contract_record<'r, 'p>(
             SubjectPackage::Package(owner) => super::select_package_contract(owner, &request.claim),
         }
         .map_err(selection_refusal)?;
-        if (selected.bound()
-            && matches!(
-                selected.subject(),
-                ContractSubject::Precondition { .. } | ContractSubject::Postcondition { .. }
-            ))
+        if (selected.bound() && matches!(selected.subject(), ContractSubject::Postcondition { .. }))
             || routes_to_implementation_contract(&selected, received)
         {
             return read_bound_record(request, selected, received, cancel, output);

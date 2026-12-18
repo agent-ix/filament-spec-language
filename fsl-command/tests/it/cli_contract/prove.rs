@@ -181,6 +181,31 @@ struct LinkedResultSequenceStage {
     accounting: Vec<Value>,
 }
 
+#[derive(Debug)]
+struct SupportedWithoutResultStage;
+
+impl fsl_analyze::analyze::LinkedResultProvider for SupportedWithoutResultStage {
+    fn settle(
+        &self,
+        request: &fsl_analyze::provider::ProviderRequest<'_>,
+        _cancel: &Cancel,
+        _output: &mut fsl_foundation::budget::OutputAdmission,
+    ) -> Result<Value, fsl_replay::ToolFailure> {
+        let rows = request
+            .items()
+            .iter()
+            .map(|item| item.index().get())
+            .collect::<Vec<_>>();
+        Ok(json!({
+            "contract_version":"filament.backend-provider/v1",
+            "capability_vocabulary":"filament.capability-kind/v1",
+            "dispositions":rows.iter().map(|index| json!({"request_index":index,"disposition":"supported"})).collect::<Vec<_>>(),
+            "artifacts":[], "results":[], "counterexamples":[],
+            "accounting":rows.iter().map(|index| json!({"request_index":index,"settled_by":"result"})).collect::<Vec<_>>()
+        }))
+    }
+}
+
 impl fsl_analyze::analyze::LinkedResultProvider for LinkedResultSequenceStage {
     fn settle(
         &self,
@@ -1307,10 +1332,7 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
             .remove("failure_detail");
         let stage = LinkedResultSequenceStage {
             results: vec![vacuous["results"][0].clone(), stopped["results"][0].clone()],
-            accounting: vec![
-                vacuous_accounting,
-                stopped["accounting"][0].clone(),
-            ],
+            accounting: vec![vacuous_accounting, stopped["accounting"][0].clone()],
         };
         let sequence = command::prove_with_providers_and_limits(
             &sequence_path,
@@ -1329,8 +1351,7 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
             panic!("BP-98 settles both operation-contract members in request order");
         };
         assert_eq!(
-            first["record"]["cause"]["kind"],
-            "kani-vacuous-proof",
+            first["record"]["cause"]["kind"], "kani-vacuous-proof",
             "BP-98 first item: {first}"
         );
         assert_eq!(second["record"]["cause"]["kind"], "evaluation-stopped");
@@ -1454,6 +1475,50 @@ fn prove_linked_kani_complete_entries_survive_source_and_package() {
             }
         }
     }
+}
+
+#[test]
+#[trace("FSpec-FR-331-AC-99", "FSpec-FR-485-AC-13")]
+fn linked_unbound_precondition_checks_without_a_provider_result() {
+    let (case, _) = prepare_source_case();
+    case.write(
+        "workflow.fsl",
+        format!(
+            "{SOURCE}pre EntrySafe using values on Queue::Counter::inc {{ self.value >= 0 }}\n"
+        )
+        .as_bytes(),
+    );
+    let mut request = prove_request(false);
+    request["request"]["items"] = json!([{
+        "claim":"EntrySafe", "kind":"operation-contract", "backend":"kani",
+        "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani", "unwind":"16"}
+    }]);
+    case.write(
+        "proof-crate/Cargo.toml",
+        b"[package]\nname=\"proof-crate\"\n",
+    );
+    case.write("proof-crate/src/lib.rs", b"pub fn proof_target() {}\n");
+    case.write("bin/cargo-kani", b"tool\n");
+    let path = case.json("prove-no-result-precondition.json", &request);
+    let result = command::prove_with_providers_and_limits(
+        &path,
+        RunLimits::default(),
+        &CommandLimits::prove(),
+        &crate::negotiation::Fr290,
+        vec![linked_kani_backend_with(Box::new(
+            SupportedWithoutResultStage,
+        ))],
+        &ProviderOptions {
+            engine_set: fsl_analyze::provider::EngineSet::Empty,
+            ..ProviderOptions::default()
+        },
+        &Cancel::new(),
+    )
+    .expect("FSL checks an unbound precondition without a provider result row");
+    let item = &result.outcome.items()[0];
+    assert_eq!(item["result"], "proved", "{item}");
+    assert_eq!(item["accounting"]["settled_by"], "result");
+    assert!(item["accounting"].get("tool").is_none(), "{item}");
 }
 
 #[test]

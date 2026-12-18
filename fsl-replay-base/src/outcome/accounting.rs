@@ -8,9 +8,253 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use fsl_foundation::RequestIndex;
 use filament_contract_model::CheckedNodeId;
+use fsl_foundation::RequestIndex;
 use serde::{Deserialize, Serialize};
+
+/// The trust claim attached to a completed or attempted native replay.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LinkedTrustAssumption {
+    /// The observation assumes the admitted user code runs as written.
+    UserCodeRunsAsWritten,
+}
+
+/// The strict FR-331 detail retained when a linked result's public cause
+/// cannot carry the original runner or replay failure.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case", deny_unknown_fields)]
+pub enum LinkedFailureDetail {
+    /// The linked proof did not produce an attributable verdict.
+    NoVerdict {
+        /// The runner phase.
+        phase: String,
+        /// The selected member anchor.
+        member: CheckedNodeId,
+    },
+    /// The runner omitted required cover evidence.
+    MissingCoverSummary {
+        /// The runner phase.
+        phase: String,
+        /// The selected member anchor.
+        member: CheckedNodeId,
+    },
+    /// The runner could not decode a playback block.
+    MissingPlayback {
+        /// The runner phase.
+        phase: String,
+        /// The selected member anchor.
+        member: CheckedNodeId,
+    },
+    /// The runner supplied malformed playback evidence.
+    InvalidPlayback {
+        /// The runner phase.
+        phase: String,
+        /// The selected member anchor.
+        member: CheckedNodeId,
+    },
+    /// No candidate was admitted for the selected member.
+    Vacuous {
+        /// The runner phase.
+        phase: String,
+        /// The selected member anchor.
+        member: CheckedNodeId,
+    },
+    /// The configured verifier could not be invoked at this probe.
+    Stopped {
+        /// The probe phase.
+        phase: String,
+    },
+    /// The configured verifier was unavailable at this probe.
+    Unavailable {
+        /// The probe phase.
+        phase: String,
+    },
+    /// A required process boundary could not be established.
+    BoundaryUnavailable {
+        /// The launch phase.
+        phase: String,
+        /// The unavailable process boundary.
+        boundary: String,
+    },
+    /// The native function did not return.
+    DidNotReturn {
+        /// The native-call phase.
+        phase: String,
+        /// Process exit code, when available.
+        exit_code: Option<i32>,
+        /// Signal, when available.
+        signal: Option<i32>,
+    },
+    /// The native function aborted.
+    Aborted {
+        /// The native-call phase.
+        phase: String,
+        /// Signal that terminated the process.
+        signal: Option<i32>,
+    },
+    /// User source could not be captured for native replay.
+    SourceCaptureRefused {
+        /// The capture phase.
+        phase: String,
+    },
+    /// The process exited without writing its authenticated result.
+    ExitedWithoutRecord {
+        /// The native-call phase.
+        phase: String,
+        /// Process exit code.
+        exit_code: i32,
+    },
+    /// The result record was malformed, stale, or the process panicked.
+    InvalidRecord {
+        /// The native-call phase.
+        phase: String,
+    },
+    /// The result record was stale.
+    StaleRecord {
+        /// The native-call phase.
+        phase: String,
+    },
+    /// Native code panicked.
+    Panicked {
+        /// The native-call phase.
+        phase: String,
+    },
+    /// The linked execution timed out.
+    TimedOut {
+        /// The run phase.
+        phase: String,
+    },
+    /// The linked execution exceeded its memory ceiling.
+    MemoryLimitExceeded {
+        /// The run phase.
+        phase: String,
+    },
+    /// The linked execution exceeded output admission.
+    OutputOverLimit {
+        /// The run phase.
+        phase: String,
+    },
+    /// The linked execution was cancelled.
+    Cancelled {
+        /// The run phase.
+        phase: String,
+    },
+    /// FSL replay disagreed with the authenticated execution.
+    ReplayParity {
+        /// The confirmation phase.
+        phase: String,
+        /// The checked replay locus.
+        r#where: crate::proof_result::LinkedEvaluationWhere,
+    },
+    /// FSL could not admit the authenticated execution for replay.
+    ReplayRefused {
+        /// The confirmation phase.
+        phase: String,
+        /// The checked replay locus.
+        r#where: crate::proof_result::LinkedEvaluationWhere,
+    },
+}
+
+impl LinkedFailureDetail {
+    #[implements("FSpec-FR-331-AC-99")]
+    fn valid(&self) -> bool {
+        use LinkedFailureDetail as D;
+        match self {
+            D::NoVerdict { phase, .. }
+            | D::MissingCoverSummary { phase, .. }
+            | D::MissingPlayback { phase, .. }
+            | D::InvalidPlayback { phase, .. }
+            | D::Vacuous { phase, .. } => matches!(
+                phase.as_str(),
+                "launcher" | "compile" | "backend" | "solver" | "unknown" | "playback"
+            ),
+            D::Stopped { phase } | D::Unavailable { phase } => {
+                matches!(phase.as_str(), "selection_probe" | "final_probe")
+            }
+            D::BoundaryUnavailable { phase, boundary } => {
+                matches!(
+                    phase.as_str(),
+                    "prepare" | "selection_probe" | "final_probe"
+                ) && matches!(boundary.as_str(), "memory_enforcement" | "confinement")
+            }
+            D::DidNotReturn { phase, .. } => phase == "run",
+            D::Aborted { phase, .. } => phase == "run",
+            D::SourceCaptureRefused { phase } => phase == "replay_prepare",
+            D::ExitedWithoutRecord { phase, .. }
+            | D::InvalidRecord { phase }
+            | D::StaleRecord { phase }
+            | D::Panicked { phase } => phase == "run",
+            D::TimedOut { phase }
+            | D::MemoryLimitExceeded { phase }
+            | D::OutputOverLimit { phase }
+            | D::Cancelled { phase } => matches!(phase.as_str(), "prepare" | "build" | "run"),
+            D::ReplayParity { phase, .. } | D::ReplayRefused { phase, .. } => phase == "confirm",
+        }
+    }
+
+    /// Whether this failure happened before the verifier actually executed.
+    #[implements("FSpec-FR-331-AC-99")]
+    pub fn is_prelaunch(&self) -> bool {
+        match self {
+            Self::Stopped { .. } | Self::Unavailable { .. } => true,
+            Self::BoundaryUnavailable { phase, .. } => {
+                matches!(
+                    phase.as_str(),
+                    "prepare" | "selection_probe" | "final_probe"
+                )
+            }
+            Self::TimedOut { phase }
+            | Self::MemoryLimitExceeded { phase }
+            | Self::OutputOverLimit { phase }
+            | Self::Cancelled { phase } => {
+                matches!(phase.as_str(), "prepare" | "build")
+            }
+            _ => false,
+        }
+    }
+
+    #[implements("FSpec-FR-331-AC-99")]
+    fn forbids_trust(&self) -> bool {
+        match self {
+            Self::BoundaryUnavailable { phase, .. } => {
+                matches!(
+                    phase.as_str(),
+                    "prepare" | "build" | "replay_prepare" | "selection_probe" | "final_probe"
+                )
+            }
+            Self::TimedOut { phase }
+            | Self::MemoryLimitExceeded { phase }
+            | Self::OutputOverLimit { phase }
+            | Self::Cancelled { phase } => {
+                matches!(phase.as_str(), "prepare" | "build")
+            }
+            Self::SourceCaptureRefused { .. } => true,
+            Self::Stopped { .. } | Self::Unavailable { .. } => true,
+            _ => false,
+        }
+    }
+
+    /// Whether the runner says native invocation was attempted, even if no
+    /// authenticated return record was produced.
+    #[implements("FSpec-FR-331-AC-99")]
+    pub fn records_native_attempt(&self) -> bool {
+        match self {
+            Self::DidNotReturn { .. }
+            | Self::Aborted { .. }
+            | Self::ExitedWithoutRecord { .. }
+            | Self::InvalidRecord { .. }
+            | Self::StaleRecord { .. }
+            | Self::Panicked { .. } => true,
+            Self::TimedOut { phase }
+            | Self::MemoryLimitExceeded { phase }
+            | Self::OutputOverLimit { phase }
+            | Self::Cancelled { phase } => phase == "run",
+            Self::ReplayParity { .. } | Self::ReplayRefused { .. } => true,
+            _ => false,
+        }
+    }
+}
 
 use crate::proof_result::settling::retained_warning_count;
 use crate::shared_wire::MAX_SAFE_COUNT as MAX_COUNT;
@@ -270,6 +514,18 @@ pub struct AccountingRecord<W> {
         deserialize_with = "present"
     )]
     tool: Option<BackendTool>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    trust_assumption: Option<LinkedTrustAssumption>,
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present"
+    )]
+    failure_detail: Option<LinkedFailureDetail>,
 }
 
 /// The single diagnostic extension member, holding its actual projected stream.
@@ -450,6 +706,9 @@ pub enum AccountingError {
     /// Fingerprint metadata is outside its closed vocabulary.
     #[error("accounting carries invalid fingerprint parameters")]
     Fingerprint,
+    /// A linked failure detail has an invalid phase for its variant.
+    #[error("linked accounting carries an invalid failure detail")]
+    LinkedDetail,
 }
 
 impl<W> AccountingRecord<W> {
@@ -478,6 +737,8 @@ impl<W> AccountingRecord<W> {
             constraint: None,
             warnings: None,
             tool: None,
+            trust_assumption: None,
+            failure_detail: None,
         })
     }
 
@@ -498,6 +759,16 @@ impl<W> AccountingRecord<W> {
     /// The actual tool retained from the producing owner, when supplied.
     pub fn tool(&self) -> Option<&BackendTool> {
         self.tool.as_ref()
+    }
+
+    /// The linked native-code trust assumption, when an execution was attempted.
+    pub fn trust_assumption(&self) -> Option<LinkedTrustAssumption> {
+        self.trust_assumption
+    }
+
+    /// The original linked runner or replay failure detail.
+    pub fn failure_detail(&self) -> Option<&LinkedFailureDetail> {
+        self.failure_detail.as_ref()
     }
 
     /// The actual fingerprint measurement, including zero inputs after setup.
@@ -777,7 +1048,7 @@ impl<W> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns the violated scalar, collection or settlement condition.
-    #[implements("FR-621-AC-38")]
+    #[implements("FR-621-AC-38", "FSpec-FR-331-AC-99")]
     pub fn validate(&self) -> Result<(), AccountingError> {
         if self.settled_by == AccountingSettlement::Disposition
             && (self.method.is_some()
@@ -790,7 +1061,9 @@ impl<W> AccountingRecord<W> {
                 || self.reached.is_some()
                 || self.constraint.is_some()
                 || self.warnings.is_some()
-                || self.tool.is_some())
+                || self.tool.is_some()
+                || self.trust_assumption.is_some()
+                || self.failure_detail.is_some())
         {
             return Err(AccountingError::DispositionExtras);
         }
@@ -824,6 +1097,18 @@ impl<W> AccountingRecord<W> {
                     .all(|digit| digit.is_ascii_digit() || (b'a'..=b'f').contains(&digit))
         }) {
             return Err(AccountingError::Fingerprint);
+        }
+        if self
+            .failure_detail
+            .as_ref()
+            .is_some_and(|detail| !detail.valid())
+            || self.trust_assumption.is_some()
+                && self
+                    .failure_detail
+                    .as_ref()
+                    .is_some_and(LinkedFailureDetail::forbids_trust)
+        {
+            return Err(AccountingError::LinkedDetail);
         }
         Ok(())
     }
@@ -902,7 +1187,6 @@ impl ItemAccounting {
         Self::admit_warning_views(record, owner)?;
         Self::from_admitted_terminal(record)
     }
-
 }
 
 /// Internal operations on [`ItemAccounting`] used by higher replay layers.
@@ -963,6 +1247,7 @@ impl<W: serde::de::DeserializeOwned> AccountingRecord<W> {
     ///
     /// # Errors
     /// Returns the strict member-decoding or applicability violation.
+    #[implements("FSpec-FR-331-AC-99")]
     pub fn read_provider(value: serde_json::Value) -> Result<Self, AccountingReadError> {
         let record: Self = serde_json::from_value(value)?;
         record.validate()?;
@@ -1258,5 +1543,49 @@ mod tests {
             core.add_fingerprint_key_inputs(128, &[9; 32], 1),
             Err(AccountingError::Fingerprint)
         );
+    }
+
+    #[trace("FSpec-FR-331-AC-99")]
+    #[test]
+    fn linked_accounting_retains_closed_failure_and_trust_fields() {
+        let value = json!({
+            "request_index":0,
+            "settled_by":"result",
+            "trust_assumption":"user_code_runs_as_written"
+        });
+        let record = Record::read_provider(value.clone()).expect("typed A1 accounting");
+        assert_eq!(
+            record.trust_assumption(),
+            Some(LinkedTrustAssumption::UserCodeRunsAsWritten)
+        );
+        assert_eq!(serde_json::to_value(record).expect("serialize"), value);
+        assert!(Record::read_provider(json!({
+            "request_index":0,"settled_by":"result",
+            "failure_detail":{"type":"source_capture_refused","phase":"replay_prepare"}
+        }))
+        .is_ok());
+
+        for invalid in [
+            json!({"type":"stopped","phase":"run"}),
+            json!({"type":"boundary_unavailable","phase":"prepare","boundary":"other"}),
+            json!({"type":"replay_refused","phase":"run","where":{}}),
+            json!({"type":"source_capture_refused","phase":"replay_prepare","extra":true}),
+        ] {
+            assert!(Record::read_provider(json!({
+                "request_index":0,"settled_by":"result","failure_detail":invalid
+            }))
+            .is_err());
+        }
+        assert!(Record::read_provider(json!({
+            "request_index":0,"settled_by":"disposition",
+            "trust_assumption":"user_code_runs_as_written"
+        }))
+        .is_err());
+        assert!(Record::read_provider(json!({
+            "request_index":0,"settled_by":"result",
+            "trust_assumption":"user_code_runs_as_written",
+            "failure_detail":{"type":"source_capture_refused","phase":"replay_prepare"}
+        }))
+        .is_err());
     }
 }
