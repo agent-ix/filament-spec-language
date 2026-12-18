@@ -1657,6 +1657,249 @@ impl std::ops::Deref for AdmittedModel {
     }
 }
 
+/// A whole-run evaluator binding for the checked operations reachable from a
+/// model run. Package structure and metadata continue to come from
+/// [`ModelEvaluator`]; this binding owns only the selected scalar backend,
+/// its prepared entries, and the accounting identity checked at invocation.
+pub struct ModelEvaluatorBinding<'a> {
+    package: &'a CheckedPackage,
+    backend: filament_eval::ExecutionBackendChoice,
+    accounting_policy: crate::execution::AccountingPolicyIdentity,
+    prepared: Box<dyn crate::execution::PreparedEntries + 'a>,
+    cancel: filament_exact::Cancel,
+}
+
+/// A capability refusal found before a model run starts.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum ModelEvaluatorBindingRefusal {
+    /// Bare package inputs are outside FR-294's checked execution seam.
+    BarePackageInput,
+    /// The requested backend was not supplied by the route.
+    BackendNotSupplied(filament_eval::UnsupportedEntry),
+    /// The backend does not implement the requested accounting identity.
+    UnsupportedPolicy(crate::execution::PolicyPreparationRefusal),
+    /// A reachable checked entry is not implemented by this backend.
+    UnsupportedEntry(
+        crate::execution::EntrySelection,
+        filament_eval::UnsupportedEntry,
+    ),
+    /// A non-interpreter backend requires a keyed checked expression root.
+    ExpressionRootUnavailable(crate::execution::EntrySelection),
+}
+
+/// A capability refusal or terminal preparation stop for one checked model.
+#[derive(Debug)]
+pub enum ModelEvaluatorBindingFailure {
+    /// Eligible for the caller-selected alternate during whole-run preflight.
+    Refused(ModelEvaluatorBindingRefusal),
+    /// A prepare limit, cancellation, or invariant fault; never fallback.
+    Preparation(crate::execution::PrepareFailure),
+    /// Model admission is terminal and cannot select an alternate evaluator.
+    Admission(AdmissionFailure),
+}
+
+impl<'a> ModelEvaluatorBinding<'a> {
+    /// Prepare a source form for a model run. Bare package inputs receive a
+    /// typed eligible refusal before any preparation begins.
+    #[implements("FR-1054-AC-1", "FR-1054-AC-3")]
+    pub fn prepare_source(
+        source: ModelEvaluationSource<'a>,
+        backend: filament_eval::ExecutionBackendChoice,
+        accounting_policy: crate::execution::AccountingPolicyIdentity,
+        entries: &[crate::execution::EntrySelection],
+        backends: &crate::execution::SuppliedBackends<'_>,
+        limits: &crate::execution::PrepareLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ModelEvaluatorBindingFailure> {
+        match source {
+            ModelEvaluationSource::Checked(package) => Self::prepare(
+                package,
+                backend,
+                accounting_policy,
+                entries,
+                backends,
+                limits,
+                cancel,
+            ),
+            ModelEvaluationSource::Bare(_) => Err(ModelEvaluatorBindingFailure::Refused(
+                ModelEvaluatorBindingRefusal::BarePackageInput,
+            )),
+        }
+    }
+
+    /// Prepare the complete reachable model entry set on the requested
+    /// backend and bind it to the requested accounting identity.
+    ///
+    /// Call this for every checked package in a route's whole-run preflight;
+    /// retain none of the returned bindings unless every package is ready.
+    #[implements("FR-1054-AC-1", "FR-1054-AC-3")]
+    pub fn prepare(
+        package: &'a CheckedPackage,
+        backend: filament_eval::ExecutionBackendChoice,
+        accounting_policy: crate::execution::AccountingPolicyIdentity,
+        entries: &[crate::execution::EntrySelection],
+        backends: &crate::execution::SuppliedBackends<'_>,
+        limits: &crate::execution::PrepareLimits,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<Self, ModelEvaluatorBindingFailure> {
+        use crate::execution::{ExecutionBackend, Interpreter};
+
+        if backend != filament_eval::ExecutionBackendChoice::Interpreter
+            && entries.iter().any(|entry| {
+                matches!(
+                    entry,
+                    crate::execution::EntrySelection::Expression { root: None }
+                )
+            })
+        {
+            return Err(ModelEvaluatorBindingFailure::Refused(
+                ModelEvaluatorBindingRefusal::ExpressionRootUnavailable(
+                    entries
+                        .iter()
+                        .find(|entry| {
+                            matches!(
+                                entry,
+                                crate::execution::EntrySelection::Expression { root: None }
+                            )
+                        })
+                        .expect("matching entry exists")
+                        .clone(),
+                ),
+            ));
+        }
+
+        let prepared: Box<dyn crate::execution::PreparedEntries + 'a> = if backend
+            == filament_eval::ExecutionBackendChoice::Interpreter
+        {
+            Interpreter
+                .prepare_with_policy(accounting_policy, package, entries, limits, cancel)
+                .map(Box::new)
+                .map_err(map_binding_preparation_failure)?
+        } else {
+            let implementation = backends
+                .member(backend)
+                .map_err(|unsupported| {
+                    ModelEvaluatorBindingFailure::Refused(
+                        ModelEvaluatorBindingRefusal::BackendNotSupplied(unsupported),
+                    )
+                })?
+                .expect("non-interpreter choice has a supplied backend");
+            implementation
+                .prepare_entries_with_policy(accounting_policy, package, entries, limits, cancel)
+                .map_err(map_binding_preparation_failure)?
+        };
+
+        if let Some((entry, unsupported)) = prepared
+            .unsupported()
+            .iter()
+            .find(|(entry, _)| entries.contains(entry))
+        {
+            return Err(ModelEvaluatorBindingFailure::Refused(
+                ModelEvaluatorBindingRefusal::UnsupportedEntry(entry.clone(), unsupported.clone()),
+            ));
+        }
+
+        Ok(Self {
+            package,
+            backend,
+            accounting_policy,
+            prepared,
+            cancel: cancel.clone(),
+        })
+    }
+
+    /// The checked source package whose entries were prepared.
+    #[must_use]
+    pub fn package(&self) -> &'a CheckedPackage {
+        self.package
+    }
+
+    /// The selected scalar evaluator.
+    #[must_use]
+    pub const fn backend(&self) -> filament_eval::ExecutionBackendChoice {
+        self.backend
+    }
+
+    /// The identity bound across preparation and every invocation.
+    #[must_use]
+    pub const fn accounting_policy(&self) -> crate::execution::AccountingPolicyIdentity {
+        self.accounting_policy
+    }
+
+    /// Invoke a prepared state clause under the bound accounting identity.
+    #[implements("FR-1054-AC-1")]
+    pub fn evaluate_clause(
+        &self,
+        clause: &fsl_foundation::QualifiedName,
+        observations: &fsl_semantics::model::observation::AdmittedObservations,
+        meter: &mut filament_exact::Meter,
+    ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
+        self.prepared.evaluate_with_policy(
+            self.accounting_policy,
+            clause,
+            observations,
+            meter,
+            &self.cancel,
+        )
+    }
+
+    /// Invoke a prepared function through the selected backend.
+    #[implements("FR-1054-AC-1")]
+    pub fn call(
+        &self,
+        request: crate::execution::PreparedCall<'_>,
+    ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
+        self.prepared
+            .call_with_policy(self.accounting_policy, request)
+    }
+
+    /// Evaluate a prepared checked expression through the selected backend.
+    #[implements("FR-1054-AC-1")]
+    #[allow(clippy::too_many_arguments)]
+    pub fn evaluate_expression(
+        &self,
+        expression: &filament_checked::model::expression::ExpressionRecord,
+        arguments: &[filament_exact::Value],
+        environment: &fsl_semantics::model::object_environment::ObjectEnvironment,
+        limits: &crate::execution::CallLimits,
+        meter: &mut filament_exact::Meter,
+        cancel: &filament_exact::Cancel,
+    ) -> Result<filament_eval::Evaluation, filament_eval::CallFailure> {
+        self.prepared.evaluate_expression_with_policy(
+            self.accounting_policy,
+            expression,
+            arguments,
+            environment,
+            limits,
+            meter,
+            cancel,
+        )
+    }
+}
+
+/// The source representation from which an EN-1 model evaluator would read.
+pub enum ModelEvaluationSource<'a> {
+    /// A source checked by S4 and admitted by the FR-294 backend seam.
+    Checked(&'a CheckedPackage),
+    /// A package-read source with no CheckedPackage execution authority.
+    Bare(&'a fsl_package_read::BarePackage<'a>),
+}
+
+fn map_binding_preparation_failure(
+    failure: crate::execution::PolicyPreparationFailure,
+) -> ModelEvaluatorBindingFailure {
+    match failure {
+        crate::execution::PolicyPreparationFailure::Refused(refusal) => {
+            ModelEvaluatorBindingFailure::Refused(ModelEvaluatorBindingRefusal::UnsupportedPolicy(
+                refusal,
+            ))
+        }
+        crate::execution::PolicyPreparationFailure::Preparation(stop) => {
+            ModelEvaluatorBindingFailure::Preparation(stop)
+        }
+    }
+}
+
 /// FR-120 transition system for exploring one checked package's state family.
 pub struct ModelSystem<'a> {
     identity: IdentityLimits,
@@ -1792,6 +2035,98 @@ pub struct ModelSystem<'a> {
     /// Whether FR-120's bound check admits the system ([`Self::bounded`]),
     /// found once.
     bounded: std::sync::OnceLock<bool>,
+}
+
+/// A worker-local model system whose checked scalar calls use one prepared
+/// whole-run evaluator binding. The underlying [`ModelSystem`] remains
+/// thread-safe for the legacy interpreter routes.
+pub struct BoundModelSystem<'a> {
+    system: ModelSystem<'a>,
+    binding: std::rc::Rc<ModelEvaluatorBinding<'a>>,
+}
+
+impl<'a> BoundModelSystem<'a> {
+    /// Admit a model and bind the prepared evaluator to its exact source.
+    #[implements("FR-1054-AC-1")]
+    pub fn new_with_evaluator_binding(
+        request: ModelSimulationRequest<'a>,
+        binding: ModelEvaluatorBinding<'a>,
+    ) -> Result<Self, ModelEvaluatorBindingFailure> {
+        Self::from_system(
+            ModelSystem::new(request).map_err(ModelEvaluatorBindingFailure::Admission)?,
+            std::rc::Rc::new(binding),
+        )
+    }
+
+    /// Construct a bound system while narrowing its input to read identities.
+    #[implements("FR-1054-AC-1")]
+    pub fn new_over_read_identities_with_evaluator_binding(
+        request: ModelSimulationRequest<'a>,
+        binding: ModelEvaluatorBinding<'a>,
+    ) -> Result<Self, ModelEvaluatorBindingFailure> {
+        Self::from_system(
+            ModelSystem::new_over_read_identities(request)
+                .map_err(ModelEvaluatorBindingFailure::Admission)?,
+            std::rc::Rc::new(binding),
+        )
+    }
+
+    /// Construct the selected model identity with the worker-local binding.
+    #[implements("FR-1054-AC-1")]
+    pub fn for_model_identity_with_evaluator_binding(
+        request: ModelSimulationRequest<'a>,
+        identity: &str,
+        binding: ModelEvaluatorBinding<'a>,
+    ) -> Result<Self, ModelEvaluatorBindingFailure> {
+        Self::from_system(
+            ModelSystem::for_model_identity(request, identity)
+                .map_err(ModelEvaluatorBindingFailure::Admission)?,
+            std::rc::Rc::new(binding),
+        )
+    }
+
+    fn from_system(
+        system: ModelSystem<'a>,
+        binding: std::rc::Rc<ModelEvaluatorBinding<'a>>,
+    ) -> Result<Self, ModelEvaluatorBindingFailure> {
+        let package = system.input.source_package().ok_or_else(|| {
+            ModelEvaluatorBindingFailure::Refused(ModelEvaluatorBindingRefusal::BarePackageInput)
+        })?;
+        if !std::ptr::eq(package, binding.package()) {
+            return Err(ModelEvaluatorBindingFailure::Preparation(
+                crate::execution::PrepareFailure::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "execution",
+                        "model-evaluator-binding-source-matches-model-system",
+                    ),
+                ),
+            ));
+        }
+        Ok(Self { system, binding })
+    }
+
+    /// The underlying model metadata and identity surface.
+    #[must_use]
+    pub fn model_system(&self) -> &ModelSystem<'a> {
+        &self.system
+    }
+
+    /// Consume the worker-local binding and return the unchanged model system.
+    /// Call this on the owner worker after all bound evaluation is complete.
+    #[must_use]
+    pub fn into_unbound(self) -> ModelSystem<'a> {
+        let Self { system, binding } = self;
+        drop(binding);
+        system
+    }
+}
+
+impl<'a> std::ops::Deref for BoundModelSystem<'a> {
+    type Target = ModelSystem<'a>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.system
+    }
 }
 
 /// An expression meter, shared across a source-plan request when enabled.
@@ -6754,6 +7089,109 @@ impl TransitionSystem for ModelSystem<'_> {
                 limit: None,
             }),
         )
+    }
+}
+
+impl TransitionSystem for BoundModelSystem<'_> {
+    type State = ModelSimState;
+    type TransitionId = ModelTransition;
+    type Key = ModelKey;
+    type Finding = ModelFinding;
+    type InitialError = ExpansionStop;
+
+    fn initial_iter(&self) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+        self.system.initial_iter()
+    }
+
+    fn key(&self, state: &Self::State) -> Self::Key {
+        self.system.key(state)
+    }
+
+    fn packed_state(&self, state: &Self::State) -> Option<crate::simulation::PackedPayload> {
+        self.system.packed_state(state)
+    }
+
+    fn restore_packed_state(
+        &self,
+        payload: &crate::simulation::PackedPayload,
+    ) -> Option<Result<Self::State, ExpansionStop>> {
+        self.system.restore_packed_state(payload)
+    }
+
+    fn encoded_state_key(
+        &self,
+        state: &Self::State,
+        identity: IdentityLimits,
+    ) -> Result<crate::simulation::StateKey, fsl_foundation::diagnostic::EncodingRefusal> {
+        self.system.encoded_state_key(state, identity)
+    }
+
+    fn encoded_transition_key(
+        &self,
+        transition: &Self::TransitionId,
+        identity: IdentityLimits,
+    ) -> Result<Vec<u8>, fsl_foundation::diagnostic::EncodingRefusal> {
+        self.system.encoded_transition_key(transition, identity)
+    }
+
+    fn successors(
+        &self,
+        state: &Self::State,
+    ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+        walk::expand_state_with_binding(&self.system, state, None, Some(&self.binding))
+    }
+
+    fn offered_reductions(&self) -> OfferedReductions {
+        self.system.offered_reductions()
+    }
+
+    fn canonical(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+    ) -> Option<Result<(Self::State, Permutation), ExpansionStop>> {
+        <ModelSystem<'_> as TransitionSystem>::canonical(&self.system, state, group)
+    }
+
+    fn canonical_with_identity(
+        &self,
+        state: &Self::State,
+        group: &SymmetryGroup,
+        identity: IdentityLimits,
+    ) -> Option<Result<(Self::State, Permutation), ModelKeyExpansionError>> {
+        self.system.canonical_with_identity(state, group, identity)
+    }
+
+    fn holds_constraint(
+        &self,
+        state: &Self::State,
+        constraint: &str,
+    ) -> Option<Result<ConstraintValue, ExpansionStop>> {
+        self.system.holds_constraint(state, constraint)
+    }
+
+    fn footprint(
+        &self,
+        transition: &Self::TransitionId,
+    ) -> Option<Result<Footprint, ExpansionStop>> {
+        <ModelSystem<'_> as TransitionSystem>::footprint(&self.system, transition)
+    }
+
+    fn state_findings(
+        &self,
+        state: &Self::State,
+    ) -> Option<Result<Vec<Self::Finding>, ExpansionStop>> {
+        (!self.system.clauses.invariants.is_empty() || !self.system.member_bounds.is_empty()).then(
+            || {
+                let mut walk = walk::walk_of(&self.system, state, None)?;
+                walk.evaluator_binding = Some(&self.binding);
+                contracts::invariants_alone(&walk)
+            },
+        )
+    }
+
+    fn stopped_findings(&self, state: &Self::State, stop: ExpansionStop) -> Vec<Self::Finding> {
+        contracts::stopped_invariants(&self.system, state, stop.cause).unwrap_or_default()
     }
 }
 

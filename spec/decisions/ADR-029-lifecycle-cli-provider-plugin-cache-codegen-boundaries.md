@@ -856,9 +856,14 @@ as for ADR-011 FB-03 and FB-04.
 
 **EB-3 The interpreter is the reference.** S6a defines what a checked
 package means. Engines may search or sample through any selected backend
-(FR-1054), preparing once per run or once per worker. Core certificate
-checkers and counterexample replay evaluate only through S6a (FR-1055,
-ADR-011 FB-07). Backend selection changes no certification: an accepted
+(FR-1054), preparing all reachable entries and required workers before work
+begins. A caller may name one alternate for an engine run; it is eligible
+only after a typed preflight refusal for an unavailable backend, unsupported
+entry or eligible host-resource condition. Semantic admission refusals,
+prepare Limit, Cancelled and Fault stop the run. The run reports requested
+primary, any primary refusal and actual selection as non-semantic provenance.
+Core certificate checkers and counterexample replay evaluate only through
+S6a (FR-1055, ADR-011 FB-07). Backend selection changes no certification: an accepted
 core certificate retains Certified, and a first-party proof without a
 checker retains Uncertified under ADR-018 PC-1. Statistical EN-4 means
 ADR-024 ST-1: it interpreter-rechecks FR-1055's seeded sample subset and a
@@ -960,12 +965,16 @@ fuzz evidence without changing FR-567's Driver-host qualification ownership.
 
 ### 8. Selecting a backend
 
-**EB-8** The caller picks the execution backend in the request. The CLI flag
-is `--engine interpreter|aot|jit`, with `interpreter` as the default. The
-three names are the seam's closed set. A name outside the set refuses as an
-unknown argument (exit 20). A name in the set whose backend this binary does
-not link refuses before any stage as unsupported (exit 21). The binary never
-substitutes another backend.
+**EB-8** Direct execution requests name one backend. The CLI flag is
+`--engine interpreter|aot|jit`, with `interpreter` as the default. The three
+names are the seam's closed set. A name outside the set refuses as an unknown
+argument (exit 20). A name in the set whose backend this binary does not link
+refuses before any stage as unsupported (exit 21). Direct execution never
+substitutes another backend. EN-1 and EN-4 engine requests may additionally
+name one alternate explicitly; only the eligible preflight refusals in EB-3
+permit that alternate. The engine records the request, attempted primary
+refusal and actual plan outside semantic result identity. FR-294-AC-8 and
+FR-296 remain strict for direct backend calls.
 
 ### 9. Inspection and rendering
 
@@ -1099,9 +1108,11 @@ except the ADR-011 amendment, which is applied in place.
   part worth qualifying.
 - **Compile-time plugins only.** Rejected. A third party would have to
   rebuild the host to add a provider.
-- **Let the JIT or AOT backend fall back to the interpreter silently.**
+- **Let direct JIT or AOT calls fall back to the interpreter silently.**
   Rejected. FSpec FR-301 forbids fallback targets, and a silent switch hides
-  which engine ran. The caller chooses.
+  which engine ran. The caller chooses. EN-1/EN-4's one explicitly named
+  alternate is a separate preflight request with retained provenance and
+  cannot change the direct-call rule.
 - **Replay through the JIT for speed.** Rejected. Replay defines agreement
   with the reference semantics, so it runs on S6a (ADR-011 FB-07).
 

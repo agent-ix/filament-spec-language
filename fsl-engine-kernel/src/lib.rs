@@ -8,6 +8,7 @@ pub mod claim_family;
 pub mod contract_selection;
 pub mod engine_kernel;
 pub mod exact_probabilistic;
+pub mod execution_plan;
 pub mod extent_failure;
 pub mod instance_records;
 pub mod model_check;

@@ -189,6 +189,18 @@ impl From<AtomStop> for LetterStop {
 /// ([`crate::simulation::model::ModelSystem::instances`]), never supplied
 /// here.
 pub trait ModelLetters {
+    /// The exact checked expression roots evaluated by the selected atoms,
+    /// including request-selected guard and event atoms. Implementations that
+    /// do not carry checked expression roots return an empty list.
+    #[implements("FR-1054-AC-1")]
+    fn execution_entries(
+        &self,
+        _atoms: &[filament_checked::model::temporal::FormulaNodeId],
+        _include_activation_guard: bool,
+    ) -> Vec<crate::execution::EntrySelection> {
+        Vec::new()
+    }
+
     /// Admit the live state before reading a generated or replayed letter.
     fn begin_position(&self, _state: &ModelSimState) -> Result<(), AtomStop> {
         Ok(())
@@ -202,7 +214,10 @@ pub trait ModelLetters {
     ) -> Result<(), LetterStop> {
         self.begin_position(state).map_err(|stop| match stop {
             AtomStop::Refused(outcome) => match *outcome {
-                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused { at: position, refusal },
+                ClauseOutcome::KernelRefused(refusal) => LetterStop::PopulationRefused {
+                    at: position,
+                    refusal,
+                },
                 outcome => AtomStop::Refused(Box::new(outcome)).into(),
             },
             stop => stop.into(),
