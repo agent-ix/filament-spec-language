@@ -19,10 +19,11 @@ use crate::simulation::frontier::{Frontier, Limit};
 use crate::simulation::key::{StateKey, StateKeySet};
 use fsl_foundation::diagnostic::EncodingRefusal;
 use crate::simulation::not_simulated::{check_requires_bound, NotSimulated, Root};
-use crate::simulation::order::{expand, sort_initial, Expanded};
+use crate::simulation::order::{expand_under, sort_initial, Expanded};
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
+use crate::simulation::SearchPolicy;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use fsl_foundation::{Setting, SettingLimits};
 
@@ -524,6 +525,7 @@ pub(crate) fn explore<S: TransitionSystem>(
     limits: ExplorationLimits,
     identity: IdentityLimits,
     max_depth: Option<usize>,
+    policy: SearchPolicy,
     mut poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     let mut findings = Vec::new();
@@ -611,7 +613,7 @@ pub(crate) fn explore<S: TransitionSystem>(
                 };
             }
         };
-        let (successors, state_findings) = match expand(system, &state, identity)? {
+        let (successors, state_findings) = match expand_under(system, &state, identity, policy)? {
             Expanded::Successors {
                 successors,
                 findings,
@@ -719,7 +721,7 @@ pub fn explore_request<S: TransitionSystem, R: Root>(
     poll: impl FnMut() -> bool,
 ) -> Result<Exploration<S::Finding>, NotSimulated> {
     check_requires_bound(domains, types, position_limit)?;
-    explore(system, limits, identity, max_depth, poll)
+    explore(system, limits, identity, max_depth, SearchPolicy::V1, poll)
 }
 
 #[cfg(test)]
@@ -774,8 +776,12 @@ mod packed_queue_tests {
     use std::convert::Infallible;
     use std::sync::atomic::{AtomicUsize, Ordering};
 
-    use super::{explore, ExplorationLimits, Outcome, PackedPayload, Stats, TransitionSystem};
-    use crate::simulation::{Expansion, ExpansionStop};
+    use super::{
+        explore, ExplorationLimits, Limit, Outcome, PackedPayload, SearchPolicy, Stats,
+        TransitionSystem,
+    };
+    use crate::simulation::trace::replay_under;
+    use crate::simulation::{Expansion, ExpansionStop, SimulationTraceStep, Trace};
     use filament_semantic_value::identity_limits::IdentityLimits;
     use ix_trace_rs::trace;
 
@@ -783,6 +789,116 @@ mod packed_queue_tests {
 
     struct Chain {
         packed: bool,
+    }
+
+    struct RepeatedEdges {
+        distinct: bool,
+    }
+
+    impl TransitionSystem for RepeatedEdges {
+        type State = u64;
+        type TransitionId = u64;
+        type Key = u64;
+        type Finding = ();
+        type InitialError = Infallible;
+
+        fn initial_iter(
+            &self,
+        ) -> impl Iterator<Item = Result<Self::State, Self::InitialError>> + '_ {
+            std::iter::once(Ok(0))
+        }
+
+        fn key(&self, state: &Self::State) -> Self::Key {
+            *state
+        }
+
+        fn successors(
+            &self,
+            state: &Self::State,
+        ) -> Result<Expansion<Self::TransitionId, Self::State, Self::Finding>, ExpansionStop> {
+            let mut successors = Vec::new();
+            if *state == 0 {
+                if self.distinct {
+                    successors.push((2, 1));
+                }
+                successors.extend([(1, 1), (1, 1)]);
+            }
+            Ok(Expansion {
+                successors,
+                findings: Vec::new(),
+            })
+        }
+    }
+
+    #[trace("FR-101-AC-5", "FR-101-AC-7", "FSpec-FR-181-AC-16")]
+    #[test]
+    fn duplicate_successor_does_not_spend_a_transition_under_successor_policy() {
+        let identity = IdentityLimits::default();
+        let run = |policy, distinct| {
+            explore(
+                &RepeatedEdges { distinct },
+                ExplorationLimits::default().with_max_transitions(1),
+                identity,
+                None,
+                policy,
+                || false,
+            )
+            .expect("the system is encodable")
+            .outcome
+        };
+        let stats = Stats {
+            states: 2,
+            transitions: 1,
+            depth: 1,
+        };
+        let repeated = RepeatedEdges { distinct: false };
+        let key = |state| {
+            repeated
+                .encoded_state_key(&state, identity)
+                .expect("state key")
+        };
+        let bounded = Outcome::Bounded {
+            stats,
+            frontier: vec![key(0), key(1)],
+            limit: Limit::Transitions(1),
+        };
+        assert_eq!(run(SearchPolicy::V1, false), bounded);
+        assert_eq!(
+            run(SearchPolicy::Successor, false),
+            Outcome::Exhaustive(stats)
+        );
+        assert_eq!(run(SearchPolicy::Successor, true), bounded);
+
+        let trace_with_ordinal = |ordinal| Trace {
+            initial: key(0),
+            steps: vec![SimulationTraceStep {
+                transition: 1,
+                ordinal,
+                key: key(1),
+            }],
+            findings: Vec::new(),
+            provenance: None,
+        };
+        let replay = |policy, ordinal| {
+            replay_under(
+                &repeated,
+                &trace_with_ordinal(ordinal),
+                identity,
+                policy,
+                |_, _| Ok::<_, Infallible>(true),
+            )
+        };
+        assert!(replay(SearchPolicy::V1, 1).is_ok());
+        assert!(replay(SearchPolicy::Successor, 0).is_ok());
+        assert!(matches!(
+            replay(SearchPolicy::Successor, 1),
+            Err(crate::simulation::ReplayWithError::Replay(
+                crate::simulation::ReplayError::MissingTransition {
+                    step: 0,
+                    transition: 1,
+                }
+            ))
+        ));
     }
 
     impl TransitionSystem for Chain {
@@ -843,6 +959,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
+            SearchPolicy::V1,
             || false,
         )
         .expect("packed run explores");
@@ -852,6 +969,7 @@ mod packed_queue_tests {
             limits,
             IdentityLimits::default(),
             None,
+            SearchPolicy::V1,
             || false,
         )
         .expect("ordinary run explores");

@@ -601,6 +601,7 @@ fn an_all_rejected_argument_domain_still_exhausts_the_candidate_limit() {
     let world = World::new(&model);
     for cap in [3, 4] {
         let mut system = world.system_within(cap);
+        system.search_policy = crate::simulation::SearchPolicy::Successor;
         let scope = WorkScope::new(system.meter_limits());
         system.probability_work = Some(scope.clone());
         let start = initial(&system);
@@ -617,6 +618,32 @@ fn an_all_rejected_argument_domain_still_exhausts_the_candidate_limit() {
         }
         assert!(scope.consumed_work() >= cap);
     }
+}
+
+#[trace("FR-120-AC-36")]
+#[test]
+fn the_unfunded_trial_is_not_materialized_under_successor_accounting() {
+    use crate::simulation::{ExpansionLimit, SearchPolicy};
+
+    let mut calls = 0;
+    let mut budget = super::super::walk::CandidateCount::new(1);
+    let value = budget
+        .materialize(SearchPolicy::Successor, || {
+            calls += 1;
+            Ok(10)
+        })
+        .expect("the first trial is funded");
+    assert_eq!(value, 10);
+    let next = budget.materialize(SearchPolicy::Successor, || {
+        calls += 1;
+        Ok(20)
+    });
+    assert_eq!(
+        next.expect_err("the second trial is unfunded").limit,
+        Some(ExpansionLimit::MaxCandidates)
+    );
+    assert_eq!(budget.used(), 1);
+    assert_eq!(calls, 1);
 }
 
 #[trace("FR-120-AC-36")]
@@ -2020,6 +2047,63 @@ fn walk_and_transition_memos_reuse_shared_canonical_results() {
         !std::sync::Arc::ptr_eq(&first, &other_expansion),
         "equal state bytes with another observation anchor are separate cache entries"
     );
+}
+
+#[trace("FR-101-AC-4", "FR-120-AC-35")]
+#[test]
+fn successor_walk_reaches_the_first_unfunded_candidate_with_a_warm_memo() {
+    use crate::simulation::model::{sample_model_walk_keyed, ModelWalkSettings, WalkMemo};
+    use crate::simulation::{SearchPolicy, StopReason, BOUND_POSITIONS};
+    use filament_exact::WorkScope;
+    use filament_semantic_value::catalog::CatalogCode;
+    use filament_semantic_value::selection::DefinitionRef;
+
+    let world = World::new(&world::link());
+    let mut system = world.system();
+    let memo = WalkMemo::new();
+    let sampler = DefinitionRef::new("agent-ix", "filament.simulation.sampler/v1")
+        .expect("the pinned sampler");
+    let draw = |system: &super::ModelSystem<'_>, memo: &WalkMemo| {
+        sample_model_walk_keyed(
+            system,
+            0,
+            ModelWalkSettings {
+                position_limit: BOUND_POSITIONS,
+                sampler: &sampler,
+                seed: 17,
+                trace: 23,
+                max_steps: 1,
+                cancel: None,
+            },
+            memo,
+            |_, _| false,
+        )
+        .expect("the model admits a walk")
+    };
+    let warm = draw(&system, &memo);
+    assert_eq!(warm.steps.len(), 1);
+    let mut limits = system.meter_limits();
+    limits.work_units = 0;
+    let scope = WorkScope::new(limits);
+    system.probability_work = Some(scope.clone());
+    let v1 = draw(&system, &memo);
+    assert_eq!(v1.steps, warm.steps);
+
+    system.search_policy = SearchPolicy::Successor;
+    let cold_memo = WalkMemo::new();
+    let cold = draw(&system, &cold_memo);
+    let repeated = draw(&system, &memo);
+    assert!(repeated.steps.is_empty());
+    assert_eq!(repeated.initial, cold.initial);
+    assert_eq!(repeated.provenance, cold.provenance);
+    assert_eq!(repeated.findings.len(), cold.findings.len());
+    assert_eq!(
+        repeated.provenance.expect("provenance").stopped,
+        StopReason::Stopped(CatalogCode::new("resource_exhausted", "insufficient-next-charge"))
+    );
+    assert_eq!(scope.consumed_work(), 0);
+    assert_eq!(memo.ordered.borrow().len(), 1);
+    assert!(cold_memo.ordered.borrow().is_empty());
 }
 
 #[trace("FR-101-AC-3", "FR-101-AC-4")]

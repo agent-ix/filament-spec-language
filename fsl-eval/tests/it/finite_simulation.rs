@@ -962,47 +962,6 @@ fn transition_limit_n_stops_bounded_and_n_plus_one_is_exhaustive() {
     );
 }
 
-#[trace("FR-101-AC-7", "FSpec-FR-181-AC-16")]
-#[test]
-fn duplicate_successor_does_not_spend_a_transition() {
-    let limits = ExplorationLimits {
-        max_transitions: 1,
-        ..generous_limits()
-    };
-    let explore = |edges| {
-        explore_outcome(
-            &EdgeGraph::new(vec!["R"], edges),
-            NO_DOMAINS,
-            &empty_types(),
-            1000,
-            limits,
-            never_cancels,
-        )
-        .expect("bounded domains explore")
-    };
-    let stats = fsl_eval::simulation::Stats {
-        states: 2,
-        transitions: 1,
-        depth: 1,
-    };
-    assert_eq!(
-        explore(vec![("R", op("t"), "K"), ("R", op("t"), "K")]),
-        Outcome::Exhaustive(stats)
-    );
-    assert_eq!(
-        explore(vec![
-            ("R", op("u"), "K"),
-            ("R", op("t"), "K"),
-            ("R", op("t"), "K"),
-        ]),
-        Outcome::Bounded {
-            stats,
-            frontier: vec![key("R"), key("K")],
-            limit: Limit::Transitions(1),
-        }
-    );
-}
-
 /// TC-455 step 3, FR-101-AC-7: when the state cap trips on a successor
 /// while the queue is non-empty, the blocked key follows the queue.
 #[trace("TC-455", "FR-101-AC-7")]
@@ -1647,10 +1606,8 @@ fn sample_then_replay_round_trips_and_refuses_tampered_traces() {
 /// TC-454 step 7, FR-101-AC-5: of two successors sharing a transition
 /// identity but reaching different states, a step records the ordinal of the
 /// one it took and replay follows that one; an ordinal past the last
-/// successor refuses `MissingTransition`. Duplicate emissions do not take
-/// another ordinal.
+/// successor refuses `MissingTransition`.
 #[trace("TC-454", "FR-101-AC-5")]
-#[trace("FSpec-FR-181-AC-16")]
 #[test]
 fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
     let system = EdgeGraph::new(
@@ -1658,7 +1615,6 @@ fn replay_follows_the_recorded_ordinal_among_same_identity_successors() {
         vec![
             ("a", op("t"), "p"),
             ("a", op("t"), "q"),
-            ("a", op("t"), "p"),
             ("q", op("u"), "r"),
         ],
     );

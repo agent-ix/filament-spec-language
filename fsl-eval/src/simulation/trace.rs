@@ -10,8 +10,8 @@ use crate::simulation::expansion::{ExpansionStop, StateFindings};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
 use fsl_foundation::diagnostic::EncodingRefusal;
-use crate::simulation::order::{expand, sort_initial, Expanded};
-use crate::simulation::NotSimulated;
+use crate::simulation::order::{expand_under, sort_initial, Expanded};
+use crate::simulation::{NotSimulated, SearchPolicy};
 use core::convert::Infallible;
 use filament_semantic_value::identity_limits::IdentityLimits;
 
@@ -195,6 +195,19 @@ pub fn replay_with<S, E>(
 where
     S: TransitionSystem,
 {
+    replay_under(system, trace, identity, SearchPolicy::V1, compare)
+}
+
+pub(super) fn replay_under<S, E>(
+    system: &S,
+    trace: &Trace<S::TransitionId, S::Finding>,
+    identity: IdentityLimits,
+    policy: SearchPolicy,
+    compare: impl FnMut(&[S::Finding], &[S::Finding]) -> Result<bool, E>,
+) -> Result<(), ReplayWithError<S::TransitionId, E>>
+where
+    S: TransitionSystem,
+{
     let initial = system
         .try_initial()
         .map_err(|refusal| NotSimulated::initial(refusal.into()))?;
@@ -225,7 +238,7 @@ where
             break;
         }
         let recorded = if index == last { recorded_stop } else { None };
-        let (successors, findings) = match expand(system, &current, identity)
+        let (successors, findings) = match expand_under(system, &current, identity, policy)
             .map_err(ReplayError::KeyEncoding)?
         {
             Expanded::Successors {

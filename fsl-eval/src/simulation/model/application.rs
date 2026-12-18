@@ -25,6 +25,7 @@ use super::walk::{
 };
 use super::{contracts, frames, Application, ModelFinding, ModelSimState, ModelSystem, BROKEN};
 use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::SearchPolicy;
 
 /// The operation an attempt applies (FR-114): the type that declares it, its
 /// name, and the type of the attempt's receiver.
@@ -965,6 +966,13 @@ impl<'a> ModelSystem<'a> {
     /// `state` as an observation the application memo identifies by its
     /// model key bytes and anchor.
     pub(crate) fn observed<'s>(&self, state: Cow<'s, ModelSimState>) -> Observed<'s> {
+        if self.search_policy == SearchPolicy::Successor {
+            return Observed {
+                state,
+                identity: None,
+                observation: OnceCell::new(),
+            };
+        }
         let key = super::encode::model_key_tree(&self.model, state.state(), self.typing());
         let identity = self
             .canonical()
@@ -992,6 +1000,9 @@ impl<'a> ModelSystem<'a> {
         &'s self,
         observed: &'s Observed<'_>,
     ) -> Result<Walk<'s, 'a>, ExpansionStop> {
+        if self.search_policy == SearchPolicy::Successor {
+            return walk_of(self, observed.state(), None);
+        }
         match self.remembered_observation(observed) {
             Some(observation) => Ok(Walk {
                 result_policy: super::walk::ResultPolicy::FirstResult,
@@ -1069,6 +1080,9 @@ impl<'a> ModelSystem<'a> {
         state: Cow<'s, ModelSimState>,
         identities: &ObservedIdentities<'_>,
     ) -> Observed<'s> {
+        if self.search_policy == SearchPolicy::Successor {
+            return self.observed(state);
+        }
         let Some(departure) = departure(identities.base, state.state()) else {
             return self.observed(state);
         };
@@ -1088,7 +1102,7 @@ impl<'a> ModelSystem<'a> {
         observed
     }
 
-    /// [`Self::observation_of`] `observed`, built once per observation.
+    /// [`Self::observation_of`] `observed`, reusing the observation under v1.
     ///
     /// # Errors
     ///
@@ -1096,12 +1110,17 @@ impl<'a> ModelSystem<'a> {
     pub(crate) fn observation_at<'o>(
         &self,
         observed: &'o Observed<'_>,
-    ) -> Result<&'o Observation, ExpansionStop> {
+    ) -> Result<Cow<'o, Observation>, ExpansionStop> {
+        if self.search_policy == SearchPolicy::Successor {
+            return self.observation_of(observed.state()).map(Cow::Owned);
+        }
         if let Some(observation) = self.remembered_observation(observed) {
-            return Ok(observation);
+            return Ok(Cow::Borrowed(observation.as_ref()));
         }
         let observation = self.observation_of(observed.state())?;
-        Ok(self.keep_observation(observed, observation))
+        Ok(Cow::Borrowed(
+            self.keep_observation(observed, observation).as_ref(),
+        ))
     }
 
     /// [`Self::apply_operation_matching`] for the attempt `attempt`, whose
@@ -1123,14 +1142,16 @@ impl<'a> ModelSystem<'a> {
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
     ) -> Result<Arc<Applications>, ExpansionStop> {
-        let at = (attempt.to_owned(), selected_transitions.cloned(), false);
-        if let Some((AppliedKind::Applications(found, _), charged)) =
-            self.remembered(&observed.identity, &at)
+        let memoize = self.search_policy == SearchPolicy::V1;
+        let at = memoize.then(|| (attempt.to_owned(), selected_transitions.cloned(), false));
+        if let Some((AppliedKind::Applications(found, _), charged)) = at
+            .as_ref()
+            .and_then(|at| self.remembered(&observed.identity, at))
         {
             budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX))?;
             return Ok(found);
         }
-        if let Some(selected) = selected_transitions {
+        if let (true, Some(selected)) = (memoize, selected_transitions) {
             let every = (attempt.to_owned(), None, false);
             if let Some((AppliedKind::Applications(all, by_transition), charged)) =
                 self.remembered(&observed.identity, &every)
@@ -1162,16 +1183,20 @@ impl<'a> ModelSystem<'a> {
             select,
             selected_transitions,
             budget,
-            Some(&mut by_transition),
+            memoize.then_some(&mut by_transition),
         );
-        self.keep_observation(observed, walk.observation.into_owned());
+        if memoize {
+            self.keep_observation(observed, walk.observation.into_owned());
+        }
         let applications = Arc::new(applications?);
-        self.remember(
-            &observed.identity,
-            at,
-            AppliedKind::Applications(Arc::clone(&applications), by_transition.into()),
-            budget.used() - before,
-        );
+        if let Some(at) = at {
+            self.remember(
+                &observed.identity,
+                at,
+                AppliedKind::Applications(Arc::clone(&applications), by_transition.into()),
+                budget.used() - before,
+            );
+        }
         Ok(applications)
     }
 
@@ -1191,9 +1216,11 @@ impl<'a> ModelSystem<'a> {
         selected_transitions: Option<&BTreeSet<ModelTransition>>,
         budget: &mut CandidateCount,
     ) -> Result<Vec<ModelTransition>, ExpansionStop> {
-        let at = (attempt.to_owned(), selected_transitions.cloned(), true);
-        if let Some((AppliedKind::Enabled(found), charged)) =
-            self.remembered(&observed.identity, &at)
+        let at = (self.search_policy == SearchPolicy::V1)
+            .then(|| (attempt.to_owned(), selected_transitions.cloned(), true));
+        if let Some((AppliedKind::Enabled(found), charged)) = at
+            .as_ref()
+            .and_then(|at| self.remembered(&observed.identity, at))
         {
             budget.charge_many(usize::try_from(charged).unwrap_or(usize::MAX))?;
             return Ok(found);
@@ -1201,15 +1228,18 @@ impl<'a> ModelSystem<'a> {
         let before = budget.used();
         let walk = self.walk_observed(observed)?;
         let enabled = self.enabled_walk(&walk, operation, select, selected_transitions, budget);
-        self.keep_observation(observed, walk.observation.into_owned());
-        let enabled = enabled?;
-        self.remember(
-            &observed.identity,
-            at,
-            AppliedKind::Enabled(enabled.clone()),
-            budget.used() - before,
-        );
-        Ok(enabled)
+        if let Some(at) = at {
+            self.keep_observation(observed, walk.observation.into_owned());
+            let enabled = enabled?;
+            self.remember(
+                &observed.identity,
+                at,
+                AppliedKind::Enabled(enabled.clone()),
+                budget.used() - before,
+            );
+            return Ok(enabled);
+        }
+        enabled
     }
 
     fn lock_applied(&self) -> std::sync::MutexGuard<'_, AppliedByObservation> {
@@ -1269,6 +1299,7 @@ mod tests {
     use std::borrow::Cow;
     use std::collections::BTreeSet;
 
+    use filament_exact::{LimitKind, WorkScope};
     use filament_semantic_value::model_transition::ModelTransition;
     use ix_trace_rs::trace;
     use serde_json::json;
@@ -1277,6 +1308,7 @@ mod tests {
     use super::{Applications, OperationRef};
     use crate::simulation::expansion::ExpansionLimit;
     use crate::simulation::sampled::world::{initial, Model, Operation, World};
+    use crate::simulation::SearchPolicy;
 
     /// One cell `c` whose `v: Int[0, 3]` is 0, and `set(n: Int[0, 3])`,
     /// whose postcondition `Put` makes `v` the argument.
@@ -1314,6 +1346,54 @@ mod tests {
             })
             .collect();
         (successors, format!("{:?}", applications.findings))
+    }
+
+    #[trace("FR-120-AC-35", "FR-226-AC-13")]
+    #[test]
+    fn successor_attempt_reaches_an_unfunded_clause_with_a_warm_memo() {
+        let mut model = cells();
+        model.body.push_str("pre NonNegative using v on M::Cell::set { n >= 0 }\n");
+        let world = World::new(&model);
+        let mut system = world.system();
+        let state = initial(&system);
+        let rows = rows_of(&system, state.state()).expect("rows");
+        let [row] = rows.as_slice() else {
+            panic!("one cell");
+        };
+        let operation = OperationRef {
+            declaring: row.type_id().clone(),
+            name: "set",
+            receiver: row.type_id().clone(),
+        };
+        let warm = system.observed(Cow::Borrowed(&state));
+        let apply = |system: &super::ModelSystem<'_>,
+                     observed: &super::Observed<'_>,
+                     budget: &mut CandidateCount| {
+            system.apply_attempt("set", observed, &operation, &|_| true, None, budget)
+        };
+        let complete = apply(&system, &warm, &mut CandidateCount::new(u64::MAX))
+            .expect("initial application is funded");
+        let mut limits = system.meter_limits();
+        limits.work_units = 0;
+        let scope = WorkScope::new(limits);
+        system.probability_work = Some(scope.clone());
+        let cached = apply(&system, &warm, &mut CandidateCount::new(u64::MAX))
+            .expect("v1 reuses the completed application");
+        assert!(std::sync::Arc::ptr_eq(&complete, &cached));
+
+        system.search_policy = SearchPolicy::Successor;
+        let cold = system.observed(Cow::Borrowed(&state));
+        for observed in [&cold, &warm] {
+            let mut budget = CandidateCount::new(u64::MAX);
+            let denied = apply(&system, observed, &mut budget)
+                .expect_err("the first clause is unfunded");
+            assert_eq!(
+                denied.limit,
+                Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+            );
+            assert_eq!(budget.used(), 1);
+        }
+        assert_eq!(scope.consumed_work(), 0);
     }
 
     /// FR-120's candidate budget: an attempt that checks only some argument

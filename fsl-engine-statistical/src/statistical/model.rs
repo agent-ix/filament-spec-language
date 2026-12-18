@@ -46,8 +46,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
-    SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
-    TimedRecord, TotalAboveDrawRange, TransitionSystem,
+    SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StateKey, StepAt,
+    SymmetryGroup, TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
@@ -414,7 +414,7 @@ fn check_statistical_inner(
             let worker_count = workers.min(model_worker_ceiling());
             let initial = shared.initial.clone();
             let bindings = shared.bindings.clone();
-            let sample_truths = Arc::clone(&shared.sample_truths);
+            let sample_truths = shared.sample_truths.clone();
             for _ in 0..worker_count {
                 let (worker_sender, worker_receiver) = std::sync::mpsc::sync_channel(1);
                 let (result_sender, result_receiver) = std::sync::mpsc::channel();
@@ -430,7 +430,7 @@ fn check_statistical_inner(
                 let observer = worker_observer.clone();
                 let initial = initial.clone();
                 let bindings = bindings.clone();
-                let sample_truths = Arc::clone(&sample_truths);
+                let sample_truths = sample_truths.clone();
                 thread_scope.spawn(move || {
                     let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                         let system =
@@ -609,7 +609,7 @@ fn open<'s, 'a, 'c>(
         initial,
         bindings,
         truths: BTreeMap::new(),
-        sample_truths: Arc::new(Mutex::new(BTreeMap::new())),
+        sample_truths: Some(Arc::new(Mutex::new(BTreeMap::new()))),
         cancel,
     };
     Ok((shared, tests))
@@ -629,7 +629,7 @@ fn open_worker<'s, 'a, 'c>(
     cancel: &'s Cancel,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
-    sample_truths: SampleTruths,
+    sample_truths: Option<SampleTruths>,
 ) -> Result<Shared<'s, 'a, 'c>, StatisticalRefusal> {
     let ProbScheduler::Workload(name) = &claim.scheduler() else {
         return Err(crate::statistical::internal_refusal(
@@ -786,6 +786,77 @@ fn orbit_representatives(
 
 /// Cached predicate readings keyed by binding index and canonical state bytes.
 type SampleTruths = Arc<Mutex<BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>>>;
+
+/// Run the predicate visit under the caller's ordered admission. Only v1
+/// supplies a cache and can reuse its previous predicate results.
+fn read_sample_predicates(
+    cache: Option<&SampleTruths>,
+    binding: usize,
+    key: &StateKey,
+    read: impl FnOnce() -> Result<Vec<PredicateReading>, ExpansionStop>,
+) -> Result<Vec<PredicateReading>, ExpansionStop> {
+    let Some(cache) = cache else {
+        return read();
+    };
+    let key = (binding, key.as_bytes().to_vec());
+    let mut cache = cache.lock().expect("sample truth cache lock is not poisoned");
+    if let Some(known) = cache.get(&key) {
+        return Ok(known.clone());
+    }
+    let readings = read()?;
+    cache.insert(key, readings.clone());
+    Ok(readings)
+}
+
+#[cfg(test)]
+mod sample_predicate_tests {
+    use std::collections::BTreeMap;
+    use std::sync::{Arc, Mutex};
+
+    use filament_exact::{Charge, ChargePoint, Integer, LimitKind, Meter, ScalarLimits};
+    use filament_semantic_value::catalog::CatalogCode;
+    use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, StateKey};
+    use fsl_replay_base::limits::AccountingLimits;
+    use ix_trace_rs::trace;
+
+    use super::{read_sample_predicates, PredicateReading};
+
+    #[trace("FR-191-AC-8")]
+    #[test]
+    fn an_unfunded_sample_predicate_is_reached_without_the_v1_cache() {
+        let key = StateKey::from_canonical_bytes(b"0".to_vec());
+        let cache = Arc::new(Mutex::new(BTreeMap::new()));
+        let evaluate = |meter: &mut Meter| {
+            meter
+                .charge(Charge::new(ChargePoint::CollectionVisit).work(Integer::one()))
+                .map_err(|stop| ExpansionStop {
+                    cause: CatalogCode::new("resource_exhausted", "insufficient-next-charge"),
+                    limit: Some(ExpansionLimit::EvaluationMeter(stop.limit_kind)),
+                    allocation_requested: None,
+                })?;
+            Ok(vec![PredicateReading::True])
+        };
+        let limits = ScalarLimits {
+            work_units: 1,
+            ..AccountingLimits::default().0
+        };
+        let mut meter = Meter::new(limits);
+        let first = read_sample_predicates(Some(&cache), 0, &key, || evaluate(&mut meter))
+            .expect("the first read is funded");
+        assert!(matches!(first.as_slice(), [PredicateReading::True]));
+        let v1 = read_sample_predicates(Some(&cache), 0, &key, || evaluate(&mut meter))
+            .expect("v1 reuses its warm reading");
+        assert!(matches!(v1.as_slice(), [PredicateReading::True]));
+        let denied = read_sample_predicates(None, 0, &key, || evaluate(&mut meter))
+            .expect_err("successor accounting evaluates the second predicate visit");
+        assert_eq!(
+            denied.limit,
+            Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
+        );
+        assert_eq!(meter.consumed(LimitKind::WorkUnits), 1);
+        assert_eq!(cache.lock().expect("cache lock").len(), 1);
+    }
+}
 
 /// A test's `over` binding, and the reference its predicates read.
 type Binding = (Option<ModelInstance>, Option<ObjectReference>);
@@ -1286,7 +1357,7 @@ struct Shared<'s, 'a, 'c> {
     /// One sample cache for the run, shared by parallel model workers. The
     /// ordered work admission is acquired before this lock, so a later ticket
     /// cannot block the earlier ticket that may populate its cache entry.
-    sample_truths: SampleTruths,
+    sample_truths: Option<SampleTruths>,
     cancel: &'s Cancel,
 }
 
@@ -1511,7 +1582,6 @@ impl Shared<'_, '_, '_> {
         at: u64,
         reads: &[(UndefinedLocus, &CheckedPredicate)],
     ) -> Result<Truths, SampleHalt> {
-        let key = (binding, position.key().as_bytes().to_vec());
         let over = self
             .bindings
             .get(binding)
@@ -1523,16 +1593,9 @@ impl Shared<'_, '_, '_> {
         let system = self.system;
         let readings = system
             .with_probability_admission(|| {
-                let mut cache = self
-                    .sample_truths
-                    .lock()
-                    .expect("sample truth cache lock is not poisoned");
-                if let Some(known) = cache.get(&key) {
-                    return Ok(known.clone());
-                }
-                let readings = system.state_predicates(position.state(), &predicates)?;
-                cache.insert(key, readings.clone());
-                Ok(readings)
+                read_sample_predicates(self.sample_truths.as_ref(), binding, position.key(), || {
+                    system.state_predicates(position.state(), &predicates)
+                })
             })
             .map_err(SampleHalt::Expansion)?
             .map_err(SampleHalt::Expansion)?;

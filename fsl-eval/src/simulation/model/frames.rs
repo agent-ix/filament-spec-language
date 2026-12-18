@@ -600,17 +600,16 @@ pub(super) fn apply(
         let Some(digits) = digits else {
             break;
         };
-        let (args, argument_origins) = if walk.diagnostic_origin_constructor.is_some() {
-            // Diagnostic v1 accounts for construction at the value boundary.
-            let (args, origins) = diagnostic_arguments_of(walk, application, &domains, &digits)?;
-            budget.charge()?;
-            (args, Some(origins))
-        } else {
-            // Every reached argument vector counts, even if its precondition
-            // rejects it. Admit the trial before materializing its arguments.
-            budget.charge()?;
-            (arguments_of(application, &domains, &digits)?, None)
-        };
+        // Every argument vector counts, even if its precondition rejects it.
+        let (args, argument_origins) = budget.materialize(walk.system.search_policy, || {
+            if walk.diagnostic_origin_constructor.is_some() {
+                let (args, origins) =
+                    diagnostic_arguments_of(walk, application, &domains, &digits)?;
+                Ok((args, Some(origins)))
+            } else {
+                Ok((arguments_of(application, &domains, &digits)?, None))
+            }
+        })?;
         apply_argument(
             walk,
             ApplicationContext {
@@ -1169,8 +1168,9 @@ pub(super) fn precondition_cases(
     let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
-        budget.charge()?;
-        let args = arguments_of(application, &domains, &digits)?;
+        let args = budget.materialize(walk.system.search_policy, || {
+            arguments_of(application, &domains, &digits)
+        })?;
         cases.push(precondition_case(walk, row, application, clause, args)?);
     }
     Ok(cases)
@@ -2950,7 +2950,8 @@ impl Run<'_, '_, '_> {
         let Some(result_type) = self.application.declaration.result() else {
             return Ok(None);
         };
-        if self.walk.diagnostic_value_constructor.is_none() {
+        let reuse_order = self.walk.system.search_policy == crate::simulation::SearchPolicy::V1;
+        if reuse_order && self.walk.diagnostic_value_constructor.is_none() {
             if let Some((_, values)) = self
                 .result_order_cache
                 .borrow()
@@ -2986,8 +2987,10 @@ impl Run<'_, '_, '_> {
                 None => None,
             }.ok_or_else(|| stop(BROKEN))?;
             let values = order_result_candidates(values, self.walk.system.typing())?;
-            *self.result_order_cache.borrow_mut() =
-                Some((post_references.to_vec(), values.clone()));
+            if reuse_order {
+                *self.result_order_cache.borrow_mut() =
+                    Some((post_references.to_vec(), values.clone()));
+            }
             return Ok(Some(OrderedResults::Ordinary(values)));
         };
 
@@ -3007,7 +3010,9 @@ impl Run<'_, '_, '_> {
             .map(|index| domain.nth(index).ok_or_else(|| stop(BROKEN)))
             .collect::<Result<Vec<_>, _>>()?;
         let values = order_result_candidates(candidates, self.walk.system.typing())?;
-        *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), values.clone()));
+        if reuse_order {
+            *self.result_order_cache.borrow_mut() = Some((post_references.to_vec(), values.clone()));
+        }
         Ok(Some(OrderedResults::Ordinary(values)))
     }
 
@@ -3516,15 +3521,9 @@ impl Run<'_, '_, '_> {
         };
         let mut independent_verdict: Option<Conjunction> = None;
         let has_result = self.application.declaration.result().is_some();
-        // Keep diagnostic v1's value construction before the pair charge.
-        let constructs_origins = matches!(&ordered, Some(OrderedResults::Diagnostic(..)))
-            && self.walk.diagnostic_origin_constructor.is_some();
         for pick in 0..count {
-            if has_result && !constructs_origins {
-                budget.charge()?;
-            }
             let mut result_origins = None;
-            let result = match (&plain, &ordered) {
+            let mut build_result = || Ok(match (&plain, &ordered) {
                 (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
                 (None, Some(OrderedResults::Ordinary(values))) => Some(
                     values
@@ -3549,10 +3548,12 @@ impl Run<'_, '_, '_> {
                 }
                 (None, None) => None,
                 (Some(_), Some(_)) => return Err(stop(BROKEN)),
+            });
+            let result = if has_result {
+                budget.materialize(self.walk.system.search_policy, build_result)?
+            } else {
+                build_result()?
             };
-            if has_result && constructs_origins {
-                budget.charge()?;
-            }
             let cached = independent_verdict
                 .as_ref()
                 .and_then(Conjunction::copy_ordinary);

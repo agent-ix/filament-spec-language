@@ -40,6 +40,13 @@ pub(crate) use sampled::world as test_world;
 mod subject;
 mod trace;
 
+/// Search behavior selected by the run's negotiated accounting contract.
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum SearchPolicy {
+    V1,
+    Successor,
+}
+
 pub use choice::{weighted_choice, ChoicePoint, TotalAboveDrawRange, Weights, WeightsRefusal};
 pub use discovery::{
     enumerate_request, sampled_coverage, Coverage, Discovered, Enumeration, EnumerationBounds,

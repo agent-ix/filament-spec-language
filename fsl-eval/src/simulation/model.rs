@@ -228,18 +228,17 @@ use fsl_semantics::model::state::{StateField, StateModel};
 
 use crate::model_subject::ModelInstance;
 use crate::simulation::expansion::{Expansion, ExpansionLimit, ExpansionStop, StateFindings};
-use crate::simulation::explore::{
-    explore_request, Exploration, ExplorationLimits, TransitionSystem,
-};
+use crate::simulation::explore::{explore, Exploration, ExplorationLimits, TransitionSystem};
 use crate::simulation::footprint::{Footprint, Location};
 use crate::simulation::not_simulated::NotSimulated;
-use crate::simulation::order::{expand, sorted_initial, Expanded};
+use crate::simulation::order::{expand_under, order_expansion, sorted_initial, Expanded};
+use crate::simulation::SearchPolicy;
 use crate::simulation::protocol::WeakAccessShape;
 use crate::simulation::reduction::{
     ConstraintValue, OfferedReductions, Permutation, SymmetryGroup,
 };
 use crate::simulation::sample::{
-    sample_request, sample_request_observed_using, sample_request_until, ObservedSample,
+    sample_request_observed_using, ObservedSample,
     ObserverDecision, SampleObservation, SampleRequest,
 };
 use crate::simulation::trace::{
@@ -1334,9 +1333,15 @@ fn replay_model_trace(
     (),
     crate::simulation::trace::ReplayWithError<ModelTransition, ModelFindingCompareFailure>,
 > {
-    crate::simulation::trace::replay_with(view, trace, identity_limits(), |actual, recorded| {
-        model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
-    })
+    crate::simulation::trace::replay_under(
+        view,
+        trace,
+        identity_limits(),
+        view.system.search_policy,
+        |actual, recorded| {
+            model_findings_equal_for_request(actual, recorded, &view.system.output_admission)
+        },
+    )
 }
 
 /// FSpec FR-190 "Partitions": the name of a generated partition.
@@ -1709,6 +1714,7 @@ pub struct ModelSystem<'a> {
     fields: BTreeMap<DeclarationKey, std::sync::Arc<Vec<StateField>>>,
     populations: Vec<fsl_semantics::model::state::StatePopulation>,
     limits: ExpansionLimits,
+    search_policy: SearchPolicy,
     meter: ScalarLimits,
     probability_work: Option<filament_exact::WorkScope>,
     /// Finite replay only. Retain the original charge behind an expansion stop.
@@ -3739,6 +3745,7 @@ impl<'a> ModelSystem<'a> {
             fields,
             populations,
             limits: request.limits.expansion,
+            search_policy: SearchPolicy::V1,
             meter: request.limits.meter,
             probability_cancel: probability_work.as_ref().and(cancel.cloned()),
             replay_denial: replay.map(|_| std::sync::OnceLock::new()),
@@ -6989,14 +6996,17 @@ pub fn explore_model(
         .iter()
         .map(|(id, base, value_type)| (id.clone(), base.clone(), value_type))
         .collect();
-    explore_request(
-        system,
+    crate::simulation::not_simulated::check_requires_bound(
         &roots,
         system.types,
         position_limit,
+    )?;
+    explore(
+        system,
         limits,
         identity_limits(),
         None,
+        system.search_policy,
         poll,
     )
 }
@@ -7084,18 +7094,23 @@ pub(super) fn sample_model_with_omitted_clause(
                 max_steps,
                 identity: identity_limits(),
             },
+            system.search_policy,
         )
     } else {
-        sample_request(
+        crate::simulation::sample::sample_request_using(
             &view,
-            &roots,
-            system.types,
-            position_limit,
-            sampler,
-            seed,
-            trace,
-            max_steps,
-            identity_limits(),
+            SampleRequest {
+                domains: &roots,
+                types: system.types,
+                position_limit,
+                sampler,
+                seed,
+                trace,
+                max_steps,
+                identity: identity_limits(),
+            },
+            |_, _| false,
+            |state, _| expand_under(&view, state, identity_limits(), system.search_policy),
         )
     }?;
     replay_model_trace(&view, &trace).map_err(|error| match error {
@@ -7236,10 +7251,13 @@ pub(super) fn shrink_model_trace_with_omitted_clause(
                 .map_err(|refusal| {
                     ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
                 })?;
-            let expansion =
-                expand(&view, &states[index], identity_limits()).map_err(|refusal| {
-                    ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal))
-                })?;
+            let expansion = expand_under(
+                &view,
+                &states[index],
+                identity_limits(),
+                system.search_policy,
+            )
+            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?;
             let Expanded::Successors { successors, .. } = expansion else {
                 continue;
             };
@@ -7337,8 +7355,10 @@ fn rebuild_model_trace(
     let mut stopped = None;
 
     for index in 0..=requested.len() {
-        let (successors, at_state) = match expand(&view, &current, identity_limits())
-            .map_err(|refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)))?
+        let (successors, at_state) =
+            match expand_under(&view, &current, identity_limits(), system.search_policy).map_err(
+                |refusal| ModelShrinkError::NotSimulated(NotSimulated::KeyEncoding(refusal)),
+            )?
         {
             Expanded::Successors {
                 successors,
@@ -7575,7 +7595,7 @@ pub fn sample_model_runs(
                     true
                 }
             },
-            |state, _| expand(system, state, identity_limits()),
+            |state, _| expand_under(system, state, identity_limits(), system.search_policy),
             |observation| {
                 if let crate::simulation::sample::SampleExpansion::Stopped(stop) =
                     &observation.expansion
@@ -7657,6 +7677,9 @@ impl WalkMemo {
         std::sync::Arc<Expansion<ModelTransition, ModelSimState, ModelFinding>>,
         ExpansionStop,
     > {
+        if system.search_policy == SearchPolicy::Successor {
+            return system.successors(state).map(std::sync::Arc::new);
+        }
         let Ok(key) = system.canonical_state_key_ref(state) else {
             return system.successors(state).map(std::sync::Arc::new);
         };
@@ -7686,6 +7709,9 @@ impl WalkMemo {
         cancel: Option<&filament_exact::Cancel>,
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::{Charge, ChargePoint, Meter};
+        if system.search_policy == SearchPolicy::Successor {
+            return self.cached_ordered_expansion(system, state, key, cancel);
+        }
         let mut work = Meter::new(system.meter);
         if let Some(cancel) = cancel {
             work = work.with_cancel(cancel.clone());
@@ -7708,6 +7734,15 @@ impl WalkMemo {
     ) -> Result<OrderedModelExpansion, fsl_foundation::diagnostic::EncodingRefusal> {
         use filament_exact::{length_amount, Charge, ChargePoint, Meter};
 
+        if system.search_policy == SearchPolicy::Successor {
+            return order_expansion(
+                system,
+                walk::expand_state_with_cancel(system, state, None, cancel),
+                identity_limits(),
+                system.search_policy,
+            )
+            .map(std::sync::Arc::new);
+        }
         let anchor = state.anchor();
         if let Some(found) = self.ordered.borrow().get(key).and_then(|anchors| {
             anchors
@@ -7717,7 +7752,7 @@ impl WalkMemo {
         }) {
             return Ok(found.clone());
         }
-        let expanded = expand(system, state, identity_limits())?;
+        let expanded = expand_under(system, state, identity_limits(), system.search_policy)?;
         let Expanded::Successors {
             successors,
             findings,
@@ -7925,7 +7960,7 @@ impl TransitionSystem for OneInitial<'_, '_> {
 /// FR-166: FR-101's sampled trace over the view of `system` whose only
 /// initial state is the subject's initial state `initial` (its index in the
 /// subject's initial list), ending at the first state where `end` holds
-/// ([`sample_request_until`]). `end` reads each state the walk visits, in
+/// ([`crate::simulation::sample_request_until`]). `end` reads each state the walk visits, in
 /// order, position 0 included.
 ///
 /// # Errors
@@ -7977,7 +8012,12 @@ pub fn sample_model_walk(
             |state, _| end(state),
             |state, key| memo.cached_ordered_expansion(system, state, key, None),
         ),
-        None => sample_request_until(&view, request, end),
+        None => crate::simulation::sample::sample_request_using(
+            &view,
+            request,
+            |state, _| end(state),
+            |state, _| expand_under(&view, state, identity_limits(), system.search_policy),
+        ),
     }
 }
 
@@ -8017,7 +8057,7 @@ fn effects_of_with_omitted_clause(
             })
         };
         let Expanded::Successors { successors, .. } =
-            expand(&view, &current, identity).map_err(encoding)?
+            expand_under(&view, &current, identity, system.search_policy).map_err(encoding)?
         else {
             return Err(missing());
         };

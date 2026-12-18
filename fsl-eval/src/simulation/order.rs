@@ -3,9 +3,10 @@
 //! successor order. `explore`, `sample` and `replay` walk the same ordered lists,
 //! so this module is the one place that computes them.
 
-use crate::simulation::expansion::ExpansionStop;
+use crate::simulation::expansion::{Expansion, ExpansionStop};
 use crate::simulation::explore::TransitionSystem;
 use crate::simulation::key::StateKey;
+use crate::simulation::SearchPolicy;
 use fsl_foundation::diagnostic::EncodingRefusal;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use ix_trace_rs::implements;
@@ -84,19 +85,49 @@ type ExpandResult<T, S, F> = Result<Expanded<T, S, F>, EncodingRefusal>;
 /// Expand `state` once. Its successors come back in ascending JCS byte
 /// order of their transition identity; successors with equal transition
 /// identities are ordered by ascending post-state key bytes (FR-101-AC-1).
-/// Equal transition and post-state keys denote one successor (FSpec FR-181).
 ///
 /// # Errors
 ///
 /// [`EncodingRefusal`] when any successor's transition identity or
 /// `TransitionSystem::Key` has no RFC 8785 encoding.
-#[implements("FR-101-AC-1", "FR-101-AC-2", "FSpec-FR-181-AC-16")]
+#[implements("FR-101-AC-1", "FR-101-AC-2")]
 pub(crate) fn expand<S: TransitionSystem>(
     system: &S,
     state: &S::State,
     identity: IdentityLimits,
 ) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
-    let expansion = match system.successors(state) {
+    expand_under(system, state, identity, SearchPolicy::V1)
+}
+
+/// Expand in canonical order under the run's accounting contract. The
+/// successor contract retains one occurrence of each transition and state key.
+pub(crate) fn expand_under<S: TransitionSystem>(
+    system: &S,
+    state: &S::State,
+    identity: IdentityLimits,
+    policy: SearchPolicy,
+) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
+    order_expansion(system, system.successors(state), identity, policy)
+}
+
+type RawExpansion<S> = Result<
+    Expansion<
+        <S as TransitionSystem>::TransitionId,
+        <S as TransitionSystem>::State,
+        <S as TransitionSystem>::Finding,
+    >,
+    ExpansionStop,
+>;
+
+/// Order an expansion produced with the caller's live cancellation handle.
+#[implements("FSpec-FR-181-AC-16")]
+pub(super) fn order_expansion<S: TransitionSystem>(
+    system: &S,
+    expansion: RawExpansion<S>,
+    identity: IdentityLimits,
+    policy: SearchPolicy,
+) -> ExpandResult<S::TransitionId, S::State, S::Finding> {
+    let expansion = match expansion {
         Ok(expansion) => expansion,
         Err(stop) => return Ok(Expanded::Stopped(stop)),
     };
@@ -121,9 +152,11 @@ pub(crate) fn expand<S: TransitionSystem>(
             .cmp(b_bytes)
             .then_with(|| a_item.key.as_bytes().cmp(b_item.key.as_bytes()))
     });
-    items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
-        a_bytes == b_bytes && a_item.key == b_item.key
-    });
+    if policy == SearchPolicy::Successor {
+        items.dedup_by(|(a_bytes, a_item), (b_bytes, b_item)| {
+            a_bytes == b_bytes && a_item.key == b_item.key
+        });
+    }
     Ok(Expanded::Successors {
         successors: items.into_iter().map(|(_, item)| item).collect(),
         findings: expansion.findings,
