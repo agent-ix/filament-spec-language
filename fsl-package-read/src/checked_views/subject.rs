@@ -7,7 +7,7 @@
 use filament_contract_model::CheckedPackageReadLimits;
 use filament_contract_model::{
     CheckedBindingNameKind, CheckedLiteralValue, CheckedNodeId, CheckedNodeKind,
-    CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationMember, CheckedPackageV2,
+    CheckedOccurrenceRole, CheckedOperationInterval, CheckedOperationMember, CheckedPackage as IrCheckedPackage,
     CheckedSelection, CheckedSelectionRole, CheckedSemanticNodeV2, CheckedSourceMapEntry,
     CheckedTerm, LawRole, ModelForm, TemporalBinding, TemporalClauseName, TemporalForm, ValueForm,
 };
@@ -226,7 +226,7 @@ impl FormulaNodeUse<'_> {
 ///
 /// ```compile_fail,E0451
 /// use fsl_package_read::checked_views::TemporalSubjectView;
-/// fn construct(package: &filament_contract_model::CheckedPackageV2) -> TemporalSubjectView<'_> {
+/// fn construct(package: &filament_contract_model::CheckedPackage) -> TemporalSubjectView<'_> {
 ///     TemporalSubjectView { package }
 /// }
 /// ```
@@ -272,7 +272,7 @@ impl FormulaNodeUse<'_> {
 /// ```
 #[derive(Clone, Debug)]
 pub struct TemporalSubjectView<'p> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     declaration: &'p CheckedNodeId,
     occurrences: Vec<ClauseOccurrence>,
     over: &'p CheckedNodeId,
@@ -290,7 +290,7 @@ pub struct TemporalSubjectView<'p> {
 
 impl<'p> TemporalSubjectView<'p> {
     /// The package this view was read from.
-    pub(super) fn package(&self) -> &'p CheckedPackageV2 {
+    pub(super) fn package(&self) -> &'p IrCheckedPackage {
         self.package
     }
 
@@ -536,7 +536,7 @@ impl<'p> TemporalSubjectView<'p> {
     }
 
     /// Whether `package` is the package this view was read from.
-    pub fn belongs_to(&self, package: &CheckedPackageV2) -> bool {
+    pub fn belongs_to(&self, package: &IrCheckedPackage) -> bool {
         std::ptr::eq(self.package, package)
     }
 
@@ -560,7 +560,7 @@ impl<'p> TemporalSubjectView<'p> {
 ///
 /// ```
 /// use fsl_package_read::checked_views::temporal_subject;
-/// fn read(package: filament_contract_model::CheckedPackageV2, id: filament_contract_model::CheckedNodeId) {
+/// fn read(package: filament_contract_model::CheckedPackage, id: filament_contract_model::CheckedNodeId) {
 ///     let view = temporal_subject(&package, &id).unwrap();
 ///     let _ = view.declaration();
 ///     drop(package);
@@ -569,14 +569,14 @@ impl<'p> TemporalSubjectView<'p> {
 ///
 /// ```compile_fail,E0505
 /// use fsl_package_read::checked_views::temporal_subject;
-/// fn read(package: filament_contract_model::CheckedPackageV2, id: filament_contract_model::CheckedNodeId) {
+/// fn read(package: filament_contract_model::CheckedPackage, id: filament_contract_model::CheckedNodeId) {
 ///     let view = temporal_subject(&package, &id).unwrap();
 ///     drop(package);
 ///     let _ = view.declaration();
 /// }
 /// ```
 pub fn temporal_subject<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     clause: &CheckedNodeId,
 ) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
     subject_in(&Graph::new(package), clause, FORMULA_VISITS)
@@ -585,7 +585,7 @@ pub fn temporal_subject<'p>(
 /// The same bounded formula walk for a hyper clause's body wrapper.
 #[implements("FR-940-AC-16", "FR-940-AC-17")]
 pub(super) fn formula_graph_of<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     root: &CheckedNodeId,
 ) -> Result<Vec<FormulaNodeUse<'p>>, ViewRefusal> {
     formula_graph_with_predicates(package, root).map(|(formula, _)| formula)
@@ -595,7 +595,7 @@ pub(super) fn formula_graph_of<'p>(
 /// `holds` use in the same pre-order as its formula arena.
 #[implements("FR-940-AC-16", "FR-940-AC-17", "FR-940-AC-39", "FR-940-AC-58")]
 pub(crate) fn formula_graph_with_predicates<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     root: &CheckedNodeId,
 ) -> Result<(Vec<FormulaNodeUse<'p>>, Vec<CheckedNodeId>), ViewRefusal> {
     let graph = Graph::new(package);
@@ -608,7 +608,7 @@ pub(crate) fn formula_graph_with_predicates<'p>(
 /// million expansions.
 #[cfg(any(test, feature = "test-support"))]
 pub fn temporal_subject_within<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     clause: &CheckedNodeId,
     visits: u64,
 ) -> Result<TemporalSubjectView<'p>, ViewRefusal> {
@@ -700,7 +700,7 @@ pub(super) fn subject_in<'p>(
 
 /// The `claim` occurrences of the clause node that FR-337's lookup resolves.
 fn occurrences(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     node: &CheckedSemanticNodeV2,
 ) -> Result<Vec<ClauseOccurrence>, ViewRefusal> {
     let declaration = &node.node_id;
@@ -1126,7 +1126,7 @@ fn record_capture_parameter<'p>(
 
 impl<'p> ClauseBodies<'p> {
     pub fn new(
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, NativeRowError> {
         let locus = native_row::start(budget, "temporal_clause_bodies")?;
@@ -1397,7 +1397,7 @@ fn formula_reads_with<'p, W: FormulaWork>(
 
 /// The package's FR-449 activation map: each protocol clause with the
 /// temporal clause its `requirements` name, in the package's row order.
-pub fn activation_relation(package: &CheckedPackageV2) -> Vec<(CheckedNodeId, CheckedNodeId)> {
+pub fn activation_relation(package: &IrCheckedPackage) -> Vec<(CheckedNodeId, CheckedNodeId)> {
     package
         .protocol_activation_relation()
         .into_iter()

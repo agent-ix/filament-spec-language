@@ -175,7 +175,7 @@ fn a_finite_trace_set_hyperproperty_emits_its_finite_domain() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -276,7 +276,7 @@ fn a_finite_hyperproperty_names_its_own_profile_not_the_first_lock_selection() {
     );
     let emission = emit_finite(&source, [document()]);
     let wire = wire(&emission);
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -291,7 +291,7 @@ fn a_finite_hyperproperty_names_its_own_profile_not_the_first_lock_selection() {
     };
     assert_eq!(
         wire["lock"]["profile_selections"],
-        json!([selected(INFINITE), selected(EVENT)])
+        json!([selected(INFINITE), selected(EVENT), accounting_selection()])
     );
     assert_eq!(
         hyper_node(&wire)["body"]["temporal_profile"],
@@ -325,8 +325,8 @@ fn evidence(wire: &Value) -> CheckedPackageEvidence {
 
 /// FSL's full I2 read of `compiled`: strict wire validation, the structural
 /// stage and every later stage of IR's reader.
-fn admit(compiled: &Compiled) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    crate::read::read_checked_package_v2(
+fn admit(compiled: &Compiled) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
+    crate::read::read_checked_package_fixture(
         compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -983,7 +983,7 @@ const PACKAGE_EQUAL: &str = "hyper Equal using t over behaviours (c: V::ConfigVe
 
 fn supplied_hyper(
     built: &Built,
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     run: impl FnOnce(crate::BarePackage<'_>),
 ) {
     let mut budget = filament_contract_model::NativeJoinBudget::new(1_000_000, 1_000_000);
@@ -1331,7 +1331,7 @@ fn a_package_hyper_form_refuses_unknown_traces_and_the_reader_refuses_duplicate_
                 .insert_domain_package_document(package_identity(document), document.clone())
                 .expect("model evidence");
         }
-        let read = crate::read::read_checked_package_v2(
+        let read = crate::read::read_checked_package_fixture(
             &jcs(&changed),
             library(),
             V2ReadLimits::fixture(),
@@ -1407,7 +1407,7 @@ fn a_package_hyper_atom_refuses_an_admitted_mixed_component_receiver() {
             .insert_domain_package_document(package_identity(document), document.clone())
             .expect("model evidence");
     }
-    let admitted = crate::read::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_fixture(
         &jcs(&changed),
         library(),
         V2ReadLimits::fixture(),
@@ -1597,7 +1597,7 @@ fn package_hyper_spans_use_only_the_claim_declaration_region() {
             .insert_domain_package_document(package_identity(document), document.clone())
             .expect("model evidence");
     }
-    let changed = crate::read::read_checked_package_v2(
+    let changed = crate::read::read_checked_package_fixture(
         &jcs(&changed),
         library(),
         V2ReadLimits::fixture(),
@@ -1675,7 +1675,7 @@ fn hyper_clock_rows_are_trace_keyed_and_reader_rejects_an_unknown_trace() {
             .insert_domain_package_document(package_identity(document), document.clone())
             .expect("a fresh evidence key");
     }
-    let refusal = crate::read::read_checked_package_v2(
+    let refusal = crate::read::read_checked_package_fixture(
         &invalid_bytes,
         library(),
         V2ReadLimits::fixture(),
@@ -1719,7 +1719,7 @@ fn refused(
 }
 
 /// FSL's full I2 read of `built`.
-fn admitted(built: &Built) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+fn admitted(built: &Built) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
     let mut evidence = CheckedPackageEvidence::new();
     for feature in built.wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
@@ -1729,7 +1729,7 @@ fn admitted(built: &Built) -> std::sync::Arc<filament_contract_model::CheckedPac
             .insert_domain_package_document(package_identity(&document.clone()), document.clone())
             .expect("a fresh evidence key");
     }
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         built.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -2565,7 +2565,7 @@ fn a_finite_hyper_clause_resolves_its_timestamp_unit_in_its_source_unit() {
             json!({"kind": "timestamped_event", "timestamp_unit": "ms"})
         );
     }
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

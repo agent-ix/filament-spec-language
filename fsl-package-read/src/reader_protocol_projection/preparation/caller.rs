@@ -61,7 +61,7 @@ pub trait ReaderProvision {
         -> Result<Option<u64>, AdmissionStopped>;
     fn declaration_index(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         node: &CheckedNodeId,
         form: &str,
     ) -> Result<Option<usize>, AdmissionStopped>;
@@ -82,17 +82,17 @@ pub trait ReaderProvision {
     fn check(&self) -> Result<(), AdmissionStopped>;
     fn structural_key<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<&'a CheckedNodeId>, AdmissionStopped>;
     fn object_fields<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'a>, AdmissionStopped>;
     fn record_fields<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'a>, AdmissionStopped>;
     fn member_type<'a>(
@@ -101,7 +101,7 @@ pub trait ReaderProvision {
     ) -> Result<filament_contract_model::CheckedMemberTypeView<'a>, AdmissionStopped>;
     fn node_kind(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<filament_contract_model::CheckedNodeKind>, AdmissionStopped>;
     fn references<'a>(
@@ -110,7 +110,7 @@ pub trait ReaderProvision {
     ) -> Result<Vec<&'a CheckedNodeId>, AdmissionStopped>;
     fn binders<'a>(
         &self,
-        admitted: &'a filament_contract_model::CheckedPackageV2,
+        admitted: &'a filament_contract_model::CheckedPackage,
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped>;
@@ -298,7 +298,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     fn declaration_index(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         node: &CheckedNodeId,
         form: &str,
     ) -> Result<Option<usize>, AdmissionStopped> {
@@ -398,7 +398,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     fn structural_key<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<&'a CheckedNodeId>, AdmissionStopped> {
         let locus = filament_contract_model::NativeJoinLocus {
@@ -422,7 +422,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     fn object_fields<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'a>, AdmissionStopped>
     {
@@ -437,7 +437,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     fn record_fields<'a>(
         &self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'a>, AdmissionStopped>
     {
@@ -465,7 +465,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     fn node_kind(
         &self,
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<filament_contract_model::CheckedNodeKind>, AdmissionStopped> {
         let locus = filament_contract_model::NativeJoinLocus {
@@ -507,7 +507,7 @@ impl<M: LiteralOwner> ReaderProvision for PreparationCaller<'_, M> {
     #[implements("FR-226-AC-13")]
     fn binders<'a>(
         &self,
-        admitted: &'a filament_contract_model::CheckedPackageV2,
+        admitted: &'a filament_contract_model::CheckedPackage,
         scope: &filament_contract_model::CheckedTerm,
         name: Option<&str>,
     ) -> Result<Vec<&'a filament_contract_model::CheckedSemanticNodeV2>, AdmissionStopped> {

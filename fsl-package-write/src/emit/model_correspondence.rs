@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-400-AC-14: carry the admitted FR-081 effective declaration preimages
-//! through the checked-package/v2 correspondence node.
+//! through the checked-package/v3 correspondence node.
 
 use crate::wire_id::StructuralIds;
 use filament_canonical::{CanonicalValue, Encode, Sink, Writer};

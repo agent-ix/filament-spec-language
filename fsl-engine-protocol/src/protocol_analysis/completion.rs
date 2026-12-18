@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Immutable completion of one fixed native protocol analysis.
 
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::Cancel;
 use fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey;
 use fsl_replay_base::protocol_analysis::request::{ProjectionRequest, RealizabilityRequest};
@@ -24,12 +24,12 @@ enum OriginalRequest<'r, 'p> {
 /// };
 /// use fsl_replay_base::proof_result::protocol_evidence::ProjectionCounterexample;
 /// use fsl_replay_base::proof_result::protocol_key::ProtocolAnalysisKey;
-/// use filament_contract_model::CheckedPackageV2;
+/// use filament_contract_model::CheckedPackage as IrCheckedPackage;
 /// use filament_exact::Cancel;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
 /// fn fabricate<'r, 'p>(
-///     package: &'p CheckedPackageV2,
+///     package: &'p IrCheckedPackage,
 ///     request: &'r ProjectionRequest,
 ///     cancel: &'r Cancel,
 ///     key: ProtocolAnalysisKey,
@@ -48,13 +48,13 @@ enum OriginalRequest<'r, 'p> {
 ///     artifact::vocabulary::ProjectionWitness,
 /// };
 /// use fsl_replay_base::proof_result::protocol_evidence::ProjectionCounterexample;
-/// use filament_contract_model::CheckedPackageV2;
+/// use filament_contract_model::CheckedPackage as IrCheckedPackage;
 /// use filament_exact::Cancel;
 /// use ix_trace_rs::trace;
 /// #[trace("FR-289-AC-3")]
 /// fn reissue<'r, 'p>(
 ///     result: ProtocolAnalysisResult<'r, 'p, ProjectionWitness, ProjectionCounterexample>,
-///     package: &'p CheckedPackageV2,
+///     package: &'p IrCheckedPackage,
 ///     foreign: &'r ProjectionRequest,
 ///     cancel: &'r Cancel,
 /// ) {
@@ -67,7 +67,7 @@ enum OriginalRequest<'r, 'p> {
 pub struct ProtocolAnalysisResult<'r, 'p, A, C> {
     key: ProtocolAnalysisKey,
     outcome: AnalysisOutcome<A, C>,
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: OriginalRequest<'r, 'p>,
     cancel: &'r Cancel,
 }
@@ -84,7 +84,7 @@ impl std::fmt::Debug for OriginalRequest<'_, '_> {
 impl<'r, 'p, A, C> ProtocolAnalysisResult<'r, 'p, A, C> {
     /// Retain the original request and the fixed native projection result.
     pub(super) fn projection(
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         request: &'r ProjectionRequest,
         cancel: &'r Cancel,
         (key, outcome): (ProtocolAnalysisKey, AnalysisOutcome<A, C>),
@@ -100,7 +100,7 @@ impl<'r, 'p, A, C> ProtocolAnalysisResult<'r, 'p, A, C> {
 
     /// Retain the original request and the fixed native realizability result.
     pub(super) fn realizability(
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         request: &'r RealizabilityRequest<'p>,
         cancel: &'r Cancel,
         (key, outcome): (ProtocolAnalysisKey, AnalysisOutcome<A, C>),
@@ -123,7 +123,7 @@ impl<'r, 'p, A, C> ProtocolAnalysisResult<'r, 'p, A, C> {
         &self.outcome
     }
     /// The original admitted owner, never a replacement read of equal bytes.
-    pub fn package(&self) -> &'p CheckedPackageV2 {
+    pub fn package(&self) -> &'p IrCheckedPackage {
         self.package
     }
     /// The original cancellation handle used by this execution.

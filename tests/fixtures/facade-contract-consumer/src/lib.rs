@@ -5,10 +5,10 @@
 //!
 //! ```
 //! use fsl_package::protocol_view::{causal_relation, CausalRelation, ViewRefusal};
-//! use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+//! use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage};
 //!
 //! fn relation(
-//!     package: &CheckedPackageV2,
+//!     package: &IrCheckedPackage,
 //!     clause: &CheckedNodeId,
 //! ) -> Result<CausalRelation, ViewRefusal> {
 //!     causal_relation(package, clause)

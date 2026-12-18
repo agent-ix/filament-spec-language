@@ -490,7 +490,7 @@ fn package_request_over(source: &str, domain: &str) -> Value {
 /// writes for a claim over a unit with random parameters, a workload and a
 /// reward is carried as bytes out of the run and accepted by the checker in
 /// a separate, later process over the package S4 emits: the request names
-/// the emitted `filament.checked-package/v2` bytes in place of the source,
+/// the emitted `filament.checked-package/v3` bytes in place of the source,
 /// and the same certificate with one value altered is rejected.
 #[trace("TC-2065", "FR-203-AC-8")]
 #[trace("TC-2065", "FR-282-AC-20")]

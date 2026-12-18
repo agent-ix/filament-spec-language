@@ -638,7 +638,7 @@ impl<'a> ModelSimulationRequest<'a> {
 
     /// The admitted package the request is over on the package route
     /// (FR-940); `None` on the source route.
-    pub fn admitted_package(&self) -> Option<&'a filament_contract_model::CheckedPackageV2> {
+    pub fn admitted_package(&self) -> Option<&'a filament_contract_model::CheckedPackage> {
         self.input.admitted_package()
     }
 }

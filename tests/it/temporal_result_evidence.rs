@@ -10,7 +10,7 @@ use fsl_eval::temporal::evidence::{
 };
 use fsl_eval::temporal::Valuation;
 use fsl_package::{
-    AdmittedPackageRead, CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageV2,
+    AdmittedPackageRead, CheckedNodeId, CheckedOccurrence, CheckedOccurrenceRole, IrCheckedPackage,
 };
 use ix_trace_rs::trace;
 
@@ -36,7 +36,7 @@ fn read_back<'a>(read: &'a AdmittedPackageRead<'a>) -> EvidencePackage<'a> {
 
 /// The subject the package and the selected occurrence give.
 fn expected_subject(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     clause: &CheckedNodeId,
     occurrence: u64,
 ) -> ResultSubject {
@@ -52,7 +52,7 @@ fn expected_subject(
         .clone();
     ResultSubject {
         package_identity: package.name().to_owned(),
-        package_version: filament_contract_model::CHECKED_PACKAGE_V2.to_owned(),
+        package_version: filament_contract_model::CHECKED_PACKAGE.to_owned(),
         clause: clause.clone(),
         occurrence: claim(occurrence),
         source_map,

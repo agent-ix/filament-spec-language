@@ -123,7 +123,7 @@ pub enum EmitProbeEvent<'a> {
     OperandNodeBuffer(usize),
 }
 
-/// How many strict `filament.checked-package/v2` reads the calling thread
+/// How many strict `filament.checked-package/v3` reads the calling thread
 /// has started; a test takes the difference across one operation.
 pub fn strict_read_count() -> usize {
     crate::read::strict_read_count()

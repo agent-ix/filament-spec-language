@@ -345,7 +345,7 @@ struct DeclaringRegion {
 #[implements("FR-895-AC-36")]
 fn package_regions(
     program: &PackageProtocolProgram<'_>,
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     control: &PackageControl,
     anchor: &NodeKey,
 ) -> Option<Vec<(ProtocolNodeId, Option<DeclaringRegion>)>> {

@@ -156,7 +156,7 @@ impl MapFunding<'_> {
     #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn structural_key<'a>(
         self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<Option<&'a CheckedNodeId>, BuildError> {
         match self {
@@ -189,7 +189,7 @@ impl MapFunding<'_> {
     #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn object_fields<'a>(
         self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelObjectFields<'a>, BuildError> {
         match self {
@@ -207,7 +207,7 @@ impl MapFunding<'_> {
     #[implements("FR-752-AC-26")]
     pub(in crate::reader_protocol_projection) fn record_fields<'a>(
         self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         id: &CheckedNodeId,
     ) -> Result<filament_contract_model::CheckedBorrowedModelRecordFields<'a>, BuildError> {
         match self {

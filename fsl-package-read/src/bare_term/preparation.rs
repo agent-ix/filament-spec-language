@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 
 use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
-    CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2, CheckedSourceRef,
+    CheckedNodeId, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage, CheckedSourceRef,
 };
 use filament_exact::IntegerDecimalBudget;
 
@@ -76,7 +76,7 @@ impl Admission<'_> {
 
 #[implements("FR-226-AC-13")]
 pub(super) fn existing_declaration_index(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     node: &CheckedNodeId,
     form: &str,
 ) -> Option<usize> {
@@ -92,7 +92,7 @@ pub(super) fn existing_declaration_index(
 
 #[implements("FR-226-AC-13")]
 pub(super) fn declaration_index_with(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     node: &CheckedNodeId,
     form: &str,
     budget: &mut dyn IntegerDecimalBudget,

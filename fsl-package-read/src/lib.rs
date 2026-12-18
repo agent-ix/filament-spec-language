@@ -234,6 +234,8 @@ pub(crate) use evaluation_view::*;
 #[cfg(feature = "std")]
 pub(crate) use filament_contract_model::*;
 #[cfg(feature = "std")]
+pub(crate) use filament_contract_model::CheckedPackage as IrCheckedPackage;
+#[cfg(feature = "std")]
 pub(crate) use fsl_package_base::*;
 #[cfg(feature = "std")]
 pub(crate) use model_relation_form::*;
@@ -313,15 +315,15 @@ pub mod internal {
     pub mod read {
         #[cfg(any(test, feature = "test-support"))]
         pub use crate::read::{
-            read_checked_package_v2, read_v2, reset_wire_graph_build_count, strict_read_count,
+            read_checked_package_fixture, read_v2, reset_wire_graph_build_count, strict_read_count,
             wire_graph_build_count, Read, V2ReadOutcome,
         };
-        pub use crate::read::{read_checked_package_v2_at, V2Read};
+        pub use crate::read::{read_checked_package_at, V2Read};
 
         pub fn admitted_packages_from_map(
             packages: alloc::collections::BTreeMap<
                 fsl_semantics::library::LibraryName,
-                alloc::sync::Arc<filament_contract_model::CheckedPackageV2>,
+                alloc::sync::Arc<filament_contract_model::CheckedPackage>,
             >,
         ) -> crate::AdmittedPackages {
             crate::read::admitted_packages_from_map(packages)
@@ -340,14 +342,14 @@ pub mod internal {
         }
 
         pub fn wire_graph(
-            package: &filament_contract_model::CheckedPackageV2,
+            package: &filament_contract_model::CheckedPackage,
         ) -> Result<fsl_package_base::wire_id::WireGraph, fsl_package_base::wire_id::WireIdError>
         {
             crate::read::wire_graph(package)
         }
 
         pub fn wire_graph_with(
-            package: &filament_contract_model::CheckedPackageV2,
+            package: &filament_contract_model::CheckedPackage,
             budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
         ) -> Result<
             fsl_package_base::wire_id::WireGraph,
@@ -401,7 +403,7 @@ pub mod internal {
         }
 
         pub fn hyper_wrappers(
-            package: &filament_contract_model::CheckedPackageV2,
+            package: &filament_contract_model::CheckedPackage,
         ) -> alloc::collections::BTreeSet<filament_contract_model::CheckedNodeId> {
             crate::read::hyper_wrappers(package)
         }

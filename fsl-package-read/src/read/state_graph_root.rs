@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-410 "Outputs" and "Behavior" (TC-1140): the I2 lookup of a state-graph
-//! claim from an admitted `filament.checked-package/v2`.
+//! claim from an admitted `filament.checked-package/v3`.
 //!
 //! Each `claim` occurrence of a `claim`/`state_graph` node is one declaration
 //! of the claim: its identity triple is `[node, "claim", ordinal]` (an O-07
@@ -18,7 +18,7 @@
 use ix_trace_rs::implements;
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackageV2,
+    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage,
     CheckedSemanticNodeV2, CheckedTerm, ClaimForm,
 };
 
@@ -215,7 +215,7 @@ pub(crate) fn emitted_identity(
 /// Every declaration of every state-graph claim of `package`: one
 /// [`StateGraphRoot`] per `claim` occurrence, in graph order and then
 /// occurrence order.
-pub fn state_graph_roots(package: &CheckedPackageV2) -> Result<Vec<StateGraphRoot>, InternalFault> {
+pub fn state_graph_roots(package: &IrCheckedPackage) -> Result<Vec<StateGraphRoot>, InternalFault> {
     let mut roots = Vec::new();
     let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
     for (node, id) in package
@@ -242,7 +242,7 @@ pub fn state_graph_roots(package: &CheckedPackageV2) -> Result<Vec<StateGraphRoo
 /// "Behavior"). A body the reader admitted but this reading cannot follow is
 /// an [`InternalFault`] in the outer `Result`.
 pub fn resolve_state_graph_root(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     triple: &OccurrenceKey,
 ) -> Result<Result<StateGraphRoot, ClauseRootUnresolved>, InternalFault> {
     let unresolved = || ClauseRootUnresolved {

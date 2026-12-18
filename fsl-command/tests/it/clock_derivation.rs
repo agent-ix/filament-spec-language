@@ -622,7 +622,7 @@ fn a_finite_domain_hyper_clause_emits_one_row_per_trace_on_its_domain_binder() {
 fn a_repeated_quantifier_variable_is_refused_at_the_hyperproperty_shape() {
     use filament_contract_model::{
         CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCause,
-        CheckedPackageRefusalCode, CheckedPackageV2, CheckedPackageV2ReadResult, JsonPointer,
+        CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult, JsonPointer,
     };
 
     let directory = tempfile::tempdir().unwrap();
@@ -657,11 +657,11 @@ fn a_repeated_quantifier_variable_is_refused_at_the_hyperproperty_shape() {
                 )
                 .expect("a fresh evidence key");
         }
-        CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence)
+        IrCheckedPackage::read(bytes, CheckedPackageReadLimits::bounded(), &evidence)
     };
     assert!(matches!(
         read(&output.stdout),
-        CheckedPackageV2ReadResult::Admitted(_)
+        CheckedPackageReadResult::Admitted(_)
     ));
 
     let mut package: Value = serde_json::from_slice(&output.stdout).expect("package JSON");
@@ -677,7 +677,7 @@ fn a_repeated_quantifier_variable_is_refused_at_the_hyperproperty_shape() {
     variable["value"]["value"] = json!("a");
     let edited = serde_json::to_vec(&package).unwrap();
 
-    let CheckedPackageV2ReadResult::Refused(refusal) = read(&edited) else {
+    let CheckedPackageReadResult::Refused(refusal) = read(&edited) else {
         panic!("a repeated quantifier variable is refused");
     };
     assert_eq!(

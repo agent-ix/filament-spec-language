@@ -111,7 +111,7 @@ pub(crate) fn replay_model_item(
 /// One real emitted artifact and the authenticated rows of its handoff.
 pub(crate) struct Handoff {
     pub(crate) bytes: Vec<u8>,
-    admitted: fsl_package::CheckedPackageV2,
+    admitted: fsl_package::IrCheckedPackage,
     identities: fsl_package::ReadIdentityRows,
     equality: fsl_package::ReadEqualityRows,
     identity_bytes: Vec<u8>,

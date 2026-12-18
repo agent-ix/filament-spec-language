@@ -1325,13 +1325,13 @@ struct ChosenIdentities<F>(F);
 impl<F> crate::EvaluationWitnessSupplier for ChosenIdentities<F>
 where
     F: Fn(
-        &filament_contract_model::CheckedPackageV2,
+        &filament_contract_model::CheckedPackage,
         &mut filament_contract_model::NativeJoinBudget,
     ) -> Option<filament_contract_model::SelectedExactIdentities>,
 {
     fn supply(
         &self,
-        admitted: &filament_contract_model::CheckedPackageV2,
+        admitted: &filament_contract_model::CheckedPackage,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<crate::EvaluationWitnesses, crate::WitnessSupplyFailure> {
         Ok(crate::EvaluationWitnesses {
@@ -1365,7 +1365,7 @@ fn supplied_identities_are_validated_against_the_admitted_package() {
     .expect("a second independent read admits");
     let other = second.admitted();
     let reason = |witnesses: &dyn Fn(
-        &filament_contract_model::CheckedPackageV2,
+        &filament_contract_model::CheckedPackage,
         &mut filament_contract_model::NativeJoinBudget,
     ) -> Option<SelectedExactIdentities>| {
         let read = crate::read_evaluation_emission(

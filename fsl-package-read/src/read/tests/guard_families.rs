@@ -17,7 +17,7 @@ fn read_raw(envelope: &Value) -> Read {
 }
 
 fn dense_failure(
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     state: &fsl_semantics::model::state::StateModel,
     budget: Option<&mut filament_contract_model::NativeJoinBudget>,
 ) -> crate::BareTimedModelFailure {

@@ -16,7 +16,7 @@ use std::marker::PhantomData;
 
 use filament_contract_model::{
     AdmittedEqualityReadError, CheckedNodeId, CheckedNodeOwner, CheckedOccurrence,
-    CheckedPackageV2, CheckedRational, CheckedSourceMapEntry, EqualityDimensionRole,
+    CheckedPackage as IrCheckedPackage, CheckedRational, CheckedSourceMapEntry, EqualityDimensionRole,
     EqualityFactWitness, EqualityOperandTypeRole, EqualityUnitRole, SelectedEqualityApplicationRow,
     SelectedEqualityFactRow, SelectedSourceUnitRow,
 };
@@ -453,7 +453,7 @@ struct Joins {
 }
 
 impl Joins {
-    fn of_package(package: &CheckedPackageV2) -> Option<Self> {
+    fn of_package(package: &IrCheckedPackage) -> Option<Self> {
         let graph = wire_graph(package).ok()?;
         let mut ids = BTreeMap::new();
         let mut keys = BTreeMap::new();
@@ -1614,7 +1614,7 @@ fn source_map_entry_from(json: &Json) -> Result<CheckedSourceMapEntry, Bad> {
 impl ReadEqualityRows {
     /// The rows of the in-process unit, for a package it was emitted as.
     pub fn of_rows(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         applications: Vec<SelectedEqualityApplicationRow>,
         facts: Vec<SelectedEqualityFactRow>,
         source_units: Vec<SelectedSourceUnitRow>,
@@ -1657,7 +1657,7 @@ impl ReadEqualityRows {
     /// join or IR does not admit.
     fn decision_impl(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         application: &CheckedNodeId,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
@@ -1701,7 +1701,7 @@ impl ReadEqualityRows {
     #[cfg(not(feature = "test-support"))]
     pub(crate) fn decision(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         application: &CheckedNodeId,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
@@ -1715,7 +1715,7 @@ impl ReadEqualityRows {
     #[doc(hidden)]
     pub fn decision(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         application: &CheckedNodeId,
         budget: &mut filament_contract_model::NativeJoinBudget,
     ) -> Result<
@@ -1726,7 +1726,7 @@ impl ReadEqualityRows {
     }
 
     /// Whether these rows were produced for `package` (FR-531-AC-16).
-    pub fn is_foreign_to(&self, package: &CheckedPackageV2) -> bool {
+    pub fn is_foreign_to(&self, package: &IrCheckedPackage) -> bool {
         self.package != package.name()
     }
 
@@ -1739,7 +1739,7 @@ impl ReadEqualityRows {
     /// [`EqualityFileRefusal::Malformed`] for a key the package does not name,
     /// a compound unit in a source unit row, or a value type outside the
     /// file's vocabulary.
-    pub fn to_bytes(&self, package: &CheckedPackageV2) -> Result<Vec<u8>, EqualityFileRefusal> {
+    pub fn to_bytes(&self, package: &IrCheckedPackage) -> Result<Vec<u8>, EqualityFileRefusal> {
         let joins = Joins::of_package(package).ok_or_else(|| EqualityFileRefusal::Malformed {
             detail: "the package's node keys".to_owned(),
         })?;
@@ -1836,7 +1836,7 @@ impl ReadEqualityRows {
     /// [`EqualityFileRefusal`].
     pub fn read(
         equality_json: &[u8],
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
     ) -> Result<Self, EqualityFileRefusal> {
         let joins = Joins::of_package(package).ok_or_else(|| EqualityFileRefusal::Malformed {
             detail: "the package's node keys".to_owned(),

@@ -26,7 +26,7 @@ pub fn prepare_frame_source<W: SourceWriter>(
     wire: &ReplayRequestWire,
     caller: &CallerLimits,
     cancel: &Cancel,
-) -> Result<(Recompiled, Box<filament_contract_model::CheckedPackageV2>), ReplayRefusal> {
+) -> Result<(Recompiled, Box<filament_contract_model::CheckedPackage>), ReplayRefusal> {
     let encoded_input_bytes = measured_encoded_bytes_with(wire, || {
         cancel.poll();
         cancel.cause().map_or(Ok(()), Err)

@@ -5,7 +5,7 @@ use super::{BarePackage, IdentityFileRefusal, IdentityMember, ReadIdentityRows};
 use crate::input_preparation::{InputPreparation, InputPreparationStop};
 use crate::native_row as charge;
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeOwner, CheckedPackageV2, ModelForm, NativeJoinBudget,
+    CheckedNodeKind, CheckedNodeOwner, CheckedPackage as IrCheckedPackage, ModelForm, NativeJoinBudget,
     NativeJoinLocus, NativeJoinLocusSource,
 };
 use filament_exact::Identifier;
@@ -98,7 +98,7 @@ impl ReadIdentityRows {
     #[implements("FR-531-AC-84")]
     pub(super) fn validate_model_aliases(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         budget: &mut NativeJoinBudget,
     ) -> Result<(), IdentityFileRefusal> {
         let mut unique = BTreeSet::new();

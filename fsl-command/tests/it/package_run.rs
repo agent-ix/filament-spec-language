@@ -620,7 +620,7 @@ fn package_export_uses_its_explicit_source_package_without_source_reads() {
 }
 
 /// FR-1015: package export requires explicit source metadata before the
-/// package path is read; checked-package/v2 does not retain formal_revision.
+/// package path is read; checked-package/v3 does not retain formal_revision.
 /// The request is admitted before its observer, so an observer with no
 /// backend (`apalache`) or one whose tool may be absent (`tlc`) leaves the
 /// request refusal unchanged.
@@ -946,7 +946,7 @@ fn a_package_that_cannot_run_refuses_at_the_request() {
             .unwrap();
     wire["contract_version"] = json!("filament.checked-package/v1");
     std::fs::write(directory.path().join("v1.json"), wire.to_string()).unwrap();
-    wire["contract_version"] = json!("filament.checked-package/v2");
+    wire["contract_version"] = json!("filament.checked-package/v3");
     wire["unexpected"] = json!(true);
     std::fs::write(directory.path().join("extra.json"), wire.to_string()).unwrap();
     let call = json!({"function": "half", "arguments": []});

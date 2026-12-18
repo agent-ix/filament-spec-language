@@ -8,7 +8,7 @@ use filament_contract_model::{
 use filament_exact::{Cancel, Integer, Origin, Role, Value};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
 use ix_trace_rs::trace;
-use filament_contract_model::{CheckedPackageV2, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError, CheckedScalarOperandRange};
+use filament_contract_model::{CheckedPackage as IrCheckedPackage, CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError, CheckedScalarOperandRange};
 use filament_exact::{NodeKey, ValueType};
 use filament_semantic_value::{location::ExpressionOwner as BodyOrigin, provenance::OccurrenceKey};
 use fsl_foundation::Code;
@@ -104,7 +104,7 @@ fn compile(functions: &str) -> Unit {
 }
 
 /// The caller's one admission of `unit`'s emitted bytes.
-fn admit(unit: &Unit) -> Box<CheckedPackageV2> {
+fn admit(unit: &Unit) -> Box<IrCheckedPackage> {
     let evidence = crate::spine::admission_evidence(
         &unit.models,
         &unit.checked,
@@ -124,7 +124,7 @@ fn admit(unit: &Unit) -> Box<CheckedPackageV2> {
 }
 
 /// `admitted`'s graph.
-fn wire_graph(admitted: &CheckedPackageV2) -> WireGraph {
+fn wire_graph(admitted: &IrCheckedPackage) -> WireGraph {
     WireGraph::new(
         admitted
             .resolved_graph()
@@ -136,7 +136,7 @@ fn wire_graph(admitted: &CheckedPackageV2) -> WireGraph {
 }
 
 /// The binder's package inputs over `admitted`.
-fn inputs<'a>(unit: &'a Unit, admitted: &'a CheckedPackageV2, graph: &'a WireGraph) -> Package<'a> {
+fn inputs<'a>(unit: &'a Unit, admitted: &'a IrCheckedPackage, graph: &'a WireGraph) -> Package<'a> {
     Package {
         admitted,
         graph,

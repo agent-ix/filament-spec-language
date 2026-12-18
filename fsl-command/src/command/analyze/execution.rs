@@ -5,7 +5,7 @@ use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
 use filament_canonical::{Encode, Error, FixedShape, Limits, Sink, Writer};
-use filament_contract_model::{CheckedPackageV2, ContractSourceV1};
+use filament_contract_model::{CheckedPackage as IrCheckedPackage, ContractSourceV1};
 use fsl_analyze::analyze::document::{AnalyzeSelection, ItemSelection, SubjectSelection};
 use fsl_analyze::analyze::{AnalyzeLimits, DeadlineSupply};
 use fsl_analyze::provider::ProviderOptions;
@@ -301,7 +301,7 @@ pub enum AnalyzeMeaningError {
 pub(super) enum Package<'a> {
     Source(&'a CheckedPackage),
     Admitted(
-        &'a CheckedPackageV2,
+        &'a IrCheckedPackage,
         &'a [u8],
         &'a [DependencyArtifact],
         &'a fsl_package::BarePackage<'a>,

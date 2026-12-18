@@ -5,7 +5,7 @@
 
 use filament_contract_model::{
     read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage,
 };
 use filament_exact::{Cancel, Integer, Rational};
 use fsl_analyze::monitor_root::{emit_plan_root, PlanRoot, PlanRootRefusal, PlanRootRequest};
@@ -65,7 +65,7 @@ pub(crate) fn authored(shape: &str) -> String {
 
 /// The package read back through Contract IR's strict reader, with the domain
 /// package document its model selects supplied.
-pub(crate) fn read_back(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<CheckedPackageV2> {
+pub(crate) fn read_back(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<IrCheckedPackage> {
     let domain = Domain::config_version();
     let mut evidence = evidence.clone();
     // A document the evidence already holds is the same document.
@@ -76,7 +76,7 @@ pub(crate) fn read_back(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<
     }
 }
 
-fn admitted(root: &PlanRoot) -> Box<CheckedPackageV2> {
+fn admitted(root: &PlanRoot) -> Box<IrCheckedPackage> {
     read_back(
         root.emission().package().bytes(),
         root.emission().evidence(),
@@ -320,7 +320,7 @@ pub(crate) struct Keys {
     pub(crate) entries: [CheckedNodeId; 4],
 }
 
-pub(crate) fn keys(package: &CheckedPackageV2) -> Keys {
+pub(crate) fn keys(package: &IrCheckedPackage) -> Keys {
     assert_eq!(package.monitor_plans().len(), 1);
     let plan = package.monitor_plans().next().unwrap();
     Keys {

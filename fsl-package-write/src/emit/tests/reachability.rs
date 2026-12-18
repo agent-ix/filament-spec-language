@@ -120,7 +120,7 @@ pub(super) struct Lowered {
     pub(super) raw: Value,
     pub(super) verified: bool,
     /// IR's v2 reading of the package alone, when it admits it.
-    pub(super) ir: Result<Box<filament_contract_model::CheckedPackageV2>, String>,
+    pub(super) ir: Result<Box<filament_contract_model::CheckedPackage>, String>,
     /// The activation rows derived before emission from the checked package.
     pub(super) activation_rows: Vec<filament_contract_model::CheckedProtocolActivationRow>,
     /// FR-384: the occurrence schemas derived from the in-process protocol

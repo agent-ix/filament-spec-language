@@ -4,7 +4,7 @@
 use ix_trace_rs::implements;
 use std::collections::BTreeMap;
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage};
 use filament_exact::{Cancel, CancelCause};
 use fsl_package::protocol_view::{
     clause_activation_trigger, protocol_view, role_replication_maximum, PortRef,
@@ -74,7 +74,7 @@ pub trait ProjectionOperations {
     /// Build the native structure after the original capture and cancellation poll.
     fn build_structure(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         budget: RunBudget,
         cancel: &Cancel,
@@ -161,7 +161,7 @@ pub trait ProjectionOperations {
 /// Generic producer operations cannot construct this immutable completion.
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn project_native<'r, 'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: &'r ProjectionRequest,
     premises: Result<ProtocolPremises, PremiseRefusal>,
     cancel: &'r Cancel,
@@ -214,7 +214,7 @@ fn result(
 #[implements("FR-621-AC-37")]
 #[implements("FR-276-AC-7")]
 pub fn project_accounted<O: ProjectionOperations>(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: ProjectionRequest,
     premises: Result<ProtocolPremises, PremiseRefusal>,
     cancel: &Cancel,
@@ -237,7 +237,7 @@ pub fn project_accounted<O: ProjectionOperations>(
     reason = "the original producer hooks and concrete native copy owner"
 )]
 fn project_inner<O: ProjectionOperations>(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     mut request: std::borrow::Cow<'_, ProjectionRequest>,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),

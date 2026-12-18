@@ -7,7 +7,7 @@ use fsl_foundation::{
 };
 use ix_trace_rs::implements;
 
-/// Every ceiling of one `read_checked_package_v2` call (see the module
+/// Every ceiling of one `read_checked_package_fixture` call (see the module
 /// doc's "Ceilings" section). Each field is used exactly as the caller
 /// supplies it: an implementation ceiling is not a domain bound (NFR-001).
 /// There is no depth ceiling (FR-264). Every field is named by its `i2.*`

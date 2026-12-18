@@ -82,8 +82,8 @@ fn read_envelope(envelope: &Value, wire: &Value) -> Read {
 }
 
 /// FSL's I2 read of the emitted bytes: IR's admitted package.
-fn admit(compiled: &Compiled) -> Arc<filament_contract_model::CheckedPackageV2> {
-    crate::read::read_checked_package_v2(
+fn admit(compiled: &Compiled) -> Arc<filament_contract_model::CheckedPackage> {
+    crate::read::read_checked_package_fixture(
         compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

@@ -6,7 +6,7 @@ use ix_trace_rs::trace;
 
 use super::converted_equality::emitted;
 use super::*;
-use crate::read::read_checked_package_v2;
+use crate::read::read_checked_package_fixture;
 use fsl_foundation::diagnostic::Staged;
 
 /// The bodies of the emitted package's semantic nodes.
@@ -55,9 +55,9 @@ fn target(argument: &Value) -> String {
     argument["target"].to_string()
 }
 
-/// IR's checked-package/v2 reader admits `emission`.
+/// IR's checked-package/v3 reader admits `emission`.
 fn admitted(emission: &Emission) {
-    read_checked_package_v2(
+    read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

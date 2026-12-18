@@ -1163,7 +1163,7 @@ fn probability_work<'a>(
 
 fn checked_v2_package(
     shared: Option<crate::provider::Shared<'_>>,
-) -> Option<Box<filament_contract_model::CheckedPackageV2>> {
+) -> Option<Box<filament_contract_model::CheckedPackage>> {
     shared.map(|shared| Box::new(shared.read.admitted().clone()))
 }
 
@@ -1171,7 +1171,7 @@ fn checked_v2_package(
 /// resolves, so a channel, record or other declaration that shares the
 /// role's name is never taken for it (FR-570).
 fn protocol_role_named(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     protocol: &filament_contract_model::CheckedNodeId,
     name: &str,
 ) -> Option<filament_contract_model::CheckedNodeId> {
@@ -1218,7 +1218,7 @@ fn protocol_analysis_work<'a>(
 #[implements("FR-636-AC-8")]
 #[ix_trace_rs::string_edge]
 pub(super) fn protocol_analysis_item<'a>(
-    v2: Box<filament_contract_model::CheckedPackageV2>,
+    v2: Box<filament_contract_model::CheckedPackage>,
     model_input: &fsl_eval::simulation::model::ModelCheckInput<'a>,
     package_name: &str,
     binding: &super::SubjectBinding<'a>,

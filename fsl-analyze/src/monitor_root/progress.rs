@@ -157,7 +157,7 @@ mod time_source;
 use filament_contract_model::{
     read_checked_package_with_budget, AdmissionBinding, CheckedMonitorClockReadError,
     CheckedOccurrence, CheckedOccurrenceRole, CheckedPackageBudgetedDispatchResult,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
+    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackage as IrCheckedPackage,
     CheckedRational, NativeJoinBudget, NativeJoinCharge, NativeJoinDeniedCharge, NativeJoinLocus,
 };
 use fsl_foundation::SourceIdentity;
@@ -377,7 +377,7 @@ impl PlanAuthorityRefusal {
 #[derive(Debug)]
 pub struct AdmittedPlanAuthority {
     root: PlanRoot,
-    package: Box<CheckedPackageV2>,
+    package: Box<IrCheckedPackage>,
     order: ModelStepOrder,
     progress: progress::View,
     time_source_slot: usize,
@@ -391,7 +391,7 @@ impl AdmittedPlanAuthority {
     }
 
     /// The original IR admission of that final emission, retaining its instance binding.
-    pub fn admitted_package(&self) -> &CheckedPackageV2 {
+    pub fn admitted_package(&self) -> &IrCheckedPackage {
         &self.package
     }
 

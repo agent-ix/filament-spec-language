@@ -3,7 +3,7 @@
 
 use super::*;
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     NativeJoinBudget,
 };
 use fsl_package::{BarePackage, BareSupply, ReadIdentityRows};
@@ -31,12 +31,12 @@ fn fixture(test: impl FnOnce(&fsl_package::CheckedPackage, &fsl_package::BareWor
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let admitted = match CheckedPackageV2::read(
+    let admitted = match IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
+        CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("strict admission of genuine bytes: {other:?}"),
     };
     let mut joins = NativeJoinBudget::new(10_000_000, 10_000_000);

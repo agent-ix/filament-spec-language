@@ -6,7 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use crate::wire_id::WireGraph;
 use filament_contract_model::{
     CapabilityKind, CheckedBodyLocationOrigin, CheckedKeyOrdinal, CheckedNodeId,
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult, CheckedTerm,
+    CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult, CheckedTerm,
     ValueValidityRecord,
 };
 use ix_trace_rs::trace;
@@ -16,19 +16,19 @@ use crate::CheckedPackage;
 
 const GUARDED: &str = "function Guarded using v(x: Int[0, 9], p: Boolean): Integer pure { if p then x + 1 else x * 2 }";
 
-fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, CheckedPackageV2) {
+fn admitted_package(declarations: &str) -> (CheckedPackage, Emission, IrCheckedPackage) {
     let (_, package) = crate::emit::tests::package_from_text(declarations);
     let emission = emit(
         &package,
         &crate::EmitRequest::new(crate::EmitLimits::fixture()),
     )
     .expect("scalar unit emits");
-    let admitted = match CheckedPackageV2::read(
+    let admitted = match IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        CheckedPackageV2ReadResult::Admitted(admitted) => admitted,
+        CheckedPackageReadResult::Admitted(admitted) => admitted,
         failure => panic!("the strict reader admits the scalar records: {failure:?}"),
     };
     (package, emission, *admitted)
@@ -39,7 +39,7 @@ fn emitted_records(
 ) -> (
     CheckedPackage,
     Emission,
-    CheckedPackageV2,
+    IrCheckedPackage,
     Vec<ValueValidityRecord>,
 ) {
     let (package, emission, admitted) = admitted_package(declarations);
@@ -62,7 +62,7 @@ fn emitted_records(
 
 /// The guards of `record`, outermost first, as `(guard node, occurrence, holds)`.
 fn chain(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     record: &ValueValidityRecord,
 ) -> Vec<(serde_json::Value, bool)> {
     admitted
@@ -1022,12 +1022,12 @@ fn body_locations_follow_final_ordinals_for_bodies_and_effective_preconditions()
         &crate::EmitRequest::new(crate::EmitLimits::fixture()),
     )
     .expect("fixture emits");
-    let admitted = match CheckedPackageV2::read(
+    let admitted = match IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        CheckedPackageV2ReadResult::Admitted(admitted) => *admitted,
+        CheckedPackageReadResult::Admitted(admitted) => *admitted,
         failure => panic!("the independent Contract IR reader admits fixture S: {failure:?}"),
     };
     let nodes = &admitted.resolved_graph().nodes;

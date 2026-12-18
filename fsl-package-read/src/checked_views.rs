@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-515 (TC-1310): the checked predicate and the temporal subject, read as
-//! views over an admitted [`filament_contract_model::CheckedPackageV2`].
+//! views over an admitted [`filament_contract_model::CheckedPackage`].
 //!
 //! Each view borrows the package it was read from, has no public
 //! constructor and no method that evaluates a term. It is a function of the
@@ -8,7 +8,7 @@
 //! activation, captures, operators and `holds` operands are read from the
 //! nodes FR-337 emits through the package's public surface, with no document,
 //! digest or schema bytes in between. A caller resolves any returned node id
-//! with [`filament_contract_model::CheckedPackageV2::term`].
+//! with [`filament_contract_model::CheckedPackage::term`].
 
 mod graph;
 mod hyper;
@@ -57,7 +57,7 @@ use crate::{OccurrenceRefusal, RuntimeBindingRequirement};
 /// schemas. It returns each requirement with its subject kind, subject node,
 /// and protocol scope; it does not create runtime identities or observations.
 pub fn subject_kinds(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
 ) -> Result<Vec<RuntimeBindingRequirement>, OccurrenceRefusal> {
     Ok(crate::protocol_occurrence_schemas_from_read(package)?
         .into_iter()

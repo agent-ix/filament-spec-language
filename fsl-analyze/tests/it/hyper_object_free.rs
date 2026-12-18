@@ -6,7 +6,7 @@
 
 use filament_contract_model::{
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageV2, CheckedPackageV2ReadResult, JsonPointer,
+    CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult, JsonPointer,
 };
 use ix_trace_rs::trace;
 use serde_json::Value;
@@ -78,7 +78,7 @@ fn wrapper_over(wire: &Value) -> (Value, Value) {
 
 /// The strict read of `bytes`, with the domain `documents` the package was
 /// checked against.
-fn read(bytes: &[u8], documents: &[Vec<u8>]) -> CheckedPackageV2ReadResult {
+fn read(bytes: &[u8], documents: &[Vec<u8>]) -> CheckedPackageReadResult {
     let wire: Value = serde_json::from_slice(bytes).expect("wire JSON");
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -94,7 +94,7 @@ fn read(bytes: &[u8], documents: &[Vec<u8>]) -> CheckedPackageV2ReadResult {
             )
             .expect("a fresh evidence key");
     }
-    CheckedPackageV2::read(bytes, CheckedPackageReadLimits::bounded(), &evidence)
+    IrCheckedPackage::read(bytes, CheckedPackageReadLimits::bounded(), &evidence)
 }
 
 /// Edit the wrapper at index `at` of the nodes of the resolved `wire` so its
@@ -127,7 +127,7 @@ fn assert_root_over_refused(wire: &Value, documents: &[Vec<u8>], at: usize, root
     dependencies.dedup();
     fsl_package::wire_id::write_operand_rows(&mut raw);
     let edited = serde_json::to_vec(&raw).expect("bytes");
-    let CheckedPackageV2ReadResult::Refused(refusal) = read(&edited, documents) else {
+    let CheckedPackageReadResult::Refused(refusal) = read(&edited, documents) else {
         panic!("a model-root over on this wrapper is refused");
     };
     assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidModelBinding);
@@ -162,7 +162,7 @@ fn an_object_free_hyper_wrapper_ranges_over_the_model_root() {
     assert!(
         matches!(
             read(&bytes, &clause_documents(Vault::Secure, false)),
-            CheckedPackageV2ReadResult::Admitted(_)
+            CheckedPackageReadResult::Admitted(_)
         ),
         "the strict reader admits the package"
     );

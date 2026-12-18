@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use filament_contract_model::{
     CheckedAbstractionField, CheckedAbstractionFrame, CheckedAbstractionIdentity,
-    CheckedAbstractionRelationship, CheckedNodeId, CheckedPackageV2, CheckedTerm,
+    CheckedAbstractionRelationship, CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedTerm,
 };
 use ix_trace_rs::implements;
 
@@ -22,7 +22,7 @@ pub struct PackageAbstractionBindings {
 impl PackageAbstractionBindings {
     /// Read only the admitted `abstraction_relation` rows of `package`.
     #[implements("FR-940-AC-53")]
-    pub fn read(package: &CheckedPackageV2) -> Result<Self, AbstractionBindingRefusal> {
+    pub fn read(package: &IrCheckedPackage) -> Result<Self, AbstractionBindingRefusal> {
         let mut bindings = Self::default();
         for node in package
             .resolved_graph()

@@ -2027,7 +2027,7 @@ fn read_presence_package(
     document: &[u8],
     bytes: &[u8],
     wire: &Value,
-) -> Result<Arc<filament_contract_model::CheckedPackageV2>, String> {
+) -> Result<Arc<filament_contract_model::CheckedPackage>, String> {
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]
         .as_array()

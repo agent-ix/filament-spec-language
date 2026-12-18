@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Behavioural tests of the S4 v2 emission arm (TC-416, FR-093; FR-065-AC-2
 //! through FSL's full I2 read). Every emitted package is read back through
-//! `read_checked_package_v2`, which runs IR's v2 reader, and the checks
+//! `read_checked_package_fixture`, which runs IR's v2 reader, and the checks
 //! below are made on the bytes it admitted.
 
 use filament_checked::model::domain_package::OperationEffect;
@@ -445,6 +445,12 @@ pub(super) fn body_rows(
     Some(serde_json::from_value(member.clone()).expect("the member is a list of body rows"))
 }
 
+fn accounting_selection() -> Value {
+    json!({"role": "execution_accounting", "definition": {
+        "authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY,
+    }})
+}
+
 /// The emitted package's own JSON, operand slots and rows as written.
 pub(super) fn raw_wire(emission: &Emission) -> Value {
     serde_json::from_slice(emission.package().bytes()).expect("the wire is JSON")
@@ -454,12 +460,12 @@ pub(super) fn raw_wire(emission: &Emission) -> Value {
 /// each node-held operand resolved to its document index: the nodes the bytes
 /// were encoded from (an emission does not retain them).
 pub(crate) fn typed_nodes(emission: &Emission) -> Vec<CheckedSemanticNodeV2> {
-    match filament_contract_model::CheckedPackageV2::read(
+    match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => {
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => {
             package.resolved_graph().nodes.clone()
         }
         other => panic!("IR admits the emitted package: {other:?}"),
@@ -1142,7 +1148,7 @@ fn the_lock_selects_the_catalog_definitions() {
         .map(|role| row(*role))
         .collect();
     assert_eq!(wire["lock"]["definition_selections"], json!(expected));
-    assert_eq!(wire["lock"]["profile_selections"], json!([]));
+    assert_eq!(wire["lock"]["profile_selections"], json!([accounting_selection()]));
     assert_eq!(wire["lock"]["dependency_selections"], json!([]));
     let source = json!({
         "authority": "a",
@@ -2230,9 +2236,6 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::NothingToEmit { .. }) => {
                 panic!("the fixture is a checked package with nodes to emit")
             }
-            Err(EmitRefusal::AccountingPolicyMismatch { .. }) => {
-                panic!("the fixture uses one accounting policy")
-            }
             Err(EmitRefusal::UnlocatedOccurrence { .. }) => Seen::UnlocatedOccurrence,
             Err(EmitRefusal::UnknownOccurrenceRole { .. }) => Seen::UnknownOccurrenceRole,
             Err(EmitRefusal::Encoding { .. }) => Seen::Encoding,
@@ -2610,7 +2613,7 @@ fn call_identity_and_location(
 }
 
 /// FR-065-AC-3: the call's own source occurrence resolves to the
-/// same byte span through a real `filament.checked-package/v2` emit/decode
+/// same byte span through a real `filament.checked-package/v3` emit/decode
 /// round trip -- a leg `fsl-eval`'s own minimal `filament.checked-function-
 /// package/v2` encoding (deleted with fsl-eval's second v2 producer) never
 /// could exercise, since that encoding carried no source map at all (only a declared function's
@@ -5685,8 +5688,8 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
             }
             evidence
         };
-        let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =
-            filament_contract_model::CheckedPackageV2::read(
+        let filament_contract_model::CheckedPackageReadResult::Refused(refusal) =
+            filament_contract_model::CheckedPackage::read(
                 &bytes,
                 filament_contract_model::CheckedPackageReadLimits::bounded(),
                 &evidence,
@@ -5736,8 +5739,8 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
             )
             .expect("selected evidence is unique");
     }
-    let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =
-        filament_contract_model::CheckedPackageV2::read(
+    let filament_contract_model::CheckedPackageReadResult::Refused(refusal) =
+        filament_contract_model::CheckedPackage::read(
             &bytes,
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
@@ -5775,8 +5778,8 @@ fn flow_millisecond_dimension_equivalence_fixture(include_negative_controls: boo
             )
             .expect("selected evidence is unique");
     }
-    let filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) =
-        filament_contract_model::CheckedPackageV2::read(
+    let filament_contract_model::CheckedPackageReadResult::Refused(refusal) =
+        filament_contract_model::CheckedPackage::read(
             &bytes,
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,

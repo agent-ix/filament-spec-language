@@ -13,7 +13,6 @@ use filament_exact::NodeKey;
 use filament_semantic_value::catalog::{CatalogCode, CatalogCoded, InternalFault};
 use filament_semantic_value::location::ExpressionLocation as Location;
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::diagnostic::Locus;
 use fsl_foundation::source::provenance::{InvalidProvenance, PackageSourceMap, RawSourceRef};
 use fsl_foundation::Code;
@@ -135,7 +134,7 @@ pub enum V2ReadRefusal {
         locus: Box<Locus>,
     },
     /// Strict checked-package admission refused the wire.
-    #[error("checked-package/v2 wire refused ({refusal:?})")]
+    #[error("checked-package/v3 wire refused ({refusal:?})")]
     Envelope {
         /// Shared reader refusal.
         refusal: Box<CheckedPackageRefusal>,
@@ -235,23 +234,9 @@ pub enum OmissionCause {
 /// cannot be written is omitted instead ([`OmittedNode`]).
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 pub enum EmitRefusal {
-    /// An explicitly requested policy conflicts with the versioned input.
-    #[error(
-        "package {package} binds accounting policy {}, but the emission requested {}",
-        .bound.identity(),
-        .requested.identity()
-    )]
-    AccountingPolicyMismatch {
-        /// Package carrying the authenticated or emitted binding.
-        package: Box<str>,
-        /// Policy bound by this package.
-        bound: AccountingPolicy,
-        /// Policy selected by the caller or earlier input.
-        requested: AccountingPolicy,
-    },
     /// No node of the package can be written, and FR-322 admits no empty
     /// semantic graph.
-    #[error("no node of the package can be written to a checked-package/v2 graph")]
+    #[error("no node of the package can be written to a checked-package/v3 graph")]
     NothingToEmit {
         /// Every node the wire would omit, with its cause.
         omitted: Vec<OmittedNode>,
@@ -289,7 +274,7 @@ pub enum EmitRefusal {
         role: String,
     },
     /// A node body or the wire could not be encoded.
-    #[error("the checked-package/v2 wire could not be encoded: {reason}")]
+    #[error("the checked-package/v3 wire could not be encoded: {reason}")]
     Encoding {
         /// The encoder's message.
         reason: String,
@@ -374,7 +359,7 @@ pub enum EmitRefusal {
     /// has no node for: the emitter refuses rather than write a package
     /// without them, naming the first such declaration in source order.
     #[error(
-        "{feature_name} `{declaration}` cannot be written to a checked-package/v2 graph yet",
+        "{feature_name} `{declaration}` cannot be written to a checked-package/v3 graph yet",
         feature_name = feature.display_name()
     )]
     ProbabilisticModelNotEmitted {
@@ -1235,7 +1220,6 @@ impl EmitRefusal {
     /// The catalog code (FR-010).
     pub fn code(&self) -> Code {
         match self {
-            Self::AccountingPolicyMismatch { .. } => Code::InvalidPackage,
             Self::NothingToEmit { .. }
             | Self::UnlocatedOccurrence { .. }
             | Self::UnknownOccurrenceRole { .. }
@@ -1294,7 +1278,6 @@ impl EmitRefusal {
     /// The catalog cause, where the code has one (FR-010).
     pub fn cause(&self) -> Option<&'static str> {
         match self {
-            Self::AccountingPolicyMismatch { .. } => Some("accounting-policy-mismatch"),
             Self::StaleProtocolReference { .. } => Some("missing-name"),
             Self::MonitorBaseRefused(_) => None,
             Self::ClockSelection(refusal) => Some(refusal.cause.as_str()),
@@ -1748,7 +1731,6 @@ impl Emission {
         self.package = match EmittedPackage::new(
             &identity.name,
             &identity.lock,
-            self.package.accounting_policy(),
             |_| Ok::<_, std::convert::Infallible>(bytes),
         ) {
             Ok(package) => package,
@@ -1959,7 +1941,7 @@ impl Emission {
     /// Validates the selected model enum rows against this admitted package.
     pub fn selected_model_enums<'a>(
         &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         work_limit: u64,
     ) -> Result<
         filament_contract_model::SelectedModelEnums<'a>,
@@ -1977,7 +1959,7 @@ impl Emission {
     /// package, returning a typed refusal for any absent or mismatched row.
     pub fn selected_operation_members<'a>(
         &'a self,
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         work_limit: u64,
     ) -> Result<
         filament_contract_model::SelectedOperationMembers<'a>,

@@ -79,10 +79,10 @@ enum DriverArm {
 
 const BACKEND: &str = "monitor-provider";
 
-struct Prepared(filament_contract_model::CheckedPackageV2);
+struct Prepared(filament_contract_model::CheckedPackage);
 
 impl GeneratePrepared for Prepared {
-    fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
+    fn checked_package(&self) -> &filament_contract_model::CheckedPackage {
         &self.0
     }
 }

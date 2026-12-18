@@ -11,7 +11,7 @@ use serde_json::json;
 #[trace("FR-110-AC-1")]
 fn a_value_profile_resolves_without_inventing_a_clause_profile_selection() {
     let package = package("function three using v(): Integer pure { 3 }");
-    assert_eq!(package["lock"]["profile_selections"], json!([]));
+    assert_eq!(package["lock"]["profile_selections"], json!([{"role": "execution_accounting", "definition": {"authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY}}]));
 }
 
 #[test]

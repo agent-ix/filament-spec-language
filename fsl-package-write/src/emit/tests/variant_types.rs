@@ -4,7 +4,7 @@
 //! model-owned `variant_type` node, each case as a `value`/`enum_value` node
 //! of it (any non-empty case name, kept exactly), passes a variant value by
 //! `ref` with no conversion node, and reads back `Verified` through IR's
-//! checked-package/v2 reader. The admitted-equality accessor returns the exact
+//! checked-package/v3 reader. The admitted-equality accessor returns the exact
 //! missing enum-member witness until FSL's per-fact rows are consumed.
 
 use super::owners::node_where;

@@ -3,7 +3,7 @@
 
 use filament_checked::key::DeclarationKey;
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedPackageV2,
+    CheckedNodeId, CheckedNodeOwner, CheckedNodePathSegment, CheckedPackage as IrCheckedPackage,
     ExactTypeProjectionError, NativeJoinBudget, NativeJoinChargeKind, NativeJoinDeniedCharge,
     NativeJoinLocus, NativeJoinLocusSource, SelectedExactDeclarationForm,
     SelectedExactDeclarationRow, SelectedExactIdentities, SelectedExactIdentity,
@@ -85,7 +85,7 @@ impl<'a> ReferenceDeclaration<'a> {
 /// There is no constructor from bare rows, maps or Exact projection output.
 #[derive(Debug)]
 pub struct ReferenceCatalog<'a> {
-    package: Option<&'a CheckedPackageV2>,
+    package: Option<&'a IrCheckedPackage>,
     source: Option<&'a CheckedPackage>,
     model: Option<&'a StateModel>,
     selected_models: Option<&'a SelectedModels>,
@@ -253,7 +253,7 @@ fn object_node_equal(
 
 #[implements("FR-940-AC-61", "FR-628-AC-4")]
 fn source_owner<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     key: &CheckedNodeId,
     budget: &mut dyn CatalogBudget,
 ) -> Result<Option<(&'p str, &'p str)>, ReferenceCatalogError> {
@@ -594,7 +594,7 @@ impl<'a> ReferenceCatalog<'a> {
     /// Preserves structural, owner-normalization and native allowance refusals.
     #[implements("FR-940-AC-61")]
     pub fn from_admitted_model(
-        package: &'a CheckedPackageV2,
+        package: &'a IrCheckedPackage,
         model: &'a StateModel,
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, ReferenceCatalogError> {
@@ -747,7 +747,7 @@ impl<'a> ReferenceCatalog<'a> {
     /// # Errors
     /// Preserves the strict structural join and charged identity refusals.
     pub fn from_admitted_call(
-        package: &'a CheckedPackageV2,
+        package: &'a IrCheckedPackage,
         models: &'a [fsl_semantics::model::intake::NormalizedModel],
         budget: &mut NativeJoinBudget,
     ) -> Result<Self, ReferenceCatalogError> {
@@ -935,7 +935,7 @@ impl<'a> ReferenceCatalog<'a> {
     /// Preserves structural admission, work/storage and mapping refusals.
     #[implements("FR-940-AC-61")]
     pub fn from_admitted(
-        package: &'a CheckedPackageV2,
+        package: &'a IrCheckedPackage,
         models: &'a SelectedModels,
         model: &'a StateModel,
         budget: &mut NativeJoinBudget,
@@ -954,7 +954,7 @@ impl<'a> ReferenceCatalog<'a> {
     }
 
     fn join(
-        package: &'a CheckedPackageV2,
+        package: &'a IrCheckedPackage,
         source: Option<&'a CheckedPackage>,
         model: &'a StateModel,
         rows: &'a [SelectedExactDeclarationRow],
@@ -1012,7 +1012,7 @@ impl<'a> ReferenceCatalog<'a> {
     }
 
     /// The exact admitted byte package, absent for direct checked source calls.
-    pub fn package(&self) -> Option<&CheckedPackageV2> {
+    pub fn package(&self) -> Option<&IrCheckedPackage> {
         self.package
     }
 

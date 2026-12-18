@@ -359,7 +359,7 @@ impl Built {
     /// The retained recursive dependency artifacts in selected-identity order.
     pub(super) fn dependency_artifacts(
         &self,
-    ) -> Vec<(&str, &Emission, &filament_contract_model::CheckedPackageV2)> {
+    ) -> Vec<(&str, &Emission, &filament_contract_model::CheckedPackage)> {
         self.unit
             .package()
             .dependency_selections()

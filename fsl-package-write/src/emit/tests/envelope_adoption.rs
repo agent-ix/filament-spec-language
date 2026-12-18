@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! QSL-766: `fsl-package` writes the `filament.checked-package/v2` envelope only
+//! QSL-766: `fsl-package` writes the `filament.checked-package/v3` envelope only
 //! through IR's typed encoder. It defines no envelope wire type of its own, so
 //! a member added to the envelope reaches FSL with the IR rev that adds it.
 

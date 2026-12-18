@@ -1345,11 +1345,10 @@ pub fn checked_package_refusal_code(
 /// Construct canonical package bytes from the package writer.
 pub fn emitted_package<E>(
     name: &str,
-    lock: &filament_contract_model::CheckedPackageLockV2,
-    policy: fsl_foundation::budget::AccountingPolicy,
+    lock: &filament_contract_model::CheckedPackageLock,
     encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
 ) -> Result<crate::EmittedPackage, E> {
-    crate::EmittedPackage::new(name, lock, policy, encode)
+    crate::EmittedPackage::new(name, lock, encode)
 }
 
 /// The package read/write crates' shared checked-body scans.

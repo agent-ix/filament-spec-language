@@ -87,7 +87,7 @@ fn assert_source_owned_bindings(emission: &Emission, expected_owner: &str) {
         );
     }
     let evidence = read_evidence(emission);
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -212,7 +212,7 @@ fn schedulability_claim_rows_emit_selected_release_and_mode_switch_bindings() {
     evidence
         .insert_domain_package_document(package_identity(&document), document)
         .expect("the original selected model supplies reader evidence");
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -303,12 +303,12 @@ fn emits_and_admits_the_normative_three_task_claim_bodies() {
     assert_eq!(claim_nodes.len(), 3);
 
     let bytes = emission.package().bytes();
-    let admitted = match CheckedPackageV2::read(
+    let admitted = match IrCheckedPackage::read(
         bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         result => panic!("the emitted task claims are admitted: {result:?}"),
     };
     let claims = admitted.schedulability_claims().collect::<Vec<_>>();
@@ -548,12 +548,12 @@ fn duplicate_claim_bodies_share_one_node_with_distinct_carrier_occurrences() {
          schedulable CtlFp2 on Ctl under fixed_priority;\n",
     );
     let emission = emit_checked(&package).expect("the duplicate claims emit");
-    let admitted = match CheckedPackageV2::read(
+    let admitted = match IrCheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         result => panic!("the duplicate claim body is admitted: {result:?}"),
     };
     let claims = admitted.schedulability_claims().collect::<Vec<_>>();
@@ -612,13 +612,13 @@ fn fp_id(emission: &Emission) -> Value {
     claim_with(&wire(emission), "schedulable", "fixed-priority")["node_id"].clone()
 }
 
-fn admit_ctl(emission: &Emission) -> filament_contract_model::CheckedPackageV2 {
-    match CheckedPackageV2::read(
+fn admit_ctl(emission: &Emission) -> filament_contract_model::CheckedPackage {
+    match IrCheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => *package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => *package,
         result => panic!("the emitted package is admitted: {result:?}"),
     }
 }

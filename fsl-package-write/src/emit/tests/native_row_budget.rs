@@ -34,7 +34,7 @@ fn mixed_emission() -> Emission {
     ))
 }
 
-fn native(emission: &Emission) -> CheckedPackageV2 {
+fn native(emission: &Emission) -> IrCheckedPackage {
     super::source_union_rows::admit_bytes(emission, &wire(emission))
 }
 

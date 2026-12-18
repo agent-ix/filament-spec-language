@@ -50,7 +50,6 @@ fn emitted_package_retains_declared_name() {
     let emitted = fsl_package_base::internal::emitted_package(
         "test/package",
         &lock,
-        fsl_foundation::budget::AccountingPolicy::V1,
         |_| Ok::<_, core::convert::Infallible>(vec![1, 2, 3]),
     )
     .expect("the encoder is infallible");

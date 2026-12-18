@@ -40,7 +40,7 @@ impl VisitFunding for InputPreparation<'_> {
 pub(crate) trait VisitKeys<B: VisitFunding> {
     fn application_key(
         &mut self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         application: &CheckedNodeId,
         budget: &mut B,
         locus: NativeJoinLocus,
@@ -51,7 +51,7 @@ impl VisitKeys<NativeJoinBudget> for StructuralKeys {
     #[implements("FR-531-AC-69")]
     fn application_key(
         &mut self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         application: &CheckedNodeId,
         budget: &mut NativeJoinBudget,
         locus: NativeJoinLocus,
@@ -67,7 +67,7 @@ impl VisitKeys<InputPreparation<'_>> for &WireGraph {
     #[implements("FR-940-AC-85")]
     fn application_key(
         &mut self,
-        _package: &CheckedPackageV2,
+        _package: &IrCheckedPackage,
         application: &CheckedNodeId,
         budget: &mut InputPreparation<'_>,
         _locus: NativeJoinLocus,

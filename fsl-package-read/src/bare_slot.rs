@@ -13,7 +13,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
-    CheckedCallableIdentity, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedPackageV2,
+    CheckedCallableIdentity, CheckedNodeId, CheckedNodeKind, CheckedNodeOwner, CheckedPackage as IrCheckedPackage,
     CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_exact::{NodeKey, ValueType};
@@ -396,7 +396,7 @@ fn slot_term<'n>(
     node: &'n Node,
     op: ControlOperation,
     descriptor: &ProtocolSlotDescriptor,
-    package: &'n CheckedPackageV2,
+    package: &'n IrCheckedPackage,
 ) -> Result<(&'n CheckedTerm, Site), SlotSelectionFailure> {
     match slot_term_using(
         node,
@@ -421,7 +421,7 @@ fn slot_term_using<'n>(
     node: &'n Node,
     op: ControlOperation,
     descriptor: &ProtocolSlotDescriptor,
-    package: &'n CheckedPackageV2,
+    package: &'n IrCheckedPackage,
     admission: &preparation::SlotAdmission<'_>,
 ) -> Result<(&'n CheckedTerm, Site), preparation::SlotFailure> {
     use ControlOperation as Op;
@@ -604,7 +604,7 @@ fn tied_order_using<'n>(
     node: &'n Node,
     op: ControlOperation,
     key: &NodeKey,
-    package: &'n CheckedPackageV2,
+    package: &'n IrCheckedPackage,
     admission: &preparation::SlotAdmission<'_>,
 ) -> Result<Vec<ProtocolSlotDescriptor>, preparation::SlotFailure> {
     let mut slots = Vec::new();
@@ -644,7 +644,7 @@ fn expression_term<'n>(
     node: &'n Node,
     op: ControlOperation,
     descriptor: &ProtocolSlotDescriptor,
-    package: &'n CheckedPackageV2,
+    package: &'n IrCheckedPackage,
     checker: bool,
 ) -> Result<(&'n CheckedTerm, Site), SlotSelectionFailure> {
     if checker && op == ControlOperation::Repeat && descriptor.index().is_none() {

@@ -3,8 +3,8 @@
 
 use super::{holds, reader_dispatch::with_dispatch, Twin, Unit, MODEL, POPULATION, UNLIMITED};
 use filament_contract_model::{
-    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackageV2,
-    CheckedPackageV2ReadResult,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage,
+    CheckedPackageReadResult,
 };
 use filament_exact::Meter;
 use filament_semantic_value::location::ExpressionOwner;
@@ -87,9 +87,9 @@ fn removing_all_foreign_body_or_guard_rows_names_the_exact_function() {
             .insert_domain_package_document(identity.as_str(), document.to_json_bytes())
             .expect("the selected model is supplied with its original identity");
     }
-    let original = CheckedPackageV2::read(bytes, limits.for_ir(), &evidence);
+    let original = IrCheckedPackage::read(bytes, limits.for_ir(), &evidence);
     assert!(
-        matches!(&original, CheckedPackageV2ReadResult::Admitted(_)),
+        matches!(&original, CheckedPackageReadResult::Admitted(_)),
         "the unmodified emission admits: {original:?}"
     );
     let base: Value = serde_json::from_slice(bytes).expect("checked package JSON");
@@ -141,8 +141,8 @@ fn removing_all_foreign_body_or_guard_rows_names_the_exact_function() {
         }
 
         let bytes = serde_json::to_vec(&wire).expect("the changed package serializes");
-        let CheckedPackageV2ReadResult::Refused(refusal) =
-            CheckedPackageV2::read(&bytes, limits.for_ir(), &evidence)
+        let CheckedPackageReadResult::Refused(refusal) =
+            IrCheckedPackage::read(&bytes, limits.for_ir(), &evidence)
         else {
             panic!("strict intake requires all locations of the selected {member}");
         };

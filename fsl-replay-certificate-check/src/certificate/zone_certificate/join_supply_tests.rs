@@ -15,7 +15,7 @@ use serde_json::json;
 mod child_composite_fixture;
 
 struct Fixture {
-    package: filament_contract_model::CheckedPackageV2,
+    package: filament_contract_model::CheckedPackage,
     supply: AbstractModelJoinSupply,
 }
 

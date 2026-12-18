@@ -989,7 +989,7 @@ mod tests {
 
     use filament_contract_model::{
         CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-        CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedPackageV2,
+        CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage,
     };
     use serde_json::{json, Value};
 
@@ -1032,7 +1032,7 @@ mod tests {
         fn check(
             &self,
             _selection: &CheckedHandoffSelection,
-            _package: &CheckedPackageV2,
+            _package: &IrCheckedPackage,
         ) -> Result<(), SelectionRefusal> {
             Ok(())
         }

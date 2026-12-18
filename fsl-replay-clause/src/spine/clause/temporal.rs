@@ -618,7 +618,7 @@ pub struct TemporalAuthentication<'a> {
     /// identity (FR-522 "Authentication").
     pub clock_rows: &'a fsl_package_base::TemporalBindingRows,
     /// The emitted bytes after strict checked-package admission.
-    pub admitted_package: &'a filament_contract_model::CheckedPackageV2,
+    pub admitted_package: &'a filament_contract_model::CheckedPackage,
 }
 
 /// FR-522 "Authentication": compare a `TraceBinding` against the profile and
@@ -631,7 +631,7 @@ pub struct TemporalAuthentication<'a> {
 /// temporal subject.
 /// The model-time configuration read from the admitted timed model and its unit.
 fn admitted_model_time_binding(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     subject: &fsl_package::checked_views::TemporalSubjectView<'_>,
 ) -> Result<Option<TraceBinding>, Box<ClauseDisposition>> {
     if subject.profile().definition.identity.as_ref() != TemporalProfile::Timed.identity() {
@@ -671,7 +671,7 @@ fn authenticate_binding(
     binding: Option<&TraceBinding>,
     subject: &fsl_package::checked_views::TemporalSubjectView<'_>,
     occurrence: u64,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
 ) -> Result<crate::spine::clause::AuthenticatedTemporalSelection, Box<ClauseDisposition>> {
     let model_time = admitted_model_time_binding(package, subject)?;
     let Some(binding) = binding.or(model_time.as_ref()) else {
@@ -726,7 +726,7 @@ pub(super) fn refused(
 
 /// Authenticate a timed supplied trace against its selected package occurrence.
 fn authenticate_bare_timed(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     name: &str,
     trace: &TraceInput,
 ) -> Result<Option<crate::spine::clause::AuthenticatedTemporalSelection>, Box<ClauseDisposition>> {
@@ -1246,7 +1246,7 @@ pub fn run_package_sampled(
 #[implements("FR-267-AC-42")]
 fn bind_admitted(
     report: &mut ClauseRunReport,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     name: &str,
     driven: Option<&filament_exact::NodeKey>,
 ) -> Result<(), PackageSelectionNotRead> {
@@ -1257,7 +1257,7 @@ fn bind_admitted(
 #[implements("FR-267-AC-42")]
 fn run_sampled(
     request: &PackageSampledRequest<'_>,
-    package: Option<&filament_contract_model::CheckedPackageV2>,
+    package: Option<&filament_contract_model::CheckedPackage>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     let mut report = evaluate_sampled(request, package)?;
     bind_admitted(
@@ -1272,7 +1272,7 @@ fn run_sampled(
 #[implements("FR-531-AC-76")]
 fn evaluate_sampled(
     request: &PackageSampledRequest<'_>,
-    package: Option<&filament_contract_model::CheckedPackageV2>,
+    package: Option<&filament_contract_model::CheckedPackage>,
 ) -> Result<Box<ClauseRunReport>, PackageSelectionNotRead> {
     if matches!(request.trace, TraceInput::Finite(_)) {
         return evaluate_finite_sampled(request);

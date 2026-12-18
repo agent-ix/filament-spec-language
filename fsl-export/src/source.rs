@@ -6,7 +6,7 @@ use crate::{
     map_package, package_clauses, ClauseFact, EffectiveLimits, MapSelection, Mapped,
     PopulationBound, Result,
 };
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use fsl_replay::spine::CheckedUnit;
 use ix_trace_rs::implements;
 use serde_json::Value;
@@ -17,7 +17,7 @@ use serde_json::Value;
 #[implements("FR-1015-AC-7", "FR-1015-AC-8", "FSpec-FR-121-AC-1")]
 pub fn map_compiled_package(
     checked: &CheckedUnit,
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     source: (&str, &str, &str),
     models: &[Vec<u8>],
     initial: Option<&Value>,
@@ -104,7 +104,7 @@ pub fn produce_compiled_source_export(
     initial: Option<InitialSnapshot>,
     spine_limits: fsl_replay::spine::SpineLimits,
     package_identity: String,
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     source_text: &str,
     source_authority: &str,
     models: &[Vec<u8>],

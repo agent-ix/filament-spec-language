@@ -14,7 +14,7 @@ const ENUMS: &str = "enum Status { READY, DONE }\n\
 fn fixture() -> (
     CheckedPackage,
     Emission,
-    filament_contract_model::CheckedPackageV2,
+    filament_contract_model::CheckedPackage,
 ) {
     let (_, source) = package_from_text(ENUMS);
     let emission = emit_checked(&source).expect("genuine enum emission");

@@ -6,7 +6,7 @@
 //! union type through them.
 
 use filament_contract_model::{
-    CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     ExactTypeProjectionErrorCode, NativeJoinBudget, SelectedExactIdentities,
 };
 
@@ -137,17 +137,17 @@ fn declaration<'p>(package: &'p CheckedPackage, name: &str) -> &'p CompositeDecl
 }
 
 /// IR's admission of the emitted bytes.
-pub(super) fn admit_bytes(emission: &Emission, wire: &Value) -> CheckedPackageV2 {
+pub(super) fn admit_bytes(emission: &Emission, wire: &Value) -> IrCheckedPackage {
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    match CheckedPackageV2::read(
+    match IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        CheckedPackageV2ReadResult::Admitted(package) => *package,
+        CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("IR admits the emitted package: {other:?}"),
     }
 }

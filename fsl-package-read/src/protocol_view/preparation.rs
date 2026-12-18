@@ -257,7 +257,7 @@ impl Admission<'_> {
 /// Same original ancestry, labels, layout order and duplicate-control refusal.
 #[implements("FR-226-AC-13")]
 pub(super) fn control_site_path_using(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &str,
     control: &CheckedNodeId,
     caller: Option<&dyn ReaderProvision>,
@@ -276,7 +276,7 @@ pub(super) fn control_site_path_using(
 }
 
 pub(super) fn control_site_paths(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &str,
     locus: &CheckedNodeId,
 ) -> Result<BTreeMap<CheckedNodeId, Vec<String>>, ControlSiteFailure> {
@@ -290,7 +290,7 @@ pub(super) fn control_site_paths(
 
 #[implements("FR-226-AC-13")]
 fn walk_control_site_paths_using(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &str,
     control: &CheckedNodeId,
     caller: Option<&dyn ReaderProvision>,

@@ -2,7 +2,7 @@
 //! Analyzer adapters for the original-request protocol issuance operations.
 
 use filament_checked::model::capability::{Capability, DeclarationFamily};
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_exact::Cancel;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_engine_protocol::protocol_analysis::realize::RealizabilityRoutePreparation;
@@ -22,7 +22,7 @@ struct AnalyzerRoutePreparation;
 impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
     fn premises(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &filament_contract_model::CheckedNodeId,
     ) -> Result<
         fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
@@ -33,7 +33,7 @@ impl RealizabilityRoutePreparation for AnalyzerRoutePreparation {
 
     fn arena_names(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &filament_contract_model::CheckedNodeId,
         premises: &fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
     ) -> Result<
@@ -118,7 +118,7 @@ fn finished(
 fn projection(
     index: RequestIndex,
     engine: &Engine,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: &ProjectionRequest,
     cancel: &Cancel,
     output: &mut OutputAdmission,
@@ -165,7 +165,7 @@ fn projection(
 fn realizability<'p>(
     index: RequestIndex,
     engine: &Engine,
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: &RealizabilityRequest<'p>,
     cancel: &Cancel,
     output: &mut OutputAdmission,
@@ -219,7 +219,7 @@ fn realizability<'p>(
 #[implements("FR-276-AC-7")]
 pub fn projection_item<'a>(
     index: RequestIndex,
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     request: ProjectionRequest,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
@@ -237,7 +237,7 @@ pub fn projection_item<'a>(
 #[implements("FR-276-AC-7")]
 pub(crate) fn projection_item_owned<'a>(
     index: RequestIndex,
-    package: Box<CheckedPackageV2>,
+    package: Box<IrCheckedPackage>,
     request: ProjectionRequest,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
@@ -256,7 +256,7 @@ pub(crate) fn projection_item_owned<'a>(
 #[implements("FR-276-AC-7")]
 pub fn realizability_item<'a>(
     index: RequestIndex,
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     request: RealizabilityRequest<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(
@@ -274,7 +274,7 @@ pub fn realizability_item<'a>(
 #[implements("FR-276-AC-7")]
 pub(crate) fn realizability_item_owned<'a>(
     index: RequestIndex,
-    package: Box<CheckedPackageV2>,
+    package: Box<IrCheckedPackage>,
     request: RealizabilityRequest<'a>,
 ) -> AnalyzeItem<'a> {
     AnalyzeItem::new_with_output_admission(

@@ -1179,7 +1179,7 @@ fn still_document() -> Vec<u8> {
 /// The admitted bytes `package` was written to, with the identity and
 /// equality rows of its handoff.
 struct Handoff {
-    admitted: fsl_package::CheckedPackageV2,
+    admitted: fsl_package::IrCheckedPackage,
     identities: fsl_package::ReadIdentityRows,
     equality: fsl_package::ReadEqualityRows,
 }

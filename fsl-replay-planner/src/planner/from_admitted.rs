@@ -279,7 +279,7 @@ impl Work<'_> {
     }
     fn key(
         &mut self,
-        owner: &filament_contract_model::CheckedPackageV2,
+        owner: &filament_contract_model::CheckedPackage,
         node: &filament_contract_model::CheckedNodeId,
         keys: &mut StructuralKeys,
     ) -> Result<NodeKey, PackageCompositionRefusal> {

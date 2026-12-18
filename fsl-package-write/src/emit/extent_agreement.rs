@@ -33,7 +33,7 @@
 
 use filament_contract_model::{
     read_checked_package, CheckedNodeId, CheckedNodeTag, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CompleteLoweringProfileV2,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CompleteLoweringProfileV2,
     CompleteLoweringRecordV2,
 };
 use filament_semantic_value::checking::CheckMode;
@@ -145,7 +145,7 @@ pub(super) fn records() -> Vec<CompositeDeclaration> {
 
 /// The checked, emitted package holding [`records`], read back by IR's own
 /// v2 reader.
-fn emitted() -> (TypeEnvironment, Value, Box<CheckedPackageV2>) {
+fn emitted() -> (TypeEnvironment, Value, Box<IrCheckedPackage>) {
     let types = TypeEnvironment::new(records(), []).expect("FR-143 admits the fixtures");
     let (wire, admitted, omitted) = emit_and_read(types.clone());
     assert_eq!(omitted, []);
@@ -154,7 +154,7 @@ fn emitted() -> (TypeEnvironment, Value, Box<CheckedPackageV2>) {
 
 /// Check and emit a package declaring `types`, and read it with IR's v2
 /// reader: the wire, IR's package and the emitter's omissions.
-fn emit_and_read(types: TypeEnvironment) -> (Value, Box<CheckedPackageV2>, Vec<OmittedNode>) {
+fn emit_and_read(types: TypeEnvironment) -> (Value, Box<IrCheckedPackage>, Vec<OmittedNode>) {
     let package = package_declaring(types);
     let emission = emit(
         &package,
@@ -185,7 +185,7 @@ pub(super) fn package_declaring(types: TypeEnvironment) -> CheckedPackage {
 }
 
 /// IR's v2 reading of `emission`, with its wire.
-fn read_emission(emission: &Emission) -> (Value, Box<CheckedPackageV2>) {
+fn read_emission(emission: &Emission) -> (Value, Box<IrCheckedPackage>) {
     let wire = wire(emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
@@ -239,7 +239,7 @@ fn node_ref(key: &NodeKey) -> Value {
 }
 
 /// IR's lowering of `id` with every family supported and bounds required.
-fn ir_lowering(package: &CheckedPackageV2, id: &CheckedNodeId) -> CompleteLoweringRecordV2 {
+fn ir_lowering(package: &IrCheckedPackage, id: &CheckedNodeId) -> CompleteLoweringRecordV2 {
     let profile = CompleteLoweringProfileV2 {
         reference: filament_contract_model::LoweringProfileRef {
             authority: "test".into(),
@@ -366,7 +366,7 @@ fn emitted_measure() -> (
     TypeEnvironment,
     CompositeDeclaration,
     Value,
-    Box<CheckedPackageV2>,
+    Box<IrCheckedPackage>,
     filament_exact::UnitId,
 ) {
     let (units, metre) = source_metre_units();
@@ -671,7 +671,7 @@ const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
 
 /// `declarations` checked from source text through S1 to S4, emitted at
 /// its form spans and read back by IR's v2 reader.
-fn emit_text(declarations: &str) -> (CheckedPackage, Value, Box<CheckedPackageV2>) {
+fn emit_text(declarations: &str) -> (CheckedPackage, Value, Box<IrCheckedPackage>) {
     let qsl3309_parser_context = fsl_cst::ParserContext::new();
     let text = format!("{HEADER}{declarations}\n");
     let parsed = fsl_cst::parse(

@@ -41,7 +41,7 @@ fn view(fixture: &Fixture, max_states: usize) -> Result<ProtocolStepView, StepVi
 
 /// A litmus protocol whose `left` branch makes `stores` relaxed stores of
 /// `x` and whose `right` branch loads it, with both package forms.
-fn litmus(stores: usize) -> (Case, Box<filament_contract_model::CheckedPackageV2>) {
+fn litmus(stores: usize) -> (Case, Box<filament_contract_model::CheckedPackage>) {
     let stores: String = (1..=stores)
         .map(|at| store(&format!("S{at}"), "x", "StoreOne"))
         .collect();

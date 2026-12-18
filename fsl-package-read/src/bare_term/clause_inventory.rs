@@ -4,7 +4,7 @@
 use std::cmp::Ordering;
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2, ClaimNameRow, NativeJoinLocus,
+    CheckedNodeKind, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage, ClaimNameRow, NativeJoinLocus,
     NativeJoinLocusSource, StateForm,
 };
 use ix_trace_rs::implements;
@@ -30,7 +30,7 @@ struct RankedClaim<'a> {
 
 #[implements("FR-940-AC-67")]
 pub(super) fn prepared_rows<'a>(
-    admitted: &'a CheckedPackageV2,
+    admitted: &'a IrCheckedPackage,
     input: &mut InputPreparation<'_>,
 ) -> PreparationResult<Vec<ClauseRow<'a>>> {
     input.at_locus(LOCUS, |input| ordered_rows(admitted, input))
@@ -38,7 +38,7 @@ pub(super) fn prepared_rows<'a>(
 
 #[implements("FR-940-AC-67")]
 fn ordered_rows<'a>(
-    admitted: &'a CheckedPackageV2,
+    admitted: &'a IrCheckedPackage,
     input: &mut InputPreparation<'_>,
 ) -> PreparationResult<Vec<ClauseRow<'a>>> {
     let all = admitted.claim_names().unwrap_or_default();

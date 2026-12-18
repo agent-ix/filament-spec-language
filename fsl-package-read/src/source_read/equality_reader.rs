@@ -4,7 +4,7 @@
 use crate::native_row as charge;
 use crate::NativeRowError;
 use filament_contract_model::{
-    CheckedPackageV2, NativeJoinLocus, NativeJoinLocusSource, SelectedEqualityApplicationRow,
+    CheckedPackage as IrCheckedPackage, NativeJoinLocus, NativeJoinLocusSource, SelectedEqualityApplicationRow,
     SelectedEqualityFactRow,
 };
 use filament_semantic_value::declaration::AdmittedEqualityDecision;
@@ -45,7 +45,7 @@ struct EqualityRows {
 test_support_api! {
 fn admitted_equality(
     emission: &Emission,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
     budget: &mut filament_contract_model::NativeJoinBudget,
@@ -64,7 +64,7 @@ fn admitted_equality(
 pub(crate) fn admitted_equality_from(
     emission: &Emission,
     rows: &EqualityRows,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     application: &filament_contract_model::CheckedNodeId,
     occurrence: &filament_contract_model::CheckedOccurrence,
     budget: &mut filament_contract_model::NativeJoinBudget,
@@ -90,7 +90,7 @@ pub(crate) fn admitted_equality_from(
 #[implements("FR-531-AC-29")]
 pub fn equality_witness(
     emission: &Emission,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<crate::ReadEqualityRows, NativeRowError> {
     let locus = charge::start(budget, "equality_witness")?;

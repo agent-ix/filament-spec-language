@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-320 (TC-827): the union type node, the construction node and the
-//! `case` node, lowered from source, emitted as `filament.checked-package/v2`
+//! `case` node, lowered from source, emitted as `filament.checked-package/v3`
 //! and read back through FSL's whole I2 read.
 
 use super::*;
@@ -335,12 +335,12 @@ fn records_go_with_their_applications(
         assert!(!omitted_keys.contains(&key), "{entry}");
     }
     assert_eq!(of_form(&wire, "value_validity").len(), written);
-    let admitted = match filament_contract_model::CheckedPackageV2::read(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(admitted) => admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => admitted,
         failure => panic!("the strict reader admits the remaining package: {failure:?}"),
     };
     let rows = admitted
@@ -479,12 +479,12 @@ fn an_omitted_owner_leaves_a_shared_application_with_the_written_owners_record()
 
     let wire = wire(&emission);
     let graph = WireGraph::of_package_value(&wire).unwrap();
-    let admitted = match filament_contract_model::CheckedPackageV2::read(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(admitted) => admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => admitted,
         failure => panic!("the strict reader admits the package: {failure:?}"),
     };
     let key_of = |id: &CheckedNodeId| {

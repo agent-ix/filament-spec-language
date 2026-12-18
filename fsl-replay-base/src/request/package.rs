@@ -7,7 +7,7 @@ use filament_canonical::{Document, Node, NodeRef, ReadError};
 use filament_contract_model::CheckedRefinementInternal;
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageV2,
+    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackage as IrCheckedPackage,
 };
 use ix_trace_rs::implements;
 
@@ -78,7 +78,7 @@ impl ReplayPackage {
         &self,
         evidence: &CheckedPackageEvidence,
         limits: CheckedPackageReadLimits,
-    ) -> Result<Box<CheckedPackageV2>, ReplayPackageAdmissionRefusal> {
+    ) -> Result<Box<IrCheckedPackage>, ReplayPackageAdmissionRefusal> {
         match read_checked_package(&self.bytes, limits, evidence) {
             CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
             CheckedPackageDispatchResult::Refused(refusal) => {
@@ -103,7 +103,7 @@ impl ReplayPackage {
         &self,
         evidence: &CheckedPackageEvidence,
         limits: fsl_package_base::V2ReadLimits,
-    ) -> Result<Box<CheckedPackageV2>, ReplayPackageAdmissionRefusal> {
+    ) -> Result<Box<IrCheckedPackage>, ReplayPackageAdmissionRefusal> {
         use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
         use fsl_package_read::internal::package_admission::{
             budget_exhausted_refusal, budget_incomplete_refusal,

@@ -19,8 +19,8 @@ mod model_fixture;
 mod tests {
     use super::*;
     use filament_contract_model::{
-        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2,
-        CheckedPackageV2ReadResult, ExactTypeProjectionError,
+        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage,
+        CheckedPackageReadResult, ExactTypeProjectionError,
     };
     use filament_semantic_value::checking::{CheckMode, CheckingLimits};
     use ix_trace_rs::trace;
@@ -29,7 +29,7 @@ mod tests {
 
     struct Fixture {
         emission: fsl_package_base::Emission,
-        admitted: CheckedPackageV2,
+        admitted: IrCheckedPackage,
         checked: crate::CheckedPackage,
     }
 
@@ -91,7 +91,7 @@ mod tests {
         for feature in wire["lock"]["required_features"].as_array().unwrap() {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        let CheckedPackageV2ReadResult::Admitted(admitted) = CheckedPackageV2::read(
+        let CheckedPackageReadResult::Admitted(admitted) = IrCheckedPackage::read(
             emission.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,

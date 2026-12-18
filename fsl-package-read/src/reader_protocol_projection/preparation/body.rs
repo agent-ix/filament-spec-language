@@ -5,7 +5,7 @@ use crate::wire_id::WireGraphPreparationError;
 use filament_contract_model::{
     CheckedBodyLocationCursorError, CheckedBodyLocationOrigin, CheckedBodyLocationRead,
     CheckedBodyLocations, CheckedBodyLocationsWithBudget, CheckedKeyOrdinal, CheckedNodeId,
-    CheckedOccurrence, CheckedPackageV2, CheckedTraversalBudget, CheckedTraversalCharge,
+    CheckedOccurrence, CheckedPackage as IrCheckedPackage, CheckedTraversalBudget, CheckedTraversalCharge,
 };
 use ix_trace_rs::implements;
 
@@ -226,7 +226,7 @@ impl CheckedTraversalBudget for FundedTraversal<'_> {
 impl<'p, 'c> Cursor<'p, 'c> {
     #[implements("FR-226-AC-13")]
     fn new(
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         function: &CheckedNodeId,
         admission: &Admission<'c>,
     ) -> Result<Self, BuildError> {
@@ -296,7 +296,7 @@ struct Captured {
 #[implements("FR-752-AC-26")]
 pub(in crate::reader_protocol_projection) fn locate(
     projection: &mut ReaderProtocolProjection,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     caller: Option<MapFunding<'_>>,
 ) -> Result<(), BuildError> {
     let Some(data) = package.checked_term_data() else {

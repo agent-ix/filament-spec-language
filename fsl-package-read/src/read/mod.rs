@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! The I2 reader for admitted checked-package/v2 bytes (FSpec FR-322).
+//! The I2 reader for admitted checked-package bytes (FSpec FR-322).
 //!
 //! Contract IR parses and validates the envelope, graph, lock, source map
 //! and diagnostics. This layer checks the requested library name against the
@@ -12,16 +12,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageIncomplete, CheckedPackageLimit,
-    CheckedPackageRefusalCode, CheckedPackageV2, CheckedPackageV2ReadResult, CheckedSemanticNodeV2,
-    CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
+    CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageIncomplete,
+    CheckedPackageLimit, CheckedPackageReadResult, CheckedPackageRefusalCode,
+    CheckedSemanticNodeV2, CheckedSourceMapEntry, CheckedSourceRef, CheckedSourceRegion,
 };
 
 use crate::wire_id::{WireGraph, WireIdError};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::node_table::{scoped, DebugTable, DebugWith, With};
 use filament_semantic_value::provenance::OccurrenceKey;
-use fsl_foundation::budget::AccountingPolicy;
 use fsl_foundation::diagnostic::{Code, JsonPointer, LimitExceeded, Locus, StageFailure, Staged};
 #[cfg(any(test, feature = "test-support"))]
 use fsl_foundation::source::provenance::InvalidProvenance;
@@ -52,22 +51,22 @@ mod timed_model;
 
 /// Packages admitted by prior I2 reads, keyed by their declared library name.
 #[derive(Debug, Default)]
-pub struct AdmittedPackages(BTreeMap<LibraryName, Arc<CheckedPackageV2>>);
+pub struct AdmittedPackages(BTreeMap<LibraryName, Arc<IrCheckedPackage>>);
 
 impl AdmittedPackages {
     /// Share an already admitted package without re-reading or copying it.
-    pub fn shared_package(&self, name: &LibraryName) -> Option<Arc<CheckedPackageV2>> {
+    pub fn shared_package(&self, name: &LibraryName) -> Option<Arc<IrCheckedPackage>> {
         self.0.get(name).map(Arc::clone)
     }
 
     /// The package a prior read admitted at `name`.
-    pub fn package(&self, name: &LibraryName) -> Option<&CheckedPackageV2> {
+    pub fn package(&self, name: &LibraryName) -> Option<&IrCheckedPackage> {
         self.0.get(name).map(Arc::as_ref)
     }
 }
 
 pub(crate) fn admitted_packages_from_map(
-    packages: BTreeMap<LibraryName, Arc<CheckedPackageV2>>,
+    packages: BTreeMap<LibraryName, Arc<IrCheckedPackage>>,
 ) -> AdmittedPackages {
     AdmittedPackages(packages)
 }
@@ -78,6 +77,7 @@ pub(crate) fn admitted_packages_from_map(
 /// emissions are read only after their own dependencies, with exact package
 /// identities selected by each package lock.
 #[implements("FR-640-AC-17")]
+#[implements("FR-096-AC-26")]
 pub fn read_import_view(
     package: &EmittedPackage,
     artifact_identity: RawSourceRef,
@@ -94,34 +94,7 @@ pub fn read_import_view(
         domain_packages,
         ClosureAdmissions {
             admitted,
-            staging: None,
-        },
-        limits,
-        closure,
-    )
-}
-
-/// Admit a package and its linked dependencies under their checked wire
-/// formats. The strict reader verifies that all executable dependencies bind
-/// the same accounting policy before this call publishes the closure.
-#[implements("FSpec-FR-322-AC-684")]
-pub fn read_versioned_import_view(
-    package: &EmittedPackage,
-    artifact_identity: RawSourceRef,
-    identity: LibraryName,
-    domain_packages: &ModelPackageInput,
-    admitted: &mut AdmittedPackages,
-    limits: V2ReadLimits,
-    closure: &ClosureProvision,
-) -> Result<ImportView, ImportViewRefusal> {
-    read_import_closure(
-        package,
-        artifact_identity,
-        identity,
-        domain_packages,
-        ClosureAdmissions {
-            admitted,
-            staging: Some(AdmittedPackages::default()),
+            staging: AdmittedPackages::default(),
         },
         limits,
         closure,
@@ -130,31 +103,24 @@ pub fn read_versioned_import_view(
 
 struct ClosureAdmissions<'a> {
     admitted: &'a mut AdmittedPackages,
-    // The successor lends a closure only after its root binds every child.
-    // The legacy entry retains individual reads as it advances.
-    staging: Option<AdmittedPackages>,
+    // A closure publishes its new admissions only after its root admits.
+    staging: AdmittedPackages,
 }
 
 impl ClosureAdmissions<'_> {
-    fn package(&self, name: &LibraryName) -> Option<&Arc<CheckedPackageV2>> {
+    fn package(&self, name: &LibraryName) -> Option<&Arc<IrCheckedPackage>> {
         self.staging
-            .as_ref()
-            .and_then(|staging| staging.0.get(name))
+            .0
+            .get(name)
             .or_else(|| self.admitted.0.get(name))
     }
 
-    fn retain(&mut self, name: LibraryName, package: Arc<CheckedPackageV2>) {
-        self.staging
-            .as_mut()
-            .unwrap_or(&mut *self.admitted)
-            .0
-            .insert(name, package);
+    fn retain(&mut self, name: LibraryName, package: Arc<IrCheckedPackage>) {
+        self.staging.0.insert(name, package);
     }
 
-    fn finish(self) {
-        if let Some(mut staging) = self.staging {
-            self.admitted.0.append(&mut staging.0);
-        }
+    fn finish(mut self) {
+        self.admitted.0.append(&mut self.staging.0);
     }
 }
 
@@ -167,7 +133,6 @@ fn read_import_closure(
     limits: V2ReadLimits,
     closure: &ClosureProvision,
 ) -> Result<ImportView, ImportViewRefusal> {
-    let versioned = admissions.staging.is_some();
     let mut pending: Vec<(LibraryName, bool)> = package
         .identity()
         .lock
@@ -248,7 +213,6 @@ fn read_import_closure(
             emission.artifact_identity().clone(),
             limits,
             &evidence,
-            versioned,
         )
         .map_err(|refusal| ImportViewRefusal::Read {
             package: dependency.clone(),
@@ -289,7 +253,6 @@ fn read_import_closure(
         artifact_identity.clone(),
         limits,
         &evidence,
-        versioned,
     )
     .map_err(|refusal| ImportViewRefusal::Read {
         package: identity.clone(),
@@ -353,7 +316,7 @@ fn add_dependency_evidence(
 
 fn source_map_has_identity(
     source_map: &PackageSourceMap,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     expected: &RawSourceRef,
 ) -> Result<bool, ImportViewRefusal> {
     let graph = wire_graph(package).map_err(|_| ImportViewRefusal::Read {
@@ -387,10 +350,10 @@ pub use state_graph_root::{
 };
 pub use timed_model::{
     CheckedClockPlace, CheckedConstraintTarget, CheckedGuardFamily, CheckedGuardPart,
-    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind, ClockComparison,
-    ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode, ResolvedClockPathStep,
-    TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes, TimedModelReadFailure,
-    TimedNodeMetadata, UrgencyNode,
+    CheckedGuardQuantifier, CheckedResetTarget, CheckedTimeSource, CheckedTimeSourceKind,
+    ClockComparison, ClockConstraintNode, ClockGuardNode, ClockPathStep, ClockResetNode,
+    ResolvedClockPathStep, TimeInvariantNode, TimedLiteralTypes, TimedModelError, TimedModelNodes,
+    TimedModelReadFailure, TimedNodeMetadata, UrgencyNode,
 };
 
 pub(crate) fn project_clock_place(
@@ -405,7 +368,7 @@ pub(crate) fn direct_union_presence_path(
     CheckedClockPlace::direct_union_presence_path(node)
 }
 
-/// A test's view of one [`read_checked_package_v2`] outcome, T-4's
+/// A test's view of one [`read_checked_package_fixture`] outcome, T-4's
 /// `Result` unpacked so a test matches every arm by pattern.
 #[cfg(any(test, feature = "test-support"))]
 #[derive(Debug, Eq, PartialEq)]
@@ -419,7 +382,7 @@ pub enum Read {
         /// See [`V2Read::effective_limits`].
         effective_limits: V2ReadLimits,
         /// The complete IR-admitted graph retained by the reader.
-        admitted: Arc<CheckedPackageV2>,
+        admitted: Arc<IrCheckedPackage>,
         /// Typed timed-model projections reconstructed from the admitted graph.
         timed_models: Vec<TimedModelNodes>,
     },
@@ -433,7 +396,7 @@ pub enum Read {
     Fault(filament_semantic_value::catalog::InternalFault),
 }
 
-/// [`read_checked_package_v2`], viewed as a [`Read`].
+/// [`read_checked_package_fixture`], viewed as a [`Read`].
 #[cfg(any(test, feature = "test-support"))]
 pub fn read_v2(
     bytes: &[u8],
@@ -441,7 +404,7 @@ pub fn read_v2(
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
 ) -> Read {
-    match read_checked_package_v2(bytes, identity, limits, evidence) {
+    match read_checked_package_fixture(bytes, identity, limits, evidence) {
         Ok(staged) => {
             let V2Read {
                 package,
@@ -500,7 +463,7 @@ fn occurrence(
 /// "Operand index segments"): every id the package holds resolves its index
 /// segments against this graph.
 #[implements("NFR-141-AC-25")]
-pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireIdError> {
+pub(crate) fn wire_graph(package: &IrCheckedPackage) -> Result<WireGraph, WireIdError> {
     #[cfg(any(test, feature = "test-support"))]
     WIRE_GRAPH_BUILD_COUNT.with(|count| count.set(count.get() + 1));
     let graph = package.resolved_graph();
@@ -517,7 +480,7 @@ pub(crate) fn wire_graph(package: &CheckedPackageV2) -> Result<WireGraph, WireId
 /// admission. The caller retains its original first work/storage/cancel stop.
 #[implements("NFR-141-AC-25")]
 pub(crate) fn wire_graph_with(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     budget: &mut (impl fsl_foundation::budget::DiagnosticPreparationBudget + ?Sized),
 ) -> Result<WireGraph, crate::wire_id::WireGraphPreparationError> {
     #[cfg(any(test, feature = "test-support"))]
@@ -535,7 +498,7 @@ thread_local! {
     static STRICT_READ_COUNT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-/// How many strict I2 reads ([`read_checked_package_v2_at`]) this thread has
+/// How many strict I2 reads ([`read_checked_package_at`]) this thread has
 /// started.
 #[cfg(any(test, feature = "test-support"))]
 pub fn strict_read_count() -> usize {
@@ -635,7 +598,6 @@ impl Artifact {
 #[derive(Clone, Eq, PartialEq)]
 #[doc(hidden)]
 pub struct V2Read {
-    accounting_policy: AccountingPolicy,
     /// The admitted package's structural exports.
     #[doc(hidden)]
     pub package: ImportView,
@@ -650,7 +612,7 @@ pub struct V2Read {
     /// IR's admitted package, supplied to a later read whose
     /// `dependency_selections` name it.
     #[doc(hidden)]
-    pub admitted: Arc<CheckedPackageV2>,
+    pub admitted: Arc<IrCheckedPackage>,
     /// Typed timed-model projections reconstructed from the admitted graph.
     #[doc(hidden)]
     pub timed_models: Vec<TimedModelNodes>,
@@ -658,8 +620,8 @@ pub struct V2Read {
 
 impl V2Read {
     /// The policy authenticated by the package's own carrier and lock.
-    pub fn accounting_policy(&self) -> AccountingPolicy {
-        self.accounting_policy
+    pub fn accounting_policy(&self) -> &str {
+        self.admitted.accounting_policy()
     }
 }
 
@@ -668,18 +630,13 @@ impl V2Read {
 impl DebugWith for V2Read {
     fn fmt_with(&self, f: &mut std::fmt::Formatter<'_>, table: &DebugTable) -> std::fmt::Result {
         let V2Read {
-            accounting_policy,
             package,
             source_map,
             effective_limits,
             admitted,
             timed_models,
         } = self;
-        let mut record = f.debug_struct("V2Read");
-        if *accounting_policy != AccountingPolicy::V1 {
-            record.field("accounting_policy", accounting_policy);
-        }
-        record
+        f.debug_struct("V2Read")
             .field("package", &With(package, table))
             .field("source_map", &With(source_map, table))
             .field("effective_limits", effective_limits)
@@ -705,7 +662,7 @@ fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
     Err(StageFailure::Refused(refusal))
 }
 
-/// Read and verify `bytes` as a `filament.checked-package/v2` artifact claiming
+/// Read and verify `bytes` as the current checked-package artifact claiming
 /// library identity `identity` (ADR-011 §4 I2, all three verified-binding
 /// conditions). A wire artifact carries no library identity of its own --
 /// that is an FR-307 source-level fact the caller already knows (the import
@@ -714,38 +671,13 @@ fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
 /// `evidence` supplies selected domain package documents, admitted
 /// dependency packages and supported features. The caller supplies the
 /// package's expected library name from its manifest or import declaration.
-pub fn read_checked_package_v2_at(
+#[implements("FR-096-AC-26")]
+pub fn read_checked_package_at(
     bytes: &[u8],
     identity: LibraryName,
     artifact_identity: RawSourceRef,
     limits: V2ReadLimits,
     evidence: &CheckedPackageEvidence,
-) -> V2ReadOutcome {
-    read_checked_package_at(bytes, identity, artifact_identity, limits, evidence, false)
-}
-
-/// Read and verify either version of a checked package, retaining its
-/// authenticated accounting identity for the caller's later association.
-///
-/// This is package intake. Execution must separately admit that policy.
-#[implements("FSpec-FR-322-AC-684")]
-pub fn read_versioned_checked_package_at(
-    bytes: &[u8],
-    identity: LibraryName,
-    artifact_identity: RawSourceRef,
-    limits: V2ReadLimits,
-    evidence: &CheckedPackageEvidence,
-) -> V2ReadOutcome {
-    read_checked_package_at(bytes, identity, artifact_identity, limits, evidence, true)
-}
-
-fn read_checked_package_at(
-    bytes: &[u8],
-    identity: LibraryName,
-    artifact_identity: RawSourceRef,
-    limits: V2ReadLimits,
-    evidence: &CheckedPackageEvidence,
-    versioned: bool,
 ) -> V2ReadOutcome {
     #[cfg(any(test, feature = "test-support"))]
     STRICT_READ_COUNT.with(|count| count.set(count.get() + 1));
@@ -758,21 +690,9 @@ fn read_checked_package_at(
             u128::try_from(bytes.len()).unwrap_or(u128::MAX),
         )));
     }
-    let read = if versioned {
-        CheckedPackageV2::read_versioned(bytes, limits.for_ir(), evidence)
-    } else {
-        CheckedPackageV2::read(bytes, limits.for_ir(), evidence)
-    };
+    let read = IrCheckedPackage::read(bytes, limits.for_ir(), evidence);
     match read {
-        CheckedPackageV2ReadResult::Admitted(package) => {
-            let Some(accounting_policy) =
-                AccountingPolicy::from_identity(package.accounting_policy())
-            else {
-                return refused(V2ReadRefusal::Fault(InternalFault::new(
-                    "I2",
-                    "admitted-package-accounting-policy-is-supported",
-                )));
-            };
+        CheckedPackageReadResult::Admitted(package) => {
             if package.name() != identity.as_str() {
                 return refused(fsl_package_base::V2ReadRefusal::IdentityMismatch {
                     expected: identity,
@@ -848,7 +768,6 @@ fn read_checked_package_at(
             };
             match ImportView::of(&candidate) {
                 Ok(view) => Ok(Staged::new(V2Read {
-                    accounting_policy,
                     package: view,
                     source_map,
                     effective_limits: limits,
@@ -860,7 +779,7 @@ fn read_checked_package_at(
                 ))),
             }
         }
-        CheckedPackageV2ReadResult::Refused(mut refusal) => {
+        CheckedPackageReadResult::Refused(mut refusal) => {
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             let artifact = Artifact::new(artifact_identity);
             let locus =
@@ -870,15 +789,10 @@ fn read_checked_package_at(
                 };
             refused(match (refusal.code, &refusal.contract_version, locus) {
                 (CheckedPackageRefusalCode::UnknownContractVersion, Some(actual), Some(locus)) => {
-                    let expected = if versioned {
-                        "filament.checked-package/v2, filament.checked-package/v3"
-                    } else {
-                        filament_contract_model::CHECKED_PACKAGE_V2
-                    };
                     fsl_package_base::V2ReadRefusal::UnsupportedVersion {
                         wire: fsl_package_base::internal::unsupported_wire(
                             actual.clone(),
-                            expected,
+                            filament_contract_model::CHECKED_PACKAGE,
                         ),
                         locus,
                     }
@@ -889,7 +803,7 @@ fn read_checked_package_at(
                 },
             })
         }
-        CheckedPackageV2ReadResult::CatalogUnavailable(_) => {
+        CheckedPackageReadResult::CatalogUnavailable(_) => {
             refused(fsl_package_base::V2ReadRefusal::Fault(InternalFault::new(
                 "I2",
                 "operation-catalog-unavailable",
@@ -897,10 +811,10 @@ fn read_checked_package_at(
         }
         // The host refused an allocation the read had admitted: a tool fault,
         // not a judgement of the package.
-        CheckedPackageV2ReadResult::HostAllocationFailed(failure) => refused(
+        CheckedPackageReadResult::HostAllocationFailed(failure) => refused(
             fsl_package_base::V2ReadRefusal::HostAllocationFailed(failure),
         ),
-        CheckedPackageV2ReadResult::Incomplete(CheckedPackageIncomplete {
+        CheckedPackageReadResult::Incomplete(CheckedPackageIncomplete {
             limit_kind: kind,
             limit,
             consumed,
@@ -915,9 +829,9 @@ fn read_checked_package_at(
 }
 
 /// Test-only convenience for fixtures whose bytes have no FR-001 caller
-/// binding. Production reads must use [`read_checked_package_v2_at`].
+/// binding. Production reads must use [`read_checked_package_at`].
 #[cfg(any(test, feature = "test-support"))]
-pub fn read_checked_package_v2(
+pub fn read_checked_package_fixture(
     bytes: &[u8],
     identity: LibraryName,
     limits: V2ReadLimits,
@@ -932,7 +846,7 @@ pub fn read_checked_package_v2(
             )));
         }
     };
-    read_checked_package_v2_at(bytes, identity, artifact_identity, limits, evidence)
+    read_checked_package_at(bytes, identity, artifact_identity, limits, evidence)
 }
 
 #[cfg(any(test, feature = "test-support"))]

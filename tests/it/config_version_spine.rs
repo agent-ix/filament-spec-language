@@ -475,7 +475,7 @@ fn walkthrough_requests_reproduce_the_documented_exit_codes() {
             let compiled = compile_file(&path.join("compile.json"));
             assert_eq!(compiled.status.code(), Some(0), "{compiled:?}");
             let package: Value = serde_json::from_slice(&compiled.stdout).unwrap();
-            assert_eq!(package["contract_version"], "filament.checked-package/v2");
+            assert_eq!(package["contract_version"], "filament.checked-package/v3");
         }
     }
 

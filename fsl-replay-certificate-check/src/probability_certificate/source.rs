@@ -121,7 +121,7 @@ pub enum ProbabilitySourceError {
 /// package names the source and the package name; the byte provision
 /// supplies the source and the documents.
 pub struct ProbabilityPackageRequest<'a> {
-    /// The emitted `filament.checked-package/v2` bytes.
+    /// The emitted `filament.checked-package/v3` bytes.
     pub package: &'a [u8],
     /// The package name the request states, which must be the package's own.
     pub package_name: Option<&'a str>,

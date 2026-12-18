@@ -1362,7 +1362,7 @@ fn protocol_check_sites(
         .collect()
 }
 
-/// A checked package emitted as `filament.checked-package/v2` bytes, with the
+/// A checked package emitted as `filament.checked-package/v3` bytes, with the
 /// sources another party needs to import or replay it and an owner-specific
 /// context when the caller requests one.
 #[derive(Clone, Debug)]
@@ -2462,7 +2462,7 @@ fn check_observed<W: SourceWriter>(
     })
 }
 
-/// E4: emit `checked` as `filament.checked-package/v2` bytes with its source
+/// E4: emit `checked` as `filament.checked-package/v3` bytes with its source
 /// provision (FR-278). It runs no stage up to S4.
 pub fn package<W: SourceWriter>(
     checked: &CheckedUnit,

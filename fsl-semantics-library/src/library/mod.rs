@@ -62,9 +62,9 @@ impl LibraryName {
 
     /// The identity of an admitted checked package: its `name()`. The strict
     /// checked-package reader refuses an empty package name (`/name`,
-    /// `MalformedWire`), so every `CheckedPackageV2` names a library
+    /// `MalformedWire`), so every `IrCheckedPackage` names a library
     /// identity and this needs no refusal (FR-940 `identity`).
-    pub fn of_package(package: &filament_contract_model::CheckedPackageV2) -> Self {
+    pub fn of_package(package: &filament_contract_model::CheckedPackage) -> Self {
         Self(Box::from(package.name()))
     }
 
@@ -346,7 +346,7 @@ impl ImportView {
     }
 
     /// The effective declaration preimages of the viewed package, in its
-    /// order. The checked-package/v2 reader supplies every admitted
+    /// order. The checked-package/v3 reader supplies every admitted
     /// `model_correspondence` row, in structural identity order.
     pub fn model_correspondence(&self) -> &[EffectiveDeclarationPreimage] {
         &self.model_correspondence

@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackageV2, CheckedSemanticNodeV2,
+    CheckedNodeId, CheckedNodeKind, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2,
     CheckedSourceRegion, ClaimNameRow, NativeJoinLocus, StateForm,
 };
 use filament_exact::NodeKey;
@@ -104,7 +104,7 @@ type StateClaimSite<'a> = (&'a CheckedNodeId, &'a CheckedSourceRegion);
 /// Retain the source-map rows that contribute to the existing state-clause
 /// declaration rank, once for all the selected attachments.
 fn state_claim_sites<'a>(
-    admitted: &'a CheckedPackageV2,
+    admitted: &'a IrCheckedPackage,
     locus: NativeJoinLocus,
     budget: &mut InputPreparation<'_>,
 ) -> Result<Vec<StateClaimSite<'a>>, ImportedClauseFailure> {

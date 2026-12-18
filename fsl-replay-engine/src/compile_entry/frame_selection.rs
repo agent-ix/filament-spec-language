@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Request-only frame selection over native source and proved-package owners.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage};
 use filament_exact::{Cancel, CancelCause};
 use fsl_package::UseEmissionBudget;
 use fsl_package_base::ObligationIdentity;
@@ -83,7 +83,7 @@ impl From<ReplayRefusal> for FrameReplayPreparationRefusal {
 pub struct PreparedFrameReplaySelection<'request> {
     request: &'request ReplayRequestWire,
     prepared: Recompiled,
-    proved: Box<CheckedPackageV2>,
+    proved: Box<IrCheckedPackage>,
     site: OperationSite,
     anchor: CheckedNodeId,
     frame: CheckedNodeId,
@@ -101,7 +101,7 @@ impl<'request> PreparedFrameReplaySelection<'request> {
     }
     /// The original proved package admitted using genuine native evidence.
     #[implements("FR-121-AC-39", "FR-121-AC-42")]
-    pub fn proved_package(&self) -> &CheckedPackageV2 {
+    pub fn proved_package(&self) -> &IrCheckedPackage {
         &self.proved
     }
     /// The unique proved anchor in its original document-held form.

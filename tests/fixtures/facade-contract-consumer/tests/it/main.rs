@@ -477,8 +477,8 @@ mod ir {
     #[trace("TC-2575", "FR-911-AC-2")]
     fn cf_ir_01_01_strict_v2_reader_admits_emitted_package() {
         assert_eq!(
-            fsl_package::CHECKED_PACKAGE_V2,
-            "filament.checked-package/v2"
+            fsl_package::CHECKED_PACKAGE,
+            "filament.checked-package/v3"
         );
         let source = fsl_replay::SourceIdentity::new("consumer", "strict-reader");
         let emitted = fsl_replay::compile_package(fsl_replay::CompileRequest::new(

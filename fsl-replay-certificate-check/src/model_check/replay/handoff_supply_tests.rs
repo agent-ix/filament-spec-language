@@ -8,8 +8,8 @@ use super::{
 };
 use crate::execute::refusal::PackageReadRefusal;
 use filament_contract_model::{
-    encode_checked_package_v2, CheckedDependencySelection, CheckedPackageRefusalCause,
-    CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackageV2,
+    encode_checked_package, CheckedDependencySelection, CheckedPackageRefusalCause,
+    CheckedPackageSidecarsRef, CheckedPackageSourceCorrespondenceRef, CheckedPackage as IrCheckedPackage,
     NativeJoinBudget,
 };
 use filament_semantic_value::checking::CheckMode;
@@ -43,7 +43,7 @@ fn join_budget() -> NativeJoinBudget {
 
 /// The emission of the unit-declaring source `declarations` under `name`, and
 /// its strictly admitted package.
-fn emitted(name: &str, declarations: &str) -> (Emission, CheckedPackageV2) {
+fn emitted(name: &str, declarations: &str) -> (Emission, IrCheckedPackage) {
     let source = format!(
         "language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\n{declarations}"
     );
@@ -136,7 +136,7 @@ fn selecting(name: &str, selected: &str) -> DependencyArtifact {
     lock.dependency_selections.push(CheckedDependencySelection {
         identity: selected.into(),
     });
-    let bytes = encode_checked_package_v2(
+    let bytes = encode_checked_package(
         package.name(),
         &lock,
         &package.graph().to_owned_wire(),

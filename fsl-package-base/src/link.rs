@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Link inputs and refusals exchanged by the compiler and the package writer.
 
-use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use crate::{CheckedPackage, EmitRefusal, ResolvedDependency};
+use alloc::{boxed::Box, string::String, sync::Arc, vec::Vec};
 use fsl_semantics::library::LibraryName;
 use ix_trace_rs::implements;
 
@@ -60,10 +60,7 @@ pub enum LinkRefusal {
 #[implements("FR-255-AC-50", "FSpec-FR-461-AC-1")]
 fn dependency_limit(refusal: Option<&EmitRefusal>) -> String {
     match refusal {
-        Some(denial)
-            if denial.limit().is_some()
-                || matches!(denial, EmitRefusal::AccountingPolicyMismatch { .. }) =>
-        {
+        Some(denial) if denial.limit().is_some() => {
             format!(": {denial}")
         }
         _ => String::new(),
@@ -94,16 +91,6 @@ impl LinkRefusal {
             Self::SourceUseOwnerRequired => None,
             Self::SourceCapture(refusal) => refusal.cause(),
             Self::ConflictingDefinition { .. } => Some("conflicting-definition"),
-            Self::DependencyEmission {
-                refusal: Some(refusal),
-                ..
-            } if matches!(
-                refusal.as_ref(),
-                EmitRefusal::AccountingPolicyMismatch { .. }
-            ) =>
-            {
-                refusal.cause()
-            }
             Self::IdentityMismatch { .. } | Self::DependencyEmission { .. } => None,
         }
     }

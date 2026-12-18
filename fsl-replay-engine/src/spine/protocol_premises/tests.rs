@@ -11,7 +11,7 @@ use super::protocol_premises_from_view;
 use crate::config_version_fixture::{config_version_domain_document, CONFIG_VERSION_PACKAGE_IDENTITY};
 use ix_trace_rs::trace;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage,
 };
 use fsl_package::protocol_view::protocol_view;
 
@@ -40,7 +40,7 @@ fn text() -> String {
     )
 }
 
-fn admitted() -> Box<CheckedPackageV2> {
+fn admitted() -> Box<IrCheckedPackage> {
     let text = text();
     let domain_document = config_version_domain_document();
     let packages = fsl_model_intake::package_input([domain_document.as_slice()]).unwrap();
@@ -75,7 +75,7 @@ fn admitted() -> Box<CheckedPackageV2> {
     }
 }
 
-fn clause(package: &CheckedPackageV2) -> CheckedNodeId {
+fn clause(package: &IrCheckedPackage) -> CheckedNodeId {
     package
         .resolved_graph()
         .nodes
@@ -87,7 +87,7 @@ fn clause(package: &CheckedPackageV2) -> CheckedNodeId {
 }
 
 fn named<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     last: &str,
 ) -> &'p filament_contract_model::CheckedSemanticNodeV2 {
     package

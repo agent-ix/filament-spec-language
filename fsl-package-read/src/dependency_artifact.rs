@@ -5,7 +5,7 @@ use crate::package_admission::{admit_checked_package_with_catalog, PackageAdmiss
 use crate::source_read::AdmittedPackageRead;
 use crate::{ReadEqualityRows, ReadIdentityRows};
 use filament_contract_model::{
-    AdmissionBinding, CheckedPackageEvidence, CheckedPackageV2, NativeJoinBudget,
+    AdmissionBinding, CheckedPackageEvidence, CheckedPackage as IrCheckedPackage, NativeJoinBudget,
 };
 use fsl_package_base::{Emission, V2ReadLimits};
 use fsl_semantics::library::{bundle::DefinitionCatalog, LibraryName};
@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 /// One dependency package and the exact bytes used by its strict read.
 pub struct AdmittedDependencyPackage {
-    package: Arc<CheckedPackageV2>,
+    package: Arc<IrCheckedPackage>,
     bytes: Arc<[u8]>,
 }
 
@@ -40,7 +40,7 @@ impl AdmittedDependencyPackage {
     }
 
     /// Borrow the package admitted by this read.
-    pub fn package(&self) -> &CheckedPackageV2 {
+    pub fn package(&self) -> &IrCheckedPackage {
         &self.package
     }
 
@@ -67,7 +67,7 @@ pub struct DependencyArtifact {
     /// Selected library identity.
     pub identity: String,
     /// The package admitted with its direct dependencies.
-    pub package: Arc<CheckedPackageV2>,
+    pub package: Arc<IrCheckedPackage>,
     /// Exact original package bytes, retained for replay.
     pub bytes: Arc<[u8]>,
     /// Original identity witness bytes.
@@ -104,7 +104,7 @@ impl DependencyArtifact {
     /// Hold separately supplied parts for handoff transport and re-admission.
     pub fn from_transport(
         identity: String,
-        package: Arc<CheckedPackageV2>,
+        package: Arc<IrCheckedPackage>,
         bytes: Arc<[u8]>,
         (identity_bytes, identities): (Arc<[u8]>, ReadIdentityRows),
         (equality_bytes, equality): (Arc<[u8]>, ReadEqualityRows),

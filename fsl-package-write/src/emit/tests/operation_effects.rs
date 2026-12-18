@@ -11,7 +11,7 @@
 use filament_contract_model::{
     CheckedFieldScope, CheckedFrameModification, CheckedNodeId, CheckedNodeOwner,
     CheckedOperationEffect, CheckedOperationEffectOrigin, CheckedOperationEffectProvenance,
-    CheckedPackageV2, CheckedScopedDeletion,
+    CheckedPackage as IrCheckedPackage, CheckedScopedDeletion,
 };
 use filament_semantic_value::checking::CheckMode;
 
@@ -31,7 +31,7 @@ type Row = (
 /// operations.
 struct Emitted {
     wire: Value,
-    admitted: CheckedPackageV2,
+    admitted: IrCheckedPackage,
     evidence: CheckedPackageEvidence,
 }
 
@@ -131,7 +131,6 @@ fn emitted_model_aliases_use_the_original_producer_allowance_and_cancel() {
                 decodes: &ir_decodes,
                 temporal_selections: &[],
                 limits,
-                accounting_policy: AccountingPolicy::V1,
             },
             false,
             None,
@@ -706,7 +705,7 @@ fn each_node_an_effect_names_omits_the_whole_member_when_the_package_lacks_it() 
 
 /// The wire of `package` re-encoded by IR's typed writer with every sidecar it
 /// carries except `operation_effects`.
-fn wire_without_member(package: &CheckedPackageV2) -> Value {
+fn wire_without_member(package: &IrCheckedPackage) -> Value {
     let correlation = match package.protocol_correlation_provenance() {
         filament_contract_model::ProtocolCorrelationProvenance::Unavailable(_) => None,
         filament_contract_model::ProtocolCorrelationProvenance::Complete(table) => Some(
@@ -760,7 +759,7 @@ fn wire_without_member(package: &CheckedPackageV2) -> Value {
         .type_invariant_forms_with_budget(&mut funded)
         .expect("an unbounded ledger funds the table read")
         .map(|forms| forms.into_iter().map(|form| form.row.clone()).collect());
-    let bytes = filament_contract_model::encode_checked_package_v2_with_type_invariant_forms(
+    let bytes = filament_contract_model::encode_checked_package_with_type_invariant_forms(
         package.name(),
         package.lock(),
         &graph,
@@ -872,7 +871,6 @@ fn omitted_root_metadata_uses_one_exact_original_allowance_and_cancellation() {
                 decodes: &decodes,
                 temporal_selections: &[],
                 limits,
-                accounting_policy: AccountingPolicy::V1,
             },
             false,
             None,

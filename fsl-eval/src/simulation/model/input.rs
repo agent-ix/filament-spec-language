@@ -284,7 +284,7 @@ pub struct ModelCheckInput<'a> {
     pub source: Option<&'a CheckedPackage>,
     /// The admitted package the tables were read from on the package route;
     /// `None` on the source route (FR-940).
-    pub admitted: Option<&'a filament_contract_model::CheckedPackageV2>,
+    pub admitted: Option<&'a filament_contract_model::CheckedPackage>,
     /// On the source route, the run's strict read of [`Self::source`]'s own
     /// emission, which a root lookup borrows; `None` where the run holds no
     /// such read.
@@ -737,7 +737,7 @@ impl<'a> ModelCheckInput<'a> {
 
     /// The admitted package of the package route (FR-940); `None` on the
     /// source route.
-    pub fn admitted_package(&self) -> Option<&'a filament_contract_model::CheckedPackageV2> {
+    pub fn admitted_package(&self) -> Option<&'a filament_contract_model::CheckedPackage> {
         self.admitted
     }
 

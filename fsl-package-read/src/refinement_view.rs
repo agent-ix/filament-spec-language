@@ -2,7 +2,7 @@
 //! Borrowed model-refinement rows from an admitted package.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedSourceRegion, CheckedTerm, RefinementHistory,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSourceRegion, CheckedTerm, RefinementHistory,
     RefinementKey, RefinementObject, RefinementPopulation, RefinementStep,
 };
 use ix_trace_rs::implements;
@@ -71,7 +71,7 @@ impl RefinementViewRefusal {
 /// A refinement's original admitted node and borrowed, closed mapping tables.
 #[derive(Clone, Copy)]
 pub struct RefinementView<'p> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     node: &'p CheckedNodeId,
     name: &'p str,
     populations: &'p [RefinementPopulation],
@@ -89,7 +89,7 @@ pub struct RefinementView<'p> {
 
 impl<'p> RefinementView<'p> {
     /// The exact admitted owning package.
-    pub fn package(self) -> &'p CheckedPackageV2 {
+    pub fn package(self) -> &'p IrCheckedPackage {
         self.package
     }
     /// The selected document-held refinement node.
@@ -176,7 +176,7 @@ impl<'p> RefinementView<'p> {
 }
 
 pub(crate) fn refinement_view<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     node: &CheckedNodeId,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
     refinement_view_inner(package, node, Form::Whole)
@@ -189,7 +189,7 @@ pub(crate) fn refinement_view<'p>(
 #[implements("FR-940-AC-54")]
 #[implements("FR-940-AC-55", "FR-940-AC-57")]
 pub(crate) fn operation_contract_refinement_view<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     node: &CheckedNodeId,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
     refinement_view_inner(package, node, Form::OperationContract)
@@ -200,7 +200,7 @@ pub(crate) fn operation_contract_refinement_view<'p>(
 /// form and fairness constraints.
 #[implements("FR-940-AC-54")]
 pub(crate) fn refinement_view_with_fairness<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     node: &CheckedNodeId,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {
     refinement_view_inner(package, node, Form::WithFairness)
@@ -216,7 +216,7 @@ enum Form {
 #[implements("FR-940-AC-54")]
 #[implements("FR-630-AC-13")]
 fn refinement_view_inner<'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     node: &CheckedNodeId,
     form: Form,
 ) -> Result<RefinementView<'p>, RefinementViewRefusal> {

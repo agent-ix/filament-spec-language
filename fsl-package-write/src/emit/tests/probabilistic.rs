@@ -542,7 +542,7 @@ pub(super) fn random_parameter_package() -> (Vec<u8>, CheckedPackage) {
 }
 
 /// The admitted package and source map of a verified read.
-fn admitted_of(read: Read) -> (Arc<CheckedPackageV2>, Vec<CheckedSourceMapEntry>) {
+fn admitted_of(read: Read) -> (Arc<IrCheckedPackage>, Vec<CheckedSourceMapEntry>) {
     let Read::Verified { admitted, .. } = read else {
         panic!("the strict reader admits the package: {read:?}");
     };

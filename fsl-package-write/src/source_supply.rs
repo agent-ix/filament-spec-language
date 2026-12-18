@@ -7,7 +7,7 @@ use crate::{
     AdmittedPackageRead, BarePackage, BareSupply, DependencyArtifact, DependencyJoinRefusal,
     IdentityFileRefusal, NativeJoinFailure, ReadEqualityRows, ReadIdentityRows,
 };
-use filament_contract_model::{CheckedPackageV2, NativeJoinBudget};
+use filament_contract_model::{CheckedPackage as IrCheckedPackage, NativeJoinBudget};
 use ix_trace_rs::implements;
 use std::sync::Arc;
 
@@ -37,7 +37,7 @@ pub struct SourceSupply {
 
 fn rows(
     emission: &fsl_package_base::Emission,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     budget: &mut NativeJoinBudget,
 ) -> Result<(ReadIdentityRows, ReadEqualityRows), SourceSupplyRefusal> {
     let identities = crate::read::source_read::identity_rows(emission, package, budget).map_err(

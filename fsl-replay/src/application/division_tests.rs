@@ -8,7 +8,7 @@ use crate::{
     SourceIdentity, StageLimits,
 };
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     CheckedTerm,
 };
 use filament_eval::FamilyOutcome;
@@ -101,12 +101,12 @@ fn division_owner_selection_reaches_public_compile_source_execution_and_strict_r
         );
         let mut evidence = CheckedPackageEvidence::new();
         evidence.support_feature("filament.value.complete/v1");
-        let read = match CheckedPackageV2::read(
+        let read = match IrCheckedPackage::read(
             compiled.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
-            CheckedPackageV2ReadResult::Admitted(read) => read,
+            CheckedPackageReadResult::Admitted(read) => read,
             other => panic!("actual emitted package admits independently: {other:?}"),
         };
         let mut found = 0;
@@ -211,12 +211,12 @@ fn exact_mod_intervals_remain_readable_in_bounded_and_integer_consumers() {
     let compiled = compile_without_law(&source).expect("mod compiles without a division law");
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
-    let read = match CheckedPackageV2::read(
+    let read = match IrCheckedPackage::read(
         compiled.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        CheckedPackageV2ReadResult::Admitted(read) => read,
+        CheckedPackageReadResult::Admitted(read) => read,
         other => panic!("exact mod results remain independently readable: {other:?}"),
     };
     let modulo_nodes = read
@@ -286,12 +286,12 @@ fn independent_reader_refuses_an_emitted_law_binding_not_selected_by_the_package
         serde_json::to_value(DefinitionRole::IntegerDivisionTruncating.reference()).unwrap();
     let mut evidence = CheckedPackageEvidence::new();
     evidence.support_feature("filament.value.complete/v1");
-    let result = CheckedPackageV2::read(
+    let result = IrCheckedPackage::read(
         &serde_json::to_vec(&wire).unwrap(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
-    let CheckedPackageV2ReadResult::Refused(refusal) = result else {
+    let CheckedPackageReadResult::Refused(refusal) = result else {
         panic!("an unselected law must refuse: {result:?}")
     };
     assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);
@@ -357,12 +357,12 @@ fn a_law_header_without_div_or_rem_leaves_the_package_identity_unchanged() {
     let read = |package: &EmittedUnit| {
         let mut evidence = CheckedPackageEvidence::new();
         evidence.support_feature("filament.value.complete/v1");
-        match CheckedPackageV2::read(
+        match IrCheckedPackage::read(
             package.package().bytes(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
-            CheckedPackageV2ReadResult::Admitted(read) => read,
+            CheckedPackageReadResult::Admitted(read) => read,
             other => panic!("actual emitted package admits independently: {other:?}"),
         }
     };
@@ -434,12 +434,12 @@ fn emit_and_read_back(body: &str, law: Option<&AdmittedIntegerDivision>) -> serd
     evidence
         .insert_domain_package_document("example/config-version", CONFIG_VERSION.to_vec())
         .expect("the model document is evidence");
-    match CheckedPackageV2::read(
+    match IrCheckedPackage::read(
         compiled.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        CheckedPackageV2ReadResult::Admitted(_) => wire,
+        CheckedPackageReadResult::Admitted(_) => wire,
         other => panic!("{body}: the reader must admit what FSL emitted: {other:?}"),
     }
 }

@@ -300,8 +300,8 @@ impl<'package> AdmittedEvaluationView<'package> {
 ///
 /// ```compile_fail,E0277
 /// use fsl_package_read::evaluation_view::TermHandle;
-/// use filament_contract_model::CheckedPackageV2;
-/// fn from_graph(graph: &CheckedPackageV2) { let _: TermHandle<'_, '_> = graph.into(); }
+/// use filament_contract_model::CheckedPackage as IrCheckedPackage;
+/// fn from_graph(graph: &IrCheckedPackage) { let _: TermHandle<'_, '_> = graph.into(); }
 /// ```
 ///
 /// ```compile_fail,E0277

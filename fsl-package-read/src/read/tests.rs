@@ -1,20 +1,20 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! Behavioral tests for the I2 `filament.checked-package/v2` byte reader
+//! Behavioral tests for the I2 `filament.checked-package/v3` byte reader
 //! (ADR-011 §4, FSpec FR-322). Test bytes are built inline, following
 //! `tests/library_resolution.rs`'s own approach: no FSpec fixtures are
 //! vendored into this repo. Fixtures build a complete, minimal
-//! `filament.checked-package/v2` wire (one semantic-graph node, one locked
+//! `filament.checked-package/v3` wire (one semantic-graph node, one locked
 //! source, an edition and a diagnostics catalog) because IR's v2 reader
 //! validates the whole I04 contract unconditionally.
 
 use filament_contract_model::{
     CheckedArtifactRef, CheckedExtensionDefinition, CheckedPackageEvidence,
-    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CHECKED_PACKAGE_V2,
+    CheckedPackageRefusalCause, CheckedPackageRefusalCode, CHECKED_PACKAGE,
 };
 use ix_trace_rs::trace;
 use serde_json::{json, Value};
 
-use super::{fixture_artifact_identity, read_checked_package_v2, read_v2, Read, V2ReadRefusal};
+use super::{fixture_artifact_identity, read_checked_package_fixture, read_v2, Read, V2ReadRefusal};
 use crate::V2ReadLimits;
 use std::collections::BTreeMap;
 
@@ -115,7 +115,10 @@ fn base_lock(dependency_selections: Vec<Value>) -> Value {
         "definition_selections": [],
         "dependency_selections": dependency_selections,
         "edition": selection("edition", "edition-def"),
-        "profile_selections": [],
+        "profile_selections": [{
+            "role": "execution_accounting",
+            "definition": {"authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY},
+        }],
         "required_features": [],
     })
 }
@@ -132,11 +135,12 @@ fn jcs(value: &Value) -> Vec<u8> {
     serde_json::to_vec(&wire).unwrap()
 }
 
-/// A structurally valid `filament.checked-package/v2` envelope with one graph node.
+/// A structurally valid `filament.checked-package/v3` envelope with one graph node.
 fn valid_envelope(lock: &Value) -> Value {
     json!({
+        "accounting_policy": filament_contract_model::ACCOUNTING_POLICY,
         "capability_report": [],
-        "contract_version": CHECKED_PACKAGE_V2,
+        "contract_version": CHECKED_PACKAGE,
         "diagnostics": diagnostics(),
         "lock": lock,
         "name": "pkg",
@@ -416,7 +420,7 @@ fn refuses_duplicate_top_level_member() {
     let bytes = jcs(&valid_envelope(&lock));
     let mutated = inject_top_level_member(
         &bytes,
-        &format!("\"contract_version\":\"{CHECKED_PACKAGE_V2}\","),
+        &format!("\"contract_version\":\"{CHECKED_PACKAGE}\","),
     );
     // IR's own duplicate-member path is `serde_json`'s error text (the
     // member name plus its line/column), not a bare member name, so only
@@ -721,7 +725,7 @@ fn a_100000_node_v2_read_clones_compares_formats_and_drops_on_a_small_stack() {
     std::thread::Builder::new()
         .stack_size(512 * 1024)
         .spawn(move || {
-            let read = read_checked_package_v2(
+            let read = read_checked_package_fixture(
                 &bytes,
                 identity("pkg"),
                 limits,
@@ -1095,7 +1099,7 @@ fn supply_fspec_dependency_packages(evidence: &mut CheckedPackageEvidence, envel
         // domain packages of its selected models included.
         let library_fixture = published_fixture(path);
         let inner = fixture_evidence(Some(&library_fixture), &library, &library, &[]);
-        let admitted = read_checked_package_v2(
+        let admitted = read_checked_package_fixture(
             &fixture_wire_bytes(&library),
             identity(identity_text),
             V2ReadLimits::fixture(),
@@ -1259,9 +1263,9 @@ fn selected_domain_document(fixture: &str) -> Option<(String, Vec<u8>)> {
 pub(super) fn admitted_fixture(
     fixture: &str,
     envelope: &Value,
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
     let evidence = fixture_evidence(Some(fixture), envelope, envelope, &[]);
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         &fixture_wire_bytes(envelope),
         identity(envelope["name"].as_str().unwrap_or("pkg")),
         V2ReadLimits::fixture(),
@@ -1319,10 +1323,10 @@ pub(crate) fn admitted_fixture_graph(fixture: &str, patch: Option<&Value>) -> Fi
         .unwrap_or_else(|refusal| panic!("{fixture} is admitted: {refusal:?}"))
 }
 
-/// ADR-013 C-14 over FSpec's published positive `filament.checked-package/v2`
+/// ADR-013 C-14 over FSpec's published positive `filament.checked-package/v3`
 /// fixtures, read at run time from
 /// `the FSpec checkout/proposals/checked-package-v2/fixtures/positive-*.json`: FSL's
-/// whole I2 read (`read_checked_package_v2`) admits each fixture, and every
+/// whole I2 read (`read_checked_package_fixture`) admits each fixture, and every
 /// one of its `source_map` entries looks up in the verified read's package
 /// source map, by its occurrence key, to exactly its wire regions, while
 /// each node's occurrences number exactly its entries.
@@ -1428,8 +1432,8 @@ fn fspec_union_value_application_keys_are_admitted_by_i2() {
     }
 }
 
-/// FSL's whole I2 read (`read_checked_package_v2`) admits every
-/// published positive `filament.checked-package/v2` fixture under its name.
+/// FSL's whole I2 read (`read_checked_package_fixture`) admits every
+/// published positive `filament.checked-package/v3` fixture under its name.
 /// Graph order is independent of structural node identity. Each published
 /// structural mutation of `positive-all-families.json` still refuses with
 /// its expected cause.

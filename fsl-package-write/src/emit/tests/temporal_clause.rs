@@ -187,8 +187,8 @@ fn emitted_temporal_sidecar_strict_read_has_exact_retry_boundary() {
         bytes: byte_limit,
         ..filament_contract_model::CheckedPackageReadLimits::bounded()
     };
-    let admitted = match filament_contract_model::CheckedPackageV2::read(bytes, exact, &evidence) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => *package,
+    let admitted = match filament_contract_model::CheckedPackage::read(bytes, exact, &evidence) {
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("exact temporal package byte limit admits: {other:?}"),
     };
 
@@ -196,8 +196,8 @@ fn emitted_temporal_sidecar_strict_read_has_exact_retry_boundary() {
         bytes: byte_limit.saturating_sub(1),
         ..exact
     };
-    let incomplete = filament_contract_model::CheckedPackageV2::read(bytes, one_short, &evidence);
-    let filament_contract_model::CheckedPackageV2ReadResult::Incomplete(incomplete) = incomplete
+    let incomplete = filament_contract_model::CheckedPackage::read(bytes, one_short, &evidence);
+    let filament_contract_model::CheckedPackageReadResult::Incomplete(incomplete) = incomplete
     else {
         panic!("one byte below the emitted size refuses before parsing");
     };
@@ -208,8 +208,8 @@ fn emitted_temporal_sidecar_strict_read_has_exact_retry_boundary() {
     assert_eq!(incomplete.limit, byte_limit.saturating_sub(1));
     assert_eq!(incomplete.consumed, byte_limit);
 
-    let retried = match filament_contract_model::CheckedPackageV2::read(bytes, exact, &evidence) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => *package,
+    let retried = match filament_contract_model::CheckedPackage::read(bytes, exact, &evidence) {
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("fresh exact retry admits the same temporal package: {other:?}"),
     };
     assert_eq!(admitted, retried);
@@ -741,7 +741,7 @@ fn analysis_retains_the_full_final_graph_and_every_missing_temporal_declaration(
         complete.keys(),
         "no node is removed, reindexed or assigned an earlier requirement ordinal"
     );
-    let admitted = crate::read::read_checked_package_v2(
+    let admitted = crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -979,8 +979,8 @@ fn a_substituted_definition_identity_refuses_emission_at_the_definition_field() 
         .expect("the selection that names the clause's own law emits");
         assert_eq!(
             emission.temporal_rows().profile_selections().len(),
-            1,
-            "the lock names the one law the selection was joined to"
+            2,
+            "the lock names the temporal law and the accounting definition"
         );
         assert_eq!(
             emission.temporal_rows().profile_selections()[0].definition,
@@ -1297,8 +1297,8 @@ fn read_bytes(bytes: &[u8], wire: &Value) -> Read {
 /// FSL's full I2 read of `compiled`, and IR's admitted package.
 pub(super) fn admit(
     compiled: &Compiled,
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    let read = crate::read::read_checked_package_v2(
+) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
+    let read = crate::read::read_checked_package_fixture(
         compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -2867,7 +2867,6 @@ fn assert_graph_only_identity_budget(source_text: &str, expected: &crate::Emissi
                     decodes: &ir_decodes,
                     temporal_selections: &[],
                     limits,
-                    accounting_policy: AccountingPolicy::V1,
                 },
                 false,
                 Some(&mut retained),

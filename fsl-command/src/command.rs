@@ -3837,7 +3837,7 @@ pub fn inspect_handoff_with_operand(
 
 fn inspect_handoff_result(
     result: std::result::Result<
-        Box<filament_contract_model::CheckedPackageV2>,
+        Box<filament_contract_model::CheckedPackage>,
         crate::checked_handoff::Error,
     >,
     directory: &Path,

@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use filament_contract_model::{
     read_checked_package, CheckedNodeKind, CheckedPackageDispatchResult, CheckedPackageEvidence,
     CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackageV2, ClockConfiguration, ClockExactNumber,
+    CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage, ClockConfiguration, ClockExactNumber,
     ProtocolForm, TemporalForm,
 };
 use fsl_command::checked_handoff::{
@@ -198,7 +198,7 @@ impl Environment for Double {
     fn check(
         &self,
         selection: &CheckedHandoffSelection,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
     ) -> Result<(), SelectionRefusal> {
         selection.check(package)
     }
@@ -225,7 +225,7 @@ fn written(kind: &str, corpus: Corpus, double: &Double) -> (tempfile::TempDir, P
     (holder, out)
 }
 
-pub(super) fn admitted(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<CheckedPackageV2> {
+pub(super) fn admitted(bytes: &[u8], evidence: &CheckedPackageEvidence) -> Box<IrCheckedPackage> {
     match read_checked_package(bytes, CheckedPackageReadLimits::bounded(), evidence) {
         CheckedPackageDispatchResult::AdmittedV2(package) => package,
         other => panic!("the reader refused the package: {other:?}"),
@@ -1558,8 +1558,8 @@ fn a_changed_clock_value_is_admitted_by_the_reader_and_refused_by_the_sidecar() 
     assert!(files.len() >= 7, "{files:?}");
     for file in files {
         let text = std::fs::read_to_string(&file).unwrap();
-        assert!(!text.contains("CheckedPackageV2::read"), "{file:?}");
-        assert!(!text.contains("read_checked_package_v2"), "{file:?}");
+        assert!(!text.contains("IrCheckedPackage::read"), "{file:?}");
+        assert!(!text.contains("read_checked_package_fixture"), "{file:?}");
         let parses = text.matches("serde_json::from_slice").count()
             + text.matches("WireGraph::read_package_bytes(").count();
         let name = file.file_name().unwrap().to_string_lossy();
@@ -2210,7 +2210,7 @@ fn files_and_cases_correspond_one_to_one() {
 
 /// The package and sidecar of the event-position handoff, with the sidecar as
 /// JSON, for tests that edit the sidecar.
-fn sidecar_fixture() -> (Value, Box<CheckedPackageV2>) {
+fn sidecar_fixture() -> (Value, Box<IrCheckedPackage>) {
     let (_holder, out) = written("event_position", Corpus::None, &Double::default());
     let files = tree(&out);
     let held = evidence(&request("event_position", Corpus::None)).unwrap();
@@ -2220,7 +2220,7 @@ fn sidecar_fixture() -> (Value, Box<CheckedPackageV2>) {
     )
 }
 
-fn axis_of(sidecar: &Value, package: &CheckedPackageV2) -> Option<SelectionAxis> {
+fn axis_of(sidecar: &Value, package: &IrCheckedPackage) -> Option<SelectionAxis> {
     let selection = CheckedHandoffSelection::read(&serde_json::to_vec(sidecar).unwrap())
         .expect("an edited sidecar still parses");
     selection.check(package).err().map(|refusal| refusal.axis)

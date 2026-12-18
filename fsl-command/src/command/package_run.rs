@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-100, FR-945, FR-1039: a `native-run/1` request that selects an existing
-//! `filament.checked-package/v2` artifact through `package` in place of a
+//! `filament.checked-package/v3` artifact through `package` in place of a
 //! `program`.
 //!
 //! The strict checked-package reader admits the selected bytes against the
@@ -25,13 +25,13 @@ mod plan;
 const PACKAGE_FILE: &str = "checked-package.json";
 
 /// The contract version the package route runs (FR-1039).
-const CONTRACT_VERSION: &str = "filament.checked-package/v2";
+const CONTRACT_VERSION: &str = filament_contract_model::CHECKED_PACKAGE;
 
 /// A prepared call over a selected checked package: the admitted package,
 /// its handoff witness rows when the selection is a directory, and the call.
 pub struct PreparedPackageRun {
     dependencies: Vec<fsl_package::DependencyArtifact>,
-    package: filament_contract_model::CheckedPackageV2,
+    package: filament_contract_model::CheckedPackage,
     package_bytes: Vec<u8>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
@@ -142,7 +142,7 @@ fn output_owner(work_units: u64, output_bytes: u64) -> fsl_foundation::budget::O
 /// same strict V2 admission and file/directory handoff rules.
 pub(super) struct AdmittedCommandPackage {
     pub(super) dependencies: Vec<fsl_package::DependencyArtifact>,
-    pub(super) package: filament_contract_model::CheckedPackageV2,
+    pub(super) package: filament_contract_model::CheckedPackage,
     pub(super) package_bytes: Vec<u8>,
     pub(super) identities: Option<fsl_package::ReadIdentityRows>,
     pub(super) equality: Option<fsl_package::ReadEqualityRows>,
@@ -860,7 +860,7 @@ fn execute_state(
 /// over the admitted `package`, as the source route writes it.
 #[implements("FR-267-AC-42")]
 fn package_binding(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     name: &str,
 ) -> Result<fsl_replay::spine::RunBinding> {
     fsl_replay::spine::RunBinding::of_admitted(package, name)
@@ -1191,7 +1191,7 @@ fn finish_admit_files(
 #[derive(Clone)]
 struct AdmissionCore {
     dependencies: Vec<fsl_package::DependencyArtifact>,
-    package: filament_contract_model::CheckedPackageV2,
+    package: filament_contract_model::CheckedPackage,
     package_bytes: Vec<u8>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,
@@ -1468,7 +1468,7 @@ fn read_equality_file(
     directory: &Path,
     intake: &mut super::Intake<'_>,
     equality: Option<&str>,
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
 ) -> Result<Option<fsl_package::ReadEqualityRows>> {
     let Some(path) = equality else {
         if package
@@ -1527,7 +1527,7 @@ fn read_equality_file(
 /// identities as the source route. The admission's original typed refusal
 /// propagates before any projection row is built.
 fn selected_identities(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     packages: &fsl_semantics::model::intake::ModelPackageInput,
     model_limits: fsl_semantics::model::accounting::ModelNormalizationLimits,
     identities: Option<fsl_package::ReadIdentityRows>,
@@ -2029,7 +2029,7 @@ fn settle_value_call(
 /// One `value_invariants` item prepared over a selected package (FR-652,
 /// FR-940): the admitted package with its supply, and the item's own request.
 pub(super) struct PreparedValueInvariants {
-    package: filament_contract_model::CheckedPackageV2,
+    package: filament_contract_model::CheckedPackage,
     dependencies: Vec<fsl_package::DependencyArtifact>,
     identities: Option<fsl_package::ReadIdentityRows>,
     equality: Option<fsl_package::ReadEqualityRows>,

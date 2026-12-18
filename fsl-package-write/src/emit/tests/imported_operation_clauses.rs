@@ -44,7 +44,7 @@ fn authored_regions(after: bool) -> std::collections::BTreeMap<Vec<u64>, (u64, u
 
 fn assert_imported_use_oracle(
     wire: &Value,
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
 ) -> Result<(), String> {
     use filament_contract_model::{
         CheckedKeyOrdinal, CheckedUseLocationRoot, CheckedUseLocationSlot,
@@ -425,7 +425,7 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
         .unwrap();
     let bytes = jcs(&wire);
     let admitted =
-        crate::read::read_checked_package_v2(&bytes, library(), V2ReadLimits::fixture(), &evidence)
+        crate::read::read_checked_package_fixture(&bytes, library(), V2ReadLimits::fixture(), &evidence)
             .expect("the reader admits the emitted membership and locations")
             .into_value()
             .admitted;
@@ -452,7 +452,7 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
         .last_mut()
         .unwrap() = json!(1);
     let wrong_bytes = jcs(&wrong_child);
-    let wrong_admitted = crate::read::read_checked_package_v2(
+    let wrong_admitted = crate::read::read_checked_package_fixture(
         &wrong_bytes,
         library(),
         V2ReadLimits::fixture(),
@@ -489,12 +489,12 @@ fn imported_operation_clauses_emit_exact_membership_and_real_clause_text_locatio
         .iter()
         .position(|node| node["semantic_form"] == "model_root")
         .unwrap();
-    match filament_contract_model::CheckedPackageV2::read(
+    match filament_contract_model::CheckedPackage::read(
         &jcs(&missing),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Refused(refusal) => {
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => {
             assert_eq!(
                 refusal.code,
                 filament_contract_model::CheckedPackageRefusalCode::InvalidModelBinding
@@ -576,7 +576,7 @@ fn imported_operation_clauses_refuse_unavailable_source_capture() {
             valid_document.as_slice(),
         )
         .unwrap();
-    crate::read::read_checked_package_v2(
+    crate::read::read_checked_package_fixture(
         valid.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -685,7 +685,7 @@ fn imported_operation_clauses_preserve_only_the_authored_claim_name() {
     evidence
         .insert_domain_package_document(package_identity(&document), document.as_slice())
         .unwrap();
-    let read = crate::read::read_checked_package_v2(
+    let read = crate::read::read_checked_package_fixture(
         &jcs(&wire),
         library(),
         V2ReadLimits::fixture(),
@@ -740,7 +740,7 @@ fn imported_operation_clauses_preserve_string_equality_facts_and_generated_type_
         evidence
             .insert_domain_package_document(package_identity(&document), document.as_slice())
             .unwrap();
-        crate::read::read_checked_package_v2(
+        crate::read::read_checked_package_fixture(
             emission.package().bytes(),
             library(),
             V2ReadLimits::fixture(),
@@ -755,7 +755,7 @@ fn imported_operation_clauses_preserve_string_equality_facts_and_generated_type_
 /// Equal bodies with distinct roots keep both original locations.
 fn assert_imported_projection(
     emission: &Emission,
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
     document: &[u8],
 ) {
     use filament_contract_model::{

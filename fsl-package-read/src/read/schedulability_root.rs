@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-454 "Outputs" and "Behavior" (TC-1202): the I2 lookup of a
-//! schedulability claim from an admitted `filament.checked-package/v2`.
+//! schedulability claim from an admitted `filament.checked-package/v3`.
 //!
 //! Each `claim` occurrence of a `claim`/`schedulability` node is one
 //! declaration of the claim: its identity triple is `[node, "claim",
@@ -15,7 +15,7 @@
 //! result and not a package refusal.
 
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackageV2,
+    CheckedNodeKind, CheckedNodeTag, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage,
     CheckedSchedulabilityClaimRef, CheckedSemanticNodeV2, ClaimForm,
 };
 
@@ -80,7 +80,7 @@ fn triple(key: &filament_exact::NodeKey, ordinal: u64) -> OccurrenceKey {
 /// Every declaration of every schedulability claim of `package`: one
 /// [`SchedulabilityRoot`] per `claim` occurrence, in IR's canonical order.
 pub fn schedulability_roots(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
 ) -> Result<Vec<SchedulabilityRoot<'_>>, InternalFault> {
     let graph = super::wire_graph(package).map_err(|_| NODE_ID_FAULT)?;
     package
@@ -100,7 +100,7 @@ pub fn schedulability_roots(
 /// `claim` occurrence of a `claim`/`schedulability` node of the package
 /// (FR-454 "Behavior").
 pub fn resolve_schedulability_root<'a>(
-    package: &'a CheckedPackageV2,
+    package: &'a IrCheckedPackage,
     triple: &OccurrenceKey,
 ) -> Result<Result<SchedulabilityRoot<'a>, ClauseRootUnresolved>, InternalFault> {
     let unresolved = || ClauseRootUnresolved {

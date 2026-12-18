@@ -18,7 +18,7 @@ fn admitted_with_package(
     declarations: &str,
 ) -> (
     Value,
-    std::sync::Arc<filament_contract_model::CheckedPackageV2>,
+    std::sync::Arc<filament_contract_model::CheckedPackage>,
 ) {
     let packages = fsl_model_intake::package_input([domain_document()]).unwrap();
     let unit = format!(
@@ -48,7 +48,7 @@ fn admitted_with_package(
             domain_document().to_vec(),
         )
         .expect("a fresh evidence key");
-    let checked = crate::read::read_checked_package_v2(
+    let checked = crate::read::read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

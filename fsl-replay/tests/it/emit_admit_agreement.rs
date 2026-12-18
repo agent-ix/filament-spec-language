@@ -27,7 +27,7 @@ mod catalog_bound_mutations;
 
 use filament_contract_model::{
     read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageV2,
+    CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage,
 };
 use filament_exact::Cancel;
 use fsl_bench::prop::{self, near_miss, unit};
@@ -117,7 +117,7 @@ fn admit_with_catalog(
     bytes: &[u8],
     catalog: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: fsl_package::V2ReadLimits,
-) -> Result<CheckedPackageV2, fsl_package::PackageAdmissionRefusal> {
+) -> Result<IrCheckedPackage, fsl_package::PackageAdmissionRefusal> {
     let evidence = fsl_package::checked_package_evidence(
         &fsl_semantics::model::intake::ModelPackageInput::new(),
         &BTreeMap::new(),
@@ -334,7 +334,7 @@ fn shared_form_refusal_codes_agree() {
 }
 
 /// The package the strict reader admits from `emitted`'s bytes.
-fn reread(emitted: &EmittedUnit) -> Result<Box<CheckedPackageV2>, TestCaseError> {
+fn reread(emitted: &EmittedUnit) -> Result<Box<IrCheckedPackage>, TestCaseError> {
     match read(emitted) {
         CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
         other => Err(TestCaseError::fail(format!("reader: {other:?}"))),
@@ -786,7 +786,7 @@ fn corrupted_package_is_refused() {
     // emitter verifies regions (FSpec FR-203). The admitted package does retain the changed
     // end, so `Debug` equality hides it: the retained ends are compared here. Positions are
     // located by content, not by offset.
-    let ends_of = |package: &CheckedPackageV2| -> Vec<u64> {
+    let ends_of = |package: &IrCheckedPackage| -> Vec<u64> {
         package
             .source_map()
             .iter()

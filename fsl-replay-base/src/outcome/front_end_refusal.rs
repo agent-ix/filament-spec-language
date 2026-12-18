@@ -173,7 +173,7 @@ pub enum CompileRefusal {
     /// E4: the v2 emitter would omit these nodes. A package missing part of
     /// the checked graph is partial output, which E4 never writes
     /// (ADR-011 §2.3).
-    #[error("the checked-package/v2 wire would omit {} node(s)", .0.len())]
+    #[error("the checked-package/v3 wire would omit {} node(s)", .0.len())]
     Omitted(Vec<OmittedNode>),
 }
 

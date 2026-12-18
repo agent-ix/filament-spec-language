@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use filament_contract_model::NativeJoinBudget;
-use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2};
+use filament_contract_model::{CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage};
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
 use fsl_package::{
     admit_checked_package_with_dependencies, emit, read_evaluation_emission, read_import_view,
@@ -99,9 +99,9 @@ pub(super) struct AdmittedCompositionFixture {
     /// The original root emission, including its actual witness producers.
     pub emission: Emission,
     /// Strict read-back's actual root Arc, before independent byte admission.
-    pub readback: Arc<CheckedPackageV2>,
+    pub readback: Arc<IrCheckedPackage>,
     /// Strict admission of `bytes` with the actual direct dependency Arcs.
-    pub admitted: Arc<CheckedPackageV2>,
+    pub admitted: Arc<IrCheckedPackage>,
     /// Unmodified root artifact bytes.
     pub bytes: Arc<[u8]>,
     /// Root identities produced from `emission` and decoded from their own bytes.
@@ -224,7 +224,7 @@ fn dependency(identity: &str, clauses: &str, documents: &ModelPackageInput) -> D
 
 fn witnesses(
     emission: &Emission,
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     budget: &mut NativeJoinBudget,
 ) -> (ReadIdentityRows, ReadEqualityRows, Arc<[u8]>, Arc<[u8]>) {
     let identities = fsl_package::identity_rows(emission, admitted, budget)

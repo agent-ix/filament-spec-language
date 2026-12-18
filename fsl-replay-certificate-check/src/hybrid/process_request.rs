@@ -9,7 +9,7 @@ use filament_canonical::Limits;
 use filament_contract_model::{
     read_checked_package, read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
     CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-    CheckedPackageV2, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource, TemporalForm,
+    CheckedPackage as IrCheckedPackage, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource, TemporalForm,
 };
 use filament_exact::Cancel;
 use fsl_foundation::{BackendId, RequestIndex};
@@ -125,7 +125,7 @@ impl Default for HybridProcessPackageContext {
 /// A checked dependency package admitted by a
 /// [`HybridProcessPackageContext`].
 #[derive(Clone, Debug)]
-pub struct HybridProcessDependencyPackage(Box<CheckedPackageV2>);
+pub struct HybridProcessDependencyPackage(Box<IrCheckedPackage>);
 
 /// A typed hybrid item to include in a process provider's FR-331 request.
 #[derive(Debug)]
@@ -200,7 +200,7 @@ pub enum HybridProcessRequestRefusal {
     #[error("malformed hybrid provider request")]
     MalformedRequest,
     /// The request carried a non-canonical or invalid v2 package.
-    #[error("the request package was not admitted as checked-package/v2")]
+    #[error("the request package was not admitted as checked-package/v3")]
     PackageRefused,
     /// The host refused an allocation the reader had admitted; this is a
     /// tool failure, not a package refusal.
@@ -270,7 +270,7 @@ impl ProcessValidation<'_> {
         &mut self,
         bytes: &[u8],
         context: &HybridProcessPackageContext,
-    ) -> Result<Box<CheckedPackageV2>, HybridProcessRequestRefusal> {
+    ) -> Result<Box<IrCheckedPackage>, HybridProcessRequestRefusal> {
         use fsl_package_read::internal::package_admission::{
             budget_exhausted_refusal, budget_incomplete_refusal,
         };
@@ -708,7 +708,7 @@ fn claim_coordinate(
 /// The checked package and hybrid claims admitted from a process request.
 #[derive(Debug)]
 pub struct AdmittedHybridProcessRequest {
-    package: Box<CheckedPackageV2>,
+    package: Box<IrCheckedPackage>,
     manifest: Vec<Value>,
     hybrids: HybridRead,
     items: Vec<AdmittedHybridProcessItem>,
@@ -721,7 +721,7 @@ impl AdmittedHybridProcessRequest {
     }
 
     /// The package admitted from `request.package`.
-    pub fn package(&self) -> &CheckedPackageV2 {
+    pub fn package(&self) -> &IrCheckedPackage {
         &self.package
     }
 
@@ -816,7 +816,7 @@ impl AdmittedHybridProcessItem {
 fn admit_package(
     bytes: &[u8],
     context: &HybridProcessPackageContext,
-) -> Result<Box<CheckedPackageV2>, HybridProcessRequestRefusal> {
+) -> Result<Box<IrCheckedPackage>, HybridProcessRequestRefusal> {
     map_dispatch_result(read_checked_package(
         bytes,
         context.limits,
@@ -826,7 +826,7 @@ fn admit_package(
 
 fn map_dispatch_result(
     result: CheckedPackageDispatchResult,
-) -> Result<Box<CheckedPackageV2>, HybridProcessRequestRefusal> {
+) -> Result<Box<IrCheckedPackage>, HybridProcessRequestRefusal> {
     match result {
         CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
         CheckedPackageDispatchResult::HostAllocationFailed(failure) => {

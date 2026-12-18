@@ -176,7 +176,7 @@ impl GenerateBoundary {
 
 /// Typed result of the strict checked-package handoff reader.
 pub struct GeneratePackageInputs {
-    pub(crate) package: std::sync::Arc<filament_contract_model::CheckedPackageV2>,
+    pub(crate) package: std::sync::Arc<filament_contract_model::CheckedPackage>,
     pub(crate) package_bytes: Vec<u8>,
     pub(crate) identity_rows: fsl_package::ReadIdentityRows,
     pub(crate) equality_rows: Option<fsl_package::ReadEqualityRows>,
@@ -349,7 +349,7 @@ impl GenerateLibrarySource {
 
 impl GeneratePackageInputs {
     /// The strict-reader admitted package graph.
-    pub fn package(&self) -> &filament_contract_model::CheckedPackageV2 {
+    pub fn package(&self) -> &filament_contract_model::CheckedPackage {
         &self.package
     }
     /// Resolve a request claim name against the package's admitted typed name
@@ -1021,7 +1021,7 @@ impl UnsupportedClaim {
 /// It does not select candidates or interpret request ordering; those remain
 /// the driver's FR-290 responsibilities.
 pub struct GeneratePackageRequirementRows<'a> {
-    package: &'a filament_contract_model::CheckedPackageV2,
+    package: &'a filament_contract_model::CheckedPackage,
     rows: &'a [filament_contract_model::RequirementItemRow],
     identity_rows: Option<&'a fsl_package::ReadIdentityRows>,
     equality_rows: Option<&'a fsl_package::ReadEqualityRows>,
@@ -1044,7 +1044,7 @@ pub struct GenerateRouteInputs<'a, 'model> {
 impl<'a> GeneratePackageRequirementRows<'a> {
     /// Build the same typed row view over any checked package returned by
     /// FSL's strict V2 reader, including a source route's own strict read.
-    pub fn new(package: &'a filament_contract_model::CheckedPackageV2) -> Self {
+    pub fn new(package: &'a filament_contract_model::CheckedPackage) -> Self {
         Self {
             package,
             rows: package.requirement_items(),
@@ -1056,7 +1056,7 @@ impl<'a> GeneratePackageRequirementRows<'a> {
     /// Build a strict package route view with the exact handoff identity and
     /// equality supplies needed by package hyper readers.
     pub fn with_supply(
-        package: &'a filament_contract_model::CheckedPackageV2,
+        package: &'a filament_contract_model::CheckedPackage,
         identity_rows: &'a fsl_package::ReadIdentityRows,
         equality_rows: Option<&'a fsl_package::ReadEqualityRows>,
     ) -> Self {
@@ -2141,7 +2141,7 @@ fn subject_is_model(subject: &fsl_analyze::analyze::document::SubjectSelection) 
 /// strict graph identities for the caller's backend projection.
 pub struct GenerateValueValidityRecord<'a> {
     index: usize,
-    package: &'a filament_contract_model::CheckedPackageV2,
+    package: &'a filament_contract_model::CheckedPackage,
     row: &'a filament_contract_model::RequirementItemRow,
     record: &'a filament_contract_model::ValueValidityRecord,
 }
@@ -2987,7 +2987,7 @@ pub struct GenerateExecution {
 /// reader-owned view to resolve each requested claim before dispatch.
 pub trait GeneratePrepared {
     /// The exact checked package returned by FSL's strict read in preparation.
-    fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
+    fn checked_package(&self) -> &filament_contract_model::CheckedPackage;
 }
 
 /// The executor's prepared subject, ordered selections and registered tools.
@@ -3783,10 +3783,10 @@ mod tests {
 
     const PACKAGE_REQUEST: &str = r#"{"format":"native-generate/1","request":{"models":[],"package":{"directory":"handoff"},"items":[{"claim":"Unused","kind":"temporal-satisfaction","target":"aot-crate"},{"claim":"Unused","kind":"temporal-satisfaction","target":"runtime-monitor"}]}}"#;
 
-    struct FakePrepared(filament_contract_model::CheckedPackageV2);
+    struct FakePrepared(filament_contract_model::CheckedPackage);
 
     impl GeneratePrepared for FakePrepared {
-        fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
+        fn checked_package(&self) -> &filament_contract_model::CheckedPackage {
             &self.0
         }
     }
@@ -4800,7 +4800,7 @@ mod tests {
     struct BothInputRoutes {
         inner: FakeExecutor<'static>,
         retained: Option<(
-            filament_contract_model::CheckedPackageV2,
+            filament_contract_model::CheckedPackage,
             Vec<GenerateSelection>,
             Vec<GenerateRegistryEntry>,
         )>,

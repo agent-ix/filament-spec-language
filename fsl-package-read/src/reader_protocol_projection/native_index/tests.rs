@@ -12,7 +12,7 @@ use std::sync::{
     Arc, OnceLock,
 };
 
-fn package() -> Arc<CheckedPackageV2> {
+fn package() -> Arc<IrCheckedPackage> {
     let directory = crate::read::test_support::fspec_directory().unwrap();
     let fixture = "fixtures/positive-timed-clause-nodes.json";
     let value = serde_json::from_slice(
@@ -112,7 +112,7 @@ fn native_lookup_preserves_exact_raw_membership_and_original_inverse_association
 }
 
 fn miss_case(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     bound: u64,
     cancel: &Cancel,
 ) -> (NativeJoinBudget, Option<InputPreparationFailure>) {

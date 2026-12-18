@@ -311,7 +311,7 @@ fn architecture_fixture_binds_references_through_spine_i2() {
     );
     // QSL-1579: the checked-package round trip keeps each role's selected
     // model type. A Port role is on the Port's owning object type; the Port
-    // key itself has no carrier on the current CheckedPackageV2 role layout.
+    // key itself has no carrier on the current IrCheckedPackage role layout.
     let read =
         crate::package_inputs_helpers::read_back(emitted.package().bytes(), &[bytes.as_slice()]);
     let in_process = fsl_package::protocol_occurrence_schemas(checked.package())

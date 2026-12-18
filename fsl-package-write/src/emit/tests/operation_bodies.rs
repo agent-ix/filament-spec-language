@@ -953,7 +953,7 @@ fn repeated_local_body_labels_keep_their_original_units_across_both_append_route
         evidence
             .insert_domain_package_document(PACKAGE, document.clone())
             .unwrap();
-        let read = filament_contract_model::CheckedPackageV2::read(
+        let read = filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,
@@ -961,7 +961,7 @@ fn repeated_local_body_labels_keep_their_original_units_across_both_append_route
         assert!(
             matches!(
                 &read,
-                filament_contract_model::CheckedPackageV2ReadResult::Admitted(_)
+                filament_contract_model::CheckedPackageReadResult::Admitted(_)
             ),
             "the original generated-source rows strictly admit: {read:?}"
         );

@@ -3087,7 +3087,7 @@ fn the_chain_over_the_compile_fixture_returns_a_package_that_executes() {
     let chain = fixture_chain();
     let wire: serde_json::Value =
         serde_json::from_slice(chain.emitted.package().bytes()).expect("the wire is JSON");
-    assert_eq!(wire["contract_version"], "filament.checked-package/v2");
+    assert_eq!(wire["contract_version"], "filament.checked-package/v3");
     assert_eq!(chain.models.models().len(), 0);
 
     let evaluation = call_seven(

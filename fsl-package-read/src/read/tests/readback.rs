@@ -433,7 +433,7 @@ fn binder_groups(
 fn assert_admitted_binder_round_trip(
     case: &Value,
     package: &Value,
-    admitted: &filament_contract_model::CheckedPackageV2,
+    admitted: &filament_contract_model::CheckedPackage,
 ) {
     use filament_contract_model::CheckedNodeId;
 
@@ -1072,7 +1072,7 @@ fn artifact_locus(pointer: &str) -> Locus {
 fn an_unknown_contract_version_is_unsupported_wire_at_contract_version() {
     let lock = base_lock(vec![]);
     let mut envelope = valid_envelope(&lock);
-    envelope["contract_version"] = json!("filament.checked-package/v3");
+    envelope["contract_version"] = json!("filament.checked-package/v2");
     let bytes = jcs(&envelope);
     let Read::Refused(refusal) = read(&bytes) else {
         panic!("an unknown contract version must refuse");
@@ -1091,8 +1091,8 @@ fn an_unknown_contract_version_is_unsupported_wire_at_contract_version() {
     assert_eq!(
         record.fields(),
         &BTreeMap::from([
-            ("actual", "filament.checked-package/v3".to_owned()),
-            ("expected", "filament.checked-package/v2".to_owned()),
+            ("actual", "filament.checked-package/v2".to_owned()),
+            ("expected", filament_contract_model::CHECKED_PACKAGE.to_owned()),
         ])
     );
 
@@ -1113,7 +1113,7 @@ fn an_unknown_contract_version_is_unsupported_wire_at_contract_version() {
             record.fields(),
             &BTreeMap::from([
                 ("actual", legacy_version.to_owned()),
-                ("expected", "filament.checked-package/v2".to_owned()),
+                ("expected", filament_contract_model::CHECKED_PACKAGE.to_owned()),
             ])
         );
     }
@@ -1365,7 +1365,7 @@ fn strict_read_storage_setting_changes_only_read_storage_bytes() {
     assert_eq!(raised.read_storage_bytes, 0);
 }
 
-/// The single `state`/`frame` node of an FSpec `checked-package/v2` fixture.
+/// The single `state`/`frame` node of an FSpec `checked-package/v3` fixture.
 /// Asserts there is exactly one, rather than silently taking the first of
 /// several.
 fn frame_node_index(package: &Value) -> usize {
@@ -1398,7 +1398,7 @@ fn frame_node_index(package: &Value) -> usize {
 /// and body members with its own, adds its `second_frame` node where one is
 /// given, and recomputes the envelope's identity the way FR-322's own
 /// emitter would. The check runs entirely through the existing I2 dispatch
-/// (`read_checked_package_v2` delegates frame-body admission to IR's
+/// (`read_checked_package_fixture` delegates frame-body admission to IR's
 /// `frame_defect`, already mapped by `map_refusal_code`); no new admission
 /// path is added for it.
 ///

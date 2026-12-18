@@ -286,12 +286,12 @@ fn package_release_backing_admits_task_product_candidates() {
             )
             .expect("one evidence package per identity");
     }
-    let checked = match filament_contract_model::CheckedPackageV2::read(
+    let checked = match filament_contract_model::CheckedPackage::read(
         &bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the emitted package is admitted: {other:?}"),
     };
     let mut budget = filament_contract_model::NativeJoinBudget::new(1 << 40, 1 << 24);

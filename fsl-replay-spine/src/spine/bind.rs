@@ -14,7 +14,7 @@
 use crate::spine::lifecycle::AdmittedModelsExt as _;
 use filament_contract_model::{
     CheckedNodeId, CheckedPackageEvidence,
-    CheckedPackageV2, CheckedParameterDeclarationError,
+    CheckedPackage as IrCheckedPackage, CheckedParameterDeclarationError,
     CheckedScalarOperand, CheckedScalarOperandChild, CheckedScalarOperandError,
     CheckedScalarOperandRange,
 };
@@ -56,7 +56,7 @@ pub struct ScalarOccurrence {
 ///
 /// It reads no byte of `emitted`'s package. The caller admits those bytes
 /// once with `filament_contract_model::read_checked_package` under this
-/// evidence and passes the admitted [`CheckedPackageV2`] to
+/// evidence and passes the admitted [`IrCheckedPackage`] to
 /// [`bind_scalar_operands`]. `imports` is the I2 reader's ceilings for the
 /// dependency closure ([`super::SpineLimits::imports`]) and `emit` the
 /// ceiling its emissions run under ([`super::SpineLimits::package`]). A refusal is an
@@ -284,7 +284,7 @@ use super::call::call_run as fault;
 /// internal failure. `cancel` is polled as [`super::run`] polls it.
 #[implements("FR-367-AC-5")]
 pub fn bind_scalar_operands<W: super::SourceWriter>(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     models: &AdmittedModels,
     checked: &CheckedUnit,
     call: &Call,
@@ -318,7 +318,7 @@ test_support_public!(pub(crate),
 #[derive(Clone, Copy)]
 struct Package<'a> {
     /// The original admitted checked-package tables.
-    pub admitted: &'a CheckedPackageV2,
+    pub admitted: &'a IrCheckedPackage,
     /// `admitted`'s graph, against which its ids' index segments resolve.
     pub graph: &'a WireGraph,
     /// The original admitted model packages available to the call.
@@ -485,7 +485,7 @@ struct Resolved {
 test_support_public!(pub(crate),
 /// Decides each operand's source and value (FR-367 Behavior 4 and 5).
 struct Resolver<'a> {
-    ir: &'a CheckedPackageV2,
+    ir: &'a IrCheckedPackage,
     /// `ir`'s graph.
     graph: &'a WireGraph,
     /// The called function's parameters in declared order.

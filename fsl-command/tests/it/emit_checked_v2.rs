@@ -12,8 +12,8 @@ use std::path::{Path, PathBuf};
 use crate::package_inputs_helpers::{producer_bytes, read_back};
 use filament_contract_model::{
     ApplicationOperator, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageSidecarsRef, CheckedPackageV2,
-    CheckedPackageV2ReadResult, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedPackageReadLimits, CheckedPackageSidecarsRef, CheckedPackage as IrCheckedPackage,
+    CheckedPackageReadResult, CheckedSemanticNodeV2, CheckedTerm,
 };
 use fsl_command::package_inputs::{emit, run, Error, Request};
 use ix_trace_rs::trace;
@@ -139,7 +139,7 @@ fn the_switch_example_pair_emits_a_transition_and_is_admitted() {
 }
 
 /// The admitted graph node `id` names.
-fn node<'a>(package: &'a CheckedPackageV2, id: &CheckedNodeId) -> &'a CheckedSemanticNodeV2 {
+fn node<'a>(package: &'a IrCheckedPackage, id: &CheckedNodeId) -> &'a CheckedSemanticNodeV2 {
     package
         .resolved_graph()
         .nodes
@@ -596,7 +596,7 @@ fn the_switch_transition_reads_back_typed_subject_input_post_claim_and_source() 
 }
 
 /// The package re-encoded by IR's public typed writer.
-fn encode(read: &CheckedPackageV2) -> Vec<u8> {
+fn encode(read: &IrCheckedPackage) -> Vec<u8> {
     let operation_effects = read.operation_effects().map(|rows| {
         rows.map(|row| filament_contract_model::CheckedOperationEffectRow {
             document: row.document().into(),
@@ -642,7 +642,7 @@ fn encode(read: &CheckedPackageV2) -> Vec<u8> {
             },
         )
         .collect::<Vec<_>>();
-    filament_contract_model::encode_checked_package_v2_with_requirement_items(
+    filament_contract_model::encode_checked_package_with_requirement_items(
         read.name(),
         read.lock(),
         &read.graph().to_owned_wire(),
@@ -759,12 +759,12 @@ fn a_malformed_switch_transition_is_refused_not_read_as_a_generic_term() {
                 )
                 .unwrap();
         }
-        CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence)
+        IrCheckedPackage::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence)
     };
     // Control: the unmutated node admits through the same path.
     assert!(matches!(
         refused(&|_| {}),
-        CheckedPackageV2ReadResult::Admitted(_)
+        CheckedPackageReadResult::Admitted(_)
     ));
     for (label, mutate) in [
         (
@@ -779,7 +779,7 @@ fn a_malformed_switch_transition_is_refused_not_read_as_a_generic_term() {
     ] {
         let result = refused(mutate);
         assert!(
-            matches!(result, CheckedPackageV2ReadResult::Refused(_)),
+            matches!(result, CheckedPackageReadResult::Refused(_)),
             "{label}: {result:?}"
         );
     }

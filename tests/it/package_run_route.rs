@@ -493,7 +493,7 @@ fn a_package_that_cannot_run_refuses_at_the_request() {
             .unwrap();
     wire["contract_version"] = json!("filament.checked-package/v1");
     std::fs::write(directory.path().join("v1.json"), wire.to_string()).unwrap();
-    wire["contract_version"] = json!("filament.checked-package/v2");
+    wire["contract_version"] = json!("filament.checked-package/v3");
     wire["unexpected"] = json!(true);
     std::fs::write(directory.path().join("extra.json"), wire.to_string()).unwrap();
     let call = json!({"function": "half", "arguments": []});

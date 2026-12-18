@@ -7,7 +7,7 @@
 
 
 use filament_contract_model::{
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     NativeJoinBudget,
 };
 use filament_semantic_value::checking::{CheckMode, CheckingLimits};
@@ -84,12 +84,12 @@ fn emitted_and_joined(package: &CheckedPackage) -> (Value, Value) {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = CheckedPackageV2::read(
+    let read = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
-    let CheckedPackageV2ReadResult::Admitted(checked) = read else {
+    let CheckedPackageReadResult::Admitted(checked) = read else {
         panic!("the strict read admits the package: {read:?}");
     };
     let rows = fsl_package::identity_rows(

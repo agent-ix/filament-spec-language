@@ -595,7 +595,7 @@ fn content_edits_keep_package_identity_but_receive_distinct_run_tokens() {
     assert_eq!(first.package_id().identity(), "fixture");
     assert_eq!(
         first.package_id().version(),
-        "filament.checked-package/v2",
+        "filament.checked-package/v3",
         "the only version in the authoritative artifact is its document type"
     );
     assert_ne!(first.context().run_token(), second.context().run_token());

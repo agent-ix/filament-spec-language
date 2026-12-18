@@ -84,7 +84,7 @@ protocol Flow using p over (input: M::Widget) on origin {{
         Self { directory, request }
     }
 
-    fn write(&self, name: &str) -> (Value, Box<CheckedPackageV2>) {
+    fn write(&self, name: &str) -> (Value, Box<IrCheckedPackage>) {
         let path = self.directory.path().join(name);
         checked_handoff::write(&self.request, &path).expect("the actual Await acquisition writes");
         let sidecar =
@@ -113,7 +113,7 @@ protocol Flow using p over (input: M::Widget) on origin {{
     }
 }
 
-fn departure(sidecar: &Value, package: &CheckedPackageV2, axis: SelectionAxis, name: Option<&str>) {
+fn departure(sidecar: &Value, package: &IrCheckedPackage, axis: SelectionAxis, name: Option<&str>) {
     let selected = CheckedHandoffSelection::read(&serde_json::to_vec(sidecar).unwrap())
         .expect("a shaped sidecar");
     let refused = selected

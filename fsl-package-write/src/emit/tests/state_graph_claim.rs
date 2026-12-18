@@ -87,8 +87,8 @@ fn read_bytes(bytes: &[u8], wire: &Value) -> Read {
 /// FSL's full I2 read of `compiled`, and IR's admitted package.
 pub(super) fn admit(
     compiled: &Compiled,
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
-    crate::read::read_checked_package_v2(
+) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
+    crate::read::read_checked_package_fixture(
         compiled.emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

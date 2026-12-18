@@ -32,9 +32,9 @@ use std::{
 };
 
 use filament_contract_model::{
-    encode_checked_package_v2, BoundedDomainForm, CheckedNodeId, CheckedNodeKind,
+    encode_checked_package, BoundedDomainForm, CheckedNodeId, CheckedNodeKind,
     CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageSidecarsRef,
-    CheckedPackageSourceCorrespondenceRef, CheckedPackageV2, CheckedPackageV2ReadResult,
+    CheckedPackageSourceCorrespondenceRef, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     CheckedSemanticGraphV2, CheckedSemanticNodeV2, CheckedTerm,
 };
 use filament_semantic_value::checking::CheckingLimits;
@@ -279,7 +279,7 @@ fn assemble(
 /// kinds IR's reader decoded from them.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Fixture {
-    /// The `filament.checked-package/v2` bytes.
+    /// The `filament.checked-package/v3` bytes.
     pub bytes: Vec<u8>,
     /// Each graph node's family and form as IR's reader decoded it.
     pub node_kinds: Vec<CheckedNodeKind>,
@@ -303,10 +303,10 @@ pub fn fixture(bounds: &[u64], reward_evaluator: &dyn RewardEvaluator) -> Result
 /// package it admitted them as.
 #[derive(Clone, Debug)]
 pub struct VariantFixture {
-    /// The `filament.checked-package/v2` bytes.
+    /// The `filament.checked-package/v3` bytes.
     pub bytes: Vec<u8>,
     /// The package IR's checked-package v2 reader admitted `bytes` as.
-    pub package: CheckedPackageV2,
+    pub package: IrCheckedPackage,
 }
 
 /// `variant`'s package. The first two variants are emitted and read back as
@@ -332,7 +332,7 @@ pub fn variant_fixture(
 /// What [`emit_and_read`] produced.
 struct EmittedRead {
     fixture: Fixture,
-    admitted: CheckedPackageV2,
+    admitted: IrCheckedPackage,
     /// The evidence the reader was given, for reading edited bytes.
     evidence: CheckedPackageEvidence,
 }
@@ -415,7 +415,7 @@ fn population_max(node: &CheckedSemanticNodeV2) -> Option<u64> {
 /// and the result read back by
 /// IR's reader under `evidence`.
 fn retarget(
-    base: &CheckedPackageV2,
+    base: &IrCheckedPackage,
     evidence: CheckedPackageEvidence,
 ) -> Result<VariantFixture, Error> {
     let refuse = |refusal| Error::Retarget(refusal);
@@ -460,7 +460,7 @@ fn retarget(
         nodes,
         operand_rows,
     };
-    let bytes = encode_checked_package_v2(
+    let bytes = encode_checked_package(
         base.name(),
         base.lock(),
         &graph,
@@ -482,8 +482,8 @@ fn retarget(
         limits,
     )
     .map_err(|error| refuse(RetargetRefusal::Encode(error.to_string())))?;
-    match CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence) {
-        CheckedPackageV2ReadResult::Admitted(package) => Ok(VariantFixture {
+    match IrCheckedPackage::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence) {
+        CheckedPackageReadResult::Admitted(package) => Ok(VariantFixture {
             bytes,
             package: *package,
         }),
@@ -531,7 +531,7 @@ fn io_at(path: &Path, source: io::Error) -> Error {
 mod tests {
     use super::*;
     use filament_contract_model::{
-        BoundedDomainForm, CheckedNodeId, CheckedOccurrenceRole, CheckedPackageV2,
+        BoundedDomainForm, CheckedNodeId, CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage,
         CheckedSemanticNodeV2,
     };
     use fsl_eval::value::S6aRewardEvaluator;
@@ -639,7 +639,7 @@ mod tests {
     }
 
     /// The population nodes of an admitted package, as `(node, max)`.
-    fn populations(package: &CheckedPackageV2) -> Vec<(&CheckedSemanticNodeV2, u64)> {
+    fn populations(package: &IrCheckedPackage) -> Vec<(&CheckedSemanticNodeV2, u64)> {
         package
             .resolved_graph()
             .nodes
@@ -657,13 +657,13 @@ mod tests {
             .collect()
     }
 
-    fn maxima(package: &CheckedPackageV2) -> Vec<u64> {
+    fn maxima(package: &IrCheckedPackage) -> Vec<u64> {
         let mut maxima: Vec<u64> = populations(package).iter().map(|(_, max)| *max).collect();
         maxima.sort_unstable();
         maxima
     }
 
-    fn population_with_max(package: &CheckedPackageV2, max: u64) -> &CheckedSemanticNodeV2 {
+    fn population_with_max(package: &IrCheckedPackage, max: u64) -> &CheckedSemanticNodeV2 {
         let found: Vec<_> = populations(package)
             .into_iter()
             .filter(|(_, bound)| *bound == max)
@@ -672,7 +672,7 @@ mod tests {
         found[0].0
     }
 
-    fn node<'a>(package: &'a CheckedPackageV2, id: &CheckedNodeId) -> &'a CheckedSemanticNodeV2 {
+    fn node<'a>(package: &'a IrCheckedPackage, id: &CheckedNodeId) -> &'a CheckedSemanticNodeV2 {
         package
             .resolved_graph()
             .nodes
@@ -684,7 +684,7 @@ mod tests {
     /// The object type a population ranges over: the dependency of the set
     /// type the population node is typed by.
     fn object_type(
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         population: &CheckedSemanticNodeV2,
     ) -> CheckedNodeId {
         let set = node(package, &population.semantic_type);
@@ -693,7 +693,7 @@ mod tests {
     }
 
     /// The parameters typed by a population node: those of `pop`.
-    fn parameters(package: &CheckedPackageV2) -> Vec<&CheckedSemanticNodeV2> {
+    fn parameters(package: &IrCheckedPackage) -> Vec<&CheckedSemanticNodeV2> {
         let population_ids: Vec<&CheckedNodeId> = populations(package)
             .into_iter()
             .map(|(population, _)| &population.node_id)
@@ -707,7 +707,7 @@ mod tests {
             .collect()
     }
 
-    fn has_type_row(package: &CheckedPackageV2, id: &CheckedNodeId) -> bool {
+    fn has_type_row(package: &IrCheckedPackage, id: &CheckedNodeId) -> bool {
         package.source_map().iter().any(|row| {
             row.node_id == *id && row.role == CheckedOccurrenceRole::Type && row.ordinal == 0
         })
@@ -775,7 +775,7 @@ mod tests {
         assert!(has_type_row(retargeted, &second));
         // Before: one parameter per population. After: none names the first
         // and two name the second.
-        let pointing_at = |package: &CheckedPackageV2, id: &CheckedNodeId| {
+        let pointing_at = |package: &IrCheckedPackage, id: &CheckedNodeId| {
             parameters(package)
                 .iter()
                 .filter(|parameter| parameter.semantic_type == *id)

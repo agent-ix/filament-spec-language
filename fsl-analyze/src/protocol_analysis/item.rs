@@ -7,7 +7,7 @@
 
 use filament_checked::model::capability::Capability;
 use filament_checked::model::capability::DeclarationFamily;
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use filament_semantic_value::catalog::CatalogCode;
 use fsl_engine_protocol::protocol_analysis::finite_replay::FiniteReplayEvaluationError;
 use fsl_eval::simulation::protocol::ProtocolRefusal;

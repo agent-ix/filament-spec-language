@@ -11,7 +11,7 @@ use filament_exact::{
 use filament_semantic_value::model_transition::{InvalidModelTransition, ModelTransition};
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::simulation::model::{ModelKeyError, ModelSystem};
-use filament_contract_model::CheckedPackageV2;
+use filament_contract_model::CheckedPackage as IrCheckedPackage;
 use fsl_package_base::CheckedPackage;
 use fsl_package_read::reference_catalog::{ReferenceCatalog, ReferenceDeclaration};
 use fsl_semantics::model::object_environment::ObjectEnvironment;
@@ -2154,7 +2154,7 @@ pub trait ReferenceCodecExt<'c, 'm, 'r>: Sized {
     /// Refuses a catalog from another package or model-admission operation.
     fn for_admitted_call(
         catalog: &'c ReferenceCatalog<'m>,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         models: &[fsl_semantics::model::intake::NormalizedModel],
         objects: &'c ObjectEnvironment,
     ) -> Result<Self, ReferenceCodecError>;
@@ -2163,7 +2163,7 @@ pub trait ReferenceCodecExt<'c, 'm, 'r>: Sized {
 impl<'c, 'm, 'r> ReferenceCodecExt<'c, 'm, 'r> for ReferenceCodec<'c, 'm, 'r> {
     fn for_admitted_call(
         catalog: &'c ReferenceCatalog<'m>,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         models: &[fsl_semantics::model::intake::NormalizedModel],
         objects: &'c ObjectEnvironment,
     ) -> Result<Self, ReferenceCodecError> {

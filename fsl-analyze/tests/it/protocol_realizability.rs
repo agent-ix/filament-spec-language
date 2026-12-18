@@ -8,7 +8,7 @@ use fsl_semantics::check::capability_wire;
 use std::collections::BTreeSet;
 
 use filament_checked::model::capability::Capability;
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage};
 use filament_exact::Cancel;
 use fsl_analyze::analyze::{analyze_items, AnalyzeLimits, AnalyzeRecord, DeadlineSupply, Engines};
 use fsl_analyze::protocol_analysis::{
@@ -83,7 +83,7 @@ fn members(delivery: &str) -> String {
 /// One fixture: both package forms and its documents.
 pub(crate) struct Fixture {
     checked: CheckedPackage,
-    pub(crate) admitted: Box<CheckedPackageV2>,
+    pub(crate) admitted: Box<IrCheckedPackage>,
     documents: ModelDocuments,
     initial: Vec<DocumentRef>,
 }

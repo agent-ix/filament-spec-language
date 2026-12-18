@@ -2,7 +2,7 @@
 //! FR-945, FR-1039: run a function of a selected checked package from its
 //! bytes.
 //!
-//! The request selected an admitted `filament.checked-package/v2` artifact in
+//! The request selected an admitted `filament.checked-package/v3` artifact in
 //! place of a program. The call resolves its function by the package's
 //! `declaration.qualified_name`, reads each parameter and the result type
 //! from the package's checked type nodes, admits the arguments in FR-650's

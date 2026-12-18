@@ -129,7 +129,7 @@ pub enum Code {
     /// A typed command result could not be serialized.
     OutputFailure,
     /// A real, admitted capability this build does not implement yet: a
-    /// `filament.checked-package/v2` emission path (`fsl-package`'s `emit`) not
+    /// `filament.checked-package/v3` emission path (`fsl-package`'s `emit`) not
     /// yet built.
     UnsupportedProjection,
     /// Checked native correspondence could not be preserved in the projection.
@@ -227,7 +227,7 @@ pub enum Code {
     StageLimitExceeded,
     /// A document is not in its canonical form (FSpec FR-271): a domain
     /// package or observation document carries a number with no exact RFC
-    /// 8785 spelling (FR-056, FR-106), or a checked-package/v2 wire's bytes
+    /// 8785 spelling (FR-056, FR-106), or a checked-package/v3 wire's bytes
     /// are not RFC 8785 bytes.
     NoncanonicalWire,
     /// FSpec FR-271: valid complete-V1 meaning the selected producer does not

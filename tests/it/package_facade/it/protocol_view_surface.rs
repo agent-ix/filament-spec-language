@@ -161,7 +161,7 @@ fn signatures(text: &str) -> Vec<(String, String)> {
 }
 
 /// FR-519-AC-2: among the production sources of `fsl-*/src` and `src`, the
-/// functions that take the nodes of a checked package (a `CheckedPackageV2`
+/// functions that take the nodes of a checked package (a `IrCheckedPackage`
 /// or a slice of its nodes) and return a causal relation or its edges are
 /// `causal_relation` and its private `relation_over` / `relation_over_impl`
 /// helpers, all in `protocol_view.rs`; the checker's own `CausalEdge` is built
@@ -174,7 +174,7 @@ fn causal_relation_is_the_only_derivation_over_checked_package_nodes() {
         let text = read(&path);
         for (name, signature) in signatures(&text) {
             let (parameters, returns) = signature.split_once("->").unwrap_or((&signature, ""));
-            let over_nodes = parameters.contains("CheckedPackageV2")
+            let over_nodes = parameters.contains("IrCheckedPackage")
                 || parameters.contains("CheckedSemanticNodeV2")
                 || parameters.contains("[Node]")
                 || parameters.contains("&Node");
@@ -209,5 +209,5 @@ fn causal_relation_is_the_only_derivation_over_checked_package_nodes() {
         checker.contains("CheckedControlTree"),
         "the checker starts from the control tree"
     );
-    assert!(!checker.contains("CheckedPackageV2"));
+    assert!(!checker.contains("IrCheckedPackage"));
 }

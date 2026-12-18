@@ -26,7 +26,7 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     replay_timed_record, ChoicePoint, SampleEnd, SampledDisagreement, TimedRecord, TimedReplay,
 };
-use fsl_package::{AnalysisView, BarePackage, CheckedPackageV2, EmitLimits, V2ReadLimits};
+use fsl_package::{AnalysisView, BarePackage, IrCheckedPackage, EmitLimits, V2ReadLimits};
 use fsl_replay::statistical::{
     Decision, IdleTailReason, StatisticalOutcome, StatisticalStop, StatisticalUnsupported,
 };
@@ -249,7 +249,7 @@ fn claim_key(world: &crate::timed_world::World, name: &str) -> NodeKey {
 /// reader.
 fn with_bare_package<T>(
     world: &crate::timed_world::World,
-    read: impl FnOnce(&CheckedPackageV2, &BarePackage<'_>) -> T,
+    read: impl FnOnce(&IrCheckedPackage, &BarePackage<'_>) -> T,
 ) -> T {
     let emission = fsl_package::emit(
         &world.package,

@@ -3,7 +3,7 @@
 
 use super::converted_equality::emitted;
 use super::*;
-use crate::read::read_checked_package_v2;
+use crate::read::read_checked_package_fixture;
 use fsl_foundation::diagnostic::Staged;
 use ix_trace_rs::trace;
 
@@ -39,7 +39,7 @@ fn bytes_operations_emit_and_pass_strict_checked_package_v2_admission() {
         );
     }
 
-    read_checked_package_v2(
+    read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -89,7 +89,7 @@ fn bytes_and_json_object_literals_emit_canonical_payloads_and_read_back() {
     );
     assert_eq!(literal("json_object", "null"), 1, "{bodies:?}");
 
-    read_checked_package_v2(
+    read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),

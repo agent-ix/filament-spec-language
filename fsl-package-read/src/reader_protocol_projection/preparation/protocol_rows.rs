@@ -13,7 +13,7 @@ use super::map_funding::MapFunding;
 use super::node_map::NodeMap;
 use super::LocationAdmission;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageV2, CheckedProtocolLocation, CheckedProtocolLocationOrigin,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedProtocolLocation, CheckedProtocolLocationOrigin,
     CheckedProtocolSemanticLocation,
 };
 
@@ -253,13 +253,13 @@ impl Admission<'_> {
 
 impl<'a> OriginRows<'a> {
     #[implements("FR-226-AC-13")]
-    pub(in crate::reader_protocol_projection) fn new(admitted: &'a CheckedPackageV2) -> Self {
+    pub(in crate::reader_protocol_projection) fn new(admitted: &'a IrCheckedPackage) -> Self {
         Self::new_using(admitted, None)
             .unwrap_or_else(|_| unreachable!("ordinary protocol rows have no caller admission"))
     }
     #[implements("FR-226-AC-13")]
     pub(in crate::reader_protocol_projection) fn new_using(
-        admitted: &'a CheckedPackageV2,
+        admitted: &'a IrCheckedPackage,
         caller: Option<&dyn ReaderProvision>,
     ) -> Result<Self, BuildError> {
         let admission = Admission(caller);

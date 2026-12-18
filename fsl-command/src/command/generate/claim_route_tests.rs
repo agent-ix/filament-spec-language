@@ -29,10 +29,10 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
 const KANI: &str =
     r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1}"#;
 
-struct Prepared(filament_contract_model::CheckedPackageV2);
+struct Prepared(filament_contract_model::CheckedPackage);
 
 impl GeneratePrepared for Prepared {
-    fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
+    fn checked_package(&self) -> &filament_contract_model::CheckedPackage {
         &self.0
     }
 }
@@ -285,7 +285,7 @@ fn with_inputs<R>(
     probe.1.expect("the package route reached the executor")
 }
 
-fn the_package(directory: &Path) -> filament_contract_model::CheckedPackageV2 {
+fn the_package(directory: &Path) -> filament_contract_model::CheckedPackage {
     with_inputs(directory, json!([]), |inputs| inputs.package().clone())
 }
 

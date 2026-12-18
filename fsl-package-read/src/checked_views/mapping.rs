@@ -13,7 +13,7 @@
 use filament_checked::model::temporal::TemporalProfile;
 use filament_contract_model::{
     AdmissionBinding, CheckedArtifactRef, CheckedNodeId, CheckedOperationInterval,
-    CheckedPackageV2, CheckedSelection,
+    CheckedPackage as IrCheckedPackage, CheckedSelection,
 };
 
 use super::subject::{ActivationArgument, OperatorDirection, TemporalSubjectView};
@@ -150,7 +150,7 @@ pub struct Retained {
 /// ```compile_fail,E0451
 /// use fsl_package_read::checked_views::AuthenticatedSelection;
 /// fn forge(
-///     package: &filament_contract_model::CheckedPackageV2,
+///     package: &filament_contract_model::CheckedPackage,
 ///     clause: filament_contract_model::CheckedNodeId,
 /// ) -> AuthenticatedSelection {
 ///     AuthenticatedSelection {
@@ -194,7 +194,7 @@ impl AuthenticatedSelection {
 
     /// Whether `package` retains the owner admission selected by this value.
     /// A clone retains that admission; an independent read of equal bytes does not.
-    pub fn belongs_to(&self, package: &CheckedPackageV2) -> bool {
+    pub fn belongs_to(&self, package: &IrCheckedPackage) -> bool {
         package.retains(&self.admission)
     }
 
@@ -237,7 +237,7 @@ impl Classification {
     }
 
     /// Whether `package` retains the owner admission of this classification.
-    pub fn belongs_to(&self, package: &CheckedPackageV2) -> bool {
+    pub fn belongs_to(&self, package: &IrCheckedPackage) -> bool {
         self.selection.belongs_to(package)
     }
 }

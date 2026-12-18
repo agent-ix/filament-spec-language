@@ -1731,7 +1731,6 @@ fn a_same_named_package_cannot_replace_the_selected_emission() {
             package: original.package,
         },
         crate::EmitLimits::fixture(),
-        AccountingPolicy::V1,
     )
     .expect("the original graph still emits");
     assert_eq!(

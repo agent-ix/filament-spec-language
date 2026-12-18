@@ -3,7 +3,7 @@
 //! `claim_names` rows, without source recompilation.
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedPackageV2, CheckedTerm, ClaimForm,
+    CheckedNodeId, CheckedNodeKind, CheckedPackage as IrCheckedPackage, CheckedTerm, ClaimForm,
 };
 use filament_exact::{EffectiveId, IntegerInterval, NodeKey, ValueType};
 use filament_semantic_value::location::ExpressionOwner;
@@ -275,7 +275,7 @@ impl BarePackage<'_> {
 /// type as its grammar, which makes it a plan synthesis rather than a value
 /// synthesis (FR-1037).
 #[ix_trace_rs::string_edge]
-pub fn is_plan_synthesis(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> bool {
+pub fn is_plan_synthesis(package: &IrCheckedPackage, declaration: &CheckedNodeId) -> bool {
     let nodes = &package.resolved_graph().nodes;
     let Some(grammar) = nodes
         .iter()
@@ -324,7 +324,7 @@ fn parse_objective(term: &CheckedTerm) -> Option<(&str, &str, &CheckedNodeId)> {
 }
 
 /// Turns an absent selected slot into its typed malformed refusal.
-fn malformed(package: &CheckedPackageV2, declaration: &CheckedNodeId) -> BareSelectionFailure {
+fn malformed(package: &IrCheckedPackage, declaration: &CheckedNodeId) -> BareSelectionFailure {
     use crate::protocol_selection::SlotSelectionFailure;
     let key = crate::read::wire_graph(package)
         .ok()

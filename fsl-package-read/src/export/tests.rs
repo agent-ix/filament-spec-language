@@ -448,12 +448,12 @@ fn invariant_export_includes_an_abstraction_bound_operation_without_a_clause() {
     evidence
         .insert_domain_package_document(domain_identity, domain_document)
         .expect("the selected model package is reader evidence");
-    let checked_model = match filament_contract_model::CheckedPackageV2::read(
+    let checked_model = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        filament_contract_model::CheckedPackageReadResult::Admitted(checked) => checked,
         failure => panic!("the emitted checked package admits: {failure:?}"),
     };
     let operations = checked_model
@@ -573,12 +573,12 @@ fn invariant_operation_export_refuses_a_foreign_context_census() {
     evidence
         .insert_domain_package_document(domain_identity, domain_document)
         .expect("the selected model package is reader evidence");
-    let checked_model = match filament_contract_model::CheckedPackageV2::read(
+    let checked_model = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(checked) => checked,
+        filament_contract_model::CheckedPackageReadResult::Admitted(checked) => checked,
         failure => panic!("the emitted checked package admits: {failure:?}"),
     };
     let local_operations = checked_model

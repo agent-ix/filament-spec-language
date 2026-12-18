@@ -25,7 +25,7 @@
 use ix_trace_rs::implements;
 use std::collections::{BTreeMap, BTreeSet};
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage};
 use filament_exact::{Cancel, ScalarLimits};
 use fsl_eval::simulation::model::{ModelFinding, ModelSystem, TerminalClass};
 use fsl_eval::simulation::protocol::{
@@ -86,7 +86,7 @@ pub trait RealizabilityOperations {
     /// Read the protocol's premises from its checked package view.
     fn premises(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
     ) -> Result<
         fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
@@ -95,7 +95,7 @@ pub trait RealizabilityOperations {
     /// Resolve protocol node and role names from the checked package.
     fn arena_names(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         premises: &fsl_replay_base::proof_result::protocol_key::ProtocolPremises,
     ) -> Result<ArenaNames, RealizabilityRefusal<Self::ComparisonError>>;
@@ -196,13 +196,13 @@ pub trait RealizabilityRoutePreparation {
     /// Read canonical protocol premises before request validation.
     fn premises(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
     ) -> Result<ProtocolPremises, PremiseRefusal>;
     /// Resolve native arena names after request and root preflight.
     fn arena_names(
         &self,
-        package: &CheckedPackageV2,
+        package: &IrCheckedPackage,
         protocol: &CheckedNodeId,
         premises: &ProtocolPremises,
     ) -> Result<ArenaNames, ViewRefusal>;
@@ -603,7 +603,7 @@ struct Admitted<'a, O: RealizabilityOperations> {
 #[implements("FR-289-AC-3")]
 fn admit<'a, O: RealizabilityOperations>(
     operations: &O,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: &'a RealizabilityRequest<'a>,
     native_binding: bool,
 ) -> Result<Admitted<'a, O>, OperationsRefusal<O>> {
@@ -769,7 +769,7 @@ fn admit<'a, O: RealizabilityOperations>(
 #[implements("FR-276-AC-7")]
 pub fn realize<O: RealizabilityOperations>(
     operations: &O,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -789,7 +789,7 @@ pub fn realize<O: RealizabilityOperations>(
 #[implements("FR-276-AC-7")]
 pub fn realize_accounted<O: RealizabilityOperations>(
     operations: &O,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     cancel: &Cancel,
     capture: &mut dyn FnMut(RunBudget),
@@ -814,7 +814,7 @@ pub fn realize_accounted<O: RealizabilityOperations>(
 /// refusal, so replacing it here would change the caller-visible contract.
 #[implements("FR-289-AC-3", "FR-1051-AC-43")]
 pub fn realize_native<'r, 'p>(
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     request: &'r RealizabilityRequest<'p>,
     cancel: &'r Cancel,
     route: &dyn RealizabilityRoutePreparation,
@@ -853,7 +853,7 @@ pub fn realize_native<'r, 'p>(
 #[cfg(feature = "test-support")]
 pub fn realize_tampered<O: RealizabilityOperations>(
     operations: &O,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -891,7 +891,7 @@ fn metered<E: std::error::Error + 'static>(
 #[implements("FR-276-AC-7")]
 fn decide<O: RealizabilityOperations>(
     operations: &O,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: &RealizabilityRequest<'_>,
     cancel: &Cancel,
     edit: &dyn Fn(&mut RealizabilityCounterexample),
@@ -1021,7 +1021,7 @@ fn search<O: RealizabilityOperations>(
 #[implements("FSpec-FR-331-AC-87")]
 pub fn replay_strategy<O: RealizabilityOperations>(
     operations: &O,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     witness: &RealizabilityWitness,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,
@@ -1063,7 +1063,7 @@ pub fn replay_strategy<O: RealizabilityOperations>(
 /// [`RealizabilityRefusal`] as [`realize`] refuses.
 pub fn replay_counterexample<O: RealizabilityOperations>(
     operations: &O,
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     request: RealizabilityRequest<'_>,
     counterexample: &RealizabilityCounterexample,
     output_admission: &mut fsl_foundation::budget::OutputAdmission,

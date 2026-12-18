@@ -56,7 +56,7 @@ fn compile_succeeds_with_one_package_outcome_and_a_checked_package() {
     assert_eq!(document["diagnostics"], json!([]), "{document}");
     let package: Value =
         serde_json::from_slice(outcome.package.as_ref().expect("package bytes")).unwrap();
-    assert_eq!(package["contract_version"], "filament.checked-package/v2");
+    assert_eq!(package["contract_version"], "filament.checked-package/v3");
 }
 
 /// FR-027-AC-7 (TC-435): a language the command does not admit carries

@@ -3,7 +3,6 @@
 
 use alloc::{sync::Arc, vec::Vec};
 #[cfg(feature = "std")]
-use fsl_foundation::budget::AccountingPolicy;
 use ix_trace_rs::implements;
 /// The caller-owned ceiling of one checked-package emission
 /// (FR-255 `emit.output_bytes`, FR-264 Behavior 5). It has no `Default`: the
@@ -127,7 +126,6 @@ impl fsl_foundation::SettingLimits for EmitLimits {
 /// let forged = EmittedPackage {
 ///     bytes: Vec::new(),
 ///     identity: todo!(),
-///     accounting_policy: todo!(),
 /// };
 /// ```
 ///
@@ -137,7 +135,6 @@ impl fsl_foundation::SettingLimits for EmitLimits {
 pub struct EmittedPackage {
     bytes: Arc<Vec<u8>>,
     identity: filament_contract_model::ContractSourceV1,
-    accounting_policy: AccountingPolicy,
 }
 
 #[cfg(feature = "std")]
@@ -147,9 +144,6 @@ impl core::fmt::Debug for EmittedPackage {
         record
             .field("bytes", &self.bytes)
             .field("identity", &self.identity);
-        if self.accounting_policy != AccountingPolicy::V1 {
-            record.field("accounting_policy", &self.accounting_policy);
-        }
         record.finish()
     }
 }
@@ -161,8 +155,7 @@ impl EmittedPackage {
     /// and policy. An encoding refusal is returned as `E`.
     pub(crate) fn new<E>(
         name: &str,
-        lock: &filament_contract_model::CheckedPackageLockV2,
-        accounting_policy: AccountingPolicy,
+        lock: &filament_contract_model::CheckedPackageLock,
         encode: impl FnOnce(&str) -> Result<Vec<u8>, E>,
     ) -> Result<Self, E> {
         let mut bytes = encode(name)?;
@@ -174,7 +167,6 @@ impl EmittedPackage {
                 name: name.into(),
                 lock: lock.clone(),
             },
-            accounting_policy,
         })
     }
 
@@ -190,8 +182,8 @@ impl EmittedPackage {
     }
 
     /// The accounting definition selected by these bytes.
-    pub fn accounting_policy(&self) -> AccountingPolicy {
-        self.accounting_policy
+    pub fn accounting_policy(&self) -> &'static str {
+        filament_contract_model::ACCOUNTING_POLICY
     }
 
     /// The package name these bytes declare.

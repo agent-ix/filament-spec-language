@@ -456,7 +456,7 @@ fn lookup_domain_and_holds_forms_share_one_admitted_node() {
 #[test]
 fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
     use filament_contract_model::{
-        CheckedPackageReadLimits, CheckedPackageV2, CheckedPackageV2ReadResult,
+        CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CheckedPackageReadResult,
     };
     let lowered = lower_reads("");
     assert!(
@@ -469,13 +469,13 @@ fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
         .insert_domain_package_document("acme/orders", two_populations())
         .unwrap();
     let mut raw: Value = serde_json::from_slice(emission.package().bytes()).unwrap();
-    let read = CheckedPackageV2::read(
+    let read = IrCheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
     assert!(
-        matches!(&read, CheckedPackageV2ReadResult::Admitted(_)),
+        matches!(&read, CheckedPackageReadResult::Admitted(_)),
         "original strict admission: {read:?}"
     );
     drop(read);
@@ -495,8 +495,8 @@ fn a_model_owned_population_still_cannot_carry_a_source_declaration() {
     .unwrap();
     assert!(
         matches!(
-            CheckedPackageV2::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence),
-            CheckedPackageV2ReadResult::Refused(_)
+            IrCheckedPackage::read(&bytes, CheckedPackageReadLimits::bounded(), &evidence),
+            CheckedPackageReadResult::Refused(_)
         ),
         "only the original source-owned population permits declaration"
     );

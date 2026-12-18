@@ -21,7 +21,7 @@ impl RunBinding {
     /// no keyed clause node, which an admitted package does not hold.
     #[implements("FR-267-AC-42")]
     pub fn of_admitted(
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         name: &str,
     ) -> Option<Self> {
         let row = package
@@ -53,7 +53,7 @@ impl RunBinding {
     /// The binding of a run that selects no clause node (a function claim):
     /// the admitted `package`'s `{name, lock}` identity and no claim.
     #[implements("FR-267-AC-38")]
-    pub fn of_admitted_package(package: &filament_contract_model::CheckedPackageV2) -> Self {
+    pub fn of_admitted_package(package: &filament_contract_model::CheckedPackage) -> Self {
         Self {
             package_id: filament_contract_model::ContractSourceV1 {
                 name: package.name().into(),
@@ -67,7 +67,7 @@ impl RunBinding {
     /// by `identity` and `claim`: its `{name, lock}` identity and that claim.
     #[implements("FR-267-AC-38")]
     pub fn of_admitted_state_clause(
-        package: &filament_contract_model::CheckedPackageV2,
+        package: &filament_contract_model::CheckedPackage,
         identity: &filament_exact::NodeKey,
         claim: &filament_exact::Origin,
     ) -> Self {

@@ -13,7 +13,7 @@ use fsl_semantics::check::{CheckedHybridClaim, CheckedHybridModel, HybridHorizon
 
 use super::*;
 
-use crate::read::{read_checked_package_v2, read_hybrids, HybridRead, V2ReadRefusal};
+use crate::read::{read_checked_package_fixture, read_hybrids, HybridRead, V2ReadRefusal};
 
 const HEADER: &str = "language \"ix:native\" edition \"1-draft\";\n\
      profile v = \"filament.value.complete/v1\";\n\
@@ -857,7 +857,7 @@ fn read_back_hybrids(emission: &Emission, wire: &Value) -> HybridRead {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let read = read_checked_package_v2(
+    let read = read_checked_package_fixture(
         emission.package().bytes(),
         library(),
         V2ReadLimits::fixture(),
@@ -1348,7 +1348,7 @@ fn hybrid_consuming_uses_keep_repeated_formula_guard_and_capture_records() {
 /// The I2-admitted package of `emission`.
 fn admitted_package(
     emission: &Emission,
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
     admitted_bytes(emission, emission.package().bytes())
 }
 
@@ -1356,13 +1356,13 @@ fn admitted_package(
 fn admitted_bytes(
     emission: &Emission,
     bytes: &[u8],
-) -> std::sync::Arc<filament_contract_model::CheckedPackageV2> {
+) -> std::sync::Arc<filament_contract_model::CheckedPackage> {
     let wire = wire(emission);
     let mut evidence = CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    read_checked_package_v2(
+    read_checked_package_fixture(
         bytes,
         LibraryName::new(emission.package().name()).expect("the package name"),
         V2ReadLimits::fixture(),
@@ -1375,7 +1375,7 @@ fn admitted_bytes(
 
 /// The id of the first node of `package` with the form `form`.
 fn node_of_form(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     form: &str,
 ) -> filament_contract_model::CheckedNodeId {
     package

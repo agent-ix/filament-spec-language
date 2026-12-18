@@ -43,7 +43,7 @@ pub struct PackageSampledRequest<'a> {
     pub trace: &'a TraceInput,
     /// The admitted package timed clocks authenticate against; `None` is
     /// `package`'s own.
-    pub authenticated: Option<&'a filament_contract_model::CheckedPackageV2>,
+    pub authenticated: Option<&'a filament_contract_model::CheckedPackage>,
     /// The invocation's retained native join ledger, if the run charges one.
     pub native_join_budget: Option<std::sync::Arc<std::sync::Mutex<fsl_package::NativeJoinBudget>>>,
     /// The caller's cancellation handle, observed by the evaluation meter.
@@ -163,7 +163,7 @@ pub fn package_attribution_failure(
 /// Retain the original admitted report binding after evaluation and diagnostics.
 #[implements("FR-267-AC-42")]
 pub fn admitted_binding(
-    package: &filament_contract_model::CheckedPackageV2,
+    package: &filament_contract_model::CheckedPackage,
     name: &str,
     driven: Option<&NodeKey>,
 ) -> Result<Box<crate::run_binding::RunBinding>, PackageSelectionNotRead> {

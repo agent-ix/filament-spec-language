@@ -267,7 +267,7 @@ impl PackageId {
     pub(crate) fn from_identity(identity: &str) -> Self {
         Self {
             identity: identity.into(),
-            version: filament_contract_model::CHECKED_PACKAGE_V2.into(),
+            version: filament_contract_model::CHECKED_PACKAGE.into(),
         }
     }
 

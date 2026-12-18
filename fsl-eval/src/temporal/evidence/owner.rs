@@ -27,7 +27,7 @@ use crate::temporal::position::TemporalPosition;
 use crate::temporal::window::AggregateSample;
 
 const VALUE_TYPE: &str = "fsl-eval/trace-position/1";
-const PACKAGE_REVISION: &str = filament_contract_model::CHECKED_PACKAGE_V2;
+const PACKAGE_REVISION: &str = filament_contract_model::CHECKED_PACKAGE;
 
 mod activation;
 mod completeness;

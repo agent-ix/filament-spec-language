@@ -1295,7 +1295,7 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use filament_contract_model::{
         read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-        CheckedPackageReadLimits, CheckedPackageV2, NativeJoinBudget, NativeJoinLocus,
+        CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, NativeJoinBudget, NativeJoinLocus,
         NativeJoinLocusSource,
     };
     use fsl_package::{
@@ -1318,7 +1318,7 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
     let compiled = fsl_command::checked_handoff::compile(&ws.path(HANDOFF)).unwrap();
     let graph = compiled.checked().checker_record();
     let cancel = filament_exact::Cancel::new();
-    let select = |admitted: &CheckedPackageV2| {
+    let select = |admitted: &IrCheckedPackage| {
         let bare = BarePackage::new(admitted);
         let mut budget = NativeJoinBudget::new(1 << 40, 1 << 24);
         bare.hybrid_reader().select(

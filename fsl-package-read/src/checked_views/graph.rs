@@ -4,18 +4,18 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use filament_contract_model::{
-    CheckedNodeId, CheckedNodeKind, CheckedOperationMember, CheckedPackageV2,
+    CheckedNodeId, CheckedNodeKind, CheckedOperationMember, CheckedPackage as IrCheckedPackage,
     CheckedSemanticNodeV2, CheckedTerm, ScalarTypeForm, TemporalForm,
 };
 
 /// An admitted package with its nodes indexed by id.
 pub(super) struct Graph<'p> {
-    package: &'p CheckedPackageV2,
+    package: &'p IrCheckedPackage,
     positions: BTreeMap<&'p CheckedNodeId, usize>,
 }
 
 impl<'p> Graph<'p> {
-    pub(super) fn new(package: &'p CheckedPackageV2) -> Self {
+    pub(super) fn new(package: &'p IrCheckedPackage) -> Self {
         let positions = package
             .resolved_graph()
             .nodes
@@ -28,7 +28,7 @@ impl<'p> Graph<'p> {
 
     /// Index one authentic owner, paying each retained entry before insertion.
     pub(super) fn with_budget(
-        package: &'p CheckedPackageV2,
+        package: &'p IrCheckedPackage,
         budget: &mut filament_contract_model::NativeJoinBudget,
         locus: filament_contract_model::NativeJoinLocus,
     ) -> Result<Self, crate::native_row::NativeRowError> {
@@ -41,7 +41,7 @@ impl<'p> Graph<'p> {
         Ok(Self { package, positions })
     }
 
-    pub(super) fn package(&self) -> &'p CheckedPackageV2 {
+    pub(super) fn package(&self) -> &'p IrCheckedPackage {
         self.package
     }
 

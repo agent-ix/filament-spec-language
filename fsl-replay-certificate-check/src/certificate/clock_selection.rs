@@ -2,7 +2,7 @@
 //! Item-scoped clock binding, independent of package emission acquisition.
 
 use filament_checked::model::temporal::{CheckedTemporalClause, TemporalProfile};
-use filament_contract_model::{CheckedOccurrenceRole, CheckedPackageV2, TemporalClauseName};
+use filament_contract_model::{CheckedOccurrenceRole, CheckedPackage as IrCheckedPackage, TemporalClauseName};
 use filament_semantic_value::provenance::OccurrenceKey;
 use fsl_eval::simulation::model::PackageModelInput;
 use fsl_package_base::TemporalClockSelection;
@@ -269,7 +269,7 @@ pub(crate) fn validate_package_clock(
 /// remains with the original clause reader and its original limits.
 #[implements("FR-1051-AC-43")]
 fn package_clock_binding(
-    admitted: &CheckedPackageV2,
+    admitted: &IrCheckedPackage,
     declaration: &TemporalClauseName,
     claim: &OccurrenceKey,
     selections: &[TemporalClockSelection],

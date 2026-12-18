@@ -103,7 +103,7 @@ fn the_standard_is_a_tag_pinned_dependency_whose_fixture_carries_the_wire_tag() 
     let fixture = pinned_fixture();
     assert_eq!(
         fixture["contract_version"],
-        fsl_package::CHECKED_PACKAGE_V2,
+        fsl_package::CHECKED_PACKAGE,
         "the pinned fixture carries the document type FSL writes and reads"
     );
 }
@@ -162,7 +162,7 @@ fn no_file_locates_the_standard_by_variable_or_sibling_path() {
 #[trace("TC-2142", "FR-760-AC-4", "FSpec-TC-1643", "FSpec-FR-660-AC-4")]
 fn a_checked_package_of_another_document_type_is_refused() {
     let mut fixture = pinned_fixture();
-    fixture["contract_version"] = Value::from("filament.checked-package/v3");
+    fixture["contract_version"] = Value::from("filament.checked-package/v2");
     let bytes = serde_json::to_vec(&fixture).expect("fixture re-encodes");
     let evidence = filament_contract_model::CheckedPackageEvidence::new();
     match filament_contract_model::read_checked_package(
@@ -177,7 +177,7 @@ fn a_checked_package_of_another_document_type_is_refused() {
             );
             assert_eq!(
                 refusal.contract_version.as_deref(),
-                Some("filament.checked-package/v3")
+                Some("filament.checked-package/v2")
             );
         }
         other => panic!("another document type was not refused: {other:?}"),

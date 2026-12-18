@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! Producer-side binding checks for native protocol requests.
 
-use filament_contract_model::{CheckedNodeId, CheckedPackageV2, ProtocolForm};
+use filament_contract_model::{CheckedNodeId, CheckedPackage as IrCheckedPackage, ProtocolForm};
 use ix_trace_rs::implements;
 
 /// Compare the complete selected declaration without rebuilding a qualified name.
 #[implements("FR-289-AC-3")]
 pub(super) fn definition_matches(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     protocol: &CheckedNodeId,
     definition: Option<&str>,
 ) -> bool {

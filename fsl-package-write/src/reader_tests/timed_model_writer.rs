@@ -184,8 +184,8 @@ fn guard_families_typed_writer_retains_domains_alternatives_and_legacy_bytes() {
 }
 
 fn assert_timed_reference_correspondence(
-    before: &filament_contract_model::CheckedPackageV2,
-    after: &filament_contract_model::CheckedPackageV2,
+    before: &filament_contract_model::CheckedPackage,
+    after: &filament_contract_model::CheckedPackage,
 ) {
     let original = &before.resolved_graph().nodes;
     let written = &after.resolved_graph().nodes;
@@ -579,7 +579,7 @@ fn changed_timed_inputs_rekey_and_read_back_the_mutated_model() {
     changed_reset.resets[0].value = "5/2".to_owned();
     cases.push(("reset", changed_reset));
 
-    let id_for = |package: &filament_contract_model::CheckedPackageV2, form: &str| {
+    let id_for = |package: &filament_contract_model::CheckedPackage, form: &str| {
         package
             .resolved_graph()
             .nodes

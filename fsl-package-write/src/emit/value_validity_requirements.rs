@@ -1322,7 +1322,7 @@ fn rename_moved_records(
 }
 
 pub(super) fn carry_rows(
-    base: &filament_contract_model::CheckedPackageV2,
+    base: &filament_contract_model::CheckedPackage,
     nodes: &mut [CheckedSemanticNodeV2],
     source_map: &mut Vec<CheckedSourceMapEntry>,
 ) -> Result<CarriedRows, EmitRefusal> {

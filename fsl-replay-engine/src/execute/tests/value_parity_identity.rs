@@ -320,7 +320,7 @@ fn tc_1252_the_occurrence_key_binds_into_the_claim() {
 /// the package name alone.
 fn assert_lock_selects_no_profile(package: &[u8]) {
     let wire: serde_json::Value = serde_json::from_slice(package).expect("package JSON");
-    assert_eq!(wire["lock"]["profile_selections"], serde_json::json!([]));
+    assert_eq!(wire["lock"]["profile_selections"], serde_json::json!([{"role": "execution_accounting", "definition": {"authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY}}]));
 }
 
 /// FR-484-AC-9: the input-arm packet filled from `call_site` reconstructs,

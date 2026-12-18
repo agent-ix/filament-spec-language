@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 //! FR-411-AC-1 (FSpec FR-476): the I2 read-back of the model `terminal`
-//! declarations of an admitted `filament.checked-package/v2`.
+//! declarations of an admitted `filament.checked-package/v3`.
 //!
 //! IR's reader has already refused every FR-476 defect, so this reads the
 //! admitted terminal rows by (model, ordinal) and their `temporal`/`terminal`
@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::wire_id::WireGraph;
 use filament_contract_model::{
-    CheckedNodeKind, CheckedNodeTag, CheckedPackageV2, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedNodeKind, CheckedNodeTag, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2, CheckedTerm,
     LiteralKind, TemporalForm,
 };
 use filament_exact::NodeKey;
@@ -137,7 +137,7 @@ fn read_node(
 ///
 /// [`InternalFault`] when an admitted node has a shape IR's reader admits and
 /// this read does not expect.
-pub fn read_terminals(package: &CheckedPackageV2) -> Result<Vec<ReadTerminal>, InternalFault> {
+pub fn read_terminals(package: &IrCheckedPackage) -> Result<Vec<ReadTerminal>, InternalFault> {
     let nodes = &package.resolved_graph().nodes;
     let graph = WireGraph::new(nodes.iter().map(|node| &node.node_id)).map_err(|_| SHAPE)?;
     let mut terminals = BTreeMap::new();
@@ -161,7 +161,7 @@ pub fn read_terminals(package: &CheckedPackageV2) -> Result<Vec<ReadTerminal>, I
 ///
 /// As [`read_terminals`].
 pub fn read_terminal(
-    package: &CheckedPackageV2,
+    package: &IrCheckedPackage,
     model: &NodeKey,
     ordinal: u32,
 ) -> Result<ReadTerminalDeclaration, InternalFault> {

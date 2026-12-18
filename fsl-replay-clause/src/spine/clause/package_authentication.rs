@@ -17,7 +17,7 @@ use fsl_replay_spine::spine::SpineLimits;
 /// `Progressed` or `Timestamped` trace's binding is compared with.
 pub struct PackageAuthentication {
     emission: Emission,
-    admitted: filament_contract_model::CheckedPackageV2,
+    admitted: filament_contract_model::CheckedPackage,
 }
 
 impl PackageAuthentication {
@@ -160,12 +160,12 @@ pub fn authenticate_emission(
         &mut evidence,
     )
     .map_err(|_| AuthenticationFailure::PackagesDoNotAdmit(PackagesStage::Closure))?;
-    let admitted = match filament_contract_model::CheckedPackageV2::read(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageV2ReadResult::Admitted(admitted) => *admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => *admitted,
         _ => {
             return Err(AuthenticationFailure::PackagesDoNotAdmit(
                 PackagesStage::StrictRead,
