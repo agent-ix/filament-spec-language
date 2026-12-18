@@ -31,7 +31,7 @@ thiserror = "2.0.20"
 
 [features]
 default = []
-test-support = ["fsl-replay-base/test-support"]
+test-support = ["fsl-replay-base/test-support", "fsl-eval/test-support"]
 
 [dev-dependencies]
 fsl-replay-base = { workspace = true, features = ["test-support"] }

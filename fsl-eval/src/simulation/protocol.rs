@@ -3015,7 +3015,11 @@ impl<'a, M: MemoryModel> ProtocolSystem<'a, M> {
                     let Some(candidate) = candidate.take() else {
                         done = true;
                         return Some(Err(ProtocolInitialAdmissionError::Initial(
-                            InitialStateRefusal::Expansion(stop(BROKEN)),
+                            InitialStateRefusal::Expansion(ExpansionStop {
+                                allocation_requested: None,
+                                cause: BROKEN,
+                                limit: None,
+                            }),
                         )));
                     };
                     match candidate.materialize() {

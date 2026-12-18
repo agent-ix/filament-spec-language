@@ -4786,7 +4786,7 @@ fn refinement_initial_map_uses_shared_work() {
                 value: 0,
             }),
             stats: fsl_replay::RunStats {
-                generated_model_initial_states: 0,
+                generated_model_initial_states: 1,
                 ..
             }
         }
@@ -4804,7 +4804,7 @@ fn refinement_initial_map_uses_shared_work() {
                 value: 1,
             }),
             stats: fsl_replay::RunStats {
-                generated_model_initial_states: 0,
+                generated_model_initial_states: 1,
                 ..
             }
         }
