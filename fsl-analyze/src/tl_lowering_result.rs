@@ -388,7 +388,7 @@ impl TryFrom<Wire> for TlLoweringRecord {
 }
 
 /// Read the result of a temporal lowering run: its own document, or the
-/// `native-run-result/2` command error of a refused request.
+/// `native-run-result/3` command error of a refused request.
 ///
 /// # Errors
 ///

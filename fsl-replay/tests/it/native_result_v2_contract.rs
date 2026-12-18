@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
-//! FR-267-AC-8: the public clause-run producer writes only the declared `/2`
+//! FR-267-AC-8: the public clause-run producer writes only the declared `/3`
 //! shape, and its strict reader refuses injected, unsupported and malformed
 //! documents.
 
