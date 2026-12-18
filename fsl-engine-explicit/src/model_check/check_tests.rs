@@ -47,6 +47,143 @@ mod worker_determinism_tests {
         assert!(matches!(refusal, ModelCheckRefusal::SpillMemoryCeiling));
     }
 
+    fn retained_counter(
+        ceiling: Option<u64>,
+        fingerprint: Option<FingerprintOptions>,
+        retained_bytes: u64,
+        max_depth: Option<usize>,
+    ) -> (Result<ModelCheckOutcome, ModelCheckRefusal>, u64) {
+        let document = counter::document(false);
+        let package = counter::package_with_mode(&document, counter::CONTRACT, CheckMode::Linked);
+        let mut documents = crate::shared_world::ModelDocuments::new(document);
+        let initial = vec![documents.start("initial", &[("a", 0)])];
+        let subject = counter::subject(&package, &documents, initial, &["a"], counter::UNLIMITED);
+        let cancel = Cancel::new();
+        let mut engine_limits = fsl_replay_base::limits::EngineLimits::default();
+        engine_limits.analysis_retained_bytes = retained_bytes;
+        let retained = Budget::from_settings(
+            &engine_limits,
+            subject.simulation.limits.meter,
+            &cancel,
+        );
+        let result = check_model_with_probe(
+            ModelCheckRequest {
+                subject,
+                workers: 1,
+                temporal_clock_selections: &[],
+                item: ModelCheckItem::DeadlockFreedom,
+                max_depth,
+                limits: ModelCheckLimits::default(),
+                fingerprint,
+                spill_memory_ceiling_bytes: ceiling,
+                reductions: Reductions::default(),
+                smt_encoding: Default::default(),
+                smt_run: Default::default(),
+            },
+            &cancel,
+            false,
+            &retained,
+            #[cfg(feature = "engine-probe")]
+            None,
+            None,
+        )
+        .map(|run| run.outcome);
+        (
+            result,
+            retained
+                .consumed(Setting::AnalysisRetainedBytes)
+                .expect("retained setting"),
+        )
+    }
+
+    #[test]
+    #[trace("FR-126-AC-34", "FR-255-AC-40", "TC-3245")]
+    fn retained_store_grants_are_identical_when_spill_elides_copies() {
+        let fingerprint = FingerprintOptions {
+            bits: super::super::FingerprintBits::Bits64,
+            seed: super::super::FingerprintSeed::from_hex(&"cd".repeat(32)).expect("fixed seed"),
+        };
+        for fingerprint in [None, Some(fingerprint)] {
+            let (reference, paid) = retained_counter(None, fingerprint, 1_000_000, None);
+            let reference = reference.expect("the counter check settles");
+            assert!(matches!(reference, ModelCheckOutcome::Violated { .. }));
+            let stats = reference.stats();
+            assert!(stats.product_states > 1);
+            assert!(paid > stats.product_states * EN1_STATE_OVERHEAD_BYTES);
+            let mut short_prefix = None;
+            for ceiling in [None, Some(1024)] {
+                let (exact, exact_paid) = retained_counter(ceiling, fingerprint, paid, None);
+                let exact = exact.expect("the exact logical allowance suffices");
+                assert!(matches!(exact, ModelCheckOutcome::Violated { .. }));
+                assert_eq!(exact.stats(), stats);
+                assert_eq!(exact_paid, paid, "evicted and elided records remain paid");
+
+                let (short, short_paid) = retained_counter(ceiling, fingerprint, paid - 1, None);
+                let short = short.expect("a caller limit settles as a stop");
+                assert_eq!(short.stats().product_states + 1, stats.product_states);
+                assert!(matches!(short, ModelCheckOutcome::Stopped {
+                    cause: IncompleteCause::ResourceExhausted,
+                    limit: Some(ReachedLimit { limit: ModelCheckLimit::AnalysisRetainedBytes, value }),
+                    ..
+                } if value == paid - 1));
+                assert!(short_paid < paid);
+                assert!(short_paid >= (stats.product_states - 1) * EN1_STATE_OVERHEAD_BYTES);
+                let prefix = (short.stats(), short_paid);
+                assert_eq!(*short_prefix.get_or_insert(prefix), prefix);
+            }
+        }
+    }
+
+    #[test]
+    #[trace("FR-126-AC-35", "FR-255-AC-40", "TC-3245")]
+    fn spill_memory_refusal_is_distinct_from_retained_limit() {
+        let (physical, paid) = retained_counter(Some(1), None, 1_000_000, None);
+        assert!(matches!(
+            physical.expect("typed stop"),
+            ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::SpillMemoryBytes,
+                    value: 1
+                }),
+                ..
+            }
+        ));
+        assert_eq!(paid, 0);
+        let (logical, paid) = retained_counter(Some(1024), None, 1, None);
+        assert!(matches!(
+            logical.expect("typed stop"),
+            ModelCheckOutcome::Stopped {
+                cause: IncompleteCause::ResourceExhausted,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::AnalysisRetainedBytes,
+                    value: 1
+                }),
+                ..
+            }
+        ));
+        assert_eq!(paid, 0);
+    }
+
+    #[test]
+    #[cfg(feature = "test-support")]
+    #[trace("FR-126-AC-35", "FR-255-AC-40", "TC-3245")]
+    fn paid_retention_survives_a_frontier_disk_failure() {
+        let (root, root_paid) = retained_counter(None, None, 1_000_000, Some(0));
+        assert_eq!(root.expect("initial-only check").stats().product_states, 1);
+        observe_discoveries_for_test(Some(|_, _, _, _| {
+            fsl_replay_base::model_check::spill::inject_failure_once("frontier", "write");
+        }));
+        let (failed, paid) = retained_counter(Some(1024), None, root_paid, None);
+        observe_discoveries_for_test(None);
+        assert!(
+            matches!(failed, Err(ModelCheckRefusal::SpillStorage(ref error))
+            if error.store == "frontier" && error.operation == "write")
+        );
+        assert_eq!(paid, root_paid);
+        assert!(paid > 0);
+    }
+
     #[test]
     #[trace("FR-126-AC-27", "FR-125-AC-16", "FR-940-AC-61")]
     fn the_instance_fold_moves_the_selected_runtime_with_its_outcome() {
