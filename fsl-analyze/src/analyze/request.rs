@@ -829,6 +829,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
             };
             let evidence = WorkEvidence {
                 analysis,
+                native_join: std::sync::Arc::clone(&reference_budget),
                 binding,
                 provision,
                 negotiated: item,
@@ -1336,6 +1337,7 @@ pub(super) fn protocol_analysis_item<'a>(
 /// Retained request evidence used to build one negotiated work item.
 struct WorkEvidence<'a> {
     analysis: &'a super::RunInput<'a>,
+    native_join: std::sync::Arc<std::sync::Mutex<filament_contract_model::NativeJoinBudget>>,
     binding: &'a super::SubjectBinding<'a>,
     provision: &'a SourceProvision,
     negotiated: &'a NegotiatedItem,
@@ -1361,6 +1363,7 @@ fn work<'a>(
 ) -> super::AnalyzeItem<'a> {
     let WorkEvidence {
         analysis,
+        native_join,
         binding,
         provision,
         negotiated,
@@ -1730,6 +1733,7 @@ fn work<'a>(
                     backend.id(),
                     crate::provider::ProviderItemInput {
                         package,
+                        native_join: std::sync::Arc::clone(&native_join),
                         packages: binding.packages,
                         claim: &item.claim,
                         routed,
@@ -1851,6 +1855,7 @@ fn work<'a>(
                 item.request_index,
                 backend.id(),
                 package,
+                std::sync::Arc::clone(&native_join),
                 binding.packages,
                 routed,
                 (limits.subject.emit, limits.read),
@@ -1936,6 +1941,7 @@ fn work<'a>(
                         item.request_index,
                         backend.id(),
                         package,
+                        std::sync::Arc::clone(&native_join),
                         binding.packages,
                         (routed, limits.subject.emit, limits.read),
                         crate::provider::CompositionTarget::new(
@@ -2547,6 +2553,9 @@ mod tests {
                 let built = super::work(
                     super::WorkEvidence {
                         analysis: &analysis,
+                        native_join: std::sync::Arc::new(std::sync::Mutex::new(
+                            filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                        )),
                         binding: &binding,
                         provision: &sources,
                         negotiated: &negotiated,

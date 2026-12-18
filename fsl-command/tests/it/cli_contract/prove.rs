@@ -653,6 +653,7 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
             claim.subject(),
             fsl_replay::contract_check::ContractSubject::Invariant { .. }
         ));
+        use fsl_analyze::provider::ProviderBoundItemView;
         use fsl_package::{
             EntryValueDomain, EntryValueSlot, EntryValues, PremiseTarget, ProviderBoundItem,
         };
@@ -662,9 +663,67 @@ impl fsl_analyze::analyze::LinkedResultProvider for PreservationStage {
         let values: &EntryValues = request
             .entry_values(0)
             .expect("the routed invariant's entry values");
-        let Some(ProviderBoundItem::InvariantOperations(operations)) = request.bound_item(0) else {
+        let Some(Ok(ProviderBoundItemView::InvariantOperations(
+            ProviderBoundItem::InvariantOperations(operations),
+        ))) = request.bound_item(0)
+        else {
             panic!("the invariant carries its bound operation groups");
         };
+        let proof_job = request
+            .proof_job(0)
+            .expect("the admitted invariant has a prepared proof job")
+            .expect("its typed proof inputs were prepared");
+        let model_context = request
+            .model_context(0)
+            .expect("the invariant has its prepared model context")
+            .expect("the checked model context was prepared");
+        assert!(std::ptr::eq(
+            proof_job.initial(),
+            model_context.initial_cases()
+        ));
+        let Some(fsl_package::ProviderBoundItem::InvariantOperations(links)) = proof_job.binding()
+        else {
+            panic!("the proof job retains invariant operation links")
+        };
+        let context = &links[0].binding.context;
+        let foreign_context = admitted
+            .resolved_graph()
+            .nodes
+            .iter()
+            .map(|node| &node.node_id)
+            .find(|node| *node != context)
+            .cloned()
+            .expect("the checked package has a different context identity");
+        let foreign_initial = [fsl_package::InitialCase::new(
+            admitted,
+            &foreign_context,
+            None,
+            json!({"value": false, "spare": 0}),
+        )];
+        let dependencies = proof_job.dependencies().collect::<Vec<_>>();
+        assert!(matches!(
+            fsl_package::ProofJob::new(
+                admitted,
+                proof_job.claim(),
+                proof_job.kind(),
+                proof_job.obligation(),
+                proof_job.entries(),
+                proof_job.binding(),
+                proof_job.constraint(),
+                proof_job.premises(),
+                &dependencies,
+                &foreign_initial,
+            ),
+            Err(fsl_package::ProofJobRefusal::InitialStateMismatch)
+        ));
+        assert!(std::ptr::eq(proof_job.entries(), values));
+        assert_eq!(proof_job.claim(), claim.claim());
+        assert!(matches!(
+            proof_job.binding(),
+            Some(ProviderBoundItem::InvariantOperations(links))
+                if std::ptr::eq(links, operations)
+        ));
+        assert!(!proof_job.initial().is_empty());
         assert!(std::ptr::eq(operations, values.preservation()));
         assert_eq!(
             operations
@@ -887,6 +946,12 @@ fn prove_linked_invariant_preservation_covers_every_bound_operation() {
                         "storage":16777216_u64}}
             }}));
         command::compile(&fsl_command::command::CompileRequest::new(&compile)).unwrap();
+        let mut preservation_start = start();
+        preservation_start["populations"][0]["objects"][0]["fields"] = json!({
+            "value": {"boolean": false},
+            "spare": {"integer": "0"}
+        });
+        case.json("start.json", &preservation_start);
         for (package, claim) in [
             (false, "Held"),
             (true, "Held"),
@@ -894,10 +959,6 @@ fn prove_linked_invariant_preservation_covers_every_bound_operation() {
             (true, "HeldWithSpare"),
         ] {
             let mut request = prove_request(package);
-            request["request"]
-                .as_object_mut()
-                .unwrap()
-                .remove("documents");
             request["request"]["items"] = json!([{"claim":claim, "kind":"operation-contract",
                 "backend":"kani", "options":{"crate":"proof-crate/Cargo.toml", "toolchain":"bin/cargo-kani"}}]);
             let path = case.json("prove-preservation.json", &request);

@@ -268,6 +268,9 @@ fn run_plugin_item(
             &BackendId::new(PLUGIN),
             fsl_analyze::provider::ProviderItemInput {
                 package,
+                native_join: std::sync::Arc::new(std::sync::Mutex::new(
+                    filament_contract_model::NativeJoinBudget::new(u64::MAX, u64::MAX),
+                )),
                 packages: &fsl_semantics::model::intake::ModelPackageInput::default(),
                 claim: key,
                 routed: fsl_analyze::provider::routed_item(

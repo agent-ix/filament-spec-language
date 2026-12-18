@@ -634,7 +634,7 @@ fn invariant_operation_refusals_preserve_the_operation_link_reason() {
         ),
     ] {
         let result = Err(refusal);
-        let row = super::project(&result).unwrap();
+        let row = super::project(&result, &item).unwrap();
         let row = serde_json::to_value(row).unwrap();
         assert_eq!(row["status"], "refused");
         assert_eq!(row["item"], occurrence(&item));
@@ -644,6 +644,44 @@ fn invariant_operation_refusals_preserve_the_operation_link_reason() {
         assert!(row["elements"].as_array().unwrap().is_empty());
         assert_eq!(row["operation"], expected_operation);
     }
+}
+
+#[test]
+#[trace("FR-350-AC-81")]
+fn invariant_operation_census_refusal_preserves_its_typed_cause() {
+    use filament_contract_model::{CheckedNodeId, CheckedNodePathSegment};
+    use fsl_package::ExportRefusal;
+
+    let item = OccurrenceKey::declaration(
+        filament_exact::NodeKey::new(
+            "example",
+            vec![filament_exact::PathSegment::Text("invariant".into())],
+            0,
+        )
+        .unwrap(),
+    );
+    let refusal =
+        ExportRefusal::OperationCensus(filament_contract_model::CheckedOperationReadError {
+            code: filament_contract_model::CheckedOperationReadErrorCode::WorkLimit,
+            context: CheckedNodeId {
+                package: "example".into(),
+                path: vec![CheckedNodePathSegment::Name("Context".into())],
+                ordinal: 0,
+            },
+            work: 2,
+            limit: 1,
+        });
+    let result: Result<fsl_package::BoundItem, ExportRefusal> = Err(refusal);
+
+    let row = super::project(&result, &item).unwrap();
+    let row = serde_json::to_value(row).unwrap();
+    assert_eq!(row["status"], "refused");
+    assert_eq!(row["item"], occurrence(&item));
+    assert_eq!(row["code"], "stage_limit_exceeded");
+    assert_eq!(row["cause"], "work-limit");
+    assert_eq!(row["kind"], "operation-census");
+    assert!(row["elements"].as_array().unwrap().is_empty());
+    assert!(row.get("operation").is_none());
 }
 
 #[test]

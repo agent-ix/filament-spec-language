@@ -26,10 +26,11 @@ use crate::CheckedPackage;
 mod entry_values;
 mod proof_job;
 pub use entry_values::{
-    EntryDeclaration, EntryDeclarationRefusal, EntryValue, EntryValueDomain, EntryValueSlot,
-    EntryValues, PremiseTarget, PreservationEntryValues, ProviderBoundItem, RulePremise,
+    admitted_operation_contract, AdmittedOperationContract, EntryDeclaration,
+    EntryDeclarationRefusal, EntryValue, EntryValueDomain, EntryValueSlot, EntryValues,
+    PremiseTarget, PreservationEntryValues, ProviderBoundItem, RulePremise,
 };
-pub use proof_job::{InitialCase, ProofInputError, ProofJob};
+pub use proof_job::{InitialCase, ProofInputError, ProofJob, ProofJobRefusal};
 
 /// An item with every binding it references, in ascending key order.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -86,6 +87,9 @@ pub enum ExportRefusal {
         /// The operation identity from the checked census.
         operation: String,
     },
+    /// The admitted package could not provide a complete operation census
+    /// for an invariant's checked context.
+    OperationCensus(filament_contract_model::CheckedOperationReadError),
     /// The item references elements with no binding.
     Unbound {
         /// The requested item.
@@ -105,6 +109,22 @@ impl ExportRefusal {
             | Self::ForeignOperation { .. }
             | Self::MissingOperationFrame { .. }
             | Self::Unbound { .. } => Code::MissingDeclaration,
+            Self::OperationCensus(refusal) => match refusal.code {
+                filament_contract_model::CheckedOperationReadErrorCode::WorkLimit => {
+                    Code::StageLimitExceeded
+                }
+                filament_contract_model::CheckedOperationReadErrorCode::ForeignContext
+                | filament_contract_model::CheckedOperationReadErrorCode::UnknownNode
+                | filament_contract_model::CheckedOperationReadErrorCode::WrongContextKind => {
+                    Code::MissingDeclaration
+                }
+                filament_contract_model::CheckedOperationReadErrorCode::AmbiguousOperation
+                | filament_contract_model::CheckedOperationReadErrorCode::MissingDeclaringNode
+                | filament_contract_model::CheckedOperationReadErrorCode::AmbiguousDeclaringNode
+                | filament_contract_model::CheckedOperationReadErrorCode::UnavailableParameterName => {
+                    Code::RuntimeInvariant
+                }
+            },
             Self::Fault(_) => Code::RuntimeInvariant,
         }
     }

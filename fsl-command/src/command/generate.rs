@@ -38,7 +38,7 @@ pub use fsl_replay::outcome::{
 };
 
 /// One native-generate request item after FSL has admitted its shape.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug)]
 pub struct GenerateRequestItem {
     /// The requested claim name.
     pub claim: String,
@@ -65,8 +65,12 @@ pub struct GenerateKaniContext {
     pub wall_clock_ms: u64,
     /// Nonempty Rust subject path, parsed by the driver after input admission.
     pub subject_path: String,
-    /// Explicit Kani unwind bound.
-    pub unwind: u16,
+    /// The authored crate path, preserved for the driver-facing request.
+    pub authored_crate: Option<String>,
+    /// The crate path resolved against the request document's directory.
+    pub crate_path: Option<std::path::PathBuf>,
+    /// Explicit Kani unwind bound; absence uses the toolchain default.
+    pub unwind: Option<u16>,
 }
 
 /// An admitted native-generate/1 request.
@@ -1080,11 +1084,17 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             kind,
             filament_checked::model::capability::Capability::Refinement
                 | filament_checked::model::capability::Capability::Realizability
-        ) || (kind == filament_checked::model::capability::Capability::TemporalSatisfaction
+        ) || (kind == filament_checked::model::capability::Capability::OperationContract
             && matches!(
-                self.package.term(&row.claim),
-                Some(filament_contract_model::CheckedTerm::Refinement { .. })
-            )))
+                row.record.as_ref(),
+                Some(filament_contract_model::RequirementRecord::OperationContract(record))
+                    if !record.invariant
+            ))
+            || (kind == filament_checked::model::capability::Capability::TemporalSatisfaction
+                && matches!(
+                    self.package.term(&row.claim),
+                    Some(filament_contract_model::CheckedTerm::Refinement { .. })
+                )))
     }
 
     /// Whether deriving this row's temporal candidate constraints needs the
@@ -1634,10 +1644,27 @@ impl<'a> GeneratePackageRequirementRows<'a> {
             if record.invariant {
                 requirements = requirements.of_invariant_clause();
             } else if kind == filament_checked::model::capability::Capability::OperationContract {
-                return Err(GeneratePackageItemError::RouteContextUnavailable {
-                    row_index,
-                    field: "operation-contract kind classification",
-                });
+                let owner =
+                    model_input.ok_or(GeneratePackageItemError::RouteContextUnavailable {
+                        row_index,
+                        field: "admitted package model input for operation-contract selection",
+                    })?;
+                let occurrence = self.claim_context_for_row(row_index)?.occurrence().clone();
+                match fsl_analyze::contract_check::select_package_contract(owner, &occurrence) {
+                    Ok(claim) if claim.bound() => {}
+                    Ok(_) | Err(fsl_replay::contract_check::ContractSelection::Unbound(_)) => {
+                        return Err(GeneratePackageItemError::RouteContextUnavailable {
+                            row_index,
+                            field: "unbound operation-contract items are not generated",
+                        });
+                    }
+                    Err(_) => {
+                        return Err(GeneratePackageItemError::RouteContextRefused {
+                            row_index,
+                            field: "operation-contract selection",
+                        });
+                    }
+                }
             }
         } else if kind == filament_checked::model::capability::Capability::OperationContract {
             return Err(GeneratePackageItemError::RouteContextUnavailable {
@@ -2484,6 +2511,18 @@ impl GenerateRequest {
         }
         document
     }
+
+    fn resolve_kani_paths(&mut self, directory: &Path) {
+        for item in &mut self.items {
+            let Some(kani) = &mut item.kani else {
+                continue;
+            };
+            kani.crate_path = kani
+                .authored_crate
+                .as_deref()
+                .map(|path| directory.join(Path::new(path)));
+        }
+    }
 }
 
 #[implements("FSpec-FR-834-AC-19")]
@@ -2495,7 +2534,13 @@ fn parse_kani_context(
     let Some(object) = value.as_object() else {
         return Err(invalid("/request/kani", "kani must be an object"));
     };
-    const MEMBERS: &[&str] = &["memory_bytes", "wall_clock_ms", "subject_path", "unwind"];
+    const MEMBERS: &[&str] = &[
+        "memory_bytes",
+        "wall_clock_ms",
+        "subject_path",
+        "crate",
+        "unwind",
+    ];
     if let Some(key) = object.keys().find(|key| !MEMBERS.contains(&key.as_str())) {
         return Err(invalid(
             &format!("/request/kani/{key}"),
@@ -2522,16 +2567,36 @@ fn parse_kani_context(
         .filter(|path| !path.is_empty())
         .ok_or_else(|| invalid("/request/kani/subject_path", "must be a nonempty string"))?
         .to_owned();
-    let unwind = u16::try_from(read_integer("unwind", 1, 1024)?).map_err(|_| {
-        invalid(
-            "/request/kani/unwind",
-            "must fit the admitted unsigned 16-bit range",
-        )
-    })?;
+    let authored_crate = match object.get("crate") {
+        None => None,
+        Some(Value::String(path)) if !path.is_empty() && !Path::new(path).is_absolute() => {
+            Some(path.clone())
+        }
+        _ => {
+            return Err(invalid(
+                "/request/kani/crate",
+                "must be a nonempty relative path",
+            ))
+        }
+    };
+    let unwind = object
+        .contains_key("unwind")
+        .then(|| read_integer("unwind", 1, 1024))
+        .transpose()?
+        .map(u16::try_from)
+        .transpose()
+        .map_err(|_| {
+            invalid(
+                "/request/kani/unwind",
+                "must fit the admitted unsigned 16-bit range",
+            )
+        })?;
     Ok(GenerateKaniContext {
         memory_bytes,
         wall_clock_ms,
         subject_path,
+        authored_crate,
+        crate_path: None,
         unwind,
     })
 }
@@ -2606,9 +2671,11 @@ pub enum GenerateSelection {
 }
 
 /// Authenticated source identity for one selected generate item.
-#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct GenerateClaimContext {
     occurrence: semantic_value::provenance::OccurrenceKey,
+    contract: Option<fsl_replay::contract_check::ContractClaim>,
+    obligation: Result<fsl_package::ObligationIdentity, fsl_package::ObligationIdentityError>,
+    reads_user_code: bool,
 }
 
 impl GenerateClaimContext {
@@ -2617,9 +2684,265 @@ impl GenerateClaimContext {
         &self.occurrence
     }
 
-    fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
-        Self { occurrence }
+    /// The selected checked clause's claim locus. FSL supplies its exact
+    /// node and occurrence names; the driver builds its own proof scope.
+    #[implements("FSpec-FR-834-AC-5")]
+    pub fn claim_locus(&self) -> &semantic_value::provenance::OccurrenceKey {
+        &self.occurrence
     }
+
+    /// The already-selected contract for this item, when its prepared route
+    /// carries one. This is the same typed claim used by its admitted bound
+    /// item; it is never reconstructed from the occurrence.
+    #[implements("FSpec-FR-834-AC-5")]
+    pub fn contract(&self) -> Option<&fsl_replay::contract_check::ContractClaim> {
+        self.contract.as_ref()
+    }
+
+    /// The source or admitted FR-307 view from this item's existing prepared
+    /// facts. The borrow lasts only for this accessor call; the claim context
+    /// owns no copy of the binding or its checked package.
+    #[implements("FSpec-FR-834-AC-5")]
+    pub fn prepared_bound_item<'p, P: GeneratePrepared>(
+        &self,
+        prepared: &'p P,
+        request_index: usize,
+    ) -> Option<
+        Result<
+            fsl_analyze::provider::ProviderBoundItemView<'p>,
+            &'p fsl_analyze::provider::ProviderBoundItemRefusal,
+        >,
+    > {
+        let facts = prepared.claim_facts(request_index)?;
+        if facts.contract.claim() != &self.occurrence {
+            return None;
+        }
+        facts.bound_item
+    }
+
+    /// Borrow the core proof job for this selected request position from its
+    /// prepared owner. The job does not retain or clone package facts.
+    #[implements("FSpec-FR-834-AC-5")]
+    pub fn proof_job<'p, P: GeneratePrepared>(
+        &'p self,
+        prepared: &'p P,
+        request_index: usize,
+        kind: filament_checked::model::capability::Capability,
+    ) -> Option<Result<fsl_package::ProofJob<'p>, GenerateProofJobRefusal<'p>>> {
+        let facts = prepared.claim_facts(request_index)?;
+        if facts.contract.claim() != &self.occurrence
+            || !std::ptr::eq(prepared.checked_package(), facts.package)
+        {
+            return Some(Err(GenerateProofJobRefusal::ClaimMismatch));
+        }
+        if let Some(error) = facts.proof_input_error {
+            return Some(Err(GenerateProofJobRefusal::Input(error)));
+        }
+        let contract = self.contract.as_ref()?;
+        match contract.subject() {
+            fsl_replay::contract_check::ContractSubject::Postcondition { .. }
+            | fsl_replay::contract_check::ContractSubject::Frame => match facts.bound_item {
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(bound)))
+                    if bound.item == self.occurrence => {}
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Admitted(
+                    fsl_package::ProviderBoundItem::AdmittedOperationContract(bound),
+                ))) if std::ptr::eq(bound.package(), facts.package)
+                    && bound.item().occurrence.ordinal == self.occurrence.origin().ordinal()
+                    && bound.item().occurrence.role.as_wire()
+                        == self.occurrence.origin().role().as_str() => {}
+                Some(Err(refusal)) => {
+                    return Some(Err(GenerateProofJobRefusal::BoundItem(refusal)));
+                }
+                _ => return Some(Err(GenerateProofJobRefusal::MissingBoundItem)),
+            },
+            fsl_replay::contract_check::ContractSubject::Invariant { .. }
+                if !facts.entry_values.preservation().is_empty() =>
+            {
+                match facts.bound_item {
+                    Some(Ok(
+                        fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
+                            fsl_package::ProviderBoundItem::InvariantOperations(links),
+                        ),
+                    )) if std::ptr::eq(links, facts.entry_values.preservation()) => {}
+                    Some(Err(refusal)) => {
+                        return Some(Err(GenerateProofJobRefusal::BoundItem(refusal)));
+                    }
+                    _ => return Some(Err(GenerateProofJobRefusal::MissingBoundItem)),
+                }
+            }
+            _ => {}
+        }
+        let obligation = match &self.obligation {
+            Ok(obligation) => obligation,
+            Err(error) => return Some(Err(GenerateProofJobRefusal::Identity(*error))),
+        };
+        if let Some(Err(refusal)) = facts.bound_item.as_ref() {
+            return Some(Err(GenerateProofJobRefusal::BoundItem(refusal)));
+        }
+        let binding = match facts.bound_item {
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
+                binding,
+            ))) => Some(binding),
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Admitted(
+                binding @ fsl_package::ProviderBoundItem::AdmittedOperationContract(_),
+            ))) => Some(binding),
+            _ => None,
+        };
+        Some(
+            fsl_package::ProofJob::new(
+                facts.package,
+                &self.occurrence,
+                kind,
+                obligation,
+                facts.entry_values,
+                binding,
+                facts.constraint,
+                facts.premises,
+                facts.dependencies,
+                facts.initial_cases,
+            )
+            .map_err(GenerateProofJobRefusal::Job),
+        )
+    }
+
+    fn requires_user_crate(&self) -> bool {
+        let Some(contract) = &self.contract else {
+            return false;
+        };
+        match contract.subject() {
+            fsl_replay::contract_check::ContractSubject::Postcondition { .. }
+            | fsl_replay::contract_check::ContractSubject::Frame => true,
+            fsl_replay::contract_check::ContractSubject::Invariant { .. } => self.reads_user_code,
+            fsl_replay::contract_check::ContractSubject::Precondition { .. }
+            | fsl_replay::contract_check::ContractSubject::NotStepSimulable
+            | fsl_replay::contract_check::ContractSubject::StepRelation
+            | fsl_replay::contract_check::ContractSubject::Simulation { .. } => false,
+        }
+    }
+
+    fn from_occurrence(occurrence: semantic_value::provenance::OccurrenceKey) -> Self {
+        Self {
+            obligation: fsl_package::ObligationIdentity::from_claim_occurrence(&occurrence),
+            occurrence,
+            contract: None,
+            reads_user_code: false,
+        }
+    }
+
+    fn with_prepared_facts(
+        self,
+        facts: GeneratePreparedClaimFacts<'_>,
+        row_index: usize,
+    ) -> Result<Self, GeneratePackageItemError> {
+        if facts.contract.claim() != &self.occurrence {
+            return Err(GeneratePackageItemError::RouteContextRefused {
+                row_index,
+                field: "prepared contract identity",
+            });
+        }
+        match facts.contract.subject() {
+            fsl_replay::contract_check::ContractSubject::Postcondition { .. }
+            | fsl_replay::contract_check::ContractSubject::Frame => {
+                if !matches!(
+                    facts.bound_item,
+                    Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_)))
+                        | Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Admitted(
+                            fsl_package::ProviderBoundItem::AdmittedOperationContract(_)
+                        )))
+                ) {
+                    return Err(GeneratePackageItemError::RouteContextUnavailable {
+                        row_index,
+                        field: "bound FR-307 operation for linked proof",
+                    });
+                }
+                ()
+            }
+            fsl_replay::contract_check::ContractSubject::Invariant { .. } => match facts.bound_item
+            {
+                Some(Ok(fsl_analyze::provider::ProviderBoundItemView::InvariantOperations(
+                    fsl_package::ProviderBoundItem::InvariantOperations(_),
+                ))) => {}
+                None if facts.entry_values.preservation().is_empty() => {}
+                None => {
+                    return Err(GeneratePackageItemError::RouteContextUnavailable {
+                        row_index,
+                        field: "FR-307 invariant operation links",
+                    });
+                }
+                Some(Err(_)) => {
+                    return Err(GeneratePackageItemError::RouteContextUnavailable {
+                        row_index,
+                        field: "FR-307 invariant operation links",
+                    });
+                }
+                Some(Ok(_)) => {
+                    return Err(GeneratePackageItemError::RouteContextRefused {
+                        row_index,
+                        field: "invariant operation-link result",
+                    });
+                }
+            },
+            _ => {}
+        }
+        let mut context = self;
+        context.contract = Some(facts.contract.clone());
+        context.reads_user_code = matches!(
+            facts.contract.subject(),
+            fsl_replay::contract_check::ContractSubject::Postcondition { .. }
+                | fsl_replay::contract_check::ContractSubject::Frame
+        ) || matches!(
+            facts.contract.subject(),
+            fsl_replay::contract_check::ContractSubject::Invariant { .. }
+        ) && !facts.entry_values.preservation().is_empty();
+        Ok(context)
+    }
+}
+
+/// Typed facts the driver retains from the same admitted item selection.
+/// FSL owns the EntryValues projection and retains these facts without
+/// reconstructing a target from its occurrence.
+#[derive(Clone, Copy)]
+pub struct GeneratePreparedClaimFacts<'a> {
+    /// The exact checked package retained by this prepared owner.
+    pub package: &'a filament_contract_model::CheckedPackageV2,
+    /// Existing source/package contract selection for this item.
+    pub contract: &'a fsl_replay::contract_check::ContractClaim,
+    /// The exact export result computed from the admitted package.
+    pub bound_item: Option<
+        Result<
+            fsl_analyze::provider::ProviderBoundItemView<'a>,
+            &'a fsl_analyze::provider::ProviderBoundItemRefusal,
+        >,
+    >,
+    /// FSL's canonical typed projection from the admitted checked package.
+    pub entry_values: &'a fsl_analyze::provider::EntryValues,
+    /// The optional checked state constraint selected for the proof.
+    pub constraint: Option<&'a semantic_value::provenance::OccurrenceKey>,
+    /// The checked rule premises prepared for this item.
+    pub premises: &'a [fsl_package::RulePremise],
+    /// The admitted initial cases in their selected order.
+    pub initial_cases: &'a [fsl_package::InitialCase],
+    /// The admitted checked dependency closure in dependency order.
+    pub dependencies: &'a [&'a filament_contract_model::CheckedPackageV2],
+    /// A typed refusal while preparing the proof inputs, if one occurred.
+    pub proof_input_error: Option<&'a fsl_package::ProofInputError>,
+}
+
+/// Why a generate item's borrowed proof job could not be provided.
+#[derive(Debug)]
+pub enum GenerateProofJobRefusal<'a> {
+    /// The prepared facts do not describe this context's exact claim/package.
+    ClaimMismatch,
+    /// The selected contract requires an FR-307 result that was not prepared.
+    MissingBoundItem,
+    /// The shared entry/premise preparation refused.
+    Input(&'a fsl_package::ProofInputError),
+    /// The claim occurrence could not form an obligation identity.
+    Identity(fsl_package::ObligationIdentityError),
+    /// The exact FR-307 result refused.
+    BoundItem(&'a fsl_analyze::provider::ProviderBoundItemRefusal),
+    /// The proof-job package/fact join refused.
+    Job(fsl_package::ProofJobRefusal),
 }
 
 impl GenerateSelection {
@@ -2988,6 +3311,15 @@ pub struct GenerateExecution {
 pub trait GeneratePrepared {
     /// The exact checked package returned by FSL's strict read in preparation.
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2;
+
+    /// Typed facts borrowed from the same source/package admission for the
+    /// request item at `request_index`: exact package, claim, entry values,
+    /// premises, initial cases and dependency closure. `None` is appropriate
+    /// for items with no contract selection; a contract is never synthesized
+    /// from the claim occurrence by FSL.
+    fn claim_facts(&self, _request_index: usize) -> Option<GeneratePreparedClaimFacts<'_>> {
+        None
+    }
 }
 
 /// The executor's prepared subject, ordered selections and registered tools.
@@ -3157,8 +3489,33 @@ fn generate_admitted<E: GenerateExecutor>(
             .map(|kind| rows.claim_target(&item.claim, kind));
         match resolved? {
             Ok((context, unsupported)) => {
-                claim_contexts.push(Some(context));
-                unsupported_claims.push(unsupported);
+                let kind = fsl_semantics::check::capability_from_wire(&item.kind)
+                    .map_err(|_| GenerateRunFailure::SelectionPlan)?;
+                let context = match prepared.claim_facts(index) {
+                    Some(facts) => context.with_prepared_facts(facts, index),
+                    None if kind
+                        == filament_checked::model::capability::Capability::OperationContract =>
+                    {
+                        Err(GeneratePackageItemError::RouteContextUnavailable {
+                            row_index: index,
+                            field: "prepared operation-contract facts",
+                        })
+                    }
+                    None => Ok(context),
+                };
+                match context {
+                    Ok(context) => {
+                        claim_contexts.push(Some(context));
+                        unsupported_claims.push(unsupported);
+                    }
+                    Err(error) => {
+                        selections[index] = GenerateSelection::Settled(
+                            error.settlement_for_item(index, item, None),
+                        );
+                        claim_contexts.push(None);
+                        unsupported_claims.push(None);
+                    }
+                }
             }
             Err(error) => {
                 selections[index] =
@@ -3168,6 +3525,7 @@ fn generate_admitted<E: GenerateExecutor>(
             }
         }
     }
+    drop(rows);
     let mut items = Vec::with_capacity(request.items.len());
     let mut output_files = Vec::new();
     let mut used_work = 0_u64;
@@ -3231,6 +3589,27 @@ fn generate_admitted<E: GenerateExecutor>(
                 let claim = claim_contexts[index]
                     .as_ref()
                     .ok_or(GenerateRunFailure::SelectionPlan)?;
+                if claim.requires_user_crate()
+                    && item
+                        .kani
+                        .as_ref()
+                        .is_some_and(|kani| kani.crate_path.is_none())
+                {
+                    let missing = fsl_replay::outcome::OutcomeDiagnostic::new(
+                        Some("missing-member"),
+                        fsl_foundation::Code::InvalidRequest.as_str(),
+                        None,
+                        "a linked operation proof requires the Kani crate member",
+                    )
+                    .with_details(Some(serde_json::Map::from_iter([(
+                        "missing".to_owned(),
+                        serde_json::json!(["/request/kani/crate"]),
+                    )])));
+                    let settlement =
+                        GenerateSettlement::from_diagnostic(GenerateTerminal::Refusal, missing);
+                    items.push(outcome_item(index, item, &settlement, &[]));
+                    continue 'items;
+                }
                 let execution = executor.generate_item(&mut prepared, index, item, &backend, claim);
                 if cancel.poll() {
                     let settlement = stopped_settlement("incomplete", "incomplete", cancel.cause());
@@ -3362,7 +3741,8 @@ pub fn generate_bytes<E: GenerateExecutor>(
     output: Option<&Path>,
     cancel: &Cancel,
 ) -> Result<GenerateResult, GenerateRunFailure> {
-    let request = GenerateRequest::read(bytes)?;
+    let mut request = GenerateRequest::read(bytes)?;
+    request.resolve_kani_paths(directory);
     let limits = request.effective_limits(caller_limits)?;
     let inputs = match super::analyze::admit_generate_inputs(
         directory,
@@ -3774,7 +4154,7 @@ mod tests {
         );
     }
 
-    const REQUEST: &str = r#"{"format":"native-generate/1","request":{"program":{"source":{"file":"input.fsl","authority":"test","identity":"input","document":"Input","formal_revision":1}},"kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1},"items":[{"claim":"Counter::step","kind":"temporal-satisfaction","target":"proof-harness"},{"claim":"Counter::step","kind":"temporal-satisfaction","target":"aot-crate"}]}}"#;
+    const REQUEST: &str = r#"{"format":"native-generate/1","request":{"program":{"source":{"file":"input.fsl","authority":"test","identity":"input","document":"Input","formal_revision":1}},"kani":{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","crate":"src/main.rs","unwind":1},"items":[{"claim":"Counter::step","kind":"temporal-satisfaction","target":"proof-harness"},{"claim":"Counter::step","kind":"temporal-satisfaction","target":"aot-crate"}]}}"#;
 
     const UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
         profile ep = \"filament.temporal.event-position.false-extension/v1\";\n\
@@ -4588,7 +4968,9 @@ mod tests {
             memory_bytes: 1048576,
             wall_clock_ms: 0,
             subject_path: "crate::subject".into(),
-            unwind: 1,
+            authored_crate: Some("src/main.rs".into()),
+            crate_path: None,
+            unwind: Some(1),
         };
         assert_eq!(request.items[0].kani.as_ref(), Some(&expected));
         assert_eq!(request.items[1].kani.as_ref(), Some(&expected));
@@ -4598,12 +4980,18 @@ mod tests {
             ("subject_path", json!("")),
             ("unwind", json!(0)),
             ("unwind", json!(1025)),
+            ("crate", json!("/absolute/crate.rs")),
             ("extra", json!(1)),
         ] {
             let mut malformed = document.clone();
             malformed["request"]["kani"][member] = value;
             assert!(GenerateRequest::admit(malformed).is_err());
         }
+        let mut absolute_crate = document.clone();
+        absolute_crate["request"]["kani"]["crate"] = json!("/absolute/crate.rs");
+        let refusal = GenerateRequest::admit(absolute_crate).unwrap_err();
+        assert_eq!(refusal.pointer, "/request/kani/crate");
+        assert_eq!(refusal.message, "must be a nonempty relative path");
         document["request"].as_object_mut().unwrap().remove("kani");
         assert_eq!(
             GenerateRequest::admit(document).unwrap_err().pointer,
@@ -4664,6 +5052,32 @@ mod tests {
             self.inner
                 .generate_item(prepared, index, item, backend, claim)
         }
+    }
+
+    #[test]
+    #[trace("FSpec-FR-834-AC-19", "FSpec-FR-834-AC-20")]
+    fn kani_crate_is_optional_and_resolves_from_the_request_directory() {
+        let mut document: Value = serde_json::from_str(REQUEST).unwrap();
+        document["request"]["items"][1]["target"] = json!("proof-harness");
+        document["request"]["kani"]
+            .as_object_mut()
+            .unwrap()
+            .remove("unwind");
+        let mut request = GenerateRequest::admit(document).unwrap();
+        let kani = request.items[0].kani.as_ref().unwrap();
+        assert_eq!(kani.authored_crate.as_deref(), Some("src/main.rs"));
+        assert_eq!(kani.crate_path, None);
+        assert_eq!(kani.unwind, None, "absent selects the toolchain default");
+        request.resolve_kani_paths(std::path::Path::new("/work/request"));
+        assert_eq!(
+            request.items[0]
+                .kani
+                .as_ref()
+                .unwrap()
+                .crate_path
+                .as_deref(),
+            Some(std::path::Path::new("/work/request/src/main.rs"))
+        );
     }
 
     #[test]

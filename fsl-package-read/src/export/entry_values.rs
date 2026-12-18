@@ -6,7 +6,10 @@ use filament_contract_model::{
 };
 use filament_exact::IntegerInterval;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_package_base::wire_id::WireGraph;
 use ix_trace_rs::implements;
+
+use super::ExportRefusal;
 
 /// The checked declaration owning an entry value.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -245,7 +248,7 @@ pub enum PremiseTarget {
 }
 
 /// Checked entry values relative to one routed request item.
-#[derive(Default)]
+#[derive(Default, Clone)]
 pub struct EntryValues {
     values: Vec<EntryValue>,
     preservation: Vec<PreservationEntryValues>,
@@ -287,6 +290,7 @@ impl EntryValues {
 }
 
 /// One bound operation contributing to an invariant's preservation check.
+#[derive(Clone)]
 pub struct PreservationEntryValues {
     /// The original checked model operation member identity.
     pub identity: Box<str>,
@@ -327,4 +331,141 @@ pub enum ProviderBoundItem<'a> {
     Bound(&'a super::BoundItem),
     /// The bound operation links of an invariant, in checked census order.
     InvariantOperations(&'a [PreservationEntryValues]),
+    /// An admitted package's typed operation-contract binding, borrowed from
+    /// its requirement row and abstraction-relation term.
+    AdmittedOperationContract(AdmittedOperationContract<'a>),
+}
+
+/// An FR-307 operation binding retained by an admitted package.
+///
+/// This view joins the exact requirement record to its checked operation
+/// anchor and abstraction-relation term. It deliberately does not synthesize
+/// a source [`super::BoundItem`] or copy the checked mappings.
+#[derive(Clone, Copy)]
+pub struct AdmittedOperationContract<'a> {
+    package: &'a CheckedPackageV2,
+    item: &'a filament_contract_model::RequirementItemRow,
+    record: &'a filament_contract_model::OperationContractRecord,
+    anchor: &'a filament_contract_model::CheckedNodeId,
+    relation: &'a filament_contract_model::CheckedTerm,
+    frame: &'a CheckedAbstractionFrame,
+}
+
+impl<'a> AdmittedOperationContract<'a> {
+    /// The exact package whose admission retains this binding.
+    pub fn package(&self) -> &'a CheckedPackageV2 {
+        self.package
+    }
+
+    /// The exact admitted requirement row selected for this request item.
+    pub fn item(&self) -> &'a filament_contract_model::RequirementItemRow {
+        self.item
+    }
+
+    /// The typed operation-contract record retained by that row.
+    pub fn record(&self) -> &'a filament_contract_model::OperationContractRecord {
+        self.record
+    }
+
+    /// The checked operation anchor named by the record.
+    pub fn anchor(&self) -> &'a filament_contract_model::CheckedNodeId {
+        self.anchor
+    }
+
+    /// The checked abstraction-relation term supplying this binding.
+    pub fn relation(&self) -> &'a filament_contract_model::CheckedTerm {
+        self.relation
+    }
+
+    /// The exact frame mapping joined by anchor context and operation name.
+    pub fn frame(&self) -> &'a CheckedAbstractionFrame {
+        self.frame
+    }
+}
+
+/// Join one bound operation-contract claim to its admitted typed binding.
+///
+/// The result borrows the exact requirement row, operation anchor and
+/// abstraction-relation term retained by `package`; this does not rebuild a
+/// source binding or read the package again.
+#[implements("FR-307-AC-7")]
+pub fn admitted_operation_contract<'a>(
+    package: &'a CheckedPackageV2,
+    graph: &WireGraph,
+    claim: &OccurrenceKey,
+) -> Result<AdmittedOperationContract<'a>, ExportRefusal> {
+    use filament_contract_model::{CheckedTerm, RequirementRecord};
+
+    let unknown = || ExportRefusal::UnknownItem {
+        item: claim.clone(),
+    };
+    let claim_id = graph.wire_id(claim.node()).map_err(|_| unknown())?;
+    let row = package
+        .requirement_items()
+        .iter()
+        .find(|row| {
+            row.kind == filament_contract_model::CapabilityKind::OperationContract
+                && row.claim == claim_id
+                && row.occurrence.role.as_wire() == claim.origin().role().as_str()
+                && row.occurrence.ordinal == claim.origin().ordinal()
+        })
+        .ok_or_else(unknown)?;
+    let Some(RequirementRecord::OperationContract(record)) = row.record.as_ref() else {
+        return Err(unknown());
+    };
+    let Some(anchor) = record.operation.as_ref() else {
+        return Err(unknown());
+    };
+    let bare = crate::BarePackage::new(package);
+    let Some((context, operation)) = bare.operation_anchor(anchor) else {
+        return Err(ExportRefusal::MissingOperationFrame {
+            item: claim.clone(),
+            operation: format!("{anchor:?}"),
+        });
+    };
+
+    let mut selected = None;
+    for node in &package.resolved_graph().nodes {
+        let Some(CheckedTerm::AbstractionRelation {
+            objects, frames, ..
+        }) = package.term(&node.node_id)
+        else {
+            continue;
+        };
+        let Some(frame) = frames.iter().find(|frame| {
+            frame.context == *context && frame.operation.as_ref() == operation.as_str()
+        }) else {
+            continue;
+        };
+        if !objects.iter().any(|object| object.type_id == *context)
+            || record
+                .model_objects
+                .iter()
+                .any(|required| !objects.iter().any(|object| object.type_id == *required))
+        {
+            continue;
+        }
+        if selected.is_some() {
+            return Err(ExportRefusal::MissingOperationFrame {
+                item: claim.clone(),
+                operation,
+            });
+        }
+        selected = Some((node, frame));
+    }
+    let Some((relation_node, frame)) = selected else {
+        return Err(ExportRefusal::MissingOperationFrame {
+            item: claim.clone(),
+            operation,
+        });
+    };
+    let relation = package.term(&relation_node.node_id).ok_or_else(unknown)?;
+    Ok(AdmittedOperationContract {
+        package,
+        item: row,
+        record,
+        anchor,
+        relation,
+        frame,
+    })
 }

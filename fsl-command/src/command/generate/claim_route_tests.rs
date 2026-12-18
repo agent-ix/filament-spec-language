@@ -26,14 +26,48 @@ const FUNCTIONS: &str = "language \"ix:native\" edition \"1-draft\";\n\
     function Negate using v(n: Int[0, 9]): Int[0, 9] pure { n }\n\
     function Always using v(n: Int[0, 9]): Boolean pure { true }\n";
 
-const KANI: &str =
-    r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","unwind":1}"#;
+const BOUND_OPERATION_CONTRACT_UNIT: &str = "language \"ix:native\" edition \"1-draft\";\n\
+    profile v = \"filament.model.complete/v1\";\n\
+    model Config = \"example/config-version\";\n\
+    post VersionAdvances using v on Config::ConfigVersion::attemptUpdate {\n\
+      result implies self.versionNumber >= 0\n\
+    }\n\
+    abstraction A using v {\n\
+      type Config::ConfigVersion to \"store::ConfigVersion\";\n\
+      population Config::config_history to \"store::history\";\n\
+      operation Config::ConfigVersion::attemptUpdate to \"store::update\" receiver \"self\" ();\n\
+    }\n";
+const OPERATION_CONTRACT_MODEL: &str =
+    include_str!("../../../../examples/config-version/model.semantic-ir.json");
+
+fn operation_contract_models() -> Value {
+    json!([{"format":"semantic-ir/2.0.0","source":{"file":"model.json",
+        "authority":"agent-ix","identity":"example/config-version",
+        "document":"ConfigVersion","formal_revision":1}}])
+}
+
+const KANI: &str = r#"{"memory_bytes":1048576,"wall_clock_ms":0,"subject_path":"crate::subject","crate":"src/main.rs","unwind":1}"#;
 
 struct Prepared(filament_contract_model::CheckedPackageV2);
 
 impl GeneratePrepared for Prepared {
     fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
         &self.0
+    }
+}
+
+struct PreparedClaimFacts<'a> {
+    package: &'a filament_contract_model::CheckedPackageV2,
+    facts: GeneratePreparedClaimFacts<'a>,
+}
+
+impl GeneratePrepared for PreparedClaimFacts<'_> {
+    fn checked_package(&self) -> &filament_contract_model::CheckedPackageV2 {
+        self.package
+    }
+
+    fn claim_facts(&self, _request_index: usize) -> Option<GeneratePreparedClaimFacts<'_>> {
+        Some(self.facts)
     }
 }
 
@@ -1164,6 +1198,234 @@ fn analyze_and_generate_resolve_one_occurrence_and_one_declined_result() {
             "{error}"
         );
     });
+}
+
+#[test]
+#[trace("FSpec-FR-834-AC-5")]
+fn generate_entry_projection_uses_the_canonical_builder_and_unbound_contract_refuses() {
+    use filament_checked::model::capability::Capability;
+
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("model.json"),
+        OPERATION_CONTRACT_MODEL,
+    )
+    .unwrap();
+    let models = operation_contract_models();
+    compile(
+        directory.path(),
+        BOUND_OPERATION_CONTRACT_UNIT,
+        json!({"models": models}),
+    );
+    with_inputs(directory.path(), models, |inputs| {
+        let package = &inputs.package;
+        let identity_rows = &inputs.identity_rows;
+        let equality_rows = inputs.equality_rows.as_ref();
+        let package_input = &inputs.package_input;
+        let normalization = inputs.limits.subject.normalization;
+        let bare = fsl_package::BarePackage::new(package)
+            .with_supply(
+                fsl_package::BareSupply {
+                    identities: identity_rows,
+                    equality: equality_rows,
+                },
+                &mut inputs.native_join_budget,
+            )
+            .unwrap();
+        let model_input =
+            fsl_eval::simulation::model::PackageModelInput::of(&bare, package_input, normalization)
+                .unwrap();
+        let rows =
+            GeneratePackageRequirementRows::with_supply(package, identity_rows, equality_rows);
+        let row_index = rows
+            .row_index_for_claim("VersionAdvances", Capability::OperationContract)
+            .unwrap();
+        let context = rows.claim_context_for_row(row_index).unwrap();
+        let contract = fsl_analyze::contract_check::select_package_contract(
+            &model_input,
+            context.occurrence(),
+        )
+        .unwrap();
+        let graph = fsl_package::wire_id::WireGraph::read_package_bytes(&inputs.package_bytes)
+            .expect("the admitted package bytes carry the checked graph");
+        let dependencies = inputs
+            .dependencies
+            .iter()
+            .map(|dependency| fsl_replay::HybridProcessDependency {
+                identity: dependency.identity.clone(),
+                package: dependency.bytes.to_vec(),
+            })
+            .collect::<Vec<_>>();
+        let entry_values = fsl_analyze::provider::contract_entry_values(
+            contract.claim(),
+            contract.subject(),
+            &model_input.input(),
+            package,
+            &graph,
+            &dependencies,
+            inputs.limits.read.work,
+        )
+        .expect("the typed declared-value projection is available");
+        let version = entry_values
+            .values()
+            .iter()
+            .find(|value| {
+                matches!(
+                    value.slot(),
+                    fsl_analyze::provider::EntryValueSlot::Field { name, .. }
+                        if name == "versionNumber"
+                )
+            })
+            .expect("the selected operation item retains its receiver field");
+        assert!(matches!(
+            version.domain(),
+            fsl_analyze::provider::EntryValueDomain::Integer { bounds: Some(bounds) }
+                if format!("{bounds:?}").contains("0") && format!("{bounds:?}").contains("1000")
+        ));
+        assert!(version.read());
+        let facts = GeneratePreparedClaimFacts {
+            package,
+            contract: &contract,
+            bound_item: None,
+            entry_values: &entry_values,
+            constraint: None,
+            premises: &[],
+            initial_cases: &[],
+            dependencies: &[],
+            proof_input_error: None,
+        };
+        let selected_occurrence = context.occurrence().clone();
+        assert!(matches!(
+            context.with_prepared_facts(facts, row_index),
+            Err(GeneratePackageItemError::RouteContextUnavailable {
+                field: "bound FR-307 operation for linked proof",
+                ..
+            })
+        ));
+        let direct_binding = fsl_package::BoundItem {
+            item: contract.claim().clone(),
+            bindings: Vec::new(),
+            value_views: Vec::new(),
+        };
+        let premises = Vec::new();
+        let initial_cases = [];
+        let prepared_facts = GeneratePreparedClaimFacts {
+            package,
+            contract: &contract,
+            bound_item: Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(
+                &direct_binding,
+            ))),
+            entry_values: &entry_values,
+            constraint: None,
+            premises: &premises,
+            initial_cases: &initial_cases,
+            dependencies: &[],
+            proof_input_error: None,
+        };
+        let prepared = PreparedClaimFacts {
+            package,
+            facts: prepared_facts,
+        };
+        let claim = GenerateClaimContext::from_occurrence(selected_occurrence.clone())
+            .with_prepared_facts(prepared_facts, row_index)
+            .expect("the selected direct FR-307 binding is retained");
+        let proof_job = claim
+            .proof_job(&prepared, row_index, Capability::OperationContract)
+            .expect("the prepared request exposes its proof job")
+            .expect("the typed selected facts form a proof job");
+        assert!(std::ptr::eq(proof_job.entries(), &entry_values));
+        assert!(std::ptr::eq(proof_job.premises(), premises.as_slice()));
+        assert!(std::ptr::eq(proof_job.initial(), initial_cases.as_slice()));
+        assert!(proof_job.binding().is_none());
+        assert!(matches!(
+            claim.prepared_bound_item(&prepared, row_index),
+            Some(Ok(fsl_analyze::provider::ProviderBoundItemView::Bound(_)))
+        ));
+        let mismatched =
+            GenerateClaimContext::from_occurrence(semantic_value::provenance::OccurrenceKey::new(
+                selected_occurrence.node().clone(),
+                filament_exact::Origin::new(
+                    filament_exact::Role::new("claim"),
+                    selected_occurrence.origin().ordinal() + 1,
+                ),
+            ));
+        let mismatch_entry_values = fsl_analyze::provider::contract_entry_values(
+            contract.claim(),
+            contract.subject(),
+            &model_input.input(),
+            package,
+            &graph,
+            &dependencies,
+            inputs.limits.read.work,
+        )
+        .expect("the canonical projection can be rebuilt from the same admitted view");
+        let mismatch_facts = GeneratePreparedClaimFacts {
+            package,
+            contract: &contract,
+            bound_item: None,
+            entry_values: &mismatch_entry_values,
+            constraint: None,
+            premises: &[],
+            initial_cases: &[],
+            dependencies: &[],
+            proof_input_error: None,
+        };
+        assert!(matches!(
+            mismatched.with_prepared_facts(mismatch_facts, row_index),
+            Err(GeneratePackageItemError::RouteContextRefused {
+                field: "prepared contract identity",
+                ..
+            })
+        ));
+    });
+}
+
+#[test]
+#[trace("FSpec-FR-834-AC-5")]
+fn a_selected_operation_contract_without_prepared_facts_is_not_dispatched() {
+    let directory = tempfile::tempdir().unwrap();
+    std::fs::write(
+        directory.path().join("model.json"),
+        OPERATION_CONTRACT_MODEL,
+    )
+    .unwrap();
+    let models = operation_contract_models();
+    compile(
+        directory.path(),
+        BOUND_OPERATION_CONTRACT_UNIT,
+        json!({"models": models}),
+    );
+    let mut request = package_items(json!([{
+        "claim": "VersionAdvances",
+        "kind": "operation-contract",
+        "backend": "kani",
+        "target": "proof-harness"
+    }]));
+    request["models"] = models;
+    let path = write_request(directory.path(), request);
+    let mut executor = Recorder::default();
+    let result = generate_from_path(
+        &path,
+        None,
+        &mut executor,
+        &crate::command::limits::CommandLimits::generate(),
+        crate::command::RunLimits::default(),
+        &Cancel::new(),
+    )
+    .unwrap();
+    assert_eq!(result.exit_code, 20);
+    assert!(
+        executor.claims.is_empty(),
+        "no callback without typed facts"
+    );
+    assert_eq!(
+        result.outcome.items()[0]["diagnostics"][0]["code"],
+        "unsupported_projection"
+    );
+    assert_eq!(
+        result.outcome.items()[0]["diagnostics"][0]["cause"],
+        "unsupported-requested-capability"
+    );
 }
 
 #[test]

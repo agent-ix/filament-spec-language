@@ -204,7 +204,11 @@ pub(super) fn execute(
     };
     let results = fsl_package::export_bindings(checked.package(), &items);
     let projection = Projection {
-        items: results.iter().map(project).collect::<Result<_, _>>()?,
+        items: results
+            .iter()
+            .zip(&items)
+            .map(|(result, item)| project(result, item))
+            .collect::<Result<_, _>>()?,
     };
     let actual = serde_json::to_value(projection).map_err(|error| fault(error.to_string()))?;
     let bytes = fsl_foundation::canonical_json::encode_value(&actual)
@@ -217,7 +221,10 @@ pub(super) fn execute(
 }
 
 #[implements("FR-350-AC-81")]
-fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure> {
+fn project<'a>(
+    result: &'a Result<BoundItem, ExportRefusal>,
+    requested_item: &filament_semantic_value::provenance::OccurrenceKey,
+) -> Result<Row<'a>, Failure> {
     match result {
         Ok(bound) => Ok(Row::Bound {
             item: OccurrenceWire::of(&bound.item),
@@ -267,7 +274,33 @@ fn project(result: &Result<BoundItem, ExportRefusal>) -> Result<Row<'_>, Failure
                 operation: Some(operation.clone()),
             })
         }
+        Err(refusal @ ExportRefusal::OperationCensus(error)) => Ok(Row::Refused {
+            item: OccurrenceWire::of(requested_item),
+            code: refusal.code().as_str(),
+            cause: operation_census_cause(error.code),
+            kind: "operation-census",
+            elements: Vec::new(),
+            operation: None,
+        }),
         Err(ExportRefusal::Fault(error)) => Err(fault(format!("{error:?}"))),
+    }
+}
+
+#[implements("FR-350-AC-81")]
+fn operation_census_cause(
+    code: filament_contract_model::CheckedOperationReadErrorCode,
+) -> &'static str {
+    use filament_contract_model::CheckedOperationReadErrorCode as Code;
+
+    match code {
+        Code::ForeignContext => "foreign-context",
+        Code::UnknownNode => "unknown-node",
+        Code::WrongContextKind => "wrong-context-kind",
+        Code::AmbiguousOperation => "ambiguous-operation",
+        Code::MissingDeclaringNode => "missing-declaring-node",
+        Code::AmbiguousDeclaringNode => "ambiguous-declaring-node",
+        Code::UnavailableParameterName => "unavailable-parameter-name",
+        Code::WorkLimit => "work-limit",
     }
 }
 

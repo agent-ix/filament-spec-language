@@ -108,6 +108,9 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "not-statistical"),
     fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "unknown-claim"),
     fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "unknown-option"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "absent-kind"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "unknown-backend"),
+    fsl_foundation::diagnostic::CatalogCode::new("invalid_capability", "unknown-evidence-kind"),
     fsl_foundation::diagnostic::CatalogCode::new("invalid_result", "invalid-value"),
     fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "invalid-value"),
     fsl_foundation::diagnostic::CatalogCode::new(
@@ -131,6 +134,7 @@ pub const CATALOG_PAIRS: &[fsl_foundation::diagnostic::CatalogCode] = &[
     fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "unknown-member"),
     fsl_foundation::diagnostic::CatalogCode::new("unsupported_construct", "expression-form"),
     fsl_foundation::diagnostic::CatalogCode::new("unsupported_construct", "not-yet-implemented"),
+    fsl_foundation::diagnostic::CatalogCode::new("requires_bound", "requires-bound"),
     fsl_foundation::diagnostic::CatalogCode::new("invalid_runtime_input", "wrong-role-mapping"),
     fsl_foundation::diagnostic::CatalogCode::new("unsupported_projection", "unbounded-extent"),
 ];

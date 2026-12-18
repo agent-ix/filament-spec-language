@@ -15,6 +15,20 @@ use fsl_replay::outcome::Stop;
 use fsl_replay::value_check::ValueTarget;
 use ix_trace_rs::implements;
 
+/// Confirm an assignment supplied by a provider through the one native
+/// value-validity path shared by scalar and linked backends.
+pub(super) fn confirm_candidate(
+    target: &ValueTarget<'_>,
+    reported: &[Value],
+    cancel: &Cancel,
+    budget: u64,
+) -> Result<ValueReport, ValueRefusal> {
+    let parameters = target.parameters().iter().map(|p| p.wire()).collect();
+    let claim = target.claim().clone();
+    confirm_reported(target, reported, cancel, budget)
+        .map(|(outcome, _)| ValueReport::Found(outcome, parameters, claim))
+}
+
 /// The provider's verdict as the arm's report: a counterexample is replayed
 /// before it is anything but a candidate.
 #[implements("FR-968-AC-6", "FSpec-FR-347-AC-3")]
@@ -81,13 +95,11 @@ pub(super) fn report(
             return EngineReport::Provider(Box::new(ProviderReport::Unusable(reason)));
         }
     };
-    let parameters = target.parameters().iter().map(|p| p.wire()).collect();
-    let claim = target.claim().clone();
-    let replayed = |report| EngineReport::Provider(Box::new(ProviderReport::Replayed(report)));
-    match confirm_reported(target, &counterexample, cancel, budget) {
-        Ok((outcome, _)) => replayed(ValueReport::Found(outcome, parameters, claim)),
+    let report = |report| EngineReport::Provider(Box::new(ProviderReport::Replayed(report)));
+    match confirm_candidate(target, &counterexample, cancel, budget) {
+        Ok(outcome) => report(outcome),
         Err(ValueRefusal::Unsupported(form, reason)) => {
-            replayed(ValueReport::Unsupported(form, reason))
+            report(ValueReport::Unsupported(form, reason))
         }
         Err(ValueRefusal::Fault(fault)) => {
             EngineReport::Refused(Refusal::Failed(fault.catalog_code()))

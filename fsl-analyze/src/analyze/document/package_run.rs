@@ -4242,6 +4242,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
             item.request_index,
             backend,
             std::sync::Arc::clone(admitted),
+            std::sync::Arc::clone(self.composition_budget),
             (routed, self.limits.subject.emit, self.limits.read),
             self.binding.packages,
             selection,
@@ -4676,6 +4677,7 @@ impl<'w, 'a: 'w> WorkInputs<'w, 'a> {
                             routed,
                             emit: self.limits.subject.emit,
                             read: self.limits.read,
+                            native_join: std::sync::Arc::clone(self.composition_budget),
                             target,
                         },
                     )

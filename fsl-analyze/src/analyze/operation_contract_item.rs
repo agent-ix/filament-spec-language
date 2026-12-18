@@ -305,6 +305,7 @@ fn check_item(
         universe_selectors,
         None,
         fsl_foundation::BackendId::new(contract_check::manifest::BACKEND_ID),
+        None,
         cancel,
         output,
     )
@@ -322,6 +323,9 @@ pub(crate) fn read_item(
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
     received: &fsl_replay::contract_check::ContractCounterexampleDocument,
     linked: bool,
+    prepared_replay: Option<
+        &fsl_replay_base::contract_check::vocabulary::ContractReplayRequest<'_>,
+    >,
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
@@ -342,8 +346,61 @@ pub(crate) fn read_item(
         universe_selectors,
         Some(received),
         backend,
+        prepared_replay,
         cancel,
         output,
+    )
+}
+
+/// Assemble the one replay request shared by linked provider admission and
+/// the later contract reader. The package, selected subject, claim and
+/// snapshot bindings all come from the already prepared contract request.
+pub(crate) fn prepare_replay_request<'a>(
+    request: &ContractRequest<'a>,
+    universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
+) -> Option<fsl_replay_base::contract_check::vocabulary::ContractReplayRequest<'a>> {
+    use fsl_replay_base::certificate::subject::vocabulary::{
+        CheckedSubject, SubjectBinding, SubjectPackage,
+    };
+
+    let subject = &request.subject;
+    let package = match subject.input.source_package() {
+        Some(package) => SubjectPackage::Source {
+            package: request.package.unwrap_or(package),
+            read: subject.input.source_read,
+        },
+        None => SubjectPackage::Package(subject.input.package_owner()?),
+    };
+    let reference_budget = subject
+        .input
+        .reference_budget()
+        .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity));
+    let abstract_initial = match request.input.as_ref() {
+        Some(ContractInput::Simulation(data)) => data.abstract_initial.to_vec(),
+        _ => request
+            .abstract_subject
+            .as_ref()
+            .map(|subject| subject.initial.clone())
+            .unwrap_or_default(),
+    };
+    Some(
+        fsl_replay_base::contract_check::vocabulary::ContractReplayRequest {
+            subject: CheckedSubject {
+                package,
+                binding: SubjectBinding {
+                    packages: subject.packages,
+                    snapshots: subject.snapshots,
+                    initial: subject.initial.clone(),
+                    universes: subject.universes.clone(),
+                    universe_selectors: universe_selectors.to_vec(),
+                },
+                limits: subject.limits,
+                proof_bounds: Vec::new(),
+                reference_budget,
+            },
+            claim: request.claim.claim().clone(),
+            abstract_initial,
+        },
     )
 }
 
@@ -355,6 +412,9 @@ fn complete_item(
     universe_selectors: &[fsl_semantics::model::observation::DocumentRef],
     received: Option<&fsl_replay::contract_check::ContractCounterexampleDocument>,
     backend: fsl_foundation::BackendId,
+    prepared_replay: Option<
+        &fsl_replay_base::contract_check::vocabulary::ContractReplayRequest<'_>,
+    >,
     cancel: &Cancel,
     output: &mut fsl_foundation::budget::OutputAdmission,
 ) -> Result<EngineReport, AnalyzeRefusal> {
@@ -364,7 +424,7 @@ fn complete_item(
     let max_cases = request
         .max_cases
         .unwrap_or(contract_check::manifest::DEFAULT_MAX_CASES);
-    let subject = request.subject;
+    let subject = &request.subject;
     let simulation_data = match simulation {
         Some(simulation) => {
             let owner_matches = subject
@@ -381,51 +441,21 @@ fn complete_item(
         }
         None => None,
     };
-    use fsl_replay_base::certificate::subject::vocabulary::{
-        CheckedSubject, SubjectBinding, SubjectPackage,
-    };
-    let package = match subject.input.source_package() {
-        Some(package) => SubjectPackage::Source {
-            package: request.package.unwrap_or(package),
-            read: subject.input.source_read,
-        },
-        None => match subject.input.package_owner() {
-            Some(owner) => SubjectPackage::Package(owner),
-            None => return Ok(EngineReport::Refused(invalid_input())),
-        },
-    };
-    let reference_budget = subject
-        .input
-        .reference_budget()
-        .map(|(budget, identity)| (std::sync::Arc::clone(budget), identity));
-    admit_document_copy(universe_selectors, output)?;
-    let abstract_initial = match request.input {
-        Some(ContractInput::Simulation(data)) => {
-            admit_document_copy(data.abstract_initial, output)?;
-            data.abstract_initial.to_vec()
+    let owned_replay;
+    let replay = match prepared_replay {
+        Some(replay) => replay,
+        None => {
+            owned_replay = match prepare_replay_request(&request, universe_selectors) {
+                Some(replay) => replay,
+                None => return Ok(EngineReport::Refused(invalid_input())),
+            };
+            &owned_replay
         }
-        _ => request
-            .abstract_subject
-            .map(|subject| subject.initial)
-            .unwrap_or_default(),
     };
-    let replay = fsl_replay_base::contract_check::vocabulary::ContractReplayRequest {
-        subject: CheckedSubject {
-            package,
-            binding: SubjectBinding {
-                packages: subject.packages,
-                snapshots: subject.snapshots,
-                initial: subject.initial,
-                universes: subject.universes,
-                universe_selectors: universe_selectors.to_vec(),
-            },
-            limits: subject.limits,
-            proof_bounds: Vec::new(),
-            reference_budget,
-        },
-        claim: request.claim.claim,
-        abstract_initial,
-    };
+    admit_document_copy(&replay.subject.binding.universe_selectors, output)?;
+    if matches!(request.input, Some(ContractInput::Simulation(_))) {
+        admit_document_copy(&replay.abstract_initial, output)?;
+    }
     let completed = match received {
         Some(received) => fsl_engine_arms::contract_check::read_contract_record(
             &replay,
