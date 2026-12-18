@@ -1710,11 +1710,12 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         .and_then(|admission| admission.authority().ok())
         .map(|observation| observation.environment())
         .unwrap_or(&empty);
+    let clocks = clock_declarations(package)?;
+    frame.resize(projection.frame_slots().max(frame.len()), None);
     let no_reads = BTreeMap::new();
     // The call owns the meter's interval capture while it runs (FR-520-AC-11).
     let caller_capture = meter.take_charge_accounting().is_some();
     meter.enable_charge_accounting();
-    frame.resize(projection.frame_slots().max(frame.len()), None);
     let machine = Machine::with_world(
         World::Bytes(&world),
         objects,
@@ -1723,7 +1724,7 @@ fn evaluate_protocol_projection_with_mode<const PRESERVE: bool>(
         meter,
         &[],
     )
-    .with_clock_declarations(clock_declarations(package)?)
+    .with_clock_declarations(clocks)
     .with_reference_origins(reference_origins);
     let machine = match session {
         Some(session) => machine.with_session_limits(session),
