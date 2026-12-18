@@ -234,9 +234,9 @@ pub(crate) use evaluation_view::*;
 #[cfg(feature = "std")]
 pub(crate) use filament_contract_model::*;
 #[cfg(feature = "std")]
-pub(crate) use filament_contract_model::CheckedPackage as IrCheckedPackage;
-#[cfg(feature = "std")]
 pub(crate) use fsl_package_base::*;
+#[cfg(feature = "std")]
+pub(crate) use fsl_package_base::CheckedPackage;
 #[cfg(feature = "std")]
 pub(crate) use model_relation_form::*;
 #[cfg(feature = "std")]
