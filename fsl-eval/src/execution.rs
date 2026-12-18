@@ -103,10 +103,10 @@ use filament_checked::model::expression::ExpressionRecord;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use filament_eval::{
-    CallFailure, Evaluation, ExecutionBackendChoice, FamilyOutcome, PrepareLimitReached,
-    PrepareSetting, SessionLimits, UnsupportedCause, UnsupportedEntry,
+pub use filament_eval::{
+    ExecutionBackendChoice, SessionLimits, UnsupportedCause, UnsupportedEntry,
 };
+use filament_eval::{CallFailure, Evaluation, FamilyOutcome, PrepareLimitReached, PrepareSetting};
 use filament_exact::{Cancel, CancelCause, LimitKind, NodeKey, Outcome, Value};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::supplied_stop::SuppliedRun;
@@ -432,6 +432,7 @@ pub trait PreparedEntries {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        limits: &CallLimits,
         meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
@@ -451,10 +452,54 @@ pub trait PreparedEntries {
         meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure>;
+
+    /// Evaluate a checker-retained state predicate body through the selected
+    /// backend. The interpreter implements this body form directly; supplied
+    /// backends report it unsupported unless they add an explicit body entry.
+    fn evaluate_state_predicate(
+        &self,
+        backend: ExecutionBackendChoice,
+        predicate: &filament_checked::model::state_graph::CheckedPredicateBody,
+        environment: &ObjectEnvironment,
+        over: Option<filament_exact::ObjectReference>,
+        reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+        limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        let _ = (predicate, environment, over, reference_bindings, limits, meter);
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        Err(CallFailure::Unsupported(UnsupportedEntry {
+            backend,
+            cause: UnsupportedCause::NotSupplied,
+        }))
+    }
+
+    /// Evaluate a checked expression by the root retained during preparation.
+    fn evaluate_expression_root(
+        &self,
+        backend: ExecutionBackendChoice,
+        _root: &NodeKey,
+        _arguments: &[Value],
+        _environment: &ObjectEnvironment,
+        _limits: &CallLimits,
+        _meter: &mut filament_exact::Meter,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        if let Some(cause) = cancel.cause() {
+            return Err(CallFailure::Cancelled(cause));
+        }
+        Err(CallFailure::Unsupported(UnsupportedEntry {
+            backend,
+            cause: UnsupportedCause::NotSupplied,
+        }))
+    }
 }
 
 /// An execution backend (ADR-029 EB-1).
-pub trait ExecutionBackend {
+pub trait ExecutionBackend: Sync {
     /// The stable implementation kind, checked before a supplied slot is dispatched.
     fn backend_kind(&self) -> ExecutionBackendChoice;
 
@@ -475,11 +520,31 @@ pub trait ExecutionBackend {
         limits: &PrepareLimits,
         cancel: &Cancel,
     ) -> Result<Self::Prepared<'p>, PrepareFailure>;
+
+    /// Whether this backend can prepare one artifact that is safely shared
+    /// as `Send + Sync` among every ready worker.
+    fn supports_shared_preparation(&self) -> bool {
+        false
+    }
+
+    /// Prepare one shareable artifact for a worker cohort.
+    fn prepare_shared<'p>(
+        &self,
+        _package: &'p CheckedPackage,
+        _entries: &[EntrySelection],
+        _limits: &PrepareLimits,
+        _cancel: &Cancel,
+    ) -> Result<
+        Option<std::sync::Arc<dyn PreparedEntries + Send + Sync + 'p>>,
+        PrepareFailure,
+    > {
+        Ok(None)
+    }
 }
 
 /// The object-safe form of [`ExecutionBackend`] (FR-296), implemented for
 /// every backend by boxing its prepared value.
-pub trait SuppliedBackend {
+pub trait SuppliedBackend: Sync {
     /// The kind declared by the supplied execution implementation.
     fn backend_kind(&self) -> ExecutionBackendChoice;
 
@@ -494,9 +559,28 @@ pub trait SuppliedBackend {
         limits: &PrepareLimits,
         cancel: &Cancel,
     ) -> Result<Box<dyn PreparedEntries + 'p>, PrepareFailure>;
+
+    /// Whether this implementation can share prepared state across workers.
+    fn supports_shared_preparation(&self) -> bool {
+        false
+    }
+
+    /// Prepare one shareable artifact for a complete worker cohort.
+    fn prepare_entries_shared<'p>(
+        &self,
+        _package: &'p CheckedPackage,
+        _entries: &[EntrySelection],
+        _limits: &PrepareLimits,
+        _cancel: &Cancel,
+    ) -> Result<
+        Option<std::sync::Arc<dyn PreparedEntries + Send + Sync + 'p>>,
+        PrepareFailure,
+    > {
+        Ok(None)
+    }
 }
 
-impl<B: ExecutionBackend> SuppliedBackend for B {
+impl<B: ExecutionBackend + Sync> SuppliedBackend for B {
     #[implements("FR-296-AC-6", "FR-279-AC-7")]
     fn backend_kind(&self) -> ExecutionBackendChoice {
         ExecutionBackend::backend_kind(self)
@@ -511,6 +595,23 @@ impl<B: ExecutionBackend> SuppliedBackend for B {
     ) -> Result<Box<dyn PreparedEntries + 'p>, PrepareFailure> {
         let prepared = self.prepare(package, entries, limits, cancel)?;
         Ok(Box::new(prepared))
+    }
+
+    fn supports_shared_preparation(&self) -> bool {
+        ExecutionBackend::supports_shared_preparation(self)
+    }
+
+    fn prepare_entries_shared<'p>(
+        &self,
+        package: &'p CheckedPackage,
+        entries: &[EntrySelection],
+        limits: &PrepareLimits,
+        cancel: &Cancel,
+    ) -> Result<
+        Option<std::sync::Arc<dyn PreparedEntries + Send + Sync + 'p>>,
+        PrepareFailure,
+    > {
+        ExecutionBackend::prepare_shared(self, package, entries, limits, cancel)
     }
 }
 
@@ -711,6 +812,7 @@ impl PreparedEntries for InterpreterPrepared<'_> {
         &self,
         clause: &QualifiedName,
         input: &AdmittedObservations,
+        _limits: &CallLimits,
         meter: &mut filament_exact::Meter,
         cancel: &Cancel,
     ) -> Result<Evaluation, CallFailure> {
@@ -740,6 +842,32 @@ impl PreparedEntries for InterpreterPrepared<'_> {
                 meter,
             );
         settle_evaluation(evaluation, cancel)
+    }
+
+    fn evaluate_state_predicate(
+        &self,
+        _backend: ExecutionBackendChoice,
+        predicate: &filament_checked::model::state_graph::CheckedPredicateBody,
+        environment: &ObjectEnvironment,
+        over: Option<filament_exact::ObjectReference>,
+        reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+        limits: &CallLimits,
+        meter: &mut filament_exact::Meter,
+        cancel: &Cancel,
+    ) -> Result<Evaluation, CallFailure> {
+        check_lifecycle_cancel(cancel)?;
+        let evaluation = crate::value::evaluate_state_predicate_with_reference_bindings_and_session_limits(
+            self.package,
+            predicate,
+            environment,
+            over,
+            Vec::new(),
+            reference_bindings,
+            limits.session,
+            meter,
+        )
+        .map_err(CallFailure::Fault)?;
+        settle_evaluation(Ok(evaluation), cancel)
     }
 }
 
@@ -927,9 +1055,15 @@ pub fn execute(
             run,
             cancel,
         }),
-        ExecuteSelection::Clause { clause, input } => {
-            prepared.evaluate(clause, input, meter, cancel)
-        }
+        ExecuteSelection::Clause { clause, input } => prepared.evaluate(
+            clause,
+            input,
+            &CallLimits {
+                session: limits.session,
+            },
+            meter,
+            cancel,
+        ),
         ExecuteSelection::Expression {
             expression,
             arguments,

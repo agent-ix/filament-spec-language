@@ -614,7 +614,7 @@ pub(super) struct Walk<'s, 'a> {
     pub(super) cancel: Option<filament_exact::Cancel>,
     pub(super) system: &'s ModelSystem<'a>,
     /// Worker-local selected scalar evaluator for alternate-capable runs.
-    pub(super) evaluator_binding: Option<&'s super::ModelEvaluatorBinding<'a>>,
+    pub(super) evaluator_binding: Option<&'s dyn super::BoundScalarEvaluator>,
     pub(super) state: &'s ModelSimState,
     pub(super) observation: Cow<'s, Observation>,
     pub(super) rows: Vec<Row>,
@@ -2165,7 +2165,7 @@ pub(super) fn expand_state_with_binding(
     system: &ModelSystem<'_>,
     state: &ModelSimState,
     enforcement: Option<&Enforcement<'_>>,
-    binding: Option<&super::ModelEvaluatorBinding<'_>>,
+    binding: Option<&dyn super::BoundScalarEvaluator>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     expand_state_with_binding_and_cancel(system, state, enforcement, None, binding)
 }
@@ -2175,7 +2175,7 @@ fn expand_state_with_binding_and_cancel(
     state: &ModelSimState,
     enforcement: Option<&Enforcement<'_>>,
     caller: Option<&filament_exact::Cancel>,
-    binding: Option<&super::ModelEvaluatorBinding<'_>>,
+    binding: Option<&dyn super::BoundScalarEvaluator>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     let cancel = system
         .request_cancel
@@ -2396,7 +2396,7 @@ fn expand<'s>(
     selection: ExpansionSelection<'s>,
     cancel: Option<&filament_exact::Cancel>,
     key_policy: Option<&'s dyn super::key_budget::KeyPolicy>,
-    evaluator_binding: Option<&'s super::ModelEvaluatorBinding<'_>>,
+    evaluator_binding: Option<&'s dyn super::BoundScalarEvaluator>,
 ) -> Result<Expansion<ModelTransition, ModelSimState, ModelFinding>, ExpansionStop> {
     // FR-120: every expansion entry point runs the bound check first, so an
     // expansion never meets a granted field with no finite domain.

@@ -980,6 +980,8 @@ pub fn run_sample(world: &World, workers: usize) -> Result<Work, AxisError> {
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Some(1),
+            execution: None,
         },
         &Cancel::new(),
     )

@@ -12,9 +12,8 @@ use std::sync::{mpsc, Arc};
 use std::thread;
 
 use filament_exact::Cancel;
-use fsl_eval::execution::AccountingPolicyIdentity;
 pub use fsl_eval::execution::ExecutionBackendChoice;
-use fsl_eval::execution::{EntrySelection, PrepareFailure, PrepareLimits, SuppliedBackends};
+use fsl_eval::execution::{CallLimits, EntrySelection, PrepareFailure, PrepareLimits, SuppliedBackends};
 use fsl_eval::simulation::model::{
     ModelEvaluationSource, ModelEvaluatorBinding, ModelEvaluatorBindingFailure,
     ModelEvaluatorBindingRefusal,
@@ -42,8 +41,6 @@ pub struct ExecutionPlan<Evaluator> {
     pub evaluator: Evaluator,
     /// The EN-1 mode, or `None` for routes such as EN-4 that have no explorer.
     pub exploration: Option<ExplorationMode>,
-    /// Accounting policy used by every prepare and invocation in the run.
-    pub accounting_policy: AccountingPolicyIdentity,
 }
 
 impl<Evaluator> ExecutionPlan<Evaluator> {
@@ -52,13 +49,8 @@ impl<Evaluator> ExecutionPlan<Evaluator> {
     pub const fn new(
         evaluator: Evaluator,
         exploration: Option<ExplorationMode>,
-        accounting_policy: AccountingPolicyIdentity,
     ) -> Self {
-        Self {
-            evaluator,
-            exploration,
-            accounting_policy,
-        }
+        Self { evaluator, exploration }
     }
 }
 
@@ -110,6 +102,8 @@ pub struct PlanExecutionContext<'a, Evaluator> {
     pub backends: &'a SuppliedBackends<'a>,
     /// Separate compile ceilings for every attempted plan.
     pub prepare_limits: &'a PrepareLimits,
+    /// Session ceiling for each selected evaluator invocation.
+    pub call_limits: &'a CallLimits,
     /// Cancellation shared by all preparation attempts.
     pub cancel: &'a Cancel,
 }
@@ -122,11 +116,11 @@ pub struct PlannedRun<'a, Evaluator> {
 }
 
 /// A route's ordinary result paired with its non-semantic selection record.
-pub struct PlannedRunOutcome<'a, Evaluator, Outcome> {
+pub struct PlannedRunOutcome<'a, Evaluator, Outcome, Refusal = PlanSelectionRefusal> {
     /// The ordinary result, unchanged by evaluator selection.
     pub outcome: Outcome,
     /// The selection and attempt metadata for outer-report provenance.
-    pub selected: PlanSelectionRecord<Evaluator, PlanSelectionRefusal>,
+    pub selected: PlanSelectionRecord<Evaluator, Refusal>,
     marker: std::marker::PhantomData<&'a ModelEvaluatorBinding<'a>>,
 }
 
@@ -231,14 +225,14 @@ pub struct PlanSelectionRecord<Evaluator, Refusal> {
     pub attempts: Vec<PlanAttempt<Evaluator, Refusal>>,
 }
 
-impl<Evaluator> PlanSelectionRecord<Evaluator, PlanSelectionRefusal> {
+impl<Evaluator, Refusal> PlanSelectionRecord<Evaluator, Refusal> {
     /// Attach an ordinary route result while keeping selection metadata in a
     /// separate non-semantic field.
     #[must_use]
     pub fn with_outcome<'a, Outcome>(
         self,
         outcome: Outcome,
-    ) -> PlannedRunOutcome<'a, Evaluator, Outcome> {
+    ) -> PlannedRunOutcome<'a, Evaluator, Outcome, Refusal> {
         PlannedRunOutcome {
             outcome,
             selected: self,
@@ -297,14 +291,9 @@ pub enum PlanSelectionFailure<Evaluator, Refusal, Stop> {
     },
 }
 
-/// A policy-specific descriptor for the next logical stop slot.
-///
-/// The v1 value-accounting policy retains its existing stop record and does
-/// not use this successor-policy descriptor.
+/// Descriptor for the next logical stop slot under the single accounting.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct PendingStopDescriptor<Location, PaidPrefix> {
-    /// The policy whose logical checkpoint is pending.
-    pub policy: AccountingPolicyIdentity,
     /// The next 1-based logical slot that would be charged.
     pub next_slot: NonZeroU64,
     /// The checked source location fixed when the preceding slot was granted.
@@ -314,22 +303,18 @@ pub struct PendingStopDescriptor<Location, PaidPrefix> {
 }
 
 impl<Location, PaidPrefix> PendingStopDescriptor<Location, PaidPrefix> {
-    /// Construct a successor-policy descriptor. Returns `None` for v1, whose
-    /// stop fields are defined by its existing next-charge contract.
+    /// Construct the pending stop descriptor for the next logical slot.
     #[must_use]
     pub fn new(
-        policy: AccountingPolicyIdentity,
         next_slot: u64,
         location: Location,
         paid_prefix: PaidPrefix,
     ) -> Option<Self> {
-        if policy.is_supported() {
-            return None;
-        }
-        // No successor policy is implemented in this revision. Unknown
-        // identities are preflight refusals and cannot define stop semantics.
-        let _ = (next_slot, location, paid_prefix);
-        None
+        Some(Self {
+            next_slot: NonZeroU64::new(next_slot)?,
+            location,
+            paid_prefix,
+        })
     }
 }
 
@@ -1034,71 +1019,105 @@ where
     })
 }
 
-/// Select one plan and prepare every model evaluator required by the run.
-///
-/// Route adapters provide the route-specific complete reachable-entry sets
-/// once. This function is the shared selector and cohort preflight: a single
-/// eligible refusal discards every binding already prepared for that plan and
-/// permits only the request's one alternate; preparation stops never fall
-/// back. No model operation or semantic debit runs before the selected plan
-/// and all of its bindings are ready.
-#[implements("FR-1054-AC-1", "FR-1054-AC-3")]
-pub fn select_model_evaluators<'a, Evaluator>(
+/// Select one plan and prepare each model evaluator on the worker that will
+/// use it. Route adapters provide exact reachable-entry sets and a worker
+/// callback that consumes local bindings while sharing one route work queue.
+#[implements("FR-1054-AC-1", "FR-1054-AC-2", "FR-1054-AC-3")]
+pub fn select_model_evaluators<'a, Evaluator, Output, Failure>(
     context: PlanExecutionContext<'a, Evaluator>,
     requirements: &[ModelEvaluationRequirement<'a>],
-    backend_for: impl Fn(Evaluator) -> ExecutionBackendChoice,
-    route_preflight: impl Fn(ExecutionPlan<Evaluator>) -> Result<(), PlanSelectionRefusal>,
+    workers: NonZeroUsize,
+    backend_for: impl Fn(Evaluator) -> ExecutionBackendChoice + Sync,
+    route_preflight: impl Fn(ExecutionPlan<Evaluator>) -> PlanPreflight<(), PlanSelectionRefusal, PrepareFailure>
+        + Sync,
+    run: impl Fn(
+            ExecutionPlan<Evaluator>,
+            usize,
+            Vec<Option<ModelEvaluatorBinding<'a>>>,
+        ) -> Result<Output, Failure>
+        + Sync,
 ) -> Result<
-    PlannedRun<'a, Evaluator>,
-    PlanSelectionFailure<Evaluator, PlanSelectionRefusal, PrepareFailure>,
+    SelectedExecutionPlan<
+        Evaluator,
+        WorkerCohort<Output, Failure>,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+    >,
+    PlanSelectionFailure<
+        Evaluator,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+        WorkerPlanStop<PrepareFailure>,
+    >,
 >
 where
-    Evaluator: Copy + Eq,
+    Evaluator: Copy + Eq + Send,
+    Output: Send,
+    Failure: Send,
 {
     let PlanExecutionContext {
         request,
         backends,
         prepare_limits,
         cancel,
+        ..
     } = context;
-    let selected = select_execution_plan(request, |plan| {
-        if let Err(refusal) = route_preflight(plan) {
-            return PlanPreflight::EligibleRefusal(refusal);
-        }
-        let backend = backend_for(plan.evaluator);
-        let mut bindings = Vec::with_capacity(requirements.len());
-        for requirement in requirements {
-            match ModelEvaluatorBinding::prepare_source(
-                match &requirement.source {
+    let selected = select_and_run_workers(
+        request,
+        workers,
+        |plan, _worker| {
+            match route_preflight(plan) {
+                PlanPreflight::EligibleRefusal(refusal) => {
+                    return Err(WorkerPreparationError::EligibleRefusal(refusal));
+                }
+                PlanPreflight::TerminalRefusal(refusal) => {
+                    return Err(WorkerPreparationError::TerminalRefusal(refusal));
+                }
+                PlanPreflight::PreparationStopped(stop) => {
+                    return Err(WorkerPreparationError::Stopped(stop));
+                }
+                PlanPreflight::Ready(()) => {}
+            }
+            let backend = backend_for(plan.evaluator);
+            let mut bindings = Vec::with_capacity(requirements.len());
+            for requirement in requirements {
+                let source = match &requirement.source {
                     ModelEvaluationSource::Checked(package) => {
                         ModelEvaluationSource::Checked(package)
                     }
-                    ModelEvaluationSource::Bare(package) => ModelEvaluationSource::Bare(package),
-                },
-                backend,
-                plan.accounting_policy,
-                &requirement.entries,
-                backends,
-                prepare_limits,
-                cancel,
-            ) {
-                Ok(binding) => bindings.push(binding),
-                Err(ModelEvaluatorBindingFailure::Refused(refusal)) => {
-                    return PlanPreflight::EligibleRefusal(PlanSelectionRefusal::ModelEvaluator(
-                        refusal,
-                    ))
-                }
-                Err(ModelEvaluatorBindingFailure::Preparation(stop)) => {
-                    return PlanPreflight::PreparationStopped(stop)
-                }
-                Err(ModelEvaluatorBindingFailure::Admission(_)) => {
-                    unreachable!("binding preparation does not perform model admission")
+                    ModelEvaluationSource::Bare(package) => {
+                        if backend == ExecutionBackendChoice::Interpreter {
+                            bindings.push(None);
+                            continue;
+                        }
+                        ModelEvaluationSource::Bare(package)
+                    }
+                };
+                match ModelEvaluatorBinding::prepare_source(
+                    source,
+                    backend,
+                    &requirement.entries,
+                    backends,
+                    prepare_limits,
+                    cancel,
+                ) {
+                    Ok(binding) => bindings.push(Some(binding)),
+                    Err(ModelEvaluatorBindingFailure::Refused(refusal)) => {
+                        return Err(WorkerPreparationError::EligibleRefusal(
+                            PlanSelectionRefusal::ModelEvaluator(refusal),
+                        ));
+                    }
+                    Err(ModelEvaluatorBindingFailure::Preparation(stop)) => {
+                        return Err(WorkerPreparationError::Stopped(stop));
+                    }
+                    Err(ModelEvaluatorBindingFailure::Admission(_)) => {
+                        unreachable!("binding preparation does not perform model admission")
+                    }
                 }
             }
-        }
-        PlanPreflight::Ready(bindings)
-    })?;
-    Ok(PlannedRun { selected })
+            Ok(bindings)
+        },
+        run,
+    )?;
+    Ok(selected)
 }
 
 #[cfg(test)]

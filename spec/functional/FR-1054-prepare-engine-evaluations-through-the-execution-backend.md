@@ -22,15 +22,14 @@ to the engine run, not to a state expansion or a sample.
 
 The checked subject, a strict primary execution plan and optional caller-
 selected alternate, separate prepare and evaluation limits, the worker
-allocation and cancellation handle. A plan names its evaluator, optional EN-1
-exploration mode and accounting-policy identity. Direct FR-294 execution
-continues to request one backend and never selects an alternate.
+allocation and cancellation handle. A plan names its evaluator and optional
+EN-1 exploration mode. The run uses the single `filament.value.accounting/v2`
+contract; accounting is not a plan choice.
 
 ```rust
 pub struct ExecutionPlan<Evaluator> {
     pub evaluator: Evaluator,
     pub exploration: Option<ExplorationMode>,
-    pub accounting_policy: AccountingPolicyIdentity,
 }
 pub struct ExecutionPlanRequest<Evaluator> {
     pub primary: ExecutionPlan<Evaluator>,
@@ -39,9 +38,8 @@ pub struct ExecutionPlanRequest<Evaluator> {
 ```
 
 The primary is mandatory. The alternate is one explicit caller choice, not a
-search order over installed backends. Accounting-policy identity is bound at
-both preparation and invocation. Compile-work and generated-code-byte ceilings
-remain separate from that semantic policy identity.
+search order over installed backends. Compile-work and generated-code-byte
+ceilings remain separate from runtime accounting.
 
 ## Outputs
 
@@ -61,19 +59,19 @@ selected. It is outside the FR-286 semantic outcome identity.
   the run. If the prepared type is `Send + Sync`, workers MAY share an
   immutable prepared value; otherwise each worker SHALL prepare its own
   value once before evaluating work assigned to it.
-- Each evaluation SHALL own its mutable frame, meter, admitted input and
-  cancellation state. Workers SHALL share no mutable evaluation frame.
-- `filament.value.accounting/v1` SHALL preserve its established stop
-  descriptor and next-charge semantics. A pending logical stop slot belongs
-  only to a later accounting identity that is explicitly implemented and
-  selected; it SHALL NOT be inferred for an unknown identity.
+- Each evaluation SHALL own its mutable frame, admitted input and
+  cancellation state. Workers SHALL share no mutable evaluation frame; every
+  debit settles against the run's single accounting contract.
+- Logical work SHALL use the single coarse accounting contract. Each committed
+  logical slot has one ordered grant and one settlement; the pending stop
+  descriptor carries its next slot, checked location and paid prefix.
 - The primary plan is strict. A caller-selected alternate MAY be tried once
   only after a typed, eligible preflight refusal: an unavailable backend,
   unsupported reachable entry or eligible host-resource refusal. The report
   SHALL retain the requested primary, its refusal and the actual selected
   plan. A semantic admission refusal, prepare Limit, Cancelled or Fault SHALL
-  stop without trying the alternate. A prepared artifact whose accepted
-  accounting-policy identity differs from its invocation SHALL fault.
+  stop without trying the alternate. The backend capability and stop records
+  describe the single accounting contract and carry no accounting selector.
 - An unsupported selection SHALL preserve its typed cause. No backend switch
   occurs after selection or after any search/sample work begins.
 - Reuse SHALL NOT reuse a previous call's result, spent budget or object
@@ -85,8 +83,8 @@ selected. It is outside the FR-286 semantic outcome identity.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1054-AC-1 | A recording backend over an EN-1 model with a guard, successor and invariant observes one prepare per run and calls for all three entry kinds across at least ten expansions; statistical EN-4 over ten samples likewise prepares once and evaluates every sample through that backend. No prepare occurs inside an expansion or sample. | Test |
-| FR-1054-AC-2 | With four workers, a shareable backend has a compiling `Send + Sync` assertion and one shared prepared value; a deliberately non-shareable backend prepares exactly once per used worker inside that worker. No worker begins until every required worker is ready. A refusal by any worker drops the successful worker-local preparations without running work and is eligible for the caller's alternate only when every refusal is eligible. The same fixture yields the interpreter's result in both modes, with independent per-call meter totals and object bindings. | Test |
-| FR-1054-AC-3 | With primary JIT and alternate interpreter, an unsupported reachable guard on JIT is recorded and the interpreter is selected before any search work; the report retains both requested plans, the primary refusal and actual interpreter. A semantic admission refusal, prepare Limit, Cancelled or Fault never selects the alternate. A policy mismatch after preparation faults. Direct FR-294 calls remain strict with no alternate. | Test |
+| FR-1054-AC-2 | With four workers, a shareable backend has a compiling `Send + Sync` assertion and one shared prepared value; a deliberately non-shareable backend prepares exactly once per used worker inside that worker. No worker begins until every required worker is ready. A refusal by any worker drops the successful worker-local preparations without running work and is eligible for the caller's alternate only when every refusal is eligible. The same fixture yields the interpreter's result in both modes, with independent per-call accounting totals and object bindings. | Test |
+| FR-1054-AC-3 | With primary JIT and alternate interpreter, an unsupported reachable guard on JIT is recorded and the interpreter is selected before any search work; the report retains both requested plans, the primary refusal and actual interpreter. A semantic admission refusal, prepare Limit, Cancelled or Fault never selects the alternate. Direct FR-294 calls remain strict with no alternate. | Test |
 
 ## Dependencies
 

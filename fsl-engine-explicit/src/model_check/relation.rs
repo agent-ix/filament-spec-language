@@ -8,10 +8,13 @@ use filament_exact::{Cancel, Meter, ScalarLimits};
 use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::identity_limits::IdentityLimits;
 use filament_semantic_value::model_transition::ModelTransition;
+use fsl_engine_kernel::execution_plan::ModelEvaluationRequirement;
+use fsl_eval::execution::EntrySelection;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    check_model_bounds, ModelEvaluator, ModelFinding, ModelKey, ModelRelationDescriptor,
-    ModelRelationTransition as RelationTransition, ModelRelationTuple, ModelSimState, ModelSystem,
+    check_model_bounds, ModelEvaluationSource, ModelEvaluator, ModelFinding, ModelKey,
+    ModelRelationDescriptor, ModelRelationTransition as RelationTransition, ModelRelationTuple,
+    ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Outcome, StateKey, SymmetryGroup, TransitionSystem,
@@ -119,6 +122,31 @@ pub struct ModelRelationCheckRequest<'a> {
     pub max_depth: Option<usize>,
     /// The S6a budget for each relation-body evaluation.
     pub meter: ScalarLimits,
+}
+
+/// Derive each aliased subject's transition roots and the selected relation
+/// expression root for one checked relation request.
+pub fn model_relation_evaluation_requirements<'a>(
+    request: &ModelRelationCheckRequest<'a>,
+) -> Result<Vec<ModelEvaluationRequirement<'a>>, InternalFault> {
+    let relation_entry = EntrySelection::expression(request.relation.identity().cloned());
+    let mut requirements = vec![ModelEvaluationRequirement::new(
+        ModelEvaluationSource::Checked(request.package),
+        vec![relation_entry],
+    )];
+    requirements.extend(
+        request
+            .subjects
+            .iter()
+            .map(|subject| {
+                super::execution::model_evaluation_requirement_for_subject(
+                    subject,
+                    std::iter::empty(),
+                )
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+    );
+    Ok(requirements)
 }
 
 /// Source-free inputs to the same EN-1 relation engine.

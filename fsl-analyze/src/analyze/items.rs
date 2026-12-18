@@ -166,6 +166,7 @@ pub fn model_item<'a>(
 
 /// [`model_item`] with no check of what `item` runs: the derived adapters'
 /// path once they have joined the run to its request item.
+#[implements("FR-621-AC-37")]
 pub(super) fn run_model_item(
     index: RequestIndex,
     family: Option<DeclarationFamily>,
@@ -183,14 +184,14 @@ pub(super) fn run_model_item(
         | ModelCheckItem::LoopInvariant { .. }
         | ModelCheckItem::LoopTermination { .. } => Capability::TemporalSatisfaction,
     };
-    AnalyzeItem::new_with_output_admission(
+    AnalyzeItem::new_with_execution(
         index,
         kind,
         family,
         Mode::Bounded,
         en1::BACKEND_ID,
-        move |cancel, _engine, claim, _diagnostic, owner| {
-            settle_model_item_inner(index, item, owner, cancel, Some(claim))
+        move |cancel, _engine, claim, _diagnostic, owner, execution| {
+            settle_model_item_inner(index, item, owner, cancel, Some(claim), execution)
         },
     )
 }
@@ -217,7 +218,7 @@ pub(super) fn settle_model_item(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
 ) -> Result<EngineReport, AnalyzeRefusal> {
-    settle_model_item_inner(index, item, owner, cancel, None)
+    settle_model_item_inner(index, item, owner, cancel, None, None)
 }
 
 #[implements("FR-940-AC-61")]
@@ -231,6 +232,7 @@ fn settle_model_item_inner(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     claim_context: Option<Option<&OccurrenceKey>>,
+    execution: Option<&super::ExecutionOptions<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let ModelItem {
         clocks,
@@ -259,7 +261,55 @@ fn settle_model_item_inner(
         ModelCheckItem::Clause { clause, .. } => Some(*clause),
         _ => None,
     };
-    let checked = if claim_context.is_some() {
+    let mut preflight_report = None;
+    let checked = if let Some(execution) = execution {
+        let requirements = crate::model_check::model_check_evaluation_requirement(&request);
+        match requirements {
+            Err(fault) => {
+                execution.record_requirement_fault(index, fault.catalog_code());
+                preflight_report =
+                    Some(EngineReport::Refused(Refusal::Failed(fault.catalog_code())));
+                Err(ModelCheckRefusal::Fault(
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "analyze",
+                        "model-execution-requirement",
+                    ),
+                ))
+            }
+            Ok(requirement) => {
+                let requirements = [requirement];
+                match crate::model_check::check_model_retaining_system_with_execution(
+                    request,
+                    execution.context(cancel),
+                    &requirements,
+                    stutter_closure,
+                    &retained,
+                    Some(&mut accounting),
+                ) {
+                    Ok(planned) => {
+                        execution.record(
+                            index,
+                            planned.selected.request,
+                            planned.selected.actual,
+                            planned.selected.attempts,
+                        );
+                        planned.outcome.map(|run| (run.outcome, Some(run.system)))
+                    }
+                    Err(failure) => {
+                        preflight_report =
+                            Some(EngineReport::Refused(plan_selection_refusal(&failure)));
+                        execution.record_failure(index, failure);
+                        Err(ModelCheckRefusal::Fault(
+                            filament_semantic_value::catalog::InternalFault::new(
+                                "analyze",
+                                "model-execution-plan-unavailable",
+                            ),
+                        ))
+                    }
+                }
+            }
+        }
+    } else if claim_context.is_some() {
         check_model_retaining_system_with_accounting(
             request,
             cancel,
@@ -278,76 +328,91 @@ fn settle_model_item_inner(
         )
         .map(|outcome| (outcome, None))
     };
-    let report = (|| -> Result<EngineReport, AnalyzeRefusal> {
-        Ok(match checked {
-            Ok((outcome, system)) => {
-                let settlement = fsl_replay::ModelSettlementRequest {
-                    clocks,
-                    reading: None,
-                    certificate: &certificate,
-                    limits: &limits,
-                    cancel,
-                    replay,
-                };
-                let record = if stutter_closure {
-                    fsl_replay::settle_model_check_over_stutter_closure(outcome, settlement, owner)
-                } else {
-                    fsl_replay::settle_model_check(outcome, settlement, owner)
-                };
-                let record = match record {
-                    Ok(record) => record,
-                    Err(stop) => return Ok(EngineReport::Refused(model_settlement_refusal(stop)?)),
-                };
-                let mut record = match record.into_canonical() {
-                    Ok(record) => record,
-                    Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
-                };
-                record.method = method;
-                super::accounting::update(&mut accounting, |core| {
-                    super::settlement::accounting::model_parameters(core, &record, owner)?;
-                    if let Some(constraint) = &constraint {
-                        core.set_constraint(fsl_package_base::wire_id::structural_id(constraint))?;
-                    }
-                    Ok(())
-                });
-                let Some(claim) = claim_context else {
-                    return Ok(EngineReport::Model(Box::new(record)));
-                };
-                let over = system.as_ref().and_then(|system| {
-                    record
-                        .counterexample()
-                        .and_then(|found| found.over_binding.as_ref())
-                        .zip(clause)
-                        .and_then(|(instance, clause)| bound_over(system, clause, instance))
-                });
-                let output = match (system.as_ref(), record.counterexample()) {
-                    (Some(system), Some(found)) if system.input().reference_budget().is_some() => {
-                        let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim) {
-                            Ok(wire) => wire,
-                            Err(error) => {
-                                return Ok(EngineReport::Refused(counterexample_wire_refusal(
-                                    error,
-                                )))
-                            }
-                        };
-                        match super::reference_output::with_system(system, cancel, |scope| {
-                            scope.retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
-                        }) {
-                            Ok(output) => output,
-                            Err(cause) => {
-                                return Ok(EngineReport::Refused(Refusal::ReferenceOutput(
-                                    Box::new(cause),
-                                )))
+    let report = if let Some(report) = preflight_report {
+        Ok(report)
+    } else {
+        (|| -> Result<EngineReport, AnalyzeRefusal> {
+            Ok(match checked {
+                Ok((outcome, system)) => {
+                    let settlement = fsl_replay::ModelSettlementRequest {
+                        clocks,
+                        reading: None,
+                        certificate: &certificate,
+                        limits: &limits,
+                        cancel,
+                        replay,
+                    };
+                    let record = if stutter_closure {
+                        fsl_replay::settle_model_check_over_stutter_closure(
+                            outcome, settlement, owner,
+                        )
+                    } else {
+                        fsl_replay::settle_model_check(outcome, settlement, owner)
+                    };
+                    let record = match record {
+                        Ok(record) => record,
+                        Err(stop) => {
+                            return Ok(EngineReport::Refused(model_settlement_refusal(stop)?))
+                        }
+                    };
+                    let mut record = match record.into_canonical() {
+                        Ok(record) => record,
+                        Err(error) => return Ok(EngineReport::Refused(Refusal::Identity(error))),
+                    };
+                    record.method = method;
+                    super::accounting::update(&mut accounting, |core| {
+                        super::settlement::accounting::model_parameters(core, &record, owner)?;
+                        if let Some(constraint) = &constraint {
+                            core.set_constraint(fsl_package_base::wire_id::structural_id(
+                                constraint,
+                            ))?;
+                        }
+                        Ok(())
+                    });
+                    let Some(claim) = claim_context else {
+                        return Ok(EngineReport::Model(Box::new(record)));
+                    };
+                    let over = system.as_ref().and_then(|system| {
+                        record
+                            .counterexample()
+                            .and_then(|found| found.over_binding.as_ref())
+                            .zip(clause)
+                            .and_then(|(instance, clause)| bound_over(system, clause, instance))
+                    });
+                    let output = match (system.as_ref(), record.counterexample()) {
+                        (Some(system), Some(found))
+                            if system.input().reference_budget().is_some() =>
+                        {
+                            let wire = match fsl_replay::temporal_wire(found, over.as_ref(), claim)
+                            {
+                                Ok(wire) => wire,
+                                Err(error) => {
+                                    return Ok(EngineReport::Refused(counterexample_wire_refusal(
+                                        error,
+                                    )))
+                                }
+                            };
+                            match super::reference_output::with_system(system, cancel, |scope| {
+                                scope
+                                    .retain_output(&wire, fsl_replay::ReferenceOutputKind::Temporal)
+                            }) {
+                                Ok(output) => output,
+                                Err(cause) => {
+                                    return Ok(EngineReport::Refused(Refusal::ReferenceOutput(
+                                        Box::new(cause),
+                                    )))
+                                }
                             }
                         }
-                    }
-                    _ => None,
-                };
-                EngineReport::Clause(Box::new(record), over, None, output)
-            }
-            Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
-        })
-    })()?;
+                        _ => None,
+                    };
+                    EngineReport::Clause(Box::new(record), over, None, output)
+                }
+                Err(refusal) => EngineReport::Refused(model_refusal(refusal)),
+            })
+        })()
+    };
+    let report = report?;
     Ok(report.with_accounting(accounting))
 }
 
@@ -2254,6 +2319,43 @@ fn symmetry() -> Refusal {
         DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
         INVALID_VALUE,
     )
+}
+
+/// Item-level status used when no EN-1 plan passed preflight. The complete
+/// typed failure and ordered attempts live in [`super::ExecutionProvenance`], beside
+/// the semantic outcome records.
+pub(super) fn plan_selection_refusal(
+    failure: &fsl_engine_kernel::execution_plan::PlanSelectionFailure<
+        filament_eval::ExecutionBackendChoice,
+        fsl_engine_kernel::execution_plan::PlanSelectionRefusal,
+        fsl_eval::execution::PrepareFailure,
+    >,
+) -> Refusal {
+    use fsl_engine_kernel::execution_plan::PlanSelectionFailure;
+    use fsl_eval::execution::PrepareFailure;
+    match failure {
+        PlanSelectionFailure::InvalidAlternate { .. } => Refusal::InvalidRequest(CatalogCode::new(
+            "invalid_runtime_input",
+            "execution-plan-alternate",
+        )),
+        PlanSelectionFailure::Refused { .. } => Refusal::Unsupported(CatalogCode::new(
+            "unsupported_construct",
+            "execution-plan-unavailable",
+        )),
+        PlanSelectionFailure::TerminalRefusal { .. } => Refusal::Unsupported(CatalogCode::new(
+            "unsupported_construct",
+            "execution-plan-terminal-refusal",
+        )),
+        PlanSelectionFailure::PreparationStopped { stop, .. } => match stop {
+            PrepareFailure::Limit(_) => {
+                Refusal::Incomplete(fsl_replay::IncompleteCause::ResourceExhausted)
+            }
+            PrepareFailure::Cancelled(source) => {
+                Refusal::Incomplete(fsl_replay::IncompleteCause::Cancelled { source: *source })
+            }
+            PrepareFailure::Fault(fault) => Refusal::Failed(fault.catalog_code()),
+        },
+    }
 }
 
 /// The FR-281 "Engine refusals" row of an EN-1 refusal: `unsupported` only

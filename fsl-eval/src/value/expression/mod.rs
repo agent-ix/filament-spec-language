@@ -784,6 +784,30 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
+    evaluate_state_predicate_with_reference_bindings_and_session_limits(
+        package,
+        predicate,
+        current,
+        over,
+        further,
+        reference_bindings,
+        SessionLimits::default(),
+        meter,
+    )
+}
+
+/// [`evaluate_state_predicate_with_reference_bindings`] under the selected
+/// execution plan's live-occurrence ceiling.
+pub(crate) fn evaluate_state_predicate_with_reference_bindings_and_session_limits(
+    package: &CheckedPackage,
+    predicate: &(impl filament_checked::model::state_graph::StatePredicate + ?Sized),
+    current: &ObjectEnvironment,
+    over: Option<filament_exact::ObjectReference>,
+    further: Vec<Value>,
+    reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    session: SessionLimits,
+    meter: &mut Meter,
+) -> Result<Evaluation, InternalFault> {
     evaluate_checked_state_predicate(
         package,
         predicate.body(),
@@ -794,6 +818,7 @@ pub(crate) fn evaluate_state_predicate_with_reference_bindings(
             .chain(further)
             .collect(),
         reference_bindings,
+        session,
         meter,
     )
 }
@@ -810,6 +835,7 @@ fn evaluate_checked_state_predicate(
     current: &ObjectEnvironment,
     arguments: Vec<Value>,
     reference_bindings: Option<&crate::simulation::model::ReferenceBindings>,
+    session: SessionLimits,
     meter: &mut Meter,
 ) -> Result<Evaluation, InternalFault> {
     let reads = std::collections::BTreeMap::new();
@@ -821,7 +847,8 @@ fn evaluate_checked_state_predicate(
         PreObservation { pre_objects: None, reads: Some(&reads) },
         meter,
         package.checked().dispatch_tables(),
-    );
+    )
+    .with_session_limits(session);
     let machine = match reference_bindings {
         Some(bindings) => machine.with_reference_bindings(bindings),
         None => machine,
@@ -4092,6 +4119,7 @@ impl CheckedPackageEvaluation for CheckedPackage {
             objects,
             holds_bindings(clause, over, captures),
             None,
+            SessionLimits::default(),
             meter,
         )
         .map(Some)

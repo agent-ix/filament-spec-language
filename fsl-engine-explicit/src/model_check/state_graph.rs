@@ -35,12 +35,22 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use filament_checked::model::state_graph::PredicateRole;
 use filament_exact::{Cancel, ObjectReference, ValueType};
+use filament_semantic_value::catalog::InternalFault;
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::selection::DefinitionRef;
+use fsl_engine_kernel::execution_plan::{
+    ExecutionBackendChoice, ExecutionPlan, ExecutionPlanRequest, ExplorationMode, PlanPreflight,
+    ModelEvaluationRequirement, PlanExecutionContext, PlanSelectionFailure, PlanSelectionRefusal,
+    PlannedRunOutcome, WorkerCohort, WorkerPlanRefusal, WorkerPlanStop, WorkerRunFailure,
+};
+use fsl_eval::execution::EntrySelection;
+use fsl_eval::execution::{PrepareFailure, PrepareLimits, SuppliedBackends};
+use fsl_eval::execution::SessionLimits;
 use fsl_eval::model_subject::ModelInstance;
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{
-    check_model_bounds, ModelSystem, NoClaimInstances, PredicateReading,
+    check_model_bounds, BoundModelSystem, ModelSystem, NoClaimInstances,
+    PredicateReading,
 };
 use fsl_eval::simulation::{ExpansionLimit, ExpansionStop, Permutation, StateKey, SymmetryGroup};
 use fsl_replay_base::limits::model_check_limits::ModelCheckLimits;
@@ -62,6 +72,9 @@ use crate::model_check::refusal::fault;
 use crate::model_check::refusal::ModelCheckRefusal;
 use fsl_engine_kernel::engine_kernel::subject::published_item_budget;
 use fsl_foundation::budget::{Budget, OutputAdmission};
+use super::worker_expansion::ModelExpansionWorkers;
+use std::num::NonZeroUsize;
+use std::sync::Mutex;
 
 #[implements("FR-621-AC-37")]
 pub(super) fn capture_accounting(
@@ -153,6 +166,8 @@ pub struct StateGraphRequest<'a> {
     pub max_depth: Option<usize>,
     /// The run's caller-raisable budgets.
     pub limits: ModelCheckLimits,
+    /// The resolved per-call session limits supplied with this request.
+    pub session_limits: SessionLimits,
     /// The maximum number of workers used for one breadth-first level.
     /// `1` expands on the calling thread. Zero is refused.
     pub workers: usize,
@@ -165,6 +180,31 @@ pub struct StateGraphRequest<'a> {
     /// The item's `analysis.retained_bytes` allowance (FR-255 "Retained
     /// bytes"); `None` runs on the published default.
     pub retained: Option<&'a Budget>,
+}
+
+/// Derive exactly the model roots used by the state-graph request: all
+/// subject transition/invariant clauses and the selected predicates.
+#[implements("FR-166-AC-7", "FR-167-AC-7")]
+pub fn state_graph_evaluation_requirement<'a>(
+    request: &StateGraphRequest<'a>,
+) -> Result<ModelEvaluationRequirement<'a>, InternalFault> {
+    let mut entries = Vec::new();
+    for item in &request.items {
+        let (from, target) = item.claim.form().node_predicates();
+        for predicate in from.into_iter().chain(std::iter::once(target)) {
+            let entry = if let Some(package) = predicate.package() {
+                EntrySelection::expression(Some(package.node().clone()))
+            } else if predicate.predicate_body().is_some() {
+                EntrySelection::expression(None)
+            } else {
+                continue;
+            };
+            if !entries.contains(&entry) {
+                entries.push(entry);
+            }
+        }
+    }
+    super::execution::model_evaluation_requirement_for_subject(&request.subject, entries)
 }
 
 /// A node handle of an [`ExploredStateGraph`], in discovery order.
@@ -373,6 +413,30 @@ pub struct StateGraphRun {
     pub exploration_started: bool,
     /// The original measured key count, only for a fingerprint exploration.
     pub fingerprint_key_inputs: Option<u64>,
+}
+
+/// A state-graph result paired with the model system used to produce it.
+#[implements("FR-169-AC-8", "FR-621-AC-37")]
+pub struct StateGraphRunWithSystem<'a> {
+    /// The route's ordinary state-graph result.
+    pub run: StateGraphRun,
+    /// The shared structural model metadata used during exploration.
+    pub system: std::sync::Arc<ModelSystem<'a>>,
+}
+
+fn retained_run<'a>(run: StateGraphRun, system: BoundModelSystem<'a>) -> StateGraphRunWithSystem<'a> {
+    StateGraphRunWithSystem {
+        run,
+        system: system.into_shared_unbound(),
+    }
+}
+
+struct ExpansionWorkersStopGuard(std::sync::Arc<ModelExpansionWorkers>);
+
+impl Drop for ExpansionWorkersStopGuard {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
 }
 
 /// The predicates of a checked form, each with its role; the constant
@@ -686,6 +750,116 @@ pub fn check_state_graph(
     check_state_graph_with_accounting(request, output_owner, cancel, None)
 }
 
+/// Run a state graph under one whole-run evaluator and explorer plan.
+#[implements(
+    "FR-167-AC-7",
+    "FR-167-AC-8",
+    "FR-126-AC-33",
+    "FR-126-AC-35",
+    "FR-621-AC-37"
+)]
+pub fn check_state_graph_with_execution<'a>(
+    request: StateGraphRequest<'a>,
+    output_owner: &mut OutputAdmission,
+    context: PlanExecutionContext<'a, ExecutionBackendChoice>,
+    requirements: &[ModelEvaluationRequirement<'a>],
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<
+    PlannedRunOutcome<
+        'a,
+        ExecutionBackendChoice,
+        WorkerCohort<Option<StateGraphRunWithSystem<'a>>, ModelCheckRefusal>,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+    >,
+    PlanSelectionFailure<
+        ExecutionBackendChoice,
+        WorkerPlanRefusal<PlanSelectionRefusal>,
+        WorkerPlanStop<PrepareFailure>,
+    >,
+> {
+    let PlanExecutionContext {
+        request: plan_request,
+        backends,
+        prepare_limits,
+        call_limits: _plan_call_limits,
+        cancel,
+    } = context;
+    let call_limits = fsl_eval::execution::CallLimits {
+        session: request.session_limits,
+    };
+    if requirements.len() != 1 {
+        return Err(PlanSelectionFailure::TerminalRefusal {
+            request: plan_request,
+            attempts: Vec::new(),
+        });
+    }
+    let workers = NonZeroUsize::new(request.workers).ok_or_else(|| {
+        PlanSelectionFailure::TerminalRefusal {
+            request: plan_request,
+            attempts: Vec::new(),
+        }
+    })?;
+    let dispatcher = std::sync::Arc::new(ModelExpansionWorkers::new(request.workers));
+    let _shutdown = ExpansionWorkersStopGuard(dispatcher.clone());
+    let output_owner = Mutex::new(output_owner);
+    let accounting = Mutex::new(accounting);
+    super::execution::with_model_execution_workers(
+        PlanExecutionContext {
+            request: plan_request,
+            backends,
+            prepare_limits,
+            call_limits,
+            cancel,
+        },
+        requirements,
+        workers,
+        |_, worker, mut bindings| {
+            let _worker_shutdown = ExpansionWorkersStopGuard(dispatcher.clone());
+            let Some(binding) = bindings.pop().flatten() else {
+                dispatcher.stop();
+                return Err(ModelCheckRefusal::Workers);
+            };
+            let system = match ModelSystem::new(request.subject.simulation.clone()) {
+                Ok(system) => system,
+                Err(failure) => {
+                    dispatcher.stop();
+                    return Err(ModelCheckRefusal::Admission(Box::new(failure)));
+                }
+            };
+            let system = match BoundModelSystem::from_admitted(system, binding) {
+                Ok(system) => system,
+                Err(_) => {
+                    dispatcher.stop();
+                    return Err(fault("state-graph-model-evaluator-binding"));
+                }
+            };
+            if worker != 0 {
+                dispatcher.serve(&system);
+                return Ok(None);
+            }
+            let result = {
+                let mut output_owner = output_owner
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                let mut accounting = accounting
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                check_state_graph_with_system(
+                    request,
+                    &mut output_owner,
+                    cancel,
+                    accounting.as_deref_mut(),
+                    system,
+                    call_limits,
+                    &dispatcher,
+                )
+            };
+            dispatcher.stop();
+            result.map(Some)
+        },
+    )
+}
+
 /// Whether the item's claim is a `possible` claim.
 fn is_possible(item: &StateGraphItem<'_>) -> bool {
     matches!(
@@ -702,6 +876,53 @@ pub fn check_state_graph_with_accounting(
     cancel: &Cancel,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<StateGraphRun, ModelCheckRefusal> {
+    let requirement = state_graph_evaluation_requirement(&request)
+        .map_err(|_| fault("state-graph-evaluation-requirement-is-derived"))?;
+    let backends = SuppliedBackends::default();
+    let prepare_limits = PrepareLimits::default();
+    let call_limits = fsl_eval::execution::CallLimits {
+        session: request.session_limits,
+    };
+    let context = PlanExecutionContext {
+        request: ExecutionPlanRequest::new(
+            ExecutionPlan::new(ExecutionBackendChoice::Interpreter, Some(ExplorationMode::Standard)),
+            None,
+        ),
+        backends: &backends,
+        prepare_limits: &prepare_limits,
+        call_limits: &call_limits,
+        cancel,
+    };
+    let planned = check_state_graph_with_execution(
+        request,
+        output_owner,
+        context,
+        &[requirement],
+        accounting,
+    )
+    .map_err(|_| fault("interpreter-state-graph-plan-selection"))?;
+    let mut run = None;
+    for result in planned.outcome.results {
+        match result.result {
+            Ok(Some(output)) if result.worker == 0 => run = Some(output.run),
+            Ok(Some(_)) => return Err(fault("state-graph-non-coordinator-produced-result")),
+            Ok(None) => {}
+            Err(WorkerRunFailure::Failed(refusal)) => return Err(refusal),
+            Err(WorkerRunFailure::Panicked) => return Err(ModelCheckRefusal::Workers),
+        }
+    }
+    run.ok_or_else(|| fault("state-graph-coordinator-result-missing"))
+}
+
+fn check_state_graph_with_system<'a>(
+    request: StateGraphRequest<'a>,
+    output_owner: &mut OutputAdmission,
+    cancel: &Cancel,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    system: BoundModelSystem<'a>,
+    call_limits: &fsl_eval::execution::CallLimits,
+    expansion_workers: &ModelExpansionWorkers,
+) -> Result<StateGraphRunWithSystem<'a>, ModelCheckRefusal> {
     if request.workers == 0 {
         return Err(ModelCheckRefusal::Workers);
     }
@@ -712,8 +933,6 @@ pub fn check_state_graph_with_accounting(
         max_candidates: request.subject.simulation.limits.expansion.max_candidates,
     };
     let no_initial = request.subject.simulation.initial.is_empty();
-    let system = ModelSystem::new(request.subject.simulation)
-        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     check_model_bounds(&system, BOUND_POSITIONS).map_err(super::check::not_simulated)?;
     // FR-158 "Resolution": before any expansion.
     if let Some(name) = &request.reductions.constraint {
@@ -746,7 +965,7 @@ pub fn check_state_graph_with_accounting(
     // above), `no-initial-state`, then `no-instance`: a subject with no
     // initial state admits no key either.
     if no_initial {
-        return Ok(StateGraphRun {
+        let run = StateGraphRun {
             graph: explore::empty(RunEnd::Completed),
             items: request
                 .items
@@ -763,10 +982,11 @@ pub fn check_state_graph_with_accounting(
             phase_zero_started: false,
             exploration_started: false,
             fingerprint_key_inputs: None,
-        });
+        };
+        return Ok(retained_run(run, system));
     }
     if views.iter().all(Vec::is_empty) && !request.deadlock_freedom {
-        return Ok(StateGraphRun {
+        let run = StateGraphRun {
             graph: explore::empty(RunEnd::Completed),
             items: views.iter().map(|_| vec![no_instance()]).collect(),
             deadlock: None,
@@ -774,7 +994,8 @@ pub fn check_state_graph_with_accounting(
             phase_zero_started: false,
             exploration_started: false,
             fingerprint_key_inputs: None,
-        });
+        };
+        return Ok(retained_run(run, system));
     }
     let reductions = request
         .items
@@ -785,7 +1006,7 @@ pub fn check_state_graph_with_accounting(
         && reductions.iter().all(Option::is_some)
         && views.iter().all(|instances| !instances.is_empty())
     {
-        return Ok(StateGraphRun {
+        let run = StateGraphRun {
             graph: explore::empty(RunEnd::Completed),
             items: views
                 .iter()
@@ -813,7 +1034,8 @@ pub fn check_state_graph_with_accounting(
             phase_zero_started: false,
             exploration_started: false,
             fingerprint_key_inputs: None,
-        });
+        };
+        return Ok(retained_run(run, system));
     }
     let declared_symmetry = super::reduce::admit(&system, &request.reductions.symmetry)
         .map_err(ModelCheckRefusal::Symmetry)?;
@@ -841,7 +1063,7 @@ pub fn check_state_graph_with_accounting(
         Ok(initial) => initial,
         Err(halt) => {
             capture_stop(accounting.as_deref_mut(), &halt);
-            return stopped_before_exploring(
+            let run = stopped_before_exploring(
                 &system,
                 &views,
                 request.deadlock_freedom,
@@ -849,7 +1071,8 @@ pub fn check_state_graph_with_accounting(
                 seed,
                 (false, None),
                 output_owner,
-            );
+            )?;
+            return Ok(retained_run(run, system));
         }
     };
     if check_closure {
@@ -882,7 +1105,7 @@ pub fn check_state_graph_with_accounting(
     )?;
     if let Some(halt) = halt {
         capture_stop(accounting.as_deref_mut(), &halt);
-        return stopped_before_exploring(
+        let run = stopped_before_exploring(
             &system,
             &views,
             request.deadlock_freedom,
@@ -890,7 +1113,8 @@ pub fn check_state_graph_with_accounting(
             seed,
             (phase_zero_started, Some(&sampled)),
             output_owner,
-        );
+        )?;
+        return Ok(retained_run(run, system));
     }
     let por_instances: Vec<ModelInstance> = views
         .iter()
@@ -936,6 +1160,8 @@ pub fn check_state_graph_with_accounting(
         symmetry: &symmetry_group,
         retained: &retained,
         workers: request.workers,
+        call_limits,
+        expansion_workers,
         fingerprint,
         spill_memory_ceiling_bytes: ceiling,
     }
@@ -1028,7 +1254,7 @@ pub fn check_state_graph_with_accounting(
         fingerprint_key_inputs: request.fingerprint.map(|_| explored.fingerprint_key_inputs),
     };
     preserve_native_stop_shape(&mut run);
-    Ok(run)
+    Ok(retained_run(run, system))
 }
 
 pub(super) fn applied_reductions(

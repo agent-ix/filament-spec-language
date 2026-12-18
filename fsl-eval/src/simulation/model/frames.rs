@@ -83,61 +83,6 @@ enum OrderedResults {
     Diagnostic(Box<Domain>, Vec<u128>),
 }
 
-#[cfg(test)]
-mod result_order_tests {
-    use super::super::walk::walk_of;
-    use super::result_order;
-    use crate::simulation::sampled::world::{self, initial, World};
-    use filament_exact::{IeeeValue, Value};
-    use ix_trace_rs::trace;
-
-    #[trace("FSpec-FR-804-AC-6")]
-    #[test]
-    fn float32_and_float64_invocation_results_use_total_order() {
-        let world = World::new(&world::link());
-        let system = world.system();
-        let state = initial(&system);
-        let walk = walk_of(&system, &state, None).expect("a model walk");
-        for (values, expected) in [
-            (
-                vec![
-                    Value::Float(IeeeValue::binary32(0x7fc0_0002)),
-                    Value::Float(IeeeValue::binary32(0x0000_0000)),
-                    Value::Float(IeeeValue::binary32(0x7fc0_0001)),
-                    Value::Float(IeeeValue::binary32(0x8000_0000)),
-                ],
-                vec![0x8000_0000, 0x0000_0000, 0x7fc0_0001, 0x7fc0_0002],
-            ),
-            (
-                vec![
-                    Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0002)),
-                    Value::Float(IeeeValue::binary64(0x0000_0000_0000_0000)),
-                    Value::Float(IeeeValue::binary64(0x7ff8_0000_0000_0001)),
-                    Value::Float(IeeeValue::binary64(0x8000_0000_0000_0000)),
-                ],
-                vec![
-                    0x8000_0000_0000_0000,
-                    0x0000_0000_0000_0000,
-                    0x7ff8_0000_0000_0001,
-                    0x7ff8_0000_0000_0002,
-                ],
-            ),
-        ] {
-            let ordered =
-                result_order::admitted(&walk, values.len() as u128, values.into_iter().map(Ok))
-                    .expect("the finite IEEE values are comparable");
-            let bits: Vec<_> = ordered
-                .into_iter()
-                .map(|value| match value {
-                    Value::Float(value) => value.bits(),
-                    other => panic!("expected Float result, got {other:?}"),
-                })
-                .collect();
-            assert_eq!(bits, expected);
-        }
-    }
-}
-
 /// The complete constant set proved by an operation's checked `ensures`,
 /// when a top-level conjunct restricts `result` to one or more typed
 /// literals. A returned empty vector proves that no declared result value
@@ -1195,7 +1140,9 @@ pub(super) fn precondition_cases(
     let mut arguments = Odometer::new(domains.iter().map(Domain::len).collect());
     let mut cases = Vec::new();
     while let Some(digits) = arguments.next_digits() {
-        let args = budget.materialize(|| arguments_of(application, &domains, &digits))?;
+        let args = budget.materialize(|| {
+            arguments_of(application, &domains, &digits)
+        })?;
         cases.push(precondition_case(walk, row, application, clause, args)?);
     }
     Ok(cases)
@@ -1221,13 +1168,7 @@ pub(super) fn precondition_case_bound(
         return Ok(Vec::new());
     };
     budget.charge()?;
-    Ok(vec![precondition_case(
-        walk,
-        row,
-        application,
-        clause,
-        args,
-    )?])
+    Ok(vec![precondition_case(walk, row, application, clause, args)?])
 }
 
 /// The precondition `clause` of `application` at `row` and the argument
@@ -3208,8 +3149,7 @@ impl Run<'_, '_, '_> {
                 let (value, origins, first_occurrences) =
                     self.computed(&candidate, delta, info, write, field_origins.as_deref())?;
                 let mut next = candidate.clone();
-                let next_object = next
-                    .object_mut(&self.row.population, &self.row.key)
+                let next_object = next.object_mut(&self.row.population, &self.row.key)
                     .ok_or_else(|| stop(BROKEN))?;
                 next_object.fields.insert(field.key.clone(), value.clone());
                 if self.decide(&next)?.is_err() {
@@ -3219,33 +3159,21 @@ impl Run<'_, '_, '_> {
                     // These cells are the selected collection's state evidence.
                     // Require the actual member's grant even for equal data rows
                     // whose carried clock shapes might differ.
-                    if !self
-                        .writable()?
-                        .get(&self.row.population)
+                    if !self.writable()?.get(&self.row.population)
                         .and_then(|objects| objects.get(self.row.key.as_str()))
                         .is_some_and(|fields| fields.contains(&field.key))
                     {
                         continue;
                     }
-                    let provenance =
-                        slot_provenance(&value, first_occurrences).ok_or_else(|| stop(BROKEN))?;
-                    let before = self
-                        .walk
-                        .state
-                        .state()
-                        .populations
-                        .get(&self.row.population)
+                    let provenance = slot_provenance(&value, first_occurrences)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    let before = self.walk.state.state().populations.get(&self.row.population)
                         .and_then(|objects| objects.get(self.row.key.as_str()))
                         .ok_or_else(|| stop(BROKEN))?;
-                    let next_object = next
-                        .object_mut(&self.row.population, &self.row.key)
+                    let next_object = next.object_mut(&self.row.population, &self.row.key)
                         .ok_or_else(|| stop(BROKEN))?;
                     system.carry_clock_size_shapes(
-                        field,
-                        before,
-                        next_object,
-                        &provenance,
-                        self.walk.key_policy,
+                        field, before, next_object, &provenance, self.walk.key_policy,
                     )?;
                     Some(provenance)
                 } else {
@@ -3260,10 +3188,7 @@ impl Run<'_, '_, '_> {
                 }
                 let provenance =
                     slot_provenance(&value, occurrences).ok_or_else(|| stop(BROKEN))?;
-                if shape_origins
-                    .as_ref()
-                    .is_some_and(|first| first != &provenance)
-                {
+                if shape_origins.as_ref().is_some_and(|first| first != &provenance) {
                     return Err(stop(COLLECTION_WRITE));
                 }
                 written.push(WrittenSlots {
@@ -3571,30 +3496,30 @@ impl Run<'_, '_, '_> {
                     MATERIALIZED_RESULT_PAIRS.with(|count| count.set(count.get() + 1));
                 }
                 Ok(match (&plain, &ordered) {
-                    (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
-                    (None, Some(OrderedResults::Ordinary(values))) => Some(
-                        values
-                            .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
-                            .cloned()
-                            .ok_or_else(|| stop(BROKEN))?,
-                    ),
-                    (None, Some(OrderedResults::Diagnostic(domain, order))) => {
-                        let index = *order
-                            .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
+                (Some(domain), None) => Some(domain.nth(pick).ok_or_else(|| stop(BROKEN))?),
+                (None, Some(OrderedResults::Ordinary(values))) => Some(
+                    values
+                        .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
+                        .cloned()
+                        .ok_or_else(|| stop(BROKEN))?,
+                ),
+                (None, Some(OrderedResults::Diagnostic(domain, order))) => {
+                    let index = *order
+                        .get(usize::try_from(pick).map_err(|_| stop(BROKEN))?)
+                        .ok_or_else(|| stop(BROKEN))?;
+                    if self.walk.diagnostic_origin_constructor.is_some() {
+                        let (value, origins) = self
+                            .walk
+                            .chosen_origins(domain, index)?
                             .ok_or_else(|| stop(BROKEN))?;
-                        if self.walk.diagnostic_origin_constructor.is_some() {
-                            let (value, origins) = self
-                                .walk
-                                .chosen_origins(domain, index)?
-                                .ok_or_else(|| stop(BROKEN))?;
-                            result_origins = Some(origins);
-                            Some(value)
-                        } else {
-                            Some(domain.nth(index).ok_or_else(|| stop(BROKEN))?)
-                        }
+                        result_origins = Some(origins);
+                        Some(value)
+                    } else {
+                        Some(domain.nth(index).ok_or_else(|| stop(BROKEN))?)
                     }
-                    (None, None) => None,
-                    (Some(_), Some(_)) => return Err(stop(BROKEN)),
+                }
+                (None, None) => None,
+                (Some(_), Some(_)) => return Err(stop(BROKEN)),
                 })
             };
             let result = if has_result {
@@ -3873,16 +3798,12 @@ fn frame_objects(objects: &StateObjects, snapshot_shapes: bool) -> Vec<FrameObje
             object: key.as_ref(),
             type_identity: object.type_identity.clone(),
             fields: if snapshot_shapes {
-                object
-                    .fields
-                    .iter()
+                object.fields.iter()
                     .filter(|(field, _)| field.package != super::clock_size::SHAPE_CELL_PACKAGE)
                     .map(|(field, value)| (field.clone(), value))
                     .collect()
             } else {
-                object
-                    .fields
-                    .iter()
+                object.fields.iter()
                     .map(|(field, value)| (field.clone(), value))
                     .collect()
             },

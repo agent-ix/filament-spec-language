@@ -124,8 +124,8 @@ use fsl_eval::fairness::{
 };
 use fsl_eval::model_subject::{ModelInstance, ModelLetters, ProtocolSubject};
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelFinding, ModelSimState,
-    ModelSystem,
+    check_model_bounds, guard_stop, EmptyClaim, GuardSite, GuardStop, ModelEvaluatorBinding,
+    ModelFinding, ModelSimState, ModelSystem,
 };
 use fsl_eval::simulation::protocol::{
     protocol_constraints, visible as protocol_visible, AnchorName, ClaimReads, FairnessOrigin,
@@ -208,6 +208,7 @@ pub(super) fn check<'a>(
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
 ) -> Result<super::check::ModelCheckRun<'a>, ModelCheckRefusal> {
     let ModelCheckItem::Clause { clause, letters } = request.item else {
         return Err(fault("a-liveness-item-is-a-clause"));
@@ -239,8 +240,13 @@ pub(super) fn check<'a>(
     };
     let meter = request.subject.simulation.limits.meter;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
-    let system = ModelSystem::new(request.subject.simulation.clone())
-        .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = match evaluator_binding {
+        Some(binding) => {
+            ModelSystem::new_with_evaluator_binding(request.subject.simulation.clone(), binding)
+        }
+        None => ModelSystem::new(request.subject.simulation.clone()),
+    }
+    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
         let group = if request.reductions.is_empty() {

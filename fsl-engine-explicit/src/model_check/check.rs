@@ -99,6 +99,11 @@ use filament_semantic_value::catalog::CatalogCode;
 use filament_semantic_value::fairness::{FairnessConstraint, PropertyForm};
 use filament_semantic_value::model_transition::ModelTransition;
 use filament_semantic_value::provenance::OccurrenceKey;
+use fsl_engine_kernel::execution_plan::{
+    select_model_evaluators, ExecutionBackendChoice, ExecutionPlan, ExplorationMode,
+    ModelEvaluationRequirement, PlanExecutionContext, PlanSelectionFailure, PlanSelectionRefusal,
+    PlannedRunOutcome,
+};
 use fsl_engine_kernel::model_check::protocol_certificate::{check_item, clause_claim};
 use fsl_eval::automaton::{
     capture_lanes_supported, closure_shape, invariant_atom, is_safety_translated, translate,
@@ -106,13 +111,15 @@ use fsl_eval::automaton::{
     BoundedTranslation, CaptureBound, CaptureVector, CapturedLane, Gba, GbaBuilder, Guard, Letter,
     Monitor, OnEachStep, SafetyAutomaton, SafetyState, SafetyStates, StateId, SubjectKind,
 };
+use fsl_eval::execution::PrepareFailure;
 use fsl_eval::fairness::{EdgeLabel, Vertex};
 use fsl_eval::model_subject::{
     AtomStop, ModelInstance, ModelLetters, ModelSubject, ProtocolSubject,
 };
 use fsl_eval::simulation::model::{
-    check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, GuardSite, GuardStop, ModelFinding,
-    ModelSimState, ModelSystem, ProtocolDefinition, TerminalClass,
+    check_model_bounds, guard_stop, ClaimBindings, EmptyClaim, GuardSite, GuardStop,
+    ModelEvaluatorBinding, ModelFinding, ModelSimState, ModelSystem, ProtocolDefinition,
+    TerminalClass,
 };
 #[cfg(feature = "test-support")]
 use fsl_eval::simulation::protocol::CycleReads;
@@ -313,11 +320,22 @@ impl<'a> ModelCheckRequest<'a> {
 /// (FR-124-AC-12); every other item reads every selection.
 #[implements("FR-281-AC-22")]
 fn read_system<'a>(request: &ModelCheckRequest<'a>) -> Result<ModelSystem<'a>, AdmissionFailure> {
+    read_system_with_binding(request, None)
+}
+
+fn read_system_with_binding<'a>(
+    request: &ModelCheckRequest<'a>,
+    binding: Option<ModelEvaluatorBinding<'a>>,
+) -> Result<ModelSystem<'a>, AdmissionFailure> {
     let simulation = request.subject.simulation.clone();
-    let system = if matches!(request.item, ModelCheckItem::DeadlockFreedom) {
-        ModelSystem::new_over_read_identities(simulation)
-    } else {
-        ModelSystem::new(simulation)
+    let read_identities = matches!(request.item, ModelCheckItem::DeadlockFreedom);
+    let system = match (binding, read_identities) {
+        (Some(binding), true) => {
+            ModelSystem::new_over_read_identities_with_evaluator_binding(simulation, binding)
+        }
+        (Some(binding), false) => ModelSystem::new_with_evaluator_binding(simulation, binding),
+        (None, true) => ModelSystem::new_over_read_identities(simulation),
+        (None, false) => ModelSystem::new(simulation),
     }?;
     Ok(system
         .with_identity_limits(request.limits.identity)
@@ -847,8 +865,141 @@ pub fn check_model(
         #[cfg(feature = "engine-probe")]
         None,
         None,
+        None,
     )
     .map(|run| run.outcome)
+}
+
+/// Run one model item under one whole-run evaluator and explorer plan.
+///
+/// `requirements` must contain the complete reachable entry set for this
+/// request's model package. Selection metadata remains outside the ordinary
+/// model outcome.
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35")]
+pub fn check_model_with_execution<'a>(
+    request: ModelCheckRequest<'a>,
+    context: PlanExecutionContext<'a, ExecutionBackendChoice>,
+    requirements: &[ModelEvaluationRequirement<'a>],
+) -> Result<
+    PlannedRunOutcome<'a, ExecutionBackendChoice, Result<ModelCheckOutcome, ModelCheckRefusal>>,
+    PlanSelectionFailure<ExecutionBackendChoice, PlanSelectionRefusal, PrepareFailure>,
+> {
+    let retained = published_budget(&request.subject, context.cancel);
+    check_model_retaining_system_with_execution(
+        request,
+        context,
+        requirements,
+        false,
+        &retained,
+        None,
+    )
+    .map(|planned| {
+        let outcome = planned.outcome.map(|run| run.outcome);
+        planned.selected.with_outcome(outcome)
+    })
+}
+
+/// Run a model item and retain its prepared model system for analyzer-side
+/// settlement and diagnostic reads.
+#[implements("FR-126-AC-33", "FR-126-AC-34", "FR-126-AC-35", "FR-621-AC-37")]
+pub fn check_model_retaining_system_with_execution<'a>(
+    request: ModelCheckRequest<'a>,
+    context: PlanExecutionContext<'a, ExecutionBackendChoice>,
+    requirements: &[ModelEvaluationRequirement<'a>],
+    stutter_closure: bool,
+    retained: &Budget,
+    mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<
+    PlannedRunOutcome<'a, ExecutionBackendChoice, Result<ModelCheckRun<'a>, ModelCheckRefusal>>,
+    PlanSelectionFailure<ExecutionBackendChoice, PlanSelectionRefusal, PrepareFailure>,
+> {
+    let cancel = context.cancel;
+    let selected = select_model_evaluators(
+        context,
+        requirements,
+        |backend| backend,
+        |plan: ExecutionPlan<ExecutionBackendChoice>| match plan.exploration {
+            Some(ExplorationMode::Standard) => Ok(()),
+            Some(mode) => Err(PlanSelectionRefusal::UnsupportedExploration(mode)),
+            None => Err(PlanSelectionRefusal::MissingExplorationMode),
+        },
+    )?;
+    let (selection, mut bindings) = selected.into_record_and_bindings();
+    let mut bindings = bindings.into_iter();
+    let result = match (requirements.len(), bindings.next()) {
+        (1, Some(binding)) => check_model_with_probe(
+            request,
+            cancel,
+            stutter_closure,
+            retained,
+            #[cfg(feature = "engine-probe")]
+            None,
+            accounting.as_deref_mut(),
+            Some(binding),
+        ),
+        _ => Err(fault("one-complete-model-evaluation-requirement")),
+    };
+    Ok(selection.with_outcome(result))
+}
+
+/// Derive the evaluator roots read by a model-check request.
+#[implements("FR-126-AC-33", "FR-126-AC-34")]
+pub fn model_check_evaluation_requirement<'a>(
+    request: &ModelCheckRequest<'a>,
+) -> Result<ModelEvaluationRequirement<'a>, filament_semantic_value::catalog::InternalFault> {
+    let entries = model_item_evaluation_entries(request.item)?;
+    super::execution::model_evaluation_requirement_for_subject(&request.subject, entries)
+}
+
+/// Derive the evaluator entries selected by an authored or derived model item.
+fn model_item_evaluation_entries(
+    item: ModelCheckItem<'_>,
+) -> Result<Vec<fsl_eval::execution::EntrySelection>, filament_semantic_value::catalog::InternalFault>
+{
+    let entries = match item {
+        ModelCheckItem::Clause { clause, letters } => {
+            let atoms = clause
+                .formula()
+                .nodes()
+                .iter()
+                .enumerate()
+                .filter_map(|(index, node)| {
+                    matches!(node, FormulaNode::Holds | FormulaNode::Aggregate)
+                        .then(|| FormulaNodeId::from_arena_index(index))
+                })
+                .collect::<Vec<_>>();
+            letters.execution_entries(
+                &atoms,
+                matches!(clause.activation(), Activation::Each { guarded: true }),
+            )
+        }
+        ModelCheckItem::Invariant { clause } => {
+            let name = fsl_foundation::QualifiedName::unqualified(clause.name.to_owned()).map_err(
+                |_| {
+                    filament_semantic_value::catalog::InternalFault::new(
+                        "execution-plan",
+                        "invariant-clause-name-is-qualified",
+                    )
+                },
+            )?;
+            vec![fsl_eval::execution::EntrySelection::clause(name)]
+        }
+        ModelCheckItem::DeadlockFreedom
+        | ModelCheckItem::RaceFreedom
+        | ModelCheckItem::LoopInvariant { .. }
+        | ModelCheckItem::LoopTermination { .. } => Vec::new(),
+    };
+    Ok(entries)
+}
+
+/// Derive the exact evaluator roots used by a protocol check and its model
+/// transitions.
+#[implements("FR-215-AC-3", "FR-126-AC-33")]
+pub fn protocol_evaluation_requirement<'a>(
+    request: &ProtocolCheckRequest<'a>,
+) -> Result<ModelEvaluationRequirement<'a>, filament_semantic_value::catalog::InternalFault> {
+    let entries = model_item_evaluation_entries(request.item)?;
+    super::execution::model_evaluation_requirement_for_subject(&request.subject.model, entries)
 }
 
 /// Decide a model item while recording engine work in `probe`.
@@ -859,7 +1010,7 @@ pub fn check_model_with_probe_counters(
     probe: &super::ModelCheckProbe,
 ) -> Result<ModelCheckOutcome, ModelCheckRefusal> {
     let retained = published_budget(&request.subject, cancel);
-    check_model_with_probe(request, cancel, false, &retained, Some(probe), None)
+    check_model_with_probe(request, cancel, false, &retained, Some(probe), None, None)
         .map(|run| run.outcome)
 }
 
@@ -907,6 +1058,7 @@ pub fn check_model_retaining_system_with_accounting<'a>(
         #[cfg(feature = "engine-probe")]
         None,
         Some(accounting),
+        None,
     )
 }
 
@@ -939,6 +1091,7 @@ fn check_model_with_probe<'a>(
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     reject_zero_spill_ceiling(request.spill_memory_ceiling_bytes)?;
     if request.workers == 0 {
@@ -976,12 +1129,21 @@ fn check_model_with_probe<'a>(
                 #[cfg(feature = "engine-probe")]
                 probe,
                 accounting.as_deref_mut(),
+                evaluator_binding,
             );
         }
     }
+    let mut retained_system = None;
+    let mut pending_binding = evaluator_binding;
     if !request.reductions.is_empty() {
-        return first_refuted_instance(request.limits, |cap, limits, listed| {
-            check_reduced(
+        let mut run = first_refuted_instance(request.limits, |cap, limits, listed| {
+            let system = retained_system.take();
+            let binding = if system.is_some() {
+                None
+            } else {
+                pending_binding.take()
+            };
+            let mut run = check_reduced(
                 &request,
                 cancel,
                 cap,
@@ -989,11 +1151,23 @@ fn check_model_with_probe<'a>(
                 listed,
                 retained,
                 accounting.as_deref_mut(),
-            )
-        });
+                system,
+                binding,
+            )?;
+            retained_system = run.system.take();
+            Ok(run)
+        })?;
+        run.system = retained_system;
+        return Ok(run);
     }
-    first_refuted_instance(request.limits, |cap, limits, listed| {
-        check_safety(
+    let mut run = first_refuted_instance(request.limits, |cap, limits, listed| {
+        let system = retained_system.take();
+        let binding = if system.is_some() {
+            None
+        } else {
+            pending_binding.take()
+        };
+        let mut run = check_safety(
             &request,
             cancel,
             cap,
@@ -1003,8 +1177,14 @@ fn check_model_with_probe<'a>(
             #[cfg(feature = "engine-probe")]
             probe,
             accounting.as_deref_mut(),
-        )
-    })
+            system,
+            binding,
+        )?;
+        retained_system = run.system.take();
+        Ok(run)
+    })?;
+    run.system = retained_system;
+    Ok(run)
 }
 
 /// FR-125: the reported instance of a refuted item is the first refuted
@@ -1258,6 +1438,8 @@ fn check_safety<'a>(
     retained: &Budget,
     #[cfg(feature = "engine-probe")] probe: Option<&super::probe::ModelCheckProbe>,
     accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    system: Option<ModelSystem<'a>>,
+    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let max_automaton_states = request.limits.max_automaton_states;
     // The form is refused before admission reads any snapshot.
@@ -1274,8 +1456,11 @@ fn check_safety<'a>(
     let meter = request.subject.simulation.limits.meter;
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
-    let system =
-        read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = match system {
+        Some(system) => system,
+        None => read_system_with_binding(request, evaluator_binding),
+    }
+    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
         // A loop-proof item is decided over a protocol subject only; a stated
@@ -2764,6 +2949,8 @@ fn check_reduced<'a>(
     listed: &mut Vec<ModelInstance>,
     retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+    system: Option<ModelSystem<'a>>,
+    evaluator_binding: Option<ModelEvaluatorBinding<'a>>,
 ) -> Result<ModelCheckRun<'a>, ModelCheckRefusal> {
     let reductions = &request.reductions;
     let max_automaton_states = request.limits.max_automaton_states;
@@ -2783,8 +2970,11 @@ fn check_reduced<'a>(
     }
     let max_candidates = request.subject.simulation.limits.expansion.max_candidates;
     let no_initial = request.subject.simulation.initial.is_empty();
-    let system =
-        read_system(request).map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
+    let system = match system {
+        Some(system) => system,
+        None => read_system_with_binding(request, evaluator_binding),
+    }
+    .map_err(|failure| ModelCheckRefusal::Admission(Box::new(failure)))?;
     let outcome = (|| {
         check_model_bounds(&system, BOUND_POSITIONS).map_err(not_simulated)?;
         let group = match precheck(

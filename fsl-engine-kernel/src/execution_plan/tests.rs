@@ -12,20 +12,18 @@ fn plan(evaluator: Evaluator) -> ExecutionPlan<Evaluator> {
     ExecutionPlan::new(
         evaluator,
         Some(ExplorationMode::Standard),
-        fsl_eval::execution::VALUE_ACCOUNTING_V1,
     )
 }
 
 #[trace("FR-1054-AC-3")]
 #[test]
-fn current_policy_does_not_create_a_successor_pending_slot() {
+fn pending_stop_descriptor_uses_the_single_accounting() {
     let pending = PendingStopDescriptor::new(
-        fsl_eval::execution::VALUE_ACCOUNTING_V1,
         3,
         "source-location",
         2_u64,
     );
-    assert_eq!(pending, None);
+    assert_eq!(pending.unwrap().next_slot.get(), 3);
 }
 
 #[trace("FR-1055-AC-2")]
@@ -118,46 +116,54 @@ fn shared_model_selector_classifies_exploration_before_preparing_bindings() {
         ExecutionPlan::new(
             Evaluator::Jit,
             Some(ExplorationMode::PackedGpu),
-            fsl_eval::execution::VALUE_ACCOUNTING_V1,
         ),
         Some(plan(Evaluator::Interpreter)),
     );
     let backends = fsl_eval::execution::SuppliedBackends::default();
     let limits = fsl_eval::execution::PrepareLimits::default();
+    let call_limits = fsl_eval::execution::CallLimits {
+        session: filament_eval::SessionLimits::default(),
+    };
     let cancel = filament_exact::Cancel::new();
     let context = PlanExecutionContext {
         request,
         backends: &backends,
         prepare_limits: &limits,
+        call_limits: &call_limits,
         cancel: &cancel,
     };
 
     let selected = select_model_evaluators(
         context,
         &[],
+        NonZeroUsize::new(1).expect("nonzero worker count"),
         |evaluator| match evaluator {
             Evaluator::Interpreter => ExecutionBackendChoice::Interpreter,
             Evaluator::Jit => ExecutionBackendChoice::Jit,
         },
         |attempted| {
             if attempted.evaluator == Evaluator::Jit {
-                Err(PlanSelectionRefusal::UnsupportedExploration(
+                PlanPreflight::EligibleRefusal(PlanSelectionRefusal::UnsupportedExploration(
                     ExplorationMode::PackedGpu,
                 ))
             } else {
-                Ok(())
+                PlanPreflight::Ready(())
             }
+        },
+        |_, _, bindings| {
+            assert!(bindings.is_empty());
+            Ok::<_, &'static str>(())
         },
     )
     .expect("the requested alternate satisfies route capability");
 
-    assert_eq!(selected.selected.actual, plan(Evaluator::Interpreter));
-    assert!(selected.selected.prepared.is_empty());
-    assert_eq!(selected.selected.attempts.len(), 2);
+    assert_eq!(selected.actual, plan(Evaluator::Interpreter));
+    assert_eq!(selected.prepared.results.len(), 1);
+    assert_eq!(selected.attempts.len(), 2);
     assert!(matches!(
-        selected.selected.attempts[0].outcome,
-        PlanAttemptOutcome::EligibleRefusal(PlanSelectionRefusal::UnsupportedExploration(
-            ExplorationMode::PackedGpu
+        selected.attempts[0].outcome,
+        PlanAttemptOutcome::EligibleRefusal(WorkerPlanRefusal::Refused(
+            PlanSelectionRefusal::UnsupportedExploration(ExplorationMode::PackedGpu)
         ))
     ));
 }

@@ -48,13 +48,13 @@ statistical interpreter recheck difference.
 - Statistical EN-4 SHALL interpreter-recheck the caller-selected number of
   samples from every test evaluated on a non-interpreter backend before
   publishing its measurement. FR-189's existing StatisticalRequest SHALL
-  carry `audit_samples: Option<u64>` for this phase-2 setting. A
-  non-interpreter run SHALL require an explicit `Some(K)` with K positive;
-  omission and zero SHALL produce a typed statistical request refusal,
-  naming `statistical.audit_samples`, through the existing
-  invalid_runtime_input/invalid-value request-refusal route before sampling.
-  No numeric default applies. Interpreter-only runs MAY omit it and need no
-  duplicate evaluation; they SHALL refuse an explicitly supplied zero too.
+  carry `audit_samples: Option<u64>` for this phase-2 setting. Every run,
+  including an interpreter-only run, SHALL require an explicit `Some(K)` with
+  K positive; omission and zero SHALL produce a typed statistical request
+  refusal naming `statistical.audit_samples` through the existing
+  invalid_runtime_input/invalid-value request-refusal route before any sample
+  draw. No numeric default applies. An interpreter-only run performs no
+  duplicate evaluation after the positive request is admitted.
 - For each audited test, let N be the number of logically merged sample evaluations
   in its canonical trace-index prefix, including an undefined event's
   evaluation and excluding speculative samples discarded by FR-191. A
@@ -89,7 +89,7 @@ statistical interpreter recheck difference.
 | ID | Criteria | Verification |
 | --- | --- | --- |
 | FR-1055-AC-1 | A non-interpreter producing backend whose calls are instrumented receives no calls from core certificate checking or counterexample replay; an accepted closure certificate retains Certified, a proof kind with no checker retains Uncertified, and a rejected certificate retains the existing rejection result. | Test |
-| FR-1055-AC-2 | For a non-interpreter EN-4 test with N = 5 eligible evaluations, audit_samples Some(1) selects exactly one seeded index and Some(5) selects all five; equal seed, test index, N and K reproduce the same subset with one or four workers. None and Some(0) refuse before any draw; Some(6) refuses before draws when N is fixed in advance and otherwise after N becomes known, with no measured result. The refusal names statistical.audit_samples, requested count and available N where known. An interpreter-only run accepts omission and performs no duplicate evaluation. Audit selection and rechecks leave primary samples, counts, stopping index and choice coordinates unchanged. | Test |
+| FR-1055-AC-2 | For a non-interpreter EN-4 test with N = 5 eligible evaluations, audit_samples Some(1) selects exactly one seeded index and Some(5) selects all five; equal seed, test index, N and K reproduce the same subset with one or four workers. None and Some(0) refuse before any draw for both interpreter and non-interpreter runs; Some(6) refuses before draws when N is fixed in advance and otherwise after N becomes known, with no measured result. The refusal names statistical.audit_samples, requested count and available N where known. An interpreter-only run with a positive count performs no duplicate evaluation. Audit selection and rechecks leave primary samples, counts, stopping index and choice coordinates unchanged. | Test |
 | FR-1055-AC-3 | A backend differing only on a selected sample's value, typed cause, loss records or charge point causes Fault naming the seed and both indices, with no measured result. An agreeing backend preserves the ordinary statistical result. A cancelled recheck publishes no measured result. | Test |
 
 ## Dependencies

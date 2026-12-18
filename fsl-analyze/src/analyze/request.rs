@@ -564,9 +564,9 @@ pub struct NegotiatedItem {
 /// # Errors
 /// Returns the shared binding or missing-provision refusal before any item runs.
 #[implements("FR-255-AC-71")]
-pub fn analyze(
-    package: &fsl_package::CheckedPackage,
-    request: &super::AnalyzeRequest<'_>,
+pub fn analyze<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    request: &super::AnalyzeRequest<'a>,
     engines: &super::Engines,
     limits: &super::AnalyzeLimits,
     cancel: &filament_exact::Cancel,
@@ -574,8 +574,44 @@ pub fn analyze(
     fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
     fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
 > {
+    analyze_with_options(package, request, engines, limits, cancel, None)
+}
+
+/// Analyze negotiated items with an explicit caller-selected evaluator plan.
+/// The existing [`analyze`] entry remains interpreter-only by default.
+#[implements("FR-255-AC-71", "FR-296-AC-4")]
+pub fn analyze_with_execution<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    request: &super::AnalyzeRequest<'a>,
+    execution: super::ExecutionOptions<'a>,
+    engines: &super::Engines,
+    limits: &super::AnalyzeLimits,
+    cancel: &filament_exact::Cancel,
+) -> Result<
+    fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+> {
+    analyze_with_options(package, request, engines, limits, cancel, Some(execution))
+}
+
+#[allow(
+    clippy::too_many_arguments,
+    reason = "shares one admitted analyze path between the strict default and caller-selected execution entrypoints"
+)]
+fn analyze_with_options<'a>(
+    package: &'a fsl_package::CheckedPackage,
+    request: &super::AnalyzeRequest<'a>,
+    engines: &super::Engines,
+    limits: &super::AnalyzeLimits,
+    cancel: &filament_exact::Cancel,
+    execution: Option<super::ExecutionOptions<'a>>,
+) -> Result<
+    fsl_foundation::diagnostic::Staged<super::AnalyzeOutcome>,
+    fsl_foundation::diagnostic::StageFailure<super::AnalyzeRefusal>,
+> {
     let mut analysis = super::RunInput::source(package);
     analysis.invocation = request.invocation.clone();
+    analysis.execution = execution;
     limits
         .engines
         .admit_spill(
@@ -807,6 +843,7 @@ pub(crate) fn with_analyze_bound<'a, R>(
     // The run's own items borrow that one read for their root lookups
     // (FR-940 "A refused read of the compiled package").
     let invocation = analysis.invocation.clone();
+    let execution_provenance = analysis.execution.clone();
     let mut own_run: super::RunInput<'_> = analysis;
     own_run.model.source_read = shared.map(|shared| shared.read);
     let component_runs: BTreeMap<RequestIndex, super::RunInput<'_>> = components
@@ -814,13 +851,15 @@ pub(crate) fn with_analyze_bound<'a, R>(
         .map(|(index, package)| {
             let mut input = super::RunInput::source(package);
             input.invocation = invocation.clone();
+            input.execution = own_run.execution.clone();
             input.model = input
                 .model
                 .with_reference_budget(reference_budget.clone(), reference_identity);
             (*index, input)
         })
         .collect();
-    let items = requested
+    let execution_options = own_run.execution.clone();
+    let mut items = requested
         .iter()
         .map(|item| {
             let (analysis, shared) = match component_runs.get(&item.item.request_index) {
@@ -836,6 +875,9 @@ pub(crate) fn with_analyze_bound<'a, R>(
             work(evidence, engines, limits, shared, cancel)
         })
         .collect::<Vec<_>>();
+    for item in &mut items {
+        item.execution = execution_options.clone();
+    }
     let requirements = items
         .iter()
         .map(super::AnalyzeItem::requirement)
@@ -924,6 +966,10 @@ pub(crate) fn with_analyze_bound<'a, R>(
             item_diagnostics,
             protocol_conformance,
             closed_form,
+            execution_plans: execution_provenance
+                .as_ref()
+                .map(super::ExecutionOptions::provenance_snapshot)
+                .unwrap_or_default(),
             graphs: super::DocumentGraphs {
                 own,
                 dependencies: dependency_graphs,

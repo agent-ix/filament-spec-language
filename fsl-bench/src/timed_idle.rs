@@ -133,6 +133,8 @@ pub fn run_flat_dense_tail(world: &World) -> Result<StatisticalOutcome, TimedIdl
             max_witnesses: 0,
             symmetry: Vec::new(),
             timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            audit_samples: Some(1),
+            execution: None,
         },
         &Cancel::new(),
     )

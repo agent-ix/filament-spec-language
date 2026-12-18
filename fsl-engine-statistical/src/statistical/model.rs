@@ -46,8 +46,8 @@ use fsl_eval::simulation::model::{
 };
 use fsl_eval::simulation::{
     ExpansionStop, NotSimulated, Permutation, ProbabilisticSampler, SampleStop,
-    SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StepAt, SymmetryGroup,
-    TimedRecord, TotalAboveDrawRange, TransitionSystem,
+    SampledDisagreement, SampledPosition, SampledReplayRefusal, SampledStep, StateKey, StepAt,
+    SymmetryGroup, TimedRecord, TotalAboveDrawRange, TransitionSystem,
 };
 use fsl_eval::temporal::UndefinedCause;
 use fsl_package::CheckedPackage;
@@ -83,9 +83,9 @@ use fsl_eval::probabilistic::{FormulaState, MonitorVerdict};
 use fsl_route::reductions::SymmetryDeclaration;
 
 pub(super) mod idle_clock;
+mod window;
 #[cfg(test)]
 mod sample_run_tests;
-mod window;
 
 use window::{ReplayHalt, Replayed};
 
@@ -118,6 +118,16 @@ pub struct StatisticalRequest<'a> {
     pub symmetry: Vec<SymmetryDeclaration>,
     /// The timed sampler settings (FR-254); ignored for untimed subjects.
     pub timed_sampling: TimedSampling,
+    /// FR-1055: positive interpreter-audit sample count for every EN-4 run.
+    /// It is request metadata, not an EN-4 budget or claim identity input.
+    pub audit_samples: Option<u64>,
+    /// FR-1054: strict primary and optional caller-selected alternate.
+    /// `None` selects the strict interpreter plan.
+    pub execution: Option<
+        fsl_engine_kernel::execution_plan::ExecutionPlanRequest<
+            fsl_engine_kernel::execution_plan::ExecutionBackendChoice,
+        >,
+    >,
 }
 
 /// FR-875 "Profile boundary": read the instance set of an `on each` claim
@@ -325,7 +335,15 @@ fn check_statistical_inner(
         max_witnesses,
         symmetry,
         timed_sampling,
+        audit_samples,
+        execution,
     } = request;
+    if audit_samples.is_none_or(|count| count == 0) {
+        return Err(StatisticalRefusal::AuditSamples {
+            requested: audit_samples,
+            available: None,
+        });
+    }
     // The one gate for an `on each` claim, before any check that assumes a
     // claim a sample can decide.
     if claim.activation().is_each() {
@@ -376,7 +394,14 @@ fn check_statistical_inner(
     } else {
         Some(admit(&system, &symmetry).map_err(StatisticalRefusal::Symmetry)?)
     };
-    let (shared, mut tests) = open(&system, claim, reading, &sampler, timed_sampling, cancel)?;
+    let (shared, mut tests) = open(
+        &system,
+        claim,
+        reading,
+        &sampler,
+        timed_sampling,
+        cancel,
+    )?;
     if let Some(group) = group {
         tests = orbit_representatives(&system, &group, &shared.initial, tests)?;
     }
@@ -392,6 +417,15 @@ fn check_statistical_inner(
         max_witnesses,
         timed_sampling,
     };
+    let audit_samples = audit_samples.expect("the positive audit count was validated above");
+    if let Some(available) = super::fixed_sample_count(&statistical, method, tests.len())? {
+        if Integer::from(audit_samples) > available {
+            return Err(StatisticalRefusal::AuditSamples {
+                requested: Some(audit_samples),
+                available: available.to_u64(),
+            });
+        }
+    }
     let mut outcome = if workers <= 1 {
         let mut model = ModelSampler {
             shared: Rc::new(RefCell::new(shared)),
@@ -512,6 +546,19 @@ fn check_statistical_inner(
             check_sampled_with_meter(request, &mut model, cancel, clause_meter)
         })?
     };
+    if let StatisticalOutcome::Completed(verdict) = &outcome {
+        if let Some(test) = verdict
+            .provenance
+            .tests
+            .iter()
+            .find(|test| test.traces.count < audit_samples)
+        {
+            return Err(StatisticalRefusal::AuditSamples {
+                requested: Some(audit_samples),
+                available: Some(test.traces.count),
+            });
+        }
+    }
     if let StatisticalOutcome::Completed(verdict) = &mut outcome {
         // A witness's values are spelled here, where the subject's
         // declarations are held.
@@ -598,6 +645,7 @@ fn open<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
+        truths: BTreeMap::new(),
         cancel,
     };
     Ok((shared, tests))
@@ -656,6 +704,7 @@ fn open_worker<'s, 'a, 'c>(
         timed_sampling,
         initial,
         bindings,
+        truths: BTreeMap::new(),
         cancel,
     })
 }
@@ -1261,6 +1310,10 @@ struct Shared<'s, 'a, 'c> {
     timed_sampling: TimedSampling,
     initial: Vec<ModelSimState>,
     bindings: Vec<Binding>,
+    /// The readings of the claim's predicates by binding and state key. It
+    /// grows with the states a run visits; no FR-191 budget bounds it, a known
+    /// memory cost over a large reachable space.
+    truths: BTreeMap<(usize, Vec<u8>), Vec<PredicateReading>>,
     cancel: &'s Cancel,
 }
 
@@ -1495,7 +1548,9 @@ impl Shared<'_, '_, '_> {
             .collect();
         let system = self.system;
         let readings = system
-            .with_probability_admission(|| system.state_predicates(position.state(), &predicates))
+            .with_probability_admission(|| {
+                system.state_predicates(position.state(), &predicates)
+            })
             .map_err(SampleHalt::Expansion)?
             .map_err(SampleHalt::Expansion)?;
         let mut truths = Vec::with_capacity(readings.len());
@@ -2478,7 +2533,14 @@ pub fn witness_reader_with_timed_sampling<'s, 'a, 'c>(
     require_statistical(claim)?;
     let (statistical, reading) = reduce(claim)?;
     let bound = statistical.bound().clone();
-    let (shared, _) = open(system, claim, reading, sampler, timed_sampling, cancel)?;
+    let (shared, _) = open(
+        system,
+        claim,
+        reading,
+        sampler,
+        timed_sampling,
+        cancel,
+    )?;
     Ok(ModelWitnessReader {
         shared: Rc::new(RefCell::new(shared)),
         bound,

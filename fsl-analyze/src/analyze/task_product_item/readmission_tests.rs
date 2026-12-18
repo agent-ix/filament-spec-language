@@ -358,6 +358,7 @@ fn readmission_one_below_needed_keeps_the_index_native_limit_and_entered_stage()
             item_diagnostics: Default::default(),
             protocol_conformance: Default::default(),
             closed_form: Default::default(),
+            execution_plans: Default::default(),
             graphs: Default::default(),
             output_admission: std::cell::RefCell::new(OutputAdmission::new(
                 fsl_foundation::budget::OutputAdmissionLimits {

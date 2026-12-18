@@ -39,7 +39,8 @@ use filament_semantic_value::location::ExpressionLocation;
 use filament_semantic_value::model_transition::ModelTransition;
 use fsl_eval::automaton::{SafetyState, SafetyTranslation};
 use fsl_eval::simulation::model::{
-    guard_stop, GuardSite, GuardStop, ModelSimState, ModelSystem, TerminalClass, UndefinedContract,
+    guard_stop, ExecutionModelSystem, GuardSite, GuardStop, ModelSimState, ModelSystem,
+    TerminalClass, UndefinedContract,
 };
 use fsl_eval::simulation::{
     ConstraintValue, ExpansionStop, InitialStateRefusal, StateKey, SubjectSystem, SymmetryGroup,
@@ -240,8 +241,8 @@ pub(super) struct StateReplay {
 }
 
 /// Phase 1 of one run.
-pub(super) struct Exploration<'r, 'a, 'v> {
-    pub(super) system: &'r ModelSystem<'a>,
+pub(super) struct Exploration<'r, 'a, 'v, System = ModelSystem<'a>> {
+    pub(super) system: &'r System,
     pub(super) limits: &'r ModelCheckLimits,
     pub(super) horizon: Option<usize>,
     pub(super) cancel: &'r Cancel,
@@ -256,6 +257,10 @@ pub(super) struct Exploration<'r, 'a, 'v> {
     /// The run's `analysis.retained_bytes` allowance (FR-255).
     pub(super) retained: &'r Budget,
     pub(super) workers: usize,
+    /// The caller's admitted evaluator session limits for checked predicates.
+    pub(super) call_limits: &'r fsl_eval::execution::CallLimits,
+    /// Worker-local expansion cohort selected before route work begins.
+    pub(super) expansion_workers: &'r super::super::worker_expansion::ModelExpansionWorkers,
     /// Inexact identity for subject-state coalescing (FR-126-AC-33).
     pub(super) fingerprint: Option<FingerprintOptions>,
     /// Resident frontier/seen-set ceiling; absent means no spill files.
@@ -494,7 +499,10 @@ impl Walk {
     }
 }
 
-impl Exploration<'_, '_, '_> {
+impl<'r, 'a, 'v, System> Exploration<'r, 'a, 'v, System>
+where
+    System: ExecutionModelSystem<'a>,
+{
     /// Explore the subject.
     #[implements("FR-167-AC-8", "FR-126-AC-33", "FR-126-AC-34")]
     #[implements("FR-621-AC-37")]
@@ -714,7 +722,11 @@ impl Exploration<'_, '_, '_> {
                 Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
             }
         }
-        let expansion = match self.system.successors(&state) {
+        let expanded = self
+            .expansion_workers
+            .expand_enforced(vec![state.clone()], &self.system)
+            .map_err(|_| ModelCheckRefusal::Workers)?;
+        let expansion = match expanded.into_iter().next().ok_or(ModelCheckRefusal::Workers)? {
             Ok(expansion) => expansion,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };
@@ -783,24 +795,25 @@ impl Exploration<'_, '_, '_> {
             }
             return Ok(Ok(()));
         }
+        let metadata = self.system.model_system();
         let keyed = super::super::check::parallel_map(
             expansion.successors,
             self.workers,
             |(transition, state)| {
                 let result: Result<Result<_, ExpansionStop>, ModelCheckRefusal> = (|| {
-                    let order = self.system.shared_transition_key(transition)?;
+                    let order = metadata.shared_transition_key(transition)?;
                     let (state, permutation) = if self.symmetry.is_trivial() {
                         (
                             (*state).clone(),
                             fsl_eval::simulation::Permutation::identity(),
                         )
                     } else {
-                        match self.system.canonicalise(state, self.symmetry) {
+                        match metadata.canonicalise(state, self.symmetry) {
                             Ok(canonical) => canonical,
                             Err(stop) => return Ok(Err(stop)),
                         }
                     };
-                    let key = self.system.canonical_state_key(&state)?;
+                    let key = metadata.canonical_state_key(&state)?;
                     Ok(Ok((order, key, (*transition).clone(), state, permutation)))
                 })(
                 );
@@ -966,7 +979,12 @@ impl Exploration<'_, '_, '_> {
                 }
             }
         }
-        let readings = match self.system.state_graph_predicates(state, &predicates) {
+        let readings = match self.system.state_graph_predicates_for_execution(
+            state,
+            &predicates,
+            self.cancel,
+            self.call_limits,
+        ) {
             Ok(readings) => readings,
             Err(stop) => return expansion_stop(&stop, self.budgets).map(Err),
         };

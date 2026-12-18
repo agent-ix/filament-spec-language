@@ -1224,6 +1224,36 @@ fn half_claim() -> StatisticalClaim {
     )
 }
 
+/// FR-1055-AC-2: fixed methods expose a pre-draw upper bound for audit
+/// selection, while sequential and regenerative methods validate against the
+/// completed canonical trace range.
+#[trace("FR-1055-AC-2")]
+#[test]
+fn fixed_sample_count_is_reported_only_for_fixed_methods() {
+    let claim = half_claim();
+    let one_test = super::fixed_sample_count(&claim, StatisticalMethod::Okamoto, 1)
+        .expect("an exact fixed count")
+        .expect("Okamoto is fixed");
+    let two_tests = super::fixed_sample_count(&claim, StatisticalMethod::Okamoto, 2)
+        .expect("an exact fixed count")
+        .expect("Okamoto is fixed");
+    assert!(two_tests > one_test);
+
+    assert!(super::fixed_sample_count(&claim, StatisticalMethod::ClopperPearson, 1)
+        .expect("an exact fixed count")
+        .is_some());
+    assert!(super::fixed_sample_count(&claim, StatisticalMethod::Sprt, 1)
+        .expect("SPRT is sequential")
+        .is_none());
+    assert!(super::fixed_sample_count(
+        &claim,
+        StatisticalMethod::Regenerative { min_cycles: 1 },
+        1,
+    )
+    .expect("regenerative stopping depends on the sampled walks")
+    .is_none());
+}
+
 /// The undefined evaluation a sampler stub reports at `position`: a division
 /// by zero (FR-189-AC-8).
 fn undefined_evaluation(position: u64) -> UndefinedEvaluation {

@@ -124,13 +124,13 @@ pub(super) fn state_graph_item<'a>(
     let digital = super::document::timed(package)
         && method == Some(crate::model_check::manifest::METHOD_DIGITAL_CLOCKS);
     Some(
-        AnalyzeItem::new_with_output_admission(
+        AnalyzeItem::new_with_execution(
             index,
             Capability::TemporalSatisfaction,
             family,
             fsl_route::Mode::Bounded,
             backend,
-            move |cancel, _engine, _claim, _diagnostic, owner| {
+            move |cancel, _engine, _claim, _diagnostic, owner, execution| {
                 run(
                     &Run {
                         index,
@@ -147,6 +147,7 @@ pub(super) fn state_graph_item<'a>(
                     },
                     owner,
                     cancel,
+                    execution,
                 )
             },
         )
@@ -204,9 +205,10 @@ fn run(
     read: &Run<'_, '_>,
     owner: &mut OutputAdmission,
     cancel: &Cancel,
+    execution: Option<&super::ExecutionOptions<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     let mut accounting = ItemAccounting::new(read.index, AccountingSettlement::Result);
-    let report = run_with_accounting(read, owner, cancel, &mut accounting)?;
+    let report = run_with_accounting(read, owner, cancel, &mut accounting, execution)?;
     if let EngineReport::Refused(Refusal::Incomplete(cause)) = &report {
         accounting::update(&mut accounting, |record| {
             accounting::incomplete_stop(record, cause)
@@ -223,6 +225,7 @@ fn run_with_accounting(
     owner: &mut OutputAdmission,
     cancel: &Cancel,
     accounting: &mut Result<ItemAccounting, AccountingError>,
+    execution: Option<&super::ExecutionOptions<'_>>,
 ) -> Result<EngineReport, AnalyzeRefusal> {
     if read.digital {
         return Ok(run_digital(read, cancel, accounting, owner));
@@ -231,9 +234,6 @@ fn run_with_accounting(
         return Ok(run_timed(read, cancel, accounting, owner));
     }
     let Run { claim, form, .. } = *read;
-    let Ok(system) = ModelSystem::new(read.simulation()) else {
-        return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
-    };
     let mut model_limits = form.limits;
     if let Some(samples) = form.witness_samples {
         model_limits.witness_samples = samples;
@@ -260,6 +260,81 @@ fn run_with_accounting(
         seed: form.seed,
         retained: Some(&retained),
     };
+    let Some(max_depth) = request
+        .max_depth
+        .map(u64::try_from)
+        .transpose()
+        .ok()
+        .flatten()
+    else {
+        return Ok(EngineReport::Refused(Refusal::Declined(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            INVALID_VALUE,
+        )));
+    };
+    let Some(subject) = fsl_replay::checked_subject(
+        &request.subject.simulation,
+        request.subject.proof_bounds.clone(),
+    ) else {
+        return Ok(EngineReport::Refused(Refusal::Declined(
+            fsl_replay::ProofRefusalCause::InvalidInput,
+            fsl_replay::DeclineCode::Fsl(fsl_foundation::Code::InvalidRuntimeInput),
+            INVALID_VALUE,
+        )));
+    };
+    let clocks = request.temporal_clock_selections.clone();
+    let limits = request.limits;
+    let state_constraint = request.reductions.constraint.is_some();
+    let (run, system) = if let Some(execution) = execution {
+        let requirement = match crate::model_check::state_graph_evaluation_requirement(&request) {
+            Ok(requirement) => requirement,
+            Err(fault) => {
+                execution.record_requirement_fault(read.index, fault.catalog_code());
+                return Ok(EngineReport::Refused(Refusal::Failed(fault.catalog_code())));
+            }
+        };
+        let requirements = [requirement];
+        let planned = match crate::model_check::check_state_graph_with_execution(
+            request,
+            owner,
+            execution.context(cancel),
+            &requirements,
+            Some(accounting),
+        ) {
+            Ok(planned) => planned,
+            Err(failure) => {
+                let refusal = super::items::plan_selection_refusal(&failure);
+                execution.record_failure(read.index, failure);
+                return Ok(EngineReport::Refused(refusal));
+            }
+        };
+        execution.record(
+            read.index,
+            planned.selected.request,
+            planned.selected.actual,
+            planned.selected.attempts,
+        );
+        let retained = match planned.outcome {
+            Ok(retained) => retained,
+            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+        };
+        (retained.run, retained.system)
+    } else {
+        let Ok(system) = ModelSystem::new(read.simulation()) else {
+            return Ok(EngineReport::Refused(Refusal::Failed(super::items::BROKEN)));
+        };
+        let run = match crate::model_check::check_state_graph_with_accounting(
+            request,
+            owner,
+            cancel,
+            Some(accounting),
+        ) {
+            Ok(run) => run,
+            Err(refusal) => return Ok(EngineReport::Refused(model_refusal(refusal))),
+        };
+        (run, system)
+    };
     accounting::update(accounting, |record| {
         if let Some(constraint) = resolved_constraint(read, &system) {
             record.set_constraint(constraint)?;
@@ -271,26 +346,6 @@ fn run_with_accounting(
         reason = "FR-169-AC-8 and FR-331-AC-87 require the original state-graph instance to return without allocation on denial; the shared graph refusal remains inline."
     )]
     let settled = match (|| {
-        let max_depth = request
-            .max_depth
-            .map(u64::try_from)
-            .transpose()
-            .map_err(|_| StateGraphPipelineRefusal::HorizonOutOfRange)?;
-        let subject = fsl_replay::checked_subject(
-            &request.subject.simulation,
-            request.subject.proof_bounds.clone(),
-        )
-        .ok_or(StateGraphPipelineRefusal::AcquisitionShape)?;
-        let clocks = request.temporal_clock_selections.clone();
-        let limits = request.limits;
-        let state_constraint = request.reductions.constraint.is_some();
-        let run = crate::model_check::check_state_graph_with_accounting(
-            request,
-            owner,
-            cancel,
-            Some(accounting),
-        )
-        .map_err(StateGraphPipelineRefusal::Engine)?;
         let mut replay = Vec::new();
         for instances in &run.items {
             let mut acquired = Vec::new();

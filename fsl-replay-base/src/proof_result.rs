@@ -910,6 +910,8 @@ pub enum StatisticalRequestRefusal {
     /// The claim states no confidence parameters: only exact evidence
     /// decides it.
     MissingConfidence,
+    /// The requested interpreter audit sample count is invalid.
+    AuditSamples,
 }
 
 impl StatisticalRequestRefusal {
@@ -923,6 +925,7 @@ impl StatisticalRequestRefusal {
             Self::EveryScheduler => "every-scheduler",
             Self::ExactOnlyForm => "exact-only-form",
             Self::MissingConfidence => "missing-confidence",
+            Self::AuditSamples => "audit-samples",
         }
     }
 }

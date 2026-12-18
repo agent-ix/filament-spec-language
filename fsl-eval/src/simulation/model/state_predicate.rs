@@ -129,7 +129,7 @@ impl ModelSystem<'_> {
             Option<&ObjectReference>,
         )],
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_graph_predicates_impl(state, predicates, None)
+        self.state_graph_predicates_impl(state, predicates, None, None, None)
     }
 
     /// [`Self::state_graph_predicates`] with the caller's cancellation handle
@@ -148,7 +148,18 @@ impl ModelSystem<'_> {
         )],
         cancel: &filament_exact::Cancel,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
-        self.state_graph_predicates_impl(state, predicates, Some(cancel))
+        self.state_graph_predicates_impl(state, predicates, Some(cancel), None, None)
+    }
+
+    pub(super) fn state_graph_predicates_with_evaluator(
+        &self,
+        state: &ModelSimState,
+        predicates: &[(&CheckedStateGraphClaim, PredicateRole, Option<&ObjectReference>)],
+        cancel: &filament_exact::Cancel,
+        evaluator: &dyn super::BoundScalarEvaluator,
+        limits: &crate::execution::CallLimits,
+    ) -> Result<Vec<PredicateReading>, ExpansionStop> {
+        self.state_graph_predicates_impl(state, predicates, Some(cancel), Some(evaluator), Some(limits))
     }
 
     #[implements("FR-940-AC-11")]
@@ -161,6 +172,8 @@ impl ModelSystem<'_> {
             Option<&ObjectReference>,
         )],
         cancel: Option<&filament_exact::Cancel>,
+        evaluator: Option<&dyn super::BoundScalarEvaluator>,
+        call_limits: Option<&crate::execution::CallLimits>,
     ) -> Result<Vec<PredicateReading>, ExpansionStop> {
         let mut walk = walk_of(self, state, None)?;
         walk.observation
@@ -193,7 +206,7 @@ impl ModelSystem<'_> {
                 meter = meter.with_cancel(cancel.clone());
             }
             let evaluation = match (self.source_package(), claim.occurrence()) {
-                (Some(package), _) => {
+                (Some(_package), _) => {
                     let (from, target) = claim.form().node_predicates();
                     let predicate = match role {
                         PredicateRole::From => from,
@@ -202,25 +215,65 @@ impl ModelSystem<'_> {
                     let Some(body) = predicate.and_then(|predicate| predicate.written()) else {
                         return Err(stop(BROKEN));
                     };
-                    evaluate_state_predicate_with_reference_bindings(
-                        package,
-                        body,
-                        &walk.observation.environment,
-                        bound,
-                        Vec::new(),
-                        Some(&self.reference_bindings),
-                        &mut meter,
-                    )
+                    let Some(evaluator) = evaluator else {
+                        return Err(stop(BROKEN));
+                    };
+                    evaluator
+                        .evaluate_state_predicate(
+                            body,
+                            &walk.observation.environment,
+                            bound,
+                            Some(&self.reference_bindings),
+                            call_limits.ok_or_else(|| stop(BROKEN))?,
+                            &mut meter,
+                        )
+                        .map_err(|_| stop(BROKEN))
                 }
-                (None, Some(occurrence)) => self.evaluator().evaluate_state_graph_predicate(
-                    occurrence,
-                    *role,
-                    self.input().types,
-                    &walk.observation.environment,
-                    bound,
-                    Vec::new(),
-                    &mut meter,
-                ),
+                (None, Some(occurrence)) => {
+                    if let Some(evaluator) = evaluator {
+                        if evaluator.backend() == filament_eval::ExecutionBackendChoice::Interpreter {
+                            self.evaluator().evaluate_state_graph_predicate(
+                                occurrence,
+                                *role,
+                                self.input().types,
+                                &walk.observation.environment,
+                                bound,
+                                Vec::new(),
+                                &mut meter,
+                            ).map_err(|_| stop(BROKEN))
+                        } else {
+                            let (from, target) = claim.form().node_predicates();
+                            let predicate = match role {
+                                PredicateRole::From => from,
+                                PredicateRole::Target => Some(target),
+                            }
+                            .and_then(|predicate| predicate.package())
+                            .ok_or_else(|| stop(BROKEN))?;
+                            let arguments = bound
+                                .as_ref()
+                                .map(|reference| vec![filament_exact::Value::Reference(reference.clone())])
+                                .unwrap_or_default();
+                            evaluator.evaluate_expression_root(
+                                predicate.node(),
+                                &arguments,
+                                &walk.observation.environment,
+                                call_limits.ok_or_else(|| stop(BROKEN))?,
+                                &mut meter,
+                                cancel.ok_or_else(|| stop(BROKEN))?,
+                            ).map_err(|_| stop(BROKEN))
+                        }
+                    } else {
+                        self.evaluator().evaluate_state_graph_predicate(
+                            occurrence,
+                            *role,
+                            self.input().types,
+                            &walk.observation.environment,
+                            bound,
+                            Vec::new(),
+                            &mut meter,
+                        ).map_err(|_| stop(BROKEN))
+                    }
+                }
                 (None, None) => return Err(stop(BROKEN)),
             }
             .map_err(|_| stop(BROKEN))?;
