@@ -118,6 +118,41 @@ fn accounting_policy_refuses_invalid_package_bindings() {
     }
 }
 
+#[trace("FR-096-AC-31")]
+#[test]
+fn accounting_policy_refuses_a_lock_selection_even_when_the_root_agrees() {
+    let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
+    let emission = crate::emit(&package, &crate::EmitRequest::new(ceiling())).unwrap();
+    let mut wire = raw_wire(&emission);
+    assert_eq!(wire["accounting_policy"], ACCOUNTING_POLICY);
+    assert_eq!(wire["lock"]["profile_selections"], json!([]));
+    wire["lock"]["profile_selections"] = json!([{
+        "role": "execution_accounting",
+        "definition": {"authority": "agent-ix", "identity": ACCOUNTING_POLICY},
+    }]);
+    let bytes = wire_bytes(&wire).unwrap();
+    let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
+        &bytes,
+        library(),
+        emission.artifact_identity().clone(),
+        V2ReadLimits::fixture(),
+        emission.evidence(),
+    ) else {
+        panic!("the retired lock role must refuse even with a valid root identity");
+    };
+    let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
+        panic!("retain the strict reader's refusal: {refusal:?}");
+    };
+    assert_eq!(
+        ir.code,
+        filament_contract_model::CheckedPackageRefusalCode::MalformedWire
+    );
+    let Some(fsl_foundation::diagnostic::Locus::Artifact { pointer, .. }) = refusal.locus() else {
+        panic!("the invalid lock role has an artifact locus: {refusal:?}");
+    };
+    assert_eq!(pointer.as_str(), "/lock/profile_selections/0/role");
+}
+
 #[trace("FR-096-AC-30")]
 #[test]
 fn accounting_policy_refuses_invalid_dependencies_before_admission() {

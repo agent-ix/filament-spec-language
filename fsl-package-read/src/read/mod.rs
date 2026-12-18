@@ -671,7 +671,7 @@ fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
 /// `evidence` supplies selected domain package documents, admitted
 /// dependency packages and supported features. The caller supplies the
 /// package's expected library name from its manifest or import declaration.
-#[implements("FR-096-AC-28", "FR-096-AC-29")]
+#[implements("FR-096-AC-28", "FR-096-AC-29", "FR-096-AC-31")]
 pub fn read_checked_package_at(
     bytes: &[u8],
     identity: LibraryName,

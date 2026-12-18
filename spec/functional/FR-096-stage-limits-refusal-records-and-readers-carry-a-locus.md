@@ -414,6 +414,8 @@ The S4 emitter and every package rekeyer write the current format and bind
 the package to the single accounting definition
 `filament.value.accounting/v2` in its required root member. That member
 identifies the accounting definition used by the artifact.
+The lock selection vocabulary has no accounting role. A package carrying
+an `execution_accounting` lock selection refuses at that role member.
 An absent or invalid binding refuses at the offending member. Closure
 admission publishes no new package when any selected dependency refuses.
 
@@ -471,6 +473,7 @@ to raise a limit. The reader's `body_incomplete` record remains unchanged.
 | FR-096-AC-28 | Contract IR and I2 admit the same artifact with the same lock and graph. | Test |
 | FR-096-AC-29 | The I2 reader refuses an absent, malformed or different root accounting identity at `/accounting_policy`. | Test |
 | FR-096-AC-30 | A closure with a foreign-version or invalidly bound dependency refuses before any new package is published. | Test |
+| FR-096-AC-31 | Given a current emitted package with the fixed root accounting identity, adding an `execution_accounting` row to its lock's `profile_selections` causes an I2 refusal retaining Contract IR's `MalformedWire` code at `/lock/profile_selections/{i}/role`. | Test |
 
 The fourth
 no-region case (a span the map splits) is backed directly against the
