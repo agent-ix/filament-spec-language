@@ -1040,7 +1040,7 @@ impl<'a> PackageRelationSubject<'a> {
                     self.limits,
                     &self.relation,
                     &self.form,
-                    AccountingPolicy::V2,
+                    AccountingPolicy::V1,
                     super::ItemControl {
                         cancel,
                         output_owner: output_admission,

@@ -1845,7 +1845,8 @@ impl ModelSystem<'_> {
         self
     }
 
-    pub(crate) const fn accounting_policy(&self) -> AccountingPolicy {
+    #[doc(hidden)]
+    pub const fn accounting_policy(&self) -> AccountingPolicy {
         self.search_policy
     }
 
