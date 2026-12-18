@@ -12,8 +12,8 @@ use fsl_eval::automaton::PropertyAutomaton;
 use fsl_eval::fairness::{Constraint, EdgeLabel, Identity};
 use fsl_eval::hyper::{
     BodySense, CheckedStepMatch, ComponentStep, CopySwapInputs, HyperFinding, HyperInputs,
-    HyperKey, HyperProduct, HyperState, HyperTransition, ParameterBinding, ProjectedInputs,
-    ProjectedProduct, Property, WitnessInputs, WitnessProduct,
+    HyperKey, HyperProduct, HyperState, HyperTransition, OutputHyperWorkAdmission,
+    ParameterBinding, ProjectedInputs, ProjectedProduct, Property, WitnessInputs, WitnessProduct,
 };
 use fsl_eval::model_subject::ModelSubject;
 use fsl_eval::simulation::model::{CheckedHyperLetters, ModelEvaluator, ModelSystem};
@@ -179,6 +179,54 @@ pub fn check_model_relation_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    check_model_relation_closure_with_admission(
+        request,
+        certificate,
+        limits,
+        cancel,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+    )
+}
+
+/// Check HP-1 evidence with the same settlement owner used by producer and
+/// replay tuple traversal.
+pub fn check_model_relation_closure_with_owner(
+    request: &ModelRelationClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let admission = OutputHyperWorkAdmission::new(output_owner);
+    check_model_relation_closure_with_admission(
+        request,
+        certificate,
+        limits,
+        cancel,
+        &admission,
+    )
+}
+
+/// Check HP-1 with the request's distinct retained-working-state R ledger.
+pub fn check_model_relation_closure_with_owner_and_retained(
+    request: &ModelRelationClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let admission = OutputHyperWorkAdmission::with_retained(output_owner, retained);
+    check_model_relation_closure_with_admission(request, certificate, limits, cancel, &admission)
+}
+
+fn check_model_relation_closure_with_admission(
+    request: &ModelRelationClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let descriptor = admission::relation_descriptor(&request.subject)
         .map_err(|_| ProductClosureRefusal::Input("checked-relation"))?;
     let subjects = request.model_subjects();
@@ -194,7 +242,7 @@ pub fn check_model_relation_closure(
         subjects: &subjects,
         meter: request.meter,
     };
-    match relation::check(&originals, &descriptor, certificate, limits, cancel) {
+    match relation::check(&originals, &descriptor, certificate, limits, cancel, admission) {
         Err(ProductClosureRefusal::Stopped(cause)) => {
             Ok(ProductClosureCheck::Stopped { cause, tuple: None })
         }
@@ -217,6 +265,9 @@ impl HyperOriginals<'_, '_> {
 
 /// Independently reconstruct a package hyper proof through the shared checker.
 ///
+/// This direct API has no settlement owner and runs with unbounded tuple
+/// admission. Production settlement uses [`check_package_hyper_closure_with_owner`].
+///
 /// # Errors
 /// Preserves original-input and product reconstruction refusals.
 #[implements("FR-163-AC-1")]
@@ -226,7 +277,45 @@ pub fn check_package_hyper_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    request.with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel))
+    request.with_hyper(|originals| {
+        checked_hyper(
+            originals,
+            certificate,
+            limits,
+            cancel,
+            &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+        )
+    })
+}
+
+/// Independently check a package hyper proof using its settlement request's
+/// shared work and retained-byte owner.
+pub fn check_package_hyper_closure_with_owner(
+    request: &PackageHyperClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let admission = OutputHyperWorkAdmission::new(output_owner);
+    request.with_hyper(|originals| {
+        checked_hyper(originals, certificate, limits, cancel, &admission)
+    })
+}
+
+/// Independently check a package hyper proof using its request's R ledger.
+pub fn check_package_hyper_closure_with_owner_and_retained(
+    request: &PackageHyperClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let admission = OutputHyperWorkAdmission::with_retained(output_owner, retained);
+    request.with_hyper(|originals| {
+        checked_hyper(originals, certificate, limits, cancel, &admission)
+    })
 }
 
 #[implements("FR-163-AC-1")]
@@ -494,6 +583,9 @@ fn complete_hyper_scope(
 
 /// Independently reconstruct initial members, successors and fairness witnesses.
 ///
+/// This direct API has no settlement owner and runs with unbounded tuple
+/// admission. Production settlement uses [`check_product_closure_with_owner`].
+///
 /// # Errors
 ///
 /// Returns a refusal when the original program or its model inputs do not admit.
@@ -504,10 +596,54 @@ pub fn check_product_closure(
     limits: &ModelCheckLimits,
     cancel: &Cancel,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    check_product_closure_with_admission(
+        request,
+        certificate,
+        limits,
+        cancel,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+    )
+}
+
+/// Independently check a hyper proof using the owning settlement request's
+/// shared work and retained-byte allowance.
+pub fn check_product_closure_with_owner(
+    request: &ProductClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let admission = OutputHyperWorkAdmission::new(output_owner);
+    check_product_closure_with_admission(request, certificate, limits, cancel, &admission)
+}
+
+/// Independently check hyper evidence with its request's R ledger.
+pub fn check_product_closure_with_owner_and_retained(
+    request: &ProductClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
+    let admission = OutputHyperWorkAdmission::with_retained(output_owner, retained);
+    check_product_closure_with_admission(request, certificate, limits, cancel, &admission)
+}
+
+fn check_product_closure_with_admission(
+    request: &ProductClosureRequest<'_>,
+    certificate: &ProductClosureCertificate,
+    limits: &ModelCheckLimits,
+    cancel: &Cancel,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
+) -> Result<ProductClosureCheck, ProductClosureRefusal> {
     let result = if certificate.form == HyperForm::StepRelation {
-        check_model_relation_closure(request, certificate, limits, cancel)
+        check_model_relation_closure_with_admission(request, certificate, limits, cancel, admission)
     } else {
-        request.with_hyper(|originals| checked_hyper(originals, certificate, limits, cancel))
+        request.with_hyper(|originals| {
+            checked_hyper(originals, certificate, limits, cancel, admission)
+        })
     };
     match result {
         Err(ProductClosureRefusal::Stopped(cause)) => {
@@ -526,8 +662,9 @@ fn checked_hyper(
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<ProductClosureCheck, ProductClosureRefusal> {
-    match check(request, certificate, limits, cancel) {
+    match check(request, certificate, limits, cancel, admission) {
         Ok(TemporalCertificateCheck::Accepted) => Ok(ProductClosureCheck::Accepted),
         Ok(TemporalCertificateCheck::Rejected(rejection)) => {
             Ok(ProductClosureCheck::Rejected(rejection))
@@ -556,6 +693,7 @@ fn check(
     certificate: &ProductClosureCertificate,
     limits: &ModelCheckLimits,
     cancel: &Cancel,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<TemporalCertificateCheck, ProductClosureRefusal> {
     let clause = request.hyper_clause()?;
     let ProductClosure::Product(closure) = &certificate.closure else {
@@ -680,6 +818,7 @@ fn check(
         }),
         limits: *limits,
         meter: request.meter,
+        work_admission: admission,
         cancel,
     })?;
     if product.start().is_err() {
@@ -836,6 +975,7 @@ struct ProductBuild<'r, 's> {
     copy_swap: Option<CopySwapInputs<'r>>,
     limits: ModelCheckLimits,
     meter: ScalarLimits,
+    work_admission: &'r dyn fsl_eval::hyper::HyperWorkAdmission,
     cancel: &'r Cancel,
 }
 
@@ -851,6 +991,7 @@ impl<'r, 's> Product<'r, 's> {
             copy_swap,
             limits,
             meter,
+            work_admission,
             cancel,
         } = inputs;
         let result = match clause.form() {
@@ -869,7 +1010,7 @@ impl<'r, 's> Product<'r, 's> {
                     matcher: has_universal_match(evaluator_clause).then_some(matcher),
                     max_automaton_states: limits.max_automaton_states,
                     meter,
-                    work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+                    work_admission,
                     cancel,
                     copy_swap,
                     key_generators: Vec::new(),
@@ -895,7 +1036,7 @@ impl<'r, 's> Product<'r, 's> {
                 max_automaton_states: limits.max_automaton_states,
                 max_witness_set: limits.max_witness_set,
                 meter,
-                work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+                work_admission,
                 cancel,
             })
             .map(Self::Witness),
@@ -909,7 +1050,7 @@ impl<'r, 's> Product<'r, 's> {
                 matcher: has_universal_match(evaluator_clause).then_some(matcher),
                 max_automaton_states: limits.max_automaton_states,
                 meter,
-                work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+                work_admission,
                 cancel,
             })
             .map(Self::Projected),
@@ -1012,7 +1153,15 @@ fn product_stop(
                 ModelCheckLimit::EvaluationMeter { counter },
                 crate::meter_bound(&request.meter, counter),
             ),
-            HyperProductHalt::Work(limit) => stopped(ModelCheckLimit::I2WorkUnits, limit),
+            HyperProductHalt::Work(limit) => stopped(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                limit,
+            ),
+            HyperProductHalt::Retained(limit) => {
+                stopped(ModelCheckLimit::AnalysisRetainedBytes, limit)
+            }
             HyperProductHalt::Cancelled(source) => {
                 ProductClosureRefusal::Stopped(IncompleteCause::Cancelled { source })
             }

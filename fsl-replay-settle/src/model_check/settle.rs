@@ -2078,6 +2078,28 @@ mod replay_observation_rows {
     use ix_trace_rs::trace;
 
     #[test]
+    #[trace("FR-101-AC-12")]
+    fn runtime_invariant_stopped_rows_publish_failed_execution() {
+        let cause = IncompleteCause::RuntimeInvariant(
+            filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ),
+        );
+        let row = row_stopped_run(cause, None);
+        assert!(matches!(row.value, TerminalValue::Incomplete(IncompleteCause::RuntimeInvariant(_))));
+        assert_eq!(row.execution, Execution::Failed);
+
+        let shared = std::sync::Arc::new(IncompleteCause::RuntimeInvariant(
+            filament_semantic_value::catalog::CatalogCode::new(
+                "runtime_invariant",
+                "established-invariant-broken",
+            ),
+        ));
+        assert_eq!(row_stopped_shared_run(&shared, None).execution, Execution::Failed);
+    }
+
+    #[test]
     #[trace("TC-522", "FR-127-AC-1")]
     fn checker_replay_stop_keeps_its_limit_without_a_refutation() {
         for limit in [ModelCheckLimit::MaxStates, ModelCheckLimit::MaxWitnessSet] {
@@ -2170,11 +2192,16 @@ pub(super) fn row_inconclusive(cause: InconclusiveCause) -> Row {
 /// reached.
 #[implements("FR-127-AC-1")]
 pub(super) fn row_incomplete(cause: IncompleteCause, limit_reached: Option<ReachedLimit>) -> Row {
+    let execution = if matches!(&cause, IncompleteCause::RuntimeInvariant(_)) {
+        Execution::Failed
+    } else {
+        Execution::ResourceIncomplete
+    };
     Row {
         value: TerminalValue::Incomplete(cause),
         label: ResultLabel::Failed,
         basis: SettlementBasis::Unavailable,
-        execution: Execution::ResourceIncomplete,
+        execution,
         truth: Truth::Unavailable,
         limit_reached,
         canonical_refusal: None,
@@ -2283,6 +2310,11 @@ pub(super) fn row_stopped_shared_run(
     cause: &std::sync::Arc<IncompleteCause>,
     limit: Option<ReachedLimit>,
 ) -> Row {
+    let execution = if matches!(cause.as_ref(), IncompleteCause::RuntimeInvariant(_)) {
+        Execution::Failed
+    } else {
+        Execution::ResourceIncomplete
+    };
     if matches!(cause.as_ref(), IncompleteCause::ResourceExhausted) && limit.is_some() {
         return row_stopped_run(IncompleteCause::ResourceExhausted, limit);
     }
@@ -2290,7 +2322,7 @@ pub(super) fn row_stopped_shared_run(
         value: TerminalValue::IncompleteShared(std::sync::Arc::clone(cause)),
         label: ResultLabel::Failed,
         basis: SettlementBasis::Unavailable,
-        execution: Execution::ResourceIncomplete,
+        execution,
         truth: Truth::Unavailable,
         limit_reached: limit,
         canonical_refusal: None,
@@ -2366,6 +2398,7 @@ pub(super) fn row_of_check(
                 | IncompleteCause::RouteUnavailableRegionMdp
                 | IncompleteCause::PrecisionBudget { .. }
                 | IncompleteCause::IdleTailUndecided(_) => None,
+                IncompleteCause::RuntimeInvariant(_) => None,
                 IncompleteCause::FamilySemanticIncomplete(_)
                 | IncompleteCause::SharedFamilySemanticIncomplete(_)
                 | IncompleteCause::RetainedFamilySemanticIncomplete(_) => None,

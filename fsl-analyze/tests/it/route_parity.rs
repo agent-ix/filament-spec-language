@@ -266,6 +266,7 @@ fn a_single_existential_in_two_models_uses_its_own_alias_on_both_routes() {
                     max_depth: None,
                     seed: Some(0),
                     meter: UNLIMITED,
+                    retained: None,
                 },
                 &mut output,
                 &Cancel::new(),

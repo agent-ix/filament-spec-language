@@ -800,7 +800,12 @@ impl Run<'_, '_> {
             .admit_work(1)
             .map_err(|failure| match failure {
                 fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. } => {
-                    Self::stopped(ModelCheckLimit::I2WorkUnits, limit)
+                    Self::stopped(
+                        ModelCheckLimit::EvaluationMeter {
+                            counter: filament_exact::LimitKind::WorkUnits,
+                        },
+                        limit,
+                    )
                 }
                 fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => End::Fault(
                     InternalFault::new("refinement-check", "work-admission-is-work"),

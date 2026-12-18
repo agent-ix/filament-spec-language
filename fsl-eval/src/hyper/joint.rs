@@ -33,6 +33,12 @@ const STOPPED: CatalogCode = CatalogCode::new("resource_exhausted", "insufficien
 pub trait HyperWorkAdmission {
     /// Admit one tuple before generating it.
     fn admit_tuple(&self) -> Result<(), u64>;
+
+    /// Admit candidate identity and evidence bytes before the candidate is
+    /// retained for canonical ordering. Direct callers may be unbounded.
+    fn admit_retained(&self, _bytes: u64) -> Result<(), u64> {
+        Ok(())
+    }
 }
 
 /// Unbounded work admission for direct product callers without a request owner.
@@ -47,12 +53,71 @@ impl HyperWorkAdmission for UnlimitedHyperWorkAdmission {
 pub static UNLIMITED_HYPER_WORK_ADMISSION: UnlimitedHyperWorkAdmission =
     UnlimitedHyperWorkAdmission;
 
-fn first_by_identity<T, K: Ord>(items: impl IntoIterator<Item = (T, K)>) -> Vec<T> {
-    let mut seen = BTreeSet::new();
-    items
-        .into_iter()
-        .filter_map(|(item, identity)| seen.insert(identity).then_some(item))
-        .collect()
+/// Adapter from the settlement request's W/S owner and optional R ledger.
+pub struct OutputHyperWorkAdmission<'a> {
+    output: RefCell<&'a mut fsl_foundation::budget::OutputAdmission>,
+    retained: Option<&'a fsl_foundation::budget::Budget>,
+}
+
+impl<'a> OutputHyperWorkAdmission<'a> {
+    /// Borrow the request's shared output owner for product exploration.
+    pub fn new(owner: &'a mut fsl_foundation::budget::OutputAdmission) -> Self {
+        Self {
+            output: RefCell::new(owner),
+            retained: None,
+        }
+    }
+
+    /// Borrow the request's W/S owner and retained-working-state R ledger.
+    pub fn with_retained(
+        owner: &'a mut fsl_foundation::budget::OutputAdmission,
+        retained: &'a fsl_foundation::budget::Budget,
+    ) -> Self {
+        Self {
+            output: RefCell::new(owner),
+            retained: Some(retained),
+        }
+    }
+
+    /// Borrow the W/S owner and use the R ledger when the request supplied one.
+    pub fn with_optional_retained(
+        owner: &'a mut fsl_foundation::budget::OutputAdmission,
+        retained: Option<&'a fsl_foundation::budget::Budget>,
+    ) -> Self {
+        Self {
+            output: RefCell::new(owner),
+            retained,
+        }
+    }
+}
+
+impl HyperWorkAdmission for OutputHyperWorkAdmission<'_> {
+    fn admit_tuple(&self) -> Result<(), u64> {
+        self.output
+            .borrow_mut()
+            .admit_work(1)
+            .map_err(|failure| match failure {
+                fsl_foundation::budget::OutputAdmissionFailure::Work { limit, .. } => limit,
+                fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. } => u64::MAX,
+            })
+    }
+
+    fn admit_retained(&self, bytes: u64) -> Result<(), u64> {
+        let Some(retained) = self.retained else {
+            return Ok(());
+        };
+        retained
+            .charge(
+                fsl_foundation::Setting::AnalysisRetainedBytes,
+                bytes,
+            )
+            .map_err(|stop| match stop {
+                fsl_foundation::budget::BudgetStop::Limit(limit) => limit.configured_bound(),
+                fsl_foundation::budget::BudgetStop::Cancelled(_)
+                | fsl_foundation::budget::BudgetStop::Accounting(_)
+                | fsl_foundation::budget::BudgetStop::NotHeld(_) => 0,
+            })
+    }
 }
 
 /// One joint position's letter, or the first atom that has no value there.
@@ -373,36 +438,131 @@ impl<'r, 's> Joint<'r, 's> {
         &self,
         options: &[Options],
     ) -> Result<Vec<(HyperTransition, Vec<ModelSimState>)>, ExpansionStop> {
-        let mut candidates: Vec<(
-            Vec<u8>,
-            HyperTransition,
-            Vec<ModelSimState>,
-            (Vec<u8>, Vec<Vec<u8>>),
-        )> = Vec::new();
-        let mut tuples = cartesian_iter(options);
-        while let Some(choice) = tuples.try_next(|| self.admit_joint_tuple())? {
-            let (steps, posts): (Vec<ComponentStep>, Vec<ModelSimState>) =
-                choice.into_iter().unzip();
-            let step = HyperTransition(steps);
-            let order = self.order(&step)?;
-            let mut identity = Vec::with_capacity(posts.len());
-            for (system, post) in self.systems.iter().zip(&posts) {
+        type Post = (Vec<u8>, ModelSimState);
+        type StepGroup = (Vec<u8>, ComponentStep, Vec<Post>);
+
+        // Group equal transition identities first. That lets the outer
+        // product stream transition tuples in canonical order, then stream
+        // each tuple's post-state identities in canonical order.
+        let mut groups: Vec<Vec<StepGroup>> = Vec::with_capacity(options.len());
+        for (system, component_options) in self.systems.iter().zip(options) {
+            let mut component_groups: BTreeMap<Vec<u8>, (ComponentStep, Vec<Post>)> =
+                BTreeMap::new();
+            for (transition, post) in component_options {
+                self.poll()?;
+                let order = self.order(&HyperTransition(vec![transition.clone()]))?;
                 let key = system
                     .canonical_state_key(post)
                     .map_err(|refusal| self.record(HyperProductHalt::Encoding(refusal)))?;
-                identity.push(key.as_bytes().to_vec());
+                let key_bytes = u64::try_from(key.as_bytes().len())
+                    .unwrap_or(u64::MAX)
+                    .saturating_add(
+                        u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX),
+                    );
+                self.output_owner
+                    .admit_retained(key_bytes)
+                    .map_err(|limit| self.record(HyperProductHalt::Retained(limit)))?;
+                if !component_groups.contains_key(&order) {
+                    self.output_owner
+                        .admit_retained(
+                            u64::try_from(order.len())
+                                .unwrap_or(u64::MAX)
+                                .saturating_add(u64::try_from(std::mem::size_of::<ComponentStep>()).unwrap_or(u64::MAX)),
+                        )
+                        .map_err(|limit| self.record(HyperProductHalt::Retained(limit)))?;
+                }
+                component_groups
+                    .entry(order.clone())
+                    .or_insert_with(|| (transition.clone(), Vec::new()))
+                    .1
+                    .push((key.as_bytes().to_vec(), post.clone()));
             }
-            candidates.push((order.clone(), step, posts, (order, identity)));
+            groups.push(
+                component_groups
+                    .into_iter()
+                    .map(|(order, (transition, mut posts))| {
+                        posts.sort_by(|left, right| left.0.cmp(&right.0));
+                        posts.dedup_by(|left, right| left.0 == right.0);
+                        (order, transition, posts)
+                    })
+                    .collect(),
+            );
         }
-        candidates.sort_by(|left, right| left.3.cmp(&right.3));
-        candidates = first_by_identity(candidates.into_iter().map(|candidate| {
-            let identity = candidate.3.clone();
-            (candidate, identity)
-        }));
-        Ok(candidates
-            .into_iter()
-            .map(|(_, step, posts, _)| (step, posts))
-            .collect())
+
+        let group_indices: Vec<Vec<usize>> = groups
+            .iter()
+            .map(|component| (0..component.len()).collect())
+            .collect();
+        let mut seen = BTreeSet::new();
+        let mut candidates = Vec::new();
+        let mut group_tuples = cartesian_iter(&group_indices);
+        while let Some(selected_groups) = group_tuples.try_next(|| self.poll())? {
+            let step = HyperTransition(
+                groups
+                    .iter()
+                    .zip(&selected_groups)
+                    .map(|(component, selected)| component[*selected].1.clone())
+                    .collect(),
+            );
+            let transition_order = self.order(&step)?;
+            let post_indices: Vec<Vec<usize>> = groups
+                .iter()
+                .zip(&selected_groups)
+                .map(|(component, selected)| {
+                    (0..component[*selected].2.len()).collect()
+                })
+                .collect();
+            let mut post_tuples = cartesian_iter(&post_indices);
+            while let Some(selected_posts) =
+                post_tuples.try_next(|| self.admit_joint_tuple())?
+            {
+                let candidate_bytes = groups
+                    .iter()
+                    .zip(&selected_groups)
+                    .zip(&selected_posts)
+                    .fold(
+                        u64::try_from(transition_order.len())
+                            .unwrap_or(u64::MAX)
+                            .saturating_mul(2),
+                        |total, ((component, group), post)| {
+                            total.saturating_add(
+                                u64::try_from(component[*group].2[*post].0.len())
+                                    .unwrap_or(u64::MAX),
+                            ).saturating_add(
+                                u64::try_from(component[*group].2[*post].0.len())
+                                    .unwrap_or(u64::MAX),
+                            )
+                        },
+                    )
+                    .saturating_add(
+                        u64::try_from(selected_posts.len())
+                            .unwrap_or(u64::MAX)
+                            .saturating_mul(u64::try_from(std::mem::size_of::<ModelSimState>()).unwrap_or(u64::MAX)),
+                    );
+                self.output_owner
+                    .admit_retained(candidate_bytes)
+                    .map_err(|limit| self.record(HyperProductHalt::Retained(limit)))?;
+                let identity: Vec<Vec<u8>> = groups
+                    .iter()
+                    .zip(&selected_groups)
+                    .zip(&selected_posts)
+                    .map(|((component, group), post)| component[*group].2[*post].0.clone())
+                    .collect();
+                let identity_key = (transition_order.clone(), identity.clone());
+                if seen.contains(&identity_key) {
+                    continue;
+                }
+                let posts = groups
+                    .iter()
+                    .zip(&selected_groups)
+                    .zip(&selected_posts)
+                    .map(|((component, group), post)| component[*group].2[*post].1.clone())
+                    .collect();
+                seen.insert(identity_key);
+                candidates.push((step.clone(), posts));
+            }
+        }
+        Ok(candidates)
     }
 
     pub(super) fn admit_joint_tuple(&self) -> Result<(), ExpansionStop> {
@@ -491,7 +651,55 @@ impl<T: Clone> CartesianIter<'_, T> {
         if self.done {
             return Ok(None);
         }
+        let last = self.indices.iter().enumerate().all(|(index, value)| {
+            *value + 1 == self.lists[index].len()
+        });
         before()?;
-        Ok(self.next())
+        let item = self.next();
+        if last {
+            self.done = true;
+        }
+        Ok(item)
+    }
+}
+
+#[cfg(test)]
+mod cartesian_admission_tests {
+    use super::cartesian_iter;
+
+    #[test]
+    fn exact_fit_does_not_charge_an_exhaustion_probe() {
+        let lists = [vec![1, 2]];
+        let mut tuples = cartesian_iter(&lists);
+        let mut grants = 0;
+        assert!(matches!(
+            tuples.try_next(|| {
+                grants += 1;
+                Ok(())
+            }),
+            Ok(Some(tuple)) if tuple == vec![1]
+        ));
+        assert!(matches!(
+            tuples.try_next(|| {
+                grants += 1;
+                Ok(())
+            }),
+            Ok(Some(tuple)) if tuple == vec![2]
+        ));
+        assert!(matches!(
+            tuples.try_next(|| -> Result<(), ()> { panic!("no tuple remains") }),
+            Ok(None)
+        ));
+        assert_eq!(grants, 2);
+    }
+
+    #[test]
+    fn empty_cartesian_product_does_not_request_work() {
+        let lists: [Vec<u8>; 1] = [Vec::new()];
+        let mut tuples = cartesian_iter(&lists);
+        assert!(matches!(
+            tuples.try_next(|| -> Result<(), ()> { panic!("no tuple exists") }),
+            Ok(None)
+        ));
     }
 }

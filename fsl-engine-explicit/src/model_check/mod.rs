@@ -114,7 +114,10 @@ pub use reduce::{
 pub use refine::check_refinement_with_accounting;
 pub use refine::{check_refinement, ProtocolBindingData, RefinementCheckRequest};
 #[doc(hidden)]
-pub use relation::check_model_relation_input_with_accounting;
+pub use relation::{
+    check_model_relation_input_with_accounting,
+    check_model_relation_input_with_accounting_and_retained,
+};
 pub use relation::{
     check_model_relation, check_model_relation_input, ModelRelationCheckRequest,
     ModelRelationInput, ModelRelationOutcome, ModelRelationRefusal, ModelRelationStats,

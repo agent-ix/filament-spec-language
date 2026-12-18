@@ -255,6 +255,7 @@ pub(super) fn hyper_item<'a>(
                                 max_states: u64::try_from(form.limits.limits.max_states)
                                     .unwrap_or(u64::MAX),
                                 cancel,
+                                retained: Some(&retained),
                             },
                         },
                         output_admission,
@@ -365,6 +366,7 @@ fn single(
         simulation: simulation.clone(),
         proof_bounds: form.proof_bounds.clone(),
     };
+    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
     search_parameters(accounting, &simulation, None);
     let search = limits.effective_model_check_search();
     let run = match check_single_existential_capturing(
@@ -379,6 +381,7 @@ fn single(
             max_depth: form.max_depth,
             seed: form.seed,
             meter: limits.subject.meter,
+            retained: Some(&retained),
         },
         output_owner,
         cancel,
@@ -427,7 +430,14 @@ fn single(
             None
         };
         let settled =
-            match fsl_replay::settle_existential(&request, instance, &method, output_owner, cancel)
+            match fsl_replay::settle_existential(
+                &request,
+                instance,
+                &method,
+                output_owner,
+                &retained,
+                cancel,
+            )
             {
                 Ok(settled) => settled,
                 Err(refusal) => {
@@ -729,6 +739,7 @@ fn run_relation(
         .collect();
     let mut accounting = ItemAccounting::new(index, AccountingSettlement::Result);
     search_parameters(&mut accounting, &simulation, None);
+    let retained = limits.engines.item_budget(limits.subject.meter, cancel);
     let report = (|| {
         // FR-125-AC-4, FR-126: a subject with no initial state is
         // `Undecided(NoInitialState)` before any state is explored, so no
@@ -740,7 +751,7 @@ fn run_relation(
             }
         } else {
             let search = limits.effective_model_check_search();
-            let outcome = match crate::model_check::check_model_relation_input_with_accounting(
+            let outcome = match crate::model_check::check_model_relation_input_with_accounting_and_retained(
                 crate::model_check::ModelRelationInput {
                     fingerprint: search.fingerprint,
                     spill_memory_ceiling_bytes: search.spill_memory_ceiling_bytes,
@@ -759,6 +770,7 @@ fn run_relation(
                 },
                 cancel,
                 output_admission,
+                &retained,
                 Some(&mut accounting),
             ) {
                 Ok(outcome) => outcome,
@@ -924,6 +936,7 @@ fn run_relation(
                     identity: form.limits.identity,
                     max_states: u64::try_from(form.limits.limits.max_states).unwrap_or(u64::MAX),
                     cancel,
+                    retained: Some(&retained),
                 },
             },
             output_admission,
@@ -1179,7 +1192,8 @@ impl ReplayEnvelope<'_, '_> {
             },
             stutter_closure: false,
         };
-        match fsl_replay::replay_model_graph_with_cancel_and_temporal_selections(
+        let retained = self.limits.engines.item_budget(self.limits.subject.meter, self.cancel);
+        match fsl_replay::replay_model_graph_with_cancel_and_temporal_selections_with_owner(
             wire,
             fsl_replay::GraphSourceReplayEvidence {
                 packages: self.binding.packages,
@@ -1193,6 +1207,8 @@ impl ReplayEnvelope<'_, '_> {
             self.form.limits.identity,
             self.limits.replay,
             self.cancel,
+            output_owner,
+            &retained,
         )
         .inspect_err(|error| capture_replay_stop(accounting, error))
         .map_err(Box::new)?

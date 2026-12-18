@@ -168,6 +168,7 @@ impl IntervalRoute<'_> {
             identity: limits.identity,
             max_states: u64::try_from(limits.limits.max_states).unwrap(),
             cancel,
+            retained: None,
         }
     }
 }

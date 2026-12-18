@@ -16,7 +16,9 @@ use fsl_eval::simulation::model::{
 use fsl_eval::simulation::{
     Expansion, ExpansionStop, Outcome, StateKey, SymmetryGroup, TransitionSystem,
 };
-use fsl_foundation::budget::{OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits};
+use fsl_foundation::budget::{
+    Budget, BudgetStop, OutputAdmission, OutputAdmissionFailure, OutputAdmissionLimits,
+};
 use fsl_package::CheckedPackage;
 use fsl_replay_base::model_check::counterexample::ModelStep;
 use fsl_replay_base::model_check::hyper_counterexample::{
@@ -37,6 +39,13 @@ use super::graph::{
 use crate::model_check::refusal::ModelCheckRefusal;
 
 type RelationGraph = RetainedGraph<ModelSimState, RelationTransition, ModelFinding, Vec<u8>>;
+
+fn retained_limit_value(stop: BudgetStop) -> u64 {
+    match stop {
+        BudgetStop::Limit(limit) => limit.configured_bound(),
+        BudgetStop::Cancelled(_) | BudgetStop::Accounting(_) | BudgetStop::NotHeld(_) => 0,
+    }
+}
 
 #[implements("FR-621-AC-37")]
 fn operation_name(
@@ -350,6 +359,28 @@ pub fn check_model_relation_input_with_accounting(
     request: ModelRelationInput<'_>,
     cancel: &Cancel,
     output_owner: &mut OutputAdmission,
+    accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
+) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
+    let retained = fsl_engine_kernel::engine_kernel::subject::published_item_budget(
+        request.meter,
+        cancel,
+    );
+    check_model_relation_input_with_accounting_and_retained(
+        request,
+        cancel,
+        output_owner,
+        &retained,
+        accounting,
+    )
+}
+
+/// Decide a relation using the same request R ledger as product retention.
+#[doc(hidden)]
+pub fn check_model_relation_input_with_accounting_and_retained(
+    request: ModelRelationInput<'_>,
+    cancel: &Cancel,
+    output_owner: &mut OutputAdmission,
+    retained: &Budget,
     mut accounting: Option<&mut Result<ItemAccounting, AccountingError>>,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     let executions = request.relation.executions();
@@ -546,12 +577,20 @@ pub fn check_model_relation_input_with_accounting(
         return Ok(if let Some(depth) = bounded_depth {
             ModelRelationOutcome::BoundReached { depth, stats }
         } else {
-            closed_outcome(&request, &graphs, stats)?
+            closed_outcome(&request, &graphs, stats, retained)?
         });
     }
 
     let mut positions = vec![0usize; edges.len()];
     loop {
+        if cancel.poll() {
+            return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
+                limit: None,
+                count: None,
+                stats,
+            });
+        }
         if stats.relation_tuples >= request.limits.max_relation_tuples {
             return Ok(ModelRelationOutcome::Stopped {
                 cause: None,
@@ -573,19 +612,13 @@ pub fn check_model_relation_input_with_accounting(
                 &graphs[execution_subjects[index]].edges()[choices[*position]]
             })
             .collect();
-        if cancel.poll() {
-            return Ok(ModelRelationOutcome::Stopped {
-                cause: None,
-                limit: None,
-                count: None,
-                stats,
-            });
-        }
         if let Err(OutputAdmissionFailure::Work { limit, .. }) = output_owner.admit_work(1) {
             return Ok(ModelRelationOutcome::Stopped {
                 cause: None,
                 limit: Some(ReachedLimit {
-                    limit: ModelCheckLimit::I2WorkUnits,
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits,
+                    },
                     value: limit,
                 }),
                 count: Some(stats.relation_tuples.saturating_add(1)),
@@ -694,6 +727,20 @@ pub fn check_model_relation_input_with_accounting(
         match evaluation {
             fsl_eval::value::ModelRelationEvaluation::Holds => {}
             fsl_eval::value::ModelRelationEvaluation::Refuted => {
+                if let Err(stop) = retained.charge(
+                    fsl_foundation::Setting::AnalysisRetainedBytes,
+                    graphs_retained_bytes(&graphs),
+                ) {
+                    return Ok(ModelRelationOutcome::Stopped {
+                        cause: None,
+                        limit: Some(ReachedLimit {
+                            limit: ModelCheckLimit::AnalysisRetainedBytes,
+                            value: retained_limit_value(stop),
+                        }),
+                        count: None,
+                        stats,
+                    });
+                }
                 let traces = relation_traces(
                     &graphs,
                     &systems,
@@ -715,6 +762,24 @@ pub fn check_model_relation_input_with_accounting(
                 });
             }
             fsl_eval::value::ModelRelationEvaluation::Undefined(cause) => {
+                if let Err(stop) = retained.charge(
+                    fsl_foundation::Setting::AnalysisRetainedBytes,
+                    graphs_retained_bytes(&graphs).saturating_add(
+                        u64::try_from(chosen.len())
+                            .unwrap_or(u64::MAX)
+                            .saturating_mul(64),
+                    ),
+                ) {
+                    return Ok(ModelRelationOutcome::Stopped {
+                        cause: None,
+                        limit: Some(ReachedLimit {
+                            limit: ModelCheckLimit::AnalysisRetainedBytes,
+                            value: retained_limit_value(stop),
+                        }),
+                        count: None,
+                        stats,
+                    });
+                }
                 let traces = relation_traces(
                     &graphs,
                     &systems,
@@ -771,7 +836,7 @@ pub fn check_model_relation_input_with_accounting(
     Ok(if let Some(depth) = bounded_depth {
         ModelRelationOutcome::BoundReached { depth, stats }
     } else {
-        closed_outcome(&request, &graphs, stats)?
+        closed_outcome(&request, &graphs, stats, retained)?
     })
 }
 
@@ -780,6 +845,7 @@ fn closed_outcome(
     request: &ModelRelationInput<'_>,
     graphs: &[RelationGraph],
     stats: ModelRelationStats,
+    retained: &Budget,
 ) -> Result<ModelRelationOutcome, ModelRelationRefusal> {
     if let Some(fingerprint) = request.fingerprint {
         let fingerprint_key_inputs = graphs
@@ -793,11 +859,54 @@ fn closed_outcome(
             stats,
         })
     } else {
+        if let Err(stop) = retained.charge(
+            fsl_foundation::Setting::AnalysisRetainedBytes,
+            graphs_retained_bytes(graphs),
+        )
+        {
+            return Ok(ModelRelationOutcome::Stopped {
+                cause: None,
+                limit: Some(ReachedLimit {
+                    limit: ModelCheckLimit::AnalysisRetainedBytes,
+                    value: retained_limit_value(stop),
+                }),
+                count: None,
+                stats,
+            });
+        }
         Ok(ModelRelationOutcome::Holds {
             certificate: certificate(request, graphs)?,
             stats,
         })
     }
+}
+
+fn graphs_retained_bytes(graphs: &[RelationGraph]) -> u64 {
+    graphs.iter().fold(0u64, |total, graph| {
+        let states = graph.states().iter().fold(0u64, |bytes, state| {
+            bytes
+                .saturating_add(u64::try_from(std::mem::size_of_val(state)).unwrap_or(u64::MAX))
+                .saturating_add(state.key.as_ref().map_or(0, |key| {
+                    u64::try_from(key.len()).unwrap_or(u64::MAX)
+                }))
+                .saturating_add(state.identity.as_ref().map_or(0, |identity| {
+                    u64::try_from(identity.len()).unwrap_or(u64::MAX)
+                }))
+        });
+        let edges = graph.edges().iter().fold(0u64, |bytes, edge| {
+            bytes
+                .saturating_add(u64::try_from(std::mem::size_of_val(edge)).unwrap_or(u64::MAX))
+                .saturating_add(
+                    graph
+                        .transition(edge)
+                        .map_or(0, |transition| {
+                            u64::try_from(transition.transition.operation().len())
+                                .unwrap_or(u64::MAX)
+                        }),
+                )
+        });
+        total.saturating_add(states).saturating_add(edges)
+    })
 }
 
 fn advance_tuple(positions: &mut [usize], choices: &[Vec<usize>]) -> bool {

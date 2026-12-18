@@ -4665,7 +4665,7 @@ fn refinement_budget_exhaustion_has_no_partial_proof() {
 }
 
 /// Shared work denial happens before the nested abstract protocol step.
-#[trace("FR-148-AC-15", "FR-621-AC-37")]
+#[trace("FR-148-AC-15")]
 #[test]
 fn refinement_shared_work_exhaustion_precedes_nested_step() {
     let world = World::with(
@@ -4713,7 +4713,7 @@ fn refinement_shared_work_exhaustion_precedes_nested_step() {
         SafetyOutcome::Stopped {
             cause: fsl_replay::IncompleteCause::ResourceExhausted,
             limit: Some(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::I2WorkUnits,
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter: filament_exact::LimitKind::WorkUnits },
                 value: 0
             }),
             stats: fsl_replay::RunStats {
@@ -4726,7 +4726,7 @@ fn refinement_shared_work_exhaustion_precedes_nested_step() {
 
 /// One admitted edge consumes exactly one owner work unit; the following edge
 /// stops before its nested protocol step and retains the admitted edge count.
-#[trace("FSpec-FR-148-AC-15", "FSpec-FR-621-AC-37")]
+#[trace("FR-148-AC-15")]
 #[test]
 fn refinement_shared_work_exact_fit_stops_before_the_next_nested_step() {
     use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
@@ -4775,7 +4775,7 @@ fn refinement_shared_work_exact_fit_stops_before_the_next_nested_step() {
         SafetyOutcome::Stopped {
             cause: fsl_replay::IncompleteCause::ResourceExhausted,
             limit: Some(fsl_replay::ReachedLimit {
-                limit: fsl_replay::ModelCheckLimit::I2WorkUnits,
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter { counter: filament_exact::LimitKind::WorkUnits },
                 value: 1
             }),
             stats: fsl_replay::RunStats {
@@ -4784,4 +4784,128 @@ fn refinement_shared_work_exact_fit_stops_before_the_next_nested_step() {
             }
         }
     ));
+}
+
+#[trace("FR-148-AC-15")]
+#[test]
+fn refinement_shared_work_exact_fit_admits_the_second_edge() {
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = World::with(
+        Variant {
+            peek: false,
+            ..Variant::CAS
+        },
+        &cas_twice(false, false),
+    );
+    let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+        fsl_foundation::budget::OutputAdmissionLimits {
+            work_units: 2,
+            output_bytes: u64::MAX,
+        },
+    );
+    let mut accounting = ItemAccounting::new(
+        fsl_foundation::RequestIndex::new(0),
+        AccountingSettlement::Result,
+    );
+    let outcome = fsl_engine_explicit::model_check::check_refinement_with_accounting(
+        RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: &world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: Some(protocol_binding(&world)),
+            max_depth: Some(0),
+            limits: ModelCheckLimits::default(),
+            retained: None,
+        },
+        &Cancel::new(),
+        &mut output_owner,
+        &mut accounting,
+    )
+    .expect("the abstract protocol subject is admitted");
+    assert_eq!(output_owner.work_units(), 2);
+    assert!(!matches!(
+        outcome.safety,
+        SafetyOutcome::Stopped {
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                ..
+            }),
+            ..
+        }
+    ));
+}
+
+/// The refinement producer uses its owning R ledger through graph retention:
+/// exact fit completes, while one byte less stops without a partial proof.
+#[trace("FR-148-AC-15", "FR-255-AC-43")]
+#[test]
+fn refinement_producer_retained_budget_exact_fit_and_one_short() {
+    use fsl_foundation::Setting;
+
+    let world = World::with(
+        Variant {
+            peek: false,
+            ..Variant::CAS
+        },
+        &cas_twice(false, false),
+    );
+    let run = |bound: Option<u64>| {
+        let cancel = Cancel::new();
+        let mut bounds = fsl_analyze::analyze::EngineBounds::default();
+        if let Some(bound) = bound {
+            assert!(bounds.set(Setting::AnalysisRetainedBytes, bound));
+        }
+        let retained = bounds.item_budget(UNLIMITED, &cancel);
+        let outcome = check_refinement(
+            RefinementCheckRequest {
+                concrete_protocol_binding: None,
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                refinement: &world.refinement(),
+                concrete: ModelSubject {
+                    simulation: world.concrete_request(UNLIMITED),
+                    proof_bounds: Vec::new(),
+                },
+                abstract_package: world.package(),
+                abstract_initial: vec![world.abstract_initial()].into(),
+                abstract_protocol_binding: Some(protocol_binding(&world)),
+                max_depth: Some(0),
+                limits: ModelCheckLimits::default(),
+                retained: Some(&retained),
+            },
+            &cancel,
+        )
+        .expect("the refinement route returns a typed result");
+        let charged = retained
+            .consumed(Setting::AnalysisRetainedBytes)
+            .expect("request R ledger owns this setting");
+        (outcome, charged)
+    };
+
+    let (_, exact) = run(None);
+    let (fits, charged) = run(Some(exact));
+    assert_eq!(charged, exact);
+    assert!(!matches!(fits.safety, SafetyOutcome::Stopped { .. }), "{fits:?}");
+    let (short, _) = run(Some(exact.saturating_sub(1)));
+    assert!(matches!(
+        short.safety,
+        SafetyOutcome::Stopped {
+            cause: fsl_replay::IncompleteCause::ResourceExhausted,
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: fsl_replay::ModelCheckLimit::AnalysisRetainedBytes,
+                value,
+            }),
+            ..
+        } if value == exact.saturating_sub(1)
+    ), "one byte short cannot publish a refinement proof: {short:?}");
 }

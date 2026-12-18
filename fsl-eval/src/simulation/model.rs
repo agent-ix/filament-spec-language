@@ -1836,20 +1836,6 @@ pub fn native_protocol_session_policy() -> filament_eval::SessionLimits {
 }
 
 impl ModelSystem<'_> {
-    /// Select the internal accounting contract for searches over this model.
-    /// Existing constructors default to v1; request adapters may opt into the
-    /// successor contract explicitly.
-    #[must_use]
-    pub fn with_accounting_policy(mut self, policy: AccountingPolicy) -> Self {
-        self.search_policy = policy;
-        self
-    }
-
-    #[doc(hidden)]
-    pub const fn accounting_policy(&self) -> AccountingPolicy {
-        self.search_policy
-    }
-
     /// Compare ordered findings using this request's persistent output owner.
     ///
     /// # Errors

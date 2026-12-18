@@ -61,7 +61,8 @@ use fsl_eval::hyper::{
     closed_executions, horizon as closed_horizon, judge_closed_tuple, search_partner,
     ClosedExecution, ClosedInputs, ClosedStep, ClosedStop, ClosedVerdict, ComponentStep,
     HyperFinding, HyperLetters, HyperProductHalt, HyperState, HyperTransition, MatchReading,
-    ParameterBinding, PartnerSearch, Property, StepLabel, WitnessInputs, WitnessProduct,
+    OutputHyperWorkAdmission, ParameterBinding, PartnerSearch, Property, StepLabel, WitnessInputs,
+    WitnessProduct,
 };
 use fsl_eval::model_subject::AtomStop;
 use fsl_eval::simulation::model::{
@@ -202,13 +203,41 @@ pub(crate) struct ModelRelationReplayInput<'a, 's> {
 /// Each trace establishes a reachable pre-state and ends in one transition of
 /// the execution's named operation. The relation body is then recomputed over
 /// those transitions.
+/// This direct API has no settlement owner. Production settlement uses
+/// [`replay_model_relation_tuple_with_owner`].
 #[implements("FR-1051-AC-4", "FR-179-AC-2", "FR-183-AC-2")]
 pub fn replay_model_relation_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    replay_model_relation_tuple_with_admission(
+        request,
+        counterexample,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+    )
+}
+
+/// Replay an HP-1 tuple through the same settlement owner that funded its
+/// producer and independent certificate checker.
+pub fn replay_model_relation_tuple_with_owner(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    let admission = OutputHyperWorkAdmission::with_optional_retained(
+        output_owner,
+        request.retained,
+    );
+    replay_model_relation_tuple_with_admission(request, counterexample, &admission)
+}
+
+fn replay_model_relation_tuple_with_admission(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
     subject::with_relation(request, |replay| {
-        replay_model_relation_on(replay, counterexample)
+        replay_model_relation_on(replay, counterexample, admission)
     })
     .map(ModelTraceSettlement::new)
 }
@@ -222,6 +251,7 @@ pub fn replay_model_relation_tuple(
 fn replay_model_relation_on(
     replay: &ModelRelationReplayInput<'_, '_>,
     counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     let executions = replay.relation.executions();
     let aliases = replay.relation.execution_aliases();
@@ -241,6 +271,17 @@ fn replay_model_relation_on(
         || aliases.len() != executions.len()
     {
         return Err(shape_error("does not have the checked step-tuple shape"));
+    }
+    if let Err(value) = admission.admit_tuple() {
+        return Ok(ModelTraceObservation::Stopped {
+            reached: ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value,
+            },
+            count: None,
+        });
     }
 
     let mut pre_observations = Vec::with_capacity(executions.len());
@@ -389,13 +430,41 @@ fn replay_model_relation_on(
 /// # Errors
 ///
 /// [`ReplayRefusal`] as above.
+/// This direct API has no settlement owner. Production settlement uses
+/// [`replay_hyper_trace_tuple_with_owner`].
 #[implements("FR-1051-AC-4", "FR-183-AC-1")]
 pub fn replay_hyper_trace_tuple(
     request: &HyperReplayRequest<'_, '_>,
     counterexample: &HyperCounterexample,
 ) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    replay_hyper_trace_tuple_with_admission(
+        request,
+        counterexample,
+        &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+    )
+}
+
+/// Replay a hyper trace through the settlement request's shared work and
+/// retained-byte owner.
+pub fn replay_hyper_trace_tuple_with_owner(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    output_owner: &mut fsl_foundation::budget::OutputAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
+    let admission = OutputHyperWorkAdmission::with_optional_retained(
+        output_owner,
+        request.retained,
+    );
+    replay_hyper_trace_tuple_with_admission(request, counterexample, &admission)
+}
+
+fn replay_hyper_trace_tuple_with_admission(
+    request: &HyperReplayRequest<'_, '_>,
+    counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
+) -> Result<ModelTraceSettlement, ReplayRefusal> {
     subject::with_replay(request, |replay| {
-        replay_hyper_trace_on(replay, counterexample)
+        replay_hyper_trace_on(replay, counterexample, admission)
     })
     .map(ModelTraceSettlement::new)
 }
@@ -404,6 +473,7 @@ pub fn replay_hyper_trace_tuple(
 fn replay_hyper_trace_on(
     replay: &HyperReplay<'_, '_>,
     counterexample: &HyperCounterexample,
+    admission: &dyn fsl_eval::hyper::HyperWorkAdmission,
 ) -> Result<ModelTraceObservation, ReplayRefusal> {
     if counterexample.kind == HyperCounterexampleKind::StepTuple {
         return Err(shape_error(
@@ -1101,7 +1171,7 @@ fn witness_exhausted(
         max_automaton_states: u64::MAX,
         max_witness_set: replay.max_witness_set,
         meter: replay.meter,
-        work_admission: &fsl_eval::hyper::UNLIMITED_HYPER_WORK_ADMISSION,
+        work_admission: admission,
         cancel: replay.cancel,
     }) {
         Ok(product) => product,
@@ -1271,6 +1341,22 @@ fn witness_halt_result(
                 value: max_witness_set,
             },
             count: Some(count),
+        }),
+        Some(HyperProductHalt::Work(value)) => Ok(ModelTraceObservation::Stopped {
+            reached: ReachedLimit {
+                limit: ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                value,
+            },
+            count: None,
+        }),
+        Some(HyperProductHalt::Retained(limit)) => Ok(ModelTraceObservation::Stopped {
+            reached: ReachedLimit {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value: limit,
+            },
+            count: None,
         }),
         Some(HyperProductHalt::Encoding(error)) => Err(refused(ModelTraceRefusal::Identity(error))),
         Some(HyperProductHalt::Fault(_) | HyperProductHalt::Atom(AtomStop::Fault(_))) => {

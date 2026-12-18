@@ -53,6 +53,7 @@ fn replay_request<'p, 'r>(
         max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
             .unwrap_or(u64::MAX),
         cancel,
+        retained: None,
     }
 }
 
@@ -142,7 +143,7 @@ fn relation_tuple_limit_and_depth_bound_are_reported() {
 
 /// The actual admitted relation route spends the shared request owner before
 /// evaluating each canonical tuple, retaining the first unpaid tuple count.
-#[trace("FSpec-FR-179-AC-1", "FSpec-FR-621-AC-37")]
+#[trace("FR-179-AC-1", "FR-255-AC-43")]
 #[test]
 fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
     use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
@@ -151,11 +152,16 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
     let (packages, snapshots, initial) = initial_world(&document);
     let relation = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
         .expect("relation has a checked descriptor");
-    for (work_units, expected_tuples) in [(0, 0), (1, 1)] {
+    for (work_units, expected_tuples, output_bytes) in [
+        (0, 0, u64::MAX),
+        (1, 1, u64::MAX),
+        (16, 16, u64::MAX),
+        (16, 16, 0),
+    ] {
         let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
             fsl_foundation::budget::OutputAdmissionLimits {
                 work_units,
-                output_bytes: u64::MAX,
+                output_bytes,
             },
         );
         let mut accounting = ItemAccounting::new(
@@ -178,6 +184,38 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
             Some(&mut accounting),
         )
         .expect("the relation components are admitted");
+        if output_bytes == 0 {
+            assert!(matches!(
+                &outcome,
+                ModelRelationOutcome::Stopped {
+                    limit: Some(fsl_replay::ReachedLimit {
+                        limit: ModelCheckLimit::AnalysisRetainedBytes,
+                        value: 0,
+                    }),
+                    stats: fsl_engine_explicit::model_check::ModelRelationStats {
+                        relation_tuples: 16,
+                        ..
+                    },
+                    ..
+                }
+            ));
+            continue;
+        }
+        if work_units == 16 {
+            assert!(!matches!(
+                &outcome,
+                ModelRelationOutcome::Stopped {
+                    limit: Some(fsl_replay::ReachedLimit {
+                        limit: ModelCheckLimit::EvaluationMeter {
+                            counter: filament_exact::LimitKind::WorkUnits,
+                        },
+                        ..
+                    }),
+                    ..
+                }
+            ), "exact-fit work allowance must not deny a real or exhaustion probe: {outcome:?}");
+            continue;
+        }
         let ModelRelationOutcome::Stopped {
             count,
             limit,
@@ -190,9 +228,75 @@ fn relation_shared_work_stops_at_the_first_unpaid_tuple() {
         assert_eq!(stats.relation_tuples, expected_tuples);
         assert_eq!(count, Some(expected_tuples + 1));
         let limit = limit.expect("shared work limit");
-        assert_eq!(limit.limit, ModelCheckLimit::I2WorkUnits);
+        assert_eq!(limit.limit, ModelCheckLimit::EvaluationMeter {
+            counter: filament_exact::LimitKind::WorkUnits,
+        });
         assert_eq!(limit.value, work_units);
     }
+}
+
+/// The relation request's owning R ledger admits its exact retained graph and
+/// refuses a one-byte-short settlement without publishing a partial result.
+#[trace("FR-179-AC-1", "FR-255-AC-43")]
+#[test]
+fn relation_retained_budget_exact_fit_and_one_short() {
+    use fsl_foundation::Setting;
+
+    let (package, checked_relation, document) = package_and_relation(Vault::Secure, DETERMINISTIC);
+    let (packages, snapshots, initial) = initial_world(&document);
+    let relation = ModelRelationDescriptor::of_source(&package, &checked_relation.0)
+        .expect("relation has a checked descriptor");
+    let cancel = Cancel::new();
+    let run = |bound: Option<u64>| {
+        let mut bounds = fsl_analyze::analyze::EngineBounds::default();
+        if let Some(bound) = bound {
+            assert!(bounds.set(Setting::AnalysisRetainedBytes, bound));
+        }
+        let retained = bounds.item_budget(UNLIMITED, &cancel);
+        let mut output_owner = fsl_foundation::budget::OutputAdmission::new(
+            fsl_foundation::budget::OutputAdmissionLimits {
+                work_units: u64::MAX,
+                output_bytes: u64::MAX,
+            },
+        );
+        let outcome = fsl_engine_explicit::model_check::check_model_relation_input_with_accounting_and_retained(
+            ModelRelationInput {
+                fingerprint: None,
+                spill_memory_ceiling_bytes: None,
+                relation: &relation,
+                evaluator: &package,
+                subjects: subjects(&package, &packages, &snapshots, &initial),
+                limits: ModelCheckLimits::default(),
+                max_depth: None,
+                meter: UNLIMITED,
+            },
+            &cancel,
+            &mut output_owner,
+            &retained,
+            None,
+        )
+        .expect("relation request has a typed result");
+        let charged = retained
+            .consumed(Setting::AnalysisRetainedBytes)
+            .expect("request R ledger owns this setting");
+        (outcome, charged)
+    };
+
+    let (_, exact) = run(None);
+    let (fits, charged) = run(Some(exact));
+    assert_eq!(charged, exact);
+    assert!(!matches!(fits, ModelRelationOutcome::Stopped { .. }), "{fits:?}");
+    let (short, _) = run(Some(exact.saturating_sub(1)));
+    assert!(matches!(
+        short,
+        ModelRelationOutcome::Stopped {
+            limit: Some(fsl_replay::ReachedLimit {
+                limit: ModelCheckLimit::AnalysisRetainedBytes,
+                value,
+            }),
+            ..
+        } if value == exact.saturating_sub(1)
+    ), "one byte short cannot publish a relation result: {short:?}");
 }
 
 /// Component graph stops retain the originating evaluator meter and its

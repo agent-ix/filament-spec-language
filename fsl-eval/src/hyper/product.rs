@@ -648,6 +648,8 @@ pub enum HyperProductHalt {
     Meter(filament_exact::LimitKind),
     /// The request-owned coarse work allowance rejected a canonical tuple.
     Work(u64),
+    /// The request-owned retained allowance rejected a staged candidate.
+    Retained(u64),
     /// The selected state constraint has no value at a component state.
     ConstraintUndefined(UndefinedCause),
     /// A constraint evaluation returned a semantic incomplete cause.

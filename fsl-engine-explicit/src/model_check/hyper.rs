@@ -434,10 +434,10 @@ fn check_hyper_inner(
         projected,
         cancel,
         output_owner: RefCell::new(output_owner),
-        retained: request
+        retained: RefCell::new(request
             .retained
             .cloned()
-            .unwrap_or_else(|| published_item_budget(request.meter, cancel)),
+            .unwrap_or_else(|| published_item_budget(request.meter, cancel))),
         retain_stop: std::cell::RefCell::new(None),
     };
     run.decide(&instances)
@@ -1084,6 +1084,36 @@ impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_> {
             Err(OutputAdmissionFailure::OutputBytes { .. }) => Err(u64::MAX),
         }
     }
+
+    fn admit_retained(&self, bytes: u64) -> Result<(), u64> {
+        match self
+            .retained
+            .borrow_mut()
+            .charge(Setting::AnalysisRetainedBytes, bytes)
+        {
+            Ok(()) => Ok(()),
+            Err(BudgetStop::Limit(limit)) => {
+                self.retain_stop.borrow_mut().get_or_insert_with(|| {
+                    Ending::Stopped(
+                        IncompleteCause::ResourceExhausted,
+                        Some(ReachedLimit {
+                            limit: ModelCheckLimit::AnalysisRetainedBytes,
+                            value: limit.configured_bound(),
+                        }),
+                        None,
+                    )
+                });
+                Err(limit.configured_bound())
+            }
+            Err(BudgetStop::Cancelled(source)) => {
+                self.retain_stop.borrow_mut().get_or_insert_with(|| {
+                    Ending::Stopped(IncompleteCause::Cancelled { source }, None, None)
+                });
+                Err(0)
+            }
+            Err(BudgetStop::Accounting(_) | BudgetStop::NotHeld(_)) => Err(u64::MAX),
+        }
+    }
 }
 
 struct Run<'r, 'a> {
@@ -1120,7 +1150,7 @@ struct Run<'r, 'a> {
     cancel: &'r Cancel,
     output_owner: RefCell<&'r mut OutputAdmission>,
     /// The item's `analysis.retained_bytes` allowance, one for every instance.
-    retained: Budget,
+    retained: RefCell<Budget>,
     /// Why a charge to `retained` stopped the run, for [`Self::explore`].
     retain_stop: std::cell::RefCell<Option<Ending>>,
 }
@@ -1761,11 +1791,18 @@ impl<'a> Run<'_, 'a> {
             HyperProductHalt::Work(limit) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
-                    limit: ModelCheckLimit::I2WorkUnits,
+                    limit: ModelCheckLimit::EvaluationMeter {
+                        counter: filament_exact::LimitKind::WorkUnits,
+                    },
                     value: limit,
                 }),
                 None,
             ),
+            HyperProductHalt::Retained(_) => self
+                .retain_stop
+                .borrow_mut()
+                .take()
+                .unwrap_or_else(|| Ending::Stopped(IncompleteCause::ResourceExhausted, None, None)),
             HyperProductHalt::WitnessSet(count) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,
                 Some(ReachedLimit {
@@ -1980,7 +2017,7 @@ impl<'a> Run<'_, 'a> {
         let bytes = widen(key_len)
             .saturating_mul(2)
             .saturating_add(EN1_STATE_OVERHEAD_BYTES);
-        let ending = match self.retained.charge(Setting::AnalysisRetainedBytes, bytes) {
+        let ending = match self.retained.borrow_mut().charge(Setting::AnalysisRetainedBytes, bytes) {
             Ok(()) => return Ok(()),
             Err(BudgetStop::Limit(limit)) => Ending::Stopped(
                 IncompleteCause::ResourceExhausted,

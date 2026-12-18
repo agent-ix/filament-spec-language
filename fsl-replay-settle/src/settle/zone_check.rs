@@ -218,6 +218,11 @@ impl ZoneCheckRecord {
     }
 
     fn incomplete(cause: IncompleteCause) -> Self {
+        let execution = if matches!(&cause, IncompleteCause::RuntimeInvariant(_)) {
+            Execution::Failed
+        } else {
+            Execution::ResourceIncomplete
+        };
         let limit_reached = match &cause {
             IncompleteCause::LimitReached { limit, value, .. } => Some(ReachedLimit {
                 limit: *limit,
@@ -234,6 +239,7 @@ impl ZoneCheckRecord {
             | IncompleteCause::RouteUnavailableRegionMdp
             | IncompleteCause::PrecisionBudget { .. }
             | IncompleteCause::IdleTailUndecided(_) => None,
+            IncompleteCause::RuntimeInvariant(_) => None,
         };
         Self {
             limit_reached,
@@ -241,7 +247,7 @@ impl ZoneCheckRecord {
                 TerminalValue::Incomplete(cause),
                 ResultLabel::Failed,
                 SettlementBasis::Unavailable,
-                Execution::ResourceIncomplete,
+                execution,
                 Truth::Unavailable,
             )
         }

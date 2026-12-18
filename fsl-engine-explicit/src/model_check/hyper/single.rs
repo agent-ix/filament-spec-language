@@ -123,6 +123,8 @@ pub struct SingleExistentialRequest<'a> {
     pub seed: Option<u64>,
     /// The evaluation meter budget of each atom and each candidate's body.
     pub meter: ScalarLimits,
+    /// The request's retained-working-state R ledger.
+    pub retained: Option<&'a fsl_foundation::budget::Budget>,
 }
 
 /// What one HP-5 run returns.
@@ -337,6 +339,24 @@ impl fsl_eval::hyper::HyperWorkAdmission for Run<'_, '_, '_> {
             Err(fsl_foundation::budget::OutputAdmissionFailure::OutputBytes { .. }) => {
                 Err(u64::MAX)
             }
+        }
+    }
+
+    fn admit_retained(&self, bytes: u64) -> Result<(), u64> {
+        let Some(retained) = self.request.retained else {
+            return Ok(());
+        };
+        match retained.charge(
+            fsl_foundation::Setting::AnalysisRetainedBytes,
+            bytes,
+        ) {
+            Ok(()) => Ok(()),
+            Err(fsl_foundation::budget::BudgetStop::Limit(limit)) => {
+                Err(limit.configured_bound())
+            }
+            Err(fsl_foundation::budget::BudgetStop::Cancelled(_)
+            | fsl_foundation::budget::BudgetStop::Accounting(_)
+            | fsl_foundation::budget::BudgetStop::NotHeld(_)) => Err(0),
         }
     }
 }
@@ -985,7 +1005,15 @@ impl<'a> Run<'_, 'a, '_> {
                 ModelCheckLimit::EvaluationMeter { counter },
                 meter_bound(&self.request.meter, counter),
             ),
-            ProductHalt::Work(limit) => stopped(ModelCheckLimit::I2WorkUnits, limit),
+            ProductHalt::Work(limit) => stopped(
+                ModelCheckLimit::EvaluationMeter {
+                    counter: filament_exact::LimitKind::WorkUnits,
+                },
+                limit,
+            ),
+            ProductHalt::Retained(limit) => {
+                stopped(ModelCheckLimit::AnalysisRetainedBytes, limit)
+            }
             ProductHalt::Cancelled(source) => Halt {
                 cause: IncompleteCause::Cancelled { source },
                 limit: None,

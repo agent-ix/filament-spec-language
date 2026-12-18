@@ -2,6 +2,7 @@
 //! Plain request data shared by the hyper replay facade and engine callers.
 
 use filament_exact::{Cancel, ScalarLimits};
+use crate::budget::Budget;
 
 use crate::certificate::subject::CheckedProductSubject;
 
@@ -22,4 +23,6 @@ pub struct HyperReplayRequest<'p, 'r> {
     pub max_states: u64,
     /// Original invocation cancellation handle.
     pub cancel: &'r Cancel,
+    /// The originating item's retained-working-state R ledger, when available.
+    pub retained: Option<&'r Budget>,
 }

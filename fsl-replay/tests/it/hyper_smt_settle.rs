@@ -44,6 +44,7 @@ fn settlement_request<'a, 'r>(
             max_states: u64::try_from(limits.limits.max_states).unwrap(),
             max_witness_set: limits.max_witness_set,
             cancel,
+            retained: None,
         },
         limits,
         requested,

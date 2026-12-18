@@ -974,7 +974,11 @@ pub use certificate::closure::{
     ProtocolCertificateRequest, TemporalCertificateCheck,
 };
 pub use certificate::product::{
-    check_model_relation_closure, check_package_hyper_closure, check_product_closure,
+    check_model_relation_closure, check_model_relation_closure_with_owner,
+    check_model_relation_closure_with_owner_and_retained, check_package_hyper_closure,
+    check_package_hyper_closure_with_owner, check_package_hyper_closure_with_owner_and_retained,
+    check_product_closure, check_product_closure_with_owner,
+    check_product_closure_with_owner_and_retained,
     product_state_key, HyperExecutionEdges, HyperSubjectClosure, HyperTransitionEdge,
     HyperTransitionTuple, HyperTupleStop, ModelRelationClosureRequest, PackageHyperClosureRequest,
     ProductClosure, ProductClosureCertificate, ProductClosureCheck, ProductClosureRefusal,
@@ -1112,6 +1116,7 @@ pub use fsl_replay_engine::source_replay::{
     check_closed_form, check_probability_certificate, check_probability_certificate_package,
     check_probability_certificate_source, replay_model_graph,
     replay_model_graph_with_cancel_and_temporal_selections,
+    replay_model_graph_with_cancel_and_temporal_selections_with_owner,
     replay_model_graph_with_temporal_selections, replay_model_subject, replay_model_trace,
     replay_model_trace_with_temporal_selections,
     replay_protocol_model_subject_with_temporal_selections,

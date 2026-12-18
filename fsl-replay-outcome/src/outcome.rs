@@ -4030,6 +4030,7 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::RuntimeInvariant(_) => {}
                     IncompleteCause::FamilySemanticIncomplete(_)
                     | IncompleteCause::RetainedFamilySemanticIncomplete(_)
                     | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}
@@ -4069,6 +4070,7 @@ impl OutcomeItem {
                         item.search_reason = Some("region-mdp");
                     }
                     IncompleteCause::TimedOut | IncompleteCause::ResourceExhausted => {}
+                    IncompleteCause::RuntimeInvariant(_) => {}
                     IncompleteCause::FamilySemanticIncomplete(_)
                     | IncompleteCause::RetainedFamilySemanticIncomplete(_)
                     | IncompleteCause::SharedFamilySemanticIncomplete(_) => {}

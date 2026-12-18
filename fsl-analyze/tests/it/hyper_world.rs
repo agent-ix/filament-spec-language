@@ -935,6 +935,7 @@ impl World {
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
                 meter: UNLIMITED,
+                retained: None,
                 reductions: Reductions::default(),
                 retained: None,
                 max_depth: self.extra.max_depth,
@@ -963,6 +964,7 @@ impl World {
                 matcher: &seams,
                 limits: ModelCheckLimits::default(),
                 meter: UNLIMITED,
+                retained: None,
                 reductions,
                 retained: None,
                 max_depth: self.extra.max_depth,
@@ -1008,6 +1010,7 @@ impl World {
                 max_depth: self.extra.max_depth,
                 seed,
                 meter,
+                retained: None,
             },
             &mut output_owner,
             cancel,
@@ -1051,6 +1054,7 @@ impl World {
                 max_depth: self.extra.max_depth,
                 seed,
                 meter: UNLIMITED,
+                retained: None,
             },
             &mut output_owner,
             &Cancel::new(),
@@ -1133,7 +1137,7 @@ impl World {
 
 /// Deny the first canonical tuple through the same product transition route
 /// used by the explicit hyper engine.
-#[trace("FSpec-FR-184-AC-3", "FSpec-FR-621-AC-37")]
+#[trace("FR-184-AC-3")]
 #[test]
 fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
     struct OneTuple(std::cell::Cell<u64>);
@@ -1187,6 +1191,56 @@ fn hyper_product_denies_before_generating_an_unpaid_joint_tuple() {
         product.take_halt(),
         Some(fsl_eval::hyper::HyperProductHalt::Work(1))
     ));
+}
+
+/// Candidate keys are rejected by the request retention owner before staging.
+#[trace("FR-184-AC-3")]
+#[test]
+fn hyper_product_admits_candidate_retention_before_staging() {
+    struct NoRetention;
+
+    impl HyperWorkAdmission for NoRetention {
+        fn admit_tuple(&self) -> Result<(), u64> {
+            Ok(())
+        }
+
+        fn admit_retained(&self, _bytes: u64) -> Result<(), u64> {
+            Err(0)
+        }
+    }
+
+    let world = World::new(
+        Vault::Secure,
+        false,
+        &[(0, 0)],
+        "hyper Bounded using ep over behaviours (v: V::Vault) \\
+         forall trace a of V forall trace b of V \\
+         { always [0, 1] holds(v.l @ a <= 1 and v.l @ b <= 1) }",
+    );
+    let system = ModelSystem::new(world.subject().simulation).expect("subject admits");
+    let seams = world.seams();
+    let cancel = Cancel::new();
+    let instance = instance();
+    let owner = NoRetention;
+    let mut product = HyperProduct::new(HyperInputs {
+        systems: vec![&system; world.extra.clause.quantifiers().len()],
+        instance: &instance,
+        body: world.extra.evaluator_clause.formula(),
+        profile: world.extra.evaluator_clause.profile(),
+        sense: BodySense::Negated,
+        letters: &seams,
+        matcher: None,
+        max_automaton_states: u64::MAX,
+        meter: UNLIMITED,
+        work_admission: &owner,
+        cancel: &cancel,
+        copy_swap: None,
+        key_generators: Vec::new(),
+        constraint: None,
+    })
+    .expect("automaton admits");
+    assert!(product.start().is_err());
+    assert!(matches!(product.take_halt(), Some(fsl_eval::hyper::HyperProductHalt::Retained(0))));
 }
 
 /// The seams to the vault world's atoms and `match` conjuncts: the clause's
@@ -1443,6 +1497,7 @@ impl World {
             max_states: u64::try_from(ModelCheckLimits::default().limits.max_states)
                 .unwrap_or(u64::MAX),
             cancel,
+            retained: None,
         }
     }
 

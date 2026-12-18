@@ -49,6 +49,7 @@ use crate::result::{DisagreementCause, ReplayResultVerdict};
 use crate::written_operation::OperationIdentities;
 use filament_exact::Cancel;
 use fsl_package_base::PackageProvision;
+use fsl_foundation::budget::OutputAdmission;
 use fsl_replay_base::result::replay_values::{GraphReplayResult, GraphReplaySettlement};
 use fsl_replay_base::result::terminal_data::{ModelCheckLimit, ReachedLimit};
 use fsl_replay_base::result::ReplaySource;
@@ -165,6 +166,34 @@ pub fn preflight_graph<'a>(
 pub fn check_graph(
     input: GraphInput<'_>,
     compiled: &crate::execute::recompile::Recompiled,
+) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    check_graph_inner(input, compiled, None, None)
+}
+
+/// Independently verify a graph envelope using its request-owned admission.
+pub fn check_graph_with_owner(
+    input: GraphInput<'_>,
+    compiled: &crate::execute::recompile::Recompiled,
+    output_owner: &mut OutputAdmission,
+) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    check_graph_inner(input, compiled, Some(output_owner), None)
+}
+
+/// Independently verify a graph envelope with the request's W/S and R owners.
+pub fn check_graph_with_owner_and_retained(
+    input: GraphInput<'_>,
+    compiled: &crate::execute::recompile::Recompiled,
+    output_owner: &mut OutputAdmission,
+    retained: &fsl_foundation::budget::Budget,
+) -> Result<crate::result::ReplayResult, ReplayRefusal> {
+    check_graph_inner(input, compiled, Some(output_owner), Some(retained))
+}
+
+fn check_graph_inner(
+    input: GraphInput<'_>,
+    compiled: &crate::execute::recompile::Recompiled,
+    output_owner: Option<&mut OutputAdmission>,
+    retained: Option<&fsl_foundation::budget::Budget>,
 ) -> Result<crate::result::ReplayResult, ReplayRefusal> {
     let package = compiled.package_for(&input.compilation.0)?;
     let GraphInput {
@@ -372,7 +401,25 @@ pub fn check_graph(
             model_limits.limits.max_transitions,
         )?
     } else if let Some(clause) = hyper_clause {
-        super::graph_hyper::replay_evidence(
+        let replay = if let Some(owner) = output_owner {
+            super::graph_hyper::replay_evidence_with_owner(
+                &system,
+                package,
+                Some(package),
+                None,
+                clause,
+                &evidence,
+                model_limits.limits.max_states,
+                model_limits.limits.max_transitions,
+                model_limits.max_automaton_states,
+                subject.expansion.max_candidates,
+                request.accounting_limits(),
+                cancel,
+                owner,
+                retained,
+            )?
+        } else {
+            super::graph_hyper::replay_evidence(
             &system,
             package,
             Some(package),
@@ -385,7 +432,9 @@ pub fn check_graph(
             subject.expansion.max_candidates,
             request.accounting_limits(),
             cancel,
-        )?
+            )?
+        };
+        replay
     } else {
         return Err(ReplayRefusal::ModelGraphMismatch {
             member: "claim_identity",

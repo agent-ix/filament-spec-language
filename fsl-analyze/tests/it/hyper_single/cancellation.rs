@@ -83,6 +83,7 @@ impl At {
             max_depth: None,
             seed: None,
             meter: UNLIMITED,
+            retained: None,
             fingerprint: None,
             spill_memory_ceiling_bytes: None,
         };
