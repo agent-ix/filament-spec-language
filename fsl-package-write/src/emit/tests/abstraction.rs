@@ -752,7 +752,7 @@ fn source_identity_and_relationship_extent_round_trip_through_checked_package() 
             };
             operation M::ConfigVersion::attemptUpdate to "update" receiver "self" (
                 n to "count" means Integer, m to "limit" means Integer
-            ) result means M::Metadata { member to "base_field"; };;
+            ) result means M::Metadata { member to "base_field"; };
         }"#,
     );
     let relation = emitted.relation();
