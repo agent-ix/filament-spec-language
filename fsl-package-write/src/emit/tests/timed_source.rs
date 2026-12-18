@@ -79,7 +79,7 @@ fn admitted_timed_root_fixture() -> (
     (base, typed, evidence)
 }
 
-#[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120", "FR-096-AC-26")]
+#[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]
 #[test]
 fn public_timed_root_rejects_a_changed_declaration_under_the_admitted_id() {
     let (base, mut typed, _) = admitted_timed_root_fixture();
@@ -233,6 +233,7 @@ fn changing_only_the_source_alias_preserves_the_timed_package_bytes() {
 }
 
 #[trace("FR-093-CON-2", "FSpec-FR-322-AC-21", "FSpec-FR-322-AC-120")]
+#[trace("FR-096-AC-26")]
 #[test]
 fn public_timed_root_preserves_an_unchanged_admitted_typed_round_trip() {
     let (base, typed, evidence) = admitted_timed_root_fixture();
