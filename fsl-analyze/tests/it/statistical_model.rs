@@ -889,7 +889,7 @@ fn sampled_seven_reproduces_a_stopped_prefix_and_seed_eight_changes_it() {
 
 /// FR-191-AC-6 and AC-8: native model requests return the same results for
 /// every supported worker count and preserve ordered cumulative model work.
-#[trace("TC-1417", "FR-191-AC-6", "FR-191-AC-8")]
+#[trace("TC-1417", "FR-191-AC-6")]
 #[test]
 fn worker_counts_preserve_model_results_and_cumulative_order() {
     let comparison_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -1103,9 +1103,9 @@ fn worker_counts_preserve_model_results_and_cumulative_order() {
     }
 }
 
-/// FR-191: an error from a speculative sample after the decision locus is
-/// discarded, even when that sample occupies the same physical batch.
-#[trace("FR-191-AC-8", "FR-191-AC-6")]
+/// FR-191-AC-6: a sample error after the decision locus is discarded, even
+/// when that sample occupies the same physical batch.
+#[trace("FR-191-AC-6")]
 #[test]
 fn a_worker_error_beyond_the_decision_is_discarded() {
     let comparison_limits = fsl_analyze::analyze::AnalyzeLimits::published(
@@ -1124,55 +1124,63 @@ fn a_worker_error_beyond_the_decision_is_discarded() {
     let StatisticalOutcome::Completed(reference) = &sequential else {
         panic!("the fixture must decide within its sample bound: {sequential:?}");
     };
+    assert!(
+        !reference.witnesses.is_empty(),
+        "the retained-witness parity fixture needs at least one witness"
+    );
     let decision_draws = reference.basis.draws;
     assert!(decision_draws > 0);
 
     let available = std::thread::available_parallelism().map_or(1, |count| count.get());
-    let Some(width) = (2..=available.min(16))
-        .find(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
-    else {
-        return;
-    };
-    let error_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let observed_error_started = Arc::clone(&error_started);
-    let actual = fsl_analyze::statistical::check_statistical_with_worker_observer(
-        StatisticalRequest {
-            subject: world.subject(),
-            claim: world.claim("P95"),
-            method: StatisticalMethod::Sprt,
-            seed: 7,
-            workers: width,
-            sampler: sampler(),
-            limits,
-            max_witnesses: 0,
-            symmetry: Vec::new(),
-            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
-        },
-        &Cancel::new(),
-        move |trace, event| {
-            if trace == decision_draws
-                && event == fsl_analyze::statistical::ModelSampleEvent::Started
-            {
-                observed_error_started.store(true, Ordering::Release);
-                panic!("injected speculative worker failure beyond the decision prefix");
-            }
-        },
-    )
-    .expect("the later speculative worker failure does not replace the decision");
-
-    assert!(error_started.load(Ordering::Acquire));
-    assert_statistical_outcome_fields(&actual, &sequential, &mut comparison_owner);
-    assert_eq!(
-        format!("{actual:?}").as_bytes(),
-        format!("{sequential:?}").as_bytes(),
-        "only the committed trace prefix contributes to the verdict"
+    let widths = (2..=available.min(16))
+        .filter(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
+        .collect::<Vec<_>>();
+    assert!(
+        widths.len() >= 2,
+        "parallel review lane needs two widths with speculative traces; available={available}, decision_draws={decision_draws}"
     );
+    for width in widths {
+        let error_started = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_error_started = Arc::clone(&error_started);
+        let actual = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: world.subject(),
+                claim: world.claim("P95"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: width,
+                sampler: sampler(),
+                limits,
+                max_witnesses: DEFAULT_MAX_WITNESSES,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+            move |trace, event| {
+                if trace == decision_draws
+                    && event == fsl_analyze::statistical::ModelSampleEvent::Started
+                {
+                    observed_error_started.store(true, Ordering::Release);
+                    panic!("injected speculative worker failure beyond the decision prefix");
+                }
+            },
+        )
+        .expect("the later speculative worker failure does not replace the decision");
+
+        assert!(error_started.load(Ordering::Acquire));
+        assert_statistical_outcome_fields(&actual, &sequential, &mut comparison_owner);
+        assert_eq!(
+            format!("{actual:?}").as_bytes(),
+            format!("{sequential:?}").as_bytes(),
+            "only the committed trace prefix contributes to the verdict at workers={width}"
+        );
+    }
 }
 
 /// FR-101 and FR-191: sample traces with one successor, multiple successors,
 /// an undefined observation, and a terminal state keep the same result and
 /// provenance when the physical worker batch width changes.
-#[trace("FR-101-AC-4", "FR-191-AC-8")]
+#[trace("FR-191-AC-6")]
 #[test]
 fn sampled_positions_are_independent_of_physical_batch_width() {
     let compare_widths = |world: &World, claim: &str| {
@@ -1531,6 +1539,89 @@ fn model_worker_panic_terminates_the_ordered_batch() {
         matches!(outcome, Ok(StatisticalOutcome::Stopped { .. })),
         "worker loss stops sampling with a result: {outcome:?}"
     );
+}
+
+/// FR-191-AC-8: a physical worker loss beyond test 0's decision is distinct
+/// from a discardable sample halt: earlier ordered receipts settle, then the
+/// next binding test stops instead of losing its batch.
+#[trace("FR-191-AC-8", "TC-1417")]
+#[test]
+fn late_worker_loss_preserves_the_prefix_and_stops_the_next_binding() {
+    let model = prob_world::health(
+        "self.healthy = pre(self.healthy)",
+        "true: 1, false: 1",
+        false,
+        "probabilistic One using ev on M over (n: M::Node) under Steady on origin with alpha 0.2, beta 0.2, indifference 0.4 { probability >= 0.5 [ always[0,0] holds(n.healthy) ] }",
+    );
+    let two_world = World::with_objects(&model, &["a", "b"]);
+    let limits = StatisticalLimits {
+        max_samples: 64,
+        max_draws: 64,
+        ..StatisticalLimits::default()
+    };
+    let reference = completed(
+        run_workers(&two_world, "One", StatisticalMethod::Sprt, limits, 0, 1)
+            .expect("the serial two-binding run decides"),
+    );
+    let decision_draws = reference.tests[0].draws;
+    let available = std::thread::available_parallelism().map_or(1, |count| count.get());
+    let widths = (2..=available.min(16))
+        .filter(|width| decision_draws % u64::try_from(*width).expect("small width") != 0)
+        .collect::<Vec<_>>();
+    assert!(
+        !widths.is_empty(),
+        "the named parallel lane requires an in-batch post-decision trace"
+    );
+
+    for width in widths {
+        let lost_trace = decision_draws * 2;
+        let worker_lost = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let observed_worker_lost = Arc::clone(&worker_lost);
+        let outcome = fsl_analyze::statistical::check_statistical_with_worker_observer(
+            StatisticalRequest {
+                subject: two_world.subject(),
+                claim: two_world.claim("One"),
+                method: StatisticalMethod::Sprt,
+                seed: 7,
+                workers: width,
+                sampler: sampler(),
+                limits,
+                max_witnesses: 0,
+                symmetry: Vec::new(),
+                timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+            },
+            &Cancel::new(),
+            move |trace, event| {
+                if trace == lost_trace
+                    && event == fsl_analyze::statistical::ModelSampleEvent::Started
+                {
+                    observed_worker_lost.store(true, Ordering::Release);
+                    panic!("injected physical worker loss beyond test 0's decision");
+                }
+            },
+        )
+        .expect("worker loss settles as a statistical stop");
+        assert!(worker_lost.load(Ordering::Acquire));
+        let StatisticalOutcome::Stopped {
+            stop,
+            partial,
+            provenance,
+        } = outcome
+        else {
+            panic!("physical worker loss must stop test 1: {outcome:?}");
+        };
+        assert!(matches!(stop, StatisticalStop::Expansion(_)));
+        assert_eq!(partial.tests, 2);
+        assert_eq!(
+            partial.samples,
+            reference.tests[0].samples + decision_draws % u64::try_from(width).unwrap() + 1
+        );
+        assert_eq!(provenance.tests[0].traces.count, decision_draws);
+        assert_eq!(
+            provenance.tests[1].traces.count,
+            decision_draws % u64::try_from(width).unwrap() + 1
+        );
+    }
 }
 
 /// FR-191-AC-8: model-worker cancellation returns exactly the acknowledged
@@ -3202,7 +3293,7 @@ fn a_statistical_claim_over_no_admitted_key_is_inconclusive_no_instance() {
 /// `Health` whose `tick` sets `healthy` to a fair coin, a long-run fraction
 /// is decided by the regenerative method, which keeps no witness
 /// (FR-193-AC-3's `LongRun` clause).
-#[trace("TC-624", "TC-625", "TC-627", "FR-191-AC-8", "FR-192-AC-6")]
+#[trace("TC-624", "TC-625", "TC-627", "FR-192-AC-6")]
 #[test]
 fn fractions_are_decided_over_the_models_behaviours() {
     let mean = "probabilistic Mean using ev on M over (s: M::Server) under Steady on origin \
@@ -3240,21 +3331,47 @@ fn fractions_are_decided_over_the_models_behaviours() {
     assert!(long_run.witnesses.is_empty());
     // FR-192-AC-6: a long-run fraction carries no `quantile`.
     assert_eq!(long_run.quantile, None);
-    for workers in [2, 4, 64] {
-        let parallel = completed(run_workers(
-            &world,
-            "Up",
-            StatisticalMethod::Regenerative { min_cycles: 10 },
-            StatisticalLimits::default(),
-            DEFAULT_MAX_WITNESSES,
-            workers,
-        ));
-        assert_eq!(
-            format!("{parallel:?}").as_bytes(),
-            format!("{long_run:?}").as_bytes(),
-            "workers={workers}"
-        );
-    }
+    let observed_samples = Arc::new(AtomicUsize::new(0));
+    let samples_started = Arc::clone(&observed_samples);
+    let regenerative = fsl_analyze::statistical::check_statistical_with_worker_observer(
+        StatisticalRequest {
+            subject: world.subject(),
+            claim: world.claim("Up"),
+            method: StatisticalMethod::Regenerative { min_cycles: 10 },
+            seed: 7,
+            workers: 64,
+            sampler: sampler(),
+            limits: StatisticalLimits::default(),
+            max_witnesses: DEFAULT_MAX_WITNESSES,
+            symmetry: Vec::new(),
+            timed_sampling: fsl_replay::statistical::TimedSampling::default(),
+        },
+        &Cancel::new(),
+        move |_, event| {
+            if event == fsl_analyze::statistical::ModelSampleEvent::Started {
+                samples_started.fetch_add(1, Ordering::AcqRel);
+            }
+        },
+    )
+    .expect("regenerative sampling remains a serial walk");
+    let regenerative = completed(regenerative);
+    assert_eq!(regenerative, long_run);
+    assert_eq!(
+        observed_samples.load(Ordering::Acquire),
+        0,
+        "regenerative fallback launches no speculative sample work"
+    );
+    assert_eq!(regenerative.tests[0].samples, regenerative.basis.samples);
+    assert_eq!(regenerative.tests[0].draws, regenerative.basis.draws);
+    assert_eq!(
+        regenerative.provenance.tests[0].traces,
+        fsl_replay_base::statistical::verdict::TraceRange {
+            first: 0,
+            step: 1,
+            count: regenerative.tests[0].samples,
+        }
+    );
+    assert_eq!(regenerative.estimate, long_run.estimate);
 }
 
 /// A declaration that the servers `a` and `b` of `Service` are interchangeable.

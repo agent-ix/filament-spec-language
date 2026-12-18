@@ -22,9 +22,7 @@ use fsl_replay_base::model_check::bound::verdict::{Decision, UndecidedCause};
 use fsl_replay_base::model_check::counterexample::{
     UndefinedEvaluation, UndefinedLocus, UndefinedSite,
 };
-use fsl_replay_base::statistical::claim::{
-    ClaimForm, Coverage, MeasureValue, StatisticalMethod,
-};
+use fsl_replay_base::statistical::claim::{ClaimForm, Coverage, MeasureValue, StatisticalMethod};
 use fsl_replay_base::statistical::verdict::{
     StatisticalConfidence, StatisticalVerdict, TestResult, WitnessValue,
 };
@@ -351,6 +349,87 @@ fn fixed(sample: Result<Sample, SampleHalt>) -> Fixed {
         sample: Some(sample),
         calls: 0,
     }
+}
+
+/// A controlled sampler whose batch returns completions in reverse trace
+/// order. One selected trace may fail after the serial decision prefix.
+struct ReversedBatch {
+    width: usize,
+    fail_trace: Option<u64>,
+}
+
+impl BehaviourSampler for ReversedBatch {
+    type Walk = NoWalk;
+
+    fn sample_batch_width(&self) -> usize {
+        self.width
+    }
+
+    fn sample(&mut self, _test: &TestSubject, _seed: u64, trace: u64) -> Result<Drawn, SampleHalt> {
+        if self.fail_trace == Some(trace) {
+            return Err(SampleHalt::AutomatonStates { value: 1 });
+        }
+        Ok(Drawn {
+            sample: Sample::Event(true),
+            steps: Vec::new(),
+            end: None,
+        })
+    }
+
+    fn sample_batch(
+        &mut self,
+        test: &TestSubject,
+        seed: u64,
+        traces: &[u64],
+    ) -> Vec<(u64, Result<Drawn, SampleHalt>)> {
+        traces
+            .iter()
+            .rev()
+            .map(|trace| (*trace, self.sample(test, seed, *trace)))
+            .collect()
+    }
+
+    fn walk(&mut self, _test: &TestSubject, _seed: u64, _trace: u64) -> NoWalk {
+        NoWalk
+    }
+}
+
+/// FR-191-AC-6: a controlled batch starts a failing later trace, completes
+/// it before its earlier peers, and still commits only the serial decision
+/// prefix with the same exact outcome.
+#[trace("FR-191-AC-6")]
+#[test]
+fn a_reversed_later_sample_error_is_discarded_after_the_decision() {
+    let claim = p95();
+    let tests = one_test();
+    let sampler = sampler_ref();
+    let limits = StatisticalLimits {
+        max_samples: 2_000,
+        max_draws: 2_000,
+        ..StatisticalLimits::default()
+    };
+    let reference = completed(run(
+        request(&claim, &tests, StatisticalMethod::Sprt, &sampler),
+        &mut fixed(Ok(Sample::Event(true))),
+    ));
+    let decision_draws = reference.basis.draws;
+    assert!(decision_draws > 0);
+    let width = usize::try_from(decision_draws + 1).expect("small deterministic batch");
+    let actual = check_sampled(
+        SampledRequest {
+            workers: width,
+            limits,
+            ..request(&claim, &tests, StatisticalMethod::Sprt, &sampler)
+        },
+        &mut ReversedBatch {
+            width,
+            fail_trace: Some(decision_draws),
+        },
+        &Cancel::new(),
+    )
+    .expect("the later sample halt is beyond the committed decision");
+    let actual = completed(actual);
+    assert_eq!(actual, reference);
 }
 
 /// A bounded event's automaton over its state limit stops the run on that

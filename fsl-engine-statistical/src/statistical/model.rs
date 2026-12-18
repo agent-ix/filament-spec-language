@@ -2689,7 +2689,8 @@ mod ordered_batch_tests {
 
         let v1 = scope.ordered_batch(2);
         let mut v1_ticket = Some(v1.ticket(0));
-        let v1_successor = v1.ticket(1).admission();
+        let v1_later_ticket = v1.ticket(1);
+        let v1_successor = v1_later_ticket.admission();
         let current = v1_ticket.as_ref().expect("v1 ticket").admission();
         charge(&scope, &current);
         let mut v1_successor_entered = false;
@@ -2708,7 +2709,8 @@ mod ordered_batch_tests {
 
         let successor = scope.ordered_batch(2);
         let mut current_ticket = Some(successor.ticket(0));
-        let later_charge = successor.ticket(1).admission();
+        let later_ticket = successor.ticket(1);
+        let later_charge = later_ticket.admission();
         let current_charge = current_ticket
             .as_ref()
             .expect("successor current ticket")
