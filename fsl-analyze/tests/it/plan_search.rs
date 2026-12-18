@@ -1661,6 +1661,102 @@ fn a_disabled_step_is_charged() {
     assert_eq!(operations(&rules, &result), ["inc"]);
 }
 
+#[test]
+#[trace("FR-1011-AC-1", "FR-1011-AC-2", "FSpec-FR-801-AC-2", "FSpec-FR-801-AC-8")]
+fn v2_plan_search_keeps_ties_and_independent_work_and_key_limits() {
+    use filament_exact::{Charge, ChargePoint, LimitKind};
+    use fsl_engine_plan::plan_search::search_with_policy;
+    use fsl_foundation::budget::AccountingPolicy;
+
+    let run = |world: &World, goal, lengths, limits, evaluation_bound| {
+        let system = world_system(world);
+        if let Some(work_units) = evaluation_bound {
+            system.share_evaluation_meter(ScalarLimits {
+                work_units,
+                ..UNLIMITED
+            });
+            // Pay setup through the same meter the search and checker receive.
+            system
+                .evaluation_meter()
+                .charge(Charge::new(ChargePoint::GraphEdge).work(Integer::one()))
+                .expect("one setup unit fits");
+        }
+        let mut rules = Counter::new(world, &system, goal);
+        rules.native = Some(native_order(&system, &["inc", "double"]).into());
+        let result = search_with_policy(
+            &system,
+            &mut rules,
+            &NativePlanOperations,
+            &mut TestOnlyCertificateChecker { fault: None },
+            PlanSearchRequest {
+                lengths,
+                limits,
+                cancel: &Cancel::new(),
+                fault: None,
+            },
+            AccountingPolicy::V2,
+        )
+        .expect("a typed limit must remain a search result");
+        let steps = operations(&rules, &result);
+        let work = system.plan_ledger().meter().consumed(LimitKind::WorkUnits);
+        (result, steps, work)
+    };
+    let world = counter_world();
+    let lengths = PlanLengths::new(0, 2).unwrap();
+    let (complete, steps, _) = run(&world, 4, lengths, PlanSearchLimits::default(), None);
+    assert_eq!(complete.status, PlanStatus::Optimal);
+    assert_eq!(complete.objective, Some(integer(2)));
+    // From 1, both inc and double reach 2 at the first step and cost one.
+    // The earlier inc prefix survives and reaches 4 by doubling.
+    assert_eq!(steps, ["inc", "double"]);
+
+    let (small_key, _, _) = run(
+        &world,
+        4,
+        lengths,
+        limited(PlanLimit::MaxStateKeyBytes, 1),
+        None,
+    );
+    assert_eq!(small_key.status, PlanStatus::Incomplete);
+    assert_eq!((small_key.explored.states, small_key.explored.work), (0, 0));
+    assert!(matches!(
+        small_key.cause,
+        Some(PlanStopCause::LimitReached { ref setting, value: 1, .. })
+            if setting == "plan_search.max_state_key_bytes"
+    ));
+    assert!(small_key.certificate.is_none());
+
+    let (evaluation, _, consumed) = run(&world, 4, lengths, PlanSearchLimits::default(), Some(1));
+    assert_eq!(evaluation.status, PlanStatus::Incomplete);
+    assert_eq!(consumed, 1);
+    assert!(matches!(
+        evaluation.cause,
+        Some(PlanStopCause::LimitReached { ref setting, value: 1, .. })
+            if setting == "accounting.work_units"
+    ));
+    assert!(evaluation.certificate.is_none());
+
+    let cut = counter_world_with(11, "");
+    let (cut, steps, _) = run(
+        &cut,
+        12,
+        PlanLengths::new(0, 1).unwrap(),
+        limited(PlanLimit::MaxWork, 4),
+        None,
+    );
+    assert_eq!(cut.status, PlanStatus::Incomplete);
+    assert_eq!((cut.explored.states, cut.explored.work), (2, 4));
+    assert_eq!(steps, ["inc"]);
+    assert_eq!(cut.objective, Some(integer(1)));
+    assert!(matches!(
+        cut.cause,
+        Some(PlanStopCause::LimitReached { ref setting, value: 4, .. })
+            if setting == "plan_search.max_work"
+    ));
+    assert!(cut.certificate.is_none());
+    assert!(!cut.certified);
+}
+
 /// A meter on which the cube invariant below is undetermined from
 /// `value = 4` up: its product needs more than 5 integer bits there, while
 /// the counter's own operations (results of at most 20) stay within 5.
