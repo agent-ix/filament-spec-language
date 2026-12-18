@@ -286,6 +286,7 @@ fn prove_linked_bound_frame_settles_with_its_source_and_package_entry_loci() {
             key: lamp,
             value: ObjectBinding {
                 rust_type: RustPath::new("implementation::Lamp"),
+                identity: None,
                 fields: BTreeMap::new(),
             },
         }])
