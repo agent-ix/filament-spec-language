@@ -4590,3 +4590,64 @@ fn protocol_initial_closures_share_the_product_transition_budget() {
         outcome.safety
     );
 }
+
+/// The successor policy settles a truncated refinement product as incomplete,
+/// even when one explored copy has already produced useful witness state.
+#[trace("FR-621-AC-37", "FR-148-AC-15")]
+#[test]
+fn successor_policy_refinement_budget_exhaustion_has_no_partial_proof() {
+    use fsl_foundation::budget::AccountingPolicy;
+    use fsl_replay::outcome::accounting::{AccountingSettlement, ItemAccounting};
+
+    let world = World::with(
+        Variant {
+            peek: false,
+            ..Variant::CAS
+        },
+        &cas_twice(false, false),
+    );
+    let mut limits = ModelCheckLimits::default();
+    limits.limits.max_transitions = 1;
+    let mut accounting = ItemAccounting::new(
+        fsl_foundation::RequestIndex::new(0),
+        AccountingSettlement::Result,
+    );
+    let outcome = fsl_engine_explicit::model_check::check_refinement_with_policy(
+        RefinementCheckRequest {
+            concrete_protocol_binding: None,
+            fingerprint: None,
+            spill_memory_ceiling_bytes: None,
+            refinement: &world.refinement(),
+            concrete: ModelSubject {
+                simulation: world.concrete_request(UNLIMITED),
+                proof_bounds: Vec::new(),
+            },
+            abstract_package: world.package(),
+            abstract_initial: vec![world.abstract_initial()].into(),
+            abstract_protocol_binding: Some(protocol_binding(&world)),
+            max_depth: Some(0),
+            limits,
+            retained: None,
+        },
+        &Cancel::new(),
+        AccountingPolicy::V2,
+        &mut accounting,
+    )
+    .expect("the abstract protocol subject is admitted");
+
+    assert!(
+        matches!(
+            outcome.safety,
+            SafetyOutcome::Stopped {
+                cause: fsl_replay::IncompleteCause::ResourceExhausted,
+                limit: Some(fsl_replay::ReachedLimit {
+                    limit: fsl_replay::ModelCheckLimit::MaxTransitions,
+                    value: 1
+                }),
+                ..
+            }
+        ),
+        "successor exhaustion must not produce a partial proof: {:?}",
+        outcome.safety
+    );
+}
