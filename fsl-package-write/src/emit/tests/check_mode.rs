@@ -81,3 +81,43 @@ fn a_non_function_node_has_no_check_mode() {
         }
     }
 }
+
+#[trace("TC-2662", "FR-952-AC-4")]
+#[test]
+fn the_strict_reader_refuses_missing_and_unknown_check_modes() {
+    use filament_contract_model::CheckedPackageRefusalCode;
+    let (_, package) = package_from_text(GUARDED);
+    let emission = emit_checked(&package).expect("the package emits");
+    let known_good = raw_wire(&emission);
+    let position = nodes(&known_good)
+        .iter()
+        .position(|node| node["node_tag"] == "function")
+        .expect("the declared function");
+    let expected = format!("/semantic_graph/nodes/{position}/check_mode");
+    for mode in [None, Some(json!("strict"))] {
+        let mut wire = known_good.clone();
+        let node = &mut wire["semantic_graph"]["nodes"][position];
+        match mode {
+            Some(value) => node["check_mode"] = value,
+            None => {
+                node.as_object_mut().unwrap().remove("check_mode");
+            }
+        }
+        let bytes = wire_bytes(&wire).unwrap();
+        let result = crate::read::read_checked_package_at(
+            &bytes,
+            library(),
+            emission.artifact_identity().clone(),
+            V2ReadLimits::fixture(),
+            emission.evidence(),
+        );
+        let Err(fsl_foundation::diagnostic::StageFailure::Refused(
+            crate::V2ReadRefusal::Envelope { refusal, .. },
+        )) = result
+        else {
+            panic!("the malformed check mode must refuse: {result:?}");
+        };
+        assert_eq!(refusal.code, CheckedPackageRefusalCode::MalformedWire);
+        assert_eq!(refusal.loci[0].path.as_ref().unwrap().as_str(), expected);
+    }
+}

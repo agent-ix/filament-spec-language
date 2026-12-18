@@ -9,8 +9,7 @@
 //! made here, only by the reader and [`super::CheckedHandoffSelection::check`].
 
 use filament_contract_model::{
-    CheckedNodeTag, CheckedPackageDispatchResult, CheckedPackageEvidence, ProtocolForm,
-    TemporalForm,
+    CheckedNodeTag, CheckedPackageEvidence, CheckedPackageReadResult, ProtocolForm, TemporalForm,
 };
 use ix_trace_rs::implements;
 use serde_json::{json, Value};
@@ -21,7 +20,7 @@ use super::{CheckedHandoffSelection, Environment, Error, MUTATIONS_FORMAT, READ_
 /// The stage a case is refused at.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Stage {
-    /// By `read_checked_package`.
+    /// By `CheckedPackage::read`.
     Reader,
     /// Admitted by the reader, refused by [`CheckedHandoffSelection::check`].
     Selection,
@@ -825,8 +824,8 @@ fn mismatch(identity: &str) -> Error {
 }
 
 /// The refusal the reader gave, as a table value.
-fn refusal_of(result: &CheckedPackageDispatchResult) -> Option<ReaderRefusal> {
-    let CheckedPackageDispatchResult::Refused(refusal) = result else {
+fn refusal_of(result: &CheckedPackageReadResult) -> Option<ReaderRefusal> {
+    let CheckedPackageReadResult::Refused(refusal) = result else {
         return None;
     };
     let spelled = |value: &dyn erased::Spell| value.spell();
@@ -962,7 +961,7 @@ fn verify(
             }
         }
         Expected::Selection(axis) => {
-            let CheckedPackageDispatchResult::AdmittedV2(package) = result else {
+            let CheckedPackageReadResult::Admitted(package) = result else {
                 return Err(mismatch(case.identity));
             };
             match environment.check(selection, &package) {
@@ -988,8 +987,8 @@ mod tests {
     use std::path::Path;
 
     use filament_contract_model::{
-        CheckedPackageDispatchResult, CheckedPackageEvidence, CheckedPackageReadLimits,
-        CheckedPackageRefusal, CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage,
+        CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageReadLimits,
+        CheckedPackageReadResult, CheckedPackageRefusal, CheckedPackageRefusalCode,
     };
     use serde_json::{json, Value};
 
@@ -1013,8 +1012,8 @@ mod tests {
             _bytes: &[u8],
             _limits: CheckedPackageReadLimits,
             _evidence: &CheckedPackageEvidence,
-        ) -> CheckedPackageDispatchResult {
-            CheckedPackageDispatchResult::Refused(CheckedPackageRefusal {
+        ) -> CheckedPackageReadResult {
+            CheckedPackageReadResult::Refused(CheckedPackageRefusal {
                 code: CheckedPackageRefusalCode::InvalidPackage,
                 loci: vec![],
                 cause: None,

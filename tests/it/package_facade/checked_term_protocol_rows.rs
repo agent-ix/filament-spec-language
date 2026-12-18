@@ -233,7 +233,7 @@ fn protocol_owner_wire(over: &str, domain: &[u8]) -> Value {
 fn protocol_owner_read(
     wire: &Value,
     domain: &[u8],
-) -> filament_contract_model::CheckedPackageDispatchResult {
+) -> filament_contract_model::CheckedPackageReadResult {
     let mut evidence = filament_contract_model::CheckedPackageEvidence::new();
     for feature in wire["lock"]["required_features"]
         .as_array()
@@ -245,7 +245,7 @@ fn protocol_owner_read(
         .insert_domain_package_document("test/orders", domain.to_vec())
         .expect("fixture model evidence is unique");
     let bytes = serde_json::to_vec(wire).expect("the mutated package serializes");
-    filament_contract_model::read_checked_package(
+    filament_contract_model::CheckedPackage::read(
         &bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
@@ -257,7 +257,7 @@ fn protocol_owner_refusal(
     domain: &[u8],
 ) -> filament_contract_model::CheckedPackageRefusal {
     match protocol_owner_read(wire, domain) {
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => refusal,
         other => panic!("the mutated package is refused: {other:?}"),
     }
 }
@@ -452,7 +452,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     assert!(
         matches!(
             read,
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_)
+            filament_contract_model::CheckedPackageReadResult::Admitted(_)
         ),
         "{read:?}"
     );
@@ -466,7 +466,7 @@ fn protocol_owner_edges_follow_object_types_reached_through_subjects() {
     assert!(
         matches!(
             read,
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_)
+            filament_contract_model::CheckedPackageReadResult::Admitted(_)
         ),
         "{read:?}"
     );

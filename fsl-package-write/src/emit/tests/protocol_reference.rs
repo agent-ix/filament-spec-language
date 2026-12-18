@@ -411,7 +411,7 @@ fn a_reference_emits_the_target_node_and_one_carrier_the_reader_admits() {
         .expect("the Boolean scalar type node is written");
     assert_eq!(clause["semantic_type"], boolean["node_id"]);
     assert_eq!(clause["body"]["result_type"], boolean["node_id"]);
-    assert_eq!(wire["lock"]["profile_selections"], json!([law, accounting_selection()]));
+    assert_eq!(wire["lock"]["profile_selections"], json!([law]));
 
     // AC-16: the carrier.
     assert_eq!(

@@ -12,8 +12,8 @@ use super::protocol_reference::{node_by_id, node_of};
 use super::reachability::{lower_with, model_node, Lowered};
 use super::*;
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, ExactTypeProjectionErrorCode, SelectedExactIdentities,
+    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageReadResult,
+    ExactTypeProjectionErrorCode, SelectedExactIdentities,
 };
 
 /// A clause over `over` with a static role on each of the two object types, so
@@ -77,13 +77,13 @@ pub(super) fn verdict(lowered: &Lowered, envelope: &Value) -> String {
     evidence
         .insert_domain_package_document(package_identity(&document[..]), &document[..])
         .expect("a fresh evidence key");
-    match read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         &jcs(envelope),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        CheckedPackageDispatchResult::AdmittedV2(_) => "admitted".to_owned(),
-        CheckedPackageDispatchResult::Refused(refusal) => format!(
+        CheckedPackageReadResult::Admitted(_) => "admitted".to_owned(),
+        CheckedPackageReadResult::Refused(refusal) => format!(
             "{:?} at {} ({:?})",
             refusal.code,
             refusal.loci[0]

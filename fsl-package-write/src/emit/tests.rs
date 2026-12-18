@@ -144,6 +144,7 @@ mod guarantee;
 mod hybrid;
 mod hyper_clause;
 mod identity_budget;
+mod imported_operation_clauses;
 mod index_identity;
 mod inventory_ceilings;
 mod large_cycle;
@@ -181,7 +182,6 @@ mod protocol_terminal;
 mod protocol_view;
 mod reachability;
 mod receiver_frames;
-mod imported_operation_clauses;
 mod reference_sets;
 mod refinement_rows;
 mod refused_package;
@@ -443,12 +443,6 @@ pub(super) fn body_rows(
     let wire = raw_wire(emission);
     let member = wire.get("operation_bodies")?;
     Some(serde_json::from_value(member.clone()).expect("the member is a list of body rows"))
-}
-
-fn accounting_selection() -> Value {
-    json!({"role": "execution_accounting", "definition": {
-        "authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY,
-    }})
 }
 
 /// The emitted package's own JSON, operand slots and rows as written.
@@ -1148,7 +1142,10 @@ fn the_lock_selects_the_catalog_definitions() {
         .map(|role| row(*role))
         .collect();
     assert_eq!(wire["lock"]["definition_selections"], json!(expected));
-    assert_eq!(wire["lock"]["profile_selections"], json!([accounting_selection()]));
+    assert_eq!(
+        wire["lock"]["profile_selections"],
+        json!([])
+    );
     assert_eq!(wire["lock"]["dependency_selections"], json!([]));
     let source = json!({
         "authority": "a",
@@ -2249,9 +2246,9 @@ fn emit_checked_never_returns_incomplete_across_the_fixture_set() {
             Err(EmitRefusal::UnresolvedClaimReward { .. }) => {
                 panic!("emission emits every recorded reward a claim reads")
             }
-            Err(EmitRefusal::TimedModelWriterInvariant(_) | EmitRefusal::DuplicateTimedRoot { .. }) => {
-                Seen::TimedModelWriterInvariant
-            }
+            Err(
+                EmitRefusal::TimedModelWriterInvariant(_) | EmitRefusal::DuplicateTimedRoot { .. },
+            ) => Seen::TimedModelWriterInvariant,
             Err(EmitRefusal::MonitorPlanInvariant(_)) => Seen::MonitorPlanInvariant,
             Err(EmitRefusal::RequirementRowCarry(_)) => {
                 panic!(
@@ -3663,12 +3660,12 @@ fn a_recursion_group_deref_keeps_its_body_location_row() {
             SPINE_MODEL_DOCUMENT,
         )
         .expect("a fresh evidence key");
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         V2ReadLimits::fixture().for_ir(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the strict reader admits the package: {other:?}"),
     };
     let rows = &admitted
@@ -4001,8 +3998,7 @@ fn fresh_dependency_chain_emission_reuses_every_publicly_linked_snapshot() {
                 ceiling(),
             )
             .expect("the fresh dependency emits during linking");
-            let linked = crate::dependency_emission(&package, &identity)
-                .expect("link snapshot");
+            let linked = crate::dependency_emission(&package, &identity).expect("link snapshot");
             let remembered = crate::remembered_emission(&dependency).expect("link emitted it");
             assert_eq!(linked.package().bytes(), remembered.package().bytes());
             assert_eq!(package.dependency_selections().len(), level + 1);
@@ -5221,8 +5217,7 @@ fn a_package_remembers_its_emission_and_link_with_reuses_it() {
     let shared = Arc::new(dependency("test/units"));
     assert!(crate::remembered_emission(&shared).is_none());
     let first = emit_checked(&shared).expect("the dependency emits");
-    let remembered = crate::remembered_emission(&shared)
-        .expect("the emit remembers its emission");
+    let remembered = crate::remembered_emission(&shared).expect("the emit remembers its emission");
     assert_eq!(remembered.package(), first.package());
     let again = emit_checked(&shared).expect("a repeat emit");
     assert_eq!(again.package(), first.package());

@@ -1179,7 +1179,7 @@ mod tests {
         let compiled =
             compile_header(&profile_line("v", &root.identity)).expect("the root identity resolves");
         let wire: serde_json::Value = serde_json::from_slice(compiled.emitted.bytes()).unwrap();
-        assert_eq!(wire["lock"]["profile_selections"], serde_json::json!([{"role": "execution_accounting", "definition": {"authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY}}]));
+        assert_eq!(wire["lock"]["profile_selections"], serde_json::json!([]));
         let selected: Vec<_> = wire["lock"]["definition_selections"]
             .as_array()
             .unwrap()

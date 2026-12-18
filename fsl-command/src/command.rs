@@ -1725,7 +1725,6 @@ impl From<ir::Diagnostic> for RunCause {
     }
 }
 
-
 /// The run cause of a result whose node ids could not be held: the typed
 /// emission cause when its package has no graph, an internal failure when an
 /// id has no held form.
@@ -7717,7 +7716,7 @@ mod host_allocation_tests {
     use super::inspect_handoff_result;
     use crate::checked_handoff;
     use filament_contract_model::{
-        CheckedPackageDispatchResult, CheckedPackageHostAllocationFailed, NativeJoinLocus,
+        CheckedPackageHostAllocationFailed, CheckedPackageReadResult, NativeJoinLocus,
         NativeJoinLocusSource,
     };
     use filament_semantic_value::catalog::Category;
@@ -7759,7 +7758,7 @@ mod host_allocation_tests {
                 consumed,
             };
             let error =
-                checked_handoff::admit(CheckedPackageDispatchResult::HostAllocationFailed(failure))
+                checked_handoff::admit(CheckedPackageReadResult::HostAllocationFailed(failure))
                     .expect_err("injected reader failure must be surfaced");
             let outcome = inspect_handoff_result(Err(error), Path::new("handoff"), "handoff");
 

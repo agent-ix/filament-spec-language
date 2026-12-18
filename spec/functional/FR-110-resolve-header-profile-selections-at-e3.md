@@ -244,10 +244,9 @@ The emitter records each admitted package by its `model_root` node only
 
 ### Emitted profile selections and law definitions
 
-For a package whose declarations are all `Value`-family, the emitter SHALL
-write only the required `execution_accounting` row in `profile_selections`
-(FR-096). FR-322 also carries clause profile rows (`temporal_profile`,
-`protocol_profile`) for declarations that select them.
+The emitter SHALL write `profile_selections` empty for a package whose
+declarations are all `Value`-family: FR-322 fills it with clause profile
+rows (`temporal_profile`, `protocol_profile`).
 
 The emitter writes no `profile_selections` row for a selected layer or
 extension. A law's `definition` is the `DefinitionRef` `{authority,
@@ -302,7 +301,7 @@ belongs to the consumer that holds the catalog and never to the reader.
 
 | ID | Criteria | Verification |
 | --- | --- | --- |
-| FR-110-AC-1 | A unit whose one header profile names `filament.value.complete/v1` compiles through spine `compile`. Its emitted package has only the required `execution_accounting` row in `profile_selections`. | Test (TC-490) |
+| FR-110-AC-1 | A unit whose one header profile names `filament.value.complete/v1` compiles through spine `compile`. Its emitted package has empty `profile_selections`. | Test (TC-490) |
 | FR-110-AC-2 | The same unit with the profile identity `test:unknown-profile` refuses `unknown_profile`/`unsupported-selection` at the span of the identity literal, naming alias `v`, the selection and required role `root`, and produces no package. | Test (TC-490) |
 | FR-110-AC-3 | The same unit with the header profile set to the `ieee_profile` row's identity refuses `unknown_profile`/`wrong-selection-role`, retaining the selection and required role `root`. The `edition` row's identity (`ix:native`) refuses the same way. | Test (TC-490) |
 | FR-110-AC-5 | A unit whose header `profile` declaration holds any token after its identity string and before its terminator refuses as a syntax error at that token, before E3, and produces no package. The tested production is `profile = 'profile', ident, '=', string, ';'` in FSpec's `proposals/filament-v1/shared-grammar.md`. | Test (TC-490) |

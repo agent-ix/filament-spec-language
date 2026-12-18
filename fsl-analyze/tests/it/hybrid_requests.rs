@@ -842,9 +842,8 @@ fn package_hybrid_process_transport_projects_only_the_request_item() {
 fn package_hybrid_process_validation_preserves_its_original_stops() {
     use crate::analyze_cli_support::{package_selection_named, Fr290, HANDOFF};
     use filament_contract_model::{
-        read_checked_package_with_budget, CheckedPackageBudgetedDispatchResult,
-        CheckedPackageEvidence, CheckedPackageReadLimits, CheckedTraversalBudgetError,
-        NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
+        CheckedPackageBudgetedReadResult, CheckedPackageEvidence, CheckedPackageReadLimits,
+        CheckedTraversalBudgetError, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
     };
     use filament_exact::{Cancel, CancelCause};
     use fsl_analyze::analyze::document::{
@@ -1073,16 +1072,16 @@ fn package_hybrid_process_validation_preserves_its_original_stops() {
     let mut expected_budget =
         NativeJoinBudget::new(strict_bound, 1 << 24).with_read_storage_limit(1 << 24);
     preparation_prefix(&mut expected_budget);
-    let expected = match read_checked_package_with_budget(
+    let expected = match filament_contract_model::CheckedPackage::read_with_budget(
         &dependencies[0].bytes,
         CheckedPackageReadLimits::bounded(),
         &evidence,
         &mut expected_budget,
     ) {
-        CheckedPackageBudgetedDispatchResult::BudgetIncomplete(original) => {
+        CheckedPackageBudgetedReadResult::BudgetIncomplete(original) => {
             PackageAdmissionReaderFailure::BudgetIncomplete(original)
         }
-        CheckedPackageBudgetedDispatchResult::Exhausted(original) => {
+        CheckedPackageBudgetedReadResult::Exhausted(original) => {
             PackageAdmissionReaderFailure::Exhausted(original)
         }
         other => panic!("expected the dependency's first unpaid strict read: {other:?}"),
@@ -1294,9 +1293,8 @@ fn package_hybrid_keeps_authored_use_occurrences_of_equal_named_claims_separate(
 fn braking_hybrid_occurrences_follow_construct_slot_order() {
     use crate::analyze_cli_support::{package_selection_named, HANDOFF};
     use filament_contract_model::{
-        read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-        CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, NativeJoinBudget, NativeJoinLocus,
-        NativeJoinLocusSource,
+        CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageReadLimits,
+        CheckedPackageReadResult, NativeJoinBudget, NativeJoinLocus, NativeJoinLocusSource,
     };
     use fsl_package::{
         input_preparation::InputPreparation, BarePackage, HybridExpressionOccurrence,
@@ -1472,12 +1470,12 @@ fn braking_hybrid_occurrences_follow_construct_slot_order() {
         {
             evidence.support_feature(feature.as_str().unwrap());
         }
-        match read_checked_package(
+        match filament_contract_model::CheckedPackage::read(
             &serde_json::to_vec(document).unwrap(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the base reader admits the altered occurrence inventory: {other:?}"),
         }
     };

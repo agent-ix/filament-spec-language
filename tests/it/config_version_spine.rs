@@ -1763,13 +1763,13 @@ fn tc_469_step_6_the_emitted_package_admits_via_i04() {
             spine::DOMAIN_PACKAGE.as_bytes().to_vec(),
         )
         .expect("a fresh evidence key");
-    let result = filament_contract_model::read_checked_package(
+    let result = filament_contract_model::CheckedPackage::read(
         bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     );
     match result {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_) => {}
+        filament_contract_model::CheckedPackageReadResult::Admitted(_) => {}
         other => panic!("FSpec I04 read did not admit the emitted package: {other:?}"),
     }
 }

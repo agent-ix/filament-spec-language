@@ -1377,7 +1377,7 @@ pub(super) struct PlanGraph {
 }
 
 #[implements("FSpec-FR-322-AC-309")]
-#[implements("FR-096-AC-26")]
+#[implements("FR-096-AC-27")]
 pub(super) fn finish(
     base: &IrCheckedPackage,
     retained: &Emission,
@@ -1592,8 +1592,8 @@ fn binding_reference<'t>(term: &'t CheckedTerm, name: &str) -> Option<&'t Checke
 mod tests {
     use super::*;
     use filament_contract_model::{
-        read_checked_package, CheckedBodyLocationOrigin, CheckedDeclaration,
-        CheckedPackageDispatchResult, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
+        CheckedBodyLocationOrigin, CheckedDeclaration, CheckedPackageReadResult,
+        CheckedPackageRefusalCause, CheckedPackageRefusalCode,
     };
 
     /// The production final writer rekeys body origins with all four entries,
@@ -1613,12 +1613,12 @@ mod tests {
         let retained = super::super::emit(&checked, &crate::EmitRequest::new(limits))
             .expect("scalar functions emit");
         let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
-        let base = match read_checked_package(
+        let base = match filament_contract_model::CheckedPackage::read(
             retained.package().bytes(),
             read_limits,
             retained.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the authentic scalar base must read: {other:?}"),
         };
         let mut nodes = base.resolved_graph().nodes.clone();
@@ -1665,12 +1665,12 @@ mod tests {
             &mut UseEmissionBudget::new(limits, &filament_exact::Cancel::new()),
         )
         .expect("the actual final writer emits rekeyed scalar functions");
-        let final_package = match read_checked_package(
+        let final_package = match filament_contract_model::CheckedPackage::read(
             final_emission.package().bytes(),
             read_limits,
             final_emission.evidence(),
         ) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("the final writer's body origins must read: {other:?}"),
         };
         let before = base.checked_term_data().expect("authentic body locations");
@@ -1710,11 +1710,14 @@ mod tests {
         stale["checked_term_data"]["body_locations"][row_index]["location"]["origin"]["function"] =
             serde_json::to_value(old_function).unwrap();
         let stale_bytes = serde_json::to_vec(&stale).unwrap();
-        let refusal =
-            match read_checked_package(&stale_bytes, read_limits, final_emission.evidence()) {
-                CheckedPackageDispatchResult::Refused(refusal) => refusal,
-                other => panic!("the stale function origin must be refused: {other:?}"),
-            };
+        let refusal = match filament_contract_model::CheckedPackage::read(
+            &stale_bytes,
+            read_limits,
+            final_emission.evidence(),
+        ) {
+            CheckedPackageReadResult::Refused(refusal) => refusal,
+            other => panic!("the stale function origin must be refused: {other:?}"),
+        };
         assert_eq!(
             refusal.code,
             CheckedPackageRefusalCode::InvalidPackage,
@@ -1822,7 +1825,7 @@ mod tests {
         }
     }
 
-    #[trace("FSpec-FR-322-AC-309", "FR-096-AC-26")]
+    #[trace("FSpec-FR-322-AC-309", "FR-096-AC-27")]
     #[test]
     fn accounting_policy_survives_monitor_entry_rekey() {
         let changed = rekeyed_final(
@@ -2064,8 +2067,12 @@ mod tests {
             .expect("the final package carries requirement_items");
         let stripped = serde_json::to_vec(&stripped).unwrap();
         let read_limits = fsl_package_base::V2ReadLimits::fixture().for_ir();
-        let refusal = match read_checked_package(&stripped, read_limits, &rekeyed.evidence) {
-            CheckedPackageDispatchResult::Refused(refusal) => refusal,
+        let refusal = match filament_contract_model::CheckedPackage::read(
+            &stripped,
+            read_limits,
+            &rekeyed.evidence,
+        ) {
+            CheckedPackageReadResult::Refused(refusal) => refusal,
             other => panic!("record nodes without rows must be refused: {other:?}"),
         };
         assert_eq!(refusal.code, CheckedPackageRefusalCode::InvalidPackage);

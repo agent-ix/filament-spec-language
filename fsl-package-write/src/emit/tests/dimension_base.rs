@@ -5,8 +5,8 @@
 //! derived.
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedTerm,
+    CheckedNodeId, CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackageReadResult,
+    CheckedTerm,
 };
 
 use super::*;
@@ -29,7 +29,7 @@ fn an_emitted_dimension_carries_its_base_flag_to_ir() {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let CheckedPackageDispatchResult::AdmittedV2(package) = read_checked_package(
+    let CheckedPackageReadResult::Admitted(package) = filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,

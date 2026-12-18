@@ -2,7 +2,8 @@
 
 use super::*;
 use filament_contract_model::{
-    CheckedBindingNameKind, CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedSemanticNodeV2, CheckedTerm,
+    CheckedBindingNameKind, CheckedNodeId, CheckedPackage as IrCheckedPackage,
+    CheckedSemanticNodeV2, CheckedTerm,
 };
 
 fn protocol_emission(model: &[u8]) -> fsl_package::Emission {
@@ -130,12 +131,12 @@ fn checked_protocol() -> filament_contract_model::CheckedPackage {
     let model = super::code_generation::model_with_touch();
     let emitted = protocol_emission(&model);
     let evidence = evidence_for(emitted.package().bytes(), Some(("acme/orders", &model)));
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         emitted.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => *package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => *package,
         other => panic!("strict reader refused emitted package: {other:?}"),
     }
 }

@@ -30,12 +30,12 @@ fn admitted_parts(literal: &str) -> (Integer, Integer) {
         &crate::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 20)),
     )
     .expect("the real typed literal emits");
-    let package = match filament_contract_model::read_checked_package(
+    let package = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         fsl_package_base::V2ReadLimits::fixture().for_ir(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the real emitted literal is strictly admitted: {other:?}"),
     };
     for node in &package.resolved_graph().nodes {

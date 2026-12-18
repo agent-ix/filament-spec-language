@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage,
+    CheckedPackage as IrCheckedPackage, CheckedPackageReadLimits, CheckedPackageReadResult,
     ClockConfiguration, ClockExactNumber,
 };
 use filament_exact::{Cancel, Integer, Rational};
@@ -915,8 +915,12 @@ fn try_compile_plan_root(
         diagnostics: 10_000,
         work: 1_000_000_000,
     };
-    match read_checked_package(emission.package().bytes(), limits, &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(admitted) => {
+    match filament_contract_model::CheckedPackage::read(
+        emission.package().bytes(),
+        limits,
+        &evidence,
+    ) {
+        CheckedPackageReadResult::Admitted(admitted) => {
             inspect(&admitted, emission.package().bytes())
         }
         other => Err(Refusal::new("admit", other)),

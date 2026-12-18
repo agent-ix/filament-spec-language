@@ -429,12 +429,12 @@ fn the_timed_model_writer_carries_the_operation_bodies() {
     evidence
         .insert_domain_package_document(package_identity(&document), &*document)
         .expect("the selected document is retained as evidence");
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("IR admits the emitted package: {other:?}"),
     };
     let timed = crate::emit::emit_timed_models(&admitted, &[], crate::EmitLimits::fixture())
@@ -561,6 +561,35 @@ fn rewarded(declarations: &[&str]) -> (Vec<u8>, Emission) {
         &format!("{SIZE_BODY}{}\n", declarations.join("\n")),
     );
     (document, emission)
+}
+
+#[trace("TC-2662", "FR-952-AC-4")]
+#[test]
+fn the_strict_reader_refuses_a_kernel_reward_clause() {
+    let document = package(base_operations(), &[]);
+    let declarations = format!("{SIZE_BODY}{}\n", REWARDS[0]);
+    let emission = compile_in_mode(CheckMode::Kernel, &document, &declarations, &["Config"])
+        .unwrap_or_else(|refusals| panic!("the reward checks: {refusals:?}"));
+    let mut edited = wire(&emission);
+    let (function, _) = reward_function_of(&edited, "cost");
+    assert_eq!(
+        edited["semantic_graph"]["nodes"][function]["check_mode"],
+        "linked"
+    );
+    edited["semantic_graph"]["nodes"][function]["check_mode"] = json!("kernel");
+    let refusal = refusal_of(read_wire_over(&edited, Some(&document)));
+    assert_eq!(
+        refusal.code,
+        filament_contract_model::CheckedPackageRefusalCode::InvalidPackage
+    );
+    assert_eq!(
+        refusal.cause,
+        Some(filament_contract_model::CheckedPackageRefusalCause::InvalidValue)
+    );
+    assert_eq!(
+        refusal.loci[0].path.as_ref().unwrap().as_str(),
+        format!("/semantic_graph/nodes/{function}/check_mode")
+    );
 }
 
 /// FSL's strict read of `wire` re-encoded, with `document` as the domain

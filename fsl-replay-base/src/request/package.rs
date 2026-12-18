@@ -6,8 +6,8 @@ use crate::identity::SourceRefWire;
 use filament_canonical::{Document, Node, NodeRef, ReadError};
 use filament_contract_model::CheckedRefinementInternal;
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageIncomplete, CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackage as IrCheckedPackage,
+    CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageIncomplete,
+    CheckedPackageReadLimits, CheckedPackageReadResult, CheckedPackageRefusal,
 };
 use ix_trace_rs::implements;
 
@@ -79,18 +79,18 @@ impl ReplayPackage {
         evidence: &CheckedPackageEvidence,
         limits: CheckedPackageReadLimits,
     ) -> Result<Box<IrCheckedPackage>, ReplayPackageAdmissionRefusal> {
-        match read_checked_package(&self.bytes, limits, evidence) {
-            CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
-            CheckedPackageDispatchResult::Refused(refusal) => {
+        match filament_contract_model::CheckedPackage::read(&self.bytes, limits, evidence) {
+            CheckedPackageReadResult::Admitted(package) => Ok(package),
+            CheckedPackageReadResult::Refused(refusal) => {
                 Err(ReplayPackageAdmissionRefusal::from_native(refusal))
             }
-            CheckedPackageDispatchResult::Incomplete(limit) => {
+            CheckedPackageReadResult::Incomplete(limit) => {
                 Err(ReplayPackageAdmissionRefusal::Incomplete(limit))
             }
-            CheckedPackageDispatchResult::CatalogUnavailable(error) => {
+            CheckedPackageReadResult::CatalogUnavailable(error) => {
                 Err(ReplayPackageAdmissionRefusal::CatalogUnavailable(error))
             }
-            CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
+            CheckedPackageReadResult::HostAllocationFailed(failure) => {
                 Err(ReplayPackageAdmissionRefusal::HostAllocationFailed(failure))
             }
         }
@@ -104,18 +104,18 @@ impl ReplayPackage {
         evidence: &CheckedPackageEvidence,
         limits: fsl_package_base::V2ReadLimits,
     ) -> Result<Box<IrCheckedPackage>, ReplayPackageAdmissionRefusal> {
-        use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+        use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
         use fsl_package_read::internal::package_admission::{
             budget_exhausted_refusal, budget_incomplete_refusal,
         };
         let mut budget = limits.native_join_budget();
-        match filament_contract_model::read_checked_package_with_budget(
+        match filament_contract_model::CheckedPackage::read_with_budget(
             &self.bytes,
             limits.for_ir(),
             evidence,
             &mut budget,
         ) {
-            Read::AdmittedV2(package) => Ok(package),
+            Read::Admitted(package) => Ok(package),
             Read::Refused(refusal) => Err(ReplayPackageAdmissionRefusal::from_native(refusal)),
             Read::Incomplete(limit) => Err(ReplayPackageAdmissionRefusal::Incomplete(limit)),
             Read::CatalogUnavailable(error) => {

@@ -1406,10 +1406,7 @@ fn an_unmapped_abstract_clock_keeps_only_refinement_declaration_provenance() {
     let abstract_package = "example/refinement-abstract";
     let concrete_package = "example/refinement-concrete";
     let renamed = |package: &str| {
-        config_version_unit::DOMAIN_PACKAGE.replace(
-            config_version_unit::PACKAGE_IDENTITY,
-            package,
-        )
+        config_version_unit::DOMAIN_PACKAGE.replace(config_version_unit::PACKAGE_IDENTITY, package)
     };
     let mut abstract_document: Value =
         serde_json::from_str(&renamed(abstract_package)).expect("the abstract document is JSON");
@@ -4226,15 +4223,13 @@ fn refinement_verdict(emitted: &Emitted, envelope: &Value, _position: usize) -> 
             .insert_domain_package_document(package_identity(document), document.to_vec())
             .expect("a fresh evidence key");
     }
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         &jcs(envelope),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_) => {
-            "admitted".to_owned()
-        }
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => format!(
+        filament_contract_model::CheckedPackageReadResult::Admitted(_) => "admitted".to_owned(),
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => format!(
             "{:?} at {} ({:?})",
             refusal.code,
             refusal.loci[0]
@@ -4439,19 +4434,29 @@ fn recursive_fixture_canonical_bytes_are_stable() {
     let fixtures = [
         (
             Fixture::RecursiveF,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/recursive-f.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/recursive-f.json"
+            )
+            .as_slice(),
         ),
         (
             Fixture::Tree,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/tree.json").as_slice(),
+            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/tree.json")
+                .as_slice(),
         ),
         (
             Fixture::ExtentRecords,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/extent-records.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/extent-records.json"
+            )
+            .as_slice(),
         ),
         (
             Fixture::CyclicEquality,
-            include_bytes!("../../../../fsl-package-write/tests/fixtures/scc-order/cyclic-equality.json").as_slice(),
+            include_bytes!(
+                "../../../../fsl-package-write/tests/fixtures/scc-order/cyclic-equality.json"
+            )
+            .as_slice(),
         ),
     ];
 

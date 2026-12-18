@@ -59,9 +59,13 @@ fn check(units: &[&str]) -> Result<spine::CheckedUnit, Box<CompileRefusal>> {
 /// The unit through check and the emitter: its package bytes.
 fn compile(units: &[&str]) -> Result<Vec<u8>, Box<CompileRefusal>> {
     let checked = check(units)?;
-    let emitted = spine::package(&checked, spine::PackageEmissionLimits::default(), &Cancel::new())
-        .map_err(refusal)?
-        .into_value();
+    let emitted = spine::package(
+        &checked,
+        spine::PackageEmissionLimits::default(),
+        &Cancel::new(),
+    )
+    .map_err(refusal)?
+    .into_value();
     Ok(emitted.package().bytes().to_vec())
 }
 
@@ -74,12 +78,12 @@ fn strict_reader_error(bytes: &[u8]) -> Option<String> {
     {
         evidence.support_feature(feature.as_str().expect("feature identity string"));
     }
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_) => None,
+        filament_contract_model::CheckedPackageReadResult::Admitted(_) => None,
         other => Some(format!("{other:?}")),
     }
 }

@@ -4,7 +4,8 @@
 
 use filament_checked::model::protocol::Port;
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedPackageReadLimits,
+    CheckedPackageReadResult,
 };
 use filament_exact::Cancel;
 use fsl_analyze::protocol_analysis::{
@@ -142,7 +143,7 @@ pub(crate) fn admitted(
     document: &[u8],
 ) -> Box<IrCheckedPackage> {
     match checked_dispatch(checked, domain, document) {
-        CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("IR admits the package: {other:?}"),
     }
 }
@@ -151,7 +152,7 @@ fn checked_dispatch(
     checked: &fsl_package::CheckedPackage,
     domain: &str,
     document: &[u8],
-) -> CheckedPackageDispatchResult {
+) -> CheckedPackageReadResult {
     let graph = checked.checker_record();
     let clock = fsl_package::ClockConfiguration::EventPosition {
         sequence_authority: "protocol-projection-events".into(),
@@ -251,7 +252,7 @@ fn checked_dispatch(
     evidence
         .insert_domain_package_document(domain, document)
         .expect("fresh domain evidence");
-    filament_contract_model::read_checked_package(
+    filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
@@ -1168,7 +1169,7 @@ fn a_timed_await_package_is_admitted_at_its_binding_row() {
             )),
     );
     let admitted = match checked_dispatch(&waiting, PACKAGE, &document()) {
-        CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("await temporal binding must admit: {other:?}"),
     };
     assert_eq!(admitted.temporal_bindings().map(|rows| rows.len()), Some(1));

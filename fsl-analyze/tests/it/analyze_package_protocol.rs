@@ -1756,12 +1756,12 @@ fn package_await_ineligible_matches_refuse_in_both_routes() {
         std::fs::write(ws.path("handoff/checked-package.json"), &edited)
             .expect("replace the package input");
         std::fs::remove_file(ws.path("program.fsl")).expect("source is absent");
-        let refusal = match filament_contract_model::read_checked_package(
+        let refusal = match filament_contract_model::CheckedPackage::read(
             &edited,
             fsl_command::checked_handoff::READ_LIMITS,
             &evidence,
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => refusal,
+            filament_contract_model::CheckedPackageReadResult::Refused(refusal) => refusal,
             other => panic!("the strict protocol reader must decide: {other:?}"),
         };
         assert_eq!(
@@ -1897,7 +1897,10 @@ fn package_receive_fifo_runs_the_complete_example_body() {
                 "{item}"
             );
             assert_eq!(received["transition"]["delivery"], "0");
-            assert_eq!(received["transition"]["record"], sent["transition"]["record"]);
+            assert_eq!(
+                received["transition"]["record"],
+                sent["transition"]["record"]
+            );
             let fields = sent["send_record"]["payload"]["fields"]
                 .as_array()
                 .expect("payload fields");
@@ -4618,7 +4621,10 @@ fn race_freedom_spill_preserves_the_tso_witness_on_both_routes() {
         assert_eq!(item["counterexample"], control["counterexample"]);
         assert_eq!(item["replay"]["reproduced"], true);
         let cut = analyze_under(&route, &[(ModelCheckSpillMemoryCeilingBytes, 1)]);
-        assert_eq!(cut.item(0)["record"]["cause"]["limit"], "spill_memory_bytes");
+        assert_eq!(
+            cut.item(0)["record"]["cause"]["limit"],
+            "spill_memory_bytes"
+        );
     }
 }
 
@@ -5468,7 +5474,8 @@ fn package_native_each_without_temporal_requirements_retains_bound_metadata() {
                     clocks: fsl_replay::SettlementClockSelection::RetainedNative,
                     replay: Err(fsl_replay::ReplayRefusal::Fault(
                         filament_semantic_value::catalog::InternalFault::new(
-                            "fixture", "holding-has-no-counterexample",
+                            "fixture",
+                            "holding-has-no-counterexample",
                         ),
                     )),
                 },

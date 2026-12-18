@@ -763,7 +763,7 @@ fn activation_targets_must_exist_and_be_clause_dependencies() {
 
 fn assert_activation_target_refusals(valid: &Lowered, document: &[u8]) {
     use filament_contract_model::{
-        CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackageRefusalCause,
+        CheckedPackageReadLimits, CheckedPackageReadResult, CheckedPackageRefusalCause,
         CheckedPackageRefusalCode,
     };
     assert!(valid.verified, "{}", valid.text);
@@ -801,8 +801,8 @@ fn assert_activation_target_refusals(valid: &Lowered, document: &[u8]) {
             evidence
                 .insert_domain_package_document(package_identity(document), document)
                 .unwrap();
-            let CheckedPackageDispatchResult::Refused(refusal) =
-                filament_contract_model::read_checked_package(
+            let CheckedPackageReadResult::Refused(refusal) =
+                filament_contract_model::CheckedPackage::read(
                     &jcs(&wire),
                     CheckedPackageReadLimits::bounded(),
                     &evidence,

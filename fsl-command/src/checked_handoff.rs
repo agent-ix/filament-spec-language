@@ -12,7 +12,7 @@
 //! [`filament_contract_model::CheckedPackage`] surface, so a consumer parses
 //! and compares with no copy of the format. The corpus edits package bytes
 //! only to mutate them; every verdict on a package comes from
-//! `read_checked_package` and [`CheckedHandoffSelection::check`].
+//! `CheckedPackage::read` and [`CheckedHandoffSelection::check`].
 
 //! # A downstream consumer
 //!
@@ -49,8 +49,8 @@ use std::path::Path;
 use std::sync::Arc;
 
 use filament_contract_model::{
-    read_checked_package, CheckedPackageDispatchResult, CheckedPackageEvidence,
-    CheckedPackageReadLimits, CheckedPackageRefusal, CheckedPackage as IrCheckedPackage,
+    CheckedPackage as IrCheckedPackage, CheckedPackageEvidence, CheckedPackageReadLimits,
+    CheckedPackageReadResult, CheckedPackageRefusal,
 };
 use ix_trace_rs::implements;
 
@@ -349,7 +349,7 @@ pub trait Environment {
         bytes: &[u8],
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult;
+    ) -> CheckedPackageReadResult;
 
     /// Compare an admitted package with the sidecar.
     fn check(
@@ -373,8 +373,8 @@ impl Environment for RealEnvironment {
         bytes: &[u8],
         limits: CheckedPackageReadLimits,
         evidence: &CheckedPackageEvidence,
-    ) -> CheckedPackageDispatchResult {
-        read_checked_package(bytes, limits, evidence)
+    ) -> CheckedPackageReadResult {
+        filament_contract_model::CheckedPackage::read(bytes, limits, evidence)
     }
 
     fn check(
@@ -556,19 +556,17 @@ fn write_compiled(
 }
 
 /// The admitted package of a read, or the reader's refusal.
-pub(super) fn admit(read: CheckedPackageDispatchResult) -> Result<Box<IrCheckedPackage>, Error> {
+pub(super) fn admit(read: CheckedPackageReadResult) -> Result<Box<IrCheckedPackage>, Error> {
     match read {
-        CheckedPackageDispatchResult::AdmittedV2(package) => Ok(package),
-        CheckedPackageDispatchResult::Refused(refusal) => {
-            Err(Error::ReaderRefused(Box::new(refusal)))
-        }
-        CheckedPackageDispatchResult::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
+        CheckedPackageReadResult::Admitted(package) => Ok(package),
+        CheckedPackageReadResult::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
+        CheckedPackageReadResult::Incomplete(incomplete) => Err(Error::ReaderIncomplete(
             fsl_package::refusal_text::checked_package_incomplete_text(&incomplete),
         )),
-        CheckedPackageDispatchResult::CatalogUnavailable(unavailable) => {
+        CheckedPackageReadResult::CatalogUnavailable(unavailable) => {
             Err(Error::ReaderCatalogUnavailable(unavailable.to_string()))
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
+        CheckedPackageReadResult::HostAllocationFailed(failure) => {
             Err(Error::ReaderHostAllocationFailed(failure))
         }
     }
@@ -647,7 +645,11 @@ pub fn compile(directory: &Path) -> Result<CompiledHandoff, Error> {
         });
     }
     let evidence = read_evidence(&compiled)?;
-    let admitted = admit(read_checked_package(&bytes, READ_LIMITS, &evidence))?;
+    let admitted = admit(filament_contract_model::CheckedPackage::read(
+        &bytes,
+        READ_LIMITS,
+        &evidence,
+    ))?;
     selection
         .check(&admitted)
         .map_err(Error::SelectionMismatch)?;
@@ -719,7 +721,7 @@ fn read_catalog_bound(
     bytes: &[u8],
     evidence: &CheckedPackageEvidence,
 ) -> Result<Box<IrCheckedPackage>, Error> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
     let limits = fsl_package_base::V2ReadLimits::bounded(1 << 24)
         .with_artifact_bytes(usize::try_from(READ_LIMITS.bytes).unwrap_or(usize::MAX));
     let mut budget = limits
@@ -732,7 +734,7 @@ fn read_catalog_bound(
         limits,
         &mut budget,
     ) {
-        Read::AdmittedV2(package) => Ok(package),
+        Read::Admitted(package) => Ok(package),
         Read::Refused(refusal) => Err(Error::ReaderRefused(Box::new(refusal))),
         Read::BudgetIncomplete(incomplete) => Err(Error::ReaderIncomplete(
             fsl_package::refusal_text::checked_package_budget_incomplete_text(&incomplete),

@@ -97,8 +97,7 @@ fn compile_as(unit: &str, source_identity: &str) -> Compiled {
     )
     .unwrap_or_else(|refusals| panic!("the package checks: {refusals:?}"));
     let graph_clauses = hyper_checks(&graph);
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission = emit_checked(&package).expect("the package emits");
     assert_eq!(emission.omitted(), []);
     let wire = wire(&emission);
@@ -249,8 +248,7 @@ fn emit_finite_with_clock<'a>(
             )
         })
         .collect::<Vec<_>>();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let emission =
         super::temporal_clause::emit_selected(&package, &selections, crate::EmitLimits::fixture())
             .expect("the finite clause emits");
@@ -291,7 +289,7 @@ fn a_finite_hyperproperty_names_its_own_profile_not_the_first_lock_selection() {
     };
     assert_eq!(
         wire["lock"]["profile_selections"],
-        json!([selected(INFINITE), selected(EVENT), accounting_selection()])
+        json!([selected(INFINITE), selected(EVENT)])
     );
     assert_eq!(
         hyper_node(&wire)["body"]["temporal_profile"],
@@ -2376,13 +2374,13 @@ fn strict_verdict(built: &Built, wire: &Value) -> Option<(String, String)> {
             .insert_domain_package_document(package_identity(document), document.clone())
             .expect("a fresh evidence key");
     }
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         &jcs(wire),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_) => None,
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => Some((
+        filament_contract_model::CheckedPackageReadResult::Admitted(_) => None,
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => Some((
             format!("{:?}", refusal.code),
             refusal.loci[0]
                 .path

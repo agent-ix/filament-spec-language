@@ -145,12 +145,12 @@ fn selected_record_and_inherited_field_rows_join_ir_projection() {
     evidence
         .insert_domain_package_document(fixture::PACKAGE, document.as_slice())
         .expect("the selected document is retained as evidence");
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("the emitted record package admits: {other:?}"),
     };
 
@@ -326,12 +326,12 @@ fn resealing_a_package_carries_its_invariant_rows() {
     evidence
         .insert_domain_package_document(package_identity(&bytes), bytes.as_slice())
         .expect("a fresh evidence key");
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("IR admits the emitted package: {other:?}"),
     };
     let resealed = crate::emit::emit_timed_models(&admitted, &[], crate::EmitLimits::fixture())

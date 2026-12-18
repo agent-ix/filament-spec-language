@@ -891,13 +891,13 @@ fn strict_verdict(wire: &Value) -> Option<(String, Option<String>, String)> {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         &jcs(wire),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(_) => None,
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => Some((
+        filament_contract_model::CheckedPackageReadResult::Admitted(_) => None,
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => Some((
             format!("{:?}", refusal.code),
             refusal.cause.map(|cause| format!("{cause:?}")),
             refusal.loci[0]

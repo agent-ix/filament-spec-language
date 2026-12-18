@@ -85,7 +85,7 @@ criteria each step backs.
 
 ## Expected Results
 
-- Step 1 compiles. `profile_selections` carries only the required `execution_accounting` row.
+- Step 1 compiles. `profile_selections` is empty.
 - Step 2 refuses `unknown_profile`/`unsupported-selection` at the identity
   literal's span, naming `v`, the selection and required role `root`. No
   package.

@@ -132,12 +132,12 @@ pub(crate) fn with_routes<'c>(
             )
             .expect("domain evidence");
     }
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the actual emitted package admits: {other:?}"),
     };
     let identities = fsl_package::identity_rows(

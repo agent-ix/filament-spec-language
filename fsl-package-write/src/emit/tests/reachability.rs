@@ -268,11 +268,11 @@ pub(super) fn lower_package(
                 })
         }))
         .collect::<Vec<_>>();
-    let package =
-        crate::link_prepared(graph, owner).expect("the original source owner links");
+    let package = crate::link_prepared(graph, owner).expect("the original source owner links");
     let selected_exact_declarations = package.selected_rows().declarations().to_vec();
     let selected_exact_fields = package.selected_rows().fields().to_vec();
-    let activation_rows = fsl_package_read::protocol_activation::protocol_activation_relation(&package);
+    let activation_rows =
+        fsl_package_read::protocol_activation::protocol_activation_relation(&package);
     let emission = super::temporal_clause::emit_selected(
         &package,
         &temporal_selections,
@@ -287,12 +287,12 @@ pub(super) fn lower_package(
         .expect("a fresh evidence key");
     let raw = crate::emit::tests::raw_wire(&emission);
     let wire = wire(&emission);
-    let ir = match filament_contract_model::read_checked_package(
+    let ir = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) => Ok(admitted),
+        filament_contract_model::CheckedPackageReadResult::Admitted(admitted) => Ok(admitted),
         other => Err(format!("{other:?}")),
     };
     let selected_exact_identities = ir.as_ref().map_err(Clone::clone).and_then(|admitted| {

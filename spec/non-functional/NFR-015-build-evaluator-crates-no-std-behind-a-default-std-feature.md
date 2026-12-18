@@ -127,7 +127,7 @@ feature for the evaluator.
 The checked-IR path is the in-memory checked package an evaluator reads:
 the checked graph, dependency closure keyed by package identity, resolved
 library selections and checked abstraction relation. It is separate from
-the `filament.checked-package/v2` JSON wire.
+the `filament.checked-package/v3` JSON wire.
 
 With `std` disabled, `CheckedPackage::link(graph)` builds a package with an
 empty dependency closure and no selections. The dependency-bearing
@@ -142,7 +142,7 @@ edge is behind `fsl-package`'s `std` feature. The others stay:
 `fsl-package` is crate tier, so its host check needs only its own source to
 be `no_std`.
 
-FSpec FR-322 defines the `filament.checked-package/v2` wire. IR's
+FSpec FR-322 defines the `filament.checked-package/v3` wire. IR's
 `filament-contract-model` owns its reader, and FSL's emitter writes it. Node
 ids are `{package, path, ordinal}` objects, compared componentwise and never
 hashed. A `no_std` crate that must read JSON uses `filament-canonical`'s
@@ -194,7 +194,7 @@ lanes never build.
 A default-on `std` feature keeps each slice from changing any dependent: the
 workspace, the CLI and every test lane build `std`. Gating the JSON wire
 instead of rewriting it keeps one reader (IR's) and one encoder
-(`filament-canonical`) for `filament.checked-package/v2`, as ADR-013 §2 and
+(`filament-canonical`) for `filament.checked-package/v3`, as ADR-013 §2 and
 ADR-030 RU-2 require, and keeps structural node ids in their FSpec FR-322 form.
 
 ## Measurement and Evaluation
@@ -213,7 +213,7 @@ ADR-030 RU-2 require, and keeps structural node ids in their FSpec FR-322 form.
 | NFR-015-AC-3 | `cargo test --locked -p fsl-foundation` and `cargo test --locked -p fsl-foundation --no-default-features` both pass on the host, and every workspace test lane passes with `fsl-foundation`'s default features. | Test (TC-1110) |
 | NFR-015-AC-4 | `fsl-package` declares a `std` feature with `default = ["std"]` that enables `dep:filament-contract-model` and `fsl-foundation/std`; `cargo check --locked -p fsl-package --no-default-features` succeeds on the host with the crate root `no_std`; and the full `cargo tree --locked -p fsl-package --no-default-features -e normal -i filament-contract-model` finds no path to `filament-contract-model`. | Test (TC-1111) |
 | NFR-015-AC-5 | With `std` disabled, every export in the "With `std` disabled" column of the `fsl-package` surface table resolves, and every export in its "Behind `std`" column does not. | Test (TC-1111) |
-| NFR-015-AC-6 | With default features, the `filament.checked-package/v2` bytes that `fsl-package` emits match the FSpec FR-322 conformance vectors (`cargo test -p fsl-package --lib checked_v2` over the vectors of the pinned standard dependency, FR-760), and the FR-091 S1-to-S4 round trip passes. | Test (TC-1111) |
+| NFR-015-AC-6 | With default features, the `filament.checked-package/v3` bytes that `fsl-package` emits match the FSpec FR-322 conformance vectors (`cargo test -p fsl-package-read --lib conformance` over the vectors of the pinned standard dependency, FR-760), and the FR-091 S1-to-S4 round trip passes. | Test (TC-1111) |
 | NFR-015-AC-7 | With `std` disabled, no shipped source of a crate in the per-crate table names `serde_json`, `HashMap` or `HashSet`. | Inspection (TC-1111) |
 | NFR-015-AC-8 | `make build-no-std` runs AC-1's build for each closure-tier row and AC-4's host check for each crate-tier row, each with `-p`, plus `cargo clippy --no-default-features -D warnings` per row, `cargo test --no-default-features` for `fsl-package` (AC-5's evidence), in its own `no-std` target directory, and `build-no-std` is listed in the Makefile's `CI_CHECKS`; a shipped `std::` path added to a closure-tier crate outside `#[cfg(feature = "std")]` makes the target fail. | Test (TC-1110) |
 | NFR-015-AC-9 | With default features, after `emit` records an emission, `bind_abstraction` with valid bindings clears the remembered emission; `emit` then refuses `UnlocatedOccurrence` for the unsited relation's generated occurrence, and `emit` with caller-placed regions, whose caller places that occurrence, includes the bound abstraction. | Test (TC-1111) |
@@ -240,5 +240,5 @@ carry `#[trace("TC-...", "NFR-015-AC-...")]` attributes (NFR-005).
   RU-2 (one shared JSON reader in `filament-canonical`).
 - [NFR-013](NFR-013-isolate-native-ci-feature-artifacts.md) (lane target
   directories).
-- FSpec FR-322 (`filament.checked-package/v2`); RT FR-275-AC-9 and AC-20
+- FSpec FR-322 (`filament.checked-package/v3`); RT FR-275-AC-9 and AC-20
   (governed target and toolchain floor).

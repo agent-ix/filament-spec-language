@@ -286,7 +286,7 @@ fn await_rows_require_each_member_and_unique_occurrences() {
 #[test]
 #[trace("FR-517-AC-31", "TC-1312")]
 fn await_native_binding_mutations_remain_strictly_admitted() {
-    use filament_contract_model::{CheckedPackageDispatchResult, CheckedPackageReadLimits};
+    use filament_contract_model::{CheckedPackageReadLimits, CheckedPackageReadResult};
     let fixture = Fixture::new(&["WaitZ", "WaitA"]);
     let (sidecar, _) = fixture.write("native");
     let original: Value = serde_json::from_slice(
@@ -375,12 +375,12 @@ fn await_native_binding_mutations_remain_strictly_admitted() {
             }
             _ => unreachable!(),
         }
-        let result = filament_contract_model::read_checked_package(
+        let result = filament_contract_model::CheckedPackage::read(
             &serde_json::to_vec(&wire).unwrap(),
             CheckedPackageReadLimits::bounded(),
             &evidence,
         );
-        let CheckedPackageDispatchResult::AdmittedV2(package) = result else {
+        let CheckedPackageReadResult::Admitted(package) = result else {
             panic!("{case} must reach the selection comparison after strict admission: {result:?}");
         };
         departure(&sidecar, &package, axis, Some("await Flow::WaitZ"));

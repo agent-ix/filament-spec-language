@@ -1148,9 +1148,7 @@ mod tests {
             lock["profile_selections"],
             serde_json::json!([{"role": "temporal_profile", "definition": {
                 "authority": "agent-ix",
-                "identity": "filament.temporal.event-position.false-extension/v1"}},
-                {"role": "execution_accounting", "definition": {
-                    "authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY}}])
+                "identity": "filament.temporal.event-position.false-extension/v1"}}])
         );
         assert_eq!(claim.node().package(), "fixture");
         assert_eq!(claim.origin().role().as_str(), "claim");

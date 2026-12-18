@@ -10,7 +10,7 @@ use fsl_foundation::Setting;
 
 /// Both readers admit the sole accounting-bound format under their own
 /// artifact-byte ceilings.
-#[trace("FR-096-AC-26")]
+#[trace("FR-096-AC-10", "FR-096-AC-26", "FR-096-AC-28")]
 #[test]
 fn accounting_policy_round_trips_and_preserves_independent_limits() {
     let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
@@ -22,19 +22,7 @@ fn accounting_policy_round_trips_and_preserves_independent_limits() {
         wire["lock"],
         serde_json::to_value(&emission.package().identity().lock).unwrap()
     );
-    let rows = wire["lock"]["profile_selections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .filter(|row| row["role"] == "execution_accounting")
-        .collect::<Vec<_>>();
-    assert_eq!(
-        rows,
-        [&json!({
-            "role": "execution_accounting",
-            "definition": { "authority": "agent-ix", "identity": ACCOUNTING_POLICY },
-        })]
-    );
+    assert_eq!(wire["lock"]["profile_selections"], json!([]));
     let bytes = emission.package().bytes();
     let exact = V2ReadLimits::fixture().with_artifact_bytes(bytes.len());
     let fsl_read = |limits| {
@@ -81,7 +69,7 @@ fn accounting_policy_round_trips_and_preserves_independent_limits() {
     assert!(ir_stop.path.is_none());
 }
 
-#[trace("FR-096-AC-26")]
+#[trace("FR-096-AC-29")]
 #[test]
 fn accounting_policy_refuses_invalid_package_bindings() {
     let (_, package) = package_from_text("function p using v(x: Integer): Integer pure { x + 1 }");
@@ -128,40 +116,9 @@ fn accounting_policy_refuses_invalid_package_bindings() {
         };
         assert_eq!(pointer.as_str(), "/accounting_policy");
     }
-
-    let index = known_good["lock"]["profile_selections"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .position(|row| row["role"] == "execution_accounting")
-        .expect("the writer added the accounting binding");
-    let mut wire = known_good;
-    wire["lock"]["profile_selections"][index]["definition"]["identity"] =
-        json!("filament.value.accounting/v99");
-    let bytes = wire_bytes(&wire).unwrap();
-    let Err(StageFailure::Refused(refusal)) = crate::read::read_checked_package_at(
-        &bytes,
-        library(),
-        emission.artifact_identity().clone(),
-        V2ReadLimits::fixture(),
-        emission.evidence(),
-    ) else {
-        panic!("an invalid lock accounting binding must refuse");
-    };
-    let crate::V2ReadRefusal::Envelope { refusal: ir, .. } = &refusal else {
-        panic!("the refusal must retain IR's typed binding cause");
-    };
-    assert_eq!(ir.cause, Some(CheckedPackageRefusalCause::InvalidValue));
-    let Some(fsl_foundation::diagnostic::Locus::Artifact { pointer, .. }) = refusal.locus() else {
-        panic!("the invalid lock member must have an artifact locus");
-    };
-    assert_eq!(
-        pointer.as_str(),
-        format!("/lock/profile_selections/{index}/definition/identity")
-    );
 }
 
-#[trace("FR-096-AC-26")]
+#[trace("FR-096-AC-30")]
 #[test]
 fn accounting_policy_refuses_invalid_dependencies_before_admission() {
     let first_dependency_name = "test/accounting-a";

@@ -474,7 +474,7 @@ fn missing_dispatch_table_refuses_by_name_instead_of_using_the_declared_body() {
         }
         let limits = V2ReadLimits::bounded(16_777_216);
         let bytes = serde_json::to_vec(&wire).unwrap();
-        let CheckedPackageDispatchResult::AdmittedV2(admitted) = read_checked_package(&bytes, limits.for_ir(), &evidence) else {
+        let CheckedPackageReadResult::Admitted(admitted) = filament_contract_model::CheckedPackage::read(&bytes, limits.for_ir(), &evidence) else {
             panic!("an absent row is distinct from an ill-formed table")
         };
         let mut budget = limits.native_join_budget();

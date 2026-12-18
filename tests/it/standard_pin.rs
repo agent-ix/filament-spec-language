@@ -161,16 +161,34 @@ fn no_file_locates_the_standard_by_variable_or_sibling_path() {
 #[test]
 #[trace("TC-2142", "FR-760-AC-4", "FSpec-TC-1643", "FSpec-FR-660-AC-4")]
 fn a_checked_package_of_another_document_type_is_refused() {
-    let mut fixture = pinned_fixture();
+    let emitted = crate::support::front_end::emitted(
+        fsl_foundation::SourceIdentity::new("agent-ix", "test:standard-pin"),
+        "standard-pin.native",
+        b"language \"ix:native\" edition \"1-draft\";\nprofile v = \"filament.value.complete/v1\";\nfunction p using v(x: Integer): Integer pure { x + 1 }\n",
+        &Default::default(),
+        &Default::default(),
+    )
+    .expect("the current S4 producer emits a package");
+    let evidence = emitted.emission().evidence();
+    let current = emitted.package().bytes();
+    assert!(matches!(
+        filament_contract_model::CheckedPackage::read(
+            current,
+            filament_contract_model::CheckedPackageReadLimits::bounded(),
+            evidence,
+        ),
+        filament_contract_model::CheckedPackageReadResult::Admitted(_)
+    ));
+    let mut fixture: Value = serde_json::from_slice(current).expect("current package JSON");
+    assert_eq!(fixture["contract_version"], fsl_package::CHECKED_PACKAGE);
     fixture["contract_version"] = Value::from("filament.checked-package/v2");
     let bytes = serde_json::to_vec(&fixture).expect("fixture re-encodes");
-    let evidence = filament_contract_model::CheckedPackageEvidence::new();
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         &bytes,
         filament_contract_model::CheckedPackageReadLimits::bounded(),
-        &evidence,
+        evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::Refused(refusal) => {
+        filament_contract_model::CheckedPackageReadResult::Refused(refusal) => {
             assert_eq!(
                 refusal.code,
                 filament_contract_model::CheckedPackageRefusalCode::UnknownContractVersion
@@ -178,6 +196,10 @@ fn a_checked_package_of_another_document_type_is_refused() {
             assert_eq!(
                 refusal.contract_version.as_deref(),
                 Some("filament.checked-package/v2")
+            );
+            assert_eq!(
+                refusal.loci[0].path.as_ref().unwrap().as_str(),
+                "/contract_version"
             );
         }
         other => panic!("another document type was not refused: {other:?}"),

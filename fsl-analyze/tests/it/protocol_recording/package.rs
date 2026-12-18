@@ -209,15 +209,13 @@ fn with_subject_package_input<R>(
         edit(&mut wire);
         serde_json::to_vec(&wire).unwrap()
     });
-    let admitted = match filament_contract_model::read_checked_package_with_budget(
+    let admitted = match filament_contract_model::CheckedPackage::read_with_budget(
         edited.as_deref().unwrap_or(bytes),
         filament_contract_model::CheckedPackageReadLimits::bounded(),
         &evidence,
         &mut original.lock().unwrap(),
     ) {
-        filament_contract_model::CheckedPackageBudgetedDispatchResult::AdmittedV2(package) => {
-            package
-        }
+        filament_contract_model::CheckedPackageBudgetedReadResult::Admitted(package) => package,
         other => panic!("actual emitted package must admit: {other:?}"),
     };
     let identities =
@@ -445,9 +443,11 @@ fn selected_requirement_form_retains_its_typed_recording_refusal() {
         fsl_package::BareClauseFormRefusal::NativeAllocation { requested, source },
     ));
     assert_eq!(refusal.code(), ALLOCATION_FAILED);
-    assert!(matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
+    assert!(
+        matches!(refusal.native_prefix(), Some(NativeProtocolPrefixRefusal::Key(
         ModelKeyError::Encoding(EncodingRefusal::Allocation { requested: actual })
-    )) if *actual == requested));
+    )) if *actual == requested)
+    );
 
     let horizon = LimitExceeded::new(Setting::S3WorkUnits, u64::MAX, u128::from(u64::MAX) + 1);
     let domain = LimitExceeded::new(Setting::S3Nodes, 64, 65);

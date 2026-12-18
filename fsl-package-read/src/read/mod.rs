@@ -77,7 +77,7 @@ pub(crate) fn admitted_packages_from_map(
 /// emissions are read only after their own dependencies, with exact package
 /// identities selected by each package lock.
 #[implements("FR-640-AC-17")]
-#[implements("FR-096-AC-26")]
+#[implements("FR-096-AC-30")]
 pub fn read_import_view(
     package: &EmittedPackage,
     artifact_identity: RawSourceRef,
@@ -671,7 +671,7 @@ fn refused(refusal: V2ReadRefusal) -> V2ReadOutcome {
 /// `evidence` supplies selected domain package documents, admitted
 /// dependency packages and supported features. The caller supplies the
 /// package's expected library name from its manifest or import declaration.
-#[implements("FR-096-AC-26")]
+#[implements("FR-096-AC-28", "FR-096-AC-29")]
 pub fn read_checked_package_at(
     bytes: &[u8],
     identity: LibraryName,

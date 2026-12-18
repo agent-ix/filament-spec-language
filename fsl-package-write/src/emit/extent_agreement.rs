@@ -32,8 +32,8 @@
 //! outside that agreement: only its own extent is asserted.
 
 use filament_contract_model::{
-    read_checked_package, CheckedNodeId, CheckedNodeTag, CheckedPackageDispatchResult,
-    CheckedPackageEvidence, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage, CompleteLoweringProfileV2,
+    CheckedNodeId, CheckedNodeTag, CheckedPackage as IrCheckedPackage, CheckedPackageEvidence,
+    CheckedPackageReadLimits, CheckedPackageReadResult, CompleteLoweringProfileV2,
     CompleteLoweringRecordV2,
 };
 use filament_semantic_value::checking::CheckMode;
@@ -191,12 +191,12 @@ fn read_emission(emission: &Emission) -> (Value, Box<IrCheckedPackage>) {
     for feature in wire["lock"]["required_features"].as_array().unwrap() {
         evidence.support_feature(feature.as_str().unwrap());
     }
-    let result = read_checked_package(
+    let result = filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     );
-    let CheckedPackageDispatchResult::AdmittedV2(admitted) = result else {
+    let CheckedPackageReadResult::Admitted(admitted) = result else {
         panic!("IR admits the emitted package: {result:?}");
     };
     (wire, admitted)
@@ -906,8 +906,12 @@ fn bounded_quantity_emission_round_trips_with_exact_bounds_and_dependencies() {
             .expect("bounded node");
         let expected_path = format!("/semantic_graph/nodes/{position}{suffix}");
         let bytes = crate::emit::tests::wire_bytes(&bad).expect("wire JSON");
-        let CheckedPackageDispatchResult::Refused(refusal) =
-            read_checked_package(&bytes, CheckedPackageReadLimits::bounded(), &evidence)
+        let CheckedPackageReadResult::Refused(refusal) =
+            filament_contract_model::CheckedPackage::read(
+                &bytes,
+                CheckedPackageReadLimits::bounded(),
+                &evidence,
+            )
         else {
             panic!("noncanonical, reversed or path-disagreeing endpoint must refuse");
         };

@@ -3,17 +3,20 @@
 //! package, read only through `fsl_package::protocol_view` (ADR-036 PA-3,
 //! PA-6).
 
-use crate::protocol_analysis::{
-    choice_premises, pair_channels, CapacityPremise, DeliveryPremise,
-    OrderingPremise, OverflowPremise, PremiseRefusal,
-};
 use super::protocol_premises_from_view;
-use crate::config_version_fixture::{config_version_domain_document, CONFIG_VERSION_PACKAGE_IDENTITY};
-use ix_trace_rs::trace;
+use crate::config_version_fixture::{
+    config_version_domain_document, CONFIG_VERSION_PACKAGE_IDENTITY,
+};
+use crate::protocol_analysis::{
+    choice_premises, pair_channels, CapacityPremise, DeliveryPremise, OrderingPremise,
+    OverflowPremise, PremiseRefusal,
+};
 use filament_contract_model::{
-    CheckedNodeId, CheckedPackageDispatchResult, CheckedPackageReadLimits, CheckedPackage as IrCheckedPackage,
+    CheckedNodeId, CheckedPackage as IrCheckedPackage, CheckedPackageReadLimits,
+    CheckedPackageReadResult,
 };
 use fsl_package::protocol_view::protocol_view;
+use ix_trace_rs::trace;
 
 fn text() -> String {
     format!(
@@ -51,7 +54,8 @@ fn admitted() -> Box<IrCheckedPackage> {
         &packages,
         &fsl_replay_spine::spine::DependencyInput::default(),
         fsl_replay_spine::spine::SpineLimits::default(),
-    ).expect("the ConfigVersion unit compiles");
+    )
+    .expect("the ConfigVersion unit compiles");
     let emission = fsl_package::emit(
         &compiled.package,
         &fsl_package::EmitRequest::new(fsl_package_base::EmitLimits::fixture())
@@ -65,12 +69,12 @@ fn admitted() -> Box<IrCheckedPackage> {
             config_version_domain_document().as_slice(),
         )
         .expect("fresh domain evidence");
-    match filament_contract_model::read_checked_package(
+    match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         CheckedPackageReadLimits::bounded(),
         &evidence,
     ) {
-        CheckedPackageDispatchResult::AdmittedV2(admitted) => admitted,
+        CheckedPackageReadResult::Admitted(admitted) => admitted,
         other => panic!("IR admits the package: {other:?}"),
     }
 }

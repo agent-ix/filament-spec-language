@@ -162,6 +162,6 @@ fn an_unknown_or_missing_profile_binding_refuses() {
 fn a_unit_without_a_protocol_reference_selects_no_protocol_profile() {
     for profile in [None, Some(PROFILE)] {
         let wire = compile(&unit(profile, "")).expect("the unit compiles");
-        assert_eq!(wire["lock"]["profile_selections"], json!([{"role": "execution_accounting", "definition": {"authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY}}]), "{profile:?}");
+        assert_eq!(wire["lock"]["profile_selections"], json!([]), "{profile:?}");
     }
 }

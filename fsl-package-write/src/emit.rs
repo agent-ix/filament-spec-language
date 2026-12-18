@@ -19,7 +19,7 @@ use std::{
 };
 
 use filament_contract_model::{
-    bind_checked_package_lock, encode_checked_package_with_protocol_requirement_occurrences,
+    encode_checked_package_with_protocol_requirement_occurrences,
     ApplicationOperator, CheckedAbstractionField, CheckedAbstractionFrame,
     CheckedAbstractionIdentity, CheckedAbstractionObject, CheckedAbstractionParameter,
     CheckedAbstractionPopulation, CheckedAbstractionRelationship, CheckedArtifactRef,
@@ -8780,7 +8780,7 @@ fn emit_package_nodes(
     let root = DefinitionRole::Root.identity();
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::PreLockGraphTemporal));
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Lock));
-    let mut lock = CheckedPackageLock {
+    let lock = CheckedPackageLock {
         sources: sources.into_iter().collect(),
         edition: edition.clone(),
         profile_selections: profile_selections.clone(),
@@ -8790,7 +8790,6 @@ fn emit_package_nodes(
         refinement_internals: None,
         dependency_clock_selections: dependency_clock_selections(package),
     };
-    bind_checked_package_lock(&mut lock)?;
     probe.event(EmitProbeEvent::PhaseFinished(S4Phase::Lock));
 
     probe.event(EmitProbeEvent::PhaseStarted(S4Phase::Inspection));

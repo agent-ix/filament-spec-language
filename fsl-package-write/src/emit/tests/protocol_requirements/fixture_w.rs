@@ -1495,8 +1495,8 @@ fn tc134_strict_reader_admits_compensation_rows() {
     evidence
         .insert_domain_package_document(package_identity(&document()[..]), &document()[..])
         .expect("a fresh evidence key");
-    let filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(admitted) =
-        filament_contract_model::read_checked_package(
+    let filament_contract_model::CheckedPackageReadResult::Admitted(admitted) =
+        filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             filament_contract_model::CheckedPackageReadLimits::bounded(),
             &evidence,

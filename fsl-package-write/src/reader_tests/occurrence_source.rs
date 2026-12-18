@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 #[cfg(test)]
 mod tests {
-    use fsl_package_read::occurrence_source::{
-        body_source, occurrence_source, BodySourceCoordinate, OccurrenceSourceRefusal,
-    };
     use filament_contract_model::{
         CheckedBodyLocationOrigin, CheckedBodyLocationReadError, CheckedKeyOrdinal,
     };
-    use std::cmp::Ordering;
+    use fsl_package_read::occurrence_source::{
+        body_source, occurrence_source, BodySourceCoordinate, OccurrenceSourceRefusal,
+    };
     use ix_trace_rs::trace;
+    use std::cmp::Ordering;
 
     #[trace("FR-531-AC-39", "FSpec-FR-322-AC-510")]
     #[test]
@@ -21,12 +21,12 @@ mod tests {
             &crate::EmitRequest::new(crate::EmitLimits::new(1 << 20)),
         )
         .unwrap();
-        let package = match filament_contract_model::read_checked_package(
+        let package = match filament_contract_model::CheckedPackage::read(
             emission.package().bytes(),
             fsl_package_base::V2ReadLimits::fixture().for_ir(),
             emission.evidence(),
         ) {
-            filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+            filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
             other => panic!("authentic repeated body must read: {other:?}"),
         };
         let rows = &package.checked_term_data().unwrap().body_locations;

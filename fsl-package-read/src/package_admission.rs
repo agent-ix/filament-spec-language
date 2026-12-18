@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 #[cfg(any(test, feature = "test-support"))]
-use filament_contract_model::{read_checked_package, CheckedPackageDispatchResult};
+use filament_contract_model::CheckedPackageReadResult;
 use filament_contract_model::{
-    CheckedArtifactRef, CheckedPackageEvidence, CheckedPackageRefusal, CheckedPackageRefusalCause,
-    CheckedPackageRefusalCode, CheckedPackage as IrCheckedPackage,
+    CheckedArtifactRef, CheckedPackage as IrCheckedPackage, CheckedPackageEvidence,
+    CheckedPackageRefusal, CheckedPackageRefusalCause, CheckedPackageRefusalCode,
 };
 use fsl_foundation::diagnostic::{Code, StageFailure};
 use fsl_semantics::value::{DefinitionRole, ModelRole, TemporalRole};
@@ -137,24 +137,22 @@ pub(crate) fn admit_checked_package_with_dependencies_from_map(
     limits: V2ReadLimits,
 ) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
     let evidence = checked_package_evidence_for_tests(documents, dependencies)?;
-    match read_checked_package(bytes, limits.for_ir(), &evidence) {
-        CheckedPackageDispatchResult::AdmittedV2(package) => {
+    match filament_contract_model::CheckedPackage::read(bytes, limits.for_ir(), &evidence) {
+        CheckedPackageReadResult::Admitted(package) => {
             if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
             Ok(*package)
         }
-        CheckedPackageDispatchResult::Refused(mut refusal) => {
+        CheckedPackageReadResult::Refused(mut refusal) => {
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
             Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes)))
         }
-        CheckedPackageDispatchResult::Incomplete(incomplete) => {
-            Err(reader_ceiling_refusal(incomplete))
-        }
-        CheckedPackageDispatchResult::CatalogUnavailable(error) => {
+        CheckedPackageReadResult::Incomplete(incomplete) => Err(reader_ceiling_refusal(incomplete)),
+        CheckedPackageReadResult::CatalogUnavailable(error) => {
             Err(unavailable_catalog_refusal(error))
         }
-        CheckedPackageDispatchResult::HostAllocationFailed(failure) => {
+        CheckedPackageReadResult::HostAllocationFailed(failure) => {
             Err(host_allocation_failed(failure))
         }
     }
@@ -241,14 +239,14 @@ pub fn admit_checked_package_with_evidence(
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
-    match filament_contract_model::read_checked_package_with_budget(
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
+    match filament_contract_model::CheckedPackage::read_with_budget(
         bytes,
         limits.for_ir(),
         evidence,
         budget,
     ) {
-        Read::AdmittedV2(package) => {
+        Read::Admitted(package) => {
             if let Some(refusal) = crate::internal::plan_candidate_refusal(&package) {
                 return Err(of_reader_refusal(&refusal));
             }
@@ -275,19 +273,19 @@ pub fn read_checked_package_with_extensions(
     extensions: &fsl_semantics::library::bundle::DefinitionCatalog,
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
-) -> filament_contract_model::CheckedPackageBudgetedDispatchResult {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+) -> filament_contract_model::CheckedPackageBudgetedReadResult {
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
     let catalog = checked_package_definition_catalog(extensions);
-    match filament_contract_model::read_checked_package_with_catalog_and_budget(
+    match filament_contract_model::CheckedPackage::read_catalog_with_budget(
         bytes,
         limits.for_ir(),
         evidence,
         &catalog,
         budget,
     ) {
-        Read::AdmittedV2(package) => match crate::internal::plan_candidate_refusal(&package) {
+        Read::Admitted(package) => match crate::internal::plan_candidate_refusal(&package) {
             Some(refusal) => Read::Refused(refusal),
-            None => Read::AdmittedV2(package),
+            None => Read::Admitted(package),
         },
         Read::Refused(mut refusal) => {
             crate::internal::locate_plan_candidate_refusal(bytes, &mut refusal);
@@ -314,9 +312,9 @@ pub fn admit_checked_package_with_catalog(
     limits: V2ReadLimits,
     budget: &mut filament_contract_model::NativeJoinBudget,
 ) -> Result<IrCheckedPackage, PackageAdmissionRefusal> {
-    use filament_contract_model::CheckedPackageBudgetedDispatchResult as Read;
+    use filament_contract_model::CheckedPackageBudgetedReadResult as Read;
     match read_checked_package_with_extensions(bytes, evidence, extensions, limits, budget) {
-        Read::AdmittedV2(package) => Ok(*package),
+        Read::Admitted(package) => Ok(*package),
         Read::Refused(refusal) => Err(of_reader_refusal(&refusal).naming_identity_in(Some(bytes))),
         Read::BudgetIncomplete(incomplete) => Err(budget_incomplete_refusal(incomplete)),
         Read::Exhausted(exhausted) => Err(budget_exhausted_refusal(exhausted, budget)),

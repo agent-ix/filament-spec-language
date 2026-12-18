@@ -47,12 +47,12 @@ fn rooted_conditions_keep_claim_regions_and_raw_formula_visits() {
     let emission = crate::original_source_operation(&checked).unwrap()
         .emit(&crate::EmitRequest::fixture().selections(&selections))
         .unwrap();
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         fsl_package_base::V2ReadLimits::fixture().for_ir(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
     let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -215,12 +215,12 @@ temporal A using t over (c: Counter) clock "events" on origin { holds(if c.ok th
     let emission = crate::original_source_operation(&checked).unwrap()
         .emit(&crate::EmitRequest::fixture().selections(&selections))
         .unwrap();
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         fsl_package_base::V2ReadLimits::fixture().for_ir(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("authentic consuming rows admit: {other:?}"),
     };
     let mut supply_budget = NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -374,12 +374,12 @@ fn admitted_population_parameter_types_preserve_absence_zero_and_maximum() {
     evidence
         .insert_domain_package_document("acme/orders", model.as_slice())
         .unwrap();
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         fsl_package_base::V2ReadLimits::fixture().for_ir(),
         &evidence,
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("source-emitted package must be admitted: {other:?}"),
     };
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -527,12 +527,12 @@ fn compact_body_projection_reconstructs_paths_and_refuses_exhaustion() {
     );
     let request = crate::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 20));
     let emission = crate::emit(&checked, &request).unwrap();
-    let package = match filament_contract_model::read_checked_package(
+    let package = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         fsl_package_base::V2ReadLimits::fixture().for_ir(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the authentic emitted body must read: {other:?}"),
     };
     let rows = &package.checked_term_data().unwrap().body_locations;
@@ -577,12 +577,12 @@ fn unpaid_and_admitted_body_paths(
     let (_, checked) = crate::emit::tests::package_from_text(source);
     let request = crate::EmitRequest::new(fsl_package_base::EmitLimits::new(1 << 20));
     let emission = crate::emit(&checked, &request).unwrap();
-    let admitted = match filament_contract_model::read_checked_package(
+    let admitted = match filament_contract_model::CheckedPackage::read(
         emission.package().bytes(),
         fsl_package_base::V2ReadLimits::fixture().for_ir(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => panic!("the authentic emitted body must read: {other:?}"),
     };
     let mut budget = filament_contract_model::NativeJoinBudget::new(10_000_000, 10_000_000);
@@ -730,12 +730,12 @@ fn compact_body_projection_refuses_a_captured_coordinate_that_cannot_fit() {
         serde_json::from_slice(emission.package().bytes()).unwrap();
     wire["checked_term_data"]["body_locations"][0]["location"]["down"] =
         serde_json::json!(["18446744073709551616"]);
-    let package = match filament_contract_model::read_checked_package(
+    let package = match filament_contract_model::CheckedPackage::read(
         &serde_json::to_vec(&wire).unwrap(),
         fsl_package_base::V2ReadLimits::fixture().for_ir(),
         emission.evidence(),
     ) {
-        filament_contract_model::CheckedPackageDispatchResult::AdmittedV2(package) => package,
+        filament_contract_model::CheckedPackageReadResult::Admitted(package) => package,
         other => {
             panic!("the reader retains arbitrary producer-selected coordinates: {other:?}")
         }

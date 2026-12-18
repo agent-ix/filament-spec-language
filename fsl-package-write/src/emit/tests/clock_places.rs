@@ -1692,12 +1692,12 @@ fn the_strict_reader_still_refuses_two_timed_roots_with_the_same_declared_name()
         &serde_json::to_string(&duplicate).unwrap(),
     );
     let wire: Value = serde_json::from_str(&wire).expect("the replaced references decode");
-    let result = filament_contract_model::read_checked_package(
+    let result = filament_contract_model::CheckedPackage::read(
         &wire_bytes(&wire).expect("canonical duplicate fixture bytes"),
         V2ReadLimits::fixture().for_ir(),
         &evidence,
     );
-    let filament_contract_model::CheckedPackageDispatchResult::Refused(failure) = result else {
+    let filament_contract_model::CheckedPackageReadResult::Refused(failure) = result else {
         panic!("the repeated declaration name remains ambiguous");
     };
     assert_eq!(

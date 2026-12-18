@@ -115,10 +115,7 @@ fn base_lock(dependency_selections: Vec<Value>) -> Value {
         "definition_selections": [],
         "dependency_selections": dependency_selections,
         "edition": selection("edition", "edition-def"),
-        "profile_selections": [{
-            "role": "execution_accounting",
-            "definition": {"authority": "agent-ix", "identity": filament_contract_model::ACCOUNTING_POLICY},
-        }],
+        "profile_selections": [],
         "required_features": [],
     })
 }
