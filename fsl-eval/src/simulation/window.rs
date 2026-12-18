@@ -6,6 +6,7 @@
 use std::cell::Cell;
 use std::mem::size_of;
 use std::num::NonZeroUsize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Condvar, Mutex};
 
 use ix_trace_rs::implements;
@@ -18,6 +19,7 @@ enum Slot<D, T> {
     Ready(T),
     Taken,
     Abandoned,
+    Discarded,
 }
 
 struct ParentSlot<D, T> {
@@ -29,6 +31,7 @@ struct ParentSlot<D, T> {
 /// committed to this parent until the coordinator consumes its result.
 pub(super) struct ParentWriter<'a, D, T> {
     slot: &'a ParentSlot<D, T>,
+    closed: &'a AtomicBool,
     ordinal: usize,
     descriptor: D,
     scratch_bytes: usize,
@@ -48,12 +51,24 @@ impl<D, T> ParentWriter<'_, D, T> {
     }
 
     /// Publish privately, to this parent's reserved slot. The caller's
-    /// producer must retain no more than the granted scratch capacity.
-    pub(super) fn complete(self, result: T) {
+    /// producer must retain no more than the granted scratch capacity. A
+    /// cutoff may already have discarded the slot; then it accepts nothing.
+    pub(super) fn complete(self, result: T) -> bool {
         let mut slot = self.slot.state.lock().expect("frontier slot lock");
-        debug_assert!(matches!(*slot, Slot::Writing));
-        *slot = Slot::Ready(result);
-        self.slot.ready.notify_one();
+        match *slot {
+            Slot::Writing if self.closed.load(Ordering::Acquire) => {
+                *slot = Slot::Discarded;
+                self.slot.ready.notify_one();
+                false
+            }
+            Slot::Writing => {
+                *slot = Slot::Ready(result);
+                self.slot.ready.notify_one();
+                true
+            }
+            Slot::Discarded => false,
+            _ => unreachable!("a frontier writer completes once"),
+        }
     }
 }
 
@@ -64,7 +79,11 @@ impl<D, T> Drop for ParentWriter<'_, D, T> {
         // ready; an abandoned one cannot be restarted or mistaken for ready.
         let mut slot = self.slot.state.lock().expect("frontier slot lock");
         if matches!(*slot, Slot::Writing) {
-            *slot = Slot::Abandoned;
+            *slot = if self.closed.load(Ordering::Acquire) {
+                Slot::Discarded
+            } else {
+                Slot::Abandoned
+            };
             self.slot.ready.notify_one();
         }
     }
@@ -112,9 +131,24 @@ pub(super) struct FrontierWindow<'admission, D, T> {
     next_start: Cell<usize>,
     next_commit: Cell<usize>,
     parent_scratch: usize,
+    closed: AtomicBool,
+}
+
+/// The coordinator closes admission before the surrounding thread scope
+/// drains its writers, even when it returns an error or unwinds.
+pub(super) struct CloseWindow<'window, 'admission, D, T>(&'window FrontierWindow<'admission, D, T>);
+
+impl<D, T> Drop for CloseWindow<'_, '_, D, T> {
+    fn drop(&mut self) {
+        self.0.close();
+    }
 }
 
 impl<'admission, D, T> FrontierWindow<'admission, D, T> {
+    fn fixed_overhead() -> usize {
+        size_of::<Self>() + size_of::<FrontierAdmission>() + size_of::<CloseWindow<'_, '_, D, T>>()
+    }
+
     fn slot_overhead(descriptor_heap_bytes: usize) -> usize {
         size_of::<ParentSlot<D, T>>()
             .saturating_add(size_of::<ParentWriter<'_, D, T>>())
@@ -136,7 +170,7 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
         descriptor_heap_bytes: usize,
         descriptors: impl ExactSizeIterator<Item = D>,
     ) -> Result<Self, ExpansionStop> {
-        let fixed = size_of::<Self>() + size_of::<FrontierAdmission>();
+        let fixed = Self::fixed_overhead();
         let overhead = Self::slot_overhead(descriptor_heap_bytes);
         let per_parent = overhead.saturating_add(minimum_parent_scratch).max(1);
         let ready = descriptors.len();
@@ -198,6 +232,7 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
             next_start: Cell::new(0),
             next_commit: Cell::new(0),
             parent_scratch,
+            closed: AtomicBool::new(false),
         })
     }
 
@@ -205,9 +240,33 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
         self.slots.len()
     }
 
+    pub(super) fn close_on_exit(&self) -> CloseWindow<'_, 'admission, D, T> {
+        CloseWindow(self)
+    }
+
+    /// Stop accepting starts and completions at the canonical cutoff. The
+    /// allocation remains exclusively borrowed until the last outstanding
+    /// writer has returned, so a late writer cannot target a reused slot.
+    #[implements("FR-101-AC-18")]
+    fn close(&self) {
+        if self.closed.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        for slot in &self.slots {
+            let mut state = slot.state.lock().expect("frontier slot lock");
+            if !matches!(*state, Slot::Taken | Slot::Abandoned | Slot::Discarded) {
+                *state = Slot::Discarded;
+                slot.ready.notify_one();
+            }
+        }
+    }
+
     /// Issue the next start in order, at most once per reserved slot. Even
     /// if a later worker finishes, it cannot admit work past this window.
     pub(super) fn start_next(&self) -> Option<ParentWriter<'_, D, T>> {
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
         let index = self.next_start.get();
         let slot = self.slots.get(index)?;
         let mut state = slot.state.lock().expect("frontier slot lock");
@@ -217,6 +276,7 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
         self.next_start.set(index + 1);
         Some(ParentWriter {
             slot,
+            closed: &self.closed,
             ordinal: self.first + index,
             descriptor,
             scratch_bytes: self.parent_scratch,
@@ -237,6 +297,9 @@ impl<'admission, D, T> FrontierWindow<'admission, D, T> {
     }
 
     fn take_at_cursor(&self, wait: bool) -> Option<(usize, T)> {
+        if self.closed.load(Ordering::Acquire) {
+            return None;
+        }
         let index = self.next_commit.get();
         let slot = self.slots.get(index)?;
         let mut state = slot.state.lock().expect("frontier slot lock");
@@ -264,6 +327,96 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::channel;
 
+    struct Tracked<'a>(&'a AtomicUsize);
+
+    impl Drop for Tracked<'_> {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    #[trace("FR-101-AC-16", "FR-101-AC-18")]
+    #[test]
+    fn cutoff_rejects_late_completion_and_fences_slot_reuse() {
+        type Window = FrontierWindow<'static, u64, Tracked<'static>>;
+        let mut admission = FrontierAdmission::new(NonZeroUsize::new(4).expect("four workers"));
+        let minimum = 1024;
+        let limit = Window::fixed_overhead() + 4 * (Window::slot_overhead(0) + minimum);
+        let dropped = AtomicUsize::new(0);
+        let batch: FrontierWindow<'_, u64, Tracked<'_>> = admission
+            .reserve(17, limit, minimum, 0, [0, 1, 2, 3].into_iter())
+            .expect("four parents fit");
+        let first = batch.start_next().expect("first parent");
+        let ready = batch.start_next().expect("second parent");
+        let late = batch.start_next().expect("third parent");
+        assert!(first.complete(Tracked(&dropped)));
+        assert!(ready.complete(Tracked(&dropped)));
+        let (ordinal, committed_result) = batch.take_next().expect("commit the first parent");
+        assert_eq!(ordinal, 17);
+        std::thread::scope(|scope| {
+            let close = batch.close_on_exit();
+            let (release, wait) = channel();
+            let dropped = &dropped;
+            scope.spawn(move || {
+                wait.recv().expect("coordinator closed admission");
+                assert!(!late.complete(Tracked(dropped)), "late result was rejected");
+            });
+            // The second parent is already Ready, the third is Writing and
+            // the fourth is still Queued. None may survive this cutoff.
+            drop(close);
+            assert!(batch.start_next().is_none());
+            assert!(batch.take_next().is_none());
+            assert_eq!(dropped.load(Ordering::Relaxed), 1);
+            release.send(()).expect("release the delayed writer");
+        });
+        assert_eq!(dropped.load(Ordering::Relaxed), 2);
+        drop(committed_result);
+        assert_eq!(dropped.load(Ordering::Relaxed), 3);
+        // Only now can the borrow of admission end. This is a fresh window
+        // even if the new parent has the same ordinal as the discarded one.
+        drop(batch);
+        let next: FrontierWindow<'_, u64, Tracked<'_>> = admission
+            .reserve(19, limit, minimum, 0, [2].into_iter())
+            .expect("all physical capacity returned");
+        let writer = next.start_next().expect("fresh writer");
+        assert_eq!(writer.ordinal(), 19);
+        assert!(writer.complete(Tracked(&dropped)));
+        let (ordinal, result) = next.take_next().expect("fresh result");
+        assert_eq!(ordinal, 19);
+        drop(result);
+        assert_eq!(dropped.load(Ordering::Relaxed), 4);
+    }
+
+    #[trace("FR-101-AC-18")]
+    #[test]
+    fn abandoned_writer_wakes_the_cursor_without_publishing_the_suffix() {
+        type Window = FrontierWindow<'static, u64, u64>;
+        let mut admission = FrontierAdmission::new(NonZeroUsize::new(2).expect("two workers"));
+        let minimum = 1024;
+        let limit = Window::fixed_overhead() + 2 * (Window::slot_overhead(0) + minimum);
+        let batch: FrontierWindow<'_, u64, u64> = admission
+            .reserve(4, limit, minimum, 0, [0, 1].into_iter())
+            .expect("two parents fit");
+        let close = batch.close_on_exit();
+        let first = batch.start_next().expect("first writer");
+        let second = batch.start_next().expect("second writer");
+        assert!(second.complete(1));
+        drop(first);
+        assert!(
+            batch.wait_next().is_none(),
+            "abandonment stops at the cursor"
+        );
+        drop(close);
+        assert!(batch.take_next().is_none());
+        drop(batch);
+        let fresh: FrontierWindow<'_, u64, u64> = admission
+            .reserve(4, limit, minimum, 0, [0].into_iter())
+            .expect("abandoned slot no longer owns capacity");
+        let writer = fresh.start_next().expect("fresh writer");
+        assert!(writer.complete(0));
+        assert_eq!(fresh.take_next(), Some((4, 0)));
+    }
+
     #[trace("FR-101-AC-16", "FR-101-AC-17", "FR-101-AC-18")]
     #[test]
     fn slow_first_parent_holds_the_global_start_window_and_private_scratch() {
@@ -272,7 +425,7 @@ mod tests {
         let mut admission = FrontierAdmission::new(workers);
         let minimum = 1024;
         let slot = Window::slot_overhead(0) + minimum;
-        let fixed = size_of::<Window>() + size_of::<FrontierAdmission>();
+        let fixed = Window::fixed_overhead();
         let limit = fixed + 2 * slot;
         let pulled = Cell::new(0);
         let descriptors = [0u64, 1, 2, 3, 4].into_iter().map(|parent| {

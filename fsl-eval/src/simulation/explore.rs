@@ -668,36 +668,63 @@ where
                 Ok(window) => window,
                 Err(stop) => return run.commit(system, Ok(Ok(Expanded::Stopped(stop)))),
             };
-            let expand = |state: &S::State, scratch_bytes| {
-                expand_under_scratch(system, state, identity, order, scratch_bytes)
+            let expand = |descriptor: &QueuedState<S::State>, scratch_bytes| {
+                // An unexpected evaluator unwind is a fault of this parent,
+                // not of the thread scope. Keep only its bounded typed stop;
+                // a speculative panic payload cannot occupy another store.
+                std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    descriptor.with_restored(system, |state| {
+                        expand_under_scratch(system, state, identity, order, scratch_bytes)
+                    })
+                }))
+                .unwrap_or_else(|_| {
+                    Err(ExpansionStop {
+                        allocation_requested: None,
+                        cause: CatalogCode::new(
+                            "runtime_invariant",
+                            "established-invariant-broken",
+                        ),
+                        limit: None,
+                    })
+                })
             };
             if window.len() == 1 {
+                let _close = window.close_on_exit();
                 let writer = window.start_next().expect("reserved one parent");
                 debug_assert_eq!(writer.ordinal(), run.committed_parents);
-                let result = writer
-                    .descriptor()
-                    .with_restored(system, |state| expand(state, writer.scratch_bytes()));
-                writer.complete(result);
+                let result = expand(writer.descriptor(), writer.scratch_bytes());
+                assert!(writer.complete(result));
                 let (ordinal, result) = window.take_next().expect("serial completion is ready");
                 debug_assert_eq!(ordinal, run.committed_parents);
                 return run.commit(system, result);
             }
             std::thread::scope(|scope| {
+                let _close = window.close_on_exit();
                 for position in 0..window.len() {
                     let writer = window.start_next().expect("reserved parent");
                     debug_assert_eq!(writer.ordinal(), run.committed_parents + position);
-                    scope.spawn(move || {
-                        let result = writer
-                            .descriptor()
-                            .with_restored(system, |state| expand(state, writer.scratch_bytes()));
-                        writer.complete(result);
+                    // A refused native thread start drops its writer. The
+                    // abandoned slot is a physical fault at its own ordinal
+                    // if the coordinator ever reaches it.
+                    let _ = std::thread::Builder::new().spawn_scoped(scope, move || {
+                        let result = expand(writer.descriptor(), writer.scratch_bytes());
+                        let _ = writer.complete(result);
                     });
                 }
                 for position in 0..window.len() {
                     if position != 0 && poll() {
                         return Ok(Some(run.cancelled()));
                     }
-                    let (ordinal, result) = window.wait_next().expect("started parent completed");
+                    let Some((ordinal, result)) = window.wait_next() else {
+                        return run.commit(
+                            system,
+                            Ok(Ok(Expanded::Stopped(ExpansionStop {
+                                allocation_requested: None,
+                                cause: fsl_foundation::diagnostic::ALLOCATION_FAILED,
+                                limit: None,
+                            }))),
+                        );
+                    };
                     debug_assert_eq!(ordinal, run.committed_parents);
                     if let Some(outcome) = run.commit(system, result)? {
                         return Ok(Some(outcome));
@@ -1343,6 +1370,15 @@ mod parallel_prefix_tests {
     struct RacingParents {
         handoff: Option<(Sender<()>, Mutex<Receiver<()>>)>,
         started: AtomicUsize,
+        early_stop: bool,
+        late_fault: LateFault,
+    }
+
+    #[derive(Clone, Copy, Eq, PartialEq)]
+    enum LateFault {
+        Stop,
+        Encoding,
+        Panic,
     }
 
     const FIRST_STOP: CatalogCode =
@@ -1384,10 +1420,33 @@ mod parallel_prefix_tests {
                     vec![(1, (4, 1)), (0, (2, 1))]
                 }
                 2 => Vec::new(),
+                3 if !self.early_stop => Vec::new(),
+                3 => {
+                    if self.late_fault != LateFault::Stop {
+                        if let Some((_, wait)) = &self.handoff {
+                            wait.lock()
+                                .expect("handoff lock")
+                                .recv_timeout(Duration::from_secs(10))
+                                .expect("later fault evaluated before first stop");
+                        }
+                    }
+                    return Err(ExpansionStop {
+                        allocation_requested: None,
+                        cause: FIRST_STOP,
+                        limit: None,
+                    });
+                }
+                4 if self.late_fault == LateFault::Encoding => vec![(0, (5, 4))],
+                4 if self.late_fault == LateFault::Panic => {
+                    if let Some((notify, _)) = &self.handoff {
+                        notify.send(()).expect("notify first stop");
+                    }
+                    panic!("injected later worker fault");
+                }
                 _ => {
                     return Err(ExpansionStop {
                         allocation_requested: None,
-                        cause: if state.0 == 3 { FIRST_STOP } else { LATER_STOP },
+                        cause: LATER_STOP,
                         limit: None,
                     })
                 }
@@ -1426,6 +1485,14 @@ mod parallel_prefix_tests {
             identity: IdentityLimits,
             scratch_bytes: usize,
         ) -> Result<StateKey, EncodingRefusal> {
+            if state.0 == 5 {
+                if let Some((notify, _)) = &self.handoff {
+                    notify.send(()).expect("notify first stop");
+                }
+                return Err(EncodingRefusal::NoEncoding(
+                    "injected later identity refusal".to_owned(),
+                ));
+            }
             let bytes = crate::simulation::order::bounded_canonical_bytes(
                 &state.0,
                 identity,
@@ -1446,12 +1513,26 @@ mod parallel_prefix_tests {
         limits: ExplorationLimits,
         cancel_at: Option<usize>,
     ) -> (Exploration<u64>, usize, usize) {
+        let (result, started, polls) =
+            run_with_fault(workers, limits, cancel_at, true, LateFault::Stop);
+        (result.expect("test exploration"), started, polls)
+    }
+
+    fn run_with_fault(
+        workers: usize,
+        limits: ExplorationLimits,
+        cancel_at: Option<usize>,
+        early_stop: bool,
+        late_fault: LateFault,
+    ) -> (Result<Exploration<u64>, NotSimulated>, usize, usize) {
         let system = RacingParents {
             handoff: (workers > 1).then(|| {
                 let (sender, receiver) = channel();
                 (sender, Mutex::new(receiver))
             }),
             started: AtomicUsize::new(0),
+            early_stop,
+            late_fault,
         };
         let mut polls = 0;
         let result = explore(
@@ -1465,8 +1546,7 @@ mod parallel_prefix_tests {
                 polls += 1;
                 cancel_at == Some(polls)
             },
-        )
-        .expect("test exploration");
+        );
         (result, system.started.load(Ordering::Relaxed), polls)
     }
 
@@ -1553,5 +1633,86 @@ mod parallel_prefix_tests {
         let shared = &parallel.findings[2];
         assert_eq!(shared.state, key(2));
         assert_eq!(shared.findings.first(), &20);
+    }
+
+    #[trace("FR-101-AC-6", "FR-101-AC-16", "FR-101-AC-18")]
+    #[test]
+    fn late_encoding_and_worker_faults_cannot_replace_the_earlier_cutoff() {
+        let limits = ExplorationLimits::default();
+        for fault in [LateFault::Encoding, LateFault::Panic] {
+            for cancel_at in [None, Some(4)] {
+                let (serial, started, polls) = run_with_fault(1, limits, cancel_at, true, fault);
+                assert_eq!(
+                    started,
+                    if cancel_at.is_some() {
+                        0b00111
+                    } else {
+                        0b01111
+                    }
+                );
+                let (parallel, started, parallel_polls) =
+                    run_with_fault(4, limits, cancel_at, true, fault);
+                assert_eq!(started, 0b11111, "later fault really ran");
+                assert_eq!(parallel_polls, polls);
+                let serial = serial.expect("canonical cutoff precedes fault");
+                let parallel = parallel.expect("late fault never crossed cutoff");
+                assert_same_result(&serial, &parallel);
+                assert_eq!(parallel.findings.len(), 3);
+                let stats = Stats {
+                    states: 5,
+                    transitions: 5,
+                    depth: 1,
+                };
+                let frontier = vec![key(3), key(4)];
+                let expected = if cancel_at.is_some() {
+                    Outcome::Cancelled {
+                        stats,
+                        frontier,
+                        cause: CANCELLED_CAUSE,
+                    }
+                } else {
+                    Outcome::Stopped {
+                        stats,
+                        frontier,
+                        cause: FIRST_STOP,
+                    }
+                };
+                assert_eq!(parallel.outcome, expected);
+            }
+        }
+    }
+
+    #[trace("FR-101-AC-16", "FR-101-AC-18")]
+    #[test]
+    fn fault_is_observed_if_the_canonical_cursor_reaches_it() {
+        let limits = ExplorationLimits::default();
+        let (serial, _, _) = run_with_fault(1, limits, None, false, LateFault::Encoding);
+        let (parallel, _, _) = run_with_fault(4, limits, None, false, LateFault::Encoding);
+        let expected = NotSimulated::KeyEncoding(EncodingRefusal::NoEncoding(
+            "injected later identity refusal".to_owned(),
+        ));
+        assert_eq!(
+            serial.expect_err("the refused successor key is reached"),
+            expected
+        );
+        assert_eq!(parallel.expect_err("same canonical key refusal"), expected);
+        let (serial, _, _) = run_with_fault(1, limits, None, false, LateFault::Panic);
+        let (parallel, _, _) = run_with_fault(4, limits, None, false, LateFault::Panic);
+        let serial = serial.expect("worker fault becomes a typed stop");
+        let parallel = parallel.expect("worker fault becomes a typed stop");
+        assert_same_result(&serial, &parallel);
+        assert_eq!(
+            parallel.outcome,
+            Outcome::Stopped {
+                stats: Stats {
+                    states: 5,
+                    transitions: 5,
+                    depth: 1
+                },
+                frontier: vec![key(4)],
+                cause: LATER_STOP,
+            }
+        );
+        assert_eq!(parallel.findings.len(), 4);
     }
 }
