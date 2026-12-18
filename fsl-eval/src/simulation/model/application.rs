@@ -1385,8 +1385,9 @@ mod tests {
         let cold = system.observed(Cow::Borrowed(&state));
         for observed in [&cold, &warm] {
             let mut budget = CandidateCount::new(u64::MAX);
-            let denied = apply(&system, observed, &mut budget)
-                .expect_err("the first clause is unfunded");
+            let Err(denied) = apply(&system, observed, &mut budget) else {
+                panic!("the first clause is unfunded");
+            };
             assert_eq!(
                 denied.limit,
                 Some(ExpansionLimit::EvaluationMeter(LimitKind::WorkUnits))
